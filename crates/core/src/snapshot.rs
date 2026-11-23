@@ -84,6 +84,30 @@ pub struct ToolbarView {
     pub show_done: ToggleView,
     pub count: Option<String>,
     pub indicator: Indicator,
+    pub filters: FilterBarView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterBarView {
+    pub types: Vec<TypeChip>,
+    pub text: String,
+    pub text_revision: u64,
+    pub clear: Option<ClearView>,
+    pub enabled: bool,
+    pub jql: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeChip {
+    pub id: Option<String>,
+    pub name: String,
+    pub letter: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClearView {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +135,12 @@ pub enum IssuesState {
         banner: Option<String>,
     },
     Empty {
+        banner: Option<String>,
+    },
+    NoMatch {
+        line: String,
+        cap_notice: bool,
+        loading_more: bool,
         banner: Option<String>,
     },
     Failed(String),
@@ -205,6 +235,13 @@ pub enum Intent {
     RetryProjects,
     RetryIssues,
     ToggleShowDone,
+    ChooseType {
+        id: Option<String>,
+    },
+    SetFilterText {
+        text: String,
+    },
+    ClearFilters,
     ToggleGroup {
         id: String,
     },

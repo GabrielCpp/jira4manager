@@ -29,7 +29,9 @@ fn toggle(harness: &CoreHarness) {
 
 fn banner(harness: &CoreHarness) -> Option<String> {
     match issues_view(harness).state {
-        IssuesState::Groups { banner, .. } | IssuesState::Empty { banner } => banner,
+        IssuesState::Groups { banner, .. }
+        | IssuesState::Empty { banner }
+        | IssuesState::NoMatch { banner, .. } => banner,
         other => panic!("expected a list, got {other:?}"),
     }
 }
@@ -282,14 +284,9 @@ fn a_full_open_list_sends_no_done_search() {
 }
 
 #[test]
-fn each_of_the_four_open_reads_failing_replaces_the_list() {
+fn each_of_the_three_required_open_reads_failing_replaces_the_list() {
     let line = copy::issues_failure_line(&JiraError::status(503, Vec::new()));
-    for call in [
-        Call::ProjectStatuses,
-        Call::CreatableTypes,
-        Call::SearchEpics,
-        Call::Search,
-    ] {
+    for call in [Call::ProjectStatuses, Call::SearchEpics, Call::Search] {
         let fake = FakeJira::mockup_world();
         fake.refuse_next_on(call, "CASE", 503);
         let harness = signed_in_to(&fake);

@@ -120,6 +120,7 @@ pub fn state_kinds(states: &[IssuesState]) -> Vec<&'static str> {
             IssuesState::Loading => "Loading",
             IssuesState::Groups { .. } => "Rows",
             IssuesState::Empty { .. } => "Empty",
+            IssuesState::NoMatch { .. } => "NoMatch",
             IssuesState::Failed(_) => "Failed",
         };
         if kinds.last() != Some(&kind) {

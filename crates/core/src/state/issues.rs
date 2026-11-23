@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, Scope, Status};
+use jira_api::{IssueRow, IssueType, Scope, Status};
 
 use crate::app_model::{IssuesPage, PageRequest};
 use crate::state::groups::StatusBook;
@@ -98,7 +98,7 @@ pub enum ShowDone {
 pub struct ProjectMemory {
     pub statuses: StatusBook,
     pub epics: HashMap<String, String>,
-    pub type_ids: Vec<String>,
+    pub types: Option<Vec<IssueType>>,
     pub open: IssueList,
     pub open_capped: bool,
     pub done: IssueList,
@@ -113,12 +113,12 @@ impl ProjectMemory {
     pub fn new(
         statuses: StatusBook,
         epics: HashMap<String, String>,
-        type_ids: Vec<String>,
+        types: Option<Vec<IssueType>>,
     ) -> Self {
         Self {
             statuses,
             epics,
-            type_ids,
+            types,
             open: IssueList::default(),
             open_capped: false,
             done: IssueList::default(),
@@ -127,6 +127,15 @@ impl ProjectMemory {
             show_done: ShowDone::Off,
             done_loaded: false,
         }
+    }
+
+    #[must_use]
+    pub fn type_ids(&self) -> Vec<String> {
+        self.types
+            .iter()
+            .flatten()
+            .map(|kind| kind.id.clone())
+            .collect()
     }
 
     pub fn set_status(&mut self, issue_key: &str, status: &Status) {
@@ -140,7 +149,7 @@ pub struct Refresh {
     pub list: IssueList,
     pub statuses: StatusBook,
     pub epics: HashMap<String, String>,
-    pub type_ids: Vec<String>,
+    pub types: Option<Vec<IssueType>>,
 }
 
 impl Refresh {
@@ -150,7 +159,7 @@ impl Refresh {
             list: IssueList::default(),
             statuses: memory.statuses.clone(),
             epics: memory.epics.clone(),
-            type_ids: memory.type_ids.clone(),
+            types: memory.types.clone(),
         }
     }
 }
@@ -399,7 +408,7 @@ mod tests {
 
     #[test]
     fn memory_set_status_changes_the_open_and_the_done_copy() {
-        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), Vec::new());
+        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
         let _ = memory.open.append(page(&keys(1, 3), false), 0);
         let _ = memory.done.append(page(&keys(3, 5), false), 0);
         let moved = status("Done");
@@ -414,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_remembered_listing_starts_a_refresh_and_rests_where_the_memory_did() {
-        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), Vec::new());
+        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
         memory.open_capped = true;
 
         let listing = Listing::remembered(&memory);

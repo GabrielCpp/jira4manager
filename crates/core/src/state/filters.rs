@@ -1,0 +1,297 @@
+use jira_api::{IssueRow, IssueType};
+
+const ORDER: &str = "ORDER BY priority DESC, updated DESC";
+const DONE_OFF: &str = "statusCategory != Done";
+const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filters {
+    pub type_id: Option<String>,
+    pub text: String,
+    pub revision: u64,
+}
+
+#[must_use]
+pub fn is_standard(kind: &IssueType) -> bool {
+    !kind.subtask && matches!(kind.hierarchy_level, Some(0) | None)
+}
+
+impl Filters {
+    #[must_use]
+    pub fn active(&self) -> bool {
+        self.type_id.is_some() || !self.text.trim().is_empty()
+    }
+
+    pub fn reset(&mut self) {
+        self.type_id = None;
+        self.text.clear();
+        self.revision += 1;
+    }
+
+    #[must_use]
+    pub fn needle(&self) -> Option<String> {
+        let trimmed = self.text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn matches(&self, row: &IssueRow) -> bool {
+        self.matches_with(row, self.needle().as_deref())
+    }
+
+    #[must_use]
+    pub fn matches_with(&self, row: &IssueRow, needle: Option<&str>) -> bool {
+        if let Some(id) = &self.type_id {
+            let own = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
+            if own != Some(id.as_str()) {
+                return false;
+            }
+        }
+        match needle {
+            Some(needle) => {
+                row.key.to_lowercase().contains(needle)
+                    || row.fields.summary.to_lowercase().contains(needle)
+            }
+            None => true,
+        }
+    }
+
+    #[must_use]
+    pub fn jql(project: &str, type_name: Option<&str>, text: &str, show_done: bool) -> String {
+        let mut clauses = vec![format!("project = {project}")];
+        clauses.push(match type_name {
+            None => "issuetype in standardIssueTypes()".to_string(),
+            Some(name) if name.contains(char::is_whitespace) => {
+                format!("issuetype = \"{name}\"")
+            }
+            Some(name) => format!("issuetype = {name}"),
+        });
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
+            clauses.push(format!("text ~ \"{escaped}\""));
+        }
+        clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
+        format!("{} {ORDER}", clauses.join(" AND "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_rows::row_with;
+
+    fn kind(subtask: bool, level: Option<i32>) -> IssueType {
+        IssueType {
+            id: "9".to_string(),
+            name: "Incident".to_string(),
+            hierarchy_level: level,
+            subtask,
+        }
+    }
+
+    fn typed(mut row: IssueRow, id: &str) -> IssueRow {
+        row.fields.issuetype = Some(IssueType {
+            id: id.to_string(),
+            name: id.to_string(),
+            hierarchy_level: Some(0),
+            subtask: false,
+        });
+        row
+    }
+
+    fn with_text(text: &str) -> Filters {
+        Filters {
+            text: text.to_string(),
+            ..Filters::default()
+        }
+    }
+
+    fn shown(filters: &Filters, rows: &[IssueRow]) -> Vec<String> {
+        rows.iter()
+            .filter(|row| filters.matches(row))
+            .map(|row| row.key.clone())
+            .collect()
+    }
+
+    fn case_rows() -> Vec<IssueRow> {
+        vec![
+            row_with("CASE-1", "Login fails", "To Do"),
+            row_with("CASE-12", "Export", "To Do"),
+            row_with("CASE-2", "Case study", "To Do"),
+            row_with("CASE-3", "Other", "To Do"),
+        ]
+    }
+
+    #[test]
+    fn a_standard_type_is_level_zero_or_unleveled_and_not_a_subtask() {
+        assert!(is_standard(&kind(false, Some(0))));
+        assert!(is_standard(&kind(false, None)));
+        assert!(!is_standard(&kind(false, Some(1))));
+        assert!(!is_standard(&kind(true, Some(-1))));
+        assert!(!is_standard(&kind(true, Some(0))));
+        assert!(!is_standard(&kind(true, None)));
+    }
+
+    #[test]
+    fn the_text_matches_key_and_summary_ignoring_case_and_surrounding_blanks() {
+        let rows = case_rows();
+
+        for text in ["case-1", "CASE-1", "  case-1  "] {
+            assert_eq!(shown(&with_text(text), &rows), ["CASE-1", "CASE-12"]);
+        }
+        assert_eq!(shown(&with_text("login"), &rows), ["CASE-1"]);
+        assert_eq!(shown(&with_text("study"), &rows), ["CASE-2"]);
+    }
+
+    #[test]
+    fn the_text_reads_the_key_and_the_summary_apart() {
+        let rows = vec![row_with("CASE-1", "2 fails", "To Do")];
+
+        assert_eq!(shown(&with_text("1 2"), &rows).len(), 0);
+    }
+
+    #[test]
+    fn blank_only_text_is_no_filter_and_keeps_every_row() {
+        let rows = case_rows();
+        let blank = with_text("   ");
+
+        assert!(!blank.active());
+        assert_eq!(shown(&blank, &rows).len(), 4);
+    }
+
+    #[test]
+    fn a_filter_is_active_for_a_type_or_for_text_with_a_character() {
+        assert!(!Filters::default().active());
+        assert!(with_text(" x ").active());
+        assert!(
+            Filters {
+                type_id: Some("1".to_string()),
+                ..Filters::default()
+            }
+            .active()
+        );
+    }
+
+    #[test]
+    fn the_type_matches_the_rows_own_type_id_and_ands_with_the_text() {
+        let rows = vec![
+            typed(row_with("CASE-1", "Login", "To Do"), "10"),
+            typed(row_with("CASE-2", "Login", "To Do"), "11"),
+            typed(row_with("CASE-3", "Other", "To Do"), "10"),
+        ];
+        let both = Filters {
+            type_id: Some("10".to_string()),
+            text: "login".to_string(),
+            revision: 0,
+        };
+
+        assert_eq!(shown(&both, &rows), ["CASE-1"]);
+        let mut untyped = row_with("CASE-4", "Login", "To Do");
+        untyped.fields.issuetype = None;
+        assert!(!both.matches(&untyped));
+    }
+
+    #[test]
+    fn the_case_fold_follows_unicode() {
+        let rows = vec![row_with("CASE-1", "Été", "To Do")];
+
+        assert_eq!(shown(&with_text("ÉTÉ"), &rows), ["CASE-1"]);
+    }
+
+    #[test]
+    fn reset_clears_both_filters_and_moves_the_revision() {
+        let mut filters = Filters {
+            type_id: Some("1".to_string()),
+            text: "x".to_string(),
+            revision: 4,
+        };
+
+        filters.reset();
+
+        assert_eq!(
+            filters,
+            Filters {
+                type_id: None,
+                text: String::new(),
+                revision: 5
+            }
+        );
+    }
+
+    fn done_clause(on: bool) -> &'static str {
+        if on { DONE_ON } else { DONE_OFF }
+    }
+
+    #[test]
+    fn the_echo_matches_the_storys_examples() {
+        let tail = " ORDER BY priority DESC, updated DESC";
+        let cases = [
+            (
+                None,
+                "",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
+            ),
+            (
+                Some("Bug"),
+                "",
+                false,
+                "project = CASE AND issuetype = Bug AND statusCategory != Done",
+            ),
+            (
+                Some("Bug"),
+                "login",
+                false,
+                "project = CASE AND issuetype = Bug AND text ~ \"login\" AND statusCategory != Done",
+            ),
+            (
+                None,
+                "  login  ",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"login\" AND statusCategory != Done",
+            ),
+            (
+                None,
+                "   ",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
+            ),
+            (
+                None,
+                "",
+                true,
+                "project = CASE AND issuetype in standardIssueTypes() AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
+            ),
+            (
+                Some("Bug"),
+                "login",
+                true,
+                "project = CASE AND issuetype = Bug AND text ~ \"login\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
+            ),
+            (
+                Some("Service Request"),
+                "say \"hi\"",
+                false,
+                "project = CASE AND issuetype = \"Service Request\" AND text ~ \"say \\\"hi\\\"\" AND statusCategory != Done",
+            ),
+        ];
+
+        for (name, text, show_done, head) in cases {
+            assert_eq!(
+                Filters::jql("CASE", name, text, show_done),
+                format!("{head}{tail}")
+            );
+            assert!(head.contains(done_clause(show_done)));
+        }
+    }
+
+    #[test]
+    fn the_echo_writes_each_backslash_twice_before_escaping_quotes() {
+        assert_eq!(
+            Filters::jql("CASE", None, "a\\b", false),
+            "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+}

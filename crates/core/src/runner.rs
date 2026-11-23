@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{IssueQuery, JiraApi, JiraError, Scope, SearchPage};
+use jira_api::{IssueQuery, IssueType, JiraApi, JiraError, Scope, SearchPage};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
@@ -17,6 +17,7 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
+use crate::state::filters::is_standard;
 
 #[derive(Clone)]
 pub struct Ports {
@@ -481,24 +482,37 @@ impl Executor {
 
     async fn open_issues(&self, project: &str) -> Result<Opened, JiraError> {
         let api = self.api()?;
-        let (statuses, types) = futures::try_join!(
+        let (statuses, types) = futures::join!(
             self.race(api.project_statuses(project)),
             self.race(api.creatable_types(project)),
-        )?;
-        let standard: Vec<String> = types
-            .iter()
-            .filter(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
-            .map(|kind| kind.id.clone())
-            .collect();
+        );
+        let statuses = statuses?;
+        let types = match types {
+            Ok(types) => Some(types),
+            Err(error) if error.status_code() == Some(401) => return Err(error),
+            Err(_) => None,
+        };
         let epic_types: Vec<String> = types
             .iter()
+            .flatten()
             .filter(|kind| kind.hierarchy_level == Some(1))
             .map(|kind| kind.id.clone())
             .collect();
-        if standard.is_empty() {
+        let standard: Option<Vec<IssueType>> = types.map(|types| {
+            types
+                .into_iter()
+                .filter(is_standard)
+                .collect::<Vec<IssueType>>()
+        });
+        let standard_ids: Vec<String> = standard
+            .iter()
+            .flatten()
+            .map(|kind| kind.id.clone())
+            .collect();
+        if standard.as_ref().is_some_and(Vec::is_empty) {
             return Ok(Opened {
                 statuses,
-                type_ids: standard,
+                types: standard,
                 epics: HashMap::new(),
                 page: IssuesPage {
                     rows: Vec::new(),
@@ -506,14 +520,14 @@ impl Executor {
                 },
             });
         }
-        let query = IssueQuery::new(project, &standard, Scope::Open);
+        let query = IssueQuery::new(project, &standard_ids, Scope::Open);
         let (epics, page) = futures::try_join!(
             self.read_epics(&api, project, &epic_types),
             self.search_with_wait(&api, &query, None),
         )?;
         Ok(Opened {
             statuses,
-            type_ids: standard,
+            types: standard,
             epics,
             page: issues_page_of(page, &query),
         })
@@ -592,8 +606,9 @@ fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
     } else {
         None
     };
-    IssuesPage {
-        rows: page.issues,
-        next,
+    let mut rows = page.issues;
+    if query.type_ids.is_empty() {
+        rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
     }
+    IssuesPage { rows, next }
 }

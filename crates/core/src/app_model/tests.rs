@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use jira_api::{
-    FieldError, IssueDetail, IssueQuery, IssueRow, IssueStatus, JiraError, LoopbackHttp, ParentRef,
-    Project, Scope, ScreenField, Site, Status, StatusCategory, StatusFields, Token, Transition,
-    TypeStatuses,
+    FieldError, IssueDetail, IssueQuery, IssueRow, IssueStatus, IssueType, JiraError, LoopbackHttp,
+    ParentRef, Project, Scope, ScreenField, Site, Status, StatusCategory, StatusFields, Token,
+    Transition, TypeStatuses,
 };
 
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, PageRequest};
@@ -13,6 +13,8 @@ use crate::snapshot::{
     ToolbarView,
 };
 use crate::test_rows::{row_with, status};
+
+mod filters;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
     row_with(key, &format!("Summary of {key}"), status_name)
@@ -76,10 +78,19 @@ fn flow() -> Vec<TypeStatuses> {
     }]
 }
 
+fn kind(id: &str, name: &str) -> IssueType {
+    IssueType {
+        id: id.to_string(),
+        name: name.to_string(),
+        hierarchy_level: Some(0),
+        subtask: false,
+    }
+}
+
 fn opened(page: IssuesPage) -> Opened {
     Opened {
         statuses: flow(),
-        type_ids: vec!["1".to_string()],
+        types: Some(vec![kind("1", "Task")]),
         epics: HashMap::new(),
         page,
     }

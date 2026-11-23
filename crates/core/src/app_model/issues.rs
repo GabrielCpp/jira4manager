@@ -1,12 +1,15 @@
+use std::collections::HashSet;
+
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
-    EpicChip, GroupView, Indicator, IssuesState as Shown, IssuesView, RowView, ToggleView,
-    ToolbarView,
+    ClearView, EpicChip, FilterBarView, GroupView, Indicator, IssuesState as Shown, IssuesView,
+    RowView, ToggleView, ToolbarView, TypeChip,
 };
 use crate::state::detail::{Crumb, Pane, ReadState};
+use crate::state::filters::Filters;
 use crate::state::groups::{Group, StatusBook, group};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
@@ -26,6 +29,7 @@ impl AppModel {
         self.current = Some(key.to_string());
         let stop = self.close_pane();
         self.highlight = None;
+        self.filters.reset();
         let state = match self.memories.get(key) {
             Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
             None => IssuesState::Skeleton,
@@ -200,7 +204,7 @@ impl AppModel {
         };
         let Opened {
             statuses,
-            type_ids,
+            types,
             epics,
             page,
         } = opened;
@@ -210,7 +214,7 @@ impl AppModel {
             Some(IssuesState::Skeleton)
         );
         let mut cmds = if skeleton {
-            let mut memory = ProjectMemory::new(StatusBook::new(&statuses), epics, type_ids);
+            let mut memory = ProjectMemory::new(StatusBook::new(&statuses), epics, types);
             let appended = memory.open.append(page, 0);
             let mut listing = Listing::fresh();
             listing.open_paging = Paging::of(&appended);
@@ -229,7 +233,7 @@ impl AppModel {
                 };
                 refresh.statuses = StatusBook::new(&statuses);
                 refresh.epics = epics;
-                refresh.type_ids = type_ids;
+                refresh.types = types;
                 refresh.list.append(page, 0)
             };
             self.after_append(appended)
@@ -279,7 +283,7 @@ impl AppModel {
         let refreshed = if let Some(refresh) = listing.refresh.take() {
             memory.statuses = refresh.statuses;
             memory.epics = refresh.epics;
-            memory.type_ids = refresh.type_ids;
+            memory.types = refresh.types;
             memory.open = refresh.list;
             true
         } else {
@@ -287,7 +291,64 @@ impl AppModel {
         };
         memory.open_capped = capped;
         listing.open_paging = Paging::resting(capped);
+        if refreshed {
+            self.drop_unoffered_type();
+        }
         self.after_open(refreshed)
+    }
+
+    fn drop_unoffered_type(&mut self) {
+        let Some(id) = self.filters.type_id.clone() else {
+            return;
+        };
+        let offered = self
+            .issues
+            .as_ref()
+            .and_then(|load| self.memories.get(&load.project))
+            .and_then(|memory| memory.types.as_ref())
+            .is_some_and(|types| types.iter().any(|kind| kind.id == id));
+        if !offered {
+            self.filters.type_id = None;
+            self.retain_highlight();
+        }
+    }
+
+    pub(super) fn choose_type(&mut self, id: Option<String>) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        let Some((_, memory)) = self.shown_memory() else {
+            return Vec::new();
+        };
+        if let Some(id) = &id
+            && !memory
+                .types
+                .as_ref()
+                .is_some_and(|types| types.iter().any(|kind| &kind.id == id))
+        {
+            return Vec::new();
+        }
+        self.filters.type_id = id;
+        self.retain_highlight();
+        Vec::new()
+    }
+
+    pub(super) fn set_filter_text(&mut self, text: &str) -> Vec<Cmd> {
+        if self.place != Place::Main || self.shown_memory().is_none() {
+            return Vec::new();
+        }
+        self.filters.text = text.replace(['\r', '\n'], " ");
+        self.retain_highlight();
+        Vec::new()
+    }
+
+    pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main || self.shown_memory().is_none() {
+            return Vec::new();
+        }
+        self.filters.reset();
+        self.retain_highlight();
+        Vec::new()
     }
 
     fn after_open(&mut self, refreshed: bool) -> Vec<Cmd> {
@@ -444,7 +505,7 @@ impl AppModel {
         }
         listing.done_paging = Paging::Fetching;
         let request = PageRequest {
-            query: IssueQuery::new(&project, &memory.type_ids, Scope::DoneRecent),
+            query: IssueQuery::new(&project, &memory.type_ids(), Scope::DoneRecent),
             token: None,
         };
         self.load_page(request).into_iter().collect()
@@ -588,7 +649,7 @@ impl AppModel {
         let Some((_, memory)) = self.shown_memory() else {
             return Vec::new();
         };
-        visible_groups(memory)
+        visible_groups(memory, &self.filters)
             .into_iter()
             .filter(|group| !memory.collapsed.contains(&group.id))
             .flat_map(|group| group.rows.into_iter().map(|row| row.key.clone()))
@@ -648,6 +709,7 @@ impl AppModel {
                     show_done: idle,
                     count: None,
                     indicator: Indicator::RefreshFailed,
+                    filters: self.idle_filter_bar(),
                 },
                 Shown::Failed(text.clone()),
             ),
@@ -659,6 +721,7 @@ impl AppModel {
                     show_done: idle,
                     count: None,
                     indicator: Indicator::Refreshing,
+                    filters: self.idle_filter_bar(),
                 },
                 Shown::Loading,
             ),
@@ -678,7 +741,7 @@ impl AppModel {
         selected: Option<&str>,
     ) -> (ToolbarView, Shown) {
         let on = memory.show_done == ShowDone::On;
-        let groups = visible_groups(memory);
+        let groups = visible_groups(memory, &self.filters);
         let displayed: usize = groups.iter().map(|group| group.rows.len()).sum();
         let in_flight = listing.open_busy()
             || listing.done_busy()
@@ -705,12 +768,40 @@ impl AppModel {
             },
             count: Some(copy::issue_count(displayed)),
             indicator,
+            filters: self.filter_bar(memory),
         };
         let banner = listing.banner.as_ref().map(|banner| match banner {
             Banner::Refresh(cause) => copy::refresh_banner(cause),
             Banner::Done(cause) => copy::done_banner(cause),
             Banner::Page { text, .. } => copy::incomplete_banner(text),
         });
+        let loading_more = (listing.open_paging == Paging::Fetching && listing.refresh.is_none())
+            || (on
+                && listing.done_paging == Paging::Fetching
+                && listing.done_refresh.is_none()
+                && !memory.done.is_empty());
+        let cap_notice =
+            listing.open_paging == Paging::Capped || (on && listing.done_paging == Paging::Capped);
+        if displayed == 0 && in_scope(memory) > 0 {
+            let line = if cap_notice {
+                copy::NO_MATCH_CAPPED
+            } else if banner.is_some() {
+                copy::NO_MATCH_INCOMPLETE
+            } else if in_flight {
+                copy::NO_MATCH_YET
+            } else {
+                copy::NO_MATCH
+            };
+            return (
+                toolbar,
+                Shown::NoMatch {
+                    line: line.to_string(),
+                    cap_notice,
+                    loading_more,
+                    banner,
+                },
+            );
+        }
         if displayed == 0 && listing.open_paging != Paging::Fetching {
             return (toolbar, Shown::Empty { banner });
         }
@@ -736,13 +827,6 @@ impl AppModel {
                 }
             })
             .collect();
-        let loading_more = (listing.open_paging == Paging::Fetching && listing.refresh.is_none())
-            || (on
-                && listing.done_paging == Paging::Fetching
-                && listing.done_refresh.is_none()
-                && !memory.done.is_empty());
-        let cap_notice =
-            listing.open_paging == Paging::Capped || (on && listing.done_paging == Paging::Capped);
         (
             toolbar,
             Shown::Groups {
@@ -752,6 +836,64 @@ impl AppModel {
                 banner,
             },
         )
+    }
+
+    fn idle_filter_bar(&self) -> FilterBarView {
+        FilterBarView {
+            types: vec![all_types_chip(self.filters.type_id.is_none())],
+            text: self.filters.text.clone(),
+            text_revision: self.filters.revision,
+            clear: self
+                .filters
+                .active()
+                .then_some(ClearView { enabled: false }),
+            enabled: false,
+            jql: None,
+        }
+    }
+
+    fn filter_bar(&self, memory: &ProjectMemory) -> FilterBarView {
+        let chosen = self.filters.type_id.as_deref();
+        let offered = memory.types.as_deref().unwrap_or_default();
+        let types = std::iter::once(all_types_chip(chosen.is_none()))
+            .chain(offered.iter().map(|kind| {
+                TypeChip {
+                    id: Some(kind.id.clone()),
+                    name: kind.name.clone(),
+                    letter: kind
+                        .name
+                        .chars()
+                        .next()
+                        .map(|first| first.to_uppercase().collect())
+                        .unwrap_or_default(),
+                    selected: chosen == Some(kind.id.as_str()),
+                }
+            }))
+            .collect();
+        let type_name = chosen.and_then(|id| {
+            offered
+                .iter()
+                .find(|kind| kind.id == id)
+                .map(|kind| kind.name.as_str())
+        });
+        let project = self
+            .issues
+            .as_ref()
+            .map(|load| load.project.as_str())
+            .unwrap_or_default();
+        FilterBarView {
+            types,
+            text: self.filters.text.clone(),
+            text_revision: self.filters.revision,
+            clear: self.filters.active().then_some(ClearView { enabled: true }),
+            enabled: true,
+            jql: Some(Filters::jql(
+                project,
+                type_name,
+                &self.filters.text,
+                memory.show_done != ShowDone::Off,
+            )),
+        }
     }
 
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {
@@ -789,11 +931,58 @@ impl AppModel {
     }
 }
 
-fn visible_groups(memory: &ProjectMemory) -> Vec<Group<'_>> {
-    let done: &[IssueRow] = if memory.show_done == ShowDone::On {
-        memory.done.rows()
+fn all_types_chip(selected: bool) -> TypeChip {
+    TypeChip {
+        id: None,
+        name: copy::ALL_TYPES.to_string(),
+        letter: "A".to_string(),
+        selected,
+    }
+}
+
+fn visible_groups<'a>(memory: &'a ProjectMemory, filters: &Filters) -> Vec<Group<'a>> {
+    let needle = filters.needle();
+    let needle = needle.as_deref();
+    let open = memory
+        .open
+        .rows()
+        .iter()
+        .filter(|row| filters.matches_with(row, needle));
+    let done: Vec<&IssueRow> = if memory.show_done == ShowDone::On {
+        let open_keys: HashSet<&str> = memory
+            .open
+            .rows()
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect();
+        memory
+            .done
+            .rows()
+            .iter()
+            .filter(|row| !open_keys.contains(row.key.as_str()))
+            .filter(|row| filters.matches_with(row, needle))
+            .collect()
     } else {
-        &[]
+        Vec::new()
     };
-    group(memory.open.rows(), done, &memory.statuses)
+    group(open, done, &memory.statuses)
+}
+
+fn in_scope(memory: &ProjectMemory) -> usize {
+    if memory.show_done != ShowDone::On {
+        return memory.open.len();
+    }
+    let open_keys: HashSet<&str> = memory
+        .open
+        .rows()
+        .iter()
+        .map(|row| row.key.as_str())
+        .collect();
+    memory.open.len()
+        + memory
+            .done
+            .rows()
+            .iter()
+            .filter(|row| !open_keys.contains(row.key.as_str()))
+            .count()
 }

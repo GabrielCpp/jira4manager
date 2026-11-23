@@ -94,13 +94,18 @@ pub fn group_id(category: Category, name: &str) -> String {
     format!("group-{}-{slug}", category.slug())
 }
 
-pub fn group<'a>(open: &'a [IssueRow], done: &'a [IssueRow], book: &StatusBook) -> Vec<Group<'a>> {
+pub fn group<'a>(
+    open: impl IntoIterator<Item = &'a IssueRow>,
+    done: impl IntoIterator<Item = &'a IssueRow>,
+    book: &StatusBook,
+) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
     let mut at: HashMap<(String, Category), usize> = HashMap::new();
+    let open: Vec<&'a IssueRow> = open.into_iter().collect();
     let open_keys: std::collections::HashSet<&str> =
         open.iter().map(|row| row.key.as_str()).collect();
-    let rows = open.iter().map(|row| (row, false)).chain(
-        done.iter()
+    let rows = open.iter().map(|row| (*row, false)).chain(
+        done.into_iter()
             .filter(|row| !open_keys.contains(row.key.as_str()))
             .map(|row| (row, true)),
     );

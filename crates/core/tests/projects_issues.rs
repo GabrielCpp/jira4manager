@@ -472,7 +472,7 @@ fn a_status_change_in_flight_survives_a_switch_and_shows_on_return() {
 fn a_404_on_the_configuration_read_shows_the_issues_error_under_the_new_header() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
-    fake.refuse_next_on(Call::CreatableTypes, "CASE1", 404);
+    fake.refuse_next_on(Call::ProjectStatuses, "CASE1", 404);
     select_project(&harness, "CASE1");
     assert!(failed_text(&harness).contains("404"));
     assert_eq!(current_projects(&harness), ["CASE1"]);

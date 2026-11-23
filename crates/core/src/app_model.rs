@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use adf::to_view;
 use jira_api::{
-    Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself,
-    Project, Site, SiteError, Token, Transition, TypeStatuses,
+    Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus, IssueType, JiraError,
+    LoopbackHttp, Myself, Project, Site, SiteError, Token, Transition, TypeStatuses,
 };
 
 use crate::check::CheckFailure;
@@ -16,6 +16,7 @@ use crate::snapshot::{
     PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
 };
 use crate::state::detail::{Pane, ReadState};
+use crate::state::filters::Filters;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
 use crate::state::picker::{PickerState, options};
@@ -51,7 +52,7 @@ pub struct IssuesPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub statuses: Vec<TypeStatuses>,
-    pub type_ids: Vec<String>,
+    pub types: Option<Vec<IssueType>>,
     pub epics: HashMap<String, String>,
     pub page: IssuesPage,
 }
@@ -285,6 +286,7 @@ pub struct AppModel {
     now: i64,
     pane: Option<Pane>,
     highlight: Option<String>,
+    filters: Filters,
     changes: Changes,
     messages: Messages,
 }
@@ -316,6 +318,7 @@ impl AppModel {
             now: 0,
             pane: None,
             highlight: None,
+            filters: Filters::default(),
             changes: Changes::default(),
             messages: Messages::default(),
         }
@@ -477,6 +480,7 @@ impl AppModel {
         self.current = None;
         self.issues = None;
         self.memories.clear();
+        self.filters.reset();
         self.pane = None;
         self.highlight = None;
         self.pending = None;
@@ -534,6 +538,7 @@ impl AppModel {
         self.current = None;
         self.issues = None;
         self.memories.clear();
+        self.filters.reset();
         self.pane = None;
         self.highlight = None;
         self.changes.clear();
@@ -748,6 +753,9 @@ impl AppModel {
             Intent::RetryProjects => self.retry_projects(),
             Intent::RetryIssues => self.retry_issues(),
             Intent::ToggleShowDone => self.toggle_show_done(),
+            Intent::ChooseType { id } => self.choose_type(id),
+            Intent::SetFilterText { text } => self.set_filter_text(&text),
+            Intent::ClearFilters => self.clear_filters(),
             Intent::ToggleGroup { id } => self.toggle_group(&id),
             Intent::SelectIssue { key } => self.select_issue(&key),
             Intent::HighlightNext => self.move_highlight(true),
