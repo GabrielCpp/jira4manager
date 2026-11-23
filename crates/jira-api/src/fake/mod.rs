@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -77,6 +77,7 @@ struct State {
     writes: Option<u16>,
     revoked: bool,
     delay: Duration,
+    offered: HashMap<String, Vec<IssueType>>,
 }
 
 #[derive(Debug)]
@@ -130,6 +131,7 @@ impl FakeJira {
                 writes: None,
                 revoked: false,
                 delay: Duration::ZERO,
+                offered: HashMap::new(),
             })),
             scripted: Arc::new(Mutex::new(VecDeque::new())),
         }
@@ -138,6 +140,25 @@ impl FakeJira {
     #[must_use]
     pub fn mockup_world() -> Self {
         Self::new(World::mockup())
+    }
+
+    pub fn offer_types(&self, project: &str, types: Vec<IssueType>) {
+        self.lock().offered.insert(project.to_owned(), types);
+    }
+
+    pub fn offer_only(&self, project: &str, names: &[&str]) {
+        let Ok(answer) = self.with_world(|world| world.creatable_types(project, None, None)) else {
+            return;
+        };
+        let Ok(page) = serde_json::from_value::<CreatableTypes>(answer.body) else {
+            return;
+        };
+        let kept = page
+            .issue_types
+            .into_iter()
+            .filter(|kind| names.contains(&kind.name.as_str()))
+            .collect();
+        self.offer_types(project, kept);
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -421,7 +442,8 @@ impl JiraApi for FakeJira {
                 w.creatable_types(project_key, None, None)
             })
             .await?;
-        Ok(page.issue_types)
+        let offered = self.lock().offered.get(project_key).cloned();
+        Ok(offered.unwrap_or(page.issue_types))
     }
 
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
