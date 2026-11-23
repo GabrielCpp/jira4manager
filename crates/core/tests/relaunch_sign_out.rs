@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{MessageKind, MessageView, ProjectsView, Screen};
+use j4m_core::snapshot::{MessageKind, MessageView, PaneBody, ProjectsView, Screen};
 use j4m_core::test_support::{
     CoreHarness, KeychainMode, StoreCall, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
@@ -13,7 +13,7 @@ use session_support::{
     assert_failed_check, filled_sign_in, message, pick_first_status, relaunched, saved_config,
     saved_sign_in, sign_in_intent, status_error, still_signed_in, stored_token, wait_for_timer,
 };
-use support::{current_projects, issues_view, main_view, open_first_issue, signed_in};
+use support::{current_projects, issues_view, main_view, open_first_issue, pane_view, signed_in};
 
 mod session_support;
 mod support;
@@ -356,7 +356,7 @@ fn a_401_on_the_project_list_after_the_check_is_a_plain_status() {
 }
 
 #[test]
-fn a_401_on_the_issue_list_after_the_check_clears_the_pane_and_keeps_the_session() {
+fn a_401_on_the_issue_list_after_the_check_clears_the_list_and_keeps_the_session() {
     let harness = signed_in();
     harness.jira.revoke();
     harness.send(Intent::SelectProject {
@@ -373,4 +373,64 @@ fn a_401_on_the_issue_list_after_the_check_clears_the_pane_and_keeps_the_session
         issues_view(&harness).state,
         j4m_core::snapshot::IssuesState::Cleared
     );
+}
+
+#[test]
+fn a_401_on_the_issue_read_and_the_transitions_is_a_plain_status() {
+    let harness = signed_in();
+    harness.jira.revoke();
+    open_first_issue(&harness);
+    assert_eq!(
+        pane_view(&harness).body,
+        PaneBody::Failed(copy::load_failed("issue", &status_error(401)))
+    );
+    harness.jira.restore();
+    harness.send(Intent::RetryIssue);
+    let PaneBody::Shown { picker, .. } = pane_view(&harness).body else {
+        panic!("expected the issue to show");
+    };
+    assert_eq!(
+        picker,
+        j4m_core::snapshot::PickerView::Failed(copy::load_failed("statuses", &status_error(401)))
+    );
+    harness.send(Intent::RetryTransitions);
+    let PaneBody::Shown { picker, .. } = pane_view(&harness).body else {
+        panic!("expected the issue to show");
+    };
+    assert!(matches!(
+        picker,
+        j4m_core::snapshot::PickerView::Ready { .. }
+    ));
+    still_signed_in(&harness);
+}
+
+#[test]
+fn a_401_on_a_transition_and_on_its_read_back_is_a_plain_status() {
+    let harness = signed_in();
+    let key = open_first_issue(&harness);
+    harness.jira.revoke();
+    pick_first_status(&harness, &key);
+    assert_eq!(
+        message(&harness),
+        Some(shown(
+            &copy::change_refused(&key, &status_error(401)),
+            MessageKind::Failure
+        ))
+    );
+    assert!(!pane_view(&harness).saving);
+    harness.jira.restore();
+    let held = harness.jira.hold(Call::RunTransition);
+    pick_first_status(&harness, &key);
+    harness.jira.revoke();
+    held.release();
+    harness.settle();
+    assert_eq!(
+        message(&harness),
+        Some(shown(
+            &copy::unconfirmed(&key, &status_error(401)),
+            MessageKind::Failure
+        ))
+    );
+    assert!(!pane_view(&harness).saving);
+    still_signed_in(&harness);
 }
