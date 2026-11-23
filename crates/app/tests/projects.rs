@@ -295,8 +295,18 @@ fn projects_a_failure_on_a_later_page_shows_no_partial_list(cx: &mut TestAppCont
     let fake = FakeJira::mockup_world();
     scenarios::alpha_to_zulu(&fake);
     let mut ui = Setup::new().jira(&fake).open(cx);
-    fake.refuse_next(Call::Projects, 500);
+    let first_page = ui.rig.hold(Call::Projects);
     ui.sign_in();
+    fake.refuse_next(Call::Projects, 500);
+    first_page.release();
+    ui.settle();
+    let details: Vec<String> = ui
+        .rig
+        .requests_of(Call::Projects)
+        .into_iter()
+        .map(|request| request.detail)
+        .collect();
+    assert_eq!(details, ["startAt=0", "startAt=100"]);
     assert_eq!(
         ui.label("projects-list-error"),
         copy::load_failed("projects", &http_error(500))
