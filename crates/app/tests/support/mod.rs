@@ -211,6 +211,13 @@ impl Ui<'_> {
         }
     }
 
+    pub fn await_has(&mut self, id: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.has(id) && Instant::now() < deadline {
+            self.settle();
+        }
+    }
+
     pub fn redraw(&mut self) {
         self.cx.update(|window, app| window.draw(app).clear(app));
     }

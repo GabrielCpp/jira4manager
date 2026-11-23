@@ -93,7 +93,7 @@ fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppCon
     let mut ui = Ui::signed_in_with(cx, &fake);
     fake.refuse_next(Call::Search, 503);
     first.release();
-    ui.settle();
+    ui.await_has("issues-error");
     assert_eq!(ui.rows().len(), 100);
     assert_eq!(
         ui.label("issues-error"),
@@ -382,7 +382,7 @@ fn issues_loading_more_line_shows_under_the_rows_until_the_last_page(cx: &mut Te
     let mut ui = Ui::signed_in_with(cx, &fake);
     let second = fake.hold(Call::Search);
     first.release();
-    ui.settle();
+    ui.await_rows(100);
     assert_eq!(ui.rows().len(), 100);
     let more = ui.node("issues-more");
     assert_eq!(more.role, Role::Status);
@@ -401,7 +401,7 @@ fn issues_loading_more_line_ends_on_a_switch_and_on_sign_out(cx: &mut TestAppCon
     let mut ui = Ui::signed_in_with(cx, &fake);
     let second = fake.hold(Call::Search);
     first.release();
-    ui.settle();
+    ui.await_has("issues-more");
     assert!(ui.has("issues-more"));
     ui.click("project-CASE1");
     assert!(!ui.has("issues-more"));
@@ -418,7 +418,7 @@ fn issues_selection_pane_and_saving_mark_survive_the_loading_line(cx: &mut TestA
     let mut ui = Ui::signed_in_with(cx, &fake);
     let second = fake.hold(Call::Search);
     first.release();
-    ui.settle();
+    ui.await_rows(100);
     let key = ui.rows()[0].clone();
     ui.open_issue(&key);
     let option = ui.option_names()[0].clone();
