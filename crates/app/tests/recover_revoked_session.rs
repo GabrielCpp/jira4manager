@@ -75,6 +75,22 @@ fn pressing_sign_in_on_the_revoked_screen_clears_the_stopped_message_and_the_mar
 }
 
 #[gpui::test]
+fn the_stopped_message_and_the_mark_are_gone_while_the_check_is_out(cx: &mut TestAppContext) {
+    let mut ui = revoked(cx);
+    let check = ui.rig.jira.hold(Call::Myself);
+    ui.fill(SITE_FIELD, EMAIL, FRESH_TOKEN);
+    ui.click("sign-in");
+    assert!(ui.has("sign-in-form"));
+    assert!(!ui.has("sign-in-error"));
+    assert!(!ui.node("token").invalid);
+    assert!(!ui.node("site").invalid);
+    check.release();
+    ui.settle();
+    assert!(ui.has("sidebar-list"));
+    assert_eq!(ui.rig.keychain.token().as_deref(), Some(FRESH_TOKEN));
+}
+
+#[gpui::test]
 fn the_window_stays_live_while_the_removal_is_held_and_the_new_token_survives_it(
     cx: &mut TestAppContext,
 ) {

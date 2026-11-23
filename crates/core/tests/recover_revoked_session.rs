@@ -480,3 +480,22 @@ fn no_timed_message_returns_after_the_401_or_the_late_answer_of_a_change() {
     sign_in_again(&harness);
     assert_eq!(message(&harness), Some(confirmation));
 }
+
+#[test]
+fn pressing_sign_in_clears_the_stopped_message_and_the_mark_while_the_check_is_out() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    let check = harness.jira.hold(Call::Myself);
+    harness.send(sign_in_intent(TEST_SITE, TEST_EMAIL, FRESH_TOKEN));
+    let view = sign_in_view(&harness);
+    assert!(view.checking);
+    assert_eq!(view.error, None);
+    assert!(!view.token_marked);
+    assert!(!view.site_marked);
+    assert_eq!(message(&harness), None);
+    check.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+}
