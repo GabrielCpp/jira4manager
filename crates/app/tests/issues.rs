@@ -3,6 +3,7 @@
 use gpui::TestAppContext;
 use j4m_app::strings;
 use j4m_core::copy;
+use j4m_core::test_support::jira_with_open_issues;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use support::{Ui, http_error};
 
@@ -23,21 +24,47 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issues_first_100_line_shows_past_one_page(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 101);
+fn issues_cap_notice_shows_at_a_thousand_rows_and_no_first_100_line_ever(cx: &mut TestAppContext) {
+    let fake = jira_with_open_issues("CASE", 1500);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    assert_eq!(ui.rows().len(), 100);
-    assert_eq!(ui.label("issues-first-page"), copy::FIRST_100);
+    ui.await_rows(1000);
+    assert_eq!(ui.rows().len(), 1000);
+    assert_eq!(ui.label("issues-cap"), copy::FIRST_1000);
+    assert!(!ui.has("issues-first-page"));
+    assert!(!ui.has("issues-loading"));
+    assert!(!ui.has("issues-error"));
 }
 
 #[gpui::test]
-fn issues_first_100_line_hides_at_exactly_one_page(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 100);
+fn issues_show_no_notice_when_all_pages_fit(cx: &mut TestAppContext) {
+    let fake = jira_with_open_issues("CASE", 250);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    assert_eq!(ui.rows().len(), 100);
+    ui.await_rows(250);
+    assert_eq!(ui.rows().len(), 250);
+    assert!(!ui.has("issues-cap"));
     assert!(!ui.has("issues-first-page"));
+}
+
+#[gpui::test]
+fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppContext) {
+    let fake = jira_with_open_issues("CASE", 250);
+    let first = fake.hold(Call::Search);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    fake.refuse_next(Call::Search, 503);
+    first.release();
+    ui.settle();
+    assert_eq!(ui.rows().len(), 100);
+    assert_eq!(
+        ui.label("issues-error"),
+        copy::load_failed("issues", &http_error(503))
+    );
+    assert!(ui.has("issues-retry"));
+    assert!(!ui.has("issues-loading"));
+    assert!(!ui.has("issues-cap"));
+    ui.click("issues-retry");
+    ui.await_rows(250);
+    assert_eq!(ui.rows().len(), 250);
+    assert!(!ui.has("issues-error"));
 }
 
 #[gpui::test]

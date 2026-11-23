@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{App, Div, IntoElement, ParentElement as _, Role, Stateful, Styled as _, div};
 use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
@@ -22,7 +22,8 @@ pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl In
         }
         IssuesState::Rows {
             rows,
-            more_than_page,
+            cap_notice,
+            error,
         } => {
             for item in rows {
                 let id = format!("issue-{}", item.key);
@@ -61,21 +62,26 @@ pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                 }
                 list = list.child(line);
             }
-            if *more_than_page {
-                list = list.child(note("issues-first-page", Role::Status, copy::FIRST_100));
+            if *cap_notice {
+                list = list.child(note("issues-cap", Role::Status, copy::FIRST_1000));
+            }
+            if let Some(message) = error {
+                list = failure(list, message, handle, cx);
             }
         }
         IssuesState::Empty => {
             list = list.child(note("issues-empty", Role::Status, copy::NO_OPEN_ISSUES));
         }
         IssuesState::Failed(message) => {
-            list = list
-                .child(note("issues-error", Role::Alert, message).text_color(cx.theme().danger))
-                .child(
-                    button("issues-retry", strings::TRY_AGAIN)
-                        .on_click(send(handle, Intent::RetryIssues)),
-                );
+            list = failure(list, message, handle, cx);
         }
     }
     v_flex().flex_1().p_3().gap_2().child(list)
+}
+
+fn failure(list: Stateful<Div>, message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
+    list.child(note("issues-error", Role::Alert, message).text_color(cx.theme().danger))
+        .child(
+            button("issues-retry", strings::TRY_AGAIN).on_click(send(handle, Intent::RetryIssues)),
+        )
 }

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::TestAppContext;
+use j4m_core::test_support::jira_with_open_issues;
 use support::Ui;
 
 mod support;
@@ -77,4 +78,22 @@ fn keyboard_arrows_do_not_move_between_project_rows(cx: &mut TestAppContext) {
     ui.press("up");
     assert_eq!(ui.focused_id().as_deref(), Some("project-CASE"));
     assert_eq!(ui.current_projects(), ["CASE"]);
+}
+
+#[gpui::test]
+fn keyboard_enter_and_space_open_a_row_that_arrived_on_a_later_page(cx: &mut TestAppContext) {
+    let fake = jira_with_open_issues("CASE", 102);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.await_rows(102);
+    let rows = ui.rows();
+    let enter = format!("issue-{}", rows[100]);
+    ui.tab_to(&enter);
+    ui.activate("enter");
+    assert_eq!(ui.selected_rows(), [rows[100].clone()]);
+    assert!(ui.has("issue-pane"));
+    let space = format!("issue-{}", rows[101]);
+    ui.tab_to(&space);
+    ui.activate("space");
+    assert_eq!(ui.selected_rows(), [rows[101].clone()]);
+    assert!(ui.has("issue-pane"));
 }

@@ -204,6 +204,13 @@ impl Ui<'_> {
         self.redraw();
     }
 
+    pub fn await_rows(&mut self, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.rows().len() != count && Instant::now() < deadline {
+            self.settle();
+        }
+    }
+
     pub fn redraw(&mut self) {
         self.cx.update(|window, app| window.draw(app).clear(app));
     }
