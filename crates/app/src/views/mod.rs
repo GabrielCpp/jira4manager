@@ -1,4 +1,5 @@
 pub mod detail_pane;
+pub mod header;
 pub mod issues_list;
 pub mod shell;
 pub mod sidebar;

@@ -511,4 +511,42 @@ impl Ui<'_> {
     pub fn opened_url(&self) -> Option<String> {
         self.cx.opened_url()
     }
+
+    pub fn header(&mut self) -> Vec<(String, String)> {
+        self.within("header")
+            .into_iter()
+            .filter(|node| node.id != "header")
+            .map(|node| (node.id, node.label))
+            .collect()
+    }
+
+    pub fn project_labels(&mut self) -> Vec<String> {
+        self.labels_of("sidebar", Role::ListItem)
+    }
+
+    pub fn ids_labelled(&mut self, label: &str) -> Vec<String> {
+        self.nodes()
+            .into_iter()
+            .filter(|node| node.label == label)
+            .map(|node| node.id)
+            .collect()
+    }
+
+    pub fn search_targets(&self) -> Vec<String> {
+        self.rig
+            .requests_of(Call::Search)
+            .into_iter()
+            .map(|request| request.target)
+            .collect()
+    }
+
+    pub fn only_issues_of(&mut self, project: &str) {
+        let rows = self.rows();
+        some(rows.clone());
+        let prefix = format!("{project}-");
+        assert!(
+            rows.iter().all(|key| key.starts_with(&prefix)),
+            "rows {rows:?} are not all {project}'s"
+        );
+    }
 }

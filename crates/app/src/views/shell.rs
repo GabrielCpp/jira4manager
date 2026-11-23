@@ -10,8 +10,8 @@ use j4m_core::snapshot::{MainView, MessageKind, ProjectsView, Screen};
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::views::sign_in::Form;
-use crate::views::{detail_pane, issues_list, send, sidebar, sign_in};
-use crate::widgets::{button, note, region};
+use crate::views::{detail_pane, header, issues_list, sidebar, sign_in};
+use crate::widgets::{note, region};
 use crate::{a11y, strings};
 
 pub struct Shell {
@@ -133,19 +133,9 @@ impl Shell {
         let mut area = v_flex().flex_1().h_full();
         match &main.projects {
             ProjectsView::Failed(message) => {
-                area = area.child(
-                    v_flex()
-                        .p_3()
-                        .gap_2()
-                        .child(
-                            note("projects-error", Role::Alert, message)
-                                .text_color(cx.theme().danger),
-                        )
-                        .child(
-                            button("projects-retry", strings::TRY_AGAIN)
-                                .on_click(send(&self.handle, Intent::RetryProjects)),
-                        ),
-                );
+                area = area.child(div().p_3().child(
+                    note("projects-error", Role::Alert, message).text_color(cx.theme().danger),
+                ));
             }
             ProjectsView::NoProject => {
                 area = area.child(div().p_3().child(note(
@@ -154,7 +144,14 @@ impl Shell {
                     copy::NO_PROJECT,
                 )));
             }
-            ProjectsView::Loading | ProjectsView::Loaded(_) => {
+            ProjectsView::Loading => {
+                area = area.child(div().p_3().child(note(
+                    "main-loading",
+                    Role::Status,
+                    strings::LOADING_PROJECTS,
+                )));
+            }
+            ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
                     area = area.child(issues_list::render(issues, &self.handle, cx));
                 }
@@ -168,7 +165,13 @@ impl Shell {
             .flex_1()
             .w_full()
             .child(sidebar::render(&main.projects, &self.handle, cx))
-            .child(self.main_area(main, cx));
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .child(header::render(main.header.as_ref()))
+                    .child(self.main_area(main, cx)),
+            );
         if let Some(pane) = &main.pane {
             layout = layout.child(detail_pane::render(pane, &self.handle, cx));
         }

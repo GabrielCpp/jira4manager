@@ -59,3 +59,22 @@ fn keyboard_space_on_a_focused_issue_row_opens_the_pane(cx: &mut TestAppContext)
     assert_eq!(ui.selected_rows(), ["CASE-4"]);
     assert!(ui.has("issue-pane"));
 }
+
+#[gpui::test]
+fn keyboard_space_on_a_focused_project_row_switches_to_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("project-OPS");
+    ui.activate("space");
+    assert_eq!(ui.current_projects(), ["OPS"]);
+}
+
+#[gpui::test]
+fn keyboard_arrows_do_not_move_between_project_rows(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("project-CASE");
+    ui.press("down");
+    assert_eq!(ui.focused_id().as_deref(), Some("project-CASE"));
+    ui.press("up");
+    assert_eq!(ui.focused_id().as_deref(), Some("project-CASE"));
+    assert_eq!(ui.current_projects(), ["CASE"]);
+}

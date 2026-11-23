@@ -4,7 +4,7 @@ use gpui::App;
 use gpui::{IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::ProjectsView;
-use j4m_core::{CoreHandle, Intent};
+use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::send;
 use crate::widgets::{button, note, region, row, select};
@@ -24,7 +24,8 @@ pub fn render(projects: &ProjectsView, handle: &Rc<CoreHandle>, cx: &App) -> imp
         ProjectsView::Loaded(entries) => {
             for entry in entries {
                 let id = format!("project-{}", entry.key);
-                let item = row(&id, &entry.name)
+                let label = format!("{} {}", entry.name, entry.key);
+                let item = row(&id, &label)
                     .selected(entry.current)
                     .on_click(send(
                         handle,
@@ -34,11 +35,30 @@ pub fn render(projects: &ProjectsView, handle: &Rc<CoreHandle>, cx: &App) -> imp
                     ))
                     .px_2()
                     .py_1()
-                    .child(entry.name.clone());
+                    .flex()
+                    .gap_2()
+                    .child(entry.name.clone())
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(entry.key.clone()),
+                    );
                 list = list.child(item);
             }
         }
-        ProjectsView::Failed(_) | ProjectsView::NoProject => {}
+        ProjectsView::Failed(message) => {
+            list = list
+                .child(
+                    note("projects-list-error", Role::Alert, message).text_color(cx.theme().danger),
+                )
+                .child(
+                    button("projects-retry", strings::TRY_AGAIN)
+                        .on_click(send(handle, Intent::RetryProjects)),
+                );
+        }
+        ProjectsView::NoProject => {
+            list = list.child(note("projects-none", Role::Status, copy::NO_PROJECT));
+        }
     }
     v_flex()
         .w(gpui::px(240.))

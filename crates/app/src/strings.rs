@@ -27,3 +27,4 @@ pub const PROJECT_LIST: &str = "Project list";
 pub const ISSUE_LIST: &str = "Open issues";
 pub const ISSUE_PANE: &str = "Issue details";
 pub const MESSAGE_SLOT: &str = "Message";
+pub const ISSUES: &str = "Issues";
