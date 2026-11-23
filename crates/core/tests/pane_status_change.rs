@@ -9,7 +9,7 @@ use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
 use j4m_core::test_support::CoreHarness;
-use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
+use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
 use support::{issues_view, main_view, pane_view, row_keys, signed_in};
 
@@ -90,6 +90,20 @@ fn picker_disabled(harness: &CoreHarness) -> bool {
         PickerView::Ready { disabled, .. } => disabled,
         other => panic!("expected a ready picker, got {other:?}"),
     }
+}
+
+fn retry_held(harness: &CoreHarness, call: Call, intent: Intent) -> Held {
+    let held = harness.jira.hold_on(call, "CASE-3");
+    harness.send(intent);
+    held
+}
+
+fn assert_reading_again(harness: &CoreHarness) {
+    assert_eq!(pane_view(harness).body, PaneBody::Loading);
+}
+
+fn assert_loading_statuses(harness: &CoreHarness) {
+    assert_eq!(picker(harness), PickerView::Loading);
 }
 
 fn requests_of(harness: &CoreHarness, call: Call) -> Vec<Recorded> {
@@ -189,7 +203,10 @@ fn a_refused_read_shows_the_status_and_retry_loads_the_issue() {
         panic!("expected a failed pane");
     };
     assert!(error.contains("404"));
-    harness.send(Intent::RetryIssue);
+    let held = retry_held(&harness, Call::ReadIssue, Intent::RetryIssue);
+    assert_reading_again(&harness);
+    held.release();
+    harness.settle();
     assert_eq!(description(&harness), DescriptionView::Empty);
     assert_eq!(requests_of(&harness, Call::ReadIssue).len(), 2);
 }
@@ -368,7 +385,10 @@ fn a_refused_transition_list_names_the_status_and_retry_loads_it_again() {
         panic!("expected a failed picker");
     };
     assert!(error.contains("500"));
-    harness.send(Intent::RetryTransitions);
+    let held = retry_held(&harness, Call::Transitions, Intent::RetryTransitions);
+    assert_loading_statuses(&harness);
+    held.release();
+    harness.settle();
     assert_eq!(
         option_names(&harness),
         vec!["In Progress", "In Review", "Done"]
@@ -564,7 +584,10 @@ fn a_read_with_no_answer_fails_with_could_not_reach_jira_and_retry_loads_it() {
     assert!(error.contains(copy::COULD_NOT_REACH));
     assert!(!error.contains("HTTP"));
     held.release();
-    harness.send(Intent::RetryIssue);
+    let held = retry_held(&harness, Call::ReadIssue, Intent::RetryIssue);
+    assert_reading_again(&harness);
+    held.release();
+    harness.settle();
     assert_eq!(description(&harness), DescriptionView::Empty);
 }
 
@@ -580,7 +603,10 @@ fn a_transition_list_with_no_answer_fails_with_could_not_reach_jira_and_retry_lo
     assert!(error.contains(copy::COULD_NOT_REACH));
     assert!(!error.contains("HTTP"));
     held.release();
-    harness.send(Intent::RetryTransitions);
+    let held = retry_held(&harness, Call::Transitions, Intent::RetryTransitions);
+    assert_loading_statuses(&harness);
+    held.release();
+    harness.settle();
     assert_eq!(
         option_names(&harness),
         vec!["In Progress", "In Review", "Done"]
