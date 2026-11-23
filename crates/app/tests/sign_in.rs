@@ -235,7 +235,8 @@ fn sign_in_keychain_unavailable_names_the_store(cx: &mut TestAppContext) {
     let mut ui = Setup::new().keychain(KeychainMode::Unavailable).open(cx);
     ui.sign_in();
     assert_eq!(ui.label("sign-in-error"), copy::CANNOT_STORE);
-    assert_eq!(ui.rig.config.current().unwrap().last_project, None);
+    assert!(ui.rig.config.current().is_none());
+    assert_eq!(ui.rig.config.saves(), vec![]);
     let held = ui.rig.hold(Call::Myself);
     ui.click("sign-in");
     assert!(!ui.has("sign-in-error"));

@@ -565,7 +565,7 @@ fn no_failed_check_writes_the_config_or_the_keychain() {
 }
 
 #[test]
-fn a_keychain_that_cannot_store_ends_checking_and_keeps_only_the_account() {
+fn a_keychain_that_cannot_store_ends_checking_and_writes_no_config() {
     let harness = CoreHarness::builder()
         .keychain(KeychainMode::Unavailable)
         .start();
@@ -573,12 +573,31 @@ fn a_keychain_that_cannot_store_ends_checking_and_keeps_only_the_account() {
     let view = filled_sign_in(&harness);
     assert_eq!(view.error.as_deref(), Some(copy::CANNOT_STORE));
     assert!(!view.token_marked);
-    let kept = harness.config.current().unwrap();
-    assert_eq!(kept.site, TEST_SITE);
-    assert_eq!(kept.email, TEST_EMAIL);
-    assert_eq!(kept.last_project, None);
+    assert_eq!(harness.config.saves(), vec![]);
+    assert_eq!(harness.config.current(), None);
     assert_eq!(harness.keychain.entries(), Vec::<String>::new());
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+}
+
+#[test]
+fn a_keychain_that_cannot_store_keeps_its_earlier_entry_and_the_earlier_config() {
+    let earlier = j4m_core::Config {
+        site: "https://old.atlassian.net".to_string(),
+        email: "old@example.com".to_string(),
+        last_project: Some("OLD".to_string()),
+        last_view: Some(View::Issues),
+    };
+    let harness = CoreHarness::builder()
+        .keychain(KeychainMode::Unavailable)
+        .config(earlier.clone())
+        .start();
+    harness.keychain.put("T0");
+    harness.sign_in();
+    let view = filled_sign_in(&harness);
+    assert_eq!(view.error.as_deref(), Some(copy::CANNOT_STORE));
+    assert_eq!(harness.config.saves(), vec![]);
+    assert_eq!(harness.config.current(), Some(earlier));
+    assert_eq!(harness.keychain.entries(), ["T0"]);
 }
 
 #[test]

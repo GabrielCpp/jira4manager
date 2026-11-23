@@ -659,7 +659,6 @@ fn an_unwritable_config_leaves_an_earlier_keychain_entry_in_place() {
     assert!(!view.site_marked);
     assert!(!view.token_marked);
     assert_eq!(stored_token(&harness).as_deref(), Some("T0"));
-    assert_eq!(count_of(&harness, StoreCall::Write), 0);
     assert_eq!(message(&harness), None);
 }
 

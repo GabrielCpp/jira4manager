@@ -378,17 +378,27 @@ impl Executor {
         let store = Arc::clone(&self.ports.credentials);
         let config = Arc::clone(&self.ports.config);
         let result = tokio::task::spawn_blocking(move || {
-            config
-                .save(&Config {
-                    site: credentials.site.as_str().to_string(),
-                    email: credentials.email.clone(),
-                    last_project: None,
-                    last_view: None,
-                })
-                .map_err(|_| SaveFailure::Settings)?;
+            let earlier = store.read().ok().flatten();
             store
                 .write(&credentials.token)
-                .map_err(SaveFailure::Keychain)
+                .map_err(SaveFailure::Keychain)?;
+            let saved = config.save(&Config {
+                site: credentials.site.as_str().to_string(),
+                email: credentials.email.clone(),
+                last_project: None,
+                last_view: None,
+            });
+            if saved.is_err() {
+                let restored = match &earlier {
+                    Some(token) => store.write(token),
+                    None => store.delete(),
+                };
+                if let Err(error) = restored {
+                    tracing::warn!(%error, "the earlier keychain entry was not restored");
+                }
+                return Err(SaveFailure::Settings);
+            }
+            Ok(())
         })
         .await
         .unwrap_or(Err(SaveFailure::Keychain(KeychainError::Unavailable)));
