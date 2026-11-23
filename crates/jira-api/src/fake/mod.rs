@@ -54,6 +54,7 @@ struct State {
     world: World,
     log: Vec<Recorded>,
     refusals: Vec<Refuse>,
+    failures: Vec<(Call, JiraError)>,
     holds: Vec<Hold>,
     writes: Option<u16>,
     revoked: bool,
@@ -105,6 +106,7 @@ impl FakeJira {
                 world,
                 log: Vec::new(),
                 refusals: Vec::new(),
+                failures: Vec::new(),
                 holds: Vec::new(),
                 writes: None,
                 revoked: false,
@@ -140,6 +142,10 @@ impl FakeJira {
             target: Some(target.to_owned()),
             status,
         });
+    }
+
+    pub fn fail_next(&self, call: Call, error: JiraError) {
+        self.lock().failures.push((call, error));
     }
 
     pub fn refuse_writes(&self, status: u16) {
@@ -199,18 +205,15 @@ impl FakeJira {
         self.lock().log.clear();
     }
 
-    pub async fn run<F>(
+    async fn admit(
         &self,
         call: Option<Call>,
         target: &str,
         detail: &str,
         write: bool,
-        op: F,
-    ) -> Outcome
-    where
-        F: FnOnce(&mut World) -> Outcome,
-    {
-        let (gates, delay, planned) = {
+        failures: bool,
+    ) -> Admission {
+        let (gates, delay, admission) = {
             let mut state = self.lock();
             if let Some(call) = call {
                 state.log.push(Recorded {
@@ -219,6 +222,10 @@ impl FakeJira {
                     detail: detail.to_owned(),
                 });
             }
+            let failure = call
+                .filter(|_| failures)
+                .and_then(|c| state.failures.iter().position(|(wanted, _)| *wanted == c))
+                .map(|at| state.failures.remove(at).1);
             let planned = if state.revoked {
                 Some(401)
             } else if let Some(at) = call.and_then(|c| {
@@ -233,6 +240,11 @@ impl FakeJira {
             } else {
                 None
             };
+            let admission = match (failure, planned) {
+                (Some(error), _) => Admission::Fail(error),
+                (None, Some(status)) => Admission::Refuse(status),
+                (None, None) => Admission::Go,
+            };
             state.holds.retain(|h| !*h.gate.borrow());
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
@@ -240,7 +252,7 @@ impl FakeJira {
                 .filter(|h| Some(h.call) == call && matches_target(h.target.as_ref(), target))
                 .map(|h| h.gate.clone())
                 .collect();
-            (gates, state.delay, planned)
+            (gates, state.delay, admission)
         };
         for mut gate in gates {
             if gate.wait_for(|open| *open).await.is_err() {
@@ -252,10 +264,24 @@ impl FakeJira {
         } else if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        if let Some(status) = planned {
-            return Err(refusal_for(status));
+        admission
+    }
+
+    pub async fn run<F>(
+        &self,
+        call: Option<Call>,
+        target: &str,
+        detail: &str,
+        write: bool,
+        op: F,
+    ) -> Outcome
+    where
+        F: FnOnce(&mut World) -> Outcome,
+    {
+        match self.admit(call, target, detail, write, false).await {
+            Admission::Refuse(status) => Err(refusal_for(status)),
+            Admission::Fail(_) | Admission::Go => op(&mut self.lock().world),
         }
-        op(&mut self.lock().world)
     }
 
     async fn typed<T: DeserializeOwned>(
@@ -265,12 +291,20 @@ impl FakeJira {
         detail: &str,
         op: impl FnOnce(&mut World) -> Outcome,
     ) -> Result<T, JiraError> {
-        let answer = self
-            .run(Some(call), target, detail, false, op)
-            .await
-            .map_err(|refusal| into_error(&refusal))?;
+        let answer = match self.admit(Some(call), target, detail, false, true).await {
+            Admission::Fail(error) => return Err(error),
+            Admission::Refuse(status) => Err(refusal_for(status)),
+            Admission::Go => op(&mut self.lock().world),
+        }
+        .map_err(|refusal| into_error(&refusal))?;
         serde_json::from_value(answer.body).map_err(|e| JiraError::Decode(e.to_string()))
     }
+}
+
+enum Admission {
+    Go,
+    Refuse(u16),
+    Fail(JiraError),
 }
 
 fn into_error(refusal: &Refusal) -> JiraError {

@@ -1,16 +1,19 @@
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use reqwest::dns::Resolve;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::credentials::Credentials;
-use crate::error::JiraError;
+use crate::dns::SystemLookup;
+use crate::error::{JiraError, NoSuchHost};
 use crate::model::{
     CreatableTypes, IssueDetail, IssueStatus, IssueType, Myself, ProjectPage, SearchPage,
     Transition, Transitions,
@@ -36,10 +39,28 @@ impl fmt::Debug for HttpJira {
 
 #[must_use]
 pub fn default_client() -> reqwest::Client {
+    client_resolving_with(Arc::new(SystemLookup))
+}
+
+#[must_use]
+pub fn client_resolving_with<R: Resolve + 'static>(resolver: Arc<R>) -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent("jira4manager")
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(resolver)
         .build()
         .unwrap_or_default()
+}
+
+fn names_no_host(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(link) = source {
+        if link.is::<NoSuchHost>() {
+            return true;
+        }
+        source = link.source();
+    }
+    false
 }
 
 #[derive(Deserialize, Default)]
@@ -94,9 +115,14 @@ impl HttpJira {
             if let Some(body) = body {
                 builder = builder.json(body);
             }
-            let response = builder.send().await.map_err(|_| {
-                tracing::debug!(method = %method, path, "jira unreachable");
-                JiraError::Unreachable
+            let response = builder.send().await.map_err(|error| {
+                if names_no_host(&error) {
+                    tracing::debug!(method = %method, path, "jira host not found");
+                    JiraError::NoSuchHost
+                } else {
+                    tracing::debug!(method = %method, path, "jira unreachable");
+                    JiraError::Unreachable
+                }
             })?;
             let status = response.status();
             tracing::debug!(method = %method, path, status = status.as_u16(), "jira answered");
@@ -162,7 +188,16 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, JiraError>
 #[async_trait]
 impl JiraApi for HttpJira {
     async fn myself(&self) -> Result<Myself, JiraError> {
-        self.read("/rest/api/3/myself", &[]).await
+        let response = self
+            .send(Method::GET, "/rest/api/3/myself", &[], None, Retry::Never)
+            .await?;
+        if response.status() != StatusCode::OK {
+            return Err(JiraError::Status {
+                code: response.status().as_u16(),
+                messages: Vec::new(),
+            });
+        }
+        decode(response).await
     }
 
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {

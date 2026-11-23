@@ -745,6 +745,30 @@ async fn refusals_record_and_apply_once() {
 }
 
 #[tokio::test]
+async fn fail_next_fails_one_call_with_the_given_error_then_answers() {
+    let fake = FakeJira::mockup_world();
+    fake.fail_next(Call::Myself, JiraError::NoSuchHost);
+    fake.fail_next(Call::Myself, JiraError::Unreachable);
+
+    assert_eq!(fake.myself().await.unwrap_err(), JiraError::NoSuchHost);
+    assert_eq!(fake.myself().await.unwrap_err(), JiraError::Unreachable);
+    assert!(fake.myself().await.is_ok());
+    assert_eq!(fake.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn fail_next_waits_for_its_own_call() {
+    let fake = FakeJira::mockup_world();
+    fake.fail_next(Call::Transitions, JiraError::Unreachable);
+
+    assert!(fake.myself().await.is_ok());
+    assert_eq!(
+        fake.transitions("CASE-1").await.unwrap_err(),
+        JiraError::Unreachable
+    );
+}
+
+#[tokio::test]
 async fn revoke_answers_401_until_restore() {
     let fake = FakeJira::mockup_world();
     fake.revoke();

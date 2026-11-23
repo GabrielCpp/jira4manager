@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    Credentials, HttpJira, JiraApi, JiraError, LoopbackHttp, OpenIssuesQuery, Site, Token,
-    default_client,
+    Credentials, HttpJira, JiraApi, JiraError, LoopbackHttp, NoSuchHost, OpenIssuesQuery, Site,
+    Token, client_resolving_with, default_client,
 };
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -328,20 +329,6 @@ async fn myself_a_401_with_an_empty_body_is_a_status_without_messages() {
 }
 
 #[tokio::test]
-async fn myself_an_unreadable_body_is_a_decode_error() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/rest/api/3/myself"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
-        .mount(&server)
-        .await;
-
-    let error = client_for(&server).myself().await.unwrap_err();
-
-    assert!(matches!(error, JiraError::Decode(_)));
-}
-
-#[tokio::test]
 async fn myself_a_closed_port_is_unreachable() {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -359,44 +346,189 @@ async fn myself_a_closed_port_is_unreachable() {
     assert_eq!(error, JiraError::Unreachable);
 }
 
-fn rate_limited() -> ResponseTemplate {
-    ResponseTemplate::new(429).insert_header("Retry-After", "1")
-}
-
-#[tokio::test(start_paused = true)]
-async fn myself_retries_a_429_up_to_four_attempts() {
+async fn myself_answered_with(answer: ResponseTemplate) -> Result<jira_api::Myself, JiraError> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/rest/api/3/myself"))
-        .respond_with(rate_limited())
+        .respond_with(answer)
         .mount(&server)
         .await;
+    let outcome = client_for(&server).myself().await;
+    assert_eq!(count(&server).await, 1);
+    outcome
+}
 
-    let error = client_for(&server).myself().await.unwrap_err();
+#[tokio::test]
+async fn myself_a_body_that_is_not_a_jira_account_is_a_decode_error() {
+    let answers = [
+        ResponseTemplate::new(200).set_body_string("<html>not json</html>"),
+        ResponseTemplate::new(200),
+        ResponseTemplate::new(200).set_body_json(json!([])),
+        ResponseTemplate::new(200).set_body_json(json!({"accountId": "x"})),
+        ResponseTemplate::new(200).set_body_json(json!({"displayName": "Ana"})),
+        ResponseTemplate::new(200).set_body_json(json!({"accountId": 5, "displayName": "Ana"})),
+        ResponseTemplate::new(200).set_body_json(json!({"accountId": "x", "displayName": null})),
+    ];
+    for answer in answers {
+        let error = myself_answered_with(answer).await.unwrap_err();
+
+        assert!(matches!(error, JiraError::Decode(_)), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn myself_a_404_is_a_status_without_messages() {
+    let error = myself_answered_with(ResponseTemplate::new(404))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Status {
+            code: 404,
+            messages: vec![]
+        }
+    );
+}
+
+#[tokio::test]
+async fn myself_any_status_but_200_is_returned_with_its_code() {
+    for code in [
+        201, 202, 204, 206, 301, 302, 303, 307, 308, 400, 401, 402, 403, 404, 408, 418, 429, 500,
+        502, 503, 504,
+    ] {
+        let answer = ResponseTemplate::new(code).set_body_json(fixture("session/myself.json"));
+
+        let error = myself_answered_with(answer).await.unwrap_err();
+
+        assert_eq!(error.status_code(), Some(code), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn myself_a_429_is_returned_at_once_even_with_a_retry_after() {
+    let error = myself_answered_with(ResponseTemplate::new(429).insert_header("Retry-After", "1"))
+        .await
+        .unwrap_err();
 
     assert_eq!(error.status_code(), Some(429));
-    assert_eq!(count(&server).await, 4);
 }
 
-#[tokio::test(start_paused = true)]
-async fn myself_a_429_then_success_returns_the_answer() {
+#[tokio::test]
+async fn myself_a_redirect_is_not_followed() {
+    let elsewhere = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(json_answer("session/myself.json"))
+        .mount(&elsewhere)
+        .await;
+    let target = format!("{}/rest/api/3/myself", elsewhere.uri());
+    for code in [301, 302, 303, 307, 308] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/myself"))
+            .respond_with(ResponseTemplate::new(code).insert_header("Location", target.as_str()))
+            .mount(&server)
+            .await;
+
+        let error = client_for(&server).myself().await.unwrap_err();
+
+        assert_eq!(error.status_code(), Some(code), "{code}");
+        assert_eq!(count(&server).await, 1);
+    }
+    assert_eq!(count(&elsewhere).await, 0);
+}
+
+#[tokio::test]
+async fn a_redirect_on_any_other_call_is_not_followed() {
+    let elsewhere = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(json_answer("session/projects-page-1.json"))
+        .mount(&elsewhere)
+        .await;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/rest/api/3/myself"))
-        .respond_with(rate_limited())
-        .up_to_n_times(2)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/rest/api/3/myself"))
-        .respond_with(json_answer("session/myself.json"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{}/x", elsewhere.uri()).as_str()),
+        )
         .mount(&server)
         .await;
 
-    let me = client_for(&server).myself().await.unwrap();
+    let error = client_for(&server).projects_page(0).await.unwrap_err();
 
-    assert_eq!(me.display_name, "Ana Ruiz");
-    assert_eq!(count(&server).await, 3);
+    assert_eq!(error.status_code(), Some(302));
+    assert_eq!(count(&elsewhere).await, 0);
+}
+
+#[tokio::test]
+async fn myself_a_tls_failure_is_unreachable() {
+    let server = MockServer::start().await;
+    let port = server.address().port();
+    let site = Site::parse(&format!("https://localhost:{port}"), LoopbackHttp::Refused).unwrap();
+    let jira = HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        default_client(),
+    );
+
+    let error = jira.myself().await.unwrap_err();
+
+    assert_eq!(error, JiraError::Unreachable);
+}
+
+struct Stub(fn() -> Box<dyn std::error::Error + Send + Sync>);
+
+impl Resolve for Stub {
+    fn resolve(&self, _name: Name) -> Resolving {
+        let error = (self.0)();
+        Box::pin(async move { Err::<Addrs, _>(error) })
+    }
+}
+
+async fn myself_through(stub: Stub) -> JiraError {
+    let site = Site::parse("acme-labs", LoopbackHttp::Refused).unwrap();
+    let jira = HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        client_resolving_with(Arc::new(stub)),
+    );
+    jira.myself().await.unwrap_err()
+}
+
+#[tokio::test]
+async fn myself_a_resolver_that_says_no_such_host_is_no_such_host() {
+    let error = myself_through(Stub(|| Box::new(NoSuchHost))).await;
+
+    assert_eq!(error, JiraError::NoSuchHost);
+    assert_eq!(error.status_code(), None);
+}
+
+#[tokio::test]
+async fn myself_a_resolver_that_fails_otherwise_is_unreachable() {
+    let error = myself_through(Stub(|| {
+        Box::new(io::Error::other("Temporary failure in name resolution"))
+    }))
+    .await;
+
+    assert_eq!(error, JiraError::Unreachable);
+}
+
+#[tokio::test]
+async fn the_system_resolver_fails_a_missing_name_without_a_status() {
+    let site = Site::parse("https://no-such-host.invalid", LoopbackHttp::Refused).unwrap();
+    let jira = HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        default_client(),
+    );
+
+    let error = jira.myself().await.unwrap_err();
+
+    assert!(
+        matches!(error, JiraError::NoSuchHost | JiraError::Unreachable),
+        "{error:?}"
+    );
+}
+
+fn rate_limited() -> ResponseTemplate {
+    ResponseTemplate::new(429).insert_header("Retry-After", "1")
 }
 
 #[tokio::test(start_paused = true)]
