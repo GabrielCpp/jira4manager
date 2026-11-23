@@ -35,6 +35,7 @@ pub enum MessageKind {
 pub struct MessageView {
     pub text: String,
     pub kind: MessageKind,
+    pub browse: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +156,10 @@ pub enum Intent {
         key: String,
         status_id: String,
     },
+    OpenInBrowser {
+        key: String,
+    },
+    DismissMessage,
     SignOut,
 }
 

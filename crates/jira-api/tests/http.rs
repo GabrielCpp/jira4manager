@@ -22,6 +22,13 @@ fn fixture(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
+fn raw_answer(status: u16, name: &str) -> ResponseTemplate {
+    let file = format!("{}/fixtures/jira/{name}", env!("CARGO_MANIFEST_DIR"));
+    ResponseTemplate::new(status)
+        .insert_header("content-type", "application/json")
+        .set_body_string(std::fs::read_to_string(file).unwrap())
+}
+
 fn basic() -> String {
     format!("Basic {}", STANDARD.encode(format!("{EMAIL}:{TOKEN}")))
 }
@@ -307,6 +314,81 @@ async fn transitions_lists_each_with_its_target_and_screen_flag() {
 }
 
 #[tokio::test]
+async fn transitions_decode_the_screen_fields_in_screen_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .and(query_param("expand", "transitions.fields"))
+        .respond_with(raw_answer(200, "issues/transitions-fields.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let all = client_for(&server).transitions("CASE-3").await.unwrap();
+
+    let to_fill: Vec<Vec<(&str, &str)>> = all
+        .iter()
+        .map(|t| {
+            t.fields_to_fill()
+                .into_iter()
+                .map(|f| (f.id.as_str(), f.name.as_str()))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        to_fill,
+        [
+            vec![],
+            vec![("resolution", "Resolution")],
+            vec![
+                ("customfield_10020", "Sprint"),
+                ("components", "Components")
+            ]
+        ]
+    );
+    let optional = &all[2].fields[1];
+    assert_eq!(
+        (optional.id.as_str(), optional.required),
+        ("assignee", false)
+    );
+    assert!(all[2].fields[2].has_default_value);
+    assert_eq!(all[0].fields.len(), 0);
+}
+
+#[tokio::test]
+async fn run_transition_a_400_carries_each_field_error_in_body_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .respond_with(raw_answer(400, "errors/transition-field-error.json"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .run_transition("CASE-3", "31")
+        .await
+        .unwrap_err();
+
+    let JiraError::Status {
+        code: 400, fields, ..
+    } = error
+    else {
+        panic!("expected a 400 status");
+    };
+    let seen: Vec<_> = fields
+        .iter()
+        .map(|f| (f.id.as_str(), f.text.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("resolution", "Resolution is required."),
+            ("customfield_10020", "Sprint is required.")
+        ]
+    );
+}
+
+#[tokio::test]
 async fn run_transition_posts_the_id_and_accepts_204() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -342,10 +424,10 @@ async fn run_transition_a_refusal_carries_jiras_message() {
 
     assert_eq!(
         error,
-        JiraError::Status {
-            code: 400,
-            messages: vec!["Transition id '99' is not valid for this issue.".into()]
-        }
+        JiraError::status(
+            400,
+            vec!["Transition id '99' is not valid for this issue.".into()]
+        )
     );
 }
 
@@ -360,13 +442,7 @@ async fn myself_a_401_with_an_empty_body_is_a_status_without_messages() {
 
     let error = client_for(&server).myself().await.unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::Status {
-            code: 401,
-            messages: vec![]
-        }
-    );
+    assert_eq!(error, JiraError::status(401, vec![]));
     assert_eq!(error.status_code(), Some(401));
 }
 
@@ -424,13 +500,7 @@ async fn myself_a_404_is_a_status_without_messages() {
         .await
         .unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::Status {
-            code: 404,
-            messages: vec![]
-        }
-    );
+    assert_eq!(error, JiraError::status(404, vec![]));
 }
 
 #[tokio::test]

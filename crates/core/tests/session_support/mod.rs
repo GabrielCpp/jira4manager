@@ -40,10 +40,7 @@ pub fn relaunched(jira: &FakeJira, last_project: Option<&str>) -> CoreHarness {
 }
 
 pub fn status_error(code: u16) -> JiraError {
-    JiraError::Status {
-        code,
-        messages: Vec::new(),
-    }
+    JiraError::status(code, Vec::new())
 }
 
 pub fn message(harness: &CoreHarness) -> Option<MessageView> {

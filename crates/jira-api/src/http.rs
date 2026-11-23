@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
-use crate::error::{JiraError, NoSuchHost};
+use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
     CreatableTypes, IssueDetail, IssueStatus, IssueType, Myself, ProjectPage, SearchPage,
     Transition, Transitions,
@@ -68,6 +68,8 @@ fn names_no_host(error: &reqwest::Error) -> bool {
 struct ErrorBody {
     #[serde(default)]
     error_messages: Vec<String>,
+    #[serde(default, deserialize_with = "crate::ordered::entries")]
+    errors: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,17 +183,18 @@ async fn refusal(status: StatusCode, response: Response) -> JiraError {
             retry_after: retry_after(&response),
         };
     }
-    let messages = match response.bytes().await {
-        Ok(bytes) => {
-            serde_json::from_slice::<ErrorBody>(&bytes)
-                .unwrap_or_default()
-                .error_messages
-        }
-        Err(_) => Vec::new(),
+    let body = match response.bytes().await {
+        Ok(bytes) => serde_json::from_slice::<ErrorBody>(&bytes).unwrap_or_default(),
+        Err(_) => ErrorBody::default(),
     };
     JiraError::Status {
         code: status.as_u16(),
-        messages,
+        messages: body.error_messages,
+        fields: body
+            .errors
+            .into_iter()
+            .map(|(id, text)| FieldError { id, text })
+            .collect(),
     }
 }
 
@@ -207,10 +210,7 @@ impl JiraApi for HttpJira {
             .send(Method::GET, "/rest/api/3/myself", &[], None, Retry::Never)
             .await?;
         if response.status() != StatusCode::OK {
-            return Err(JiraError::Status {
-                code: response.status().as_u16(),
-                messages: Vec::new(),
-            });
+            return Err(JiraError::status(response.status().as_u16(), Vec::new()));
         }
         decode(response).await
     }

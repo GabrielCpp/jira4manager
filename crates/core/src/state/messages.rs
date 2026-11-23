@@ -15,12 +15,21 @@ impl Messages {
         self.current = Some(MessageView {
             text: text.into(),
             kind,
+            browse: None,
         });
         let duration = match kind {
             MessageKind::Confirmation => CONFIRMATION_TIME,
             MessageKind::Failure => FAILURE_TIME,
         };
         (self.generation, duration)
+    }
+
+    pub fn show_browse(&mut self, text: impl Into<String>, key: &str) -> (u64, Duration) {
+        let shown = self.show(text, MessageKind::Failure);
+        if let Some(message) = self.current.as_mut() {
+            message.browse = Some(key.to_owned());
+        }
+        shown
     }
 
     pub fn expire(&mut self, generation: u64) {

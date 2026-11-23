@@ -27,10 +27,7 @@ mod tests {
     use super::*;
 
     fn status(code: u16) -> JiraError {
-        JiraError::Status {
-            code,
-            messages: Vec::new(),
-        }
+        JiraError::status(code, Vec::new())
     }
 
     #[test]

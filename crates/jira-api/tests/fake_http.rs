@@ -313,6 +313,40 @@ async fn reading_and_transitioning_an_issue() {
 }
 
 #[tokio::test]
+async fn a_screened_transition_lists_its_fields_and_refuses_with_the_field_key() {
+    let (fake, app) = app();
+    fake.transition_screen("Done");
+    let (_, list) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-1/transitions?expand=transitions.fields",
+        None,
+    )
+    .await;
+    let done = list["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["to"]["name"] == json!("Done"))
+        .unwrap();
+    assert_eq!(done["fields"]["resolution"]["name"], json!("Resolution"));
+    assert_eq!(done["fields"]["resolution"]["required"], json!(true));
+    let id = done["id"].as_str().unwrap().to_owned();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue/CASE-1/transitions",
+        Some(json!({"transition": {"id": id}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["errors"]["resolution"],
+        json!("Resolution is required.")
+    );
+}
+
+#[tokio::test]
 async fn creating_and_editing_over_http() {
     let (_, app) = app();
     let (status, created) = send(

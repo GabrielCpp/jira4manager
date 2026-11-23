@@ -11,7 +11,10 @@ use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView
 use j4m_core::test_support::CoreHarness;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
-use support::{issues_view, main_view, pane_view, row_keys, signed_in};
+use support::{
+    issues_view, main_view, option_names, pane_view, pick_status, picker, picker_disabled,
+    ready_with, requests_of, row_keys, select, signed_in,
+};
 
 const IN_PROGRESS: &str = "20001";
 const DONE: &str = "20003";
@@ -23,25 +26,6 @@ fn settled(harness: CoreHarness) -> CoreHarness {
 
 fn ready() -> CoreHarness {
     settled(signed_in())
-}
-
-fn ready_with(jira: FakeJira) -> CoreHarness {
-    let harness = CoreHarness::builder().jira(jira).start();
-    harness.sign_in();
-    settled(harness)
-}
-
-fn select(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::SelectIssue {
-        key: key.to_string(),
-    });
-}
-
-fn pick(harness: &CoreHarness, key: &str, status_id: &str) {
-    harness.send(Intent::PickStatus {
-        key: key.to_string(),
-        status_id: status_id.to_string(),
-    });
 }
 
 fn rows(harness: &CoreHarness) -> Vec<RowView> {
@@ -68,28 +52,8 @@ fn shown(harness: &CoreHarness) -> (DescriptionView, PickerView) {
     }
 }
 
-fn picker(harness: &CoreHarness) -> PickerView {
-    shown(harness).1
-}
-
 fn description(harness: &CoreHarness) -> DescriptionView {
     shown(harness).0
-}
-
-fn option_names(harness: &CoreHarness) -> Vec<String> {
-    match picker(harness) {
-        PickerView::Ready { options, .. } => {
-            options.into_iter().map(|option| option.name).collect()
-        }
-        other => panic!("expected a ready picker, got {other:?}"),
-    }
-}
-
-fn picker_disabled(harness: &CoreHarness) -> bool {
-    match picker(harness) {
-        PickerView::Ready { disabled, .. } => disabled,
-        other => panic!("expected a ready picker, got {other:?}"),
-    }
 }
 
 fn retry_held(harness: &CoreHarness, call: Call, intent: Intent) -> Held {
@@ -104,15 +68,6 @@ fn assert_reading_again(harness: &CoreHarness) {
 
 fn assert_loading_statuses(harness: &CoreHarness) {
     assert_eq!(picker(harness), PickerView::Loading);
-}
-
-fn requests_of(harness: &CoreHarness, call: Call) -> Vec<Recorded> {
-    harness
-        .jira
-        .requests()
-        .into_iter()
-        .filter(|request| request.call == call)
-        .collect()
 }
 
 fn message_text(harness: &CoreHarness) -> Option<String> {
@@ -354,7 +309,7 @@ fn the_picker_lists_each_status_once_in_jiras_order_without_the_current_one() {
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
     assert_eq!(option_names(&harness), vec!["In Progress", "Done"]);
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     let sent = requests_of(&harness, Call::RunTransition);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].detail, "21");
@@ -412,7 +367,7 @@ fn picking_a_status_shows_it_at_once_and_blocks_a_second_pick() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::RunTransition, "CASE-3");
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     let row_now = row(&harness, "CASE-3");
     assert_eq!(row_now.status, "In Progress");
     assert!(row_now.saving);
@@ -420,7 +375,7 @@ fn picking_a_status_shows_it_at_once_and_blocks_a_second_pick() {
     assert_eq!(pane.status, "In Progress");
     assert!(pane.saving);
     assert!(picker_disabled(&harness));
-    pick(&harness, "CASE-3", DONE);
+    pick_status(&harness, "CASE-3", DONE);
     assert_eq!(requests_of(&harness, Call::RunTransition).len(), 1);
     assert_eq!(row(&harness, "CASE-3").status, "In Progress");
     drop(held);
@@ -431,7 +386,7 @@ fn saving_survives_closing_the_pane_and_moving_to_another_row() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::RunTransition, "CASE-3");
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     harness.send(Intent::ClosePane);
     let closed = row(&harness, "CASE-3");
     assert!(closed.saving);
@@ -455,7 +410,7 @@ fn saving_survives_a_project_switch_and_finishes_on_return() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::RunTransition, "CASE-3");
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     harness.send(Intent::SelectProject {
         key: "CASE1".to_string(),
     });
@@ -478,7 +433,7 @@ fn a_confirmed_change_is_read_back_and_shown_in_the_row_and_the_pane() {
     let harness = ready();
     select(&harness, "CASE-3");
     harness.jira.clear_requests();
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     let writes: Vec<Recorded> = harness
         .jira
         .requests()
@@ -514,7 +469,7 @@ fn a_confirmed_change_is_read_back_and_shown_in_the_row_and_the_pane() {
 fn a_done_status_keeps_the_issue_on_screen() {
     let harness = ready();
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", DONE);
+    pick_status(&harness, "CASE-3", DONE);
     let row_now = row(&harness, "CASE-3");
     assert_eq!(row_now.status, "Done");
     assert!(!row_now.saving);
@@ -529,7 +484,7 @@ fn a_refused_change_restores_the_status_and_names_the_issue_for_4_2_seconds() {
     harness
         .jira
         .refuse_next_on(Call::RunTransition, "CASE-3", 400);
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     assert_restored_to_do(&harness, "CASE-3");
     let message = failure_message(&harness);
     assert!(message.contains("CASE-3"));
@@ -545,7 +500,7 @@ fn a_transition_with_no_answer_is_restored_after_30_seconds_and_never_retried() 
     let harness = ready();
     let held = harness.jira.hold_on(Call::RunTransition, "CASE-3");
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     assert!(row(&harness, "CASE-3").saving);
     harness.advance(copy::NO_ANSWER_TIME);
     assert_restored_to_do(&harness, "CASE-3");
@@ -565,7 +520,7 @@ fn a_failed_read_back_is_unconfirmed_and_leaves_the_last_known_status() {
     let harness = ready();
     select(&harness, "CASE-3");
     harness.jira.refuse_next_on(Call::ReadStatus, "CASE-3", 500);
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     assert_restored_to_do(&harness, "CASE-3");
     let message = failure_message(&harness);
     assert!(message.contains("CASE-3"));
@@ -620,7 +575,7 @@ fn a_read_back_with_no_answer_is_unconfirmed_without_an_http_status() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::ReadStatus, "CASE-3");
     select(&harness, "CASE-3");
-    pick(&harness, "CASE-3", IN_PROGRESS);
+    pick_status(&harness, "CASE-3", IN_PROGRESS);
     assert!(row(&harness, "CASE-3").saving);
     harness.advance(copy::NO_ANSWER_TIME);
     assert_restored_to_do(&harness, "CASE-3");

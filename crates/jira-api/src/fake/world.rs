@@ -314,6 +314,19 @@ pub struct Answer {
     pub body: Value,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenKind {
+    Required,
+    Optional,
+    Defaulted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub target: String,
+    pub kind: ScreenKind,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub status: u16,
@@ -345,6 +358,19 @@ impl Refusal {
             .map(|list| {
                 list.iter()
                     .filter_map(|m| m.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn fields(&self) -> Vec<(String, String)> {
+        self.body
+            .get("errors")
+            .and_then(Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(id, text)| text.as_str().map(|t| (id.clone(), t.to_owned())))
                     .collect()
             })
             .unwrap_or_default()
@@ -652,7 +678,7 @@ pub struct Offer {
 pub struct World {
     pub projects: Vec<ProjectDef>,
     pub issues: Vec<IssueRec>,
-    pub transition_screen: Option<String>,
+    pub transition_screen: Option<Screen>,
     pub offers: BTreeMap<String, Vec<Offer>>,
     pub subtasks: bool,
     counters: BTreeMap<String, u32>,
@@ -1349,26 +1375,37 @@ impl World {
             .offers_for(issue)
             .iter()
             .map(|offer| {
-                json!({
+                let screen = self.screen_for(&offer.target);
+                let mut transition = json!({
                     "id": offer.id,
                     "name": offer.target,
                     "to": def.status(&offer.target),
-                    "hasScreen": self.has_screen(&offer.target),
+                    "hasScreen": screen.is_some(),
                     "isAvailable": true,
                     "isGlobal": false,
                     "isInitial": false,
                     "isConditional": false,
                     "isLooped": false,
-                })
+                });
+                if let Some(screen) = screen {
+                    transition["fields"] = json!({
+                        "resolution": {
+                            "name": "Resolution",
+                            "required": screen.kind != ScreenKind::Optional,
+                            "hasDefaultValue": screen.kind == ScreenKind::Defaulted,
+                        }
+                    });
+                }
+                transition
             })
             .collect();
         ok(json!({"transitions": list}))
     }
 
-    fn has_screen(&self, target: &str) -> bool {
+    fn screen_for(&self, target: &str) -> Option<&Screen> {
         self.transition_screen
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case(target))
+            .as_ref()
+            .filter(|screen| screen.target.eq_ignore_ascii_case(target))
     }
 
     pub fn run_transition(&mut self, key: &str, id: &str) -> Outcome {
@@ -1383,7 +1420,10 @@ impl World {
                     &format!("Transition id '{id}' is not valid for this issue."),
                 )
             })?;
-        if self.has_screen(&offer.target) {
+        if self
+            .screen_for(&offer.target)
+            .is_some_and(|screen| screen.kind == ScreenKind::Required)
+        {
             return Err(field_error("resolution", "Resolution is required."));
         }
         let at = self.tick();

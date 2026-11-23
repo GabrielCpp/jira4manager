@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
-use jira_api::Status;
+use jira_api::{ScreenField, Status};
 
 #[derive(Debug, Clone)]
 pub struct Change {
     pub chosen: Status,
+    pub fields: Vec<ScreenField>,
 }
 
 #[derive(Debug, Default)]

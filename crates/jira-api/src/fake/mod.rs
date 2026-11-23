@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 
-use crate::error::JiraError;
+use crate::error::{FieldError, JiraError};
 use crate::model::{CreatableTypes, IssueDetail, IssueStatus, IssueType};
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions};
 use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
@@ -16,7 +16,7 @@ pub mod jql;
 pub mod scenarios;
 pub mod world;
 
-pub use world::{Answer, Outcome, Refusal, World};
+pub use world::{Answer, Outcome, Refusal, Screen, ScreenKind, World};
 
 const NEVER: Duration = Duration::from_secs(30);
 
@@ -210,7 +210,14 @@ impl FakeJira {
     }
 
     pub fn transition_screen(&self, name: &str) {
-        self.lock().world.transition_screen = Some(name.to_owned());
+        self.screen(name, ScreenKind::Required);
+    }
+
+    pub fn screen(&self, name: &str, kind: ScreenKind) {
+        self.lock().world.transition_screen = Some(Screen {
+            target: name.to_owned(),
+            kind,
+        });
     }
 
     pub fn clear_transition_screen(&self) {
@@ -385,6 +392,11 @@ fn into_error(refusal: &Refusal) -> JiraError {
     JiraError::Status {
         code: refusal.status,
         messages: refusal.messages(),
+        fields: refusal
+            .fields()
+            .into_iter()
+            .map(|(id, text)| FieldError { id, text })
+            .collect(),
     }
 }
 

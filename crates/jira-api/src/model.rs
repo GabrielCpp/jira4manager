@@ -152,7 +152,7 @@ pub struct IssueStatus {
     pub fields: StatusFields,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transition {
     pub id: String,
@@ -162,13 +162,59 @@ pub struct Transition {
     pub has_screen: bool,
     #[serde(default = "available")]
     pub is_available: bool,
+    #[serde(default, deserialize_with = "screen_fields")]
+    pub fields: Vec<ScreenField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenField {
+    pub id: String,
+    pub name: String,
+    pub required: bool,
+    pub has_default_value: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenFieldBody {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    required: bool,
+    #[serde(default)]
+    has_default_value: bool,
+}
+
+fn screen_fields<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ScreenField>, D::Error> {
+    let entries = crate::ordered::entries::<D, ScreenFieldBody>(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .map(|(id, body)| ScreenField {
+            id,
+            name: body.name,
+            required: body.required,
+            has_default_value: body.has_default_value,
+        })
+        .collect())
+}
+
+impl Transition {
+    #[must_use]
+    pub fn fields_to_fill(&self) -> Vec<&ScreenField> {
+        self.fields
+            .iter()
+            .filter(|field| field.required && !field.has_default_value)
+            .collect()
+    }
 }
 
 fn available() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Transitions {
     pub transitions: Vec<Transition>,
 }

@@ -57,10 +57,7 @@ pub fn some<T>(items: impl IntoIterator<Item = T>) {
 }
 
 pub fn http_error(code: u16) -> JiraError {
-    JiraError::Status {
-        code,
-        messages: Vec::new(),
-    }
+    JiraError::status(code, Vec::new())
 }
 
 pub fn saved_config(project: Option<&str>) -> Config {

@@ -340,6 +340,7 @@ fn the_signed_in_confirmation_shows_for_2_6_seconds() {
     let shown = Some(MessageView {
         text: copy::signed_in(SITE_HOST, "Ana Ruiz"),
         kind: MessageKind::Confirmation,
+        browse: None,
     });
     assert_eq!(message(&harness), shown);
     harness.advance(Duration::from_millis(2500));

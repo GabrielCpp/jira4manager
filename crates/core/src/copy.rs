@@ -33,13 +33,25 @@ pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
 
 #[must_use]
-pub fn empty_fields(names: &[&str]) -> String {
-    let list = match names {
+pub fn and_list(names: &[&str]) -> String {
+    match names {
         [] => String::new(),
         [only] => (*only).to_string(),
         [head @ .., last] => format!("{} and {last}", head.join(", ")),
-    };
-    format!("Fill in the {list}.")
+    }
+}
+
+#[must_use]
+pub fn empty_fields(names: &[&str]) -> String {
+    format!("Fill in the {}.", and_list(names))
+}
+
+#[must_use]
+pub fn screen_fields(key: &str, status: &str, names: &[&str]) -> String {
+    format!(
+        "Jira asks for {} to move {key} to {status}.",
+        and_list(names)
+    )
 }
 
 #[must_use]
@@ -136,10 +148,7 @@ mod tests {
 
     #[test]
     fn a_status_error_names_its_code_and_a_429_names_429() {
-        let status = JiraError::Status {
-            code: 500,
-            messages: Vec::new(),
-        };
+        let status = JiraError::status(500, Vec::new());
         assert_eq!(issues_failure_line(&status), "Jira answered with HTTP 500.");
         let limited = JiraError::RateLimited { retry_after: None };
         assert_eq!(
@@ -152,10 +161,7 @@ mod tests {
     fn the_failure_line_never_holds_the_messages_or_a_token() {
         let secret = "secret-api-token";
         let errors = [
-            JiraError::Status {
-                code: 400,
-                messages: vec![secret.to_string()],
-            },
+            JiraError::status(400, vec![secret.to_string()]),
             JiraError::Decode(secret.to_string()),
         ];
         for error in errors {

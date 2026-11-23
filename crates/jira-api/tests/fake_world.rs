@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jira_api::fake::world::World;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::fake::{Call, FakeJira, ScreenKind, scenarios};
 use jira_api::{JiraApi, JiraError, OpenIssuesQuery};
 use serde_json::{Value, json};
 
@@ -225,6 +225,48 @@ fn a_transition_screen_refuses_with_resolution() {
             json!("Resolution is required.")
         );
     });
+}
+
+#[test]
+fn a_screen_kind_decides_what_the_offer_says_and_what_a_run_refuses() {
+    for (kind, required, has_default, refuses) in [
+        (ScreenKind::Required, true, false, true),
+        (ScreenKind::Optional, false, false, false),
+        (ScreenKind::Defaulted, true, true, false),
+    ] {
+        let fake = FakeJira::mockup_world();
+        fake.screen("Done", kind);
+        fake.with_world(|w| {
+            let list = body(w.transitions("CASE-1"));
+            let done = list["transitions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["to"]["name"] == json!("Done"))
+                .unwrap()
+                .clone();
+            let field = &done["fields"]["resolution"];
+            assert_eq!(done["hasScreen"], json!(true));
+            assert_eq!(field["name"], json!("Resolution"));
+            assert_eq!(field["required"], json!(required));
+            assert_eq!(field["hasDefaultValue"], json!(has_default));
+            let others = list["transitions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t["to"]["name"] != json!("Done"));
+            for other in others {
+                assert_eq!(other["hasScreen"], json!(false));
+                assert!(
+                    other["fields"]
+                        .as_object()
+                        .is_none_or(serde_json::Map::is_empty)
+                );
+            }
+            let id = done["id"].as_str().unwrap().to_owned();
+            assert_eq!(w.run_transition("CASE-1", &id).is_err(), refuses);
+        });
+    }
 }
 
 #[test]
@@ -548,7 +590,7 @@ fn a_scenario_spec_reshapes_the_world() {
             body(w.read_issue("CASE-2", Some("description"), None)),
             body(w.transitions("CASE-3")),
             body(w.transitions("CASE-4")),
-            w.transition_screen.clone(),
+            w.transition_screen.clone().map(|screen| screen.target),
         )
     });
     assert_eq!(rich["fields"]["description"], scenarios::rich_document());
@@ -576,7 +618,8 @@ fn project_and_account_scenarios_apply_by_name() {
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "transition-screen=Review").unwrap();
     assert_eq!(
-        fake.with_world(|w| w.transition_screen.clone()).as_deref(),
+        fake.with_world(|w| w.transition_screen.clone().map(|screen| screen.target))
+            .as_deref(),
         Some("Review")
     );
 }
@@ -776,13 +819,7 @@ async fn revoke_answers_401_until_restore() {
     let fake = FakeJira::mockup_world();
     fake.revoke();
     let error = fake.myself().await.unwrap_err();
-    assert_eq!(
-        error,
-        JiraError::Status {
-            code: 401,
-            messages: Vec::new()
-        }
-    );
+    assert_eq!(error, JiraError::status(401, Vec::new()));
     fake.restore();
     assert!(fake.myself().await.is_ok());
 }

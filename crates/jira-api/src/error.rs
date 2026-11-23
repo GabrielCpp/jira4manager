@@ -1,7 +1,11 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JiraError {
     #[error("Jira answered {code}")]
-    Status { code: u16, messages: Vec<String> },
+    Status {
+        code: u16,
+        messages: Vec<String>,
+        fields: Vec<FieldError>,
+    },
     #[error("Jira answered 429")]
     RateLimited { retry_after: Option<u64> },
     #[error("Jira could not be reached")]
@@ -12,7 +16,22 @@ pub enum JiraError {
     Decode(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldError {
+    pub id: String,
+    pub text: String,
+}
+
 impl JiraError {
+    #[must_use]
+    pub fn status(code: u16, messages: Vec<String>) -> Self {
+        Self::Status {
+            code,
+            messages,
+            fields: Vec::new(),
+        }
+    }
+
     #[must_use]
     pub fn status_code(&self) -> Option<u16> {
         match self {

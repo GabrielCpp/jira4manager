@@ -101,10 +101,7 @@ fn refuse(model: &mut AppModel, project: &str, generation: u64) {
         epoch: model.epoch,
         project: project.to_string(),
         generation,
-        result: Err(JiraError::Status {
-            code: 500,
-            messages: Vec::new(),
-        }),
+        result: Err(JiraError::status(500, Vec::new())),
     });
 }
 
@@ -113,10 +110,7 @@ fn fail_with(model: &mut AppModel, project: &str, generation: u64, code: u16) {
         epoch: model.epoch,
         project: project.to_string(),
         generation,
-        result: Err(JiraError::Status {
-            code,
-            messages: Vec::new(),
-        }),
+        result: Err(JiraError::status(code, Vec::new())),
     });
 }
 
@@ -169,10 +163,7 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
 
     model.update(Msg::ProjectsLoaded {
         epoch: model.epoch,
-        result: Err(JiraError::Status {
-            code: 503,
-            messages: Vec::new(),
-        }),
+        result: Err(JiraError::status(503, Vec::new())),
     });
     let failed = main(&model);
     assert!(matches!(failed.projects, ProjectsView::Failed(_)));
@@ -592,10 +583,7 @@ fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
         epoch: first.epoch,
         project: "A".to_string(),
         generation: 1,
-        result: Err(JiraError::Status {
-            code: 401,
-            messages: Vec::new(),
-        }),
+        result: Err(JiraError::status(401, Vec::new())),
     });
     assert!(matches!(first.snapshot().screen, Screen::SignIn(_)));
     assert!(matches!(cmds.first(), Some(Cmd::EndSession)));
@@ -609,10 +597,7 @@ fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
 fn rejected_projects(model: &mut AppModel, epoch: u64) -> Vec<Cmd> {
     model.update(Msg::ProjectsLoaded {
         epoch,
-        result: Err(JiraError::Status {
-            code: 401,
-            messages: Vec::new(),
-        }),
+        result: Err(JiraError::status(401, Vec::new())),
     })
 }
 

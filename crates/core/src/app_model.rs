@@ -714,6 +714,11 @@ impl AppModel {
             Intent::RetryIssue => self.retry_issue(),
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
+            Intent::OpenInBrowser { key } => self.open_in_browser(&key),
+            Intent::DismissMessage => {
+                self.messages.clear();
+                Vec::new()
+            }
             Intent::SignOut => self.sign_out(),
         }
     }
@@ -1093,8 +1098,18 @@ impl AppModel {
         else {
             return Vec::new();
         };
+        let blocking: Vec<&str> = offered
+            .fields
+            .iter()
+            .filter(|field| field.required && !field.has_default_value)
+            .map(|field| field.name.as_str())
+            .collect();
+        if !blocking.is_empty() {
+            return self.screen_stop(key, &offered.status.name, &blocking);
+        }
         let change = Change {
             chosen: offered.status,
+            fields: offered.fields,
         };
         if !self.changes.begin(key, change) {
             return Vec::new();
@@ -1118,10 +1133,62 @@ impl AppModel {
         match result {
             Ok(()) => vec![Cmd::ReadStatus { epoch, key }],
             Err(error) => {
-                self.changes.end(&key);
-                self.toast(copy::change_refused(&key, &error), MessageKind::Failure)
+                let change = self.changes.end(&key);
+                let mut cmds = match (change, &error) {
+                    (
+                        Some(change),
+                        JiraError::Status {
+                            code: 400, fields, ..
+                        },
+                    ) if !fields.is_empty() => {
+                        let names: Vec<&str> = fields
+                            .iter()
+                            .map(|error| {
+                                change
+                                    .fields
+                                    .iter()
+                                    .find(|field| field.id == error.id)
+                                    .map_or(error.id.as_str(), |field| field.name.as_str())
+                            })
+                            .collect();
+                        self.screen_stop(&key, &change.chosen.name, &names)
+                    }
+                    _ => self.toast(copy::change_refused(&key, &error), MessageKind::Failure),
+                };
+                cmds.extend(self.reload_offer(&key));
+                cmds
             }
         }
+    }
+
+    fn screen_stop(&mut self, key: &str, status: &str, names: &[&str]) -> Vec<Cmd> {
+        let (generation, duration) = self
+            .messages
+            .show_browse(copy::screen_fields(key, status, names), key);
+        vec![Cmd::StartTimer {
+            generation,
+            duration,
+        }]
+    }
+
+    fn reload_offer(&mut self, key: &str) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) else {
+            return Vec::new();
+        };
+        pane.picker = PickerState::Loading;
+        vec![Cmd::LoadTransitions {
+            epoch,
+            key: key.to_string(),
+            generation: pane.generation,
+        }]
+    }
+
+    fn open_in_browser(&self, key: &str) -> Vec<Cmd> {
+        let Some(session) = self.session.as_ref().filter(|_| self.place == Place::Main) else {
+            return Vec::new();
+        };
+        vec![Cmd::OpenUrl(session.site.url(&format!("/browse/{key}")))]
     }
 
     fn status_read(
@@ -1135,7 +1202,11 @@ impl AppModel {
         }
         self.changes.end(key);
         match result {
-            Err(error) => self.toast(copy::unconfirmed(key, &error), MessageKind::Failure),
+            Err(error) => {
+                let mut cmds = self.toast(copy::unconfirmed(key, &error), MessageKind::Failure);
+                cmds.extend(self.reload_offer(key));
+                cmds
+            }
             Ok(read) => {
                 let status = read.fields.status;
                 self.cache.set_status(key, &status);
@@ -1146,19 +1217,10 @@ impl AppModel {
                 {
                     list.set_status(key, &status);
                 }
-                let epoch = self.epoch;
-                match self.pane.as_mut().filter(|pane| pane.key == key) {
-                    Some(pane) => {
-                        pane.status = status;
-                        pane.picker = PickerState::Loading;
-                        vec![Cmd::LoadTransitions {
-                            epoch,
-                            key: key.to_string(),
-                            generation: pane.generation,
-                        }]
-                    }
-                    None => Vec::new(),
+                if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
+                    pane.status = status;
                 }
+                self.reload_offer(key)
             }
         }
     }

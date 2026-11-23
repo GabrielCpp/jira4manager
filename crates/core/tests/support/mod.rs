@@ -1,11 +1,15 @@
 #![allow(dead_code)]
 
+use std::time::Duration;
+
 use j4m_core::Intent;
 use j4m_core::snapshot::{
-    IssuesState, IssuesView, MainView, PaneView, ProjectsView, RowView, Screen, SignInView,
+    IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, ProjectsView, RowView,
+    Screen, SignInView,
 };
 use j4m_core::test_support::CoreHarness;
 use jira_api::JiraError;
+use jira_api::fake::{Call, FakeJira, Recorded};
 
 pub fn sign_in_view(harness: &CoreHarness) -> SignInView {
     match harness.snapshot().screen {
@@ -146,5 +150,51 @@ pub fn row_view(harness: &CoreHarness, key: &str) -> RowView {
             .find(|row| row.key == key)
             .unwrap_or_else(|| panic!("expected a row for {key}")),
         other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+pub fn ready_with(jira: FakeJira) -> CoreHarness {
+    let harness = CoreHarness::builder().jira(jira).start();
+    harness.sign_in();
+    harness.advance(Duration::from_secs(3));
+    harness
+}
+
+pub fn pick_status(harness: &CoreHarness, key: &str, status_id: &str) {
+    harness.send(Intent::PickStatus {
+        key: key.to_string(),
+        status_id: status_id.to_string(),
+    });
+}
+
+pub fn requests_of(harness: &CoreHarness, call: Call) -> Vec<Recorded> {
+    harness
+        .jira
+        .requests()
+        .into_iter()
+        .filter(|request| request.call == call)
+        .collect()
+}
+
+pub fn picker(harness: &CoreHarness) -> PickerView {
+    match pane_view(harness).body {
+        PaneBody::Shown { picker, .. } => picker,
+        other => panic!("expected the loaded pane, got {other:?}"),
+    }
+}
+
+pub fn option_names(harness: &CoreHarness) -> Vec<String> {
+    match picker(harness) {
+        PickerView::Ready { options, .. } => {
+            options.into_iter().map(|option| option.name).collect()
+        }
+        other => panic!("expected a ready picker, got {other:?}"),
+    }
+}
+
+pub fn picker_disabled(harness: &CoreHarness) -> bool {
+    match picker(harness) {
+        PickerView::Ready { disabled, .. } => disabled,
+        other => panic!("expected a ready picker, got {other:?}"),
     }
 }
