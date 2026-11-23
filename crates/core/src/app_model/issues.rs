@@ -135,13 +135,28 @@ impl AppModel {
     }
 
     fn resume_page(&mut self, request: PageRequest) -> Vec<Cmd> {
-        let Some((listing, _)) = self.listing() else {
+        let open = request.query.scope != Scope::DoneRecent;
+        let parks_done = open
+            && self
+                .listing()
+                .is_some_and(|(listing, _)| listing.done_busy());
+        if parks_done {
+            self.restamp();
+        }
+        let Some((listing, memory)) = self.listing() else {
             return Vec::new();
         };
-        if request.query.scope == Scope::DoneRecent {
-            listing.done_paging = Paging::Fetching;
-        } else {
+        if open {
+            if parks_done {
+                listing.done_refresh = None;
+                listing.done_paging = Paging::resting(memory.done_capped);
+                if memory.show_done != ShowDone::Off {
+                    listing.done_waiting = true;
+                }
+            }
             listing.open_paging = Paging::Fetching;
+        } else {
+            listing.done_paging = Paging::Fetching;
         }
         self.load_page(request).into_iter().collect()
     }
@@ -168,7 +183,7 @@ impl AppModel {
             Ok(opened) => opened,
             Err(error) => {
                 self.open_failed(&copy::issues_failure_line(&error), true);
-                return Vec::new();
+                return self.after_open(false);
             }
         };
         let Opened {

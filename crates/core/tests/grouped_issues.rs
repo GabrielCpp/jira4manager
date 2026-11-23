@@ -51,6 +51,28 @@ fn indicators(harness: &CoreHarness) -> Vec<Indicator> {
     seen
 }
 
+fn shown_rows(harness: &CoreHarness) -> usize {
+    match issues_view(harness).state {
+        IssuesState::Groups { groups, .. } => groups.iter().map(|group| group.rows.len()).sum(),
+        _ => 0,
+    }
+}
+
+fn await_rows(harness: &CoreHarness, count: usize) {
+    harness.settle_until(|_| shown_rows(harness) == count);
+}
+
+fn await_banner(harness: &CoreHarness) {
+    harness.settle_until(|_| banner_of(harness).is_some());
+}
+
+fn banner_of(harness: &CoreHarness) -> Option<String> {
+    match issues_view(harness).state {
+        IssuesState::Groups { banner, .. } | IssuesState::Empty { banner } => banner,
+        _ => None,
+    }
+}
+
 fn with_done_issues(fake: &FakeJira, project: &str, count: usize) {
     fake.with_world(|world| {
         for at in 1..=count {
@@ -236,8 +258,9 @@ fn the_cap_spans_open_and_done_rows() {
     let fake = jira_with_open_issues("CASE", 950);
     with_done_issues(&fake, "CASE", 120);
     let harness = signed_in_to(&fake);
-    harness.settle();
+    await_rows(&harness, 950);
     toggle(&harness);
+    await_rows(&harness, 1000);
     harness.settle();
     assert_eq!(row_keys(&harness).len(), 1000);
     match issues_view(&harness).state {
@@ -251,7 +274,7 @@ fn a_full_open_list_sends_no_done_search() {
     let fake = jira_with_open_issues("CASE", 1000);
     with_done_issues(&fake, "CASE", 3);
     let harness = signed_in_to(&fake);
-    harness.settle();
+    await_rows(&harness, 1000);
     toggle(&harness);
     harness.settle();
     assert_eq!(done_searches(&fake).len(), 0);
@@ -419,7 +442,7 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
     harness.settle_until(|_| !done_searches(&fake).is_empty());
     fake.refuse_next_on(Call::Search, "CASE", 500);
     held.release();
-    harness.settle();
+    await_banner(&harness);
     assert!(toolbar_view(&harness).show_done.on);
     assert_eq!(done_rows(&harness), 100);
     assert_eq!(
@@ -429,6 +452,7 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
         )))
     );
     harness.send(Intent::RetryIssues);
+    harness.settle_until(|_| done_rows(&harness) == 151);
     harness.settle();
     assert_eq!(banner(&harness), None);
     assert_eq!(done_rows(&harness), 151);
@@ -436,6 +460,55 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
     assert_eq!(searches.len(), 3);
     assert!(searches[1].token.is_some());
     assert_eq!(searches[1].token, searches[2].token);
+}
+
+#[test]
+fn try_again_on_a_failed_open_page_does_not_strand_a_running_done_read() {
+    let fake = jira_with_open_issues("CASE", 250);
+    with_done_issues(&fake, "CASE", 5);
+    let first = fake.hold(Call::Search);
+    let harness = signed_in_to(&fake);
+    harness.settle_until(|_| !requests_to(&fake, Call::Search).is_empty());
+    fake.refuse_next(Call::Search, 503);
+    first.release();
+    await_banner(&harness);
+    assert_eq!(row_keys(&harness).len(), 100);
+    let held = fake.hold_where(Call::Search, DONE_JQL);
+    toggle(&harness);
+    harness.settle_until(|_| !done_searches(&fake).is_empty());
+    harness.send(Intent::RetryIssues);
+    held.release();
+    await_rows(&harness, 255);
+    harness.settle();
+    assert_eq!(row_keys(&harness).len(), 255);
+    assert!(toolbar_view(&harness).show_done.on);
+    assert!(!toolbar_view(&harness).show_done.pending);
+    assert!(group_names(&harness).contains(&"Done".to_string()));
+    assert_eq!(banner(&harness), None);
+    assert_eq!(toolbar_view(&harness).indicator, Indicator::Updated);
+}
+
+#[test]
+fn a_refresh_failing_on_its_first_page_still_starts_the_done_read_show_done_waits_for() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_done_issue(&fake, "CASE");
+    let harness = signed_in_to(&fake);
+    select_project(&harness, "CASE1");
+    harness.settle();
+    fake.refuse_next_on(Call::Search, "CASE", 503);
+    let held = fake.hold_on(Call::Search, "CASE");
+    select_project(&harness, "CASE");
+    toggle(&harness);
+    assert!(toolbar_view(&harness).show_done.pending);
+    held.release();
+    await_banner(&harness);
+    harness.settle_until(|_| toolbar_view(&harness).show_done.on);
+    harness.settle();
+    assert!(banner(&harness).is_some());
+    assert!(toolbar_view(&harness).show_done.on);
+    assert!(!toolbar_view(&harness).show_done.pending);
+    assert!(group_names(&harness).contains(&"Done".to_string()));
+    assert_eq!(toolbar_view(&harness).indicator, Indicator::RefreshFailed);
 }
 
 #[test]
