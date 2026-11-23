@@ -329,8 +329,9 @@ async fn transitions_decode_the_screen_fields_in_screen_order() {
     let to_fill: Vec<Vec<(&str, &str)>> = all
         .iter()
         .map(|t| {
-            t.fields_to_fill()
-                .into_iter()
+            t.fields
+                .iter()
+                .filter(|f| f.blocks())
                 .map(|f| (f.id.as_str(), f.name.as_str()))
                 .collect()
         })

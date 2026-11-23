@@ -200,13 +200,10 @@ fn screen_fields<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-impl Transition {
+impl ScreenField {
     #[must_use]
-    pub fn fields_to_fill(&self) -> Vec<&ScreenField> {
-        self.fields
-            .iter()
-            .filter(|field| field.required && !field.has_default_value)
-            .collect()
+    pub fn blocks(&self) -> bool {
+        self.required && !self.has_default_value
     }
 }
 

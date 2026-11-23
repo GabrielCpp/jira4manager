@@ -1101,7 +1101,7 @@ impl AppModel {
         let blocking: Vec<&str> = offered
             .fields
             .iter()
-            .filter(|field| field.required && !field.has_default_value)
+            .filter(|field| field.blocks())
             .map(|field| field.name.as_str())
             .collect();
         if !blocking.is_empty() {
