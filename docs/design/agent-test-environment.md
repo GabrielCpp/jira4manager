@@ -113,7 +113,7 @@ J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
 
 `J4M_FAKE_ARGS` passes extra arguments to the fake. `J4M_SCROLL=<n>` sends `n` wheel clicks over the list and saves `02b-scrolled.png`. XTest wheel buttons do not move the list under Xvfb today, so a scroll check needs another route.
 
-A window that draws fully transparent is a known GPUI defect on some software Vulkan setups. The script then hides the Vulkan driver by pointing `VK_ICD_FILENAMES` at an empty file, and GPUI falls back to GL on llvmpipe. The machine needs `xvfb`, `imagemagick`, `mesa-vulkan-drivers` and `libxkbcommon-x11-0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback.
+The machine needs `xvfb`, `imagemagick`, `x11-utils` (for `xwininfo`), `mesa-vulkan-drivers` and `libxkbcommon-x11-0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback. The script does not hide the Vulkan driver today. A window that draws fully transparent on a software Vulkan setup needs `VK_ICD_FILENAMES` pointed at an empty file by hand.
 
 ## 7. The live sandbox
 

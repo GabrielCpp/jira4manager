@@ -21,6 +21,7 @@ else
   missing=1
 fi
 need_cmd import imagemagick
+need_cmd xwininfo x11-utils
 
 icd_found=0
 for dir in /usr/share/vulkan/icd.d /etc/vulkan/icd.d; do
@@ -98,7 +99,7 @@ pids+=("$!")
 
 window=""
 for _ in $(seq 1 100); do
-  window="$(DISPLAY=:99 timeout 2 "${xdo[@]}" search --onlyvisible --name . 2>/dev/null | tail -n 1)"
+  window="$(DISPLAY=:99 timeout 2 xwininfo -root -tree 2>/dev/null | grep -E ' [0-9]{3,}x[0-9]{3,}\+' | head -n 1)"
   if [ -n "$window" ]; then
     break
   fi
