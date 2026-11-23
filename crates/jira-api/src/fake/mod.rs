@@ -34,6 +34,21 @@ pub enum Call {
     RunTransition,
 }
 
+impl Call {
+    pub const ALL: [Call; 10] = [
+        Call::Myself,
+        Call::Projects,
+        Call::CreatableTypes,
+        Call::ProjectStatuses,
+        Call::Search,
+        Call::SearchEpics,
+        Call::ReadIssue,
+        Call::ReadStatus,
+        Call::Transitions,
+        Call::RunTransition,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     pub call: Call,

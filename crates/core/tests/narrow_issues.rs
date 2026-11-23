@@ -12,22 +12,9 @@ use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{issues_view, row_keys, shown_rows, signed_in, signed_in_to, toolbar_view};
 
-const CALLS: [Call; 10] = [
-    Call::Myself,
-    Call::Projects,
-    Call::CreatableTypes,
-    Call::ProjectStatuses,
-    Call::Search,
-    Call::SearchEpics,
-    Call::ReadIssue,
-    Call::ReadStatus,
-    Call::Transitions,
-    Call::RunTransition,
-];
-
 fn counts(fake: &FakeJira) -> Vec<usize> {
     let all: Vec<Recorded> = fake.requests();
-    CALLS
+    Call::ALL
         .iter()
         .map(|call| all.iter().filter(|request| request.call == *call).count())
         .collect()

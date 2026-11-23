@@ -8,21 +8,8 @@ use support::{Ui, none};
 
 mod support;
 
-const CALLS: [Call; 10] = [
-    Call::Myself,
-    Call::Projects,
-    Call::CreatableTypes,
-    Call::ProjectStatuses,
-    Call::Search,
-    Call::SearchEpics,
-    Call::ReadIssue,
-    Call::ReadStatus,
-    Call::Transitions,
-    Call::RunTransition,
-];
-
 fn counts(ui: &Ui<'_>) -> Vec<usize> {
-    CALLS
+    Call::ALL
         .iter()
         .map(|call| ui.rig.requests_of(*call).len())
         .collect()
@@ -531,12 +518,15 @@ fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut T
         "project = CASE AND issuetype = Bug AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
     );
     let after = counts(&ui);
-    let search = CALLS.iter().position(|call| *call == Call::Search).unwrap();
+    let search = Call::ALL
+        .iter()
+        .position(|call| *call == Call::Search)
+        .unwrap();
     for (at, (was, now)) in before.iter().zip(&after).enumerate() {
         if at == search {
             assert!(now > was, "the Show done read went missing");
         } else {
-            assert_eq!(now, was, "{:?}", CALLS[at]);
+            assert_eq!(now, was, "{:?}", Call::ALL[at]);
         }
     }
 }
