@@ -11,7 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
-use crate::widgets::{header, note, region, row, tip};
+use crate::widgets::{header, note, quiet_text, region, row, tip};
 
 pub fn children(groups: &[GroupView], handle: &Rc<CoreHandle>, cx: &App) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -158,8 +158,7 @@ fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpu
 }
 
 fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let quiet = theme.muted_foreground;
+    let quiet = quiet_text(item.selected, cx);
     let id = format!("issue-{}", item.key);
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();

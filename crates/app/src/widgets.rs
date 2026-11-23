@@ -383,11 +383,22 @@ impl RenderOnce for Row {
 
 const ACCENT: u32 = 0x007c_6cf0;
 
-fn selected_tint(cx: &App) -> Hsla {
+#[must_use]
+pub fn selected_tint(cx: &App) -> Hsla {
     if cx.theme().is_dark() {
         gpui::rgb(0x0024_242b).into()
     } else {
         gpui::rgb(0x00ec_ecf0).into()
+    }
+}
+
+#[must_use]
+pub fn quiet_text(selected: bool, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if selected {
+        theme.muted_foreground.blend(theme.foreground.opacity(0.3))
+    } else {
+        theme.muted_foreground
     }
 }
 

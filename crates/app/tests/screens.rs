@@ -12,7 +12,7 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::shell::Shell;
-use j4m_app::widgets::ring_color;
+use j4m_app::widgets::{quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
@@ -186,7 +186,11 @@ fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
             let theme = app.theme();
             vec![
                 ("ring on background", ring_color(app), theme.background),
-                ("ring on the selected row", ring_color(app), theme.accent),
+                (
+                    "ring on the selected row",
+                    ring_color(app),
+                    selected_tint(app),
+                ),
             ]
         });
         for (label, color, ground) in pairs {
@@ -223,6 +227,11 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                 ),
                 ("foreground on chip", theme.foreground, theme.muted),
                 (
+                    "quiet text on an unselected row",
+                    quiet_text(false, app),
+                    theme.background,
+                ),
+                (
                     "background on the done icon",
                     theme.background,
                     theme.muted_foreground,
@@ -230,12 +239,12 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                 (
                     "foreground on the selected row",
                     theme.foreground,
-                    theme.accent,
+                    selected_tint(app),
                 ),
                 (
-                    "accent foreground on the selected row",
-                    theme.accent_foreground,
-                    theme.accent,
+                    "quiet text on the selected row",
+                    quiet_text(true, app),
+                    selected_tint(app),
                 ),
             ]
         });
