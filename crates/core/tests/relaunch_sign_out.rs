@@ -73,6 +73,22 @@ fn a_401_on_relaunch_deletes_the_entry_and_marks_the_token() {
     assert_eq!(message(&harness), None);
 }
 
+#[test]
+fn pressing_sign_in_after_a_relaunch_401_drops_the_mark_and_the_stopped_message() {
+    let jira = FakeJira::mockup_world();
+    jira.revoke();
+    let harness = relaunched(&jira, Some("CASE"));
+    let stopped = filled_sign_in(&harness);
+    assert_eq!(stopped.error.as_deref(), Some(copy::TOKEN_STOPPED));
+    assert!(stopped.token_marked);
+    jira.restore();
+    jira.refuse_next(Call::Myself, 500);
+    harness.sign_in();
+    let view = filled_sign_in(&harness);
+    assert_eq!(view.error.as_deref(), Some(copy::GENERIC_SIGN_IN));
+    assert!(!view.token_marked);
+}
+
 fn assert_kept_with_generic_error(harness: &CoreHarness) {
     let view = filled_sign_in(harness);
     assert_eq!(view.error.as_deref(), Some(copy::GENERIC_SIGN_IN));

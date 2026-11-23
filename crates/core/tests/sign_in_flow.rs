@@ -294,6 +294,30 @@ fn a_rejected_token_marks_and_clears_the_token_and_stores_nothing() {
 }
 
 #[test]
+fn pressing_sign_in_again_clears_the_error_and_the_mark_while_the_check_runs() {
+    let harness = CoreHarness::builder().start();
+    harness.jira.revoke();
+    harness.sign_in();
+    let rejected = filled_sign_in(&harness);
+    assert_eq!(rejected.error.as_deref(), Some(copy::REJECTED));
+    assert!(rejected.token_marked);
+    harness.jira.restore();
+    let held = harness.jira.hold(Call::Myself);
+    harness.sign_in();
+    let view = sign_in_view(&harness);
+    assert!(view.checking);
+    assert!(!view.token_marked);
+    assert_eq!(view.error, None);
+    held.release();
+    harness.settle();
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    harness.send(Intent::SignOut);
+    let after = filled_sign_in(&harness);
+    assert!(!after.token_marked);
+    assert_eq!(after.error, None);
+}
+
+#[test]
 fn a_403_a_404_and_a_500_at_sign_in_are_generic_and_keep_an_existing_entry() {
     let harness = CoreHarness::builder().stored_token("old-token").start();
     for status in [403, 404, 500] {
