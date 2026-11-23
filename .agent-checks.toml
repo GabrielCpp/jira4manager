@@ -1,0 +1,6 @@
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/issues_list.rs", "crates/app/src/views/sidebar.rs"]
+reasons = [
+  "the issue list's import block names IssuesView and the helpers its loading, empty, failure and paging rows draw with, so it changes when the issue list gains or drops a state",
+  "the sidebar's import block names ProjectsView and the helpers its project rows draw with, so it changes when the project list changes",
+]
