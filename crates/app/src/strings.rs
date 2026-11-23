@@ -1,7 +1,9 @@
 pub const CHECKING_SESSION: &str = "Checking your saved session";
 pub const SIGN_IN_TITLE: &str = "Sign in to Jira";
 pub const SITE: &str = "Site";
-pub const SITE_PLACEHOLDER: &str = "your-team.atlassian.net";
+pub const SITE_PLACEHOLDER: &str = "your-site";
+pub const SITE_HINT: &str = "A full URL works too.";
+pub const SITE_SUFFIX: &str = ".atlassian.net";
 pub const EMAIL: &str = "Email";
 pub const API_TOKEN: &str = "API token";
 pub const SIGN_IN: &str = "Sign in";

@@ -5,6 +5,7 @@ use j4m_app::a11y::{self, Node};
 use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::test_support::KeychainMode;
+use jira_api::JiraError;
 use jira_api::fake::Call;
 use support::{EMAIL, Field, SITE, Setup, TOKEN, Ui};
 
@@ -20,6 +21,9 @@ fn sign_in_first_launch(cx: &mut TestAppContext) {
     assert_eq!(ui.label("sign-in"), strings::SIGN_IN);
     assert_eq!(ui.label("token-link"), strings::TOKEN_LINK);
     assert_eq!(ui.label("token-expiry"), strings::TOKEN_EXPIRY_NOTE);
+    assert_eq!(ui.label("site-hint"), strings::SITE_HINT);
+    assert_eq!(ui.label("site-suffix"), strings::SITE_SUFFIX);
+    assert!(!ui.node("site").invalid);
     assert!(!ui.node("sign-in").disabled);
     assert!(!ui.has("sign-in-error"));
     assert_eq!(ui.message(), None);
@@ -100,13 +104,72 @@ fn sign_in_empty_field_message_clears_on_the_next_press(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn sign_in_invalid_site_is_generic(cx: &mut TestAppContext) {
+fn sign_in_invalid_site_names_the_typed_site_and_marks_it(cx: &mut TestAppContext) {
     let mut ui = Setup::new().open(cx);
-    ui.fill("ftp://acme-labs.atlassian.net", EMAIL, TOKEN);
+    let typed = "ftp://acme-labs.atlassian.net";
+    ui.fill(typed, EMAIL, TOKEN);
     ui.click("sign-in");
-    assert_eq!(ui.label("sign-in-error"), copy::GENERIC_SIGN_IN);
+    assert_eq!(ui.label("sign-in-error"), copy::no_site_at(typed));
+    assert!(ui.node("site").invalid);
+    assert!(!ui.node("token").invalid);
+    assert_eq!(ui.value(Field::Site), typed);
     support::none(ui.rig.jira.requests());
     assert!(ui.rig.config.current().is_none());
+}
+
+#[gpui::test]
+fn sign_in_site_suffix_follows_what_is_typed(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    assert!(ui.has("site-suffix"));
+    ui.focus(Field::Site);
+    ui.type_text("acme-labs");
+    assert!(ui.has("site-suffix"));
+    assert_eq!(ui.value(Field::Site), "acme-labs");
+    ui.type_text(".atlassian.net");
+    assert!(!ui.has("site-suffix"));
+    ui.set(Field::Site, "https://acme-labs.atlassian.net");
+    ui.settle();
+    assert!(!ui.has("site-suffix"));
+    ui.set(Field::Site, "acme-labs");
+    ui.settle();
+    assert!(ui.has("site-suffix"));
+    assert!(ui.has("site-hint"));
+}
+
+#[gpui::test]
+fn sign_in_unknown_site_marks_the_site_and_not_the_token(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    ui.rig.jira.refuse_next(Call::Myself, 404);
+    ui.fill("acme-labs", EMAIL, TOKEN);
+    ui.click("sign-in");
+    ui.assert_unknown_site("acme-labs.atlassian.net");
+    assert_eq!(ui.value(Field::Site), "acme-labs");
+    assert!(!ui.node("sign-in").disabled);
+}
+
+#[gpui::test]
+fn sign_in_no_such_host_is_an_unknown_site(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    ui.rig.jira.fail_next(Call::Myself, JiraError::NoSuchHost);
+    ui.sign_in();
+    ui.assert_unknown_site("acme-labs.atlassian.net");
+}
+
+#[gpui::test]
+fn sign_in_marks_one_field_at_a_time(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    ui.rig.jira.refuse_next(Call::Myself, 401);
+    ui.sign_in();
+    assert!(ui.node("token").invalid);
+    assert!(!ui.node("site").invalid);
+    ui.rig.jira.refuse_next(Call::Myself, 404);
+    ui.sign_in();
+    assert!(ui.node("site").invalid);
+    assert!(!ui.node("token").invalid);
+    ui.rig.jira.refuse_next(Call::Myself, 500);
+    ui.sign_in();
+    assert!(!ui.node("site").invalid);
+    assert!(!ui.node("token").invalid);
 }
 
 #[gpui::test]
@@ -142,23 +205,26 @@ fn sign_in_rejected_marks_and_clears_the_token(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn sign_in_other_failures_are_generic(cx: &mut TestAppContext) {
+fn sign_in_other_failures_say_what_jira_answered(cx: &mut TestAppContext) {
     let mut ui = Setup::new().open(cx);
     ui.rig
         .keychain
         .put(&support::account_site(), "other@acme-labs.test", "kept");
-    for status in [403, 404, 500] {
+    for status in [403, 500] {
         ui.rig.jira.refuse_next(Call::Myself, status);
         ui.sign_in();
-        assert_eq!(ui.label("sign-in-error"), copy::GENERIC_SIGN_IN);
+        assert_eq!(ui.label("sign-in-error"), copy::unverified(status));
         assert!(!ui.node("token").invalid);
+        assert!(!ui.node("site").invalid);
         assert!(!ui.node("sign-in").disabled);
     }
     let held = ui.rig.hold(Call::Myself);
     ui.sign_in();
     assert_eq!(ui.label("sign-in"), strings::SIGN_IN_CHECKING);
     ui.advance(copy::NO_ANSWER_TIME);
-    assert_eq!(ui.label("sign-in-error"), copy::GENERIC_SIGN_IN);
+    assert_eq!(ui.label("sign-in-error"), copy::CANNOT_REACH_SITE);
+    assert!(!ui.node("token").invalid);
+    assert!(!ui.node("site").invalid);
     assert!(!ui.node("sign-in").disabled);
     assert_eq!(ui.rig.keychain.entries(), 1);
     assert!(ui.rig.config.current().is_none());

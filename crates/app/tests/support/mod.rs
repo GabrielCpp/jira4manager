@@ -459,6 +459,15 @@ impl Ui<'_> {
         panic!("Tab never reached {id}");
     }
 
+    pub fn assert_unknown_site(&mut self, authority: &str) {
+        assert_eq!(
+            self.label("sign-in-error"),
+            j4m_core::copy::no_site_at(authority)
+        );
+        assert!(self.node("site").invalid);
+        assert!(!self.node("token").invalid);
+    }
+
     pub fn sign_in(&mut self) {
         self.fill_valid();
         self.click("sign-in");

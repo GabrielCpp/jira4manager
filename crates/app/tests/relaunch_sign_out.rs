@@ -4,20 +4,23 @@ use gpui::TestAppContext;
 use j4m_core::copy;
 use j4m_core::test_support::{KeychainMode, StoreCall};
 use jira_api::fake::{Call, FakeJira};
-use support::{EMAIL, SITE, Setup, Ui, account_site};
+use support::{EMAIL, Field, SITE, Setup, Ui, account_site};
+
+const SITE_FIELD: &str = "acme-labs";
 
 mod support;
 
 fn assert_form_kept(ui: &mut Ui<'_>) {
     assert!(ui.has("sign-in-form"));
     assert!(!ui.has("sidebar-list"));
-    assert_eq!(ui.values(), [SITE, EMAIL, ""]);
+    assert_eq!(ui.values(), [SITE_FIELD, EMAIL, ""]);
 }
 
-fn assert_generic_failure(ui: &mut Ui<'_>) {
+fn assert_failure_kept_token(ui: &mut Ui<'_>, error: &str) {
     assert_form_kept(ui);
-    assert_eq!(ui.label("sign-in-error"), copy::GENERIC_SIGN_IN);
+    assert_eq!(ui.label("sign-in-error"), error);
     assert!(!ui.node("token").invalid);
+    assert!(!ui.node("site").invalid);
     assert_eq!(ui.rig.keychain.entries(), 1);
 }
 
@@ -69,7 +72,7 @@ fn relaunch_forbidden_keeps_the_token(cx: &mut TestAppContext) {
         .jira(&fake)
         .saved_session(Some("CASE"))
         .open(cx);
-    assert_generic_failure(&mut ui);
+    assert_failure_kept_token(&mut ui, &copy::unverified(403));
 }
 
 #[gpui::test]
@@ -80,7 +83,7 @@ fn relaunch_server_error_keeps_the_token(cx: &mut TestAppContext) {
         .jira(&fake)
         .saved_session(Some("CASE"))
         .open(cx);
-    assert_generic_failure(&mut ui);
+    assert_failure_kept_token(&mut ui, &copy::unverified(500));
 }
 
 #[gpui::test]
@@ -93,7 +96,20 @@ fn relaunch_no_answer_keeps_the_token(cx: &mut TestAppContext) {
         .open(cx);
     assert!(ui.has("checking"));
     ui.advance(copy::NO_ANSWER_TIME);
-    assert_generic_failure(&mut ui);
+    assert_failure_kept_token(&mut ui, copy::CANNOT_REACH_SITE);
+}
+
+#[gpui::test]
+fn relaunch_unknown_site_marks_the_site_and_keeps_the_token(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::Myself, 404);
+    let mut ui = Setup::new()
+        .jira(&fake)
+        .saved_session(Some("CASE"))
+        .open(cx);
+    assert_form_kept(&mut ui);
+    ui.assert_unknown_site("acme-labs.atlassian.net");
+    assert_eq!(ui.rig.keychain.entries(), 1);
 }
 
 #[gpui::test]
@@ -131,6 +147,7 @@ fn sign_out_returns_to_the_form_with_a_toast(cx: &mut TestAppContext) {
     let saved = ui.rig.config.current().unwrap();
     assert_eq!(saved.email, EMAIL);
     assert_eq!(saved.site, SITE);
+    assert_eq!(ui.value(Field::Site), SITE_FIELD);
     ui.advance(copy::CONFIRMATION_TIME);
     assert_eq!(ui.message(), None);
 }

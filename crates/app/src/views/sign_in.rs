@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::{App, Entity, IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::input::InputState;
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::SignInView;
-use j4m_core::{CoreHandle, Intent, copy};
+use j4m_core::{CoreHandle, Intent, copy, shows_atlassian_suffix};
 
 use crate::views::send;
 use crate::widgets::{button, link, note, region, text_input};
@@ -25,6 +25,23 @@ impl Form {
             email: self.email.read(cx).value().to_string(),
             token: self.token.read(cx).value().to_string(),
         }
+    }
+}
+
+fn site_row(view: &SignInView, form: &Form, cx: &App) -> impl IntoElement {
+    let field = div().flex_1().child(
+        text_input("site", strings::SITE, &form.site)
+            .invalid(view.site_marked)
+            .tab_index(1),
+    );
+    let row = h_flex().gap_2().items_center().w_full().child(field);
+    if shows_atlassian_suffix(&form.site.read(cx).value()) {
+        row.child(
+            note("site-suffix", Role::Paragraph, strings::SITE_SUFFIX)
+                .text_color(cx.theme().muted_foreground),
+        )
+    } else {
+        row
     }
 }
 
@@ -51,7 +68,12 @@ pub fn render(
         .w_full()
         .max_w(gpui::px(480.))
         .child(div().text_xl().child(strings::SIGN_IN_TITLE))
-        .child(text_input("site", strings::SITE, &form.site).tab_index(1))
+        .child(site_row(view, form, cx))
+        .child(
+            note("site-hint", Role::Paragraph, strings::SITE_HINT)
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        )
         .child(text_input("email", strings::EMAIL, &form.email).tab_index(2))
         .child(
             text_input("token", strings::API_TOKEN, &form.token)
