@@ -8,10 +8,6 @@ use support::{Ui, http_error};
 
 mod support;
 
-fn reads(ui: &Ui<'_>) -> usize {
-    ui.rig.requests_of(Call::ReadIssue).len()
-}
-
 fn buttons_operable(ui: &mut Ui<'_>) {
     for id in ["pane-close", "pane-open-in-browser", "pane-retry"] {
         assert!(!ui.node(id).disabled, "{id}");
@@ -51,10 +47,10 @@ fn try_again_clears_the_message_shows_the_skeleton_and_ends_in_a_title_or_a_fres
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-3");
     assert!(ui.has("pane-error"));
-    assert_eq!(reads(&ui), 1);
+    assert_eq!(ui.read_count(), 1);
 
     ui.click("pane-retry");
-    assert_eq!(reads(&ui), 2);
+    assert_eq!(ui.read_count(), 2);
     assert_eq!(
         ui.label("pane-error"),
         format!("500 {}", copy::ISSUE_NOT_LOADED)
@@ -64,7 +60,7 @@ fn try_again_clears_the_message_shows_the_skeleton_and_ends_in_a_title_or_a_fres
     ui.click("pane-retry");
     assert!(!ui.has("pane-error"));
     assert!(ui.has("pane-title-loading"));
-    assert_eq!(reads(&ui), 3);
+    assert_eq!(ui.read_count(), 3);
     held.release();
     ui.settle();
     assert!(ui.has("pane-title"));

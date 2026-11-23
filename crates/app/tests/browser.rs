@@ -72,11 +72,6 @@ fn assert_labels_hold_no_token(ui: &mut Ui<'_>) {
     }
 }
 
-fn pane_key(ui: &mut Ui<'_>) -> Option<String> {
-    ui.find("issue-pane")
-        .and_then(|node| node.label.split(' ').next_back().map(str::to_string))
-}
-
 #[gpui::test]
 fn open_in_browser_hands_the_opener_the_browse_address_once_and_keeps_the_pane(
     cx: &mut TestAppContext,
@@ -85,7 +80,7 @@ fn open_in_browser_hands_the_opener_the_browse_address_once_and_keeps_the_pane(
     ui.open_issue("CASE-3");
     ui.click("pane-open-in-browser");
     assert_eq!(ui.opened_urls(), [CASE_3_URL]);
-    assert_eq!(pane_key(&mut ui).as_deref(), Some("CASE-3"));
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
     assert!(!ui.has("message-dismiss"));
 }
 

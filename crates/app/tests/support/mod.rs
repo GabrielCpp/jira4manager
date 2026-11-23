@@ -420,6 +420,23 @@ impl Ui<'_> {
         keys
     }
 
+    pub fn read_keys(&self) -> Vec<String> {
+        self.rig
+            .requests_of(Call::ReadIssue)
+            .into_iter()
+            .map(|request| request.target)
+            .collect()
+    }
+
+    pub fn read_count(&self) -> usize {
+        self.read_keys().len()
+    }
+
+    pub fn pane_key(&mut self) -> Option<String> {
+        self.find("issue-pane")
+            .and_then(|node| node.label.split(' ').next_back().map(str::to_string))
+    }
+
     pub fn selected_rows(&mut self) -> Vec<String> {
         self.by_role("issues", Role::ListItem)
             .into_iter()

@@ -6,29 +6,8 @@ use support::{Field, Setup, Ui, none};
 
 mod support;
 
-fn reads(ui: &Ui<'_>) -> Vec<String> {
-    ui.rig
-        .requests_of(Call::ReadIssue)
-        .into_iter()
-        .map(|request| request.target)
-        .collect()
-}
-
-fn read_count(ui: &Ui<'_>) -> usize {
-    reads(ui).len()
-}
-
 fn searches(ui: &Ui<'_>) -> usize {
     ui.rig.requests_of(Call::Search).len()
-}
-
-fn highlighted(ui: &mut Ui<'_>) -> Vec<String> {
-    ui.selected_rows()
-}
-
-fn pane_key(ui: &mut Ui<'_>) -> Option<String> {
-    ui.find("issue-pane")
-        .and_then(|node| node.label.split(' ').next_back().map(str::to_string))
 }
 
 fn clear_log(ui: &Ui<'_>) {
@@ -43,9 +22,9 @@ fn the_first_key_highlights_the_first_visible_row_with_no_read(cx: &mut TestAppC
         none(ui.selected_rows());
         clear_log(&ui);
         ui.press(key);
-        assert_eq!(highlighted(&mut ui), [first], "key {key}");
+        assert_eq!(ui.selected_rows(), [first], "key {key}");
         assert!(!ui.has("issue-pane"));
-        assert_eq!(read_count(&ui), 0);
+        assert_eq!(ui.read_count(), 0);
     }
 }
 
@@ -56,18 +35,18 @@ fn moves_cross_groups_and_clamp_at_both_ends(cx: &mut TestAppContext) {
     ui.press("j");
     for expected in &rows[1..] {
         ui.press("j");
-        assert_eq!(highlighted(&mut ui), std::slice::from_ref(expected));
+        assert_eq!(ui.selected_rows(), std::slice::from_ref(expected));
     }
     ui.press("j");
     ui.press("down");
-    assert_eq!(highlighted(&mut ui), [rows.last().unwrap().clone()]);
+    assert_eq!(ui.selected_rows(), [rows.last().unwrap().clone()]);
     for expected in rows[..rows.len() - 1].iter().rev() {
         ui.press("k");
-        assert_eq!(highlighted(&mut ui), std::slice::from_ref(expected));
+        assert_eq!(ui.selected_rows(), std::slice::from_ref(expected));
     }
     ui.press("k");
     ui.press("up");
-    assert_eq!(highlighted(&mut ui), [rows[0].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[0].clone()]);
 }
 
 #[gpui::test]
@@ -79,10 +58,10 @@ fn a_collapsed_group_is_skipped_by_the_keys(cx: &mut TestAppContext) {
     let rows = ui.rows();
     assert!(hidden.iter().all(|key| !rows.contains(key)));
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), [rows[0].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[0].clone()]);
     for _ in 0..rows.len() {
         ui.press("j");
-        let now = highlighted(&mut ui);
+        let now = ui.selected_rows();
         assert!(!hidden.contains(&now[0]));
     }
 }
@@ -93,9 +72,9 @@ fn one_row_is_selected_and_the_next_key_moves_it(cx: &mut TestAppContext) {
     let rows = ui.rows();
     ui.press("j");
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), [rows[1].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[1].clone()]);
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), [rows[2].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[2].clone()]);
 }
 
 #[gpui::test]
@@ -112,13 +91,13 @@ fn a_row_click_highlights_and_opens_and_a_chip_click_does_nothing(cx: &mut TestA
     let mut ui = Ui::signed_in_with(cx, &fake);
     clear_log(&ui);
     ui.open_issue("CASE-3");
-    assert_eq!(highlighted(&mut ui), ["CASE-3"]);
-    assert_eq!(pane_key(&mut ui).as_deref(), Some("CASE-3"));
-    assert_eq!(read_count(&ui), 1);
+    assert_eq!(ui.selected_rows(), ["CASE-3"]);
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
+    assert_eq!(ui.read_count(), 1);
     assert!(ui.has("issue-CASE-5-label-0"));
     assert!(ui.has("issue-CASE-5-epic"));
-    assert_eq!(highlighted(&mut ui), ["CASE-3"]);
-    assert_eq!(read_count(&ui), 1);
+    assert_eq!(ui.selected_rows(), ["CASE-3"]);
+    assert_eq!(ui.read_count(), 1);
 }
 
 #[gpui::test]
@@ -134,7 +113,7 @@ fn collapsing_the_highlighted_rows_group_clears_the_highlight_and_another_group_
         .cloned()
         .unwrap();
     ui.click(&other);
-    assert_eq!(highlighted(&mut ui).len(), 1);
+    assert_eq!(ui.selected_rows().len(), 1);
     let first_group = groups
         .iter()
         .find(|group| ui.rows_in(group).contains(&ui.selected_rows()[0]))
@@ -156,7 +135,7 @@ fn keys_do_nothing_on_an_empty_list_and_work_once_it_has_rows(cx: &mut TestAppCo
     }
     none(ui.selected_rows());
     assert!(!ui.has("issue-pane"));
-    assert_eq!(read_count(&ui), 0);
+    assert_eq!(ui.read_count(), 0);
     assert_eq!(searches(&ui), 0);
 }
 
@@ -173,12 +152,12 @@ fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut Test
     let labels = ui.group_labels();
     clear_log(&ui);
     ui.press("enter");
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(key.as_str()));
-    assert_eq!(read_count(&ui), 1);
+    assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
+    assert_eq!(ui.read_count(), 1);
     assert_eq!(ui.rows(), rows);
     assert_eq!(ui.groups(), groups);
     assert_eq!(ui.group_labels(), labels);
-    assert_eq!(highlighted(&mut ui), [key]);
+    assert_eq!(ui.selected_rows(), [key]);
 }
 
 #[gpui::test]
@@ -190,13 +169,13 @@ fn the_pane_follows_the_highlight_with_one_read_per_move(cx: &mut TestAppContext
     ui.press("enter");
     ui.press("j");
     ui.press("j");
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(rows[2].as_str()));
+    assert_eq!(ui.pane_key().as_deref(), Some(rows[2].as_str()));
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
-    assert_eq!(highlighted(&mut ui), [rows[2].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[2].clone()]);
     ui.press("enter");
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(rows[2].as_str()));
-    let got = reads(&ui);
+    assert_eq!(ui.pane_key().as_deref(), Some(rows[2].as_str()));
+    let got = ui.read_keys();
     assert_eq!(got.len(), 4, "{got:?}");
     for (target, key) in got.iter().zip([&rows[0], &rows[1], &rows[2], &rows[2]]) {
         assert!(target.contains(key.as_str()), "{target} for {key}");
@@ -217,15 +196,15 @@ fn a_held_read_keeps_the_list_responsive_and_a_stale_answer_changes_nothing(
     ui.press("j");
     ui.press("j");
     ui.press("k");
-    assert_eq!(highlighted(&mut ui), [rows[1].clone()]);
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(rows[1].as_str()));
+    assert_eq!(ui.selected_rows(), [rows[1].clone()]);
+    assert_eq!(ui.pane_key().as_deref(), Some(rows[1].as_str()));
     assert!(ui.has("pane-title-loading"));
     ui.click("pane-close");
     assert!(!ui.has("issue-pane"));
     held.release();
     ui.settle();
     assert!(!ui.has("issue-pane"));
-    assert_eq!(highlighted(&mut ui), [rows[1].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[1].clone()]);
 }
 
 #[gpui::test]
@@ -256,13 +235,13 @@ fn a_pane_whose_issue_left_the_list_stays_and_the_next_key_follows_the_first_row
     clear_log(&ui);
     ui.click(&group);
     none(ui.selected_rows());
-    assert_eq!(pane_key(&mut ui).as_deref(), Some("CASE-3"));
-    assert_eq!(read_count(&ui), 0);
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
+    assert_eq!(ui.read_count(), 0);
     let first = ui.rows()[0].clone();
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), std::slice::from_ref(&first));
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(first.as_str()));
-    assert_eq!(read_count(&ui), 1);
+    assert_eq!(ui.selected_rows(), std::slice::from_ref(&first));
+    assert_eq!(ui.pane_key().as_deref(), Some(first.as_str()));
+    assert_eq!(ui.read_count(), 1);
     ui.click(&group);
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
@@ -275,10 +254,10 @@ fn enter_or_a_click_on_the_open_issue_sends_nothing(cx: &mut TestAppContext) {
     clear_log(&ui);
     ui.press("enter");
     ui.open_issue("CASE-3");
-    assert_eq!(read_count(&ui), 0);
-    assert_eq!(pane_key(&mut ui).as_deref(), Some("CASE-3"));
+    assert_eq!(ui.read_count(), 0);
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
     ui.open_issue("CASE-4");
-    assert_eq!(read_count(&ui), 1);
+    assert_eq!(ui.read_count(), 1);
 }
 
 #[gpui::test]
@@ -296,8 +275,8 @@ fn a_pane_with_every_group_collapsed_ignores_the_keys_and_closes_on_escape(
         ui.press(key);
     }
     none(ui.selected_rows());
-    assert_eq!(pane_key(&mut ui).as_deref(), Some("CASE-3"));
-    assert_eq!(read_count(&ui), 0);
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
+    assert_eq!(ui.read_count(), 0);
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
 }
@@ -314,8 +293,8 @@ fn a_project_switch_and_sign_out_clear_the_highlight_and_the_pane(cx: &mut TestA
     let first = ui.rows()[0].clone();
     clear_log(&ui);
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), [first]);
-    assert_eq!(read_count(&ui), 0);
+    assert_eq!(ui.selected_rows(), [first]);
+    assert_eq!(ui.read_count(), 0);
 }
 
 #[gpui::test]
@@ -355,12 +334,12 @@ fn the_keys_are_suspended_while_the_status_picker_has_focus(cx: &mut TestAppCont
     for key in ["j", "k", "down", "up"] {
         ui.press(key);
     }
-    assert_eq!(highlighted(&mut ui), std::slice::from_ref(&key));
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(key.as_str()));
-    assert_eq!(read_count(&ui), 0);
+    assert_eq!(ui.selected_rows(), std::slice::from_ref(&key));
+    assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
+    assert_eq!(ui.read_count(), 0);
     ui.tab_to(&format!("issue-{key}"));
     ui.press("j");
-    assert_ne!(highlighted(&mut ui), [key]);
+    assert_ne!(ui.selected_rows(), [key]);
 }
 
 #[gpui::test]
@@ -372,9 +351,9 @@ fn enter_on_a_focused_pane_button_operates_it_and_the_keys_work_after(cx: &mut T
     ui.tab_to("pane-close");
     ui.activate("enter");
     assert!(!ui.has("issue-pane"));
-    assert_eq!(highlighted(&mut ui), std::slice::from_ref(&key));
+    assert_eq!(ui.selected_rows(), std::slice::from_ref(&key));
     ui.press("j");
-    assert_ne!(highlighted(&mut ui), std::slice::from_ref(&key));
+    assert_ne!(ui.selected_rows(), std::slice::from_ref(&key));
     ui.press("enter");
     assert!(ui.has("issue-pane"));
     ui.tab_to("pane-open-in-browser");
@@ -394,7 +373,7 @@ fn the_keys_work_right_after_signing_in_from_the_token_field(cx: &mut TestAppCon
     ui.await_rows(7);
     let rows = ui.rows();
     ui.press("j");
-    assert_eq!(highlighted(&mut ui), [rows[0].clone()]);
+    assert_eq!(ui.selected_rows(), [rows[0].clone()]);
     ui.press("enter");
-    assert_eq!(pane_key(&mut ui).as_deref(), Some(rows[0].as_str()));
+    assert_eq!(ui.pane_key().as_deref(), Some(rows[0].as_str()));
 }
