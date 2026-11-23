@@ -559,6 +559,21 @@ fn filters_escape_closes_the_tooltip_keeps_focus_and_the_pane_and_it_reopens_on_
 }
 
 #[gpui::test]
+fn filters_the_tooltip_closes_when_focus_leaves_the_count(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("issues-count");
+    assert!(ui.has("issues-count-jql"));
+    ui.press("tab");
+    assert_ne!(ui.focused_id().as_deref(), Some("issues-count"));
+    assert!(!ui.has("issues-count-jql"));
+    ui.press("shift-tab");
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-count"));
+    assert!(ui.has("issues-count-jql"));
+    ui.press("shift-tab");
+    assert!(!ui.has("issues-count-jql"));
+}
+
+#[gpui::test]
 fn filters_slash_from_the_count_closes_the_tooltip_and_focuses_the_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.tab_to("issues-count");
