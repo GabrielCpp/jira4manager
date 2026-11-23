@@ -127,7 +127,7 @@ impl Shell {
     }
 
     fn main_area(&self, main: &MainView, cx: &gpui::App) -> impl IntoElement {
-        let mut area = v_flex().flex_1().h_full();
+        let mut area = v_flex().flex_1().h_full().min_h_0();
         match &main.projects {
             ProjectsView::Failed(message) => {
                 area = area.child(div().p_3().child(
@@ -171,6 +171,7 @@ impl Shell {
                 v_flex()
                     .flex_1()
                     .h_full()
+                    .min_h_0()
                     .child(header::render(main.header.as_ref()))
                     .child(self.main_area(main, cx)),
             );

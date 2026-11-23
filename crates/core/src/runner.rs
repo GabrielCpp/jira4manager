@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -5,10 +6,10 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{JiraApi, JiraError, OpenIssuesQuery, SearchPage};
+use jira_api::{IssueQuery, JiraApi, JiraError, Scope, SearchPage};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage, Origin};
+use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
 use crate::ports::{
@@ -74,6 +75,7 @@ impl Drop for CoreHandle {
 }
 
 const SEARCH_ATTEMPTS: u32 = 4;
+const EPIC_PAGES: usize = 10;
 
 struct Executor {
     ports: Ports,
@@ -117,6 +119,7 @@ impl Core {
                 .clone();
             while let Ok(msg) = inbox.recv().await {
                 let cmds = model.update(msg);
+                model.set_now(executor.ports.clock.now_unix());
                 let snapshot = model.snapshot();
                 if snapshot != last {
                     *published.lock().unwrap_or_else(PoisonError::into_inner) = snapshot.clone();
@@ -152,7 +155,7 @@ fn keychain_task(
 
 impl Executor {
     fn dispatch(self: &Arc<Self>, cmd: Cmd) {
-        let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadMoreIssues { .. });
+        let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadPage { .. });
         match cmd {
             Cmd::StopIssues => {
                 self.stop_paging();
@@ -253,18 +256,45 @@ impl Executor {
                 generation,
             } => {
                 let result = self.open_issues(&project).await;
-                self.send_issues(epoch, project, generation, result);
+                self.send(Msg::IssuesOpened {
+                    epoch,
+                    project,
+                    generation,
+                    result,
+                });
             }
-            Cmd::LoadMoreIssues {
+            Cmd::LoadPage {
                 epoch,
                 project,
                 generation,
-                next,
+                page,
             } => {
-                let result = self.issues_page(&next).await;
-                self.send_issues(epoch, project, generation, result);
+                let result = self.issues_page(&page).await;
+                self.send(Msg::PageLoaded {
+                    epoch,
+                    project,
+                    generation,
+                    request: page,
+                    result,
+                });
             }
             Cmd::StopIssues | Cmd::EndSession => {}
+            Cmd::StartTimer {
+                generation,
+                duration,
+            } => {
+                self.ports.clock.sleep(duration).await;
+                self.send(Msg::Timer { generation });
+            }
+            Cmd::OpenUrl(url) => {
+                let _ = self.events.try_send(CoreEvent::OpenUrl(url));
+            }
+            other => self.execute_pane(other).await,
+        }
+    }
+
+    async fn execute_pane(&self, cmd: Cmd) {
+        match cmd {
             Cmd::ReadIssue {
                 epoch,
                 key,
@@ -313,32 +343,8 @@ impl Executor {
                 };
                 self.send(Msg::StatusRead { epoch, key, result });
             }
-            Cmd::StartTimer {
-                generation,
-                duration,
-            } => {
-                self.ports.clock.sleep(duration).await;
-                self.send(Msg::Timer { generation });
-            }
-            Cmd::OpenUrl(url) => {
-                let _ = self.events.try_send(CoreEvent::OpenUrl(url));
-            }
+            _ => {}
         }
-    }
-
-    fn send_issues(
-        &self,
-        epoch: u64,
-        project: String,
-        generation: u64,
-        result: Result<IssuesPage, JiraError>,
-    ) {
-        self.send(Msg::IssuesLoaded {
-            epoch,
-            project,
-            generation,
-            result,
-        });
     }
 
     async fn check_account(&self, credentials: &jira_api::Credentials, origin: Origin) {
@@ -444,40 +450,85 @@ impl Executor {
         }
     }
 
-    async fn open_issues(&self, project: &str) -> Result<IssuesPage, JiraError> {
+    async fn open_issues(&self, project: &str) -> Result<Opened, JiraError> {
         let api = self.api()?;
-        let types = self.race(api.creatable_types(project)).await?;
-        let type_ids: Vec<String> = types
-            .into_iter()
+        let (statuses, types) = futures::try_join!(
+            self.race(api.project_statuses(project)),
+            self.race(api.creatable_types(project)),
+        )?;
+        let standard: Vec<String> = types
+            .iter()
             .filter(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
-            .map(|kind| kind.id)
+            .map(|kind| kind.id.clone())
             .collect();
-        if type_ids.is_empty() {
-            return Ok(IssuesPage {
-                rows: Vec::new(),
-                next: None,
+        let epic_types: Vec<String> = types
+            .iter()
+            .filter(|kind| kind.hierarchy_level == Some(1))
+            .map(|kind| kind.id.clone())
+            .collect();
+        if standard.is_empty() {
+            return Ok(Opened {
+                statuses,
+                type_ids: standard,
+                epics: HashMap::new(),
+                page: IssuesPage {
+                    rows: Vec::new(),
+                    next: None,
+                },
             });
         }
-        let query = OpenIssuesQuery {
-            project_key: project.to_string(),
-            type_ids,
-        };
-        let page = self.search_with_wait(&api, &query, None).await?;
-        Ok(issues_page_of(page, &query))
+        let query = IssueQuery::new(project, &standard, Scope::Open);
+        let (epics, page) = futures::try_join!(
+            self.read_epics(&api, project, &epic_types),
+            self.search_with_wait(&api, &query, None),
+        )?;
+        Ok(Opened {
+            statuses,
+            type_ids: standard,
+            epics,
+            page: issues_page_of(page, &query),
+        })
     }
 
-    async fn issues_page(&self, next: &NextPage) -> Result<IssuesPage, JiraError> {
+    async fn read_epics(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+        epic_types: &[String],
+    ) -> Result<HashMap<String, String>, JiraError> {
+        let mut epics = HashMap::new();
+        if epic_types.is_empty() {
+            return Ok(epics);
+        }
+        let query = IssueQuery::new(project, epic_types, Scope::Epics);
+        let mut token: Option<String> = None;
+        for _ in 0..EPIC_PAGES {
+            let page = self.search_with_wait(api, &query, token.as_deref()).await?;
+            let more = page.continues();
+            let next = page.next_page_token;
+            for epic in page.issues {
+                epics.insert(epic.key, epic.fields.summary);
+            }
+            match next {
+                Some(next) if more => token = Some(next),
+                _ => break,
+            }
+        }
+        Ok(epics)
+    }
+
+    async fn issues_page(&self, request: &PageRequest) -> Result<IssuesPage, JiraError> {
         let api = self.api()?;
         let page = self
-            .search_with_wait(&api, &next.query, Some(&next.token))
+            .search_with_wait(&api, &request.query, request.token.as_deref())
             .await?;
-        Ok(issues_page_of(page, &next.query))
+        Ok(issues_page_of(page, &request.query))
     }
 
     async fn search_with_wait(
         &self,
         api: &Arc<dyn JiraApi>,
-        query: &OpenIssuesQuery,
+        query: &IssueQuery,
         token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let mut attempt = 1;
@@ -495,11 +546,11 @@ impl Executor {
     }
 }
 
-fn issues_page_of(page: SearchPage, query: &OpenIssuesQuery) -> IssuesPage {
+fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
     let next = if page.continues() {
-        page.next_page_token.map(|token| NextPage {
+        page.next_page_token.map(|token| PageRequest {
             query: query.clone(),
-            token,
+            token: Some(token),
         })
     } else {
         None

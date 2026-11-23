@@ -39,8 +39,8 @@ fn first_row(snapshot: &Snapshot) -> String {
         panic!("expected the main screen");
     };
     match &main.issues.as_ref().unwrap().state {
-        IssuesState::Rows { rows, .. } => rows[0].key.clone(),
-        other => panic!("expected rows, got {other:?}"),
+        IssuesState::Groups { groups, .. } => groups[0].rows[0].key.clone(),
+        other => panic!("expected groups, got {other:?}"),
     }
 }
 
@@ -179,13 +179,40 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
     });
     cx.update(init);
     for (name, mode) in THEMES {
-        let (background, heading, line) = cx.update(|app| {
+        let pairs = cx.update(|app| {
             Theme::change(mode, None, app);
             let theme = app.theme();
-            (theme.background, theme.foreground, theme.muted_foreground)
+            vec![
+                (
+                    "foreground on background",
+                    theme.foreground,
+                    theme.background,
+                ),
+                (
+                    "muted foreground on background",
+                    theme.muted_foreground,
+                    theme.background,
+                ),
+                ("foreground on chip", theme.foreground, theme.muted),
+                (
+                    "background on the done icon",
+                    theme.background,
+                    theme.muted_foreground,
+                ),
+                (
+                    "foreground on the selected row",
+                    theme.foreground,
+                    theme.accent,
+                ),
+                (
+                    "accent foreground on the selected row",
+                    theme.accent_foreground,
+                    theme.accent,
+                ),
+            ]
         });
-        for (label, color) in [("heading", heading), ("line", line)] {
-            let ratio = contrast(color, background);
+        for (label, color, ground) in pairs {
+            let ratio = contrast(color, ground);
             assert!(
                 ratio >= 4.5,
                 "{label} in the {name} theme has contrast {ratio}"

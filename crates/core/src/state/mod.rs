@@ -1,4 +1,5 @@
 pub mod detail;
+pub mod groups;
 pub mod issues;
 pub mod messages;
 pub mod picker;

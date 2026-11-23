@@ -30,7 +30,9 @@ fn ready() -> CoreHarness {
 
 fn rows(harness: &CoreHarness) -> Vec<RowView> {
     match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => rows,
+        IssuesState::Groups { groups, .. } => {
+            groups.into_iter().flat_map(|group| group.rows).collect()
+        }
         other => panic!("expected rows, got {other:?}"),
     }
 }

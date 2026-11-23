@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, v_flex};
 
 use crate::a11y::{self, Handler, Node};
@@ -121,6 +122,13 @@ pub fn select_option(id: &str, label: &str) -> Btn {
 
 impl Btn {
     activation_builders!();
+
+    #[must_use]
+    pub fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        a11y::update(&self.id, |node| node.role = role);
+        self
+    }
 
     #[must_use]
     pub fn primary(mut self) -> Self {
@@ -283,23 +291,38 @@ impl RenderOnce for TextField {
 #[derive(IntoElement)]
 pub struct Row {
     id: String,
+    role: Role,
     base: Stateful<Div>,
     selected: bool,
+    expanded: Option<bool>,
     handler: Option<Handler>,
+}
+
+fn focusable(id: &str, label: &str, role: Role) -> Row {
+    a11y::register(Node::new(id, role, label));
+    Row {
+        id: id.to_owned(),
+        role,
+        base: div()
+            .id(SharedString::from(id.to_owned()))
+            .role(role)
+            .aria_label(SharedString::from(label.to_owned())),
+        selected: false,
+        expanded: None,
+        handler: None,
+    }
 }
 
 #[must_use]
 pub fn row(id: &str, label: &str) -> Row {
-    a11y::register(Node::new(id, Role::ListItem, label));
-    Row {
-        id: id.to_owned(),
-        base: div()
-            .id(SharedString::from(id.to_owned()))
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(label.to_owned())),
-        selected: false,
-        handler: None,
-    }
+    focusable(id, label, Role::ListItem)
+}
+
+#[must_use]
+pub fn header(id: &str, label: &str, expanded: bool) -> Row {
+    let mut header = focusable(id, label, Role::Button);
+    header.expanded = Some(expanded);
+    header
 }
 
 impl Row {
@@ -322,9 +345,14 @@ impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let accent = cx.theme().accent;
         let focus = track_focus(&self.id, 0, true, window, cx);
+        let is_row = self.role == Role::ListItem;
         self.base
             .track_focus(&focus)
-            .aria_selected(self.selected)
+            .when(is_row, |this| this.aria_selected(self.selected))
+            .when_some(
+                self.expanded,
+                gpui::StatefulInteractiveElement::aria_expanded,
+            )
             .cursor_pointer()
             .when(self.selected, |this| this.bg(accent))
             .when_some(self.handler, |this, handler| {
@@ -350,4 +378,13 @@ pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
 #[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     region(id, text, role).child(SharedString::from(text.to_owned()))
+}
+
+#[must_use]
+pub fn tip(id: &str, element: Stateful<Div>, text: &str) -> Stateful<Div> {
+    a11y::update(id, |node| node.tooltip = Some(text.to_owned()));
+    let shown = SharedString::from(text.to_owned());
+    element
+        .aria_description(shown.clone())
+        .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
 }

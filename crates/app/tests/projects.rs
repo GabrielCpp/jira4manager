@@ -426,9 +426,7 @@ fn projects_an_unvisited_project_shows_progress_until_its_answer(cx: &mut TestAp
     assert!(ui.has("issues-loading"));
     assert_eq!(ui.header(), mockup_headers());
     support::none(ui.rows());
-    for node in ui.nodes() {
-        assert!(!node.label.contains("Refreshing"), "{}", node.label);
-    }
+    assert_eq!(ui.label("issues-indicator"), copy::REFRESHING);
     held.release();
     ui.settle();
     assert!(!ui.has("issues-loading"));
@@ -457,7 +455,7 @@ fn projects_a_visited_project_shows_earlier_rows_at_once_then_the_refresh(cx: &m
 }
 
 #[gpui::test]
-fn projects_a_failed_refresh_shows_the_error_and_the_project_stays_visited(
+fn projects_a_failed_refresh_shows_the_banner_and_the_project_stays_visited(
     cx: &mut TestAppContext,
 ) {
     let fake = FakeJira::mockup_world();
@@ -468,10 +466,15 @@ fn projects_a_failed_refresh_shows_the_error_and_the_project_stays_visited(
     fake.refuse_next_on(Call::Search, "CASE", 500);
     ui.click("project-CASE");
     assert_eq!(ui.rows(), earlier);
-    assert!(!ui.has("issues-error"));
+    assert!(!ui.has("issues-banner"));
     held.release();
     ui.settle();
-    assert!(ui.has("issues-error"));
+    assert_eq!(ui.rows(), earlier);
+    assert!(!ui.has("issues-error"));
+    assert_eq!(
+        ui.label("issues-banner"),
+        copy::refresh_banner("Jira answered with 500 Internal Server Error")
+    );
     assert!(ui.has("issues-retry"));
     ui.click("project-CASE1");
     let held = fake.hold_on(Call::Search, "CASE");

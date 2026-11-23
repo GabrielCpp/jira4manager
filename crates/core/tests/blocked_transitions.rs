@@ -4,13 +4,13 @@ mod support;
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{IssuesState, MessageKind, MessageView, PickerView, Screen};
+use j4m_core::snapshot::{MessageKind, MessageView, PickerView, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_SITE};
 use j4m_core::{CoreEvent, Intent, copy};
 use jira_api::fake::{Call, FakeJira, ScreenKind};
 use support::{
-    issues_view, option_names, pane_view, pick_status, picker, picker_disabled, ready_with,
-    requests_of, select, signed_in,
+    option_names, pane_view, pick_status, picker, picker_disabled, ready_with, requests_of,
+    row_view, select, signed_in,
 };
 
 const IN_PROGRESS: &str = "20001";
@@ -24,14 +24,8 @@ fn with_screen(kind: ScreenKind) -> CoreHarness {
 }
 
 fn row_status(harness: &CoreHarness, key: &str) -> (String, bool) {
-    match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => rows
-            .into_iter()
-            .find(|row| row.key == key)
-            .map(|row| (row.status, row.saving))
-            .unwrap(),
-        other => panic!("expected rows, got {other:?}"),
-    }
+    let row = row_view(harness, key);
+    (row.status, row.saving)
 }
 
 fn message(harness: &CoreHarness) -> Option<MessageView> {

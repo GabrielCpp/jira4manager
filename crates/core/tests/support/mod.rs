@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::snapshot::{
-    IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, ProjectsView, RowView,
-    Screen, SignInView,
+    GroupView, IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, ProjectsView,
+    RowView, Screen, SignInView, ToolbarView,
 };
 use j4m_core::test_support::CoreHarness;
 use jira_api::JiraError;
@@ -37,11 +37,36 @@ pub fn pane_view(harness: &CoreHarness) -> PaneView {
         .unwrap_or_else(|| panic!("expected an open pane"))
 }
 
-pub fn row_keys(harness: &CoreHarness) -> Vec<String> {
+pub fn group_views(harness: &CoreHarness) -> Vec<GroupView> {
     match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => rows.into_iter().map(|row| row.key).collect(),
-        other => panic!("expected rows, got {other:?}"),
+        IssuesState::Groups { groups, .. } => groups,
+        other => panic!("expected groups, got {other:?}"),
     }
+}
+
+pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
+    issues_view(harness).toolbar
+}
+
+pub fn group_names(harness: &CoreHarness) -> Vec<String> {
+    group_views(harness)
+        .into_iter()
+        .map(|group| group.name)
+        .collect()
+}
+
+pub fn row_keys(harness: &CoreHarness) -> Vec<String> {
+    group_views(harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .map(|row| row.key)
+        .collect()
+}
+
+pub fn sorted_row_keys(harness: &CoreHarness) -> Vec<String> {
+    let mut keys = row_keys(harness);
+    keys.sort();
+    keys
 }
 
 pub fn project_keys(harness: &CoreHarness) -> Vec<String> {
@@ -93,8 +118,8 @@ pub fn state_kinds(states: &[IssuesState]) -> Vec<&'static str> {
     for state in states {
         let kind = match state {
             IssuesState::Loading => "Loading",
-            IssuesState::Rows { .. } => "Rows",
-            IssuesState::Empty => "Empty",
+            IssuesState::Groups { .. } => "Rows",
+            IssuesState::Empty { .. } => "Empty",
             IssuesState::Failed(_) => "Failed",
         };
         if kinds.last() != Some(&kind) {
@@ -108,7 +133,7 @@ pub fn showed_loading_more(states: &[IssuesState]) -> bool {
     states.iter().any(|state| {
         matches!(
             state,
-            IssuesState::Rows {
+            IssuesState::Groups {
                 loading_more: true,
                 ..
             }
@@ -144,13 +169,11 @@ pub fn select_project(harness: &CoreHarness, key: &str) {
 }
 
 pub fn row_view(harness: &CoreHarness, key: &str) -> RowView {
-    match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => rows
-            .into_iter()
-            .find(|row| row.key == key)
-            .unwrap_or_else(|| panic!("expected a row for {key}")),
-        other => panic!("expected rows, got {other:?}"),
-    }
+    group_views(harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .find(|row| row.key == key)
+        .unwrap_or_else(|| panic!("expected a row for {key}"))
 }
 
 pub fn ready_with(jira: FakeJira) -> CoreHarness {

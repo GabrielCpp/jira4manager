@@ -24,6 +24,7 @@ fn assert_only_progress(ui: &mut Ui<'_>) {
         "issues-retry",
         "issues-more",
         "issues-cap",
+        "issues-banner",
     ] {
         assert!(
             !ui.has(id),
@@ -48,9 +49,26 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
     assert_eq!(
         ui.rows(),
         [
-            "CASE-2", "CASE-1", "CASE-5", "CASE-7", "CASE-3", "CASE-4", "CASE-8"
+            "CASE-2", "CASE-8", "CASE-4", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
         ]
     );
+    assert_eq!(
+        ui.group_labels(),
+        [
+            "In Progress, 2 issues, expanded",
+            "In Review, 1 issue, expanded",
+            "To Do, 4 issues, expanded"
+        ]
+    );
+    assert_eq!(
+        ui.groups(),
+        [
+            "group-in-progress-in-progress",
+            "group-in-progress-in-review",
+            "group-to-do-to-do"
+        ]
+    );
+    assert_eq!(ui.rows_in("group-in-progress-in-review"), ["CASE-4"]);
     support::none(ui.selected_rows());
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issue-pane"));
@@ -70,7 +88,7 @@ fn issues_cap_notice_shows_at_a_thousand_rows_and_no_first_100_line_ever(cx: &mu
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
     assert_eq!(ui.rows().len(), 1000);
-    assert_eq!(ui.label("issues-cap"), copy::FIRST_1000);
+    assert_eq!(ui.label("issues-cap"), copy::CAP_NOTICE);
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-error"));
@@ -93,33 +111,35 @@ fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppCon
     let mut ui = Ui::signed_in_with(cx, &fake);
     fake.refuse_next(Call::Search, 503);
     first.release();
-    ui.await_has("issues-error");
+    ui.await_has("issues-banner");
     assert_eq!(ui.rows().len(), 100);
     assert_eq!(
-        ui.label("issues-error"),
-        failure_label("Jira answered with HTTP 503.")
+        ui.label("issues-banner"),
+        copy::incomplete_banner("Jira answered with 503 Service Unavailable")
     );
     assert_eq!(
         ui.by_role("issues", Role::Alert)
             .into_iter()
             .map(|node| node.id)
             .collect::<Vec<_>>(),
-        ["issues-error"]
+        ["issues-banner"]
     );
     assert!(ui.has("issues-retry"));
+    assert!(!ui.has("issues-error"));
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-more"));
-    assert!(!ui.has("issues-cap"));
     let held = fake.hold(Call::Search);
     ui.click("issues-retry");
-    assert_only_progress(&mut ui);
+    assert!(!ui.has("issues-banner"));
+    assert!(ui.has("issues-more"));
+    assert_eq!(ui.rows().len(), 100);
     held.release();
     ui.await_rows(250);
     assert_eq!(ui.rows().len(), 250);
-    assert!(!ui.has("issues-error"));
+    assert!(!ui.has("issues-banner"));
     assert!(!ui.has("issues-more"));
     let searches = ui.search_targets();
-    assert!(searches.len() >= 4);
+    assert!(searches.len() >= 3);
 }
 
 #[gpui::test]
@@ -137,7 +157,15 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         .map(|node| node.id)
         .collect();
     ids.sort();
-    assert_eq!(ids, ["issue-list", "issues-loading"]);
+    assert_eq!(
+        ids,
+        [
+            "issue-list",
+            "issues-indicator",
+            "issues-loading",
+            "issues-show-done"
+        ]
+    );
     held.release();
     ui.settle();
     assert!(!ui.has("issues-loading"));
@@ -203,24 +231,32 @@ fn issues_per_project_states_survive_switches(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issues_empty_state_names_the_project_and_offers_no_action(cx: &mut TestAppContext) {
+fn issues_empty_state_names_the_project_and_offers_a_disabled_new_issue(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     scenarios::with_project_without_open_issues(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let empty = ui.node("issues-empty");
     assert_eq!(empty.role, Role::Status);
     let heading = copy::no_open_issues_in("Case Platform");
-    assert!(empty.label.contains(&heading));
-    assert!(empty.label.contains(copy::DONE_NOT_LISTED));
+    assert_eq!(empty.label, heading);
     assert_eq!(ui.label("issues-empty-heading"), heading);
     assert_eq!(ui.node("issues-empty-heading").role, Role::Heading);
-    assert_eq!(ui.label("issues-empty-line"), copy::DONE_NOT_LISTED);
-    none(ui.by_role("issues", Role::Button));
+    let buttons = ui.by_role("issues", Role::Button);
+    assert_eq!(
+        buttons
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect::<Vec<_>>(),
+        ["issues-new"]
+    );
+    assert_eq!(buttons[0].label, copy::NEW_ISSUE);
+    assert!(buttons[0].disabled);
     for id in [
         "issues-loading",
         "issues-error",
         "issues-retry",
         "issues-more",
+        "issues-banner",
     ] {
         assert!(!ui.has(id));
     }
@@ -255,7 +291,10 @@ fn issues_first_page_refusal_shows_the_status_line_and_try_again(cx: &mut TestAp
     let mut ui = Ui::signed_in_with(cx, &fake);
     let error = ui.node("issues-error");
     assert_eq!(error.role, Role::Alert);
-    assert_eq!(error.label, failure_label("Jira answered with HTTP 503."));
+    assert_eq!(
+        error.label,
+        failure_label("Jira answered with 503 Service Unavailable")
+    );
     assert!(!error.label.contains(support::TOKEN));
     assert_eq!(ui.label("issues-retry"), strings::TRY_AGAIN);
     assert_eq!(ui.node("issues-retry").role, Role::Button);
@@ -308,21 +347,28 @@ fn issues_try_again_shows_only_the_progress_state_then_the_rows(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn issues_try_again_on_a_visited_project_drops_its_earlier_rows(cx: &mut TestAppContext) {
+fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     fake.refuse_next_on(Call::Search, "CASE", 500);
     ui.click("project-CASE");
-    assert!(ui.has("issues-error"));
+    assert_eq!(
+        ui.label("issues-banner"),
+        copy::refresh_banner("Jira answered with 500 Internal Server Error")
+    );
+    assert_eq!(ui.rows().len(), 7);
+    assert!(!ui.has("issues-error"));
     let held = fake.hold(Call::Search);
     fake.answer_next_search(&["CASE-1", "CASE-2", "CASE-3", "CASE-4"], Some(true), None);
     ui.click("issues-retry");
-    assert_only_progress(&mut ui);
+    assert!(!ui.has("issues-banner"));
+    assert_eq!(ui.rows().len(), 7);
     held.release();
     ui.settle();
     assert_eq!(ui.rows().len(), 4);
     assert!(!ui.has("issues-loading"));
+    assert!(!ui.has("issues-banner"));
 }
 
 #[gpui::test]
@@ -333,7 +379,7 @@ fn issues_try_again_failure_replaces_the_earlier_failure_text(cx: &mut TestAppCo
     fake.refuse_next(Call::Search, 502);
     ui.click("issues-retry");
     let text = ui.label("issues-error");
-    assert_eq!(text, failure_label("Jira answered with HTTP 502."));
+    assert_eq!(text, failure_label("Jira answered with 502 Bad Gateway"));
     assert!(!text.contains("503"));
     let held = fake.hold(Call::Search);
     ui.click("issues-retry");
@@ -451,7 +497,7 @@ fn issues_journey_walks_every_state(cx: &mut TestAppContext) {
     ui.click("project-OPS");
     assert_eq!(
         ui.label("issues-error"),
-        failure_label("Jira answered with HTTP 503.")
+        failure_label("Jira answered with 503 Service Unavailable")
     );
     let retry = fake.hold_on(Call::Search, "OPS");
     ui.click("issues-retry");
@@ -470,5 +516,5 @@ fn issues_error_label_after_a_refusal_never_holds_the_token(cx: &mut TestAppCont
     let mut ui = Ui::signed_in_with(cx, &fake);
     let label = ui.label("issues-error");
     assert!(!label.contains(support::TOKEN));
-    assert!(label.contains("HTTP 500"));
+    assert!(label.contains("500 Internal Server Error"));
 }

@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use adf::to_view;
 use jira_api::{
-    Credentials, IssueDetail, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself,
-    OpenIssuesQuery, Project, Site, SiteError, Token, Transition,
+    Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself,
+    Project, Site, SiteError, Token, Transition, TypeStatuses,
 };
 
 use crate::check::CheckFailure;
@@ -11,12 +12,11 @@ use crate::config::DebugSession;
 use crate::copy;
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    HeaderView, Intent, IssuesState as IssuesShown, IssuesView, MainView, MessageKind, PaneBody,
-    PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, RowView, Screen, SignInView,
-    Snapshot,
+    HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView,
+    ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
 };
 use crate::state::detail::{Pane, ReadState};
-use crate::state::issues::{Appended, IssueCache, IssueList, IssuesLoad, IssuesState, Paging};
+use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -37,15 +37,23 @@ pub enum DeleteReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NextPage {
-    pub query: OpenIssuesQuery,
-    pub token: String,
+pub struct PageRequest {
+    pub query: IssueQuery,
+    pub token: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuesPage {
     pub rows: Vec<IssueRow>,
-    pub next: Option<NextPage>,
+    pub next: Option<PageRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub statuses: Vec<TypeStatuses>,
+    pub type_ids: Vec<String>,
+    pub epics: HashMap<String, String>,
+    pub page: IssuesPage,
 }
 
 pub enum Msg {
@@ -67,10 +75,17 @@ pub enum Msg {
         epoch: u64,
         result: Result<Vec<Project>, JiraError>,
     },
-    IssuesLoaded {
+    IssuesOpened {
         epoch: u64,
         project: String,
         generation: u64,
+        result: Result<Opened, JiraError>,
+    },
+    PageLoaded {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        request: PageRequest,
         result: Result<IssuesPage, JiraError>,
     },
     IssueRead {
@@ -105,7 +120,12 @@ impl Msg {
                 epoch,
                 result: Err(error),
             }
-            | Self::IssuesLoaded {
+            | Self::IssuesOpened {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::PageLoaded {
                 epoch,
                 result: Err(error),
                 ..
@@ -138,7 +158,8 @@ impl Msg {
             | Self::SignInSaved(_)
             | Self::TokenDeleted { .. }
             | Self::ProjectsLoaded { .. }
-            | Self::IssuesLoaded { .. }
+            | Self::IssuesOpened { .. }
+            | Self::PageLoaded { .. }
             | Self::IssueRead { .. }
             | Self::TransitionsLoaded { .. }
             | Self::TransitionRan { .. }
@@ -172,11 +193,11 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
-    LoadMoreIssues {
+    LoadPage {
         epoch: u64,
         project: String,
         generation: u64,
-        next: NextPage,
+        page: PageRequest,
     },
     StopIssues,
     EndSession,
@@ -213,7 +234,7 @@ impl Cmd {
             Self::CheckAccount { .. }
             | Self::LoadProjects { .. }
             | Self::LoadIssues { .. }
-            | Self::LoadMoreIssues { .. }
+            | Self::LoadPage { .. }
             | Self::ReadIssue { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
@@ -258,7 +279,8 @@ pub struct AppModel {
     projects: ProjectsState,
     current: Option<String>,
     issues: Option<IssuesLoad>,
-    cache: IssueCache,
+    memories: HashMap<String, ProjectMemory>,
+    now: i64,
     pane: Option<Pane>,
     changes: Changes,
     messages: Messages,
@@ -287,11 +309,16 @@ impl AppModel {
             projects: ProjectsState::Loading,
             current: None,
             issues: None,
-            cache: IssueCache::default(),
+            memories: HashMap::new(),
+            now: 0,
             pane: None,
             changes: Changes::default(),
             messages: Messages::default(),
         }
+    }
+
+    pub fn set_now(&mut self, now: i64) {
+        self.now = now;
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
@@ -332,12 +359,19 @@ impl AppModel {
                 Vec::new()
             }
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
-            Msg::IssuesLoaded {
+            Msg::IssuesOpened {
                 epoch,
                 project,
                 generation,
                 result,
-            } => self.issues_loaded(epoch, &project, generation, result),
+            } => self.issues_opened(epoch, &project, generation, result),
+            Msg::PageLoaded {
+                epoch,
+                project,
+                generation,
+                request,
+                result,
+            } => self.page_loaded(epoch, &project, generation, request, result),
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -437,7 +471,7 @@ impl AppModel {
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
-        self.cache.clear();
+        self.memories.clear();
         self.pane = None;
         self.pending = None;
         self.restore_project = None;
@@ -493,7 +527,7 @@ impl AppModel {
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
-        self.cache.clear();
+        self.memories.clear();
         self.pane = None;
         self.changes.clear();
         self.form.error = None;
@@ -706,6 +740,8 @@ impl AppModel {
             Intent::SelectProject { key } => self.choose_project(&key),
             Intent::RetryProjects => self.retry_projects(),
             Intent::RetryIssues => self.retry_issues(),
+            Intent::ToggleShowDone => self.toggle_show_done(),
+            Intent::ToggleGroup { id } => self.toggle_group(&id),
             Intent::SelectIssue { key } => self.select_issue(&key),
             Intent::ClosePane => {
                 self.pane = None;
@@ -833,141 +869,6 @@ impl AppModel {
         self.start_project(key)
     }
 
-    fn start_project(&mut self, key: &str) -> Vec<Cmd> {
-        let generation = self.next_generation();
-        self.current = Some(key.to_string());
-        self.pane = None;
-        let (shown, state) = match self.cache.earlier(key) {
-            Some((earlier, list)) => (
-                Some(earlier),
-                IssuesState::Rows {
-                    list: list.clone(),
-                    paging: Paging::Complete,
-                },
-            ),
-            None => (None, IssuesState::Loading),
-        };
-        self.issues = Some(IssuesLoad {
-            project: key.to_string(),
-            generation,
-            shown,
-            state,
-        });
-        vec![Cmd::LoadIssues {
-            epoch: self.epoch,
-            project: key.to_string(),
-            generation,
-        }]
-    }
-
-    fn retry_issues(&mut self) -> Vec<Cmd> {
-        let Some(load) = self.issues.as_ref() else {
-            return Vec::new();
-        };
-        if self.place != Place::Main {
-            return Vec::new();
-        }
-        let retryable = matches!(
-            load.state,
-            IssuesState::Failed(_)
-                | IssuesState::Rows {
-                    paging: Paging::Failed(_),
-                    ..
-                }
-        );
-        if !retryable {
-            return Vec::new();
-        }
-        let project = load.project.clone();
-        let generation = self.next_generation();
-        self.pane = None;
-        self.issues = Some(IssuesLoad {
-            project: project.clone(),
-            generation,
-            shown: None,
-            state: IssuesState::Loading,
-        });
-        vec![Cmd::LoadIssues {
-            epoch: self.epoch,
-            project,
-            generation,
-        }]
-    }
-
-    fn issues_loaded(
-        &mut self,
-        epoch: u64,
-        project: &str,
-        generation: u64,
-        result: Result<IssuesPage, JiraError>,
-    ) -> Vec<Cmd> {
-        if !self.in_main(epoch) {
-            return Vec::new();
-        }
-        let Some(load) = self.issues.as_mut() else {
-            return Vec::new();
-        };
-        if load.project != project || load.generation != generation {
-            return Vec::new();
-        }
-        let first = load.shown != Some(generation);
-        match result {
-            Err(error) => {
-                let text = copy::issues_failure_line(&error);
-                if first {
-                    load.shown = Some(generation);
-                    load.state = IssuesState::Failed(text);
-                } else if let IssuesState::Rows { paging, .. } = &mut load.state {
-                    *paging = Paging::Failed(text);
-                }
-                Vec::new()
-            }
-            Ok(page) if first && page.rows.is_empty() && page.next.is_some() => page
-                .next
-                .map(|next| Cmd::LoadMoreIssues {
-                    epoch,
-                    project: project.to_string(),
-                    generation,
-                    next,
-                })
-                .into_iter()
-                .collect(),
-            Ok(page) => {
-                let mut list = if first {
-                    IssueList::default()
-                } else {
-                    match std::mem::replace(&mut load.state, IssuesState::Loading) {
-                        IssuesState::Rows { list, .. } => list,
-                        other => {
-                            load.state = other;
-                            return Vec::new();
-                        }
-                    }
-                };
-                let (paging, mut cmds) = match list.append(page) {
-                    Appended::Next(next) => (
-                        Paging::Fetching,
-                        vec![Cmd::LoadMoreIssues {
-                            epoch,
-                            project: project.to_string(),
-                            generation,
-                            next,
-                        }],
-                    ),
-                    Appended::Complete => (Paging::Complete, Vec::new()),
-                    Appended::Capped => (Paging::Capped, Vec::new()),
-                };
-                load.shown = Some(generation);
-                self.cache.remember(project, generation, &list);
-                load.state = IssuesState::Rows { list, paging };
-                if first {
-                    cmds.extend(self.persist_choice(project));
-                }
-                cmds
-            }
-        }
-    }
-
     fn persist_choice(&self, project: &str) -> Vec<Cmd> {
         match &self.session {
             Some(session) if session.persist => vec![Cmd::SaveConfig(Config {
@@ -978,46 +879,6 @@ impl AppModel {
             })],
             _ => Vec::new(),
         }
-    }
-
-    fn select_issue(&mut self, key: &str) -> Vec<Cmd> {
-        if self.place != Place::Main {
-            return Vec::new();
-        }
-        let Some(IssuesLoad {
-            state: IssuesState::Rows { list, .. },
-            ..
-        }) = &self.issues
-        else {
-            return Vec::new();
-        };
-        let Some(row) = list.rows().iter().find(|row| row.key == key).cloned() else {
-            return Vec::new();
-        };
-        if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
-            return Vec::new();
-        }
-        let generation = self.next_generation();
-        self.pane = Some(Pane {
-            key: row.key.clone(),
-            summary: row.fields.summary.clone(),
-            status: row.fields.status.clone(),
-            generation,
-            read: ReadState::Loading,
-            picker: PickerState::Loading,
-        });
-        vec![
-            Cmd::ReadIssue {
-                epoch: self.epoch,
-                key: row.key.clone(),
-                generation,
-            },
-            Cmd::LoadTransitions {
-                epoch: self.epoch,
-                key: row.key,
-                generation,
-            },
-        ]
     }
 
     fn issue_read(
@@ -1209,13 +1070,8 @@ impl AppModel {
             }
             Ok(read) => {
                 let status = read.fields.status;
-                self.cache.set_status(key, &status);
-                if let Some(IssuesLoad {
-                    state: IssuesState::Rows { list, .. },
-                    ..
-                }) = self.issues.as_mut()
-                {
-                    list.set_status(key, &status);
+                for memory in self.memories.values_mut() {
+                    memory.set_status(key, &status);
                 }
                 if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
                     pane.status = status;
@@ -1278,44 +1134,12 @@ impl AppModel {
                     .collect(),
             ),
         };
-        let selected = self.pane.as_ref().map(|pane| pane.key.as_str());
         let listed = matches!(self.projects, ProjectsState::Loaded(_));
         let issues = self
             .issues
             .as_ref()
             .filter(|_| listed)
-            .map(|load| IssuesView {
-                project_key: load.project.clone(),
-                project_name: self.project_name(&load.project),
-                state: match &load.state {
-                    IssuesState::Loading => IssuesShown::Loading,
-                    IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
-                    IssuesState::Rows { list, paging }
-                        if list.is_empty() && *paging == Paging::Complete =>
-                    {
-                        IssuesShown::Empty
-                    }
-                    IssuesState::Rows { list, paging } => IssuesShown::Rows {
-                        rows: list
-                            .rows()
-                            .iter()
-                            .map(|row| RowView {
-                                key: row.key.clone(),
-                                summary: row.fields.summary.clone(),
-                                status: self.shown_status(&row.key, &row.fields.status),
-                                selected: selected == Some(row.key.as_str()),
-                                saving: self.changes.get(&row.key).is_some(),
-                            })
-                            .collect(),
-                        cap_notice: *paging == Paging::Capped,
-                        loading_more: *paging == Paging::Fetching,
-                        error: match paging {
-                            Paging::Failed(text) => Some(text.clone()),
-                            _ => None,
-                        },
-                    },
-                },
-            });
+            .map(|load| self.issues_view(load));
         let pane = self.pane.as_ref().map(|pane| self.pane_view(pane));
         let header = match (&self.projects, self.current.as_deref()) {
             (ProjectsState::Loaded(list), Some(key)) => list
@@ -1375,6 +1199,8 @@ impl AppModel {
         }
     }
 }
+
+mod issues;
 
 #[cfg(test)]
 mod tests;

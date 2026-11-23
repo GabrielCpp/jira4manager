@@ -304,7 +304,9 @@ fn sign_in_writes_the_account_and_the_token_and_lists_the_projects() {
         vec![
             Call::Myself,
             Call::Projects,
+            Call::ProjectStatuses,
             Call::CreatableTypes,
+            Call::SearchEpics,
             Call::Search
         ]
     );

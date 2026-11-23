@@ -5,11 +5,12 @@ use std::time::Duration;
 use j4m_core::snapshot::{IssuesState, PaneBody, RowView, Screen, Snapshot};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
 use j4m_core::{Intent, copy};
+use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
     issue_states, issues_view, main_view, pane_view, pick, rate_limited, row_keys, select,
-    select_project, showed_loading_more,
+    select_project, showed_loading_more, sorted_row_keys,
 };
 
 mod session_support;
@@ -31,16 +32,16 @@ fn issues_state_of(snapshot: &Snapshot) -> Option<&IssuesState> {
 
 fn shown(harness: &CoreHarness) -> Shown {
     match issues_view(harness).state {
-        IssuesState::Rows {
-            rows,
+        IssuesState::Groups {
+            groups,
             cap_notice,
             loading_more,
-            error,
+            banner,
         } => Shown {
-            rows,
+            rows: groups.into_iter().flat_map(|group| group.rows).collect(),
             cap_notice,
             loading_more,
-            error,
+            error: banner,
         },
         other => panic!("expected rows, got {other:?}"),
     }
@@ -48,16 +49,16 @@ fn shown(harness: &CoreHarness) -> Shown {
 
 fn await_shown(harness: &CoreHarness, reached: impl Fn(&Shown) -> bool) {
     harness.settle_until(|snapshot| match issues_state_of(snapshot) {
-        Some(IssuesState::Rows {
-            rows,
+        Some(IssuesState::Groups {
+            groups,
             cap_notice,
             loading_more,
-            error,
+            banner,
         }) => reached(&Shown {
-            rows: rows.clone(),
+            rows: groups.iter().flat_map(|group| group.rows.clone()).collect(),
             cap_notice: *cap_notice,
             loading_more: *loading_more,
-            error: error.clone(),
+            error: banner.clone(),
         }),
         _ => false,
     });
@@ -267,7 +268,7 @@ fn a_page_that_says_it_is_not_last_but_gives_no_token_ends_the_paging() {
     fake.answer_next_search(&["CASE-1", "CASE-2"], Some(false), None);
     let harness = signed_in_with_rows(&fake, 2);
     harness.settle();
-    assert_eq!(row_keys(&harness), ["CASE-1", "CASE-2"]);
+    assert_eq!(sorted_row_keys(&harness), ["CASE-1", "CASE-2"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
 }
@@ -278,7 +279,7 @@ fn a_page_that_says_it_is_last_but_gives_a_token_ends_the_paging() {
     fake.answer_next_search(&["CASE-1", "CASE-2"], Some(true), Some("more"));
     let harness = signed_in_with_rows(&fake, 2);
     harness.settle();
-    assert_eq!(row_keys(&harness), ["CASE-1", "CASE-2"]);
+    assert_eq!(sorted_row_keys(&harness), ["CASE-1", "CASE-2"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
 }
@@ -344,7 +345,7 @@ fn repeated_rows_keep_their_first_place_and_the_paging_goes_past_ten_requests() 
 }
 
 #[test]
-fn the_notice_is_absent_on_another_project_and_on_interim_rows_and_returns_at_the_cap() {
+fn the_notice_is_absent_on_another_project_and_stays_with_the_earlier_rows_on_a_return() {
     let fake = jira_with_open_issues("CASE", 1500);
     let harness = signed_in_with_rows(&fake, 1000);
     assert!(shown(&harness).cap_notice);
@@ -355,7 +356,7 @@ fn the_notice_is_absent_on_another_project_and_on_interim_rows_and_returns_at_th
     select_project(&harness, "CASE");
     let interim = shown(&harness);
     assert_eq!(interim.rows.len(), 1000);
-    assert!(!interim.cap_notice);
+    assert!(interim.cap_notice);
     held.release();
     await_shown(&harness, |shown| shown.cap_notice);
     assert_eq!(shown(&harness).rows.len(), 1000);
@@ -440,7 +441,7 @@ fn an_issue_from_a_later_page_opens_changes_status_and_a_relaunch_lists_every_pa
 }
 
 #[test]
-fn a_failed_later_page_keeps_its_rows_and_try_again_starts_over_with_the_saving_mark() {
+fn a_failed_later_page_keeps_its_rows_and_try_again_resumes_that_page_with_the_saving_mark() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
     fake.refuse_next(Call::Search, 503);
@@ -450,22 +451,32 @@ fn a_failed_later_page_keeps_its_rows_and_try_again_starts_over_with_the_saving_
     assert_eq!(failed.rows.len(), 100);
     assert_eq!(
         failed.error.as_deref(),
-        Some("Jira answered with HTTP 503.")
+        Some(
+            copy::incomplete_banner(&copy::issues_failure_line(&JiraError::status(
+                503,
+                Vec::new()
+            )))
+            .as_str()
+        )
     );
     let key = failed.rows[0].key.clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
+    let resumed_token = searches(&fake).last().unwrap().token.clone();
+    assert!(resumed_token.is_some());
     let held = fake.hold(Call::Search);
     let sent = searches(&fake).len();
     harness.send(Intent::RetryIssues);
-    assert_eq!(issues_view(&harness).state, IssuesState::Loading);
-    assert!(main_view(&harness).pane.is_none());
+    let waiting = shown(&harness);
+    assert_eq!(waiting.rows.len(), 100);
+    assert!(waiting.loading_more);
+    assert_eq!(waiting.error, None);
+    assert!(main_view(&harness).pane.is_some());
     await_searches(&harness, &fake, sent + 1);
-    assert_eq!(searches(&fake).last().unwrap().token, None);
+    assert_eq!(searches(&fake).last().unwrap().token, resumed_token);
     held.release();
     await_rows(&harness, 250);
     let again = shown(&harness);
     assert_eq!(again.error, None);
-    assert!(again.rows.iter().all(|row| !row.selected));
     assert!(row_of(&harness, &key).saving);
     transition.release();
     await_change_saved(&harness, &key);
@@ -483,8 +494,8 @@ fn a_later_page_with_no_answer_in_30_seconds_says_jira_could_not_be_reached() {
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     let text = failed.error.unwrap();
-    assert_eq!(text, copy::ISSUES_NOT_REACHED);
-    assert!(!text.contains("HTTP"));
+    assert_eq!(text, copy::incomplete_banner(copy::ISSUES_NOT_REACHED));
+    assert!(!text.contains("answered with"));
 }
 
 #[test]
@@ -536,7 +547,7 @@ fn a_429_with_no_usable_retry_after_fails_at_once_naming_429() {
     await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert!(failed.error.unwrap().contains("HTTP 429"));
+    assert!(failed.error.unwrap().contains("429 Too Many Requests"));
     assert_eq!(searches(&fake).len(), 2);
 }
 
@@ -555,7 +566,7 @@ fn four_attempts_of_a_429_then_the_error_names_429() {
     await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert!(failed.error.unwrap().contains("HTTP 429"));
+    assert!(failed.error.unwrap().contains("429 Too Many Requests"));
     assert_eq!(searches(&fake).len(), 5);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searches(&fake).len(), 5);
@@ -589,7 +600,7 @@ fn a_429_wait_followed_by_a_503_shows_the_503() {
     await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert!(failed.error.unwrap().contains("HTTP 503"));
+    assert!(failed.error.unwrap().contains("503 Service Unavailable"));
 }
 
 #[test]
@@ -600,7 +611,7 @@ fn a_429_with_no_retry_after_on_the_first_page_shows_the_first_page_error() {
     await_first_page_state(&harness, |state| matches!(state, IssuesState::Failed(_)));
     assert_eq!(
         issues_view(&harness).state,
-        IssuesState::Failed("Jira answered with HTTP 429.".to_string())
+        IssuesState::Failed(copy::issues_failure_line(&rate_limited(None)))
     );
     assert!(matches!(
         issues_view(&harness).state,
@@ -762,7 +773,7 @@ fn the_loading_more_line_ends_on_the_last_page_and_never_shows_beside_the_notice
     let states = issue_states(&harness);
     assert!(states.iter().all(|state| !matches!(
         state,
-        IssuesState::Rows {
+        IssuesState::Groups {
             cap_notice: true,
             loading_more: true,
             ..

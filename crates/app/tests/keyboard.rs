@@ -11,7 +11,7 @@ fn ids(items: &[&str]) -> Vec<Option<String>> {
 }
 
 #[gpui::test]
-fn keyboard_tab_reaches_every_project_and_issue_row(cx: &mut TestAppContext) {
+fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     let mut expected: Vec<String> = ui
         .projects()
@@ -19,7 +19,15 @@ fn keyboard_tab_reaches_every_project_and_issue_row(cx: &mut TestAppContext) {
         .map(|key| format!("project-{key}"))
         .collect();
     expected.push("sign-out".to_string());
-    expected.extend(ui.rows().into_iter().map(|key| format!("issue-{key}")));
+    expected.push("issues-show-done".to_string());
+    for group in ui.groups() {
+        expected.push(group.clone());
+        expected.extend(
+            ui.rows_in(&group)
+                .into_iter()
+                .map(|key| format!("issue-{key}")),
+        );
+    }
     let order: Vec<&str> = expected.iter().map(String::as_str).collect();
     assert_eq!(ui.tab_stops(order.len()), ids(&order));
 }

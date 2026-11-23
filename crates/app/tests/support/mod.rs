@@ -350,6 +350,34 @@ impl Ui<'_> {
             .collect()
     }
 
+    pub fn groups(&mut self) -> Vec<String> {
+        self.ids_of("issues", Role::Button)
+            .into_iter()
+            .filter(|id| id.starts_with("group-") && !id.ends_with("-icon"))
+            .collect()
+    }
+
+    pub fn group_labels(&mut self) -> Vec<String> {
+        self.by_role("issues", Role::Button)
+            .into_iter()
+            .filter(|node| node.id.starts_with("group-"))
+            .map(|node| node.label)
+            .collect()
+    }
+
+    pub fn rows_in(&mut self, group: &str) -> Vec<String> {
+        let mut inside = false;
+        let mut keys = Vec::new();
+        for node in self.within("issues") {
+            if node.id.starts_with("group-") && !node.id.contains("-icon") {
+                inside = node.id == group;
+            } else if inside && node.role == Role::ListItem && node.id.starts_with("issue-") {
+                keys.push(node.id.trim_start_matches("issue-").to_string());
+            }
+        }
+        keys
+    }
+
     pub fn selected_rows(&mut self) -> Vec<String> {
         self.by_role("issues", Role::ListItem)
             .into_iter()

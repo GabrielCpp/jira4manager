@@ -1,17 +1,23 @@
 use std::rc::Rc;
 
-use gpui::{App, Div, IntoElement, ParentElement as _, Role, Stateful, Styled as _, div, px};
+use gpui::{
+    App, Div, IntoElement, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, div, px,
+};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::send;
-use crate::widgets::{button, note, region, row, select};
+use crate::views::{issue_groups, issues_toolbar, send};
+use crate::widgets::{button, note, region, select};
 use crate::{a11y, strings};
 
 pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let _scope = a11y::enter("issues");
-    let mut list = select("issue-list", strings::ISSUE_LIST).gap_1();
+    let toolbar = issues_toolbar::render(&issues.toolbar, handle, cx);
+    let mut list = select("issue-list", strings::ISSUE_LIST)
+        .gap_1()
+        .overflow_y_scroll();
     match &issues.state {
         IssuesState::Loading => {
             list = list
@@ -22,70 +28,60 @@ pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                 ))
                 .child(placeholders(cx));
         }
-        IssuesState::Rows {
-            rows,
+        IssuesState::Groups {
+            groups,
             cap_notice,
             loading_more,
-            error,
+            banner,
         } => {
-            for item in rows {
-                let id = format!("issue-{}", item.key);
-                let label = format!("{} {} {}", item.key, item.summary, item.status);
-                let mut line = row(&id, &label)
-                    .selected(item.selected)
-                    .on_click(send(
-                        handle,
-                        Intent::SelectIssue {
-                            key: item.key.clone(),
-                        },
-                    ))
-                    .px_2()
-                    .py_1()
-                    .child(
-                        gpui_component::h_flex()
-                            .gap_3()
-                            .child(div().w(gpui::px(90.)).child(item.key.clone()))
-                            .child(div().flex_1().child(item.summary.clone()))
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(item.status.clone()),
-                            ),
-                    );
-                if item.saving {
-                    line = line.child(
-                        note(
-                            &format!("issue-{}-saving", item.key),
-                            Role::Status,
-                            strings::SAVING,
-                        )
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                    );
-                }
-                list = list.child(line);
+            if *cap_notice {
+                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE));
             }
+            if let Some(message) = banner {
+                list = list.child(banner_line(message, handle, cx));
+            }
+            list = list.child(issue_groups::render(groups, handle, cx));
             if *loading_more {
                 list = list.child(
                     note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
                         .text_color(cx.theme().muted_foreground),
                 );
             }
-            if *cap_notice {
-                list = list.child(note("issues-cap", Role::Status, copy::FIRST_1000));
-            }
-            if let Some(message) = error {
-                list = failure(list, message, handle, cx);
-            }
         }
-        IssuesState::Empty => {
+        IssuesState::Empty { banner } => {
+            if let Some(message) = banner {
+                list = list.child(banner_line(message, handle, cx));
+            }
             list = list.child(empty(&issues.project_name, cx));
         }
         IssuesState::Failed(message) => {
             list = failure(list, message, handle, cx);
         }
     }
-    v_flex().flex_1().p_3().gap_2().child(list)
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .gap_2()
+        .child(toolbar)
+        .child(list)
+}
+
+fn banner_line(message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
+    region("issues-banner", message, Role::Alert)
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(cx.theme().danger)
+        .rounded_md()
+        .text_color(cx.theme().foreground)
+        .child(message.to_owned())
+        .child(
+            button("issues-retry", strings::TRY_AGAIN).on_click(send(handle, Intent::RetryIssues)),
+        )
 }
 
 fn glyph(mark: &'static str, color: gpui::Hsla) -> Div {
@@ -126,8 +122,7 @@ fn placeholders(cx: &App) -> Div {
 
 fn empty(name: &str, cx: &App) -> Stateful<Div> {
     let heading = copy::no_open_issues_in(name);
-    let label = format!("{heading}. {}", copy::DONE_NOT_LISTED);
-    region("issues-empty", &label, Role::Status)
+    region("issues-empty", &heading, Role::Status)
         .flex()
         .flex_col()
         .items_center()
@@ -137,10 +132,7 @@ fn empty(name: &str, cx: &App) -> Stateful<Div> {
         .child(
             note("issues-empty-heading", Role::Heading, &heading).text_color(cx.theme().foreground),
         )
-        .child(
-            note("issues-empty-line", Role::Paragraph, copy::DONE_NOT_LISTED)
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(button("issues-new", copy::NEW_ISSUE).disabled(true))
 }
 
 fn failure(list: Stateful<Div>, line: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {

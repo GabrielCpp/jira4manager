@@ -35,8 +35,17 @@ fn issues_state(harness: &CoreHarness) -> IssuesState {
 
 fn rows(harness: &CoreHarness) -> Vec<RowView> {
     match issues_state(harness) {
-        IssuesState::Rows { rows, .. } => rows,
+        IssuesState::Groups { groups, .. } => {
+            groups.into_iter().flat_map(|group| group.rows).collect()
+        }
         other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn banner_text(harness: &CoreHarness) -> Option<String> {
+    match issues_state(harness) {
+        IssuesState::Groups { banner, .. } | IssuesState::Empty { banner } => banner,
+        other => panic!("expected a list, got {other:?}"),
     }
 }
 
@@ -177,7 +186,9 @@ fn the_first_page_reads_the_types_then_searches_open_standard_issues() {
         [
             (Call::Myself, String::new()),
             (Call::Projects, String::new()),
+            (Call::ProjectStatuses, "CASE".to_string()),
             (Call::CreatableTypes, "CASE".to_string()),
+            (Call::SearchEpics, "CASE".to_string()),
             (Call::Search, "CASE".to_string()),
         ]
     );
@@ -189,7 +200,7 @@ fn the_first_page_reads_the_types_then_searches_open_standard_issues() {
     assert_eq!(
         row_keys(&harness),
         [
-            "CASE-2", "CASE-1", "CASE-5", "CASE-7", "CASE-3", "CASE-4", "CASE-8"
+            "CASE-2", "CASE-8", "CASE-4", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
         ]
     );
 }
@@ -261,7 +272,7 @@ fn a_project_without_open_issues_shows_the_empty_state() {
     let fake = FakeJira::mockup_world();
     scenarios::with_project_without_open_issues(&fake);
     let harness = signed_in_to(&fake);
-    assert_eq!(issues_state(&harness), IssuesState::Empty);
+    assert_eq!(issues_state(&harness), IssuesState::Empty { banner: None });
 }
 
 #[test]
@@ -273,7 +284,7 @@ fn the_empty_state_is_hidden_while_the_project_loads() {
     assert_eq!(issues_state(&harness), IssuesState::Loading);
     held.release();
     harness.settle();
-    assert_eq!(issues_state(&harness), IssuesState::Empty);
+    assert_eq!(issues_state(&harness), IssuesState::Empty { banner: None });
 }
 
 #[test]
@@ -291,7 +302,7 @@ fn a_refused_list_names_the_status_and_try_again_loads_the_rows() {
     fake.refuse_next(Call::Search, 500);
     let harness = signed_in_to(&fake);
     let text = failed_text(&harness);
-    assert_eq!(text, "Jira answered with HTTP 500.");
+    assert_eq!(text, "Jira answered with 500 Internal Server Error");
     assert_eq!(saved_project(&harness), None);
     let held = fake.hold(Call::Search);
     harness.send(Intent::RetryIssues);
@@ -394,8 +405,7 @@ fn a_visited_project_shows_its_earlier_rows_at_once_and_then_the_refreshed_list(
 }
 
 #[test]
-fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the_progress_state_alone()
- {
+fn a_failed_refresh_of_a_visited_project_keeps_the_rows_under_a_banner_and_try_again_refreshes() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     fake.refuse_next_on(Call::Search, "CASE", 500);
@@ -405,13 +415,17 @@ fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the
     assert_eq!(rows(&harness).len(), 7);
     held.release();
     harness.settle();
-    assert_eq!(failed_text(&harness), "Jira answered with HTTP 500.");
-    let held = fake.hold_on(Call::Search, "CASE");
+    assert_eq!(rows(&harness).len(), 7);
+    assert_eq!(
+        banner_text(&harness),
+        Some(copy::refresh_banner(
+            "Jira answered with 500 Internal Server Error"
+        ))
+    );
     harness.send(Intent::RetryIssues);
-    assert_eq!(issues_state(&harness), IssuesState::Loading);
-    held.release();
     harness.settle();
     assert_eq!(rows(&harness).len(), 7);
+    assert_eq!(banner_text(&harness), None);
     assert_eq!(requests_of(&fake, Call::Search).len(), 4);
 }
 
@@ -610,7 +624,9 @@ fn try_again_sends_only_the_calls_a_first_open_sends_and_no_write() {
     assert_eq!(
         calls,
         [
+            (Call::ProjectStatuses, "CASE".to_string()),
             (Call::CreatableTypes, "CASE".to_string()),
+            (Call::SearchEpics, "CASE".to_string()),
             (Call::Search, "CASE".to_string()),
         ]
     );

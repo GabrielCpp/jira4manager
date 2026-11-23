@@ -83,7 +83,9 @@ fn detail_unsupported_content_shows_read_only(cx: &mut TestAppContext) {
             Call::Myself
                 | Call::Projects
                 | Call::CreatableTypes
+                | Call::ProjectStatuses
                 | Call::Search
+                | Call::SearchEpics
                 | Call::ReadIssue
                 | Call::Transitions
         ));

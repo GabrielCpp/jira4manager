@@ -18,8 +18,8 @@ use session_support::{
     status_error, still_signed_in, stored_token, wait_for_timer,
 };
 use support::{
-    current_projects, issues_view, main_view, open_first_issue, pane_view, project_keys, row_keys,
-    signed_in,
+    current_projects, group_views, issues_view, main_view, open_first_issue, pane_view,
+    project_keys, row_keys, row_view, signed_in,
 };
 
 mod session_support;
@@ -681,10 +681,7 @@ fn a_refused_sign_out_keeps_the_status_change_and_its_read_back() {
     let pane = pane_view(&harness);
     assert!(!pane.saving);
     assert_ne!(pane.status, before);
-    let IssuesState::Rows { rows, .. } = issues_view(&harness).state else {
-        panic!("expected rows");
-    };
-    let row = rows.iter().find(|row| row.key == key).unwrap();
+    let row = row_view(&harness, &key);
     assert!(!row.saving);
     assert_eq!(row.status, pane.status);
 }
@@ -724,7 +721,7 @@ fn a_refused_sign_out_keeps_the_list_issue_and_transitions_reads() {
     harness.settle();
     assert!(matches!(
         issues_view(&harness).state,
-        IssuesState::Rows { .. }
+        IssuesState::Groups { .. }
     ));
     let issue = harness.jira.hold(Call::ReadIssue);
     let transitions = harness.jira.hold(Call::Transitions);
@@ -939,10 +936,12 @@ fn a_later_sign_in_starts_clean() {
     assert_eq!(view.issues.unwrap().state, IssuesState::Loading);
     search.release();
     harness.settle();
-    let IssuesState::Rows { rows, .. } = issues_view(&harness).state else {
-        panic!("expected rows");
-    };
-    assert!(rows.iter().all(|row| !row.selected));
+    assert!(
+        group_views(&harness)
+            .iter()
+            .flat_map(|group| group.rows.iter())
+            .all(|row| !row.selected)
+    );
 }
 
 #[test]

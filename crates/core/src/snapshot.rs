@@ -1,5 +1,7 @@
 use adf::DescriptionView;
 
+pub use crate::state::groups::Category;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub screen: Screen,
@@ -72,20 +74,61 @@ pub struct ProjectEntry {
 pub struct IssuesView {
     pub project_key: String,
     pub project_name: String,
+    pub toolbar: ToolbarView,
     pub state: IssuesState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolbarView {
+    pub show_done: ToggleView,
+    pub count: Option<String>,
+    pub indicator: Indicator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToggleView {
+    pub label: String,
+    pub on: bool,
+    pub pending: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Indicator {
+    Refreshing,
+    RefreshFailed,
+    Updated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssuesState {
     Loading,
-    Rows {
-        rows: Vec<RowView>,
+    Groups {
+        groups: Vec<GroupView>,
         cap_notice: bool,
         loading_more: bool,
-        error: Option<String>,
+        banner: Option<String>,
     },
-    Empty,
+    Empty {
+        banner: Option<String>,
+    },
     Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupView {
+    pub id: String,
+    pub name: String,
+    pub category: Category,
+    pub count: usize,
+    pub expanded: bool,
+    pub rows: Vec<RowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicChip {
+    pub key: String,
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +138,12 @@ pub struct RowView {
     pub status: String,
     pub selected: bool,
     pub saving: bool,
+    pub priority: Option<String>,
+    pub issue_type: Option<String>,
+    pub labels: Vec<String>,
+    pub epic: Option<EpicChip>,
+    pub assignee: Option<String>,
+    pub age: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +195,10 @@ pub enum Intent {
     },
     RetryProjects,
     RetryIssues,
+    ToggleShowDone,
+    ToggleGroup {
+        id: String,
+    },
     SelectIssue {
         key: String,
     },

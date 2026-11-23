@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Status};
 
-use crate::app_model::{IssuesPage, NextPage};
+use crate::app_model::{IssuesPage, PageRequest};
+use crate::state::groups::StatusBook;
 
 pub const ISSUE_CAP: usize = 1000;
 
@@ -14,19 +15,19 @@ pub struct IssueList {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Appended {
-    Next(NextPage),
+    Next(PageRequest),
     Complete,
     Capped,
 }
 
 impl IssueList {
-    pub fn append(&mut self, page: IssuesPage) -> Appended {
+    pub fn append(&mut self, page: IssuesPage, taken: usize) -> Appended {
         let mut dropped = false;
         for row in page.rows {
             if self.keys.contains(&row.key) {
                 continue;
             }
-            if self.rows.len() >= ISSUE_CAP {
+            if taken + self.rows.len() >= ISSUE_CAP {
                 dropped = true;
                 continue;
             }
@@ -34,7 +35,7 @@ impl IssueList {
             self.rows.push(row);
         }
         match page.next {
-            Some(next) if self.rows.len() < ISSUE_CAP => Appended::Next(next),
+            Some(next) if taken + self.rows.len() < ISSUE_CAP => Appended::Next(next),
             Some(_) => Appended::Capped,
             None if dropped => Appended::Capped,
             None => Appended::Complete,
@@ -44,6 +45,11 @@ impl IssueList {
     #[must_use]
     pub fn rows(&self) -> &[IssueRow] {
         &self.rows
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
 
     #[must_use]
@@ -58,61 +64,172 @@ impl IssueList {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paging {
     Fetching,
     Complete,
     Capped,
-    Failed(String),
+}
+
+impl Paging {
+    #[must_use]
+    pub fn resting(capped: bool) -> Self {
+        if capped { Self::Capped } else { Self::Complete }
+    }
+
+    #[must_use]
+    pub fn of(appended: &Appended) -> Self {
+        match appended {
+            Appended::Next(_) => Self::Fetching,
+            Appended::Complete => Self::Complete,
+            Appended::Capped => Self::Capped,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowDone {
+    Off,
+    Pending,
+    On,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectMemory {
+    pub statuses: StatusBook,
+    pub epics: HashMap<String, String>,
+    pub type_ids: Vec<String>,
+    pub open: IssueList,
+    pub open_capped: bool,
+    pub done: IssueList,
+    pub done_capped: bool,
+    pub collapsed: HashSet<String>,
+    pub show_done: ShowDone,
+    pub done_loaded: bool,
+}
+
+impl ProjectMemory {
+    #[must_use]
+    pub fn new(
+        statuses: StatusBook,
+        epics: HashMap<String, String>,
+        type_ids: Vec<String>,
+    ) -> Self {
+        Self {
+            statuses,
+            epics,
+            type_ids,
+            open: IssueList::default(),
+            open_capped: false,
+            done: IssueList::default(),
+            done_capped: false,
+            collapsed: HashSet::new(),
+            show_done: ShowDone::Off,
+            done_loaded: false,
+        }
+    }
+
+    pub fn set_status(&mut self, issue_key: &str, status: &Status) {
+        self.open.set_status(issue_key, status);
+        self.done.set_status(issue_key, status);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Refresh {
+    pub list: IssueList,
+    pub statuses: StatusBook,
+    pub epics: HashMap<String, String>,
+    pub type_ids: Vec<String>,
+}
+
+impl Refresh {
+    #[must_use]
+    pub fn starting(memory: &ProjectMemory) -> Self {
+        Self {
+            list: IssueList::default(),
+            statuses: memory.statuses.clone(),
+            epics: memory.epics.clone(),
+            type_ids: memory.type_ids.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Banner {
+    Refresh(String),
+    Done(String),
+    Page { text: String, resume: PageRequest },
+}
+
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub open_paging: Paging,
+    pub done_paging: Paging,
+    pub done_waiting: bool,
+    pub refresh: Option<Refresh>,
+    pub done_refresh: Option<IssueList>,
+    pub banner: Option<Banner>,
+}
+
+impl Listing {
+    #[must_use]
+    pub fn fresh() -> Self {
+        Self {
+            open_paging: Paging::Fetching,
+            done_paging: Paging::Complete,
+            done_waiting: false,
+            refresh: None,
+            done_refresh: None,
+            banner: None,
+        }
+    }
+
+    #[must_use]
+    pub fn remembered(memory: &ProjectMemory) -> Self {
+        Self {
+            open_paging: Paging::resting(memory.open_capped),
+            done_paging: Paging::resting(memory.done_capped),
+            done_waiting: false,
+            refresh: Some(Refresh::starting(memory)),
+            done_refresh: None,
+            banner: None,
+        }
+    }
+
+    #[must_use]
+    pub fn open_busy(&self) -> bool {
+        self.open_paging == Paging::Fetching || self.refresh.is_some()
+    }
+
+    #[must_use]
+    pub fn done_busy(&self) -> bool {
+        self.done_paging == Paging::Fetching || self.done_refresh.is_some()
+    }
+
+    #[must_use]
+    pub fn is_skeleton(&self, memory: &ProjectMemory) -> bool {
+        memory.open.is_empty() && self.open_paging == Paging::Fetching && self.refresh.is_none()
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum IssuesState {
-    Loading,
-    Rows { list: IssueList, paging: Paging },
+    Skeleton,
     Failed(String),
+    Listing(Box<Listing>),
 }
 
 #[derive(Debug, Clone)]
 pub struct IssuesLoad {
     pub project: String,
     pub generation: u64,
-    pub shown: Option<u64>,
     pub state: IssuesState,
-}
-
-#[derive(Debug, Default)]
-pub struct IssueCache {
-    lists: HashMap<String, (u64, IssueList)>,
-}
-
-impl IssueCache {
-    pub fn remember(&mut self, project: &str, generation: u64, list: &IssueList) {
-        self.lists
-            .insert(project.to_string(), (generation, list.clone()));
-    }
-
-    #[must_use]
-    pub fn earlier(&self, project: &str) -> Option<(u64, &IssueList)> {
-        self.lists
-            .get(project)
-            .map(|(generation, list)| (*generation, list))
-    }
-
-    pub fn set_status(&mut self, issue_key: &str, status: &Status) {
-        for (_, list) in self.lists.values_mut() {
-            list.set_status(issue_key, status);
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.lists.clear();
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use jira_api::OpenIssuesQuery;
+    use jira_api::{IssueQuery, Scope};
 
     use super::*;
     use crate::test_rows::{row_with, status};
@@ -121,13 +238,10 @@ mod tests {
         row_with(key, summary, "To Do")
     }
 
-    fn next() -> NextPage {
-        NextPage {
-            query: OpenIssuesQuery {
-                project_key: "ACME".to_string(),
-                type_ids: vec!["10001".to_string()],
-            },
-            token: "t".to_string(),
+    fn next() -> PageRequest {
+        PageRequest {
+            query: IssueQuery::new("ACME", &["10001".to_string()], Scope::Open),
+            token: Some("t".to_string()),
         }
     }
 
@@ -150,7 +264,7 @@ mod tests {
     fn an_empty_page_with_a_token_asks_for_the_next() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&[], true)), Appended::Next(next()));
+        assert_eq!(list.append(page(&[], true), 0), Appended::Next(next()));
         assert_eq!(list.rows().len(), 0);
     }
 
@@ -159,7 +273,7 @@ mod tests {
         let mut list = IssueList::default();
 
         assert_eq!(
-            list.append(page(&keys(1, 101), true)),
+            list.append(page(&keys(1, 101), true), 0),
             Appended::Next(next())
         );
         assert_eq!(list.rows().len(), 100);
@@ -169,7 +283,10 @@ mod tests {
     fn a_page_without_a_token_completes() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&keys(1, 101), false)), Appended::Complete);
+        assert_eq!(
+            list.append(page(&keys(1, 101), false), 0),
+            Appended::Complete
+        );
         assert_eq!(list.rows().len(), 100);
     }
 
@@ -177,7 +294,10 @@ mod tests {
     fn exactly_the_cap_with_no_token_completes() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&keys(1, 1001), false)), Appended::Complete);
+        assert_eq!(
+            list.append(page(&keys(1, 1001), false), 0),
+            Appended::Complete
+        );
         assert_eq!(list.rows().len(), ISSUE_CAP);
     }
 
@@ -185,27 +305,37 @@ mod tests {
     fn exactly_the_cap_with_a_token_is_capped_and_asks_for_nothing() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&keys(1, 1001), true)), Appended::Capped);
+        assert_eq!(list.append(page(&keys(1, 1001), true), 0), Appended::Capped);
         assert_eq!(list.rows().len(), ISSUE_CAP);
     }
 
     #[test]
     fn rows_past_the_cap_are_dropped_and_the_list_is_capped() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 951), true));
+        let _ = list.append(page(&keys(1, 951), true), 0);
 
-        let outcome = list.append(page(&keys(951, 1051), false));
+        let outcome = list.append(page(&keys(951, 1051), false), 0);
 
         assert_eq!(outcome, Appended::Capped);
         assert_eq!(held(&list), keys(1, 1001));
     }
 
     #[test]
+    fn rows_already_taken_by_another_list_count_against_the_cap() {
+        let mut list = IssueList::default();
+
+        let outcome = list.append(page(&keys(1, 101), true), 950);
+
+        assert_eq!(outcome, Appended::Capped);
+        assert_eq!(held(&list), keys(1, 51));
+    }
+
+    #[test]
     fn a_page_of_only_repeats_with_a_token_adds_nothing_and_asks_for_the_next() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 4), true));
+        let _ = list.append(page(&keys(1, 4), true), 0);
 
-        let outcome = list.append(page(&keys(1, 4), true));
+        let outcome = list.append(page(&keys(1, 4), true), 0);
 
         assert_eq!(outcome, Appended::Next(next()));
         assert_eq!(held(&list), keys(1, 4));
@@ -214,9 +344,12 @@ mod tests {
     #[test]
     fn repeats_of_held_rows_at_the_cap_do_not_cap_a_finished_list() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 1001), true));
+        let _ = list.append(page(&keys(1, 1001), true), 0);
 
-        assert_eq!(list.append(page(&keys(1, 11), false)), Appended::Complete);
+        assert_eq!(
+            list.append(page(&keys(1, 11), false), 0),
+            Appended::Complete
+        );
         assert_eq!(list.rows().len(), ISSUE_CAP);
     }
 
@@ -232,8 +365,8 @@ mod tests {
             next: None,
         };
 
-        let _ = list.append(first);
-        let _ = list.append(second);
+        let _ = list.append(first, 0);
+        let _ = list.append(second, 0);
 
         assert_eq!(held(&list), ["ACME-1", "ACME-2", "ACME-3"]);
         assert_eq!(list.rows()[0].fields.summary, "first");
@@ -247,26 +380,38 @@ mod tests {
             next: None,
         };
 
-        let _ = list.append(page);
+        let _ = list.append(page, 0);
 
         assert_eq!(list.rows().len(), 1);
         assert_eq!(list.rows()[0].fields.summary, "first");
     }
 
     #[test]
-    fn set_status_changes_the_held_row_and_the_cache_copy() {
-        let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 3), false));
-        let done = status("Done");
-        let mut cache = IssueCache::default();
-        cache.remember("ACME", 1, &list);
+    fn memory_set_status_changes_the_open_and_the_done_copy() {
+        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), Vec::new());
+        let _ = memory.open.append(page(&keys(1, 3), false), 0);
+        let _ = memory.done.append(page(&keys(3, 5), false), 0);
+        let moved = status("Done");
 
-        cache.set_status("ACME-2", &done);
-        list.set_status("ACME-2", &done);
+        memory.set_status("ACME-2", &moved);
+        memory.set_status("ACME-4", &moved);
 
-        let cached = cache.earlier("ACME").map(|(_, held)| held.clone());
-        assert_eq!(cached, Some(list.clone()));
-        assert_eq!(list.rows()[1].fields.status.name, "Done");
-        assert_eq!(list.rows()[0].fields.status.name, "To Do");
+        assert_eq!(memory.open.rows()[1].fields.status.name, "Done");
+        assert_eq!(memory.open.rows()[0].fields.status.name, "To Do");
+        assert_eq!(memory.done.rows()[1].fields.status.name, "Done");
+    }
+
+    #[test]
+    fn a_remembered_listing_starts_a_refresh_and_rests_where_the_memory_did() {
+        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), Vec::new());
+        memory.open_capped = true;
+
+        let listing = Listing::remembered(&memory);
+
+        assert_eq!(listing.open_paging, Paging::Capped);
+        assert_eq!(listing.done_paging, Paging::Complete);
+        assert!(listing.refresh.is_some());
+        assert!(listing.open_busy());
+        assert!(!listing.done_busy());
     }
 }

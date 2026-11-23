@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use jira_api::JiraError;
 
+use crate::state::groups::Category;
+
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
 pub const CONFIRMATION_TIME: Duration = Duration::from_millis(2600);
 pub const FAILURE_TIME: Duration = Duration::from_millis(4200);
@@ -23,10 +25,16 @@ pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";
 pub const NO_PROJECT: &str = "There is no project to browse.";
 pub const ISSUES_FAILED: &str = "Issues could not be loaded";
-pub const ISSUES_NOT_REACHED: &str = "Could not reach Jira.";
-pub const DONE_NOT_LISTED: &str = "Issues in a done status are not listed.";
+pub const ISSUES_NOT_REACHED: &str = "Jira could not be reached";
 pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
-pub const FIRST_1000: &str = "Showing the first 1,000 open issues.";
+pub const SHOW_DONE: &str = "Show done issues";
+pub const SHOWING_DONE: &str = "Showing done issues";
+pub const CAP_NOTICE: &str = "Showing the first 1,000 issues. Counts cover only these issues.";
+pub const REFRESHING: &str = "Refreshing";
+pub const REFRESH_FAILED: &str = "Refresh failed";
+pub const UPDATED_JUST_NOW: &str = "Updated just now";
+pub const NEW_ISSUE: &str = "New issue";
+pub const UNASSIGNED: &str = "Unassigned";
 pub const NO_DESCRIPTION: &str = "No description";
 pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
@@ -91,13 +99,69 @@ pub fn no_open_issues_in(name: &str) -> String {
 
 #[must_use]
 pub fn issues_failure_line(error: &JiraError) -> String {
-    match error {
-        JiraError::Status { code, .. } => format!("Jira answered with HTTP {code}."),
-        JiraError::RateLimited { .. } => "Jira answered with HTTP 429.".to_string(),
-        JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
-            ISSUES_NOT_REACHED.to_string()
-        }
+    match (error.status_code(), error.reason()) {
+        (Some(code), Some(reason)) => format!("Jira answered with {code} {reason}"),
+        (Some(code), None) => format!("Jira answered with {code}"),
+        (None, _) => ISSUES_NOT_REACHED.to_string(),
     }
+}
+
+#[must_use]
+pub fn incomplete_banner(line: &str) -> String {
+    format!("The list is incomplete. {line}.")
+}
+
+#[must_use]
+pub fn refresh_banner(line: &str) -> String {
+    format!("The list could not be refreshed. {line}.")
+}
+
+#[must_use]
+pub fn done_banner(line: &str) -> String {
+    format!("Done issues could not be loaded. {line}.")
+}
+
+#[must_use]
+pub fn issue_count(count: usize) -> String {
+    if count == 1 {
+        "1 issue".to_string()
+    } else {
+        format!("{count} issues")
+    }
+}
+
+#[must_use]
+pub fn category_label(category: Category) -> &'static str {
+    match category {
+        Category::InProgress => "In progress",
+        Category::ToDo => "To do",
+        Category::Unknown => "Unknown category",
+        Category::Done => "Done",
+    }
+}
+
+#[must_use]
+pub fn age(updated: i64, now: i64) -> String {
+    let seconds = now.saturating_sub(updated);
+    if seconds < 60 {
+        return "now".to_string();
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = seconds / 3_600;
+    if hours < 24 {
+        return format!("{hours}h");
+    }
+    let days = seconds / 86_400;
+    if days <= 7 {
+        return format!("{days}d");
+    }
+    if days < 365 {
+        return format!("{}w", days / 7);
+    }
+    format!("{}y", days / 365)
 }
 
 #[must_use]
@@ -133,7 +197,10 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
 mod tests {
     use jira_api::JiraError;
 
-    use super::{ISSUES_NOT_REACHED, and_list, issues_failure_line};
+    use super::{
+        ISSUES_NOT_REACHED, age, and_list, done_banner, incomplete_banner, issue_count,
+        issues_failure_line, refresh_banner,
+    };
 
     #[test]
     fn and_list_joins_names_the_way_the_messages_read() {
@@ -152,16 +219,43 @@ mod tests {
         ] {
             assert_eq!(issues_failure_line(&error), ISSUES_NOT_REACHED);
         }
+        assert_eq!(ISSUES_NOT_REACHED, "Jira could not be reached");
     }
 
     #[test]
-    fn a_status_error_names_its_code_and_a_429_names_429() {
-        let status = JiraError::status(500, Vec::new());
-        assert_eq!(issues_failure_line(&status), "Jira answered with HTTP 500.");
-        let limited = JiraError::RateLimited { retry_after: None };
+    fn a_status_error_names_its_code_and_reason() {
         assert_eq!(
-            issues_failure_line(&limited),
-            "Jira answered with HTTP 429."
+            issues_failure_line(&JiraError::status(503, Vec::new())),
+            "Jira answered with 503 Service Unavailable"
+        );
+        assert_eq!(
+            issues_failure_line(&JiraError::status(500, Vec::new())),
+            "Jira answered with 500 Internal Server Error"
+        );
+        assert_eq!(
+            issues_failure_line(&JiraError::RateLimited { retry_after: None }),
+            "Jira answered with 429 Too Many Requests"
+        );
+        assert_eq!(
+            issues_failure_line(&JiraError::status(599, Vec::new())),
+            "Jira answered with 599"
+        );
+    }
+
+    #[test]
+    fn the_banners_wrap_the_failure_line() {
+        let error = JiraError::status(500, Vec::new());
+        assert_eq!(
+            incomplete_banner(&issues_failure_line(&error)),
+            "The list is incomplete. Jira answered with 500 Internal Server Error."
+        );
+        assert_eq!(
+            refresh_banner(&issues_failure_line(&error)),
+            "The list could not be refreshed. Jira answered with 500 Internal Server Error."
+        );
+        assert_eq!(
+            done_banner(&issues_failure_line(&JiraError::Unreachable)),
+            "Done issues could not be loaded. Jira could not be reached."
         );
     }
 
@@ -174,6 +268,35 @@ mod tests {
         ];
         for error in errors {
             assert!(!issues_failure_line(&error).contains(secret));
+            let line = issues_failure_line(&error);
+            assert!(!incomplete_banner(&line).contains(secret));
+            assert!(!refresh_banner(&line).contains(secret));
+            assert!(!done_banner(&line).contains(secret));
         }
+    }
+
+    #[test]
+    fn the_count_reads_one_issue_and_many_issues() {
+        assert_eq!(issue_count(0), "0 issues");
+        assert_eq!(issue_count(1), "1 issue");
+        assert_eq!(issue_count(9), "9 issues");
+    }
+
+    #[test]
+    fn the_age_rounds_down_at_every_bound() {
+        let now = 10_000_000_000;
+        let before = |seconds: i64| age(now - seconds, now);
+        assert_eq!(before(0), "now");
+        assert_eq!(before(59), "now");
+        assert_eq!(before(60), "1m");
+        assert_eq!(before(59 * 60 + 59), "59m");
+        assert_eq!(before(3_600), "1h");
+        assert_eq!(before(23 * 3_600 + 59 * 60), "23h");
+        assert_eq!(before(86_400), "1d");
+        assert_eq!(before(7 * 86_400), "7d");
+        assert_eq!(before(8 * 86_400), "1w");
+        assert_eq!(before(364 * 86_400), "52w");
+        assert_eq!(before(365 * 86_400), "1y");
+        assert_eq!(before(-30), "now");
     }
 }

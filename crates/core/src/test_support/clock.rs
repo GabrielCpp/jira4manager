@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
+use jira_api::fake::FAKE_EPOCH;
 
 use crate::ports::Clock;
 
@@ -14,6 +15,7 @@ struct Sleeper {
 #[derive(Default)]
 struct State {
     now: Duration,
+    base: Option<i64>,
     registered: Vec<Duration>,
     sleepers: Vec<Sleeper>,
 }
@@ -43,6 +45,12 @@ impl ManualClock {
         for sleeper in due {
             let _ = sleeper.wake.send(());
         }
+    }
+
+    pub fn set_now_unix(&self, unix: i64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let advanced = i64::try_from(state.now.as_secs()).unwrap_or(0);
+        state.base = Some(unix - advanced);
     }
 
     #[must_use]
@@ -89,5 +97,11 @@ impl Clock for ManualClock {
         Box::pin(async move {
             let _ = woken.await;
         })
+    }
+
+    fn now_unix(&self) -> i64 {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let advanced = i64::try_from(state.now.as_secs()).unwrap_or(0);
+        state.base.unwrap_or(FAKE_EPOCH) + advanced
     }
 }
