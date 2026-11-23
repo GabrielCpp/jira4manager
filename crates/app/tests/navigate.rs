@@ -143,15 +143,33 @@ fn keys_do_nothing_on_an_empty_list_and_work_once_it_has_rows(cx: &mut TestAppCo
 
 #[gpui::test]
 fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut TestAppContext) {
-    let mut ui = Ui::signed_in(cx);
+    let fake = FakeJira::mockup_world();
+    fake.with_world(|world| {
+        let initial = world.initial_status("CASE");
+        for at in 1..=40 {
+            world.add_issue("CASE", "Task", &format!("Extra {at}"), initial, "Medium");
+        }
+    });
+    let mut ui = Ui::signed_in_with(cx, &fake);
     let groups = ui.groups();
     ui.press("enter");
     assert!(!ui.has("issue-pane"));
     ui.press("j");
-    ui.press("j");
+    let collapsed = groups
+        .iter()
+        .find(|group| !ui.rows_in(group).contains(&ui.selected_rows()[0]))
+        .cloned()
+        .unwrap();
+    ui.click(&collapsed);
+    for _ in 0..30 {
+        ui.press("j");
+    }
     let key = ui.selected_rows()[0].clone();
     let rows = ui.rows();
     let labels = ui.group_labels();
+    let offset = ui.scroll_offset();
+    assert!(offset.y < gpui::px(-100.0));
+    none(ui.rows_in(&collapsed));
     clear_log(&ui);
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
@@ -159,7 +177,13 @@ fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut Test
     assert_eq!(ui.rows(), rows);
     assert_eq!(ui.groups(), groups);
     assert_eq!(ui.group_labels(), labels);
-    assert_eq!(ui.selected_rows(), [key]);
+    assert_eq!(ui.selected_rows(), std::slice::from_ref(&key));
+    assert_eq!(ui.scroll_offset(), offset);
+    ui.press("j");
+    let next = ui.selected_rows()[0].clone();
+    assert_ne!(next, key);
+    assert_eq!(ui.pane_key().as_deref(), Some(next.as_str()));
+    assert_eq!(ui.read_count(), 2);
 }
 
 #[gpui::test]
