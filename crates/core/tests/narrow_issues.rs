@@ -171,7 +171,7 @@ fn a_401_on_the_types_read_still_revokes_the_session() {
 }
 
 #[test]
-fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_a_tenth_of_a_second() {
+fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_the_core_budget() {
     let fake = jira_with_open_issues("CASE", 1000);
     let harness = signed_in_to(&fake);
     let deadline = Instant::now() + Duration::from_secs(10);
