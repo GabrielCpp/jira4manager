@@ -32,3 +32,5 @@ pub const MESSAGE_SLOT: &str = "Message";
 pub const ISSUES: &str = "Issues";
 pub const EXPANDED: &str = "expanded";
 pub const COLLAPSED: &str = "collapsed";
+pub const FILTERS: &str = "Filters";
+pub const FILTER_KEY_HINT: &str = "/";

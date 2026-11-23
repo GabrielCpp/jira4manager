@@ -1,13 +1,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::Focusable as _;
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, ScrollHandle, Styled as _, Subscription, Window, div,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, Paste};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{MainView, MessageKind, ProjectsView, Screen};
+use j4m_core::snapshot::{FilterBarView, MainView, MessageKind, ProjectsView, Screen};
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
@@ -23,7 +24,10 @@ pub struct Shell {
     form: Form,
     form_revision: Option<u64>,
     token_reset: Option<u64>,
+    filter: Entity<InputState>,
+    filter_revision: Option<u64>,
     focus: FocusHandle,
+    list_focus: FocusHandle,
     scroll: ScrollHandle,
     highlighted: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -44,7 +48,10 @@ impl Shell {
         for state in [&form.site, &form.email, &form.token] {
             subscriptions.push(Self::subscribe_enter(state, &form, &handle, window, cx));
         }
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(copy::FILTER_PLACEHOLDER));
+        subscriptions.push(Self::subscribe_filter(&filter, &handle, window, cx));
         let focus = cx.focus_handle();
+        let list_focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut shell = Self {
             snapshot: handle.latest(),
@@ -53,7 +60,10 @@ impl Shell {
             form,
             form_revision: None,
             token_reset: None,
+            filter,
+            filter_revision: None,
             focus,
+            list_focus,
             scroll: ScrollHandle::new(),
             highlighted: None,
             _subscriptions: subscriptions,
@@ -75,6 +85,22 @@ impl Shell {
         cx.subscribe_in(state, window, move |_, _, event: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 handle.send(form.intent(cx));
+            }
+        })
+    }
+
+    fn subscribe_filter(
+        state: &Entity<InputState>,
+        handle: &Rc<CoreHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let handle = Rc::clone(handle);
+        cx.subscribe_in(state, window, move |_, state, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                handle.send(Intent::SetFilterText {
+                    text: state.read(cx).value().to_string(),
+                });
             }
         })
     }
@@ -130,6 +156,35 @@ impl Shell {
         &self.form
     }
 
+    #[must_use]
+    pub fn filter(&self) -> &Entity<InputState> {
+        &self.filter
+    }
+
+    fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((revision, text, enabled)) = self
+            .filters()
+            .map(|filters| (filters.text_revision, filters.text.clone(), filters.enabled))
+        else {
+            return;
+        };
+        if self.filter_revision != Some(revision) {
+            self.filter_revision = Some(revision);
+            self.filter
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        if !enabled && self.filter.read(cx).focus_handle(cx).is_focused(window) {
+            window.focus(&self.list_focus, cx);
+        }
+    }
+
+    fn filters(&self) -> Option<&FilterBarView> {
+        match &self.snapshot.screen {
+            Screen::Main(main) => main.issues.as_ref().map(|issues| &issues.toolbar.filters),
+            _ => None,
+        }
+    }
+
     fn sync_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Screen::SignIn(view) = self.snapshot.screen.clone() else {
             return;
@@ -159,6 +214,7 @@ impl Shell {
             window.focus(&self.focus, cx);
         }
         self.sync_form(window, cx);
+        self.sync_filter(window, cx);
         self.follow_highlight();
         cx.notify();
     }
@@ -179,71 +235,8 @@ impl Shell {
         }
     }
 
-    fn pane_open(&self) -> bool {
-        matches!(&self.snapshot.screen, Screen::Main(main) if main.pane.is_some())
-    }
-
-    fn main_area(&self, main: &MainView, cx: &gpui::App) -> impl IntoElement {
-        let mut area = v_flex().flex_1().h_full().min_h_0();
-        match &main.projects {
-            ProjectsView::Failed(message) => {
-                area = area.child(div().p_3().child(
-                    note("projects-error", Role::Alert, message).text_color(cx.theme().danger),
-                ));
-            }
-            ProjectsView::NoProject => {
-                area = area.child(div().p_3().child(note(
-                    "no-project",
-                    Role::Status,
-                    copy::NO_PROJECT,
-                )));
-            }
-            ProjectsView::Loading => {
-                area = area.child(div().p_3().child(note(
-                    "main-loading",
-                    Role::Status,
-                    strings::LOADING_PROJECTS,
-                )));
-            }
-            ProjectsView::Loaded(_) => {
-                if let Some(issues) = &main.issues {
-                    area = area.child(issues_list::render(issues, &self.scroll, &self.handle, cx));
-                }
-            }
-        }
-        area
-    }
-
-    fn main(&self, main: &MainView, cx: &gpui::App) -> impl IntoElement {
-        let mut layout = h_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(sidebar::render(
-                &main.projects,
-                main.signing_out,
-                &self.handle,
-                cx,
-            ))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_h_0()
-                    .child(header::render(main.header.as_ref()))
-                    .child(self.main_area(main, cx)),
-            );
-        if let Some(pane) = &main.pane {
-            layout = layout.child(detail_pane::render(pane, &self.handle, cx));
-        }
-        layout
-    }
-}
-
-impl Render for Shell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        a11y::begin_frame(window);
-        let message = match &self.snapshot.message {
+    fn message_line(&self, cx: &gpui::App) -> gpui::AnyElement {
+        match &self.snapshot.message {
             Some(message) => {
                 let role = match message.kind {
                     MessageKind::Confirmation => Role::Status,
@@ -278,7 +271,80 @@ impl Render for Shell {
                 }
             }
             None => region("message", strings::MESSAGE_SLOT, Role::Status).into_any_element(),
-        };
+        }
+    }
+
+    fn pane_open(&self) -> bool {
+        matches!(&self.snapshot.screen, Screen::Main(main) if main.pane.is_some())
+    }
+
+    fn main_area(&self, main: &MainView, window: &Window, cx: &gpui::App) -> impl IntoElement {
+        let mut area = v_flex().flex_1().h_full().min_h_0();
+        match &main.projects {
+            ProjectsView::Failed(message) => {
+                area = area.child(div().p_3().child(
+                    note("projects-error", Role::Alert, message).text_color(cx.theme().danger),
+                ));
+            }
+            ProjectsView::NoProject => {
+                area = area.child(div().p_3().child(note(
+                    "no-project",
+                    Role::Status,
+                    copy::NO_PROJECT,
+                )));
+            }
+            ProjectsView::Loading => {
+                area = area.child(div().p_3().child(note(
+                    "main-loading",
+                    Role::Status,
+                    strings::LOADING_PROJECTS,
+                )));
+            }
+            ProjectsView::Loaded(_) => {
+                if let Some(issues) = &main.issues {
+                    let controls = issues_list::Controls {
+                        scroll: &self.scroll,
+                        filter: &self.filter,
+                        list_focus: &self.list_focus,
+                        list_focused: self.list_focus.is_focused(window),
+                    };
+                    area = area.child(issues_list::render(issues, &controls, &self.handle, cx));
+                }
+            }
+        }
+        area
+    }
+
+    fn main(&self, main: &MainView, window: &Window, cx: &gpui::App) -> impl IntoElement {
+        let mut layout = h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(sidebar::render(
+                &main.projects,
+                main.signing_out,
+                &self.handle,
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .min_h_0()
+                    .child(header::render(main.header.as_ref()))
+                    .child(self.main_area(main, window, cx)),
+            );
+        if let Some(pane) = &main.pane {
+            layout = layout.child(detail_pane::render(pane, &self.handle, cx));
+        }
+        layout
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        a11y::begin_frame(window);
+        let message = self.message_line(cx);
         let body = match &self.snapshot.screen {
             Screen::Checking => v_flex()
                 .flex_1()
@@ -290,28 +356,65 @@ impl Render for Shell {
                 .items_center()
                 .child(sign_in::render(view, &self.form, &self.handle, cx))
                 .into_any_element(),
-            Screen::Main(main) => self.main(main, cx).into_any_element(),
+            Screen::Main(main) => self.main(main, window, cx).into_any_element(),
         };
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
         let handle = Rc::clone(&self.handle);
         let focus = self.focus.clone();
+        let list_focus = self.list_focus.clone();
+        let filter_focus = self.filter.read(cx).focus_handle(cx);
         let pane_open = self.pane_open();
         let in_main = matches!(self.snapshot.screen, Screen::Main(_));
+        let filters_enabled = self.filters().is_some_and(|filters| filters.enabled);
+        let filter = self.filter.clone();
         v_flex()
             .id("shell")
             .key_context("Shell")
             .track_focus(&self.focus)
-            .on_key_down(move |event, window, _| {
+            .capture_action({
+                let filter_focus = filter_focus.clone();
+                move |_: &Paste, window, cx| {
+                    if !filter_focus.is_focused(window) {
+                        return;
+                    }
+                    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                        return;
+                    };
+                    let blanks = text.replace(['\n', '\r', '\t'], " ");
+                    filter.update(cx, |state, cx| state.replace(blanks, window, cx));
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_down(move |event, window, cx| {
                 let keystroke = &event.keystroke;
                 if !in_main || keystroke.modifiers.modified() {
                     return;
                 }
+                if filter_focus.is_focused(window) {
+                    if keystroke.key == "escape" {
+                        window.focus(&list_focus, cx);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if window.focused(cx).is_some_and(|focused| {
+                    focused.is_focused(window) && a11y::text_input_focused(window)
+                }) {
+                    return;
+                }
                 match keystroke.key.as_str() {
+                    "/" if filters_enabled => {
+                        window.focus(&filter_focus, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
                     "j" | "down" => handle.send(Intent::HighlightNext),
                     "k" | "up" => handle.send(Intent::HighlightPrevious),
-                    "enter" if focus.is_focused(window) => handle.send(Intent::OpenHighlighted),
+                    "enter" if focus.is_focused(window) || list_focus.is_focused(window) => {
+                        handle.send(Intent::OpenHighlighted);
+                    }
                     "escape" if pane_open => handle.send(Intent::ClosePane),
                     _ => {}
                 }

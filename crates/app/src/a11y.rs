@@ -94,6 +94,22 @@ pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
     });
 }
 
+#[must_use]
+pub fn text_input_focused(window: &Window) -> bool {
+    let id = window.window_handle().window_id();
+    STATE.with_borrow(|state| {
+        state.nodes.get(&id).is_some_and(|nodes| {
+            nodes.iter().any(|node| {
+                matches!(node.role, Role::TextInput | Role::PasswordInput)
+                    && node
+                        .focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window))
+            })
+        })
+    })
+}
+
 pub struct Scope;
 
 #[must_use]

@@ -1,15 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, IntoElement, ParentElement as _, Role, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::{issue_groups, issues_toolbar, send};
-use crate::widgets::{button, note, region, select};
+use crate::views::{issue_filters, issue_groups, issues_toolbar, send};
+use crate::widgets::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
 
 #[must_use]
@@ -48,19 +49,40 @@ pub fn row_index(issues: &IssuesView) -> Option<usize> {
     None
 }
 
+pub struct Controls<'a> {
+    pub scroll: &'a ScrollHandle,
+    pub filter: &'a Entity<InputState>,
+    pub list_focus: &'a FocusHandle,
+    pub list_focused: bool,
+}
+
 pub fn render(
     issues: &IssuesView,
-    scroll: &ScrollHandle,
+    controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("issues");
-    let toolbar = issues_toolbar::render(&issues.toolbar, handle, cx);
+    let toolbar = issues_toolbar::render(
+        &issues.toolbar,
+        controls.filter,
+        controls.list_focus,
+        handle,
+        cx,
+    );
+    let list_focus = controls.list_focus.clone().tab_index(0).tab_stop(true);
     let mut list = select("issue-list", strings::ISSUE_LIST)
+        .relative()
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .track_scroll(scroll);
+        .track_scroll(controls.scroll)
+        .track_focus(&list_focus);
+    let stored = list_focus.clone();
+    a11y::update("issue-list", |node| node.focus = Some(stored));
+    if controls.list_focused {
+        list = list.child(focus_ring(ring_color(cx)));
+    }
     match &issues.state {
         IssuesState::Loading => {
             list = list
@@ -97,6 +119,27 @@ pub fn render(
                 list = list.child(banner_line(message, handle, cx));
             }
             list = list.child(empty(&issues.project_name, cx));
+        }
+        IssuesState::NoMatch {
+            line,
+            cap_notice,
+            loading_more,
+            banner,
+        } => {
+            if *cap_notice {
+                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE).pb_1());
+            }
+            if let Some(message) = banner {
+                list = list.child(banner_line(message, handle, cx).mb_1());
+            }
+            list = list.child(no_match(line, controls.list_focus, handle, cx));
+            if *loading_more {
+                list = list.child(
+                    note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
+                        .pt_1()
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
         }
         IssuesState::Failed(message) => {
             list = failure(list, message, handle, cx);
@@ -177,6 +220,25 @@ fn empty(name: &str, cx: &App) -> Stateful<Div> {
             note("issues-empty-heading", Role::Heading, &heading).text_color(cx.theme().foreground),
         )
         .child(button("issues-new", copy::NEW_ISSUE).disabled(true))
+}
+
+fn no_match(line: &str, list: &FocusHandle, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
+    region("issues-no-match", line, Role::Status)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .py_6()
+        .child(glyph("∅", cx.theme().muted_foreground))
+        .child(note("issues-no-match-line", Role::Heading, line).text_color(cx.theme().foreground))
+        .child(
+            note("issues-no-match-hint", Role::Paragraph, copy::NO_MATCH_HINT)
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            button("issues-no-match-clear", copy::CLEAR_FILTERS)
+                .on_click(issue_filters::clear_and_focus(handle, list)),
+        )
 }
 
 fn failure(list: Stateful<Div>, line: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {

@@ -161,9 +161,12 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         ids,
         [
             "issue-list",
+            "issues-filter-text",
+            "issues-filters",
             "issues-indicator",
             "issues-loading",
-            "issues-show-done"
+            "issues-show-done",
+            "issues-type-all"
         ]
     );
     held.release();
@@ -241,7 +244,11 @@ fn issues_empty_state_names_the_project_and_offers_a_disabled_new_issue(cx: &mut
     assert_eq!(empty.label, heading);
     assert_eq!(ui.label("issues-empty-heading"), heading);
     assert_eq!(ui.node("issues-empty-heading").role, Role::Heading);
-    let buttons = ui.by_role("issues", Role::Button);
+    let buttons: Vec<_> = ui
+        .by_role("issues", Role::Button)
+        .into_iter()
+        .filter(|node| !node.id.starts_with("issues-type-"))
+        .collect();
     assert_eq!(
         buttons
             .iter()

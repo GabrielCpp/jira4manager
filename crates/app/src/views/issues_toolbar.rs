@@ -1,15 +1,22 @@
 use std::rc::Rc;
 
-use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{App, Entity, FocusHandle, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
-use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::send;
+use crate::views::{issue_filters, send};
 use crate::widgets::{button, note, region};
 
-pub fn render(toolbar: &ToolbarView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+pub fn render(
+    toolbar: &ToolbarView,
+    input: &Entity<InputState>,
+    list: &FocusHandle,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let switch = button("issues-show-done", &toolbar.show_done.label)
         .role(Role::Switch)
         .selected(toolbar.show_done.on)
@@ -20,8 +27,16 @@ pub fn render(toolbar: &ToolbarView, handle: &Rc<CoreHandle>, cx: &App) -> impl 
     if let Some(count) = &toolbar.count {
         bar = bar.child(note("issues-count", Role::Status, count));
     }
-    bar.child(div().flex_1())
-        .child(indicator(toolbar.indicator, cx))
+    let bar = bar
+        .child(div().flex_1())
+        .child(indicator(toolbar.indicator, cx));
+    v_flex().gap_2().child(bar).child(issue_filters::render(
+        &toolbar.filters,
+        input,
+        list,
+        handle,
+        cx,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

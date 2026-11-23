@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
@@ -239,6 +239,7 @@ pub struct TextField {
     state: Entity<InputState>,
     invalid: bool,
     password: bool,
+    disabled: bool,
     tab_index: Option<isize>,
 }
 
@@ -251,11 +252,19 @@ pub fn text_input(id: &str, label: &str, state: &Entity<InputState>) -> TextFiel
         state: state.clone(),
         invalid: false,
         password: false,
+        disabled: false,
         tab_index: None,
     }
 }
 
 impl TextField {
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        a11y::update(&self.id, |node| node.disabled = disabled);
+        self
+    }
+
     #[must_use]
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
@@ -279,10 +288,17 @@ impl TextField {
 
 impl RenderOnce for TextField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = self
+            .state
+            .read(cx)
+            .focus_handle(cx)
+            .tab_stop(!self.disabled);
+        a11y::update(&self.id, |node| node.focus = Some(focus));
         let mut input = Input::new(&self.state)
             .id(self.id.clone())
             .accessibility_id(self.id.clone())
-            .aria_label(self.label.clone());
+            .aria_label(self.label.clone())
+            .disabled(self.disabled);
         if self.password {
             input = input.content_type(InputContentType::Password);
         }
@@ -417,7 +433,7 @@ pub fn ring_color(cx: &App) -> Hsla {
     cx.theme().foreground
 }
 
-fn focus_ring(color: Hsla) -> Div {
+pub fn focus_ring(color: Hsla) -> Div {
     div()
         .absolute()
         .top(px(-2.))

@@ -543,6 +543,38 @@ impl Ui<'_> {
         }
     }
 
+    pub fn filter_state(&mut self) -> Entity<InputState> {
+        self.cx
+            .read_entity(&self.shell, |shell, _| shell.filter().clone())
+    }
+
+    pub fn filter_placeholder(&mut self) -> String {
+        let state = self.filter_state();
+        self.cx.read_entity(&state, |state, _| {
+            state.presentation().placeholder().to_string()
+        })
+    }
+
+    pub fn filter_value(&mut self) -> String {
+        let state = self.filter_state();
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn focus_filter(&mut self) {
+        let state = self.filter_state();
+        self.cx.update(|window, app| {
+            let handle = state.read(app).focus_handle(app);
+            window.focus(&handle, app);
+        });
+        self.settle();
+    }
+
+    pub fn filter_typing(&mut self, text: &str) {
+        self.focus_filter();
+        self.type_text(text);
+    }
+
     pub fn value(&mut self, field: Field) -> String {
         let state = self.state(field);
         self.cx
