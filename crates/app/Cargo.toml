@@ -19,6 +19,7 @@ test = false
 
 [features]
 test-support = ["jira4manager-core/test-support", "gpui/test-support"]
+x11 = ["gpui_platform/x11"]
 
 [dependencies]
 adf.workspace = true
