@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{IssuesState, RowView, Screen};
+use j4m_core::snapshot::{IssuesState, PaneBody, RowView, Screen, Snapshot};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
@@ -21,6 +21,13 @@ struct Shown {
     error: Option<String>,
 }
 
+fn issues_state_of(snapshot: &Snapshot) -> Option<&IssuesState> {
+    match &snapshot.screen {
+        Screen::Main(main) => main.issues.as_ref().map(|issues| &issues.state),
+        _ => None,
+    }
+}
+
 fn shown(harness: &CoreHarness) -> Shown {
     match issues_view(harness).state {
         IssuesState::Rows {
@@ -36,35 +43,112 @@ fn shown(harness: &CoreHarness) -> Shown {
     }
 }
 
+fn await_shown(harness: &CoreHarness, reached: impl Fn(&Shown) -> bool) {
+    harness.settle_until(|snapshot| match issues_state_of(snapshot) {
+        Some(IssuesState::Rows {
+            rows,
+            cap_notice,
+            error,
+        }) => reached(&Shown {
+            rows: rows.clone(),
+            cap_notice: *cap_notice,
+            error: error.clone(),
+        }),
+        _ => false,
+    });
+}
+
+fn await_rows(harness: &CoreHarness, count: usize) {
+    await_shown(harness, |shown| shown.rows.len() == count);
+}
+
+fn await_error(harness: &CoreHarness) {
+    await_shown(harness, |shown| shown.error.is_some());
+}
+
+fn await_first_page_state(harness: &CoreHarness, reached: impl Fn(&IssuesState) -> bool) {
+    harness.settle_until(|snapshot| issues_state_of(snapshot).is_some_and(&reached));
+}
+
+fn await_searches(harness: &CoreHarness, fake: &FakeJira, count: usize) {
+    harness.settle_until(|_| searches(fake).len() >= count);
+}
+
+fn await_requests(harness: &CoreHarness, fake: &FakeJira, call: Call, count: usize) {
+    harness.settle_until(|_| {
+        fake.requests()
+            .into_iter()
+            .filter(|request| request.call == call)
+            .count()
+            >= count
+    });
+}
+
+fn registered(harness: &CoreHarness, seconds: u64) -> usize {
+    harness.clock.registered(Duration::from_secs(seconds))
+}
+
+fn await_registered(harness: &CoreHarness, seconds: u64, count: usize) {
+    harness.settle_until(|_| registered(harness, seconds) >= count);
+}
+
+fn await_wait(harness: &CoreHarness, seconds: u64) {
+    await_registered(harness, seconds, 1);
+}
+
+fn await_no_timers(harness: &CoreHarness) {
+    harness.settle_until(|_| harness.clock.waiting_beyond(Duration::from_secs(5)) == 0);
+}
+
+fn await_project_searches(harness: &CoreHarness, fake: &FakeJira, project: &str, count: usize) {
+    harness.settle_until(|_| searched(fake, project) >= count);
+}
+
+fn await_only_row(harness: &CoreHarness, key: &str) {
+    await_shown(harness, |shown| keys_of(&shown.rows) == [key]);
+}
+
+fn await_signed_out(harness: &CoreHarness) {
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+}
+
+fn await_pane_shown(harness: &CoreHarness) {
+    harness.settle_until(|snapshot| match &snapshot.screen {
+        Screen::Main(main) => main
+            .pane
+            .as_ref()
+            .is_some_and(|pane| matches!(pane.body, PaneBody::Shown { .. })),
+        _ => false,
+    });
+}
+
 fn signed_in_with_rows(fake: &FakeJira, count: usize) -> CoreHarness {
     let harness = signed_in_to(fake);
     await_rows(&harness, count);
     harness
 }
 
-fn await_rows(harness: &CoreHarness, count: usize) {
-    harness.settle_until(|snapshot| match &snapshot.screen {
-        Screen::Main(main) => matches!(
-            main.issues.as_ref().map(|issues| &issues.state),
-            Some(IssuesState::Rows { rows, .. }) if rows.len() == count
-        ),
-        _ => false,
-    });
-}
-
 fn signed_in_to(fake: &FakeJira) -> CoreHarness {
     let harness = CoreHarness::builder().jira(fake.clone()).start();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     harness.sign_in();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
     harness
 }
 
-fn with_page_two_held(fake: &FakeJira) -> (CoreHarness, Held) {
+fn first_page_held(fake: &FakeJira) -> (CoreHarness, Held) {
     let first = fake.hold(Call::Search);
-    let harness = CoreHarness::builder().jira(fake.clone()).start();
-    harness.sign_in();
+    let harness = signed_in_to(fake);
+    await_searches(&harness, fake, 1);
+    (harness, first)
+}
+
+fn with_page_two_held(fake: &FakeJira) -> (CoreHarness, Held) {
+    let (harness, first) = first_page_held(fake);
     let later = fake.hold(Call::Search);
     first.release();
-    harness.settle();
+    await_rows(&harness, 100);
+    await_searches(&harness, fake, 2);
     (harness, later)
 }
 
@@ -119,10 +203,24 @@ fn row_of(harness: &CoreHarness, key: &str) -> RowView {
         .unwrap_or_else(|| panic!("expected a row for {key}"))
 }
 
+fn await_change_saved(harness: &CoreHarness, key: &str) {
+    await_shown(harness, |shown| {
+        shown
+            .rows
+            .iter()
+            .any(|row| row.key == key && !row.saving && row.status == "In Progress")
+    });
+}
+
 fn with_change_in_flight(harness: &CoreHarness, fake: &FakeJira, key: &str) -> Held {
     select(harness, key);
+    await_pane_shown(harness);
     let held = fake.hold_on(Call::RunTransition, key);
     pick(harness, key);
+    await_requests(harness, fake, Call::RunTransition, 1);
+    await_shown(harness, |shown| {
+        shown.rows.iter().any(|row| row.key == key && row.saving)
+    });
     held
 }
 
@@ -136,7 +234,7 @@ fn two_hundred_and_fifty_issues_list_in_jiras_order_a_hundred_at_a_time() {
     assert_eq!(first.error, None);
     let first_hundred = keys_of(&first.rows);
     later.release();
-    harness.settle();
+    await_rows(&harness, 250);
     let order = open_issue_order(&fake);
     assert_eq!(order.len(), 250);
     assert_eq!(row_keys(&harness), order);
@@ -163,7 +261,8 @@ fn each_later_request_carries_the_token_the_answer_before_it_gave() {
 #[test]
 fn exactly_a_hundred_open_issues_send_one_request_and_show_no_notice() {
     let fake = jira_with_open_issues("CASE", 100);
-    let harness = signed_in_to(&fake);
+    let harness = signed_in_with_rows(&fake, 100);
+    harness.settle();
     let shown = shown(&harness);
     assert_eq!(shown.rows.len(), 100);
     assert!(!shown.cap_notice);
@@ -186,7 +285,8 @@ fn a_hundred_and_one_open_issues_send_two_requests() {
 fn a_page_that_says_it_is_not_last_but_gives_no_token_ends_the_paging() {
     let fake = FakeJira::mockup_world();
     fake.answer_next_search(&["CASE-1", "CASE-2"], Some(false), None);
-    let harness = signed_in_to(&fake);
+    let harness = signed_in_with_rows(&fake, 2);
+    harness.settle();
     assert_eq!(row_keys(&harness), ["CASE-1", "CASE-2"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
@@ -196,7 +296,8 @@ fn a_page_that_says_it_is_not_last_but_gives_no_token_ends_the_paging() {
 fn a_page_that_says_it_is_last_but_gives_a_token_ends_the_paging() {
     let fake = FakeJira::mockup_world();
     fake.answer_next_search(&["CASE-1", "CASE-2"], Some(true), Some("more"));
-    let harness = signed_in_to(&fake);
+    let harness = signed_in_with_rows(&fake, 2);
+    harness.settle();
     assert_eq!(row_keys(&harness), ["CASE-1", "CASE-2"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
@@ -268,6 +369,7 @@ fn the_notice_is_absent_on_another_project_and_on_interim_rows_and_returns_at_th
     let harness = signed_in_with_rows(&fake, 1000);
     assert!(shown(&harness).cap_notice);
     select_project(&harness, "CASE1");
+    await_only_row(&harness, "CASE1-1");
     assert!(!shown(&harness).cap_notice);
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
@@ -275,8 +377,8 @@ fn the_notice_is_absent_on_another_project_and_on_interim_rows_and_returns_at_th
     assert_eq!(interim.rows.len(), 1000);
     assert!(!interim.cap_notice);
     held.release();
-    harness.settle();
-    assert!(shown(&harness).cap_notice);
+    await_shown(&harness, |shown| shown.cap_notice);
+    assert_eq!(shown(&harness).rows.len(), 1000);
 }
 
 #[test]
@@ -284,29 +386,29 @@ fn progress_shows_through_a_first_page_429_wait_and_never_after_the_first_page()
     let fake = jira_with_open_issues("CASE", 250);
     fake.fail_next(Call::Search, rate_limited(Some(5)));
     let harness = signed_in_to(&fake);
+    await_wait(&harness, 5);
     assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     assert_eq!(searches(&fake).len(), 1);
     harness.advance(Duration::from_secs(4));
     assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     harness.advance(Duration::from_secs(1));
+    await_rows(&harness, 250);
     assert_eq!(searches(&fake).len(), 4);
     assert_eq!(tokens(&fake)[1], None);
-    assert_eq!(shown(&harness).rows.len(), 250);
 }
 
 #[test]
 fn a_later_page_429_wait_keeps_the_rows_and_shows_no_progress() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(5)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 5);
     let waiting = shown(&harness);
     assert_eq!(waiting.rows.len(), 100);
     assert_eq!(waiting.error, None);
     harness.advance(Duration::from_secs(5));
-    assert_eq!(shown(&harness).rows.len(), 250);
+    await_rows(&harness, 250);
 }
 
 #[test]
@@ -320,8 +422,7 @@ fn rows_arriving_leave_the_pane_the_selection_the_saving_mark_and_the_status_alo
     assert!(before.saving);
     assert_eq!(before.status, "In Progress");
     later.release();
-    harness.settle();
-    assert_eq!(shown(&harness).rows.len(), 250);
+    await_rows(&harness, 250);
     assert_eq!(pane_view(&harness).key, key);
     assert!(pane_view(&harness).saving);
     assert_eq!(row_of(&harness, &key), before);
@@ -333,7 +434,7 @@ fn rows_arriving_leave_the_pane_the_selection_the_saving_mark_and_the_status_alo
         .collect();
     assert_eq!(selected, std::slice::from_ref(&key));
     held.release();
-    harness.settle();
+    await_change_saved(&harness, &key);
     assert_eq!(row_of(&harness, &key).status, "In Progress");
 }
 
@@ -343,14 +444,16 @@ fn an_issue_from_a_later_page_opens_changes_status_and_a_relaunch_lists_every_pa
     let harness = signed_in_with_rows(&fake, 250);
     let key = open_issue_order(&fake)[220].clone();
     select(&harness, &key);
+    await_pane_shown(&harness);
     assert_eq!(pane_view(&harness).key, key);
     pick(&harness, &key);
+    await_change_saved(&harness, &key);
     let row = row_of(&harness, &key);
     assert_eq!(row.status, "In Progress");
     assert!(!row.saving);
     fake.clear_requests();
     let relaunched = relaunched(&fake, Some("CASE"));
-    assert_eq!(shown(&relaunched).rows.len(), 250);
+    await_rows(&relaunched, 250);
     assert_eq!(row_of(&relaunched, &key).status, "In Progress");
     assert_eq!(searches(&fake).len(), 3);
 }
@@ -358,11 +461,10 @@ fn an_issue_from_a_later_page_opens_changes_status_and_a_relaunch_lists_every_pa
 #[test]
 fn a_failed_later_page_keeps_its_rows_and_try_again_starts_over_with_the_saving_mark() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.refuse_next(Call::Search, 503);
     first.release();
-    harness.settle();
+    await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     assert_eq!(
@@ -372,19 +474,20 @@ fn a_failed_later_page_keeps_its_rows_and_try_again_starts_over_with_the_saving_
     let key = failed.rows[0].key.clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
     let held = fake.hold(Call::Search);
+    let sent = searches(&fake).len();
     harness.send(Intent::RetryIssues);
     assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     assert!(main_view(&harness).pane.is_none());
+    await_searches(&harness, &fake, sent + 1);
     assert_eq!(searches(&fake).last().unwrap().token, None);
     held.release();
-    harness.settle();
+    await_rows(&harness, 250);
     let again = shown(&harness);
-    assert_eq!(again.rows.len(), 250);
     assert_eq!(again.error, None);
     assert!(again.rows.iter().all(|row| !row.selected));
     assert!(row_of(&harness, &key).saving);
     transition.release();
-    harness.settle();
+    await_change_saved(&harness, &key);
     assert_eq!(row_of(&harness, &key).status, "In Progress");
 }
 
@@ -395,6 +498,7 @@ fn a_later_page_with_no_answer_in_30_seconds_says_jira_could_not_be_reached() {
     harness.advance(Duration::from_secs(29));
     assert_eq!(shown(&harness).error, None);
     harness.advance(Duration::from_secs(1));
+    await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     let text = failed.error.unwrap();
@@ -408,22 +512,19 @@ fn a_later_page_answered_at_29_seconds_counts_as_answered() {
     let (harness, later) = with_page_two_held(&fake);
     harness.advance(Duration::from_secs(29));
     later.release();
-    harness.settle();
-    let done = shown(&harness);
-    assert_eq!(done.rows.len(), 250);
-    assert_eq!(done.error, None);
+    await_rows(&harness, 250);
+    assert_eq!(shown(&harness).error, None);
 }
 
 #[test]
 fn a_retry_after_of_zero_retries_the_same_page_and_token_at_once() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(0)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 0);
     harness.advance(Duration::ZERO);
-    assert_eq!(shown(&harness).rows.len(), 250);
+    await_rows(&harness, 250);
     let tokens = tokens(&fake);
     assert_eq!(tokens.len(), 4);
     assert_eq!(tokens[1], tokens[2]);
@@ -432,27 +533,26 @@ fn a_retry_after_of_zero_retries_the_same_page_and_token_at_once() {
 #[test]
 fn a_retry_after_of_thirty_waits_thirty_seconds_before_the_retry() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(30)));
+    let attempts = registered(&harness, 30);
     first.release();
-    harness.settle();
+    await_registered(&harness, 30, attempts + 2);
     harness.advance(Duration::from_secs(29));
     assert_eq!(searches(&fake).len(), 2);
     harness.advance(Duration::from_secs(1));
+    await_rows(&harness, 250);
     assert_eq!(searches(&fake).len(), 4);
-    assert_eq!(shown(&harness).rows.len(), 250);
     assert_eq!(tokens(&fake)[1], tokens(&fake)[2]);
 }
 
 #[test]
 fn a_429_with_no_usable_retry_after_fails_at_once_naming_429() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(None));
     first.release();
-    harness.settle();
+    await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     assert!(failed.error.unwrap().contains("HTTP 429"));
@@ -462,16 +562,16 @@ fn a_429_with_no_usable_retry_after_fails_at_once_naming_429() {
 #[test]
 fn four_attempts_of_a_429_then_the_error_names_429() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     for _ in 0..5 {
         fake.fail_next(Call::Search, rate_limited(Some(1)));
     }
     first.release();
-    harness.settle();
-    for _ in 0..3 {
+    for waits in 1..=3 {
+        await_registered(&harness, 1, waits);
         harness.advance(Duration::from_secs(1));
     }
+    await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     assert!(failed.error.unwrap().contains("HTTP 429"));
@@ -483,30 +583,29 @@ fn four_attempts_of_a_429_then_the_error_names_429() {
 #[test]
 fn the_30_second_limit_counts_the_request_and_not_the_wait() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(20)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 20);
     let retry = fake.hold(Call::Search);
     harness.advance(Duration::from_secs(20));
+    await_searches(&harness, &fake, 3);
     harness.advance(Duration::from_secs(29));
     assert_eq!(shown(&harness).error, None);
     retry.release();
-    harness.settle();
-    assert_eq!(shown(&harness).rows.len(), 250);
+    await_rows(&harness, 250);
 }
 
 #[test]
 fn a_429_wait_followed_by_a_503_shows_the_503() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(1)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 1);
     fake.refuse_next(Call::Search, 503);
     harness.advance(Duration::from_secs(1));
+    await_error(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     assert!(failed.error.unwrap().contains("HTTP 503"));
@@ -517,6 +616,7 @@ fn a_429_with_no_retry_after_on_the_first_page_shows_the_first_page_error() {
     let fake = FakeJira::mockup_world();
     fake.fail_next(Call::Search, rate_limited(None));
     let harness = signed_in_to(&fake);
+    await_first_page_state(&harness, |state| matches!(state, IssuesState::Failed(_)));
     assert_eq!(
         issues_view(&harness).state,
         IssuesState::Failed(copy::load_failed("issues", &rate_limited(None)))
@@ -534,6 +634,7 @@ fn a_switch_stops_the_paging_and_a_released_page_shows_nothing_under_the_new_pro
     let key = open_issue_order(&fake)[0].clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
     select_project(&harness, "CASE1");
+    await_only_row(&harness, "CASE1-1");
     later.release();
     harness.settle();
     harness.advance(Duration::from_secs(25));
@@ -545,19 +646,20 @@ fn a_switch_stops_the_paging_and_a_released_page_shows_nothing_under_the_new_pro
     assert!(row_of(&harness, &key).saving);
     back.release();
     transition.release();
-    harness.settle();
+    await_rows(&harness, 250);
 }
 
 #[test]
 fn a_switch_during_a_429_wait_sends_no_retry() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(10)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 10);
     assert_eq!(searched(&fake, "CASE"), 2);
     select_project(&harness, "CASE1");
+    await_only_row(&harness, "CASE1-1");
+    await_no_timers(&harness);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searched(&fake, "CASE"), 2);
     assert_eq!(row_keys(&harness), ["CASE1-1"]);
@@ -566,13 +668,12 @@ fn a_switch_during_a_429_wait_sends_no_retry() {
 #[test]
 fn a_later_page_error_and_its_try_again_are_gone_after_a_switch() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.refuse_next(Call::Search, 503);
     first.release();
-    harness.settle();
-    assert!(shown(&harness).error.is_some());
+    await_error(&harness);
     select_project(&harness, "CASE1");
+    await_only_row(&harness, "CASE1-1");
     assert_eq!(shown(&harness).error, None);
     let back = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
@@ -580,7 +681,7 @@ fn a_later_page_error_and_its_try_again_are_gone_after_a_switch() {
     assert_eq!(interim.rows.len(), 100);
     assert_eq!(interim.error, None);
     back.release();
-    harness.settle();
+    await_rows(&harness, 250);
 }
 
 #[test]
@@ -589,12 +690,13 @@ fn returning_to_a_project_shows_its_earlier_rows_then_reloads_from_page_one() {
     let harness = signed_in_with_rows(&fake, 250);
     assert_eq!(searched(&fake, "CASE"), 3);
     select_project(&harness, "CASE1");
+    await_only_row(&harness, "CASE1-1");
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
     assert_eq!(shown(&harness).rows.len(), 250);
     held.release();
-    harness.settle();
-    assert_eq!(shown(&harness).rows.len(), 250);
+    await_project_searches(&harness, &fake, "CASE", 6);
+    await_rows(&harness, 250);
     let sent: Vec<_> = searches(&fake)
         .into_iter()
         .filter(|request| request.target == "CASE")
@@ -608,8 +710,10 @@ fn signing_out_while_a_page_is_held_sends_nothing_and_shows_nothing() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, later) = with_page_two_held(&fake);
     harness.send(Intent::SignOut);
+    await_signed_out(&harness);
     later.release();
     harness.settle();
+    await_no_timers(&harness);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searches(&fake).len(), 2);
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
@@ -619,12 +723,13 @@ fn signing_out_while_a_page_is_held_sends_nothing_and_shows_nothing() {
 #[test]
 fn signing_out_during_a_429_wait_sends_no_retry() {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let harness = signed_in_to(&fake);
+    let (harness, first) = first_page_held(&fake);
     fake.fail_next(Call::Search, rate_limited(Some(10)));
     first.release();
-    harness.settle();
+    await_wait(&harness, 10);
     harness.send(Intent::SignOut);
+    await_signed_out(&harness);
+    await_no_timers(&harness);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searches(&fake).len(), 2);
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
@@ -646,8 +751,8 @@ fn later_pages_save_neither_the_project_nor_the_view_and_send_no_write() {
         1
     );
     later.release();
+    await_rows(&harness, 250);
     harness.settle();
-    assert_eq!(shown(&harness).rows.len(), 250);
     assert_eq!(harness.config.saves().len(), after_first);
     assert_eq!(
         fake.requests()

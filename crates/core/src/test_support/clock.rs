@@ -14,6 +14,7 @@ struct Sleeper {
 #[derive(Default)]
 struct State {
     now: Duration,
+    registered: Vec<Duration>,
     sleepers: Vec<Sleeper>,
 }
 
@@ -45,6 +46,28 @@ impl ManualClock {
     }
 
     #[must_use]
+    pub fn registered(&self, duration: Duration) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .registered
+            .iter()
+            .filter(|registered| **registered == duration)
+            .count()
+    }
+
+    #[must_use]
+    pub fn waiting_beyond(&self, by: Duration) -> usize {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let limit = state.now.saturating_add(by);
+        state
+            .sleepers
+            .iter()
+            .filter(|sleeper| !sleeper.wake.is_canceled() && sleeper.deadline > limit)
+            .count()
+    }
+
+    #[must_use]
     pub fn sleeping(&self) -> usize {
         self.state
             .lock()
@@ -60,6 +83,7 @@ impl Clock for ManualClock {
         {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let deadline = state.now + duration;
+            state.registered.push(duration);
             state.sleepers.push(Sleeper { deadline, wake });
         }
         Box::pin(async move {
