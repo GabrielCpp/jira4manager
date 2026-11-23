@@ -1,0 +1,16 @@
+pub mod detail_pane;
+pub mod issues_list;
+pub mod shell;
+pub mod sidebar;
+pub mod sign_in;
+pub mod status_picker;
+
+use std::rc::Rc;
+
+use gpui::{App, Window};
+use j4m_core::{CoreHandle, Intent};
+
+pub fn send(handle: &Rc<CoreHandle>, intent: Intent) -> impl Fn(&mut Window, &mut App) + 'static {
+    let handle = Rc::clone(handle);
+    move |_, _| handle.send(intent.clone())
+}
