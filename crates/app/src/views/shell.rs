@@ -142,7 +142,12 @@ impl Shell {
     }
 
     fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let entering_main = matches!(snapshot.screen, Screen::Main(_))
+            && !matches!(self.snapshot.screen, Screen::Main(_));
         self.snapshot = snapshot;
+        if entering_main {
+            window.focus(&self.focus, cx);
+        }
         self.sync_form(window, cx);
         self.follow_highlight();
         cx.notify();

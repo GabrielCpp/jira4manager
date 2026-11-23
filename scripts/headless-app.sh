@@ -130,6 +130,18 @@ if [ -n "${J4M_SCROLL:-}" ]; then
   shot 02b-scrolled
 fi
 
+timeout 20 "${xdo[@]}" key j key j
+sleep 1
+shot 02c-highlight
+
+timeout 20 "${xdo[@]}" key Return
+sleep 3
+shot 02d-pane
+
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
+shot 02e-pane-closed
+
 timeout 20 "${xdo[@]}" mousemove 330 111 click 1
 sleep 1
 shot 03-group-collapsed

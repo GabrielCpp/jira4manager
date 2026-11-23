@@ -2,7 +2,7 @@
 
 use gpui::TestAppContext;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, none};
+use support::{Field, Setup, Ui, none};
 
 mod support;
 
@@ -380,4 +380,19 @@ fn enter_on_a_focused_pane_button_operates_it_and_the_keys_work_after(cx: &mut T
     assert!(ui.has("issue-pane"));
     ui.press("j");
     assert!(ui.has("issue-pane"));
+}
+
+#[gpui::test]
+fn the_keys_work_right_after_signing_in_from_the_token_field(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    ui.fill_valid();
+    ui.focus(Field::Token);
+    ui.press("enter");
+    ui.await_has("issue-list");
+    ui.await_rows(7);
+    let rows = ui.rows();
+    ui.press("j");
+    assert_eq!(highlighted(&mut ui), [rows[0].clone()]);
+    ui.press("enter");
+    assert_eq!(pane_key(&mut ui).as_deref(), Some(rows[0].as_str()));
 }
