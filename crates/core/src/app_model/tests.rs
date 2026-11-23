@@ -1594,6 +1594,54 @@ fn turning_done_rows_off_drops_a_highlight_on_a_done_row() {
     assert_eq!(highlighted(&model), Vec::<String>::new());
 }
 
+fn retried_refresh(model: &mut AppModel) -> u64 {
+    select(model, "B");
+    select(model, "A");
+    refuse(model, "A", 3);
+    let cmds = model.update(Msg::Intent(Intent::RetryIssues));
+    let [Cmd::LoadIssues { generation, .. }] = cmds.as_slice() else {
+        panic!("expected one load");
+    };
+    *generation
+}
+
+fn refreshing_on_the_second_row() -> (AppModel, u64) {
+    let mut model = settled(&["A-1", "A-2"]);
+    let generation = retried_refresh(&mut model);
+    highlight_next(&mut model);
+    highlight_next(&mut model);
+    assert_eq!(highlighted(&model), ["A-2"]);
+    (model, generation)
+}
+
+#[test]
+fn a_refresh_without_the_highlighted_issue_drops_the_highlight_and_keeps_the_pane() {
+    let (mut model, generation) = refreshing_on_the_second_row();
+    select_issue(&mut model, "A-2");
+
+    let cmds = answered(&mut model, "A", generation, page(&["A-1"]));
+
+    assert_eq!(keys(&model), ["A-1"]);
+    assert_eq!(highlighted(&model), Vec::<String>::new());
+    assert_eq!(pane_key(&model).as_deref(), Some("A-2"));
+    assert_eq!(read_cmds(&cmds), Vec::<&str>::new());
+    assert!(
+        model
+            .update(Msg::Intent(Intent::OpenHighlighted))
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_refresh_that_still_lists_the_highlighted_issue_keeps_the_highlight() {
+    let (mut model, generation) = refreshing_on_the_second_row();
+
+    let cmds = answered(&mut model, "A", generation, page(&["A-2", "A-3"]));
+
+    assert_eq!(highlighted(&model), ["A-2"]);
+    assert_eq!(read_cmds(&cmds), Vec::<&str>::new());
+}
+
 #[test]
 fn switching_project_clears_the_highlight() {
     let mut model = mixed();

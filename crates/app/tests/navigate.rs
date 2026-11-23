@@ -122,7 +122,9 @@ fn a_row_click_highlights_and_opens_and_a_chip_click_does_nothing(cx: &mut TestA
 }
 
 #[gpui::test]
-fn a_collapse_and_show_done_clear_the_highlight_and_a_refresh_keeps_it(cx: &mut TestAppContext) {
+fn collapsing_the_highlighted_rows_group_clears_the_highlight_and_another_group_keeps_it(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::signed_in(cx);
     let groups = ui.groups();
     ui.press("j");
