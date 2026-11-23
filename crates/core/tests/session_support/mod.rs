@@ -1,0 +1,86 @@
+#![allow(dead_code)]
+
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use j4m_core::snapshot::{MessageView, PaneBody, PickerView, Screen, SignInView};
+use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
+use j4m_core::{Config, Intent, View};
+use jira_api::JiraError;
+use jira_api::fake::FakeJira;
+
+use crate::support::{pane_view, sign_in_view};
+
+pub fn sign_in_intent(site: &str, email: &str, token: &str) -> Intent {
+    Intent::SignIn {
+        site: site.to_string(),
+        email: email.to_string(),
+        token: token.to_string(),
+    }
+}
+
+pub fn saved_config(last_project: Option<&str>) -> Config {
+    Config {
+        site: TEST_SITE.to_string(),
+        email: TEST_EMAIL.to_string(),
+        last_project: last_project.map(str::to_string),
+        last_view: last_project.map(|_| View::Issues),
+    }
+}
+
+pub fn relaunched(jira: &FakeJira, last_project: Option<&str>) -> CoreHarness {
+    CoreHarness::builder()
+        .jira(jira.clone())
+        .config(saved_config(last_project))
+        .stored_token(TEST_TOKEN)
+        .start()
+}
+
+pub fn status_error(code: u16) -> JiraError {
+    JiraError::Status {
+        code,
+        messages: Vec::new(),
+    }
+}
+
+pub fn message(harness: &CoreHarness) -> Option<MessageView> {
+    harness.snapshot().message
+}
+
+pub fn stored_token(harness: &CoreHarness) -> Option<String> {
+    harness.keychain.token_for(TEST_SITE, TEST_EMAIL)
+}
+
+pub fn filled_sign_in(harness: &CoreHarness) -> SignInView {
+    let view = sign_in_view(harness);
+    assert_eq!(view.site, TEST_SITE);
+    assert_eq!(view.email, TEST_EMAIL);
+    assert!(!view.checking);
+    view
+}
+
+pub fn still_signed_in(harness: &CoreHarness) {
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(stored_token(harness).as_deref(), Some(TEST_TOKEN));
+}
+
+pub fn pick_first_status(harness: &CoreHarness, key: &str) {
+    let PaneBody::Shown {
+        picker: PickerView::Ready { options, .. },
+        ..
+    } = pane_view(harness).body
+    else {
+        panic!("expected a ready picker");
+    };
+    harness.send(Intent::PickStatus {
+        key: key.to_string(),
+        status_id: options[0].status_id.clone(),
+    });
+}
+
+pub fn wait_for_timer(harness: &CoreHarness, before: usize) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while harness.clock.sleeping() <= before && Instant::now() < deadline {
+        sleep(Duration::from_millis(5));
+    }
+}
