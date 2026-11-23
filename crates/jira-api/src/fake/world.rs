@@ -1258,6 +1258,28 @@ impl World {
         ok(body)
     }
 
+    pub fn scripted_search_page(
+        &self,
+        keys: &[String],
+        is_last: Option<bool>,
+        token: Option<String>,
+        fields: &[String],
+    ) -> Outcome {
+        let rows: Vec<Value> = keys
+            .iter()
+            .filter_map(|key| self.issue(key))
+            .map(|issue| self.issue_body(issue, fields))
+            .collect();
+        let mut body = json!({"issues": rows});
+        if let Some(is_last) = is_last {
+            body["isLast"] = json!(is_last);
+        }
+        if let Some(token) = token {
+            body["nextPageToken"] = json!(token);
+        }
+        ok(body)
+    }
+
     pub fn read_issue(&self, key: &str, fields: Option<&str>, expand: Option<&str>) -> Outcome {
         let issue = self.issue(key).ok_or_else(missing_issue)?;
         let names: Vec<String> = match fields {

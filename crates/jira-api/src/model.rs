@@ -119,8 +119,8 @@ pub struct SearchPage {
 
 impl SearchPage {
     #[must_use]
-    pub fn has_more(&self) -> bool {
-        self.is_last == Some(false) || self.next_page_token.is_some()
+    pub fn continues(&self) -> bool {
+        self.next_page_token.is_some() && self.is_last != Some(true)
     }
 }
 

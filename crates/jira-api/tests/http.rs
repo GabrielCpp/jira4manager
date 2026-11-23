@@ -161,7 +161,7 @@ async fn creatable_types_reads_createmeta_and_the_hierarchy_level() {
 }
 
 #[tokio::test]
-async fn search_first_page_posts_the_open_issues_jql() {
+async fn search_page_posts_the_open_issues_jql() {
     let server = MockServer::start().await;
     let expected = json!({
         "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
@@ -182,9 +182,9 @@ async fn search_first_page_posts_the_open_issues_jql() {
         type_ids: vec!["10004".into(), "10005".into(), "10006".into()],
     };
 
-    let page = client_for(&server).search_first_page(&query).await.unwrap();
+    let page = client_for(&server).search_page(&query, None).await.unwrap();
 
-    assert!(page.has_more());
+    assert!(page.continues());
     assert_eq!(page.issues[0].key, "CASE-3");
     assert_eq!(
         page.issues[0].fields.priority.as_ref().unwrap().name,
@@ -203,7 +203,7 @@ async fn search_first_page_posts_the_open_issues_jql() {
 }
 
 #[tokio::test]
-async fn search_first_page_an_empty_last_page_has_no_more() {
+async fn search_page_an_empty_last_page_does_not_continue() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/rest/api/3/search/jql"))
@@ -215,10 +215,10 @@ async fn search_first_page_an_empty_last_page_has_no_more() {
         type_ids: vec!["1".into()],
     };
 
-    let page = client_for(&server).search_first_page(&query).await.unwrap();
+    let page = client_for(&server).search_page(&query, None).await.unwrap();
 
     assert_eq!(page.issues.len(), 0);
-    assert!(!page.has_more());
+    assert!(!page.continues());
 }
 
 #[tokio::test]
@@ -574,7 +574,7 @@ fn rate_limited() -> ResponseTemplate {
 }
 
 #[tokio::test(start_paused = true)]
-async fn search_first_page_retries_a_429_like_a_read() {
+async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/rest/api/3/search/jql"))
@@ -587,12 +587,124 @@ async fn search_first_page_retries_a_429_like_a_read() {
     };
 
     let error = client_for(&server)
-        .search_first_page(&query)
+        .search_page(&query, Some("fake-page-1"))
         .await
         .unwrap_err();
 
-    assert_eq!(error.status_code(), Some(429));
-    assert_eq!(count(&server).await, 4);
+    assert_eq!(
+        error,
+        JiraError::RateLimited {
+            retry_after: Some(1)
+        }
+    );
+    assert_eq!(count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn search_page_sends_the_token_with_the_same_jql_size_and_fields() {
+    let server = MockServer::start().await;
+    let expected = json!({
+        "jql": "project = CASE AND issuetype in (1) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        "maxResults": 100,
+        "fields": ["summary", "status", "issuetype", "priority", "assignee", "parent", "labels", "updated"],
+        "nextPageToken": "fake-page-7",
+    });
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(expected))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let query = OpenIssuesQuery {
+        project_key: "CASE".into(),
+        type_ids: vec!["1".into()],
+    };
+
+    client_for(&server)
+        .search_page(&query, Some("fake-page-7"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn search_page_continues_only_with_a_token_and_no_last_flag() {
+    let page = |is_last: Option<bool>, token: Option<&str>| {
+        serde_json::from_value::<jira_api::SearchPage>(json!({
+            "issues": [],
+            "isLast": is_last,
+            "nextPageToken": token,
+        }))
+        .unwrap()
+    };
+
+    assert!(page(Some(false), Some("t")).continues());
+    assert!(page(None, Some("t")).continues());
+    assert!(!page(Some(true), Some("t")).continues());
+    assert!(!page(Some(false), None).continues());
+    assert!(!page(None, None).continues());
+}
+
+#[tokio::test]
+async fn a_429_carries_its_wait_only_for_a_whole_number_of_seconds_up_to_30() {
+    let cases: [(Option<&str>, Option<u64>); 11] = [
+        (Some("0"), Some(0)),
+        (Some("05"), Some(5)),
+        (Some("30"), Some(30)),
+        (Some("31"), None),
+        (Some("+5"), None),
+        (Some("-1"), None),
+        (Some("1.5"), None),
+        (Some("Wed, 21 Oct 2026 07:28:00 GMT"), None),
+        (Some("99999999999999999999"), None),
+        (Some(""), None),
+        (None, None),
+    ];
+    for (header_value, expected) in cases {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429);
+        if let Some(value) = header_value {
+            answer = answer.insert_header("Retry-After", value);
+        }
+        Mock::given(method("POST"))
+            .and(path("/rest/api/3/search/jql"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let query = OpenIssuesQuery {
+            project_key: "CASE".into(),
+            type_ids: vec!["1".into()],
+        };
+
+        let error = client_for(&server)
+            .search_page(&query, None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            JiraError::RateLimited {
+                retry_after: expected
+            },
+            "{header_value:?}"
+        );
+        assert_eq!(count(&server).await, 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_with_a_429_wait_over_30_seconds_fails_at_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/search"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "45"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).projects_page(0).await.unwrap_err();
+
+    assert_eq!(error, JiraError::RateLimited { retry_after: None });
+    assert_eq!(count(&server).await, 1);
 }
 
 #[tokio::test(start_paused = true)]

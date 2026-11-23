@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -36,6 +37,14 @@ pub struct Recorded {
     pub call: Call,
     pub target: String,
     pub detail: String,
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ScriptedPage {
+    keys: Vec<String>,
+    is_last: Option<bool>,
+    token: Option<String>,
 }
 
 struct Hold {
@@ -75,6 +84,7 @@ impl Held {
 #[derive(Clone)]
 pub struct FakeJira {
     state: Arc<Mutex<State>>,
+    scripted: Arc<Mutex<VecDeque<ScriptedPage>>>,
 }
 
 impl std::fmt::Debug for FakeJira {
@@ -112,6 +122,7 @@ impl FakeJira {
                 revoked: false,
                 delay: Duration::ZERO,
             })),
+            scripted: Arc::new(Mutex::new(VecDeque::new())),
         }
     }
 
@@ -146,6 +157,17 @@ impl FakeJira {
 
     pub fn fail_next(&self, call: Call, error: JiraError) {
         self.lock().failures.push((call, error));
+    }
+
+    pub fn answer_next_search(&self, keys: &[&str], is_last: Option<bool>, token: Option<&str>) {
+        self.scripted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(ScriptedPage {
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+                is_last,
+                token: token.map(str::to_owned),
+            });
     }
 
     pub fn refuse_writes(&self, status: u16) {
@@ -210,6 +232,7 @@ impl FakeJira {
         call: Option<Call>,
         target: &str,
         detail: &str,
+        token: Option<&str>,
         write: bool,
         failures: bool,
     ) -> Admission {
@@ -220,6 +243,7 @@ impl FakeJira {
                     call,
                     target: target.to_owned(),
                     detail: detail.to_owned(),
+                    token: token.map(str::to_owned),
                 });
             }
             let failure = call
@@ -278,7 +302,7 @@ impl FakeJira {
     where
         F: FnOnce(&mut World) -> Outcome,
     {
-        match self.admit(call, target, detail, write, false).await {
+        match self.admit(call, target, detail, None, write, false).await {
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Fail(_) | Admission::Go => op(&mut self.lock().world),
         }
@@ -291,7 +315,21 @@ impl FakeJira {
         detail: &str,
         op: impl FnOnce(&mut World) -> Outcome,
     ) -> Result<T, JiraError> {
-        let answer = match self.admit(Some(call), target, detail, false, true).await {
+        self.typed_with_token(call, target, detail, None, op).await
+    }
+
+    async fn typed_with_token<T: DeserializeOwned>(
+        &self,
+        call: Call,
+        target: &str,
+        detail: &str,
+        token: Option<&str>,
+        op: impl FnOnce(&mut World) -> Outcome,
+    ) -> Result<T, JiraError> {
+        let answer = match self
+            .admit(Some(call), target, detail, token, false, true)
+            .await
+        {
             Admission::Fail(error) => return Err(error),
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Go => op(&mut self.lock().world),
@@ -308,6 +346,9 @@ enum Admission {
 }
 
 fn into_error(refusal: &Refusal) -> JiraError {
+    if refusal.status == 429 {
+        return JiraError::RateLimited { retry_after: None };
+    }
     JiraError::Status {
         code: refusal.status,
         messages: refusal.messages(),
@@ -336,12 +377,32 @@ impl JiraApi for FakeJira {
         Ok(page.issue_types)
     }
 
-    async fn search_first_page(&self, query: &OpenIssuesQuery) -> Result<SearchPage, JiraError> {
+    async fn search_page(
+        &self,
+        query: &OpenIssuesQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
         let jql = query.jql();
         let fields: Vec<String> = ROW_FIELDS.iter().map(|f| (*f).to_owned()).collect();
-        self.typed(Call::Search, &query.project_key, &jql, |w| {
-            w.search(&jql, Some(PAGE_SIZE), &fields, None)
-        })
+        let scripted = Arc::clone(&self.scripted);
+        self.typed_with_token(
+            Call::Search,
+            &query.project_key,
+            &jql,
+            next_page_token,
+            |w| {
+                let next = scripted
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop_front();
+                match next {
+                    Some(page) => {
+                        w.scripted_search_page(&page.keys, page.is_last, page.token, &fields)
+                    }
+                    None => w.search(&jql, Some(PAGE_SIZE), &fields, next_page_token),
+                }
+            },
+        )
         .await
     }
 

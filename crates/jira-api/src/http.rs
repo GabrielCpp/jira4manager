@@ -21,7 +21,7 @@ use crate::model::{
 use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
 
 const MAX_ATTEMPTS: u32 = 4;
-const LONGEST_WAIT: u64 = 60;
+const LONGEST_WAIT: u64 = 30;
 
 #[derive(Clone)]
 pub struct HttpJira {
@@ -134,7 +134,7 @@ impl HttpJira {
                 && attempt < MAX_ATTEMPTS
                 && let Some(wait) = retry_after(&response)
             {
-                tokio::time::sleep(Duration::from_secs(wait.min(LONGEST_WAIT))).await;
+                tokio::time::sleep(Duration::from_secs(wait)).await;
                 attempt += 1;
                 continue;
             }
@@ -155,17 +155,32 @@ impl HttpJira {
 }
 
 fn retry_after(response: &Response) -> Option<u64> {
-    response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
+    retry_after_seconds(
+        response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)?
+            .to_str()
+            .ok()?,
+    )
+}
+
+fn retry_after_seconds(value: &str) -> Option<u64> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
         .parse()
         .ok()
+        .filter(|seconds| *seconds <= LONGEST_WAIT)
 }
 
 async fn refusal(status: StatusCode, response: Response) -> JiraError {
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return JiraError::RateLimited {
+            retry_after: retry_after(&response),
+        };
+    }
     let messages = match response.bytes().await {
         Ok(bytes) => {
             serde_json::from_slice::<ErrorBody>(&bytes)
@@ -218,19 +233,26 @@ impl JiraApi for HttpJira {
         Ok(page.issue_types)
     }
 
-    async fn search_first_page(&self, query: &OpenIssuesQuery) -> Result<SearchPage, JiraError> {
-        let body = json!({
+    async fn search_page(
+        &self,
+        query: &OpenIssuesQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let mut body = json!({
             "jql": query.jql(),
             "maxResults": PAGE_SIZE,
             "fields": ROW_FIELDS,
         });
+        if let Some(token) = next_page_token {
+            body["nextPageToken"] = json!(token);
+        }
         let response = self
             .send(
                 Method::POST,
                 "/rest/api/3/search/jql",
                 &[],
                 Some(&body),
-                Retry::Safe,
+                Retry::Never,
             )
             .await?;
         decode(response).await

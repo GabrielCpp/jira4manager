@@ -707,10 +707,13 @@ async fn the_port_reads_the_world() {
         .map(|t| t.id.clone())
         .collect();
     let page = fake
-        .search_first_page(&OpenIssuesQuery {
-            project_key: "CASE".to_owned(),
-            type_ids: ids,
-        })
+        .search_page(
+            &OpenIssuesQuery {
+                project_key: "CASE".to_owned(),
+                type_ids: ids,
+            },
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(page.issues.len(), 6);
@@ -838,4 +841,95 @@ async fn a_delay_over_thirty_seconds_never_answers() {
     fake.delay(Duration::from_secs(31));
     let waited = tokio::time::timeout(Duration::from_secs(3_600), fake.myself()).await;
     assert!(waited.is_err());
+}
+
+fn open_query(fake: &FakeJira) -> OpenIssuesQuery {
+    scenarios::with_open_issues(fake, "CASE", 250);
+    OpenIssuesQuery {
+        project_key: "CASE".to_owned(),
+        type_ids: fake.with_world(|world| {
+            body(world.creatable_types("CASE", None, None))["issueTypes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|kind| kind["id"].as_str().unwrap().to_owned())
+                .collect()
+        }),
+    }
+}
+
+#[tokio::test]
+async fn search_page_pages_by_token_and_logs_each_token_it_was_given() {
+    let fake = FakeJira::mockup_world();
+    let query = open_query(&fake);
+
+    let first = fake.search_page(&query, None).await.unwrap();
+    let token = first.next_page_token.clone().unwrap();
+    let second = fake.search_page(&query, Some(&token)).await.unwrap();
+    let replay = fake.search_page(&query, Some(&token)).await.unwrap();
+
+    assert_eq!(first.issues.len(), 100);
+    assert!(first.continues());
+    assert_eq!(second.issues, replay.issues);
+    assert_ne!(first.issues[0].key, second.issues[0].key);
+    let tokens: Vec<Option<String>> = fake.requests().into_iter().map(|r| r.token).collect();
+    assert_eq!(tokens, [None, Some(token.clone()), Some(token)]);
+}
+
+#[tokio::test]
+async fn answer_next_search_serves_the_scripted_pages_in_order_then_the_world() {
+    let fake = FakeJira::mockup_world();
+    let query = open_query(&fake);
+    fake.answer_next_search(&["CASE-1", "CASE-2"], Some(false), Some("script-1"));
+    fake.answer_next_search(&["CASE-2"], None, None);
+
+    let first = fake.search_page(&query, None).await.unwrap();
+    let second = fake.search_page(&query, Some("script-1")).await.unwrap();
+    let third = fake.search_page(&query, None).await.unwrap();
+
+    let keys_of = |page: &jira_api::SearchPage| -> Vec<String> {
+        page.issues.iter().map(|row| row.key.clone()).collect()
+    };
+    assert_eq!(keys_of(&first), ["CASE-1", "CASE-2"]);
+    assert_eq!(first.is_last, Some(false));
+    assert_eq!(first.next_page_token.as_deref(), Some("script-1"));
+    assert_eq!(keys_of(&second), ["CASE-2"]);
+    assert!(!second.continues());
+    assert_eq!(third.issues.len(), 100);
+}
+
+#[tokio::test]
+async fn a_scripted_page_still_waits_on_failures_and_holds() {
+    let fake = FakeJira::mockup_world();
+    let query = open_query(&fake);
+    fake.answer_next_search(&["CASE-1"], Some(true), None);
+    fake.fail_next(
+        Call::Search,
+        JiraError::RateLimited {
+            retry_after: Some(3),
+        },
+    );
+
+    let refused = fake.search_page(&query, None).await.unwrap_err();
+    let served = fake.search_page(&query, None).await.unwrap();
+
+    assert_eq!(
+        refused,
+        JiraError::RateLimited {
+            retry_after: Some(3)
+        }
+    );
+    assert_eq!(served.issues[0].key, "CASE-1");
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_refused_search_with_status_429_is_a_rate_limit_without_a_wait() {
+    let fake = FakeJira::mockup_world();
+    let query = open_query(&fake);
+    fake.refuse_next(Call::Search, 429);
+
+    let error = fake.search_page(&query, None).await.unwrap_err();
+
+    assert_eq!(error, JiraError::RateLimited { retry_after: None });
 }

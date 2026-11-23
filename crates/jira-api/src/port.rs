@@ -40,7 +40,11 @@ pub trait JiraApi: Send + Sync {
     async fn myself(&self) -> Result<Myself, JiraError>;
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError>;
     async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError>;
-    async fn search_first_page(&self, query: &OpenIssuesQuery) -> Result<SearchPage, JiraError>;
+    async fn search_page(
+        &self,
+        query: &OpenIssuesQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError>;
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError>;
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError>;
