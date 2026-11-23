@@ -1,0 +1,11 @@
+{
+  "self": "https://acme-labs.atlassian.net/rest/api/3/project/search?startAt=0&maxResults=2",
+  "maxResults": 2,
+  "startAt": 0,
+  "total": 3,
+  "isLast": false,
+  "values": [
+    {"id": "10001", "key": "CASE", "name": "Case Platform", "projectTypeKey": "software", "style": "classic", "simplified": false},
+    {"id": "10002", "key": "CASE1", "name": "Case Portal", "projectTypeKey": "software", "style": "next-gen", "simplified": true}
+  ]
+}

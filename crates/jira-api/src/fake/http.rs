@@ -1,0 +1,301 @@
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::Value;
+
+use super::jql::{self, Field};
+use super::world::{MANAGER_EMAIL, Outcome, Refusal};
+use super::{Call, FakeJira};
+
+const TOKEN: &str = "fake-jira-token";
+const BODY_LIMIT: usize = 4 * 1024 * 1024;
+const BAD_PAYLOAD: &str =
+    "Invalid request payload. Refer to the REST API documentation and try again.";
+
+pub fn router(fake: FakeJira) -> Router {
+    Router::new().fallback(handle).with_state(fake)
+}
+
+fn authorised(headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(encoded) = value.strip_prefix("Basic ") else {
+        return false;
+    };
+    let Ok(decoded) = STANDARD.decode(encoded.trim()) else {
+        return false;
+    };
+    decoded == format!("{MANAGER_EMAIL}:{TOKEN}").as_bytes()
+}
+
+fn reply(outcome: Outcome) -> Response {
+    let (status, body) = match outcome {
+        Ok(answer) => (answer.status, answer.body),
+        Err(refusal) => (refusal.status, refusal.body),
+    };
+    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if body.is_null() {
+        code.into_response()
+    } else {
+        (
+            code,
+            [(header::CONTENT_TYPE, "application/json")],
+            body.to_string(),
+        )
+            .into_response()
+    }
+}
+
+async fn handle(State(fake): State<FakeJira>, request: Request<Body>) -> Response {
+    let (parts, body) = request.into_parts();
+    if !authorised(&parts.headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, BODY_LIMIT).await else {
+        return reply(Err(Refusal::new(400, BAD_PAYLOAD)));
+    };
+    let path = parts.uri.path().to_owned();
+    let raw_query = parts.uri.query().unwrap_or_default().to_owned();
+    let query: Vec<(String, String)> = url::form_urlencoded::parse(raw_query.as_bytes())
+        .into_owned()
+        .collect();
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let Some(outcome) = route(&fake, &parts.method, &segments, &query, &raw_query, &bytes).await
+    else {
+        let line = format!("fake-jira does not serve {} {path}", parts.method);
+        eprintln!("{line}");
+        return (StatusCode::NOT_FOUND, line).into_response();
+    };
+    reply(outcome)
+}
+
+fn param<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    query
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn number(query: &[(String, String)], name: &str) -> Option<u32> {
+    param(query, name).and_then(|v| v.parse().ok())
+}
+
+fn json_body(bytes: &Bytes) -> Result<Value, Refusal> {
+    serde_json::from_slice(bytes).map_err(|_| Refusal::new(400, BAD_PAYLOAD))
+}
+
+fn bad_payload() -> Refusal {
+    Refusal::new(400, BAD_PAYLOAD)
+}
+
+struct SearchArgs {
+    jql: String,
+    max_results: Option<u32>,
+    fields: Vec<String>,
+    token: Option<String>,
+}
+
+fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
+    let object = value.as_object().ok_or_else(bad_payload)?;
+    let jql = match object.get("jql") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return Err(bad_payload()),
+    };
+    let max_results = match object.get("maxResults") {
+        None | Some(Value::Null) => None,
+        Some(other) => Some(
+            other
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(bad_payload)?,
+        ),
+    };
+    let fields = match object.get("fields") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned).ok_or_else(bad_payload))
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(bad_payload()),
+    };
+    let token = match object.get("nextPageToken") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(_) => return Err(bad_payload()),
+    };
+    Ok(SearchArgs {
+        jql,
+        max_results,
+        fields,
+        token,
+    })
+}
+
+fn project_of(text: &str) -> String {
+    jql::parse(text)
+        .ok()
+        .and_then(|query| {
+            query
+                .filters
+                .into_iter()
+                .find(|f| f.field == Field::Project)
+                .and_then(|f| f.values.into_iter().next())
+        })
+        .unwrap_or_default()
+}
+
+fn transition_id(value: &Value) -> Result<String, Refusal> {
+    value
+        .get("transition")
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(bad_payload)
+}
+
+#[allow(clippy::too_many_lines)]
+async fn route(
+    fake: &FakeJira,
+    method: &Method,
+    segments: &[&str],
+    query: &[(String, String)],
+    raw_query: &str,
+    bytes: &Bytes,
+) -> Option<Outcome> {
+    let outcome = match (method.as_str(), segments) {
+        ("GET", ["rest", "api", "3", "myself"]) => {
+            fake.run(Some(Call::Myself), "", raw_query, false, |w| w.myself())
+                .await
+        }
+        ("GET", ["rest", "api", "3", "project", "search"]) => {
+            fake.run(Some(Call::Projects), "", raw_query, false, |w| {
+                w.search_projects(
+                    number(query, "startAt"),
+                    number(query, "maxResults"),
+                    param(query, "orderBy"),
+                )
+            })
+            .await
+        }
+        ("GET", ["rest", "api", "3", "issue", "createmeta", key, "issuetypes"]) => {
+            fake.run(Some(Call::CreatableTypes), key, raw_query, false, |w| {
+                w.creatable_types(key, number(query, "startAt"), number(query, "maxResults"))
+            })
+            .await
+        }
+        (
+            "GET",
+            [
+                "rest",
+                "api",
+                "3",
+                "issue",
+                "createmeta",
+                key,
+                "issuetypes",
+                type_id,
+            ],
+        ) => {
+            fake.run(None, key, raw_query, false, |w| {
+                w.create_fields(
+                    key,
+                    type_id,
+                    number(query, "startAt"),
+                    number(query, "maxResults"),
+                )
+            })
+            .await
+        }
+        ("POST", ["rest", "api", "3", "search", "jql"]) => {
+            let args = match json_body(bytes).and_then(|v| search_args(&v)) {
+                Ok(args) => args,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let target = project_of(&args.jql);
+            fake.run(Some(Call::Search), &target, &args.jql, false, |w| {
+                w.search(
+                    &args.jql,
+                    args.max_results,
+                    &args.fields,
+                    args.token.as_deref(),
+                )
+            })
+            .await
+        }
+        ("POST", ["rest", "api", "3", "issue"]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            fake.run(None, "", "", true, |w| w.create_issue(&payload))
+                .await
+        }
+        ("GET", ["rest", "api", "3", "issue", key]) => {
+            let fields = param(query, "fields");
+            let call = if fields.is_none_or(|f| f.trim() == "*all") {
+                Call::ReadIssue
+            } else {
+                Call::ReadStatus
+            };
+            fake.run(Some(call), key, fields.unwrap_or_default(), false, |w| {
+                w.read_issue(key, fields, param(query, "expand"))
+            })
+            .await
+        }
+        ("PUT", ["rest", "api", "3", "issue", key]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            fake.run(None, key, "", true, |w| w.edit_issue(key, &payload))
+                .await
+        }
+        ("GET", ["rest", "api", "3", "issue", key, "transitions"]) => {
+            fake.run(Some(Call::Transitions), key, raw_query, false, |w| {
+                w.transitions(key)
+            })
+            .await
+        }
+        ("POST", ["rest", "api", "3", "issue", key, "transitions"]) => {
+            let id = match json_body(bytes).and_then(|v| transition_id(&v)) {
+                Ok(id) => id,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            fake.run(Some(Call::RunTransition), key, &id, true, |w| {
+                w.run_transition(key, &id)
+            })
+            .await
+        }
+        ("GET", ["rest", "agile", "1.0", "board"]) => {
+            fake.run(None, "", raw_query, false, |w| {
+                w.boards(param(query, "projectKeyOrId"))
+            })
+            .await
+        }
+        ("GET", ["rest", "agile", "1.0", "board", id, "configuration"]) => {
+            fake.run(None, id, "", false, |w| w.board_configuration(id))
+                .await
+        }
+        ("GET", ["rest", "agile", "1.0", "board", id, "sprint"]) => {
+            fake.run(None, id, raw_query, false, |w| {
+                w.board_sprints(id, param(query, "state"))
+            })
+            .await
+        }
+        _ => return None,
+    };
+    Some(outcome)
+}
+
+pub async fn serve(listener: tokio::net::TcpListener, fake: FakeJira) -> std::io::Result<()> {
+    axum::serve(listener, router(fake)).await
+}

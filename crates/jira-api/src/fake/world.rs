@@ -1,0 +1,1863 @@
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use super::jql::{self, Field, JqlError, Order, OrderField, Query};
+
+pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
+pub const MANAGER_NAME: &str = "Ana Ruiz";
+pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
+
+const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
+const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
+const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
+const UNBOUNDED: &str =
+    "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
+const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
+const BAD_PAYLOAD: &str =
+    "Invalid request payload. Refer to the REST API documentation and try again.";
+const DEFAULT_PAGE: usize = 50;
+const BASE: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
+
+const PRIORITIES: [(&str, &str); 5] = [
+    ("1", "Highest"),
+    ("2", "High"),
+    ("3", "Medium"),
+    ("4", "Low"),
+    ("5", "Lowest"),
+];
+
+const TYPES: [(&str, i32); 4] = [("Bug", 0), ("Story", 0), ("Task", 0), ("Epic", 1)];
+
+const SEVERITIES: [&str; 4] = ["S1 Critical", "S2 Major", "S3 Minor", "S4 Trivial"];
+const BROWSERS: [&str; 4] = ["Chrome", "Firefox", "Safari", "Edge"];
+
+const CASE_FLOW: [(&str, &str); 4] = [
+    ("To Do", "new"),
+    ("In Progress", "indeterminate"),
+    ("In Review", "indeterminate"),
+    ("Done", "done"),
+];
+const PORTAL_FLOW: [(&str, &str); 4] = [
+    ("Backlog", "new"),
+    ("To Do", "new"),
+    ("In Progress", "indeterminate"),
+    ("Done", "done"),
+];
+const OPS_FLOW: [(&str, &str); 3] = [
+    ("To Do", "new"),
+    ("In Progress", "indeterminate"),
+    ("Done", "done"),
+];
+
+const LEADING: [&str; 4] = ["summary!", "issuetype!", "project!", "description"];
+
+struct Kind {
+    label: &'static str,
+    name: &'static str,
+    ty: &'static str,
+    items: Option<&'static str>,
+    system: Option<&'static str>,
+    custom: Option<&'static str>,
+    ops: &'static [&'static str],
+}
+
+const fn system(
+    label: &'static str,
+    name: &'static str,
+    ty: &'static str,
+    items: Option<&'static str>,
+    ops: &'static [&'static str],
+) -> Kind {
+    Kind {
+        label,
+        name,
+        ty,
+        items,
+        system: Some(label),
+        custom: None,
+        ops,
+    }
+}
+
+const fn custom(
+    label: &'static str,
+    name: &'static str,
+    ty: &'static str,
+    items: Option<&'static str>,
+    kind: &'static str,
+    ops: &'static [&'static str],
+) -> Kind {
+    Kind {
+        label,
+        name,
+        ty,
+        items,
+        system: None,
+        custom: Some(kind),
+        ops,
+    }
+}
+
+const SET: &[&str] = &["set"];
+const NONE: &[&str] = &[];
+const ADD_SET_REMOVE: &[&str] = &["add", "set", "remove"];
+const SET_ADD_REMOVE: &[&str] = &["set", "add", "remove"];
+
+const KINDS: [Kind; 23] = [
+    system("summary", "Summary", "string", None, SET),
+    system("issuetype", "Issue Type", "issuetype", None, NONE),
+    system("project", "Project", "project", None, SET),
+    system("description", "Description", "string", None, SET),
+    system("priority", "Priority", "priority", None, SET),
+    system("assignee", "Assignee", "user", None, SET),
+    system("parent", "Parent", "issuelink", None, SET),
+    system("duedate", "Due date", "date", None, SET),
+    system("environment", "Environment", "string", None, SET),
+    system("labels", "Labels", "array", Some("string"), ADD_SET_REMOVE),
+    system(
+        "components",
+        "Components",
+        "array",
+        Some("component"),
+        ADD_SET_REMOVE,
+    ),
+    system(
+        "fixVersions",
+        "Fix versions",
+        "array",
+        Some("version"),
+        SET_ADD_REMOVE,
+    ),
+    custom(
+        "cf[Sprint]",
+        "Sprint",
+        "array",
+        Some("json"),
+        "com.pyxis.greenhopper.jira:gh-sprint",
+        SET,
+    ),
+    custom(
+        "cf[Story Points]",
+        "Story Points",
+        "number",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:float",
+        SET,
+    ),
+    custom(
+        "cf[Reviewer]",
+        "Reviewer",
+        "user",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:userpicker",
+        SET,
+    ),
+    custom(
+        "cf[QA engineer]",
+        "QA engineer",
+        "user",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:userpicker",
+        SET,
+    ),
+    custom(
+        "cf[Designer]",
+        "Designer",
+        "user",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:userpicker",
+        SET,
+    ),
+    custom(
+        "cf[Severity]",
+        "Severity",
+        "option",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:select",
+        SET,
+    ),
+    custom(
+        "cf[Acceptance criteria]",
+        "Acceptance criteria",
+        "string",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+        SET,
+    ),
+    custom(
+        "cf[Root cause]",
+        "Root cause",
+        "option-with-child",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:cascadingselect",
+        SET,
+    ),
+    custom(
+        "cf[Affected service]",
+        "Affected service",
+        "option-with-child",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:cascadingselect",
+        SET,
+    ),
+    custom(
+        "cf[Story point estimate]",
+        "Story point estimate",
+        "number",
+        None,
+        "com.pyxis.greenhopper.jira:jsw-story-points",
+        SET,
+    ),
+    custom(
+        "cf[Browsers]",
+        "Browsers",
+        "array",
+        Some("option"),
+        "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+        ADD_SET_REMOVE,
+    ),
+];
+
+const CUSTOM_BASE: usize = 10_000;
+
+fn kind(label: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|k| k.label == label)
+}
+
+fn field_id(label: &str) -> String {
+    match KINDS
+        .iter()
+        .filter(|k| k.custom.is_some())
+        .position(|k| k.label == label)
+    {
+        Some(at) => format!("customfield_{}", CUSTOM_BASE + at),
+        None => label.to_owned(),
+    }
+}
+
+fn label_for(id: &str) -> Option<&'static str> {
+    KINDS
+        .iter()
+        .find(|k| k.custom.is_none() && k.label == id)
+        .or_else(|| {
+            let number = id.strip_prefix("customfield_")?.parse::<usize>().ok()?;
+            KINDS
+                .iter()
+                .filter(|k| k.custom.is_some())
+                .nth(number.checked_sub(CUSTOM_BASE)?)
+        })
+        .map(|k| k.label)
+}
+
+fn schema_of(k: &Kind) -> Value {
+    let mut map = Map::new();
+    map.insert("type".to_owned(), json!(k.ty));
+    if let Some(items) = k.items {
+        map.insert("items".to_owned(), json!(items));
+    }
+    if let Some(system) = k.system {
+        map.insert("system".to_owned(), json!(system));
+    }
+    if let Some(custom) = k.custom {
+        map.insert("custom".to_owned(), json!(custom));
+    }
+    Value::Object(map)
+}
+
+const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[must_use]
+pub fn format_time(offset: i64) -> String {
+    let stamp = BASE + offset;
+    let (year, month, day) = civil_from_days(stamp.div_euclid(86_400));
+    let secs = stamp.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000+0000",
+        secs / 3_600,
+        secs % 3_600 / 60,
+        secs % 60
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub status: u16,
+    pub body: Value,
+}
+
+impl Refusal {
+    #[must_use]
+    pub fn new(status: u16, text: &str) -> Self {
+        Self {
+            status,
+            body: json!({"errorMessages": [text], "errors": {}}),
+        }
+    }
+
+    #[must_use]
+    pub fn empty(status: u16) -> Self {
+        Self {
+            status,
+            body: Value::Null,
+        }
+    }
+
+    #[must_use]
+    pub fn messages(&self) -> Vec<String> {
+        self.body
+            .get("errorMessages")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|m| m.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+pub type Outcome = Result<Answer, Refusal>;
+
+fn done(status: u16, body: Value) -> Answer {
+    Answer { status, body }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn ok(body: Value) -> Outcome {
+    Ok(done(200, body))
+}
+
+fn field_error(field: &str, text: &str) -> Refusal {
+    Refusal {
+        status: 400,
+        body: json!({"errorMessages": [], "errors": {field: text}}),
+    }
+}
+
+fn bad_payload() -> Refusal {
+    Refusal::new(400, BAD_PAYLOAD)
+}
+
+fn missing_issue() -> Refusal {
+    Refusal::new(404, MISSING_ISSUE)
+}
+
+fn missing_project(key: &str) -> Refusal {
+    Refusal::new(404, &format!("No project could be found with key '{key}'."))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Case,
+    Portal,
+    Ops,
+}
+
+impl Profile {
+    fn flow(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Case => &CASE_FLOW,
+            Self::Portal => &PORTAL_FLOW,
+            Self::Ops => &OPS_FLOW,
+        }
+    }
+
+    fn initial(self) -> &'static str {
+        self.flow()[0].0
+    }
+
+    fn forbidden(self, from: &str, to: &str) -> bool {
+        self == Self::Case && from == "In Review" && to == "To Do"
+    }
+
+    fn screen(self, type_name: &str) -> &'static [&'static str] {
+        match (self, type_name) {
+            (Self::Case, "Bug") => &[
+                "cf[Severity]!",
+                "priority",
+                "assignee",
+                "cf[Reviewer]",
+                "cf[QA engineer]",
+                "parent",
+                "cf[Sprint]",
+                "labels",
+                "components",
+                "fixVersions",
+                "environment",
+                "cf[Root cause]",
+            ],
+            (Self::Case, "Story") => &[
+                "priority",
+                "assignee",
+                "cf[Reviewer]",
+                "cf[QA engineer]",
+                "cf[Story Points]",
+                "parent",
+                "cf[Sprint]",
+                "labels",
+                "components",
+                "fixVersions",
+                "duedate",
+                "cf[Acceptance criteria]",
+            ],
+            (Self::Case, "Task") => &[
+                "priority",
+                "assignee",
+                "cf[Reviewer]",
+                "parent",
+                "cf[Sprint]",
+                "labels",
+                "components",
+                "duedate",
+            ],
+            (Self::Case, "Epic") => &[
+                "priority",
+                "assignee",
+                "labels",
+                "components",
+                "fixVersions",
+                "duedate",
+            ],
+            (Self::Portal, "Bug") => &[
+                "priority",
+                "assignee",
+                "cf[Browsers]",
+                "parent",
+                "labels",
+                "duedate",
+                "environment",
+            ],
+            (Self::Portal, "Story") => &[
+                "priority",
+                "assignee",
+                "cf[Designer]",
+                "cf[Story point estimate]",
+                "parent",
+                "labels",
+                "duedate",
+            ],
+            (Self::Portal, "Task") => &[
+                "priority",
+                "assignee",
+                "cf[Story point estimate]",
+                "parent",
+                "labels",
+                "duedate",
+            ],
+            (Self::Ops, "Bug") => &[
+                "cf[Affected service]!",
+                "priority",
+                "assignee",
+                "parent",
+                "labels",
+                "components",
+                "environment",
+            ],
+            (Self::Ops, "Story" | "Task") => &[
+                "priority",
+                "assignee",
+                "parent",
+                "labels",
+                "components",
+                "duedate",
+            ],
+            (Self::Portal | Self::Ops, "Epic") => &["priority", "assignee", "labels", "duedate"],
+            _ => &[],
+        }
+    }
+}
+
+fn components_of(profile: Profile) -> &'static [&'static str] {
+    match profile {
+        Profile::Case => &["Intake", "Review queue", "Audit", "Attachments"],
+        Profile::Ops => &["Backups", "Databases", "Email"],
+        Profile::Portal => &[],
+    }
+}
+
+fn versions_of(profile: Profile) -> &'static [&'static str] {
+    match profile {
+        Profile::Case => &["2026.12", "2027.01"],
+        _ => &[],
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectDef {
+    pub key: String,
+    pub name: String,
+    pub ordinal: u32,
+    pub profile: Profile,
+}
+
+impl ProjectDef {
+    #[must_use]
+    pub fn new(key: &str, name: &str, ordinal: u32, profile: Profile) -> Self {
+        Self {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            ordinal,
+            profile,
+        }
+    }
+
+    fn id(&self) -> String {
+        (10_000 + self.ordinal).to_string()
+    }
+
+    fn simplified(&self) -> bool {
+        self.profile == Profile::Portal
+    }
+
+    fn style(&self) -> &'static str {
+        if self.simplified() {
+            "next-gen"
+        } else {
+            "classic"
+        }
+    }
+
+    fn type_id(&self, type_name: &str) -> Option<String> {
+        let at = TYPES.iter().position(|(name, _)| *name == type_name)?;
+        Some((10_100 + self.ordinal * 4 + u32::try_from(at).ok()?).to_string())
+    }
+
+    fn type_named(&self, text: &str) -> Option<&'static str> {
+        TYPES
+            .iter()
+            .find(|(name, _)| {
+                self.type_id(name).as_deref() == Some(text) || name.eq_ignore_ascii_case(text)
+            })
+            .map(|(name, _)| *name)
+    }
+
+    fn status_id(&self, status: &str) -> Option<String> {
+        let at = self
+            .profile
+            .flow()
+            .iter()
+            .position(|(name, _)| *name == status)?;
+        Some((20_000 + self.ordinal * 10 + u32::try_from(at).ok()?).to_string())
+    }
+
+    fn status(&self, status: &str) -> Value {
+        let category = self
+            .profile
+            .flow()
+            .iter()
+            .find(|(name, _)| *name == status)
+            .map_or("undefined", |(_, category)| *category);
+        json!({
+            "id": self.status_id(status).unwrap_or_default(),
+            "name": status,
+            "statusCategory": {"key": category},
+        })
+    }
+
+    fn issue_type(&self, type_name: &str) -> Value {
+        let level = TYPES
+            .iter()
+            .find(|(name, _)| *name == type_name)
+            .map_or(0, |(_, level)| *level);
+        json!({
+            "id": self.type_id(type_name).unwrap_or_default(),
+            "name": type_name,
+            "hierarchyLevel": level,
+            "subtask": false,
+        })
+    }
+
+    fn value(&self) -> Value {
+        json!({
+            "id": self.id(),
+            "key": self.key,
+            "name": self.name,
+            "projectTypeKey": "software",
+            "simplified": self.simplified(),
+            "style": self.style(),
+        })
+    }
+
+    fn board_id(&self) -> Option<u32> {
+        (self.ordinal < 3).then_some(self.ordinal + 1)
+    }
+
+    fn is_scrum(&self) -> bool {
+        self.profile == Profile::Case
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct IssueRec {
+    pub id: u64,
+    pub key: String,
+    pub project: String,
+    pub issue_type: String,
+    pub summary: String,
+    pub status: String,
+    pub priority: Option<String>,
+    pub assignee: Option<String>,
+    pub parent: Option<String>,
+    pub labels: Vec<String>,
+    pub description: Option<Value>,
+    pub created: i64,
+    pub updated: i64,
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct World {
+    pub projects: Vec<ProjectDef>,
+    pub issues: Vec<IssueRec>,
+    pub transition_screen: Option<String>,
+    pub offers: BTreeMap<String, Vec<Offer>>,
+    counters: BTreeMap<String, u32>,
+    next_id: u64,
+    clock: i64,
+    next_token: u64,
+    tokens: BTreeMap<String, (String, usize)>,
+}
+
+fn text_of(value: &Value) -> Option<&str> {
+    value.as_str()
+}
+
+fn user_value(account_id: &str) -> Value {
+    let name = if account_id == MANAGER_ID {
+        MANAGER_NAME
+    } else {
+        account_id
+    };
+    json!({
+        "accountId": account_id,
+        "displayName": name,
+        "active": true,
+        "accountType": "atlassian",
+    })
+}
+
+fn priority_value(name: &str) -> Value {
+    let id = PRIORITIES
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map_or("", |(id, _)| *id);
+    json!({"id": id, "name": name})
+}
+
+fn priority_named(value: &Value) -> Option<&'static str> {
+    let id = value.get("id").and_then(text_of);
+    let name = value.get("name").and_then(text_of);
+    PRIORITIES
+        .iter()
+        .find(|(pid, pname)| {
+            Some(*pid) == id || name.is_some_and(|n| n.eq_ignore_ascii_case(pname))
+        })
+        .map(|(_, pname)| *pname)
+}
+
+fn priority_value_rank(name: Option<&str>) -> usize {
+    name.and_then(|n| PRIORITIES.iter().position(|(_, p)| *p == n))
+        .map_or(0, |at| PRIORITIES.len() - at)
+}
+
+fn issue_url(id: u64) -> String {
+    format!("{ISSUE_BASE_URL}/{id}")
+}
+
+fn clamp(requested: Option<u32>, default: usize, cap: usize) -> usize {
+    match requested {
+        None => default,
+        Some(n) => usize::try_from(n).unwrap_or(cap).min(cap),
+    }
+}
+
+fn paged<T: Clone>(items: &[T], start_at: usize, size: usize) -> Vec<T> {
+    items.iter().skip(start_at).take(size).cloned().collect()
+}
+
+impl World {
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn mockup() -> Self {
+        let mut world = Self::empty();
+        world.projects = vec![
+            ProjectDef::new("CASE", "Case Platform", 0, Profile::Case),
+            ProjectDef::new("CASE1", "Case Portal", 1, Profile::Portal),
+            ProjectDef::new("OPS", "Operations", 2, Profile::Ops),
+        ];
+        world.seed();
+        world
+    }
+
+    fn seed(&mut self) {
+        let rows: [(&str, &str, &str, &str, &str, i64); 8] = [
+            (
+                "CASE",
+                "Task",
+                "Draft the intake checklist",
+                "To Do",
+                "High",
+                3,
+            ),
+            (
+                "CASE",
+                "Story",
+                "Show the audit trail on a case",
+                "In Progress",
+                "Highest",
+                5,
+            ),
+            ("CASE", "Task", "Archive closed cases", "To Do", "Medium", 8),
+            (
+                "CASE",
+                "Story",
+                "Route cases to the review queue",
+                "In Review",
+                "Low",
+                2,
+            ),
+            (
+                "CASE",
+                "Bug",
+                "Attachments fail to upload",
+                "To Do",
+                "High",
+                6,
+            ),
+            (
+                "CASE",
+                "Task",
+                "Remove the legacy exporter",
+                "Done",
+                "Low",
+                20,
+            ),
+            (
+                "CASE",
+                "Story",
+                "Notify the owner on reassignment",
+                "To Do",
+                "Medium",
+                4,
+            ),
+            (
+                "CASE",
+                "Task",
+                "Tune the intake form copy",
+                "In Progress",
+                "Lowest",
+                9,
+            ),
+        ];
+        for (project, kind, summary, status, priority, hours) in rows {
+            let key = self.add_issue(project, kind, summary, status, priority);
+            if let Some(issue) = self.issue_mut(&key) {
+                issue.updated = -hours * 3_600;
+                issue.created = -hours * 3_600 - 86_400;
+            }
+        }
+        if let Some(issue) = self.issue_mut("CASE-1") {
+            issue.description = Some(plain_document("Capture who reported the case and when."));
+            issue.assignee = Some(MANAGER_ID.to_owned());
+        }
+        let portal = self.add_issue(
+            "CASE1",
+            "Story",
+            "Refresh the portal landing page",
+            "Backlog",
+            "Medium",
+        );
+        let ops = self.add_issue(
+            "OPS",
+            "Task",
+            "Rotate the backup credentials",
+            "To Do",
+            "High",
+        );
+        for key in [portal, ops] {
+            if let Some(issue) = self.issue_mut(&key) {
+                issue.updated = -7_200;
+                issue.created = -90_000;
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn now(&self) -> i64 {
+        self.clock
+    }
+
+    pub fn tick(&mut self) -> i64 {
+        self.clock += 1;
+        self.clock
+    }
+
+    #[must_use]
+    pub fn project(&self, key: &str) -> Option<&ProjectDef> {
+        self.projects
+            .iter()
+            .find(|p| p.key.eq_ignore_ascii_case(key))
+    }
+
+    fn project_by_key_or_id(&self, text: &str) -> Option<&ProjectDef> {
+        self.projects
+            .iter()
+            .find(|p| p.key.eq_ignore_ascii_case(text) || p.id() == text)
+    }
+
+    #[must_use]
+    pub fn issue(&self, key: &str) -> Option<&IssueRec> {
+        self.issues.iter().find(|i| i.key == key)
+    }
+
+    pub fn issue_mut(&mut self, key: &str) -> Option<&mut IssueRec> {
+        self.issues.iter_mut().find(|i| i.key == key)
+    }
+
+    pub fn add_issue(
+        &mut self,
+        project: &str,
+        type_name: &str,
+        summary: &str,
+        status: &str,
+        priority: &str,
+    ) -> String {
+        let at = self.tick();
+        let counter = self.counters.entry(project.to_owned()).or_insert(0);
+        *counter += 1;
+        let key = format!("{project}-{counter}");
+        self.next_id += 1;
+        self.issues.push(IssueRec {
+            id: 10_000 + self.next_id,
+            key: key.clone(),
+            project: project.to_owned(),
+            issue_type: type_name.to_owned(),
+            summary: summary.to_owned(),
+            status: status.to_owned(),
+            priority: Some(priority.to_owned()),
+            assignee: None,
+            parent: None,
+            labels: Vec::new(),
+            description: None,
+            created: at,
+            updated: at,
+            extra: BTreeMap::new(),
+        });
+        key
+    }
+
+    #[must_use]
+    pub fn initial_status(&self, project: &str) -> &'static str {
+        self.project(project)
+            .map_or("To Do", |def| def.profile.initial())
+    }
+
+    pub fn remove_project_issues(&mut self, project: &str) {
+        self.issues.retain(|i| i.project != project);
+        self.counters.insert(project.to_owned(), 0);
+    }
+
+    fn screen(issue_project: &ProjectDef, type_name: &str) -> Vec<(&'static str, bool)> {
+        LEADING
+            .iter()
+            .chain(issue_project.profile.screen(type_name))
+            .map(|entry| match entry.strip_suffix('!') {
+                Some(label) => (label, true),
+                None => (*entry, false),
+            })
+            .collect()
+    }
+
+    fn render(&self, issue: &IssueRec, label: &str) -> Option<Value> {
+        let def = self.project(&issue.project)?;
+        let value = match label {
+            "summary" => json!(issue.summary),
+            "issuetype" => def.issue_type(&issue.issue_type),
+            "project" => def.value(),
+            "description" => issue.description.clone().unwrap_or(Value::Null),
+            "priority" => issue
+                .priority
+                .as_deref()
+                .map_or(Value::Null, priority_value),
+            "assignee" => issue.assignee.as_deref().map_or(Value::Null, user_value),
+            "parent" => {
+                let parent = self.issue(issue.parent.as_deref()?)?;
+                let parent_def = self.project(&parent.project)?;
+                json!({
+                    "id": parent.id.to_string(),
+                    "key": parent.key,
+                    "fields": {
+                        "summary": parent.summary,
+                        "status": parent_def.status(&parent.status),
+                        "issuetype": parent_def.issue_type(&parent.issue_type),
+                    },
+                })
+            }
+            "labels" => json!(issue.labels),
+            "components" | "fixVersions" => {
+                issue.extra.get(label).cloned().unwrap_or_else(|| json!([]))
+            }
+            _ => issue.extra.get(label).cloned().unwrap_or(Value::Null),
+        };
+        Some(value)
+    }
+
+    fn render_named(&self, issue: &IssueRec, name: &str) -> Option<(String, Value)> {
+        let def = self.project(&issue.project)?;
+        let value = match name {
+            "status" => def.status(&issue.status),
+            "updated" => json!(format_time(issue.updated)),
+            "created" => json!(format_time(issue.created)),
+            "reporter" | "creator" => user_value(MANAGER_ID),
+            other => return Some((other.to_owned(), self.render(issue, label_for(other)?)?)),
+        };
+        Some((name.to_owned(), value))
+    }
+
+    fn fields_for(&self, issue: &IssueRec, names: &[String]) -> (Map<String, Value>, Vec<String>) {
+        let everything = names.iter().any(|n| n == "*all" || n == "*navigable");
+        let wanted: Vec<String> = if everything {
+            let screen = self
+                .project(&issue.project)
+                .map(|def| Self::screen(def, &issue.issue_type))
+                .unwrap_or_default();
+            let mut list: Vec<String> = screen.iter().map(|(label, _)| field_id(label)).collect();
+            list.extend(
+                ["status", "updated", "created", "reporter", "creator"]
+                    .iter()
+                    .map(|s| (*s).to_owned()),
+            );
+            list
+        } else {
+            names.to_vec()
+        };
+        let mut fields = Map::new();
+        for name in &wanted {
+            if let Some((_, value)) = self.render_named(issue, name) {
+                fields.insert(name.clone(), value);
+            }
+        }
+        (fields, wanted)
+    }
+
+    fn issue_body(&self, issue: &IssueRec, names: &[String]) -> Value {
+        let (fields, _) = self.fields_for(issue, names);
+        json!({
+            "id": issue.id.to_string(),
+            "key": issue.key,
+            "self": issue_url(issue.id),
+            "fields": fields,
+        })
+    }
+
+    pub fn myself(&self) -> Outcome {
+        ok(json!({
+            "accountId": MANAGER_ID,
+            "displayName": MANAGER_NAME,
+            "accountType": "atlassian",
+            "active": true,
+        }))
+    }
+
+    pub fn search_projects(
+        &self,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+        _order_by: Option<&str>,
+    ) -> Outcome {
+        let mut defs: Vec<&ProjectDef> = self.projects.iter().collect();
+        defs.sort_by_key(|p| p.name.to_lowercase());
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, DEFAULT_PAGE, 100);
+        let values: Vec<Value> = paged(&defs, start, size)
+            .iter()
+            .map(|p| p.value())
+            .collect();
+        let last = start + size >= defs.len();
+        ok(json!({
+            "values": values,
+            "startAt": start,
+            "maxResults": size,
+            "isLast": last,
+        }))
+    }
+
+    pub fn creatable_types(
+        &self,
+        key: &str,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+    ) -> Outcome {
+        let def = self.project(key).ok_or_else(|| missing_project(key))?;
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, DEFAULT_PAGE, 200);
+        let all: Vec<Value> = TYPES.iter().map(|(name, _)| def.issue_type(name)).collect();
+        ok(json!({
+            "issueTypes": paged(&all, start, size),
+            "startAt": start,
+            "maxResults": size,
+        }))
+    }
+
+    fn allowed_values(def: &ProjectDef, label: &str) -> Option<Vec<Value>> {
+        let named = |list: &[&str], base: usize| -> Vec<Value> {
+            list.iter()
+                .enumerate()
+                .map(|(at, name)| json!({"id": (base + at).to_string(), "name": name}))
+                .collect()
+        };
+        let options = |list: &[&str], base: usize| -> Vec<Value> {
+            list.iter()
+                .enumerate()
+                .map(|(at, name)| json!({"id": (base + at).to_string(), "value": name}))
+                .collect()
+        };
+        match label {
+            "priority" => Some(
+                PRIORITIES
+                    .iter()
+                    .map(|(id, name)| json!({"id": id, "name": name}))
+                    .collect(),
+            ),
+            "components" => Some(named(components_of(def.profile), 10_300)),
+            "fixVersions" => Some(named(versions_of(def.profile), 10_400)),
+            "cf[Severity]" => Some(options(&SEVERITIES, 10_500)),
+            "cf[Browsers]" => Some(options(&BROWSERS, 10_600)),
+            _ => None,
+        }
+    }
+
+    pub fn create_fields(
+        &self,
+        key: &str,
+        type_id: &str,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+    ) -> Outcome {
+        if max_results.is_some_and(|n| n > 200) {
+            return Err(Refusal::new(
+                400,
+                "Parameter 'maxResults' must not exceed the limit '200'",
+            ));
+        }
+        let def = self.project(key).ok_or_else(|| missing_project(key))?;
+        let type_name = def.type_named(type_id).ok_or_else(|| {
+            Refusal::new(404, &format!("Issue type with id '{type_id}' not found."))
+        })?;
+        let entries: Vec<Value> = Self::screen(def, type_name)
+            .into_iter()
+            .filter_map(|(label, required)| {
+                let k = kind(label)?;
+                let id = field_id(label);
+                let mut map = Map::new();
+                map.insert("fieldId".to_owned(), json!(id));
+                map.insert("key".to_owned(), json!(id));
+                map.insert("name".to_owned(), json!(k.name));
+                map.insert("required".to_owned(), json!(required));
+                map.insert("hasDefaultValue".to_owned(), json!(false));
+                map.insert("schema".to_owned(), schema_of(k));
+                map.insert("operations".to_owned(), json!(k.ops));
+                if let Some(allowed) = Self::allowed_values(def, label) {
+                    map.insert("allowedValues".to_owned(), Value::Array(allowed));
+                }
+                Some(Value::Object(map))
+            })
+            .collect();
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, 50, 200);
+        ok(json!({
+            "fields": paged(&entries, start, size),
+            "startAt": start,
+            "maxResults": size,
+            "total": entries.len(),
+        }))
+    }
+
+    fn matches(&self, issue: &IssueRec, query: &Query) -> bool {
+        let now = self.now();
+        let Some(def) = self.project(&issue.project) else {
+            return false;
+        };
+        query.filters.iter().all(|filter| {
+            let values = &filter.values;
+            let any = match filter.field {
+                Field::Updated => {
+                    let limit = now - filter.seconds.unwrap_or(0);
+                    return match filter.cmp {
+                        jql::Cmp::Ge => issue.updated >= limit,
+                        jql::Cmp::Gt => issue.updated > limit,
+                        jql::Cmp::Le => issue.updated <= limit,
+                        jql::Cmp::Lt => issue.updated < limit,
+                        _ => false,
+                    };
+                }
+                Field::Project => values.iter().any(|v| issue.project.eq_ignore_ascii_case(v)),
+                Field::IssueType => values.iter().any(|v| {
+                    def.type_id(&issue.issue_type).as_deref() == Some(v.as_str())
+                        || issue.issue_type.eq_ignore_ascii_case(v)
+                }),
+                Field::StatusCategory => {
+                    let category = def
+                        .profile
+                        .flow()
+                        .iter()
+                        .find(|(name, _)| *name == issue.status)
+                        .map_or("", |(_, c)| *c);
+                    values.iter().any(|v| category_matches(v, category))
+                }
+                Field::Status => values.iter().any(|v| {
+                    issue.status.eq_ignore_ascii_case(v)
+                        || def.status_id(&issue.status).as_deref() == Some(v.as_str())
+                }),
+                Field::Parent => values.iter().any(|v| {
+                    issue
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(v))
+                }),
+                Field::Labels => values.iter().any(|v| issue.labels.contains(v)),
+            };
+            any != filter.cmp.is_negative()
+        })
+    }
+
+    fn compare(&self, a: &IssueRec, b: &IssueRec, order: Order) -> Ordering {
+        let position = |issue: &IssueRec| {
+            self.project(&issue.project)
+                .and_then(|d| {
+                    d.profile
+                        .flow()
+                        .iter()
+                        .position(|(n, _)| *n == issue.status)
+                })
+                .unwrap_or(0)
+        };
+        let ord = match order.field {
+            OrderField::Priority => priority_value_rank(a.priority.as_deref())
+                .cmp(&priority_value_rank(b.priority.as_deref())),
+            OrderField::Updated => a.updated.cmp(&b.updated),
+            OrderField::Created => a.id.cmp(&b.id),
+            OrderField::Status => position(a).cmp(&position(b)).then(a.id.cmp(&b.id)),
+            OrderField::Key => a.key.cmp(&b.key),
+        };
+        if order.descending { ord.reverse() } else { ord }
+    }
+
+    pub fn search(
+        &mut self,
+        text: &str,
+        max_results: Option<u32>,
+        fields: &[String],
+        next_page_token: Option<&str>,
+    ) -> Outcome {
+        let query = jql::parse(text).map_err(|error| match error {
+            JqlError::Unbounded => Refusal::new(400, UNBOUNDED),
+            JqlError::Invalid(message) => Refusal::new(400, &message),
+        })?;
+        let offset = match next_page_token {
+            None => 0,
+            Some(token) => match self.tokens.get(token) {
+                Some((issued, at)) if issued == text => *at,
+                _ => return Err(Refusal::new(400, BAD_TOKEN)),
+            },
+        };
+        let size = match max_results {
+            None | Some(0) => DEFAULT_PAGE,
+            Some(n) => clamp(Some(n), DEFAULT_PAGE, 5_000),
+        };
+        let (rows, more) = {
+            let mut hits: Vec<&IssueRec> = self
+                .issues
+                .iter()
+                .filter(|i| self.matches(i, &query))
+                .collect();
+            if !query.order.is_empty() {
+                hits.sort_by(|a, b| {
+                    query
+                        .order
+                        .iter()
+                        .map(|o| self.compare(a, b, *o))
+                        .find(|o| o.is_ne())
+                        .unwrap_or(Ordering::Equal)
+                });
+            }
+            let rows: Vec<Value> = hits
+                .iter()
+                .skip(offset)
+                .take(size)
+                .map(|issue| {
+                    if fields.is_empty() {
+                        json!({"id": issue.id.to_string(), "key": issue.key, "fields": {}})
+                    } else {
+                        self.issue_body(issue, fields)
+                    }
+                })
+                .collect();
+            (rows, offset + size < hits.len())
+        };
+        let mut body = json!({"issues": rows, "isLast": !more});
+        if more {
+            self.next_token += 1;
+            let token = format!("fake-page-{}", self.next_token);
+            self.tokens
+                .insert(token.clone(), (text.to_owned(), offset + size));
+            body["nextPageToken"] = json!(token);
+        }
+        ok(body)
+    }
+
+    pub fn read_issue(&self, key: &str, fields: Option<&str>, expand: Option<&str>) -> Outcome {
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        let names: Vec<String> = match fields {
+            None => vec!["*all".to_owned()],
+            Some(list) => list
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        };
+        let (map, wanted) = self.fields_for(issue, &names);
+        let mut body = json!({
+            "id": issue.id.to_string(),
+            "key": issue.key,
+            "self": issue_url(issue.id),
+            "fields": map,
+        });
+        let expands: Vec<&str> = expand
+            .map(|e| e.split(',').map(str::trim).collect())
+            .unwrap_or_default();
+        let present: Vec<&String> = wanted.iter().filter(|n| map_has(&body, n)).collect();
+        if expands.contains(&"names") {
+            let mut names = Map::new();
+            for id in &present {
+                names.insert((*id).clone(), json!(name_of(id)));
+            }
+            body["names"] = Value::Object(names);
+        }
+        if expands.contains(&"schema") {
+            let mut schema = Map::new();
+            for id in &present {
+                if let Some(k) = label_for(id).and_then(kind) {
+                    schema.insert((*id).clone(), schema_of(k));
+                }
+            }
+            body["schema"] = Value::Object(schema);
+        }
+        ok(body)
+    }
+
+    fn offers_for(&self, issue: &IssueRec) -> Vec<Offer> {
+        if let Some(list) = self.offers.get(&issue.key) {
+            return list.clone();
+        }
+        let Some(def) = self.project(&issue.project) else {
+            return Vec::new();
+        };
+        def.profile
+            .flow()
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _))| {
+                *name != issue.status && !def.profile.forbidden(&issue.status, name)
+            })
+            .map(|(at, (name, _))| Offer {
+                id: ((at + 1) * 10 + 1).to_string(),
+                target: (*name).to_owned(),
+            })
+            .collect()
+    }
+
+    pub fn transitions(&self, key: &str) -> Outcome {
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        let def = self.project(&issue.project).ok_or_else(missing_issue)?;
+        let list: Vec<Value> = self
+            .offers_for(issue)
+            .iter()
+            .map(|offer| {
+                json!({
+                    "id": offer.id,
+                    "name": offer.target,
+                    "to": def.status(&offer.target),
+                    "hasScreen": self.has_screen(&offer.target),
+                    "isAvailable": true,
+                    "isGlobal": false,
+                    "isInitial": false,
+                    "isConditional": false,
+                    "isLooped": false,
+                })
+            })
+            .collect();
+        ok(json!({"transitions": list}))
+    }
+
+    fn has_screen(&self, target: &str) -> bool {
+        self.transition_screen
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(target))
+    }
+
+    pub fn run_transition(&mut self, key: &str, id: &str) -> Outcome {
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        let offer = self
+            .offers_for(issue)
+            .into_iter()
+            .find(|o| o.id == id)
+            .ok_or_else(|| {
+                Refusal::new(
+                    400,
+                    &format!("Transition id '{id}' is not valid for this issue."),
+                )
+            })?;
+        if self.has_screen(&offer.target) {
+            return Err(field_error("resolution", "Resolution is required."));
+        }
+        let at = self.tick();
+        if let Some(issue) = self.issue_mut(key) {
+            issue.status = offer.target;
+            issue.updated = at;
+        }
+        Ok(done(204, Value::Null))
+    }
+
+    pub fn create_issue(&mut self, payload: &Value) -> Outcome {
+        let fields = payload
+            .get("fields")
+            .and_then(Value::as_object)
+            .ok_or_else(bad_payload)?;
+        let project_ref = fields
+            .get("project")
+            .and_then(|p| p.get("key").or_else(|| p.get("id")))
+            .and_then(text_of)
+            .unwrap_or_default();
+        let def = self
+            .project_by_key_or_id(project_ref)
+            .ok_or_else(|| field_error("project", "Specify a valid project ID or key"))?
+            .clone();
+        let type_ref = fields
+            .get("issuetype")
+            .and_then(|t| t.get("id").or_else(|| t.get("name")))
+            .and_then(text_of)
+            .unwrap_or_default();
+        let type_name = def
+            .type_named(type_ref)
+            .ok_or_else(|| field_error("issuetype", "Specify an issue type"))?;
+        let summary = fields.get("summary").and_then(text_of).unwrap_or_default();
+        if summary.trim().is_empty() {
+            return Err(field_error(
+                "summary",
+                "You must specify a summary of the issue.",
+            ));
+        }
+        let screen = Self::screen(&def, type_name);
+        for key in fields.keys() {
+            let allowed = label_for(key).is_some_and(|l| screen.iter().any(|(s, _)| *s == l));
+            if !allowed {
+                return Err(off_screen(key));
+            }
+        }
+        for (label, required) in &screen {
+            let supplied = label_for(&field_id(label)).is_some()
+                && fields.get(&field_id(label)).is_some_and(|v| !v.is_null());
+            if *required && !supplied {
+                let name = kind(label).map_or(*label, |k| k.name);
+                return Err(field_error(
+                    &field_id(label),
+                    &format!("{name} is required."),
+                ));
+            }
+        }
+        let at = self.tick();
+        let counter = self.counters.get(&def.key).copied().unwrap_or(0) + 1;
+        let mut issue = IssueRec {
+            id: 10_000 + self.next_id + 1,
+            key: format!("{}-{counter}", def.key),
+            project: def.key.clone(),
+            issue_type: type_name.to_owned(),
+            summary: summary.to_owned(),
+            status: def.profile.initial().to_owned(),
+            priority: Some("Medium".to_owned()),
+            assignee: None,
+            parent: None,
+            labels: Vec::new(),
+            description: None,
+            created: at,
+            updated: at,
+            extra: BTreeMap::new(),
+        };
+        for (name, value) in fields {
+            if let Some(label) = label_for(name) {
+                self.set_field(&mut issue, label, value)?;
+            }
+        }
+        self.counters.insert(def.key.clone(), counter);
+        self.next_id += 1;
+        let body = json!({
+            "id": issue.id.to_string(),
+            "key": issue.key,
+            "self": issue_url(issue.id),
+        });
+        self.issues.push(issue);
+        Ok(done(201, body))
+    }
+
+    pub fn edit_issue(&mut self, key: &str, payload: &Value) -> Outcome {
+        let current = self.issue(key).ok_or_else(missing_issue)?.clone();
+        let def = self
+            .project(&current.project)
+            .ok_or_else(missing_issue)?
+            .clone();
+        let object = payload.as_object().ok_or_else(bad_payload)?;
+        let fields = match object.get("fields") {
+            None => Map::new(),
+            Some(value) => value.as_object().ok_or_else(bad_payload)?.clone(),
+        };
+        let update = match object.get("update") {
+            None => Map::new(),
+            Some(value) => value.as_object().ok_or_else(bad_payload)?.clone(),
+        };
+        let screen = Self::screen(&def, &current.issue_type);
+        for name in fields.keys().chain(update.keys()) {
+            let allowed = label_for(name).is_some_and(|l| screen.iter().any(|(s, _)| *s == l));
+            if !allowed {
+                return Err(off_screen(name));
+            }
+        }
+        let mut issue = current;
+        for (name, value) in &fields {
+            if let Some(label) = label_for(name) {
+                self.set_field(&mut issue, label, value)?;
+            }
+        }
+        for (name, ops) in &update {
+            if let Some(label) = label_for(name) {
+                self.apply_update(&mut issue, label, ops)?;
+            }
+        }
+        issue.updated = self.tick();
+        if let Some(slot) = self.issue_mut(key) {
+            *slot = issue;
+        }
+        Ok(done(204, Value::Null))
+    }
+
+    fn list_get(issue: &IssueRec, label: &str) -> Vec<Value> {
+        if label == "labels" {
+            return issue.labels.iter().map(|l| json!(l)).collect();
+        }
+        issue
+            .extra
+            .get(label)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn list_put(issue: &mut IssueRec, label: &str, items: Vec<Value>) {
+        if label == "labels" {
+            issue.labels = items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+        } else {
+            issue.extra.insert(label.to_owned(), Value::Array(items));
+        }
+    }
+
+    fn normalise_item(
+        &self,
+        issue: &IssueRec,
+        label: &str,
+        item: &Value,
+    ) -> Result<Value, Refusal> {
+        let def = self.project(&issue.project).ok_or_else(missing_issue)?;
+        let id = field_id(label);
+        match label {
+            "labels" => item.as_str().map(|s| json!(s)).ok_or_else(bad_payload),
+            "components" | "fixVersions" => {
+                let list = Self::allowed_values(def, label).unwrap_or_default();
+                let name = item.get("name").and_then(text_of);
+                let wanted = item.get("id").and_then(text_of);
+                list.into_iter()
+                    .find(|entry| {
+                        name.is_some_and(|n| entry["name"] == json!(n))
+                            || wanted.is_some_and(|w| entry["id"] == json!(w))
+                    })
+                    .ok_or_else(|| field_error(&id, "The value is not valid."))
+            }
+            "cf[Severity]" | "cf[Browsers]" => {
+                let list = Self::allowed_values(def, label).unwrap_or_default();
+                let name = item.get("value").and_then(text_of);
+                let wanted = item.get("id").and_then(text_of);
+                list.into_iter()
+                    .find(|entry| {
+                        name.is_some_and(|n| entry["value"] == json!(n))
+                            || wanted.is_some_and(|w| entry["id"] == json!(w))
+                    })
+                    .map(|entry| json!({"value": entry["value"]}))
+                    .ok_or_else(|| field_error(&id, "The option is not valid."))
+            }
+            _ => Err(bad_payload()),
+        }
+    }
+
+    fn apply_update(&self, issue: &mut IssueRec, label: &str, ops: &Value) -> Result<(), Refusal> {
+        let ops = ops.as_array().ok_or_else(bad_payload)?;
+        for op in ops {
+            let op = op.as_object().ok_or_else(bad_payload)?;
+            if label == "parent" {
+                if let Some(value) = op.get("set") {
+                    let clear = value.get("none").and_then(Value::as_bool) == Some(true);
+                    let target = if clear { Value::Null } else { value.clone() };
+                    self.set_field(issue, label, &target)?;
+                }
+                continue;
+            }
+            if !matches!(
+                label,
+                "labels" | "components" | "fixVersions" | "cf[Browsers]"
+            ) {
+                if let Some(value) = op.get("set") {
+                    self.set_field(issue, label, value)?;
+                }
+                continue;
+            }
+            let mut items = Self::list_get(issue, label);
+            if let Some(value) = op.get("add") {
+                let item = self.normalise_item(issue, label, value)?;
+                if !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+            if let Some(value) = op.get("remove") {
+                let item = self.normalise_item(issue, label, value)?;
+                items.retain(|existing| *existing != item);
+            }
+            if let Some(value) = op.get("set") {
+                let list = value.as_array().ok_or_else(bad_payload)?;
+                items = list
+                    .iter()
+                    .map(|v| self.normalise_item(issue, label, v))
+                    .collect::<Result<_, _>>()?;
+            }
+            Self::list_put(issue, label, items);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn set_field(&self, issue: &mut IssueRec, label: &str, value: &Value) -> Result<(), Refusal> {
+        let id = field_id(label);
+        match label {
+            "issuetype" | "project" => {}
+            "summary" => {
+                let text = value.as_str().unwrap_or_default();
+                if text.trim().is_empty() {
+                    return Err(field_error(
+                        "summary",
+                        "You must specify a summary of the issue.",
+                    ));
+                }
+                text.clone_into(&mut issue.summary);
+            }
+            "description" => {
+                issue.description = (!value.is_null()).then(|| value.clone());
+            }
+            "priority" => {
+                issue.priority = if value.is_null() {
+                    None
+                } else {
+                    let name = priority_named(value).ok_or_else(|| {
+                        field_error("priority", "The priority selected is invalid.")
+                    })?;
+                    Some(name.to_owned())
+                };
+            }
+            "assignee" => {
+                issue.assignee = match value {
+                    Value::Null => None,
+                    Value::Object(map) => map.get("accountId").and_then(text_of).map(str::to_owned),
+                    _ => return Err(bad_payload()),
+                };
+            }
+            "parent" => {
+                issue.parent = match value {
+                    Value::Null => None,
+                    Value::Object(map) => {
+                        let target = map.get("key").and_then(text_of).ok_or_else(bad_payload)?;
+                        if self.issue(target).is_none() {
+                            return Err(field_error("parent", "Issue does not exist"));
+                        }
+                        Some(target.to_owned())
+                    }
+                    _ => return Err(bad_payload()),
+                };
+            }
+            "labels" | "components" | "fixVersions" | "cf[Browsers]" => {
+                let list = if value.is_null() {
+                    Vec::new()
+                } else {
+                    value.as_array().ok_or_else(bad_payload)?.clone()
+                };
+                let items = list
+                    .iter()
+                    .map(|v| self.normalise_item(issue, label, v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Self::list_put(issue, label, items);
+            }
+            "cf[Severity]" => {
+                if value.is_null() {
+                    issue.extra.remove(label);
+                } else {
+                    let item = self.normalise_item(issue, label, value)?;
+                    issue.extra.insert(label.to_owned(), item);
+                }
+            }
+            "cf[Reviewer]" | "cf[QA engineer]" | "cf[Designer]" => match value {
+                Value::Null => {
+                    issue.extra.remove(label);
+                }
+                Value::Object(map) => {
+                    let account = map
+                        .get("accountId")
+                        .and_then(text_of)
+                        .ok_or_else(bad_payload)?;
+                    issue.extra.insert(label.to_owned(), user_value(account));
+                }
+                _ => return Err(bad_payload()),
+            },
+            "cf[Root cause]" | "cf[Affected service]" => match value {
+                Value::Null => {
+                    issue.extra.remove(label);
+                }
+                Value::Object(map) => {
+                    let text = map.get("value").and_then(text_of).ok_or_else(bad_payload)?;
+                    issue.extra.insert(label.to_owned(), json!({"value": text}));
+                }
+                _ => return Err(bad_payload()),
+            },
+            "cf[Sprint]" => match value {
+                Value::Null => {
+                    issue.extra.remove(label);
+                }
+                other => {
+                    let ids: Vec<&Value> = match other {
+                        Value::Array(list) => list.iter().collect(),
+                        single => vec![single],
+                    };
+                    let mut sprints = Vec::new();
+                    for raw in ids {
+                        let number = raw.as_u64().ok_or_else(bad_payload)?;
+                        let sprint = SPRINTS
+                            .iter()
+                            .find(|(sid, ..)| u64::from(*sid) == number)
+                            .ok_or_else(|| field_error(&id, "The sprint is not valid."))?;
+                        sprints.push(sprint_value(sprint));
+                    }
+                    issue.extra.insert(label.to_owned(), Value::Array(sprints));
+                }
+            },
+            "cf[Story Points]" | "cf[Story point estimate]" => {
+                if value.is_null() {
+                    issue.extra.remove(label);
+                } else if value.is_number() {
+                    issue.extra.insert(label.to_owned(), value.clone());
+                } else {
+                    return Err(bad_payload());
+                }
+            }
+            _ => {
+                if value.is_null() {
+                    issue.extra.remove(label);
+                } else {
+                    issue.extra.insert(label.to_owned(), value.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn boards(&self, project: Option<&str>) -> Outcome {
+        let values: Vec<Value> = self
+            .projects
+            .iter()
+            .filter(|p| p.board_id().is_some())
+            .filter(|p| {
+                project.is_none_or(|text| p.key.eq_ignore_ascii_case(text) || p.id() == text)
+            })
+            .map(|p| {
+                json!({
+                    "id": p.board_id(),
+                    "name": format!("{} board", p.key),
+                    "type": if p.is_scrum() { "scrum" } else { "kanban" },
+                })
+            })
+            .collect();
+        ok(json!({
+            "values": values,
+            "startAt": 0,
+            "maxResults": 50,
+            "total": values.len(),
+            "isLast": true,
+        }))
+    }
+
+    fn board(&self, id: &str) -> Result<&ProjectDef, Refusal> {
+        id.parse::<u32>()
+            .ok()
+            .and_then(|n| self.projects.iter().find(|p| p.board_id() == Some(n)))
+            .ok_or_else(|| Refusal::new(404, MISSING_BOARD))
+    }
+
+    pub fn board_configuration(&self, id: &str) -> Outcome {
+        let def = self.board(id)?;
+        let columns: Vec<Value> = def
+            .profile
+            .flow()
+            .iter()
+            .map(|(name, _)| json!({"name": name, "statuses": [{"id": def.status_id(name)}]}))
+            .collect();
+        ok(json!({
+            "id": def.board_id(),
+            "name": format!("{} board", def.key),
+            "type": if def.is_scrum() { "scrum" } else { "kanban" },
+            "filter": {"id": (10_000 + def.ordinal).to_string()},
+            "columnConfig": {"columns": columns},
+        }))
+    }
+
+    pub fn board_sprints(&self, id: &str, state: Option<&str>) -> Outcome {
+        let def = self.board(id)?;
+        if !def.is_scrum() {
+            return Err(Refusal::new(400, "The board does not support sprints"));
+        }
+        let wanted: Vec<&str> = state.map(|s| s.split(',').collect()).unwrap_or_default();
+        let values: Vec<Value> = SPRINTS
+            .iter()
+            .filter(|(_, _, state, _)| wanted.is_empty() || wanted.contains(state))
+            .map(sprint_value)
+            .collect();
+        ok(json!({
+            "values": values,
+            "startAt": 0,
+            "maxResults": 50,
+            "isLast": true,
+        }))
+    }
+}
+
+const SPRINTS: [(u32, &str, &str, Option<&str>); 3] = [
+    (14, "Sprint 14", "active", Some("Intake v2 on staging")),
+    (15, "Sprint 15", "future", Some("Audit trail, first slice")),
+    (16, "Sprint 16", "future", None),
+];
+
+fn sprint_value(sprint: &(u32, &str, &str, Option<&str>)) -> Value {
+    let (id, name, state, goal) = sprint;
+    let mut map = Map::new();
+    map.insert("id".to_owned(), json!(id));
+    map.insert("name".to_owned(), json!(name));
+    map.insert("state".to_owned(), json!(state));
+    map.insert("originBoardId".to_owned(), json!(1));
+    if let Some(goal) = goal {
+        map.insert("goal".to_owned(), json!(goal));
+    }
+    Value::Object(map)
+}
+
+fn off_screen(key: &str) -> Refusal {
+    field_error(
+        key,
+        &format!("Field '{key}' cannot be set. It is not on the appropriate screen, or unknown."),
+    )
+}
+
+fn category_matches(text: &str, category: &str) -> bool {
+    let lower = text.to_lowercase();
+    match category {
+        "done" => lower == "done",
+        "new" => lower == "to do" || lower == "new",
+        "indeterminate" => lower == "in progress" || lower == "indeterminate",
+        _ => false,
+    }
+}
+
+fn map_has(body: &Value, name: &str) -> bool {
+    body.get("fields").and_then(|f| f.get(name)).is_some()
+}
+
+fn name_of(id: &str) -> String {
+    match id {
+        "status" => "Status".to_owned(),
+        "updated" => "Updated".to_owned(),
+        "created" => "Created".to_owned(),
+        "reporter" => "Reporter".to_owned(),
+        "creator" => "Creator".to_owned(),
+        other => label_for(other)
+            .and_then(kind)
+            .map_or_else(|| other.to_owned(), |k| k.name.to_owned()),
+    }
+}
+
+#[must_use]
+pub fn plain_document(text: &str) -> Value {
+    json!({
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}],
+    })
+}
+
+#[must_use]
+pub fn generated_project(index: usize) -> ProjectDef {
+    let name = if index.is_multiple_of(2) {
+        format!("project {index:03}")
+    } else {
+        format!("Project {index:03}")
+    };
+    ProjectDef::new(
+        &format!("P{index:03}"),
+        &name,
+        3 + u32::try_from(index).unwrap_or(0),
+        Profile::Ops,
+    )
+}

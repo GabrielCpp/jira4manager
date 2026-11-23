@@ -1,0 +1,245 @@
+use std::fmt;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::credentials::Credentials;
+use crate::error::JiraError;
+use crate::model::{
+    CreatableTypes, IssueDetail, IssueStatus, IssueType, Myself, ProjectPage, SearchPage,
+    Transition, Transitions,
+};
+use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
+
+const MAX_ATTEMPTS: u32 = 4;
+const LONGEST_WAIT: u64 = 60;
+
+#[derive(Clone)]
+pub struct HttpJira {
+    credentials: Credentials,
+    client: reqwest::Client,
+}
+
+impl fmt::Debug for HttpJira {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpJira")
+            .field("site", &self.credentials.site.as_str())
+            .finish_non_exhaustive()
+    }
+}
+
+#[must_use]
+pub fn default_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent("jira4manager")
+        .build()
+        .unwrap_or_default()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ErrorBody {
+    #[serde(default)]
+    error_messages: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    Safe,
+    Never,
+}
+
+impl HttpJira {
+    #[must_use]
+    pub fn new(credentials: Credentials, client: reqwest::Client) -> Self {
+        Self {
+            credentials,
+            client,
+        }
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let pair = format!(
+            "{}:{}",
+            self.credentials.email,
+            self.credentials.token.expose()
+        );
+        let header = format!("Basic {}", STANDARD.encode(pair));
+        self.client
+            .request(method, self.credentials.site.url(path))
+            .header(reqwest::header::AUTHORIZATION, header)
+            .header(reqwest::header::ACCEPT, "application/json")
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+        retry: Retry,
+    ) -> Result<Response, JiraError> {
+        let mut attempt = 1;
+        loop {
+            let mut builder = self.request(method.clone(), path);
+            if !query.is_empty() {
+                builder = builder.query(query);
+            }
+            if let Some(body) = body {
+                builder = builder.json(body);
+            }
+            let response = builder.send().await.map_err(|_| {
+                tracing::debug!(method = %method, path, "jira unreachable");
+                JiraError::Unreachable
+            })?;
+            let status = response.status();
+            tracing::debug!(method = %method, path, status = status.as_u16(), "jira answered");
+            if status.is_success() {
+                return Ok(response);
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS
+                && retry == Retry::Safe
+                && attempt < MAX_ATTEMPTS
+                && let Some(wait) = retry_after(&response)
+            {
+                tokio::time::sleep(Duration::from_secs(wait.min(LONGEST_WAIT))).await;
+                attempt += 1;
+                continue;
+            }
+            return Err(refusal(status, response).await);
+        }
+    }
+
+    async fn read<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, JiraError> {
+        let response = self
+            .send(Method::GET, path, query, None, Retry::Safe)
+            .await?;
+        decode(response).await
+    }
+}
+
+fn retry_after(response: &Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+async fn refusal(status: StatusCode, response: Response) -> JiraError {
+    let messages = match response.bytes().await {
+        Ok(bytes) => {
+            serde_json::from_slice::<ErrorBody>(&bytes)
+                .unwrap_or_default()
+                .error_messages
+        }
+        Err(_) => Vec::new(),
+    };
+    JiraError::Status {
+        code: status.as_u16(),
+        messages,
+    }
+}
+
+async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, JiraError> {
+    let bytes = response.bytes().await.map_err(|_| JiraError::Unreachable)?;
+    serde_json::from_slice(&bytes).map_err(|error| JiraError::Decode(error.to_string()))
+}
+
+#[async_trait]
+impl JiraApi for HttpJira {
+    async fn myself(&self) -> Result<Myself, JiraError> {
+        self.read("/rest/api/3/myself", &[]).await
+    }
+
+    async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {
+        self.read(
+            "/rest/api/3/project/search",
+            &[
+                ("startAt", start_at.to_string()),
+                ("maxResults", PAGE_SIZE.to_string()),
+                ("orderBy", "name".to_owned()),
+            ],
+        )
+        .await
+    }
+
+    async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError> {
+        let path = format!("/rest/api/3/issue/createmeta/{project_key}/issuetypes");
+        let page: CreatableTypes = self.read(&path, &[]).await?;
+        Ok(page.issue_types)
+    }
+
+    async fn search_first_page(&self, query: &OpenIssuesQuery) -> Result<SearchPage, JiraError> {
+        let body = json!({
+            "jql": query.jql(),
+            "maxResults": PAGE_SIZE,
+            "fields": ROW_FIELDS,
+        });
+        let response = self
+            .send(
+                Method::POST,
+                "/rest/api/3/search/jql",
+                &[],
+                Some(&body),
+                Retry::Safe,
+            )
+            .await?;
+        decode(response).await
+    }
+
+    async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
+        self.read(
+            &format!("/rest/api/3/issue/{key}"),
+            &[
+                ("fields", "*all".to_owned()),
+                ("expand", "names,schema,editmeta".to_owned()),
+            ],
+        )
+        .await
+    }
+
+    async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {
+        self.read(
+            &format!("/rest/api/3/issue/{key}"),
+            &[("fields", "status,updated".to_owned())],
+        )
+        .await
+    }
+
+    async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError> {
+        let page: Transitions = self
+            .read(
+                &format!("/rest/api/3/issue/{key}/transitions"),
+                &[("expand", "transitions.fields".to_owned())],
+            )
+            .await?;
+        Ok(page.transitions)
+    }
+
+    async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError> {
+        let body = json!({ "transition": { "id": transition_id } });
+        self.send(
+            Method::POST,
+            &format!("/rest/api/3/issue/{key}/transitions"),
+            &[],
+            Some(&body),
+            Retry::Never,
+        )
+        .await?;
+        Ok(())
+    }
+}

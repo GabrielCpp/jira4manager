@@ -1,0 +1,8 @@
+{
+  "accountId": "5b10ac8d82e05b22cc7d4ef5",
+  "displayName": "Ana Ruiz",
+  "active": true,
+  "accountType": "atlassian",
+  "emailAddress": "ana.ruiz@acme-labs.test",
+  "self": "https://acme-labs.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5"
+}

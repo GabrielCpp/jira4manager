@@ -1,0 +1,37 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "j4m_app"
+
+[[bin]]
+name = "jira4manager"
+path = "src/main.rs"
+
+[[test]]
+name = "screens"
+path = "tests/screens.rs"
+test = false
+
+[features]
+test-support = ["jira4manager-core/test-support", "gpui/test-support"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+jira4manager-core.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+jira4manager-core = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+jira-api = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

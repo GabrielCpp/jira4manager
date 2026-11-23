@@ -1,0 +1,343 @@
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde::de::DeserializeOwned;
+use tokio::sync::watch;
+
+use crate::error::JiraError;
+use crate::model::{CreatableTypes, IssueDetail, IssueStatus, IssueType};
+use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions};
+use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
+
+pub mod http;
+pub mod jql;
+pub mod scenarios;
+pub mod world;
+
+pub use world::{Answer, Outcome, Refusal, World};
+
+const NEVER: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Call {
+    Myself,
+    Projects,
+    CreatableTypes,
+    Search,
+    ReadIssue,
+    ReadStatus,
+    Transitions,
+    RunTransition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub call: Call,
+    pub target: String,
+    pub detail: String,
+}
+
+struct Hold {
+    call: Call,
+    target: Option<String>,
+    gate: watch::Receiver<bool>,
+}
+
+struct Refuse {
+    call: Call,
+    target: Option<String>,
+    status: u16,
+}
+
+struct State {
+    world: World,
+    log: Vec<Recorded>,
+    refusals: Vec<Refuse>,
+    holds: Vec<Hold>,
+    writes: Option<u16>,
+    revoked: bool,
+    delay: Duration,
+}
+
+#[derive(Debug)]
+pub struct Held {
+    gate: watch::Sender<bool>,
+}
+
+impl Held {
+    pub fn release(self) {
+        let _ = self.gate.send(true);
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeJira {
+    state: Arc<Mutex<State>>,
+}
+
+impl std::fmt::Debug for FakeJira {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeJira").finish_non_exhaustive()
+    }
+}
+
+fn matches_target(wanted: Option<&String>, target: &str) -> bool {
+    wanted.is_none_or(|w| w == target)
+}
+
+fn refusal_for(status: u16) -> Refusal {
+    if status == 401 {
+        Refusal::empty(401)
+    } else {
+        Refusal::new(
+            status,
+            &format!("The fake refused this call with {status}."),
+        )
+    }
+}
+
+impl FakeJira {
+    #[must_use]
+    pub fn new(world: World) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(State {
+                world,
+                log: Vec::new(),
+                refusals: Vec::new(),
+                holds: Vec::new(),
+                writes: None,
+                revoked: false,
+                delay: Duration::ZERO,
+            })),
+        }
+    }
+
+    #[must_use]
+    pub fn mockup_world() -> Self {
+        Self::new(World::mockup())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn with_world<R>(&self, f: impl FnOnce(&mut World) -> R) -> R {
+        f(&mut self.lock().world)
+    }
+
+    pub fn refuse_next(&self, call: Call, status: u16) {
+        self.lock().refusals.push(Refuse {
+            call,
+            target: None,
+            status,
+        });
+    }
+
+    pub fn refuse_next_on(&self, call: Call, target: &str, status: u16) {
+        self.lock().refusals.push(Refuse {
+            call,
+            target: Some(target.to_owned()),
+            status,
+        });
+    }
+
+    pub fn refuse_writes(&self, status: u16) {
+        self.lock().writes = Some(status);
+    }
+
+    pub fn accept_writes(&self) {
+        self.lock().writes = None;
+    }
+
+    pub fn revoke(&self) {
+        self.lock().revoked = true;
+    }
+
+    pub fn restore(&self) {
+        self.lock().revoked = false;
+    }
+
+    pub fn delay(&self, by: Duration) {
+        self.lock().delay = by;
+    }
+
+    pub fn transition_screen(&self, name: &str) {
+        self.lock().world.transition_screen = Some(name.to_owned());
+    }
+
+    pub fn clear_transition_screen(&self) {
+        self.lock().world.transition_screen = None;
+    }
+
+    #[must_use]
+    pub fn hold(&self, call: Call) -> Held {
+        self.add_hold(call, None)
+    }
+
+    #[must_use]
+    pub fn hold_on(&self, call: Call, target: &str) -> Held {
+        self.add_hold(call, Some(target.to_owned()))
+    }
+
+    fn add_hold(&self, call: Call, target: Option<String>) -> Held {
+        let (gate, receiver) = watch::channel(false);
+        self.lock().holds.push(Hold {
+            call,
+            target,
+            gate: receiver,
+        });
+        Held { gate }
+    }
+
+    #[must_use]
+    pub fn requests(&self) -> Vec<Recorded> {
+        self.lock().log.clone()
+    }
+
+    pub fn clear_requests(&self) {
+        self.lock().log.clear();
+    }
+
+    pub async fn run<F>(
+        &self,
+        call: Option<Call>,
+        target: &str,
+        detail: &str,
+        write: bool,
+        op: F,
+    ) -> Outcome
+    where
+        F: FnOnce(&mut World) -> Outcome,
+    {
+        let (gates, delay, planned) = {
+            let mut state = self.lock();
+            if let Some(call) = call {
+                state.log.push(Recorded {
+                    call,
+                    target: target.to_owned(),
+                    detail: detail.to_owned(),
+                });
+            }
+            let planned = if state.revoked {
+                Some(401)
+            } else if let Some(at) = call.and_then(|c| {
+                state
+                    .refusals
+                    .iter()
+                    .position(|r| r.call == c && matches_target(r.target.as_ref(), target))
+            }) {
+                Some(state.refusals.remove(at).status)
+            } else if write {
+                state.writes
+            } else {
+                None
+            };
+            state.holds.retain(|h| !*h.gate.borrow());
+            let gates: Vec<watch::Receiver<bool>> = state
+                .holds
+                .iter()
+                .filter(|h| Some(h.call) == call && matches_target(h.target.as_ref(), target))
+                .map(|h| h.gate.clone())
+                .collect();
+            (gates, state.delay, planned)
+        };
+        for mut gate in gates {
+            if gate.wait_for(|open| *open).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+        if delay > NEVER {
+            std::future::pending::<()>().await;
+        } else if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if let Some(status) = planned {
+            return Err(refusal_for(status));
+        }
+        op(&mut self.lock().world)
+    }
+
+    async fn typed<T: DeserializeOwned>(
+        &self,
+        call: Call,
+        target: &str,
+        detail: &str,
+        op: impl FnOnce(&mut World) -> Outcome,
+    ) -> Result<T, JiraError> {
+        let answer = self
+            .run(Some(call), target, detail, false, op)
+            .await
+            .map_err(|refusal| into_error(&refusal))?;
+        serde_json::from_value(answer.body).map_err(|e| JiraError::Decode(e.to_string()))
+    }
+}
+
+fn into_error(refusal: &Refusal) -> JiraError {
+    JiraError::Status {
+        code: refusal.status,
+        messages: refusal.messages(),
+    }
+}
+
+#[async_trait]
+impl JiraApi for FakeJira {
+    async fn myself(&self) -> Result<Myself, JiraError> {
+        self.typed(Call::Myself, "", "", |w| w.myself()).await
+    }
+
+    async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {
+        self.typed(Call::Projects, "", &format!("startAt={start_at}"), |w| {
+            w.search_projects(Some(start_at), Some(PAGE_SIZE), Some("name"))
+        })
+        .await
+    }
+
+    async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError> {
+        let page: CreatableTypes = self
+            .typed(Call::CreatableTypes, project_key, "", |w| {
+                w.creatable_types(project_key, None, None)
+            })
+            .await?;
+        Ok(page.issue_types)
+    }
+
+    async fn search_first_page(&self, query: &OpenIssuesQuery) -> Result<SearchPage, JiraError> {
+        let jql = query.jql();
+        let fields: Vec<String> = ROW_FIELDS.iter().map(|f| (*f).to_owned()).collect();
+        self.typed(Call::Search, &query.project_key, &jql, |w| {
+            w.search(&jql, Some(PAGE_SIZE), &fields, None)
+        })
+        .await
+    }
+
+    async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
+        self.typed(Call::ReadIssue, key, "", |w| {
+            w.read_issue(key, Some("summary,status,description"), None)
+        })
+        .await
+    }
+
+    async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {
+        self.typed(Call::ReadStatus, key, "", |w| {
+            w.read_issue(key, Some("status,updated"), None)
+        })
+        .await
+    }
+
+    async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError> {
+        let list: Transitions = self
+            .typed(Call::Transitions, key, "", |w| w.transitions(key))
+            .await?;
+        Ok(list.transitions)
+    }
+
+    async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError> {
+        self.run(Some(Call::RunTransition), key, transition_id, true, |w| {
+            w.run_transition(key, transition_id)
+        })
+        .await
+        .map(|_| ())
+        .map_err(|refusal| into_error(&refusal))
+    }
+}

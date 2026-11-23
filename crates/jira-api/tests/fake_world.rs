@@ -1,0 +1,563 @@
+#![allow(clippy::unwrap_used)]
+#![cfg(feature = "fake")]
+
+use std::time::Duration;
+
+use jira_api::fake::world::World;
+use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::{JiraApi, JiraError, OpenIssuesQuery};
+use serde_json::{Value, json};
+
+fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
+    outcome.unwrap().body
+}
+
+fn keys(page: &Value) -> Vec<String> {
+    page["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn projects_come_sorted_by_name_without_case() {
+    let world = World::mockup();
+    let page = body(world.search_projects(None, None, Some("name")));
+    let names: Vec<&str> = page["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Case Platform", "Case Portal", "Operations"]);
+    assert_eq!(page["values"][1]["simplified"], json!(true));
+    assert_eq!(page["isLast"], json!(true));
+}
+
+#[test]
+fn projects_page_by_start_at() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_projects(&fake, 150);
+    let (first, second) = fake.with_world(|w| {
+        (
+            body(w.search_projects(Some(0), Some(100), Some("name"))),
+            body(w.search_projects(Some(100), Some(100), Some("name"))),
+        )
+    });
+    assert_eq!(first["values"].as_array().unwrap().len(), 100);
+    assert_eq!(first["isLast"], json!(false));
+    assert_eq!(second["values"].as_array().unwrap().len(), 50);
+    assert_eq!(second["isLast"], json!(true));
+    let lowered: Vec<String> = first["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_lowercase())
+        .collect();
+    let mut sorted = lowered.clone();
+    sorted.sort();
+    assert_eq!(lowered, sorted);
+}
+
+#[test]
+fn unknown_project_has_no_creatable_types() {
+    let world = World::mockup();
+    let refusal = world.creatable_types("NOPE", None, None).unwrap_err();
+    assert_eq!(refusal.status, 404);
+    assert_eq!(
+        refusal.messages(),
+        ["No project could be found with key 'NOPE'."]
+    );
+    let types = body(world.creatable_types("CASE", None, None));
+    let names: Vec<&str> = types["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Bug", "Story", "Task", "Epic"]);
+    assert_eq!(types["issueTypes"][3]["hierarchyLevel"], json!(1));
+}
+
+#[test]
+fn open_search_orders_by_priority_then_newest() {
+    let mut world = World::mockup();
+    let page = body(world.search(
+        "project = CASE AND issuetype in (Story, Task) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        Some(100),
+        &["summary".to_owned(), "status".to_owned()],
+        None,
+    ));
+    assert_eq!(
+        keys(&page),
+        ["CASE-2", "CASE-1", "CASE-7", "CASE-3", "CASE-4", "CASE-8"]
+    );
+    assert_eq!(page["isLast"], json!(true));
+    assert!(page.get("nextPageToken").is_none());
+}
+
+#[test]
+fn search_pages_by_token() {
+    let fake = FakeJira::mockup_world();
+    fake.with_world(|w| {
+        for at in 1..=4 {
+            let key = w.add_issue("CASE", "Task", &format!("Labelled {at}"), "To Do", "Medium");
+            w.issue_mut(&key).unwrap().labels = vec!["j4m-first".to_owned()];
+        }
+    });
+    let jql = "project = CASE AND labels = j4m-first AND statusCategory != Done";
+    let first = fake.with_world(|w| body(w.search(jql, Some(2), &["summary".to_owned()], None)));
+    assert_eq!(keys(&first).len(), 2);
+    assert_eq!(first["isLast"], json!(false));
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let second =
+        fake.with_world(|w| body(w.search(jql, Some(2), &["summary".to_owned()], Some(&token))));
+    assert_eq!(keys(&second).len(), 2);
+    assert_eq!(second["isLast"], json!(true));
+    let mut all = keys(&first);
+    all.extend(keys(&second));
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 4);
+}
+
+#[test]
+fn bad_searches_answer_400() {
+    let mut world = World::mockup();
+    let blank = world.search("  ", None, &[], None).unwrap_err();
+    assert_eq!(blank.status, 400);
+    assert_eq!(
+        blank.messages(),
+        [
+            "Unbounded JQL queries are not allowed here. Please add a search restriction to your query."
+        ]
+    );
+    let unknown = world
+        .search("project = CASE AND colour = red", None, &[], None)
+        .unwrap_err();
+    assert_eq!(unknown.status, 400);
+    assert_eq!(unknown.messages().len(), 1);
+    let forged = world
+        .search("project = CASE", None, &[], Some("forged"))
+        .unwrap_err();
+    assert_eq!(forged.status, 400);
+    assert_eq!(
+        forged.messages(),
+        ["The provided next page token is invalid or expired."]
+    );
+}
+
+#[test]
+fn a_token_works_only_for_its_own_query() {
+    let mut world = World::mockup();
+    let first = body(world.search("project = CASE", Some(2), &[], None));
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let other = world
+        .search("project = OPS", Some(2), &[], Some(&token))
+        .unwrap_err();
+    assert_eq!(other.status, 400);
+}
+
+#[test]
+fn transitions_skip_the_current_status_and_the_missing_pair() {
+    let world = World::mockup();
+    let from_review = body(world.transitions("CASE-4"));
+    let names: Vec<&str> = from_review["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["In Progress", "Done"]);
+    let from_todo = body(world.transitions("CASE-1"));
+    assert_eq!(from_todo["transitions"][0]["id"], json!("21"));
+    assert_eq!(from_todo["transitions"][0]["hasScreen"], json!(false));
+    assert_eq!(
+        from_todo["transitions"][0]["to"]["name"],
+        json!("In Progress")
+    );
+}
+
+#[test]
+fn running_a_transition_moves_the_issue_and_bumps_updated() {
+    let mut world = World::mockup();
+    let before = body(world.read_issue("CASE-1", Some("status,updated"), None));
+    world.run_transition("CASE-1", "21").unwrap();
+    let after = body(world.read_issue("CASE-1", Some("status,updated"), None));
+    assert_eq!(after["fields"]["status"]["name"], json!("In Progress"));
+    assert!(
+        after["fields"]["updated"].as_str().unwrap()
+            > before["fields"]["updated"].as_str().unwrap()
+    );
+    let refusal = world.run_transition("CASE-1", "21").unwrap_err();
+    assert_eq!(refusal.status, 400);
+    assert_eq!(
+        refusal.messages(),
+        ["Transition id '21' is not valid for this issue."]
+    );
+    let missing = world.run_transition("CASE-99", "21").unwrap_err();
+    assert_eq!(missing.status, 404);
+}
+
+#[test]
+fn the_missing_pair_is_not_valid() {
+    let mut world = World::mockup();
+    let refusal = world.run_transition("CASE-4", "0").unwrap_err();
+    assert_eq!(
+        refusal.messages(),
+        ["Transition id '0' is not valid for this issue."]
+    );
+}
+
+#[test]
+fn a_transition_screen_refuses_with_resolution() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_transition_screen(&fake);
+    fake.with_world(|w| {
+        let list = body(w.transitions("CASE-1"));
+        assert_eq!(list["transitions"][2]["hasScreen"], json!(true));
+        let refusal = w.run_transition("CASE-1", "41").unwrap_err();
+        assert_eq!(refusal.status, 400);
+        assert_eq!(
+            refusal.body["errors"]["resolution"],
+            json!("Resolution is required.")
+        );
+    });
+}
+
+#[test]
+fn reading_an_issue_returns_the_screen_and_the_book_fields() {
+    let world = World::mockup();
+    let read = body(world.read_issue("CASE-1", None, Some("names,schema")));
+    let fields = read["fields"].as_object().unwrap();
+    for name in [
+        "summary",
+        "status",
+        "updated",
+        "created",
+        "reporter",
+        "creator",
+        "labels",
+        "components",
+    ] {
+        assert!(fields.contains_key(name), "{name}");
+    }
+    assert_eq!(fields["description"]["type"], json!("doc"));
+    assert!(fields["customfield_10000"].is_null());
+    assert_eq!(read["names"]["customfield_10000"], json!("Sprint"));
+    assert_eq!(read["schema"]["labels"]["items"], json!("string"));
+    let missing = world.read_issue("CASE-99", None, None).unwrap_err();
+    assert_eq!(
+        missing.messages(),
+        ["Issue does not exist or you do not have permission to see it."]
+    );
+}
+
+#[test]
+fn create_checks_summary_then_screen_then_required() {
+    let mut world = World::mockup();
+    let blank = world
+        .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": " "}}))
+        .unwrap_err();
+    assert_eq!(
+        blank.body["errors"]["summary"],
+        json!("You must specify a summary of the issue.")
+    );
+    let off = world
+        .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": "x", "environment": "y"}}))
+        .unwrap_err();
+    assert_eq!(
+        off.body["errors"]["environment"],
+        json!(
+            "Field 'environment' cannot be set. It is not on the appropriate screen, or unknown."
+        )
+    );
+    let required = world
+        .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Bug"}, "summary": "x"}}))
+        .unwrap_err();
+    assert_eq!(required.status, 400);
+    assert_eq!(
+        required.body["errors"]["customfield_10005"],
+        json!("Severity is required.")
+    );
+    let created = world
+        .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": "New thing", "labels": ["j4m-a"]}}))
+        .unwrap();
+    assert_eq!(created.status, 201);
+    assert_eq!(created.body["key"], json!("CASE-9"));
+    let read = body(world.read_issue("CASE-9", Some("priority,labels,status"), None));
+    assert_eq!(read["fields"]["priority"]["name"], json!("Medium"));
+    assert_eq!(read["fields"]["labels"], json!(["j4m-a"]));
+    assert_eq!(read["fields"]["status"]["name"], json!("To Do"));
+}
+
+#[test]
+fn edit_applies_fields_and_update_operations() {
+    let mut world = World::mockup();
+    let answer = world
+        .edit_issue(
+            "CASE-1",
+            &json!({
+                "fields": {"priority": {"id": "1"}, "summary": "Renamed"},
+                "update": {"labels": [{"add": "j4m-x"}, {"add": "j4m-y"}], "parent": [{"set": {"none": true}}]},
+            }),
+        )
+        .unwrap();
+    assert_eq!(answer.status, 204);
+    let read = body(world.read_issue("CASE-1", Some("priority,labels,summary,updated"), None));
+    assert_eq!(read["fields"]["priority"]["name"], json!("Highest"));
+    assert_eq!(read["fields"]["labels"], json!(["j4m-x", "j4m-y"]));
+    assert_eq!(read["fields"]["summary"], json!("Renamed"));
+    world
+        .edit_issue(
+            "CASE-1",
+            &json!({"update": {"labels": [{"remove": "j4m-x"}]}}),
+        )
+        .unwrap();
+    let again = body(world.read_issue("CASE-1", Some("labels"), None));
+    assert_eq!(again["fields"]["labels"], json!(["j4m-y"]));
+    let off = world
+        .edit_issue("CASE-1", &json!({"fields": {"environment": "y"}}))
+        .unwrap_err();
+    assert_eq!(off.status, 400);
+    let missing = world
+        .edit_issue("CASE-99", &json!({"fields": {}}))
+        .unwrap_err();
+    assert_eq!(missing.status, 404);
+    let bad = world.edit_issue("CASE-1", &json!([1])).unwrap_err();
+    assert_eq!(
+        bad.messages(),
+        ["Invalid request payload. Refer to the REST API documentation and try again."]
+    );
+}
+
+#[test]
+fn updated_advances_on_every_write() {
+    let mut world = World::mockup();
+    let mut last = String::new();
+    for at in 0..3 {
+        world
+            .edit_issue(
+                "CASE-3",
+                &json!({"fields": {"summary": format!("Round {at}")}}),
+            )
+            .unwrap();
+        let read = body(world.read_issue("CASE-3", Some("updated"), None));
+        let stamp = read["fields"]["updated"].as_str().unwrap().to_owned();
+        assert!(stamp > last);
+        last = stamp;
+    }
+}
+
+#[test]
+fn boards_and_sprints_follow_the_book() {
+    let world = World::mockup();
+    let boards = body(world.boards(Some("CASE")));
+    assert_eq!(boards["values"][0]["name"], json!("CASE board"));
+    assert_eq!(boards["values"][0]["type"], json!("scrum"));
+    let config = body(world.board_configuration("1"));
+    assert_eq!(
+        config["columnConfig"]["columns"].as_array().unwrap().len(),
+        4
+    );
+    let sprints = body(world.board_sprints("1", Some("active,future")));
+    assert_eq!(sprints["values"].as_array().unwrap().len(), 3);
+    assert_eq!(world.board_sprints("2", None).unwrap_err().status, 400);
+    assert_eq!(world.board_configuration("9").unwrap_err().status, 404);
+}
+
+#[test]
+fn scenarios_reshape_the_world() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 101);
+    let first = fake.with_world(|w| {
+        body(w.search(
+            "project = CASE AND statusCategory != Done",
+            Some(100),
+            &["summary".to_owned()],
+            None,
+        ))
+    });
+    assert_eq!(keys(&first).len(), 100);
+    assert_eq!(first["isLast"], json!(false));
+
+    scenarios::with_project_without_open_issues(&fake);
+    let none = fake.with_world(|w| {
+        body(w.search("project = CASE AND statusCategory != Done", None, &[], None))
+    });
+    assert_eq!(keys(&none), Vec::<String>::new());
+
+    scenarios::with_duplicate_transitions(&fake, "CASE-7");
+    scenarios::with_no_transitions(&fake, "CASE-8");
+    fake.with_world(|w| {
+        w.add_issue("CASE", "Task", "a", "To Do", "Low");
+    });
+    scenarios::browses_nothing(&fake);
+    let page = fake.with_world(|w| body(w.search_projects(None, None, None)));
+    assert_eq!(
+        page["values"].as_array().unwrap().as_slice(),
+        Vec::<Value>::new()
+    );
+}
+
+#[test]
+fn duplicate_and_empty_transition_lists() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_duplicate_transitions(&fake, "CASE-1");
+    scenarios::with_no_transitions(&fake, "CASE-3");
+    let (dupes, empty) =
+        fake.with_world(|w| (body(w.transitions("CASE-1")), body(w.transitions("CASE-3"))));
+    let ids: Vec<&str> = dupes["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["21", "31", "41"]);
+    assert_eq!(
+        empty["transitions"].as_array().unwrap().as_slice(),
+        Vec::<Value>::new()
+    );
+}
+
+#[test]
+fn descriptions_can_be_set_and_cleared() {
+    let fake = FakeJira::mockup_world();
+    let doc = json!({"type": "doc", "version": 1, "content": []});
+    scenarios::with_rich_description(&fake, "CASE-2", doc.clone());
+    scenarios::with_no_description(&fake, "CASE-1");
+    let (rich, none) = fake.with_world(|w| {
+        (
+            body(w.read_issue("CASE-2", Some("description"), None)),
+            body(w.read_issue("CASE-1", Some("description"), None)),
+        )
+    });
+    assert_eq!(rich["fields"]["description"], doc);
+    assert!(none["fields"]["description"].is_null());
+}
+
+#[tokio::test]
+async fn the_port_reads_the_world() {
+    let fake = FakeJira::mockup_world();
+    let me = fake.myself().await.unwrap();
+    assert_eq!(me.display_name, "Ana Ruiz");
+    let projects = fake.projects_page(0).await.unwrap();
+    assert_eq!(projects.values.len(), 3);
+    let types = fake.creatable_types("CASE").await.unwrap();
+    assert_eq!(types.len(), 4);
+    let ids: Vec<String> = types
+        .iter()
+        .filter(|t| t.name == "Story" || t.name == "Task")
+        .map(|t| t.id.clone())
+        .collect();
+    let page = fake
+        .search_first_page(&OpenIssuesQuery {
+            project_key: "CASE".to_owned(),
+            type_ids: ids,
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.issues.len(), 6);
+    assert_eq!(page.issues[0].key, "CASE-2");
+    let detail = fake.read_issue("CASE-1").await.unwrap();
+    assert!(detail.fields.description.is_some());
+    let transitions = fake.transitions("CASE-1").await.unwrap();
+    fake.run_transition("CASE-1", &transitions[0].id)
+        .await
+        .unwrap();
+    let status = fake.read_status("CASE-1").await.unwrap();
+    assert_eq!(status.fields.status.name, "In Progress");
+}
+
+#[tokio::test]
+async fn refusals_record_and_apply_once() {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::Transitions, 500);
+    let first = fake.transitions("CASE-1").await.unwrap_err();
+    assert_eq!(first.status_code(), Some(500));
+    assert!(fake.transitions("CASE-1").await.is_ok());
+    fake.refuse_next_on(Call::RunTransition, "CASE-3", 400);
+    let other = fake.run_transition("CASE-1", "21").await;
+    assert!(other.is_ok());
+    let refused = fake.run_transition("CASE-3", "21").await.unwrap_err();
+    assert_eq!(refused.status_code(), Some(400));
+    let recorded = fake.requests();
+    assert_eq!(recorded.len(), 4);
+    assert_eq!(recorded[0].call, Call::Transitions);
+    assert_eq!(recorded[0].target, "CASE-1");
+    assert_eq!(recorded[3].detail, "21");
+}
+
+#[tokio::test]
+async fn revoke_answers_401_until_restore() {
+    let fake = FakeJira::mockup_world();
+    fake.revoke();
+    let error = fake.myself().await.unwrap_err();
+    assert_eq!(
+        error,
+        JiraError::Status {
+            code: 401,
+            messages: Vec::new()
+        }
+    );
+    fake.restore();
+    assert!(fake.myself().await.is_ok());
+}
+
+#[tokio::test]
+async fn refuse_writes_applies_to_transitions_only_when_writing() {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_writes(503);
+    assert!(fake.transitions("CASE-1").await.is_ok());
+    let error = fake.run_transition("CASE-1", "21").await.unwrap_err();
+    assert_eq!(error.status_code(), Some(503));
+    fake.accept_writes();
+    assert!(fake.run_transition("CASE-1", "21").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_held_call_waits_for_release() {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold(Call::Transitions);
+    let other = fake.clone();
+    let mut task = tokio::spawn(async move { other.transitions("CASE-1").await });
+    let waited = tokio::time::timeout(Duration::from_millis(50), &mut task).await;
+    assert!(waited.is_err());
+    held.release();
+    let answer = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(answer.is_ok());
+}
+
+#[tokio::test]
+async fn a_dropped_hold_never_answers() {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold_on(Call::Myself, "");
+    drop(held);
+    let other = fake.clone();
+    let mut task = tokio::spawn(async move { other.myself().await });
+    let waited = tokio::time::timeout(Duration::from_millis(100), &mut task).await;
+    assert!(waited.is_err());
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn delay_postpones_the_answer() {
+    let fake = FakeJira::mockup_world();
+    fake.delay(Duration::from_secs(10));
+    let started = tokio::time::Instant::now();
+    fake.myself().await.unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delay_over_thirty_seconds_never_answers() {
+    let fake = FakeJira::mockup_world();
+    fake.delay(Duration::from_secs(31));
+    let waited = tokio::time::timeout(Duration::from_secs(3_600), fake.myself()).await;
+    assert!(waited.is_err());
+}

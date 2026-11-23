@@ -1,0 +1,11 @@
+{
+  "maxResults": 50,
+  "startAt": 0,
+  "total": 4,
+  "issueTypes": [
+    {"id": "10004", "name": "Bug", "hierarchyLevel": 0, "subtask": false},
+    {"id": "10005", "name": "Story", "hierarchyLevel": 0, "subtask": false},
+    {"id": "10006", "name": "Task", "hierarchyLevel": 0, "subtask": false},
+    {"id": "10007", "name": "Epic", "hierarchyLevel": 1, "subtask": false}
+  ]
+}

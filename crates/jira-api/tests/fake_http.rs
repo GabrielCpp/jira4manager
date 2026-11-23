@@ -1,0 +1,405 @@
+#![allow(clippy::unwrap_used)]
+#![cfg(feature = "fake")]
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use http_body_util::BodyExt;
+use jira_api::fake::http::router;
+use jira_api::fake::{Call, FakeJira, scenarios};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+fn basic(token: &str) -> String {
+    format!(
+        "Basic {}",
+        STANDARD.encode(format!("ana.ruiz@acme-labs.test:{token}"))
+    )
+}
+
+async fn send_with(
+    app: &Router,
+    authorization: Option<String>,
+    method: &str,
+    uri: &str,
+    payload: Option<Value>,
+) -> (StatusCode, String) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(value) = authorization {
+        builder = builder.header(header::AUTHORIZATION, value);
+    }
+    let request = match payload {
+        Some(value) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    payload: Option<Value>,
+) -> (StatusCode, Value) {
+    let (status, text) = send_with(app, Some(basic("fake-jira-token")), method, uri, payload).await;
+    let value = if text.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(Value::String(text))
+    };
+    (status, value)
+}
+
+fn app() -> (FakeJira, Router) {
+    let fake = FakeJira::mockup_world();
+    let router = router(fake.clone());
+    (fake, router)
+}
+
+#[tokio::test]
+async fn myself_answers_the_manager() {
+    let (_, app) = app();
+    let (status, body) = send(&app, "GET", "/rest/api/3/myself", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["accountId"], json!("5b10ac8d82e05b22cc7d4ef5"));
+    assert_eq!(body["displayName"], json!("Ana Ruiz"));
+}
+
+#[tokio::test]
+async fn another_token_is_refused_everywhere_with_an_empty_body() {
+    let (_, app) = app();
+    for (method, uri) in [
+        ("GET", "/rest/api/3/myself"),
+        ("GET", "/rest/api/3/project/search"),
+        ("GET", "/rest/api/3/issue/CASE-1"),
+        ("POST", "/rest/api/3/search/jql"),
+        ("GET", "/rest/api/3/label"),
+    ] {
+        let (status, text) = send_with(&app, Some(basic("another-token")), method, uri, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert!(text.is_empty(), "{uri}");
+    }
+    let (status, text) = send_with(&app, None, "GET", "/rest/api/3/myself", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(text, "");
+}
+
+#[tokio::test]
+async fn an_unserved_route_answers_404_naming_it() {
+    let (_, app) = app();
+    let (status, text) = send_with(
+        &app,
+        Some(basic("fake-jira-token")),
+        "GET",
+        "/rest/api/3/label",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(text, "fake-jira does not serve GET /rest/api/3/label");
+}
+
+#[tokio::test]
+async fn projects_page_with_start_at() {
+    let (fake, app) = app();
+    scenarios::with_projects(&fake, 150);
+    let (_, first) = send(
+        &app,
+        "GET",
+        "/rest/api/3/project/search?startAt=0&maxResults=100&orderBy=name",
+        None,
+    )
+    .await;
+    let (_, second) = send(
+        &app,
+        "GET",
+        "/rest/api/3/project/search?startAt=100&maxResults=100&orderBy=name",
+        None,
+    )
+    .await;
+    assert_eq!(first["values"].as_array().unwrap().len(), 100);
+    assert_eq!(second["values"].as_array().unwrap().len(), 50);
+    assert_eq!(first["maxResults"], json!(100));
+}
+
+#[tokio::test]
+async fn createmeta_lists_types_and_fields() {
+    let (_, app) = app();
+    let (status, types) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/createmeta/CASE/issuetypes",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let bug = types["issueTypes"][0]["id"].as_str().unwrap().to_owned();
+    let (status, fields) = send(
+        &app,
+        "GET",
+        &format!("/rest/api/3/issue/createmeta/CASE/issuetypes/{bug}?startAt=0&maxResults=200"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list = fields["fields"].as_array().unwrap();
+    assert_eq!(list[0]["fieldId"], json!("summary"));
+    let severity = list
+        .iter()
+        .find(|f| f["name"] == json!("Severity"))
+        .unwrap();
+    assert_eq!(severity["required"], json!(true));
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("/rest/api/3/issue/createmeta/CASE/issuetypes/{bug}?maxResults=201"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn blank_unknown_and_forged_searches_answer_400() {
+    let (_, app) = app();
+    for (payload, message) in [
+        (
+            json!({"jql": ""}),
+            "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.",
+        ),
+        (
+            json!({"fields": ["summary"]}),
+            "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.",
+        ),
+        (
+            json!({"jql": "project = CASE", "nextPageToken": "forged"}),
+            "The provided next page token is invalid or expired.",
+        ),
+    ] {
+        let (status, body) = send(&app, "POST", "/rest/api/3/search/jql", Some(payload)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorMessages"], json!([message]));
+    }
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": "project = CASE AND colour = red"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["errorMessages"].as_array().unwrap().len(), 1);
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": 5})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["errorMessages"],
+        json!(["Invalid request payload. Refer to the REST API documentation and try again."])
+    );
+}
+
+#[tokio::test]
+async fn a_two_row_page_hands_over_a_token_for_the_other_two() {
+    let (fake, app) = app();
+    fake.with_world(|w| {
+        for at in 1..=4 {
+            let key = w.add_issue("CASE", "Task", &format!("First {at}"), "To Do", "Medium");
+            w.issue_mut(&key).unwrap().labels = vec!["j4m-first".to_owned()];
+        }
+    });
+    let jql = "project = CASE AND labels = j4m-first AND statusCategory != Done";
+    let (status, first) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": jql, "maxResults": 2, "fields": ["summary", "labels"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(first["isLast"], json!(false));
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let (_, second) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": jql, "maxResults": 2, "fields": ["summary", "labels"], "nextPageToken": token})),
+    )
+    .await;
+    assert_eq!(second["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(second["isLast"], json!(true));
+    let seen: Vec<&str> = first["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["issues"].as_array().unwrap())
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    let mut unique = seen.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), 4);
+}
+
+#[tokio::test]
+async fn reading_and_transitioning_an_issue() {
+    let (fake, app) = app();
+    let (status, issue) = send(&app, "GET", "/rest/api/3/issue/CASE-1", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(issue["fields"]["description"]["type"], json!("doc"));
+    let (_, short) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-1?fields=status,updated",
+        None,
+    )
+    .await;
+    assert_eq!(short["fields"].as_object().unwrap().len(), 2);
+    let (status, list) = send(&app, "GET", "/rest/api/3/issue/CASE-1/transitions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = list["transitions"][0]["id"].as_str().unwrap().to_owned();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue/CASE-1/transitions",
+        Some(json!({"transition": {"id": id}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(body, Value::Null);
+    let (status, again) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue/CASE-1/transitions",
+        Some(json!({"transition": {"id": "0"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        again["errorMessages"],
+        json!(["Transition id '0' is not valid for this issue."])
+    );
+    let (status, missing) = send(&app, "GET", "/rest/api/3/issue/CASE-99", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        missing["errorMessages"],
+        json!(["Issue does not exist or you do not have permission to see it."])
+    );
+    let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::ReadIssue,
+            Call::ReadStatus,
+            Call::Transitions,
+            Call::RunTransition,
+            Call::RunTransition,
+            Call::ReadIssue,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn creating_and_editing_over_http() {
+    let (_, app) = app();
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue",
+        Some(json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": "Made over http"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let key = created["key"].as_str().unwrap().to_owned();
+    assert!(created["id"].is_string());
+    assert!(created["self"].is_string());
+    let (status, _) = send(
+        &app,
+        "PUT",
+        &format!("/rest/api/3/issue/{key}"),
+        Some(json!({"fields": {"priority": {"id": "2"}}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, read) = send(
+        &app,
+        "GET",
+        &format!("/rest/api/3/issue/{key}?fields=priority"),
+        None,
+    )
+    .await;
+    assert_eq!(read["fields"]["priority"]["name"], json!("High"));
+}
+
+#[tokio::test]
+async fn refused_writes_over_http() {
+    let (fake, app) = app();
+    fake.refuse_writes(503);
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/rest/api/3/issue/CASE-1",
+        Some(json!({"fields": {"priority": {"id": "2"}}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = send(&app, "GET", "/rest/api/3/issue/CASE-1", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn revoke_answers_401_with_an_empty_body() {
+    let (fake, app) = app();
+    fake.revoke();
+    let (status, text) = send_with(
+        &app,
+        Some(basic("fake-jira-token")),
+        "GET",
+        "/rest/api/3/myself",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(text, "");
+}
+
+#[tokio::test]
+async fn agile_routes_describe_the_boards() {
+    let (_, app) = app();
+    let (status, boards) = send(
+        &app,
+        "GET",
+        "/rest/agile/1.0/board?projectKeyOrId=CASE",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(boards["values"][0]["name"], json!("CASE board"));
+    let (status, config) = send(&app, "GET", "/rest/agile/1.0/board/1/configuration", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(config["filter"]["id"], json!("10000"));
+    let (status, sprints) = send(
+        &app,
+        "GET",
+        "/rest/agile/1.0/board/1/sprint?state=active,future",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sprints["values"][0]["name"], json!("Sprint 14"));
+    let (status, _) = send(&app, "GET", "/rest/agile/1.0/board/2/sprint", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

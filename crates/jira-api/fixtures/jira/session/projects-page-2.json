@@ -1,0 +1,9 @@
+{
+  "maxResults": 2,
+  "startAt": 2,
+  "total": 3,
+  "isLast": true,
+  "values": [
+    {"id": "10003", "key": "OPS", "name": "Operations", "projectTypeKey": "software", "style": "classic", "simplified": false}
+  ]
+}

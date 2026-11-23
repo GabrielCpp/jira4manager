@@ -1,0 +1,8 @@
+{
+  "expand": "transitions",
+  "transitions": [
+    {"id": "21", "name": "In Progress", "to": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}}, "hasScreen": false, "isAvailable": true},
+    {"id": "31", "name": "Done", "to": {"id": "4", "name": "Done", "statusCategory": {"key": "done"}}, "hasScreen": false, "isAvailable": true},
+    {"id": "41", "name": "Block", "to": {"id": "5", "name": "Blocked", "statusCategory": {"key": "indeterminate"}}, "hasScreen": true, "isAvailable": false}
+  ]
+}

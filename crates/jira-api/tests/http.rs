@@ -1,0 +1,533 @@
+#![allow(clippy::unwrap_used)]
+
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use jira_api::{
+    Credentials, HttpJira, JiraApi, JiraError, LoopbackHttp, OpenIssuesQuery, Site, Token,
+    default_client,
+};
+use serde_json::{Value, json};
+use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+const TOKEN: &str = "tok-SECRET-9f3a";
+const EMAIL: &str = "ana.ruiz@acme-labs.test";
+
+fn fixture(name: &str) -> Value {
+    let file = format!("{}/fixtures/jira/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn basic() -> String {
+    format!("Basic {}", STANDARD.encode(format!("{EMAIL}:{TOKEN}")))
+}
+
+fn client_for(server: &MockServer) -> HttpJira {
+    let site = Site::parse(&server.uri(), LoopbackHttp::Allowed).unwrap();
+    HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        default_client(),
+    )
+}
+
+fn json_answer(name: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(fixture(name))
+}
+
+async fn count(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
+
+#[tokio::test]
+async fn myself_sends_basic_auth_and_accept_json() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .and(header("authorization", basic().as_str()))
+        .and(header("accept", "application/json"))
+        .respond_with(json_answer("session/myself.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let me = client_for(&server).myself().await.unwrap();
+
+    assert_eq!(me.account_id, "5b10ac8d82e05b22cc7d4ef5");
+    assert_eq!(me.display_name, "Ana Ruiz");
+}
+
+#[tokio::test]
+async fn projects_page_asks_by_name_with_the_offset() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/search"))
+        .and(query_param("startAt", "0"))
+        .and(query_param("maxResults", "100"))
+        .and(query_param("orderBy", "name"))
+        .respond_with(json_answer("session/projects-page-1.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/search"))
+        .and(query_param("startAt", "2"))
+        .respond_with(json_answer("session/projects-page-2.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let first = jira.projects_page(0).await.unwrap();
+    let second = jira.projects_page(2).await.unwrap();
+
+    assert_eq!(first.is_last, Some(false));
+    assert_eq!(first.values[0].key, "CASE");
+    assert_eq!(first.values[1].name, "Case Portal");
+    assert_eq!(second.is_last, Some(true));
+    assert_eq!(second.values[0].key, "OPS");
+}
+
+#[tokio::test]
+async fn creatable_types_reads_createmeta_and_the_hierarchy_level() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes"))
+        .respond_with(json_answer("configuration/createmeta-issuetypes.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).creatable_types("CASE").await.unwrap();
+
+    let levels: Vec<_> = types
+        .iter()
+        .map(|t| (t.name.as_str(), t.hierarchy_level))
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("Bug", Some(0)),
+            ("Story", Some(0)),
+            ("Task", Some(0)),
+            ("Epic", Some(1))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn search_first_page_posts_the_open_issues_jql() {
+    let server = MockServer::start().await;
+    let expected = json!({
+        "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        "maxResults": 100,
+        "fields": ["summary", "status", "issuetype", "priority", "assignee", "parent", "labels", "updated"],
+    });
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(header("authorization", basic().as_str()))
+        .and(header("accept", "application/json"))
+        .and(body_json(expected))
+        .respond_with(json_answer("issues/search-first-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let query = OpenIssuesQuery {
+        project_key: "CASE".into(),
+        type_ids: vec!["10004".into(), "10005".into(), "10006".into()],
+    };
+
+    let page = client_for(&server).search_first_page(&query).await.unwrap();
+
+    assert!(page.has_more());
+    assert_eq!(page.issues[0].key, "CASE-3");
+    assert_eq!(
+        page.issues[0].fields.priority.as_ref().unwrap().name,
+        "High"
+    );
+    assert_eq!(page.issues[1].fields.parent.as_ref().unwrap().key, "CASE-1");
+    assert_eq!(
+        page.issues[1]
+            .fields
+            .assignee
+            .as_ref()
+            .unwrap()
+            .display_name,
+        "Ana Ruiz"
+    );
+}
+
+#[tokio::test]
+async fn search_first_page_an_empty_last_page_has_no_more() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .mount(&server)
+        .await;
+    let query = OpenIssuesQuery {
+        project_key: "OPS".into(),
+        type_ids: vec!["1".into()],
+    };
+
+    let page = client_for(&server).search_first_page(&query).await.unwrap();
+
+    assert_eq!(page.issues.len(), 0);
+    assert!(!page.has_more());
+}
+
+#[tokio::test]
+async fn read_issue_asks_for_every_field_with_the_expansions() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .and(query_param("fields", "*all"))
+        .and(query_param("expand", "names,schema,editmeta"))
+        .respond_with(json_answer("issues/read-issue.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let issue = client_for(&server).read_issue("CASE-3").await.unwrap();
+
+    assert_eq!(issue.fields.status.name, "To Do");
+    assert_eq!(issue.fields.description.unwrap()["type"], "doc");
+}
+
+#[tokio::test]
+async fn read_issue_a_null_description_decodes_as_none() {
+    let server = MockServer::start().await;
+    let mut body = fixture("issues/read-issue.json");
+    body["fields"]["description"] = Value::Null;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+
+    let issue = client_for(&server).read_issue("CASE-4").await.unwrap();
+
+    assert!(issue.fields.description.is_none());
+}
+
+#[tokio::test]
+async fn read_status_asks_only_for_status_and_updated() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .and(query_param("fields", "status,updated"))
+        .respond_with(json_answer("issues/read-status.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let status = client_for(&server).read_status("CASE-3").await.unwrap();
+
+    assert_eq!(status.fields.status.name, "In Progress");
+    assert_eq!(status.fields.updated, "2026-11-22T10:05:00.000+0000");
+}
+
+#[tokio::test]
+async fn transitions_lists_each_with_its_target_and_screen_flag() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .and(query_param("expand", "transitions.fields"))
+        .respond_with(json_answer("issues/transitions.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let all = client_for(&server).transitions("CASE-3").await.unwrap();
+
+    let seen: Vec<_> = all
+        .iter()
+        .map(|t| {
+            (
+                t.id.as_str(),
+                t.to.name.as_str(),
+                t.has_screen,
+                t.is_available,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("21", "In Progress", false, true),
+            ("31", "Done", false, true),
+            ("41", "Blocked", true, false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn run_transition_posts_the_id_and_accepts_204() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .and(header("authorization", basic().as_str()))
+        .and(body_json(json!({"transition": {"id": "21"}})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client_for(&server)
+        .run_transition("CASE-3", "21")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn run_transition_a_refusal_carries_jiras_message() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(fixture("errors/transition-refused.json")),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .run_transition("CASE-3", "99")
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Status {
+            code: 400,
+            messages: vec!["Transition id '99' is not valid for this issue.".into()]
+        }
+    );
+}
+
+#[tokio::test]
+async fn myself_a_401_with_an_empty_body_is_a_status_without_messages() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).myself().await.unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Status {
+            code: 401,
+            messages: vec![]
+        }
+    );
+    assert_eq!(error.status_code(), Some(401));
+}
+
+#[tokio::test]
+async fn myself_an_unreadable_body_is_a_decode_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).myself().await.unwrap_err();
+
+    assert!(matches!(error, JiraError::Decode(_)));
+}
+
+#[tokio::test]
+async fn myself_a_closed_port_is_unreachable() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let site = Site::parse(&format!("http://127.0.0.1:{port}"), LoopbackHttp::Allowed).unwrap();
+    let jira = HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        default_client(),
+    );
+
+    let error = jira.myself().await.unwrap_err();
+
+    assert_eq!(error, JiraError::Unreachable);
+}
+
+fn rate_limited() -> ResponseTemplate {
+    ResponseTemplate::new(429).insert_header("Retry-After", "1")
+}
+
+#[tokio::test(start_paused = true)]
+async fn myself_retries_a_429_up_to_four_attempts() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(rate_limited())
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).myself().await.unwrap_err();
+
+    assert_eq!(error.status_code(), Some(429));
+    assert_eq!(count(&server).await, 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn myself_a_429_then_success_returns_the_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(rate_limited())
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(json_answer("session/myself.json"))
+        .mount(&server)
+        .await;
+
+    let me = client_for(&server).myself().await.unwrap();
+
+    assert_eq!(me.display_name, "Ana Ruiz");
+    assert_eq!(count(&server).await, 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn search_first_page_retries_a_429_like_a_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(rate_limited())
+        .mount(&server)
+        .await;
+    let query = OpenIssuesQuery {
+        project_key: "CASE".into(),
+        type_ids: vec!["1".into()],
+    };
+
+    let error = client_for(&server)
+        .search_first_page(&query)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.status_code(), Some(429));
+    assert_eq!(count(&server).await, 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_transition_a_429_is_sent_once_and_returned() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .respond_with(rate_limited())
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .run_transition("CASE-3", "21")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.status_code(), Some(429));
+    assert_eq!(count(&server).await, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn myself_a_429_without_retry_after_is_returned_at_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).myself().await.unwrap_err();
+
+    assert_eq!(error.status_code(), Some(429));
+    assert_eq!(count(&server).await, 1);
+}
+
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Capture {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+    type Writer = Capture;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[tokio::test]
+async fn every_call_never_shows_the_token_or_the_basic_value() {
+    let capture = Capture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(capture.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/myself"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/CASE-3/transitions"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let unauthorised = jira.myself().await.unwrap_err();
+    let failed = jira.run_transition("CASE-3", "21").await.unwrap_err();
+
+    let shown = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let credentials = Credentials::new(
+        Site::parse(&server.uri(), LoopbackHttp::Allowed).unwrap(),
+        EMAIL,
+        Token::new(TOKEN),
+    );
+    let everything = [
+        shown,
+        format!("{unauthorised} {unauthorised:?} {failed} {failed:?}"),
+        format!("{credentials:?} {jira:?}"),
+    ]
+    .join("\n");
+    assert!(!everything.contains(TOKEN));
+    assert!(!everything.contains(&STANDARD.encode(format!("{EMAIL}:{TOKEN}"))));
+    assert!(everything.contains("Token(***)"));
+}
+
+#[tokio::test]
+async fn every_call_sends_the_site_in_the_authority_only() {
+    let server = MockServer::start().await;
+    Mock::given(move |request: &Request| request.url.path().starts_with("/rest/api/3/"))
+        .respond_with(json_answer("session/myself.json"))
+        .mount(&server)
+        .await;
+
+    client_for(&server).myself().await.unwrap();
+
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].url.query().is_none());
+}

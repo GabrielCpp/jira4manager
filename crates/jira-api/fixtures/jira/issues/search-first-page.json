@@ -1,0 +1,33 @@
+{
+  "isLast": false,
+  "nextPageToken": "Ci0xMDAwMw==",
+  "issues": [
+    {
+      "id": "10031",
+      "key": "CASE-3",
+      "fields": {
+        "summary": "Reassign a case from the review queue",
+        "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+        "issuetype": {"id": "10005", "name": "Story", "hierarchyLevel": 0, "subtask": false},
+        "priority": {"id": "2", "name": "High"},
+        "assignee": null,
+        "labels": ["j4m-first"],
+        "updated": "2026-11-20T09:15:00.000+0000"
+      }
+    },
+    {
+      "id": "10030",
+      "key": "CASE-2",
+      "fields": {
+        "summary": "Retire the fax intake",
+        "status": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+        "issuetype": {"id": "10006", "name": "Task", "hierarchyLevel": 0, "subtask": false},
+        "priority": {"id": "3", "name": "Medium"},
+        "assignee": {"accountId": "5b10ac8d82e05b22cc7d4ef5", "displayName": "Ana Ruiz"},
+        "parent": {"key": "CASE-1"},
+        "labels": [],
+        "updated": "2026-11-19T16:40:00.000+0000"
+      }
+    }
+  ]
+}

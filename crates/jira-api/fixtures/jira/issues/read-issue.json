@@ -1,0 +1,15 @@
+{
+  "id": "10031",
+  "key": "CASE-3",
+  "fields": {
+    "summary": "Reassign a case from the review queue",
+    "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+    "description": {
+      "type": "doc",
+      "version": 1,
+      "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Move a case to another queue without losing its history."}]}
+      ]
+    }
+  }
+}
