@@ -77,7 +77,8 @@ pub enum IssuesState {
     Loading,
     Rows {
         rows: Vec<RowView>,
-        more_than_page: bool,
+        cap_notice: bool,
+        error: Option<String>,
     },
     Empty,
     Failed(String),

@@ -218,6 +218,13 @@ impl CoreHarness {
         }
     }
 
+    pub fn settle_until(&self, reached: impl Fn(&Snapshot) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reached(&self.handle.latest()) && Instant::now() < deadline {
+            self.settle();
+        }
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         self.handle.latest()

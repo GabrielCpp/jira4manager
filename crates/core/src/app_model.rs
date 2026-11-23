@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use adf::to_view;
 use jira_api::{
-    Credentials, IssueDetail, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself, Project,
-    Site, SiteError, Token, Transition,
+    Credentials, IssueDetail, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself,
+    OpenIssuesQuery, Project, Site, SiteError, Token, Transition,
 };
 
 use crate::check::CheckFailure;
@@ -16,7 +16,7 @@ use crate::snapshot::{
     Snapshot,
 };
 use crate::state::detail::{Pane, ReadState};
-use crate::state::issues::{IssueCache, IssuesLoad, IssuesState};
+use crate::state::issues::{Appended, IssueCache, IssueList, IssuesLoad, IssuesState, Paging};
 use crate::state::messages::Messages;
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -37,9 +37,15 @@ pub enum DeleteReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextPage {
+    pub query: OpenIssuesQuery,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuesPage {
     pub rows: Vec<IssueRow>,
-    pub more: bool,
+    pub next: Option<NextPage>,
 }
 
 pub enum Msg {
@@ -116,6 +122,13 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
+    LoadMoreIssues {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        next: NextPage,
+    },
+    StopIssues,
     ReadIssue {
         epoch: u64,
         key: String,
@@ -204,6 +217,15 @@ impl AppModel {
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
+        let was_main = self.place == Place::Main;
+        let mut cmds = self.apply(msg);
+        if was_main && self.place != Place::Main {
+            cmds.push(Cmd::StopIssues);
+        }
+        cmds
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Cmd> {
         match msg {
             Msg::Boot => self.boot(),
             Msg::Intent(intent) => self.intent(intent),
@@ -686,11 +708,11 @@ impl AppModel {
         self.current = Some(key.to_string());
         self.pane = None;
         let (shown, state) = match self.cache.earlier(key) {
-            Some((earlier, page)) => (
+            Some((earlier, list)) => (
                 Some(earlier),
                 IssuesState::Rows {
-                    rows: page.rows.clone(),
-                    more: page.more,
+                    list: list.clone(),
+                    paging: Paging::Complete,
                 },
             ),
             None => (None, IssuesState::Loading),
@@ -712,11 +734,32 @@ impl AppModel {
         let Some(load) = self.issues.as_ref() else {
             return Vec::new();
         };
-        if self.place != Place::Main || !matches!(load.state, IssuesState::Failed(_)) {
+        if self.place != Place::Main {
             return Vec::new();
         }
         let project = load.project.clone();
-        self.start_project(&project)
+        match load.state {
+            IssuesState::Failed(_) => self.start_project(&project),
+            IssuesState::Rows {
+                paging: Paging::Failed(_),
+                ..
+            } => {
+                let generation = self.next_generation();
+                self.pane = None;
+                self.issues = Some(IssuesLoad {
+                    project: project.clone(),
+                    generation,
+                    shown: None,
+                    state: IssuesState::Loading,
+                });
+                vec![Cmd::LoadIssues {
+                    epoch: self.epoch,
+                    project,
+                    generation,
+                }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn issues_loaded(
@@ -732,29 +775,53 @@ impl AppModel {
         let Some(load) = self.issues.as_mut() else {
             return Vec::new();
         };
-        if load.project != project {
+        if load.project != project || load.generation != generation {
             return Vec::new();
         }
+        let first = load.shown != Some(generation);
         match result {
             Err(error) => {
-                if load.generation != generation {
-                    return Vec::new();
+                let text = copy::load_failed("issues", &error);
+                if first {
+                    load.shown = Some(generation);
+                    load.state = IssuesState::Failed(text);
+                } else if let IssuesState::Rows { paging, .. } = &mut load.state {
+                    *paging = Paging::Failed(text);
                 }
-                load.shown = Some(generation);
-                load.state = IssuesState::Failed(copy::load_failed("issues", &error));
                 Vec::new()
             }
             Ok(page) => {
-                if load.shown.is_some_and(|shown| generation < shown) {
-                    return Vec::new();
-                }
-                load.shown = Some(generation);
-                load.state = IssuesState::Rows {
-                    rows: page.rows.clone(),
-                    more: page.more,
+                let mut list = if first {
+                    IssueList::default()
+                } else {
+                    match std::mem::replace(&mut load.state, IssuesState::Loading) {
+                        IssuesState::Rows { list, .. } => list,
+                        other => {
+                            load.state = other;
+                            return Vec::new();
+                        }
+                    }
                 };
-                self.cache.remember(project, generation, page);
-                self.persist_choice(project)
+                let (paging, mut cmds) = match list.append(page) {
+                    Appended::Next(next) => (
+                        Paging::Fetching,
+                        vec![Cmd::LoadMoreIssues {
+                            epoch,
+                            project: project.to_string(),
+                            generation,
+                            next,
+                        }],
+                    ),
+                    Appended::Complete => (Paging::Complete, Vec::new()),
+                    Appended::Capped => (Paging::Capped, Vec::new()),
+                };
+                load.shown = Some(generation);
+                self.cache.remember(project, generation, &list);
+                load.state = IssuesState::Rows { list, paging };
+                if first {
+                    cmds.extend(self.persist_choice(project));
+                }
+                cmds
             }
         }
     }
@@ -776,13 +843,13 @@ impl AppModel {
             return Vec::new();
         }
         let Some(IssuesLoad {
-            state: IssuesState::Rows { rows, .. },
+            state: IssuesState::Rows { list, .. },
             ..
         }) = &self.issues
         else {
             return Vec::new();
         };
-        let Some(row) = rows.iter().find(|row| row.key == key).cloned() else {
+        let Some(row) = list.rows().iter().find(|row| row.key == key).cloned() else {
             return Vec::new();
         };
         if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
@@ -936,13 +1003,11 @@ impl AppModel {
                 let status = read.fields.status;
                 self.cache.set_status(key, &status);
                 if let Some(IssuesLoad {
-                    state: IssuesState::Rows { rows, .. },
+                    state: IssuesState::Rows { list, .. },
                     ..
                 }) = self.issues.as_mut()
                 {
-                    for row in rows.iter_mut().filter(|row| row.key == key) {
-                        row.fields.status = status.clone();
-                    }
+                    list.set_status(key, &status);
                 }
                 let epoch = self.epoch;
                 match self.pane.as_mut().filter(|pane| pane.key == key) {
@@ -1015,9 +1080,14 @@ impl AppModel {
                 state: match &load.state {
                     IssuesState::Loading => IssuesShown::Loading,
                     IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
-                    IssuesState::Rows { rows, .. } if rows.is_empty() => IssuesShown::Empty,
-                    IssuesState::Rows { rows, more } => IssuesShown::Rows {
-                        rows: rows
+                    IssuesState::Rows { list, paging }
+                        if list.is_empty() && *paging == Paging::Complete =>
+                    {
+                        IssuesShown::Empty
+                    }
+                    IssuesState::Rows { list, paging } => IssuesShown::Rows {
+                        rows: list
+                            .rows()
                             .iter()
                             .map(|row| RowView {
                                 key: row.key.clone(),
@@ -1027,7 +1097,11 @@ impl AppModel {
                                 saving: self.changes.get(&row.key).is_some(),
                             })
                             .collect(),
-                        more_than_page: *more,
+                        cap_notice: *paging == Paging::Capped,
+                        error: match paging {
+                            Paging::Failed(text) => Some(text.clone()),
+                            _ => None,
+                        },
                     },
                 },
             });

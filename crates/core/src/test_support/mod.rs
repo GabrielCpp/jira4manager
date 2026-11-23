@@ -1,9 +1,11 @@
 mod clock;
 mod harness;
+mod issues;
 mod stores;
 
 pub use clock::ManualClock;
 pub use harness::{CoreHarness, FakeConnector, HarnessBuilder};
+pub use issues::{jira_with_open_issues, open_issue_order, searches};
 pub use stores::{FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall};
 
 pub const TEST_SITE: &str = "https://acme-labs.atlassian.net";

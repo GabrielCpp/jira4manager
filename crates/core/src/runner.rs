@@ -1,13 +1,14 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{JiraApi, JiraError, OpenIssuesQuery};
+use jira_api::{JiraApi, JiraError, OpenIssuesQuery, SearchPage};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Origin};
+use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage, Origin};
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
 use crate::ports::{
@@ -71,9 +72,12 @@ impl Drop for CoreHandle {
     }
 }
 
+const SEARCH_ATTEMPTS: u32 = 4;
+
 struct Executor {
     ports: Ports,
     api: Mutex<Option<Arc<dyn JiraApi>>>,
+    paging: Mutex<Option<tokio::task::AbortHandle>>,
     messages: Sender<Msg>,
     events: Sender<CoreEvent>,
 }
@@ -97,6 +101,7 @@ impl Core {
         let executor = Arc::new(Executor {
             ports,
             api: Mutex::new(None),
+            paging: Mutex::new(None),
             messages: messages.clone(),
             events: event_tx,
         });
@@ -117,8 +122,7 @@ impl Core {
                 }
                 counter.fetch_add(1, Ordering::SeqCst);
                 for cmd in cmds {
-                    let executor = Arc::clone(&executor);
-                    tokio::spawn(async move { executor.execute(cmd).await });
+                    executor.dispatch(cmd);
                 }
             }
         };
@@ -144,6 +148,37 @@ fn keychain_task(
 }
 
 impl Executor {
+    fn dispatch(self: &Arc<Self>, cmd: Cmd) {
+        let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadMoreIssues { .. });
+        if matches!(cmd, Cmd::StopIssues) {
+            self.stop_paging();
+            return;
+        }
+        let executor = Arc::clone(self);
+        let handle = tokio::spawn(async move { executor.execute(cmd).await });
+        if pages {
+            let previous = self
+                .paging
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(handle.abort_handle());
+            if let Some(previous) = previous {
+                previous.abort();
+            }
+        }
+    }
+
+    fn stop_paging(&self) {
+        let held = self
+            .paging
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(held) = held {
+            held.abort();
+        }
+    }
+
     fn send(&self, msg: Msg) {
         let _ = self.messages.try_send(msg);
     }
@@ -192,13 +227,18 @@ impl Executor {
                 generation,
             } => {
                 let result = self.open_issues(&project).await;
-                self.send(Msg::IssuesLoaded {
-                    epoch,
-                    project,
-                    generation,
-                    result,
-                });
+                self.send_issues(epoch, project, generation, result);
             }
+            Cmd::LoadMoreIssues {
+                epoch,
+                project,
+                generation,
+                next,
+            } => {
+                let result = self.issues_page(&next).await;
+                self.send_issues(epoch, project, generation, result);
+            }
+            Cmd::StopIssues => self.stop_paging(),
             Cmd::ReadIssue {
                 epoch,
                 key,
@@ -258,6 +298,21 @@ impl Executor {
                 let _ = self.events.try_send(CoreEvent::OpenUrl(url));
             }
         }
+    }
+
+    fn send_issues(
+        &self,
+        epoch: u64,
+        project: String,
+        generation: u64,
+        result: Result<IssuesPage, JiraError>,
+    ) {
+        self.send(Msg::IssuesLoaded {
+            epoch,
+            project,
+            generation,
+            result,
+        });
     }
 
     async fn check_account(&self, credentials: &jira_api::Credentials, origin: Origin) {
@@ -367,18 +422,57 @@ impl Executor {
         if type_ids.is_empty() {
             return Ok(IssuesPage {
                 rows: Vec::new(),
-                more: false,
+                next: None,
             });
         }
         let query = OpenIssuesQuery {
             project_key: project.to_string(),
             type_ids,
         };
-        let page = self.race(api.search_first_page(&query)).await?;
-        let more = page.has_more();
-        Ok(IssuesPage {
-            rows: page.issues,
-            more,
+        let page = self.search_with_wait(&api, &query, None).await?;
+        Ok(issues_page_of(page, &query))
+    }
+
+    async fn issues_page(&self, next: &NextPage) -> Result<IssuesPage, JiraError> {
+        let api = self.api()?;
+        let page = self
+            .search_with_wait(&api, &next.query, Some(&next.token))
+            .await?;
+        Ok(issues_page_of(page, &next.query))
+    }
+
+    async fn search_with_wait(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &OpenIssuesQuery,
+        token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let mut attempt = 1;
+        loop {
+            match self.race(api.search_page(query, token)).await {
+                Err(JiraError::RateLimited {
+                    retry_after: Some(seconds),
+                }) if attempt < SEARCH_ATTEMPTS => {
+                    self.ports.clock.sleep(Duration::from_secs(seconds)).await;
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
+    }
+}
+
+fn issues_page_of(page: SearchPage, query: &OpenIssuesQuery) -> IssuesPage {
+    let next = if page.continues() {
+        page.next_page_token.map(|token| NextPage {
+            query: query.clone(),
+            token,
         })
+    } else {
+        None
+    };
+    IssuesPage {
+        rows: page.issues,
+        next,
     }
 }

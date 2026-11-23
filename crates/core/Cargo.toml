@@ -27,6 +27,7 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+jira4manager-core = { path = ".", features = ["test-support"] }
 jira-api = { workspace = true, features = ["fake"] }
 serde_json.workspace = true
 tempfile.workspace = true

@@ -3503,6 +3503,7 @@ dependencies = [
  "directories",
  "futures",
  "jira-api",
+ "jira4manager-core",
  "keyring",
  "serde",
  "serde_json",

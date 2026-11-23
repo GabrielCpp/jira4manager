@@ -1,45 +1,46 @@
 use jira_api::{
-    IssueRow, IssueStatus, IssueType, JiraError, LoopbackHttp, Project, RowFields, Site, Status,
-    StatusFields,
+    IssueRow, IssueStatus, JiraError, LoopbackHttp, OpenIssuesQuery, Project, Site, StatusFields,
 };
 
-use super::{AppModel, IssuesPage, Msg};
+use super::{AppModel, Cmd, IssuesPage, Msg, NextPage};
 use crate::snapshot::{HeaderView, Intent, IssuesState as Shown, MainView, ProjectsView, Screen};
-
-fn status(name: &str) -> Status {
-    Status {
-        id: name.to_string(),
-        name: name.to_string(),
-        status_category: None,
-    }
-}
+use crate::test_rows::{row_with, status};
 
 fn row(key: &str, status_name: &str) -> IssueRow {
-    IssueRow {
-        key: key.to_string(),
-        fields: RowFields {
-            summary: format!("Summary of {key}"),
-            status: status(status_name),
-            issuetype: IssueType {
-                id: "1".to_string(),
-                name: "Task".to_string(),
-                hierarchy_level: None,
-                subtask: false,
-            },
-            priority: None,
-            assignee: None,
-            parent: None,
-            labels: Vec::new(),
-            updated: String::new(),
-        },
-    }
+    row_with(key, &format!("Summary of {key}"), status_name)
 }
 
 fn page(keys: &[&str]) -> IssuesPage {
     IssuesPage {
         rows: keys.iter().map(|key| row(key, "To Do")).collect(),
-        more: false,
+        next: None,
     }
+}
+
+fn token(value: &str) -> NextPage {
+    NextPage {
+        query: OpenIssuesQuery {
+            project_key: "A".to_string(),
+            type_ids: vec!["1".to_string()],
+        },
+        token: value.to_string(),
+    }
+}
+
+fn paged(keys: &[&str], next: &str) -> IssuesPage {
+    IssuesPage {
+        next: Some(token(next)),
+        ..page(keys)
+    }
+}
+
+fn answered(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) -> Vec<Cmd> {
+    model.update(Msg::IssuesLoaded {
+        epoch: model.epoch,
+        project: project.to_string(),
+        generation,
+        result: Ok(page),
+    })
 }
 
 fn project(key: &str, name: &str) -> Project {
@@ -261,16 +262,17 @@ fn a_late_answer_for_a_project_the_user_left_changes_nothing_and_leaves_it_unvis
 }
 
 #[test]
-fn going_back_to_a_project_shows_its_first_answer_and_then_its_second() {
+fn going_back_to_a_project_drops_the_answer_of_its_earlier_visit() {
     let mut model = model();
     select(&mut model, "B");
     select(&mut model, "A");
-    answer_shows(&mut model, "A", 1, &["A-1"]);
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
     answer_shows(&mut model, "A", 3, &["A-1", "A-2"]);
 }
 
 #[test]
-fn going_back_to_a_project_drops_the_first_answer_when_the_second_landed_first() {
+fn going_back_to_a_project_drops_the_earlier_answer_when_the_new_one_landed_first() {
     let mut model = model();
     select(&mut model, "B");
     select(&mut model, "A");
@@ -331,4 +333,153 @@ fn selecting_the_current_project_sends_no_read() {
     }));
     assert!(cmds.is_empty());
     assert_eq!(keys(&model), ["A-1"]);
+}
+
+#[test]
+fn a_page_of_the_current_load_with_a_token_asks_for_the_next_page_with_that_token() {
+    let mut model = model();
+
+    let cmds = answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+
+    let [
+        Cmd::LoadMoreIssues {
+            project,
+            generation,
+            next,
+            ..
+        },
+    ] = cmds.as_slice()
+    else {
+        panic!("expected one LoadMoreIssues, got {} commands", cmds.len());
+    };
+    assert_eq!((project.as_str(), *generation), ("A", 1));
+    assert_eq!(next, &token("t2"));
+    assert_eq!(keys(&model), ["A-1"]);
+}
+
+#[test]
+fn a_page_of_an_older_generation_changes_nothing_and_asks_for_nothing() {
+    let mut model = model();
+    select(&mut model, "B");
+    select(&mut model, "A");
+    answered(&mut model, "A", 3, paged(&["A-1"], "t2"));
+    let before = main(&model);
+
+    let cmds = answered(&mut model, "A", 1, paged(&["A-9"], "old"));
+
+    assert_eq!(cmds.len(), 0);
+    assert_eq!(main(&model), before);
+}
+
+#[test]
+fn a_page_after_sign_out_changes_nothing_and_asks_for_nothing() {
+    let mut model = model();
+    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+    let epoch = model.epoch;
+    model.update(Msg::Intent(Intent::SignOut));
+
+    let cmds = model.update(Msg::IssuesLoaded {
+        epoch,
+        project: "A".to_string(),
+        generation: 1,
+        result: Ok(paged(&["A-2"], "t3")),
+    });
+
+    assert_eq!(cmds.len(), 0);
+    assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
+}
+
+#[test]
+fn an_error_before_the_first_page_is_a_failed_list() {
+    let mut model = model();
+
+    refuse(&mut model, "A", 1);
+
+    assert!(matches!(shown(&model), (_, Shown::Failed(_))));
+}
+
+#[test]
+fn an_error_after_the_first_page_keeps_the_rows_and_shows_the_error() {
+    let mut model = model();
+    answered(&mut model, "A", 1, paged(&["A-1", "A-2"], "t2"));
+
+    refuse(&mut model, "A", 1);
+
+    match shown(&model).1 {
+        Shown::Rows {
+            rows,
+            cap_notice,
+            error,
+        } => {
+            assert_eq!(rows.len(), 2);
+            assert!(!cap_notice);
+            assert!(error.is_some_and(|text| text.contains("500")));
+        }
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn trying_again_after_a_later_error_clears_rows_and_pane_and_loads_from_page_one() {
+    let mut model = model();
+    answered(&mut model, "A", 1, paged(&["A-1", "A-2"], "t2"));
+    model.update(Msg::Intent(Intent::SelectIssue {
+        key: "A-1".to_string(),
+    }));
+    refuse(&mut model, "A", 1);
+
+    let cmds = model.update(Msg::Intent(Intent::RetryIssues));
+
+    assert!(matches!(
+        cmds.as_slice(),
+        [Cmd::LoadIssues { project, .. }] if project == "A"
+    ));
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+    assert!(main(&model).pane.is_none());
+}
+
+#[test]
+fn an_update_that_leaves_main_stops_the_paging() {
+    let mut model = model();
+    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+
+    let cmds = model.update(Msg::Intent(Intent::SignOut));
+
+    assert!(cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues)));
+}
+
+#[test]
+fn an_update_that_stays_in_main_does_not_stop_the_paging() {
+    let mut model = model();
+
+    let cmds = answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+
+    assert!(!cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues)));
+}
+
+#[test]
+fn a_capped_list_shows_the_notice_and_its_interim_rows_do_not() {
+    let mut model = model();
+    let many: Vec<String> = (1..=1000).map(|n| format!("A-{n}")).collect();
+    let names: Vec<&str> = many.iter().map(String::as_str).collect();
+
+    let cmds = answered(&mut model, "A", 1, paged(&names, "t2"));
+    assert_eq!(cmds.len(), 0);
+    assert!(matches!(
+        shown(&model).1,
+        Shown::Rows {
+            cap_notice: true,
+            ..
+        }
+    ));
+
+    select(&mut model, "B");
+    select(&mut model, "A");
+    assert!(matches!(
+        shown(&model).1,
+        Shown::Rows {
+            cap_notice: false,
+            ..
+        }
+    ));
 }

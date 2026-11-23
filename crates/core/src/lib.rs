@@ -8,6 +8,8 @@ pub mod snapshot;
 mod app_model;
 mod check;
 mod state;
+#[cfg(test)]
+mod test_rows;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;

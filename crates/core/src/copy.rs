@@ -19,7 +19,7 @@ pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";
 pub const NO_PROJECT: &str = "There is no project to browse.";
 pub const NO_OPEN_ISSUES: &str = "This project has no open standard issues.";
-pub const FIRST_100: &str = "Showing the first 100 open issues.";
+pub const FIRST_1000: &str = "Showing the first 1,000 open issues.";
 pub const NO_DESCRIPTION: &str = "No description";
 pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
@@ -54,6 +54,7 @@ pub fn signed_in(host: &str, display_name: &str) -> String {
 pub fn failure_detail(error: &JiraError) -> String {
     match error {
         JiraError::Status { code, .. } => format!("HTTP {code}"),
+        JiraError::RateLimited { .. } => "HTTP 429".to_string(),
         JiraError::Unreachable | JiraError::NoSuchHost => COULD_NOT_REACH.to_string(),
         JiraError::Decode(_) => "HTTP 200, Jira's answer could not be read".to_string(),
     }

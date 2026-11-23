@@ -32,17 +32,6 @@ fn issues_state(harness: &CoreHarness) -> IssuesState {
     issues_view(harness).state
 }
 
-fn loaded_state(harness: &CoreHarness) -> IssuesState {
-    for _ in 0..100 {
-        let state = issues_state(harness);
-        if state != IssuesState::Loading {
-            return state;
-        }
-        harness.settle();
-    }
-    issues_state(harness)
-}
-
 fn rows(harness: &CoreHarness) -> Vec<RowView> {
     match issues_state(harness) {
         IssuesState::Rows { rows, .. } => rows,
@@ -202,40 +191,6 @@ fn the_first_page_reads_the_types_then_searches_open_standard_issues() {
             "CASE-2", "CASE-1", "CASE-5", "CASE-7", "CASE-3", "CASE-4", "CASE-8"
         ]
     );
-}
-
-#[test]
-fn a_hundred_and_one_open_issues_show_a_hundred_rows_and_the_first_100_line() {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 101);
-    let harness = signed_in_to(&fake);
-    match loaded_state(&harness) {
-        IssuesState::Rows {
-            rows,
-            more_than_page,
-        } => {
-            assert_eq!(rows.len(), 100);
-            assert!(more_than_page);
-        }
-        other => panic!("expected rows, got {other:?}"),
-    }
-}
-
-#[test]
-fn exactly_a_hundred_open_issues_show_no_first_100_line() {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 100);
-    let harness = signed_in_to(&fake);
-    match loaded_state(&harness) {
-        IssuesState::Rows {
-            rows,
-            more_than_page,
-        } => {
-            assert_eq!(rows.len(), 100);
-            assert!(!more_than_page);
-        }
-        other => panic!("expected rows, got {other:?}"),
-    }
 }
 
 #[test]

@@ -490,11 +490,13 @@ fn a_confirmed_change_is_read_back_and_shown_in_the_row_and_the_pane() {
             call: Call::RunTransition,
             target: "CASE-3".to_string(),
             detail: "21".to_string(),
+            token: None,
         },
         Recorded {
             call: Call::ReadStatus,
             target: "CASE-3".to_string(),
             detail: String::new(),
+            token: None,
         },
     ];
     assert_eq!(writes, expected);
