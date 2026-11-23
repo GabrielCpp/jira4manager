@@ -471,11 +471,7 @@ impl AppModel {
         cmds
     }
 
-    fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
-        self.epoch += 1;
-        self.place = Place::SignIn;
-        self.session = None;
-        self.signing_out = false;
+    fn forget_project_state(&mut self) {
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
@@ -483,6 +479,14 @@ impl AppModel {
         self.filters.reset();
         self.pane = None;
         self.highlight = None;
+    }
+
+    fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
+        self.epoch += 1;
+        self.place = Place::SignIn;
+        self.session = None;
+        self.signing_out = false;
+        self.forget_project_state();
         self.pending = None;
         self.restore_project = None;
         self.changes.clear();
@@ -534,13 +538,7 @@ impl AppModel {
             persist,
             token,
         });
-        self.projects = ProjectsState::Loading;
-        self.current = None;
-        self.issues = None;
-        self.memories.clear();
-        self.filters.reset();
-        self.pane = None;
-        self.highlight = None;
+        self.forget_project_state();
         self.changes.clear();
         self.form.error = None;
         self.form.mark = Mark::None;
