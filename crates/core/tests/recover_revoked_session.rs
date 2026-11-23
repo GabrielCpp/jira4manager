@@ -499,3 +499,39 @@ fn pressing_sign_in_clears_the_stopped_message_and_the_mark_while_the_check_is_o
     harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
     assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
 }
+
+#[test]
+fn a_401_on_the_relaunch_first_issue_page_uses_the_same_wording_and_removal() {
+    let jira = FakeJira::mockup_world();
+    jira.refuse_next(Call::Search, 401);
+    let harness = relaunched(&jira, Some("CASE"));
+    let view = assert_revoked_screen(&harness);
+    assert_eq!(view.token_reset, 1);
+    assert_token_removed_once(&harness);
+    assert_eq!(requests_of(&jira, Call::Projects).len(), 1);
+    assert_eq!(searches(&jira).len(), 1);
+}
+
+#[test]
+fn a_401_on_the_first_project_page_asks_for_no_later_page() {
+    let jira = FakeJira::mockup_world();
+    scenarios::apply(&jira, "alpha-to-zulu").unwrap();
+    jira.refuse_next(Call::Projects, 401);
+    let harness = started(&jira);
+    harness.sign_in();
+    assert_revoked_screen(&harness);
+    assert_token_removed_once(&harness);
+    harness.advance(Duration::from_secs(60));
+    let pages = |jira: &FakeJira| -> Vec<String> {
+        requests_of(jira, Call::Projects)
+            .into_iter()
+            .map(|request| request.detail)
+            .collect()
+    };
+    assert_eq!(pages(&jira), ["startAt=0"]);
+    sign_in_again(&harness);
+    assert_eq!(
+        pages(&jira),
+        ["startAt=0", "startAt=0", "startAt=100", "startAt=200"]
+    );
+}
