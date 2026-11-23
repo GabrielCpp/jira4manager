@@ -182,15 +182,15 @@ impl HarnessBuilder {
     }
 }
 
-fn launch(
-    jira: FakeJira,
-    keychain: Arc<FakeCredentialStore>,
-    config: Arc<MemoryConfig>,
-    clock: Arc<ManualClock>,
-    connector: Arc<FakeConnector>,
+#[must_use]
+pub fn start_core(
+    keychain: &Arc<FakeCredentialStore>,
+    config: &Arc<MemoryConfig>,
+    clock: &Arc<ManualClock>,
+    connector: &Arc<FakeConnector>,
     debug: Option<DebugSession>,
-) -> CoreHarness {
-    let handle = Core::start(Ports {
+) -> CoreHandle {
+    Core::start(Ports {
         connector: connector.clone(),
         credentials: keychain.clone(),
         config: config.clone(),
@@ -199,7 +199,18 @@ fn launch(
             session: debug,
             config_dir: None,
         },
-    });
+    })
+}
+
+fn launch(
+    jira: FakeJira,
+    keychain: Arc<FakeCredentialStore>,
+    config: Arc<MemoryConfig>,
+    clock: Arc<ManualClock>,
+    connector: Arc<FakeConnector>,
+    debug: Option<DebugSession>,
+) -> CoreHarness {
+    let handle = start_core(&keychain, &config, &clock, &connector, debug);
     let events = handle.events();
     let snapshots = handle.snapshots();
     let harness = CoreHarness {

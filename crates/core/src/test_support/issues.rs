@@ -8,11 +8,16 @@ pub fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
 }
 
 #[must_use]
-pub fn searches(jira: &FakeJira) -> Vec<Recorded> {
+pub fn requests_of(jira: &FakeJira, call: Call) -> Vec<Recorded> {
     jira.requests()
         .into_iter()
-        .filter(|request| request.call == Call::Search)
+        .filter(|request| request.call == call)
         .collect()
+}
+
+#[must_use]
+pub fn searches(jira: &FakeJira) -> Vec<Recorded> {
+    requests_of(jira, Call::Search)
 }
 
 #[must_use]

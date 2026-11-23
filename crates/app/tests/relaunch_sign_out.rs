@@ -170,12 +170,6 @@ fn sign_out_refused_stays_signed_in(cx: &mut TestAppContext) {
     assert_eq!(ui.message(), None);
 }
 
-fn zulu_world() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    scenarios::alpha_to_zulu(&fake);
-    fake
-}
-
 fn assert_zulu_open(ui: &mut Ui<'_>) {
     assert!(!ui.has("sign-in-form"));
     assert_eq!(ui.current_projects(), ["ZULU"]);
@@ -193,7 +187,7 @@ fn assert_zulu_open(ui: &mut Ui<'_>) {
 
 #[gpui::test]
 fn the_restore_and_sign_out_journey_over_two_relaunches(cx: &mut TestAppContext) {
-    let fake = zulu_world();
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     assert_eq!(ui.current_projects(), ["ALPHA"]);
@@ -240,7 +234,7 @@ fn a_sign_in_outcome_replaces_checking_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn nothing_of_the_first_project_shows_while_a_later_page_is_held(cx: &mut TestAppContext) {
-    let fake = zulu_world();
+    let fake = scenarios::alpha_to_zulu_world();
     let held = fake.hold_where(Call::Projects, "startAt=200");
     let mut ui = Setup::new()
         .jira(&fake)
@@ -257,7 +251,7 @@ fn nothing_of_the_first_project_shows_while_a_later_page_is_held(cx: &mut TestAp
 
 #[gpui::test]
 fn try_again_after_a_failed_relaunch_load_restores_the_saved_project(cx: &mut TestAppContext) {
-    let fake = zulu_world();
+    let fake = scenarios::alpha_to_zulu_world();
     fake.fail_where(Call::Projects, "startAt=100", http_error(503));
     let mut ui = Setup::new()
         .jira(&fake)
@@ -322,7 +316,7 @@ fn the_save_failure_shows_on_the_form_with_the_fields_kept(cx: &mut TestAppConte
 
 #[gpui::test]
 fn sign_out_is_busy_while_the_window_stays_live(cx: &mut TestAppContext) {
-    let fake = zulu_world();
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     let held = ui.rig.hold_keychain(StoreOp::Delete);
     ui.click("sign-out");
@@ -353,7 +347,7 @@ fn sign_out_is_busy_while_the_window_stays_live(cx: &mut TestAppContext) {
 fn a_refused_removal_keeps_the_session_and_shows_the_refusal_for_4_2_seconds(
     cx: &mut TestAppContext,
 ) {
-    let fake = zulu_world();
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Setup::new()
         .jira(&fake)
         .keychain(KeychainMode::RefusesDelete)
@@ -426,7 +420,7 @@ fn the_sign_out_control_is_present_with_the_pane_open(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn site_b_shows_nothing_of_site_a_and_back(cx: &mut TestAppContext) {
-    let site_a = zulu_world();
+    let site_a = scenarios::alpha_to_zulu_world();
     let site_b = FakeJira::mockup_world();
     scenarios::omega(&site_b);
     let mut ui = Setup::new()

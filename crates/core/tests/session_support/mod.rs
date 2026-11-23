@@ -4,7 +4,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use j4m_core::snapshot::{MessageView, PaneBody, PickerView, Screen, SignInView};
-use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
+use j4m_core::test_support::{CoreHarness, HarnessBuilder, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
@@ -28,12 +28,15 @@ pub fn saved_config(last_project: Option<&str>) -> Config {
     }
 }
 
-pub fn relaunched(jira: &FakeJira, last_project: Option<&str>) -> CoreHarness {
+pub fn saved_builder(jira: &FakeJira, last_project: Option<&str>) -> HarnessBuilder {
     CoreHarness::builder()
         .jira(jira.clone())
         .config(saved_config(last_project))
         .stored_token(TEST_TOKEN)
-        .start()
+}
+
+pub fn relaunched(jira: &FakeJira, last_project: Option<&str>) -> CoreHarness {
+    saved_builder(jira, last_project).start()
 }
 
 pub fn status_error(code: u16) -> JiraError {

@@ -292,8 +292,7 @@ fn start_refused_projects_with(cx: &mut TestAppContext, status: u16) -> Ui<'_> {
 
 #[gpui::test]
 fn projects_a_failure_on_a_later_page_shows_no_partial_list(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::alpha_to_zulu(&fake);
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Setup::new().jira(&fake).open(cx);
     let first_page = ui.rig.hold(Call::Projects);
     ui.sign_in();
@@ -329,8 +328,7 @@ fn projects_an_unreadable_answer_is_named_by_its_status(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn projects_try_again_restarts_at_the_first_page_and_fails_again_cleanly(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::alpha_to_zulu(&fake);
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.rig.jira.refuse_next(Call::Projects, 500);
     ui.sign_in();
@@ -531,8 +529,7 @@ fn projects_selecting_the_current_project_sends_nothing(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn projects_two_hundred_and_one_are_listed_and_the_last_one_is_selectable(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::alpha_to_zulu(&fake);
+    let fake = scenarios::alpha_to_zulu_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     let keys = ui.projects();
     assert_eq!(keys.len(), 201);

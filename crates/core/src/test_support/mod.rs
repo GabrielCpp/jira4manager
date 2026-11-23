@@ -4,8 +4,8 @@ mod issues;
 mod stores;
 
 pub use clock::ManualClock;
-pub use harness::{CoreHarness, FakeConnector, HarnessBuilder};
-pub use issues::{jira_with_open_issues, open_issue_order, searches};
+pub use harness::{CoreHarness, FakeConnector, HarnessBuilder, start_core};
+pub use issues::{jira_with_open_issues, open_issue_order, requests_of, searches};
 pub use stores::{
     FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall, StoreHold, StoreOp, arranged_stores,
 };

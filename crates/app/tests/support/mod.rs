@@ -16,9 +16,9 @@ use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold,
-    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
+    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, requests_of, start_core,
 };
-use j4m_core::{Config, Core, CoreHandle, DebugOverrides, Ports, View};
+use j4m_core::{Config, CoreHandle, View};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded};
 
@@ -45,24 +45,6 @@ pub struct Setup {
     unwritable: bool,
     other_sites: Vec<(String, FakeJira)>,
     holds: Vec<StoreOp>,
-}
-
-fn launch(
-    keychain: &Arc<FakeCredentialStore>,
-    config: &Arc<MemoryConfig>,
-    clock: &Arc<ManualClock>,
-    connector: &Arc<FakeConnector>,
-) -> CoreHandle {
-    Core::start(Ports {
-        connector: connector.clone(),
-        credentials: keychain.clone(),
-        config: config.clone(),
-        clock: clock.clone(),
-        overrides: DebugOverrides {
-            session: None,
-            config_dir: None,
-        },
-    })
 }
 
 pub fn none<T>(items: impl IntoIterator<Item = T>) {
@@ -165,7 +147,7 @@ impl Setup {
         ));
         let clock = Arc::new(ManualClock::new());
         let rig = Rig {
-            handle: Rc::new(launch(&keychain, &config, &clock, &connector)),
+            handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
             jira: self.jira,
             keychain,
             config,
@@ -215,11 +197,7 @@ impl Rig {
     }
 
     pub fn requests_of(&self, call: Call) -> Vec<Recorded> {
-        self.jira
-            .requests()
-            .into_iter()
-            .filter(|request| request.call == call)
-            .collect()
+        requests_of(&self.jira, call)
     }
 
     pub fn hold(&self, call: Call) -> Held {
@@ -248,7 +226,7 @@ impl Rig {
         } = self;
         drop(handle);
         let rig = Rig {
-            handle: Rc::new(launch(&keychain, &config, &clock, &connector)),
+            handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
             jira,
             keychain,
             config,

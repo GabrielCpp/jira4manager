@@ -36,6 +36,13 @@ pub fn with_projects(fake: &FakeJira, count: usize) {
     });
 }
 
+#[must_use]
+pub fn alpha_to_zulu_world() -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    alpha_to_zulu(&fake);
+    fake
+}
+
 pub fn alpha_to_zulu(fake: &FakeJira) {
     fake.with_world(|world| {
         world.issues.clear();
