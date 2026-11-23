@@ -737,29 +737,31 @@ impl AppModel {
         if self.place != Place::Main {
             return Vec::new();
         }
-        let project = load.project.clone();
-        match load.state {
-            IssuesState::Failed(_) => self.start_project(&project),
-            IssuesState::Rows {
-                paging: Paging::Failed(_),
-                ..
-            } => {
-                let generation = self.next_generation();
-                self.pane = None;
-                self.issues = Some(IssuesLoad {
-                    project: project.clone(),
-                    generation,
-                    shown: None,
-                    state: IssuesState::Loading,
-                });
-                vec![Cmd::LoadIssues {
-                    epoch: self.epoch,
-                    project,
-                    generation,
-                }]
-            }
-            _ => Vec::new(),
+        let retryable = matches!(
+            load.state,
+            IssuesState::Failed(_)
+                | IssuesState::Rows {
+                    paging: Paging::Failed(_),
+                    ..
+                }
+        );
+        if !retryable {
+            return Vec::new();
         }
+        let project = load.project.clone();
+        let generation = self.next_generation();
+        self.pane = None;
+        self.issues = Some(IssuesLoad {
+            project: project.clone(),
+            generation,
+            shown: None,
+            state: IssuesState::Loading,
+        });
+        vec![Cmd::LoadIssues {
+            epoch: self.epoch,
+            project,
+            generation,
+        }]
     }
 
     fn issues_loaded(
@@ -780,8 +782,13 @@ impl AppModel {
         }
         let first = load.shown != Some(generation);
         match result {
+            Err(error) if error.status_code() == Some(401) => {
+                load.shown = Some(generation);
+                load.state = IssuesState::Cleared;
+                Vec::new()
+            }
             Err(error) => {
-                let text = copy::load_failed("issues", &error);
+                let text = copy::issues_failure_line(&error);
                 if first {
                     load.shown = Some(generation);
                     load.state = IssuesState::Failed(text);
@@ -790,6 +797,16 @@ impl AppModel {
                 }
                 Vec::new()
             }
+            Ok(page) if first && page.rows.is_empty() && page.next.is_some() => page
+                .next
+                .map(|next| Cmd::LoadMoreIssues {
+                    epoch,
+                    project: project.to_string(),
+                    generation,
+                    next,
+                })
+                .into_iter()
+                .collect(),
             Ok(page) => {
                 let mut list = if first {
                     IssueList::default()
@@ -1046,11 +1063,21 @@ impl AppModel {
                 form_revision: self.form.revision,
                 token_reset: self.form.token_reset,
             }),
-            Place::Main => Screen::Main(self.main_view()),
+            Place::Main => Screen::Main(Box::new(self.main_view())),
         };
         Snapshot {
             screen,
             message: self.messages.view(),
+        }
+    }
+
+    fn project_name(&self, key: &str) -> String {
+        match &self.projects {
+            ProjectsState::Loaded(list) => list
+                .iter()
+                .find(|project| project.key == key)
+                .map_or_else(|| key.to_string(), |project| project.name.clone()),
+            _ => key.to_string(),
         }
     }
 
@@ -1077,8 +1104,10 @@ impl AppModel {
             .filter(|_| listed)
             .map(|load| IssuesView {
                 project_key: load.project.clone(),
+                project_name: self.project_name(&load.project),
                 state: match &load.state {
                     IssuesState::Loading => IssuesShown::Loading,
+                    IssuesState::Cleared => IssuesShown::Cleared,
                     IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
                     IssuesState::Rows { list, paging }
                         if list.is_empty() && *paging == Paging::Complete =>
@@ -1098,6 +1127,7 @@ impl AppModel {
                             })
                             .collect(),
                         cap_notice: *paging == Paging::Capped,
+                        loading_more: *paging == Paging::Fetching,
                         error: match paging {
                             Paging::Failed(text) => Some(text.clone()),
                             _ => None,

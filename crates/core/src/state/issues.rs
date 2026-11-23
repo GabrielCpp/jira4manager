@@ -71,6 +71,7 @@ pub enum IssuesState {
     Loading,
     Rows { list: IssueList, paging: Paging },
     Failed(String),
+    Cleared,
 }
 
 #[derive(Debug, Clone)]

@@ -123,10 +123,7 @@ impl Shell {
     }
 
     fn pane_open(&self) -> bool {
-        matches!(
-            &self.snapshot.screen,
-            Screen::Main(MainView { pane: Some(_), .. })
-        )
+        matches!(&self.snapshot.screen, Screen::Main(main) if main.pane.is_some())
     }
 
     fn main_area(&self, main: &MainView, cx: &gpui::App) -> impl IntoElement {

@@ -16,7 +16,6 @@ pub const PROJECTS: &str = "Projects";
 pub const LOADING_PROJECTS: &str = "Loading projects";
 pub const TRY_AGAIN: &str = "Try again";
 pub const RETRY: &str = "Retry";
-pub const LOADING_ISSUES: &str = "Loading issues";
 pub const SAVING: &str = "Saving";
 pub const LOADING_ISSUE: &str = "Loading the issue";
 pub const CLOSE: &str = "Close";

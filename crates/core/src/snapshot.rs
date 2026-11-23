@@ -10,7 +10,7 @@ pub struct Snapshot {
 pub enum Screen {
     Checking,
     SignIn(SignInView),
-    Main(MainView),
+    Main(Box<MainView>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +69,7 @@ pub struct ProjectEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuesView {
     pub project_key: String,
+    pub project_name: String,
     pub state: IssuesState,
 }
 
@@ -78,10 +79,12 @@ pub enum IssuesState {
     Rows {
         rows: Vec<RowView>,
         cap_notice: bool,
+        loading_more: bool,
         error: Option<String>,
     },
     Empty,
     Failed(String),
+    Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

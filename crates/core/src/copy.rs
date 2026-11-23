@@ -18,7 +18,10 @@ pub const SIGNED_OUT: &str = "Signed out. The API token was removed from the key
 pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";
 pub const NO_PROJECT: &str = "There is no project to browse.";
-pub const NO_OPEN_ISSUES: &str = "This project has no open standard issues.";
+pub const ISSUES_FAILED: &str = "Issues could not be loaded";
+pub const ISSUES_NOT_REACHED: &str = "Could not reach Jira.";
+pub const DONE_NOT_LISTED: &str = "Issues in a done status are not listed.";
+pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const FIRST_1000: &str = "Showing the first 1,000 open issues.";
 pub const NO_DESCRIPTION: &str = "No description";
 pub const UNSUPPORTED: &str = "Unsupported content";
@@ -61,6 +64,27 @@ pub fn failure_detail(error: &JiraError) -> String {
 }
 
 #[must_use]
+pub fn loading_issues_in(name: &str) -> String {
+    format!("Loading issues in {name}…")
+}
+
+#[must_use]
+pub fn no_open_issues_in(name: &str) -> String {
+    format!("No open issues in {name}")
+}
+
+#[must_use]
+pub fn issues_failure_line(error: &JiraError) -> String {
+    match error {
+        JiraError::Status { code, .. } => format!("Jira answered with HTTP {code}."),
+        JiraError::RateLimited { .. } => "Jira answered with HTTP 429.".to_string(),
+        JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
+            ISSUES_NOT_REACHED.to_string()
+        }
+    }
+}
+
+#[must_use]
 pub fn load_failed(what: &str, error: &JiraError) -> String {
     format!(
         "The {what} could not be loaded ({}).",
@@ -87,4 +111,51 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
         "The change to {key} could not be confirmed ({}).",
         failure_detail(error)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use jira_api::JiraError;
+
+    use super::{ISSUES_NOT_REACHED, issues_failure_line};
+
+    #[test]
+    fn every_error_without_a_status_gives_the_no_answer_line() {
+        for error in [
+            JiraError::Unreachable,
+            JiraError::NoSuchHost,
+            JiraError::Decode("not json".to_string()),
+        ] {
+            assert_eq!(issues_failure_line(&error), ISSUES_NOT_REACHED);
+        }
+    }
+
+    #[test]
+    fn a_status_error_names_its_code_and_a_429_names_429() {
+        let status = JiraError::Status {
+            code: 500,
+            messages: Vec::new(),
+        };
+        assert_eq!(issues_failure_line(&status), "Jira answered with HTTP 500.");
+        let limited = JiraError::RateLimited { retry_after: None };
+        assert_eq!(
+            issues_failure_line(&limited),
+            "Jira answered with HTTP 429."
+        );
+    }
+
+    #[test]
+    fn the_failure_line_never_holds_the_messages_or_a_token() {
+        let secret = "secret-api-token";
+        let errors = [
+            JiraError::Status {
+                code: 400,
+                messages: vec![secret.to_string()],
+            },
+            JiraError::Decode(secret.to_string()),
+        ];
+        for error in errors {
+            assert!(!issues_failure_line(&error).contains(secret));
+        }
+    }
 }
