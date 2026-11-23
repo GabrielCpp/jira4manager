@@ -97,18 +97,6 @@ fn inline(node: &Value) -> Inline {
                 .to_owned(),
         ),
         Some("hardBreak") => Inline::HardBreak,
-        Some("emoji") => {
-            let attrs = node.get("attrs");
-            let text = attrs
-                .and_then(|attrs| attrs.get("text"))
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    attrs
-                        .and_then(|attrs| attrs.get("shortName"))
-                        .and_then(Value::as_str)
-                });
-            text.map_or(Inline::Unsupported, |text| Inline::Text(text.to_owned()))
-        }
         _ => Inline::Unsupported,
     }
 }

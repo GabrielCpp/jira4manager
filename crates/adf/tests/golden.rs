@@ -84,7 +84,7 @@ fn marks_are_dropped_and_a_link_shows_its_text() {
 }
 
 #[test]
-fn emoji_show_their_text_or_short_name() {
+fn an_emoji_becomes_unsupported() {
     golden("emoji");
 }
 

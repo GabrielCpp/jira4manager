@@ -269,7 +269,7 @@ fn rich_descriptions_reach_the_snapshot_as_the_converter_reads_them() {
             Inline::Text("see ".to_string()),
             Inline::Text("the docs".to_string()),
             Inline::HardBreak,
-            Inline::Text(":smile:".to_string()),
+            Inline::Unsupported,
         ]),
     ]);
     assert_eq!(description(&harness), expected);
