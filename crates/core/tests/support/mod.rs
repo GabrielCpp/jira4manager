@@ -2,7 +2,7 @@
 
 use j4m_core::Intent;
 use j4m_core::snapshot::{
-    IssuesState, IssuesView, MainView, PaneView, ProjectsView, Screen, SignInView,
+    IssuesState, IssuesView, MainView, PaneView, ProjectsView, RowView, Screen, SignInView,
 };
 use j4m_core::test_support::CoreHarness;
 use jira_api::JiraError;
@@ -130,5 +130,21 @@ pub fn pick(harness: &CoreHarness, key: &str) {
 pub fn rate_limited(seconds: Option<u64>) -> JiraError {
     JiraError::RateLimited {
         retry_after: seconds,
+    }
+}
+
+pub fn select_project(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::SelectProject {
+        key: key.to_string(),
+    });
+}
+
+pub fn row_view(harness: &CoreHarness, key: &str) -> RowView {
+    match issues_view(harness).state {
+        IssuesState::Rows { rows, .. } => rows
+            .into_iter()
+            .find(|row| row.key == key)
+            .unwrap_or_else(|| panic!("expected a row for {key}")),
+        other => panic!("expected rows, got {other:?}"),
     }
 }

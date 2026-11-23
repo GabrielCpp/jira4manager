@@ -9,7 +9,7 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
     current_projects, issue_states, issues_view, main_view, open_first_issue, pane_view,
-    project_keys, row_keys, showed_loading_more, state_kinds,
+    project_keys, row_keys, select_project, showed_loading_more, state_kinds,
 };
 
 mod support;
@@ -374,12 +374,6 @@ fn the_alpha_to_zulu_world_lists_201_projects_over_three_pages() {
         key: "ZULU".to_string(),
     });
     assert_eq!(row_keys(&harness), ["ZULU-2", "ZULU-1"]);
-}
-
-fn select_project(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::SelectProject {
-        key: key.to_string(),
-    });
 }
 
 #[test]

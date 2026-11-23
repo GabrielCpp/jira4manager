@@ -5,20 +5,20 @@ mod support;
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{IssuesState, MessageKind, Screen};
+use j4m_core::snapshot::{IssuesState, MessageKind, ProjectsView, Screen};
 use j4m_core::test_support::{
     CoreHarness, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, jira_with_open_issues, requests_of,
     searches,
 };
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::fake::{Call, FakeJira, scenarios};
 use session_support::{
     FRESH_TOKEN, SAVED_FORM, assert_failed_check, assert_revoked_screen, assert_token_removed_once,
     message, relaunched, sign_in_intent, stored_token,
 };
 use support::{
-    IN_PROGRESS, issues_view, main_view, pick, rate_limited, row_keys, select, sign_in_view,
-    signed_in,
+    IN_PROGRESS, current_projects, issues_view, main_view, pick, rate_limited, row_keys, row_view,
+    select, select_project, sign_in_view, signed_in,
 };
 
 const KEY: &str = "CASE-3";
@@ -36,19 +36,23 @@ fn sign_in_again(harness: &CoreHarness) {
 
 fn listed_status(harness: &CoreHarness, key: &str) -> String {
     harness.settle();
-    match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => {
-            let row = rows.into_iter().find(|row| row.key == key);
-            row.unwrap_or_else(|| panic!("expected a row for {key}"))
-                .status
-        }
-        other => panic!("expected rows, got {other:?}"),
-    }
+    row_view(harness, key).status
 }
 
 fn held_status(jira: &FakeJira, key: &str) -> String {
     jira.with_world(|world| world.issue(key).map(|issue| issue.status.clone()))
         .unwrap_or_else(|| panic!("expected {key} in the world"))
+}
+
+fn offered_status(jira: &FakeJira, key: &str) -> String {
+    let offered = jira
+        .with_world(|world| world.transitions(key))
+        .unwrap()
+        .body;
+    offered["transitions"][0]["to"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn apply_in_progress(jira: &FakeJira, key: &str) {
@@ -395,4 +399,60 @@ fn a_401_while_a_change_is_out_drops_its_answer_and_reads_nothing_back() {
         assert_eq!(later != earlier, applied);
         assert_eq!(requests_of(&harness.jira, Call::ReadStatus).len(), 0);
     }
+}
+
+#[test]
+fn the_next_sign_in_carries_nothing_of_the_revoked_session() {
+    let jira = FakeJira::mockup_world();
+    scenarios::apply(&jira, "alpha-to-zulu").unwrap();
+    let harness = CoreHarness::builder().jira(jira.clone()).start();
+    harness.sign_in();
+    select_project(&harness, "ALPHA");
+    select_project(&harness, "ZULU");
+    select(&harness, "ZULU-1");
+    let _change = harness.jira.hold_on(Call::RunTransition, "ZULU-1");
+    harness.send(Intent::PickStatus {
+        key: "ZULU-1".to_string(),
+        status_id: offered_status(&jira, "ZULU-1"),
+    });
+    harness.settle_until(|_| !requests_of(&jira, Call::RunTransition).is_empty());
+    assert!(row_view(&harness, "ZULU-1").saving);
+    jira.refuse_next_on(Call::ReadIssue, "ZULU-2", 401);
+    select(&harness, "ZULU-2");
+    assert_revoked_screen(&harness);
+
+    let projects = jira.hold(Call::Projects);
+    harness.send(sign_in_intent(TEST_SITE, TEST_EMAIL, FRESH_TOKEN));
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    let waiting = main_view(&harness);
+    assert_eq!(waiting.projects, ProjectsView::Loading);
+    assert!(waiting.issues.is_none());
+    assert!(waiting.pane.is_none());
+    let first_search = jira.hold(Call::Search);
+    let before = searches(&jira).len();
+    projects.release();
+    harness.settle_until(|_| searches(&jira).len() > before);
+    let loaded = main_view(&harness);
+    assert!(loaded.pane.is_none());
+    assert_eq!(current_projects(&harness), ["ALPHA"]);
+    assert_eq!(issues_view(&harness).project_key, "ALPHA");
+    assert_eq!(issues_view(&harness).state, IssuesState::Loading);
+    first_search.release();
+    harness.settle();
+    assert!(
+        row_keys(&harness)
+            .iter()
+            .all(|row| row.starts_with("ALPHA"))
+    );
+
+    let search = jira.hold(Call::Search);
+    select_project(&harness, "ZULU");
+    assert_eq!(issues_view(&harness).state, IssuesState::Loading);
+    assert!(main_view(&harness).pane.is_none());
+    search.release();
+    harness.settle();
+    assert_eq!(row_keys(&harness), ["ZULU-2", "ZULU-1"]);
+    let row = row_view(&harness, "ZULU-1");
+    assert!(!row.saving);
+    assert!(!row.selected);
 }

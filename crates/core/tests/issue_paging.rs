@@ -9,7 +9,7 @@ use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
     issue_states, issues_view, main_view, pane_view, pick, rate_limited, row_keys, select,
-    showed_loading_more,
+    select_project, showed_loading_more,
 };
 
 mod session_support;
@@ -173,12 +173,6 @@ fn searched(fake: &FakeJira, project: &str) -> usize {
 
 fn keys_of(rows: &[RowView]) -> Vec<String> {
     rows.iter().map(|row| row.key.clone()).collect()
-}
-
-fn select_project(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::SelectProject {
-        key: key.to_string(),
-    });
 }
 
 fn row_of(harness: &CoreHarness, key: &str) -> RowView {
