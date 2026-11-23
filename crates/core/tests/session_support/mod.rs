@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use j4m_core::snapshot::{MessageView, PaneBody, PickerView, Screen, SignInView};
 use j4m_core::test_support::{CoreHarness, HarnessBuilder, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
-use j4m_core::{Config, Intent, View};
+use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 
@@ -120,4 +120,22 @@ pub fn wait_for_timer(harness: &CoreHarness, before: usize) {
     while harness.clock.sleeping() <= before && Instant::now() < deadline {
         sleep(Duration::from_millis(5));
     }
+}
+
+pub const FRESH_TOKEN: &str = "fresh-jira-token";
+
+pub fn assert_revoked_screen(harness: &CoreHarness) -> SignInView {
+    let view = sign_in_view(harness);
+    assert_eq!(view.error.as_deref(), Some(copy::TOKEN_STOPPED));
+    assert!(view.token_marked);
+    assert!(!view.site_marked);
+    assert!(!view.checking);
+    assert_eq!(view.email, TEST_EMAIL);
+    assert_eq!(message(harness), None);
+    view
+}
+
+pub fn assert_token_removed_once(harness: &CoreHarness) {
+    assert_eq!(harness.keychain.deletions(), vec![TEST_TOKEN.to_string()]);
+    assert_eq!(stored_token(harness), None);
 }

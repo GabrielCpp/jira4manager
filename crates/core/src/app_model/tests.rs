@@ -606,6 +606,84 @@ fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
     assert!(matches!(later.snapshot().screen, Screen::SignIn(_)));
 }
 
+fn rejected_projects(model: &mut AppModel, epoch: u64) -> Vec<Cmd> {
+    model.update(Msg::ProjectsLoaded {
+        epoch,
+        result: Err(JiraError::Status {
+            code: 401,
+            messages: Vec::new(),
+        }),
+    })
+}
+
+#[test]
+fn a_401_in_a_persisted_session_removes_the_rejected_token_once() {
+    let mut model = persisted_model();
+    let epoch = model.epoch;
+    let cmds = rejected_projects(&mut model, epoch);
+    assert!(matches!(
+        cmds.as_slice(),
+        [
+            Cmd::EndSession,
+            Cmd::DeleteToken {
+                reason: DeleteReason::Stale,
+                issued_for,
+                ..
+            },
+            Cmd::StopIssues
+        ] if *issued_for == Token::new("secret")
+    ));
+    assert_eq!(rejected_projects(&mut model, epoch).len(), 0);
+}
+
+#[test]
+fn a_401_in_a_session_that_never_stored_its_token_removes_nothing() {
+    let mut model = model();
+    let epoch = model.epoch;
+    let cmds = rejected_projects(&mut model, epoch);
+    assert!(matches!(
+        cmds.as_slice(),
+        [Cmd::EndSession, Cmd::StopIssues]
+    ));
+}
+
+#[test]
+fn a_401_on_the_sign_in_place_changes_nothing() {
+    let mut model = persisted_model();
+    let epoch = model.epoch;
+    rejected_projects(&mut model, epoch);
+    let before = model.snapshot();
+    let now = model.epoch;
+    assert_eq!(rejected_projects(&mut model, now).len(), 0);
+    assert_eq!(model.snapshot(), before);
+}
+
+#[test]
+fn a_401_of_an_ended_session_does_not_end_the_next_one() {
+    let mut model = persisted_model();
+    let old = model.epoch;
+    rejected_projects(&mut model, old);
+    sign_in(&mut model);
+    let before = model.snapshot();
+    assert_ne!(model.epoch, old);
+    assert_eq!(rejected_projects(&mut model, old).len(), 0);
+    assert_eq!(model.snapshot(), before);
+    assert!(matches!(model.snapshot().screen, Screen::Main(_)));
+}
+
+#[test]
+fn a_401_while_the_removal_of_a_sign_out_is_out_sends_no_second_removal() {
+    let mut model = persisted_model();
+    model.update(Msg::Intent(Intent::SignOut));
+    let epoch = model.epoch;
+    let cmds = rejected_projects(&mut model, epoch);
+    assert!(matches!(
+        cmds.as_slice(),
+        [Cmd::EndSession, Cmd::StopIssues]
+    ));
+    assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
+}
+
 #[test]
 fn the_loading_more_line_shows_only_while_a_later_page_is_out() {
     let mut model = model();

@@ -8,12 +8,12 @@ use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
-use support::{issue_states, issues_view, main_view, pane_view, row_keys, showed_loading_more};
+use support::{
+    issue_states, issues_view, main_view, pane_view, pick, row_keys, select, showed_loading_more,
+};
 
 mod session_support;
 mod support;
-
-const IN_PROGRESS: &str = "20001";
 
 struct Shown {
     rows: Vec<RowView>,
@@ -179,19 +179,6 @@ fn rate_limited(seconds: Option<u64>) -> JiraError {
     JiraError::RateLimited {
         retry_after: seconds,
     }
-}
-
-fn select(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::SelectIssue {
-        key: key.to_string(),
-    });
-}
-
-fn pick(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::PickStatus {
-        key: key.to_string(),
-        status_id: IN_PROGRESS.to_string(),
-    });
 }
 
 fn select_project(harness: &CoreHarness, key: &str) {

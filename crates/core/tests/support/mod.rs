@@ -110,3 +110,18 @@ pub fn showed_loading_more(states: &[IssuesState]) -> bool {
         )
     })
 }
+
+pub const IN_PROGRESS: &str = "20001";
+
+pub fn select(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::SelectIssue {
+        key: key.to_string(),
+    });
+}
+
+pub fn pick(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::PickStatus {
+        key: key.to_string(),
+        status_id: IN_PROGRESS.to_string(),
+    });
+}

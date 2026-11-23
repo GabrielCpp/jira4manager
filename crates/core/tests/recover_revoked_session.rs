@@ -1,0 +1,315 @@
+#![allow(clippy::unwrap_used)]
+
+mod session_support;
+mod support;
+
+use std::time::Duration;
+
+use j4m_core::snapshot::{MessageKind, Screen};
+use j4m_core::test_support::{
+    CoreHarness, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, jira_with_open_issues, searches,
+};
+use j4m_core::{Intent, copy};
+use jira_api::JiraError;
+use jira_api::fake::{Call, FakeJira};
+use session_support::{
+    FRESH_TOKEN, SAVED_FORM, assert_failed_check, assert_revoked_screen, assert_token_removed_once,
+    message, relaunched, sign_in_intent, stored_token,
+};
+use support::{main_view, pick, row_keys, select, sign_in_view, signed_in};
+
+const KEY: &str = "CASE-3";
+
+fn started(jira: &FakeJira) -> CoreHarness {
+    let harness = CoreHarness::builder().jira(jira.clone()).start();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    harness
+}
+
+fn sign_in_again(harness: &CoreHarness) {
+    harness.send(sign_in_intent(TEST_SITE, TEST_EMAIL, FRESH_TOKEN));
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+}
+
+fn count(jira: &FakeJira, call: Call) -> usize {
+    jira.requests()
+        .into_iter()
+        .filter(|request| request.call == call)
+        .count()
+}
+
+fn rate_limited(seconds: u64) -> JiraError {
+    JiraError::RateLimited {
+        retry_after: Some(seconds),
+    }
+}
+
+#[test]
+fn a_401_on_the_project_list_returns_to_sign_in_with_the_stopped_message() {
+    let jira = FakeJira::mockup_world();
+    jira.refuse_next(Call::Projects, 401);
+    let harness = started(&jira);
+    harness.sign_in();
+    let view = assert_revoked_screen(&harness);
+    assert_eq!(view.site, SAVED_FORM);
+    assert_token_removed_once(&harness);
+}
+
+#[test]
+fn a_401_on_the_first_page_returns_to_sign_in_and_asks_for_no_later_page() {
+    let jira = FakeJira::mockup_world();
+    jira.refuse_next(Call::Search, 401);
+    let harness = started(&jira);
+    harness.sign_in();
+    assert_revoked_screen(&harness);
+    assert_token_removed_once(&harness);
+    assert_eq!(searches(&jira).len(), 1);
+}
+
+#[test]
+fn a_401_on_a_later_page_returns_to_sign_in_instead_of_keeping_the_rows() {
+    let jira = jira_with_open_issues("CASE", 250);
+    let first = jira.hold(Call::Search);
+    let harness = started(&jira);
+    harness.sign_in();
+    harness.settle_until(|_| !searches(&jira).is_empty());
+    jira.refuse_next(Call::Search, 401);
+    first.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_revoked_screen(&harness);
+    assert_token_removed_once(&harness);
+    assert_eq!(searches(&jira).len(), 2);
+}
+
+#[test]
+fn a_401_on_each_issue_request_returns_to_sign_in_not_to_a_pane_error() {
+    for call in [Call::ReadIssue, Call::Transitions] {
+        let harness = signed_in();
+        harness.jira.refuse_next_on(call, KEY, 401);
+        select(&harness, KEY);
+        assert_revoked_screen(&harness);
+        assert_token_removed_once(&harness);
+    }
+}
+
+#[test]
+fn a_401_on_the_change_and_on_the_read_back_returns_to_sign_in() {
+    for call in [Call::RunTransition, Call::ReadStatus] {
+        let harness = signed_in();
+        select(&harness, KEY);
+        harness.jira.refuse_next_on(call, KEY, 401);
+        pick(&harness, KEY);
+        assert_revoked_screen(&harness);
+        assert_token_removed_once(&harness);
+        assert_eq!(count(&harness.jira, Call::RunTransition), 1);
+    }
+}
+
+#[test]
+fn a_401_on_the_relaunch_first_load_uses_the_same_wording_and_removal() {
+    let jira = FakeJira::mockup_world();
+    jira.refuse_next(Call::Projects, 401);
+    let harness = relaunched(&jira, Some("CASE"));
+    let view = assert_revoked_screen(&harness);
+    assert_eq!(view.token_reset, 1);
+    assert_token_removed_once(&harness);
+}
+
+#[test]
+fn a_refusal_that_is_not_a_401_keeps_its_old_outcome_and_the_token() {
+    for status in [403, 404, 500] {
+        let harness = signed_in();
+        harness.jira.refuse_next_on(Call::ReadIssue, KEY, status);
+        select(&harness, KEY);
+        assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+        assert_eq!(stored_token(&harness).as_deref(), Some(TEST_TOKEN));
+        assert_eq!(harness.keychain.deletions(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_revoked_session_sends_no_more_requests_even_after_time_passes() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    let sent = harness.jira.requests().len();
+    harness.advance(Duration::from_secs(120));
+    assert_eq!(harness.jira.requests().len(), sent);
+    assert_revoked_screen(&harness);
+}
+
+#[test]
+fn a_keychain_that_refuses_the_removal_changes_nothing_on_the_screen() {
+    let jira = FakeJira::mockup_world();
+    let harness = CoreHarness::builder()
+        .jira(jira.clone())
+        .keychain(j4m_core::test_support::KeychainMode::RefusesDelete)
+        .start();
+    harness.sign_in();
+    jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    assert_eq!(harness.keychain.deletions(), vec![TEST_TOKEN.to_string()]);
+    assert_eq!(stored_token(&harness).as_deref(), Some(TEST_TOKEN));
+}
+
+#[test]
+fn the_revoked_screen_keeps_site_and_email_and_resets_the_token_field() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    let view = assert_revoked_screen(&harness);
+    assert_eq!(view.token_reset, 1);
+    assert!(view.form_revision >= 1);
+    let snapshot = format!("{:?}", harness.snapshot());
+    assert!(!snapshot.contains(TEST_TOKEN));
+    assert!(
+        harness
+            .config
+            .saves()
+            .iter()
+            .all(|config| !format!("{config:?}").contains(TEST_TOKEN))
+    );
+}
+
+#[test]
+fn a_failure_message_on_screen_is_gone_when_the_401_arrives_and_stays_gone() {
+    let harness = signed_in();
+    select(&harness, KEY);
+    harness.jira.refuse_writes(500);
+    pick(&harness, KEY);
+    let shown = harness.snapshot().message.unwrap();
+    assert_eq!(shown.kind, MessageKind::Failure);
+    harness.jira.accept_writes();
+    harness.jira.refuse_next_on(Call::ReadIssue, "CASE-1", 401);
+    select(&harness, "CASE-1");
+    assert_revoked_screen(&harness);
+    harness.advance(Duration::from_secs(10));
+    assert_revoked_screen(&harness);
+}
+
+#[test]
+fn pressing_sign_in_clears_the_stopped_message_and_the_mark() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    harness.jira.refuse_next(Call::Myself, 500);
+    harness.send(sign_in_intent(TEST_SITE, TEST_EMAIL, FRESH_TOKEN));
+    let view = sign_in_view(&harness);
+    assert_failed_check(&view, &copy::unverified(500), false);
+}
+
+#[test]
+fn an_empty_token_press_on_the_revoked_screen_replaces_the_message_and_asks_for_nothing() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    let sent = harness.jira.requests().len();
+    harness.send(sign_in_intent(TEST_SITE, TEST_EMAIL, ""));
+    let view = sign_in_view(&harness);
+    assert_eq!(view.error, Some(copy::empty_fields(&["API token"])));
+    assert!(!view.token_marked);
+    assert_eq!(harness.jira.requests().len(), sent);
+}
+
+#[test]
+fn no_stopped_message_shows_after_a_relaunch_or_after_signing_out() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    let relaunched = harness.relaunch();
+    let view = sign_in_view(&relaunched);
+    assert_eq!(view.error, None);
+    assert!(!view.token_marked);
+    assert_eq!(message(&relaunched), None);
+
+    let second = signed_in();
+    second.send(Intent::SignOut);
+    second.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    let view = sign_in_view(&second);
+    assert_eq!(view.error, None);
+    assert!(!view.token_marked);
+}
+
+#[test]
+fn several_401s_in_one_window_make_one_return_and_one_removal() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    harness.jira.refuse_next_on(Call::Transitions, KEY, 401);
+    select(&harness, KEY);
+    let view = assert_revoked_screen(&harness);
+    assert_eq!(view.token_reset, 1);
+    assert_token_removed_once(&harness);
+}
+
+#[test]
+fn a_401_during_a_429_wait_cancels_the_retry() {
+    let jira = jira_with_open_issues("CASE", 250);
+    let first = jira.hold(Call::Search);
+    let harness = started(&jira);
+    harness.sign_in();
+    harness.settle_until(|_| !searches(&jira).is_empty());
+    jira.fail_next(Call::Search, rate_limited(5));
+    first.release();
+    harness.settle_until(|_| harness.clock.registered(Duration::from_secs(5)) >= 1);
+    let key = row_keys(&harness).remove(0);
+    jira.refuse_next_on(Call::ReadIssue, &key, 401);
+    select(&harness, &key);
+    assert_revoked_screen(&harness);
+    let sent = searches(&jira).len();
+    harness.advance(Duration::from_secs(30));
+    assert_eq!(searches(&jira).len(), sent);
+    assert_revoked_screen(&harness);
+}
+
+#[test]
+fn after_the_return_a_new_token_signs_in_cleanly() {
+    let harness = signed_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    sign_in_again(&harness);
+    let main = main_view(&harness);
+    assert!(main.pane.is_none());
+    let shown = message(&harness).unwrap();
+    assert_eq!(shown.kind, MessageKind::Confirmation);
+    assert_ne!(shown.text, copy::TOKEN_STOPPED);
+    assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+    assert_eq!(harness.keychain.deletions(), vec![TEST_TOKEN.to_string()]);
+}
+
+#[test]
+fn a_request_held_by_the_ended_session_never_touches_the_next_one() {
+    let harness = signed_in();
+    let held = harness.jira.hold_on(Call::ReadIssue, KEY);
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    harness.jira.refuse_next_on(Call::Transitions, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    sign_in_again(&harness);
+    held.release();
+    harness.settle();
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+    assert_eq!(harness.keychain.deletions(), vec![TEST_TOKEN.to_string()]);
+}
+
+#[test]
+fn a_held_removal_delays_nothing_and_never_deletes_a_newer_token() {
+    let mut harness = CoreHarness::builder()
+        .hold_keychain(StoreOp::Delete)
+        .start();
+    harness.sign_in();
+    harness.jira.refuse_next_on(Call::ReadIssue, KEY, 401);
+    select(&harness, KEY);
+    assert_revoked_screen(&harness);
+    sign_in_again(&harness);
+    assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+    harness.release_keychain();
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+}
