@@ -83,9 +83,6 @@ pub fn render(
         .track_focus(&list_focus);
     let stored = list_focus.clone();
     a11y::update("issue-list", |node| node.focus = Some(stored));
-    if controls.list_focused {
-        list = list.child(focus_ring(ring_color(cx)));
-    }
     match &issues.state {
         IssuesState::Loading => {
             list = list
@@ -148,13 +145,21 @@ pub fn render(
             list = failure(list, message, handle, cx);
         }
     }
+    let ring = controls.list_focused.then(|| focus_ring(ring_color(cx)));
     v_flex()
         .flex_1()
         .min_h_0()
         .p_3()
         .gap_2()
         .child(toolbar)
-        .child(list)
+        .child(
+            v_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .children(ring),
+        )
 }
 
 fn banner_line(message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {

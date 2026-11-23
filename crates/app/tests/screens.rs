@@ -18,7 +18,7 @@ use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use support::{EMAIL, SITE, Setup, TOKEN};
 
-const STATES: [&str; 9] = [
+const STATES: [&str; 10] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -28,6 +28,7 @@ const STATES: [&str; 9] = [
     "filter-chip",
     "filter-no-match",
     "filter-tooltip",
+    "list-focused",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -115,6 +116,27 @@ fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
     panic!("shift-tab never opened the count tooltip");
 }
 
+fn focus_list(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    let id = window.window_id();
+    for _ in 0..40 {
+        cx.update_window(window, |_, window, app| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), app);
+        })
+        .unwrap();
+        draw(cx, window);
+        let focused = j4m_app::a11y::query::find(id, "issue-list")
+            .and_then(|node| node.focus)
+            .is_some_and(|handle| {
+                cx.update_window(window, |_, window, _| handle.is_focused(window))
+                    .unwrap()
+            });
+        if focused {
+            return;
+        }
+    }
+    panic!("tab never reached the issue list");
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -129,7 +151,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if loading.is_some() {
         return loading;
     }
-    if state == "issues-empty" || state == "issues-failed" {
+    if matches!(state, "issues-empty" | "issues-failed" | "list-focused") {
         return None;
     }
     if state.starts_with("filter-") {
@@ -178,6 +200,9 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     if state == "filter-tooltip" {
         focus_count(&mut cx, window.into());
     }
+    if state == "list-focused" {
+        focus_list(&mut cx, window.into());
+    }
     let image = draw(&mut cx, window.into());
     drop(held);
     image
@@ -194,6 +219,9 @@ fn screens_are_written_in_both_themes() {
             image
                 .save(dir.join(format!("{state}-{}.png", theme.0)))
                 .unwrap();
+            if state == "list-focused" {
+                assert_ring_runs_along_the_list_edges(&image, theme.1);
+            }
             backgrounds.push((
                 theme.0,
                 state,
@@ -208,6 +236,33 @@ fn screens_are_written_in_both_themes() {
             .unwrap();
         assert_ne!(pixel, &other.2, "{state} looks the same in both themes");
     }
+}
+
+fn ring_pixel(mode: ThemeMode) -> [u8; 3] {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    let rgb = cx.update(|app| {
+        Theme::change(mode, None, app);
+        ring_color(app).to_rgb()
+    });
+    let byte = |channel: f32| (channel * 255.0).round() as u8;
+    [byte(rgb.r), byte(rgb.g), byte(rgb.b)]
+}
+
+fn assert_ring_runs_along_the_list_edges(image: &RgbaImage, mode: ThemeMode) {
+    let ring = ring_pixel(mode);
+    let near = |x: u32, y: u32| {
+        let pixel = image.get_pixel(x, y);
+        (0..3).all(|at| pixel[at].abs_diff(ring[at]) <= 3)
+    };
+    let (width, height) = image.dimensions();
+    let bottom = (height - 40..height).any(|y| near(width * 6 / 10, y));
+    let right = (width - 40..width).any(|x| near(x, height / 2));
+    assert!(bottom, "no ring pixel along the bottom edge of the list");
+    assert!(right, "no ring pixel along the right edge of the list");
 }
 
 fn luminance(color: gpui::Hsla) -> f32 {
