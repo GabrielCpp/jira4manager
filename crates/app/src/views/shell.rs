@@ -59,15 +59,11 @@ impl Shell {
     ) -> Subscription {
         let form = form.clone();
         let handle = Rc::clone(handle);
-        cx.subscribe_in(
-            state,
-            window,
-            move |_, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } => handle.send(form.intent(cx)),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            },
-        )
+        cx.subscribe_in(state, window, move |_, _, event: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                handle.send(form.intent(cx));
+            }
+        })
     }
 
     fn watch(handle: &Rc<CoreHandle>, window: &mut Window, cx: &mut Context<Self>) {
