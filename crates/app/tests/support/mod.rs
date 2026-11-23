@@ -369,7 +369,10 @@ impl Ui<'_> {
         let mut inside = false;
         let mut keys = Vec::new();
         for node in self.within("issues") {
-            if node.id.starts_with("group-") && !node.id.contains("-icon") {
+            if node.id.starts_with("group-")
+                && !node.id.contains("-icon")
+                && !node.id.ends_with("-chevron")
+            {
                 inside = node.id == group;
             } else if inside && node.role == Role::ListItem && node.id.starts_with("issue-") {
                 keys.push(node.id.trim_start_matches("issue-").to_string());

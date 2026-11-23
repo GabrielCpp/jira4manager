@@ -244,3 +244,15 @@ fn grouped_show_done_switch_is_pending_until_the_done_read_answers(cx: &mut Test
     assert!(!switch.pending);
     assert!(switch.selected);
 }
+
+#[gpui::test]
+fn grouped_chevron_names_the_header_state_and_follows_a_toggle(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    let header = "group-in-progress-in-review";
+    let chevron = format!("{header}-chevron");
+    assert_eq!(ui.label(&chevron), "expanded");
+    ui.click(header);
+    assert_eq!(ui.label(&chevron), "collapsed");
+    ui.click(header);
+    assert_eq!(ui.label(&chevron), "expanded");
+}

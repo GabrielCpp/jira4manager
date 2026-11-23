@@ -31,7 +31,11 @@ fn header_label(group: &GroupView) -> String {
 }
 
 fn render_group(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
-    let chevron = if group.expanded { "▾" } else { "▸" };
+    let (glyph, state) = if group.expanded {
+        ("▾", strings::EXPANDED)
+    } else {
+        ("▸", strings::COLLAPSED)
+    };
     let line = header(&group.id, &header_label(group), group.expanded)
         .on_click(send(
             handle,
@@ -45,7 +49,11 @@ fn render_group(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().w(px(14.)).child(chevron))
+                .child(
+                    region(&format!("{}-chevron", group.id), state, Role::Status)
+                        .w(px(14.))
+                        .child(glyph),
+                )
                 .child(icon(group, cx))
                 .child(
                     div()
