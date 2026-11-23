@@ -51,6 +51,22 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
     }
 }
 
+macro_rules! activation_builders {
+    () => {
+        #[must_use]
+        pub fn selected(mut self, selected: bool) -> Self {
+            self.selected = mark_selected(&self.id, selected);
+            self
+        }
+
+        #[must_use]
+        pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+            self.handler = Some(register_handler(&self.id, handler));
+            self
+        }
+    };
+}
+
 fn mark_selected(id: &str, selected: bool) -> bool {
     a11y::update(id, |node| node.selected = selected);
     selected
@@ -104,6 +120,8 @@ pub fn select_option(id: &str, label: &str) -> Btn {
 }
 
 impl Btn {
+    activation_builders!();
+
     #[must_use]
     pub fn primary(mut self) -> Self {
         self.variant = Variant::Primary;
@@ -124,12 +142,6 @@ impl Btn {
     }
 
     #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = mark_selected(&self.id, selected);
-        self
-    }
-
-    #[must_use]
     pub fn label(mut self, label: &str) -> Self {
         self.label = SharedString::from(label.to_owned());
         a11y::update(&self.id, |node| label.clone_into(&mut node.label));
@@ -145,12 +157,6 @@ impl Btn {
     #[must_use]
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
-        self
-    }
-
-    #[must_use]
-    pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.handler = Some(register_handler(&self.id, handler));
         self
     }
 }
@@ -297,17 +303,7 @@ pub fn row(id: &str, label: &str) -> Row {
 }
 
 impl Row {
-    #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = mark_selected(&self.id, selected);
-        self
-    }
-
-    #[must_use]
-    pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.handler = Some(register_handler(&self.id, handler));
-        self
-    }
+    activation_builders!();
 }
 
 impl ParentElement for Row {
