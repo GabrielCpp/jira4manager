@@ -8,7 +8,7 @@ use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
-use support::{issues_view, main_view, pane_view, row_keys};
+use support::{issue_states, issues_view, main_view, pane_view, row_keys, showed_loading_more};
 
 mod session_support;
 mod support;
@@ -18,6 +18,7 @@ const IN_PROGRESS: &str = "20001";
 struct Shown {
     rows: Vec<RowView>,
     cap_notice: bool,
+    loading_more: bool,
     error: Option<String>,
 }
 
@@ -33,10 +34,12 @@ fn shown(harness: &CoreHarness) -> Shown {
         IssuesState::Rows {
             rows,
             cap_notice,
+            loading_more,
             error,
         } => Shown {
             rows,
             cap_notice,
+            loading_more,
             error,
         },
         other => panic!("expected rows, got {other:?}"),
@@ -48,10 +51,12 @@ fn await_shown(harness: &CoreHarness, reached: impl Fn(&Shown) -> bool) {
         Some(IssuesState::Rows {
             rows,
             cap_notice,
+            loading_more,
             error,
         }) => reached(&Shown {
             rows: rows.clone(),
             cap_notice: *cap_notice,
+            loading_more: *loading_more,
             error: error.clone(),
         }),
         _ => false,
@@ -407,6 +412,7 @@ fn a_later_page_429_wait_keeps_the_rows_and_shows_no_progress() {
     let waiting = shown(&harness);
     assert_eq!(waiting.rows.len(), 100);
     assert_eq!(waiting.error, None);
+    assert!(waiting.loading_more);
     harness.advance(Duration::from_secs(5));
     await_rows(&harness, 250);
 }
@@ -469,7 +475,7 @@ fn a_failed_later_page_keeps_its_rows_and_try_again_starts_over_with_the_saving_
     assert_eq!(failed.rows.len(), 100);
     assert_eq!(
         failed.error.as_deref(),
-        Some("The issues could not be loaded (HTTP 503).")
+        Some("Jira answered with HTTP 503.")
     );
     let key = failed.rows[0].key.clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
@@ -502,7 +508,7 @@ fn a_later_page_with_no_answer_in_30_seconds_says_jira_could_not_be_reached() {
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
     let text = failed.error.unwrap();
-    assert!(text.contains("could not reach Jira"));
+    assert_eq!(text, copy::ISSUES_NOT_REACHED);
     assert!(!text.contains("HTTP"));
 }
 
@@ -619,11 +625,11 @@ fn a_429_with_no_retry_after_on_the_first_page_shows_the_first_page_error() {
     await_first_page_state(&harness, |state| matches!(state, IssuesState::Failed(_)));
     assert_eq!(
         issues_view(&harness).state,
-        IssuesState::Failed(copy::load_failed("issues", &rate_limited(None)))
+        IssuesState::Failed("Jira answered with HTTP 429.".to_string())
     );
     assert!(matches!(
         issues_view(&harness).state,
-        IssuesState::Failed(text) if text == "The issues could not be loaded (HTTP 429)."
+        IssuesState::Failed(text) if text == copy::issues_failure_line(&rate_limited(None))
     ));
 }
 
@@ -761,4 +767,50 @@ fn later_pages_save_neither_the_project_nor_the_view_and_send_no_write() {
             .count(),
         0
     );
+}
+
+#[test]
+fn the_loading_more_line_ends_on_the_last_page_and_never_shows_beside_the_notice() {
+    let fake = jira_with_open_issues("CASE", 250);
+    let harness = signed_in_with_rows(&fake, 250);
+    await_shown(&harness, |shown| !shown.loading_more);
+    let states = issue_states(&harness);
+    assert!(showed_loading_more(&states));
+    assert!(!shown(&harness).loading_more);
+
+    let fake = jira_with_open_issues("CASE", 1500);
+    let harness = signed_in_to(&fake);
+    await_shown(&harness, |shown| shown.cap_notice);
+    let capped = shown(&harness);
+    assert_eq!(capped.rows.len(), 1000);
+    assert!(!capped.loading_more);
+    let states = issue_states(&harness);
+    assert!(states.iter().all(|state| !matches!(
+        state,
+        IssuesState::Rows {
+            cap_notice: true,
+            loading_more: true,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn the_loading_more_line_shows_through_a_429_wait_and_the_request_after_it() {
+    let fake = jira_with_open_issues("CASE", 250);
+    let (harness, first) = first_page_held(&fake);
+    fake.fail_next(Call::Search, rate_limited(Some(5)));
+    first.release();
+    await_wait(&harness, 5);
+    assert!(shown(&harness).loading_more);
+    let held = fake.hold(Call::Search);
+    harness.advance(Duration::from_secs(5));
+    await_searches(&harness, &fake, 3);
+    let third = shown(&harness);
+    assert_eq!(third.rows.len(), 100);
+    assert!(third.loading_more);
+    assert_eq!(third.error, None);
+    held.release();
+    await_rows(&harness, 250);
+    await_shown(&harness, |shown| !shown.loading_more);
 }

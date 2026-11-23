@@ -8,16 +8,23 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
-use gpui_component::theme::{Theme, ThemeMode};
+use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::shell::Shell;
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
-use jira_api::fake::{Call, Held};
+use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use support::{EMAIL, SITE, Setup, TOKEN};
 
-const STATES: [&str; 3] = ["sign-in", "issues-with-pane", "status-saving"];
+const STATES: [&str; 6] = [
+    "sign-in",
+    "issues-with-pane",
+    "status-saving",
+    "issues-loading",
+    "issues-empty",
+    "issues-failed",
+];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
 fn out_dir() -> PathBuf {
@@ -64,12 +71,19 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
     }
+    let loading = (state == "issues-loading").then(|| rig.hold(Call::Search));
     rig.handle.send(Intent::SignIn {
         site: SITE.to_string(),
         email: EMAIL.to_string(),
         token: TOKEN.to_string(),
     });
     rig.quiet();
+    if loading.is_some() {
+        return loading;
+    }
+    if state == "issues-empty" || state == "issues-failed" {
+        return None;
+    }
     let key = first_row(&rig.handle.latest());
     rig.handle.send(Intent::SelectIssue { key: key.clone() });
     rig.quiet();
@@ -84,7 +98,13 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
 }
 
 fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
-    let rig = Setup::new().start();
+    let fake = FakeJira::mockup_world();
+    match state {
+        "issues-empty" => scenarios::with_project_without_open_issues(&fake),
+        "issues-failed" => fake.refuse_next(Call::Search, 503),
+        _ => {}
+    }
+    let rig = Setup::new().jira(&fake).start();
     let text_system = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
@@ -131,5 +151,45 @@ fn screens_are_written_in_both_themes() {
             .find(|(t, s, _)| s == state && t != theme)
             .unwrap();
         assert_ne!(pixel, &other.2, "{state} looks the same in both themes");
+    }
+}
+
+fn luminance(color: gpui::Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let linear = |channel: f32| {
+        if channel <= 0.03928 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+}
+
+fn contrast(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn list_state_text_meets_wcag_aa_in_both_themes() {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        let (background, heading, line) = cx.update(|app| {
+            Theme::change(mode, None, app);
+            let theme = app.theme();
+            (theme.background, theme.foreground, theme.muted_foreground)
+        });
+        for (label, color) in [("heading", heading), ("line", line)] {
+            let ratio = contrast(color, background);
+            assert!(
+                ratio >= 4.5,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
     }
 }

@@ -15,7 +15,7 @@ pub fn sign_in_view(harness: &CoreHarness) -> SignInView {
 
 pub fn main_view(harness: &CoreHarness) -> MainView {
     match harness.snapshot().screen {
-        Screen::Main(view) => view,
+        Screen::Main(view) => *view,
         other => panic!("expected the main screen, got {other:?}"),
     }
 }
@@ -70,4 +70,44 @@ pub fn current_projects(harness: &CoreHarness) -> Vec<String> {
             .collect(),
         other => panic!("expected loaded projects, got {other:?}"),
     }
+}
+
+pub fn issue_states(harness: &CoreHarness) -> Vec<IssuesState> {
+    harness
+        .published()
+        .into_iter()
+        .filter_map(|snapshot| match snapshot.screen {
+            Screen::Main(main) => main.issues.map(|issues| issues.state),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn state_kinds(states: &[IssuesState]) -> Vec<&'static str> {
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for state in states {
+        let kind = match state {
+            IssuesState::Loading => "Loading",
+            IssuesState::Rows { .. } => "Rows",
+            IssuesState::Empty => "Empty",
+            IssuesState::Failed(_) => "Failed",
+            IssuesState::Cleared => "Cleared",
+        };
+        if kinds.last() != Some(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+pub fn showed_loading_more(states: &[IssuesState]) -> bool {
+    states.iter().any(|state| {
+        matches!(
+            state,
+            IssuesState::Rows {
+                loading_more: true,
+                ..
+            }
+        )
+    })
 }

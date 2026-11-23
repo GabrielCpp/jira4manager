@@ -102,6 +102,18 @@ fn refuse(model: &mut AppModel, project: &str, generation: u64) {
     });
 }
 
+fn fail_with(model: &mut AppModel, project: &str, generation: u64, code: u16) {
+    model.update(Msg::IssuesLoaded {
+        epoch: model.epoch,
+        project: project.to_string(),
+        generation,
+        result: Err(JiraError::Status {
+            code,
+            messages: Vec::new(),
+        }),
+    });
+}
+
 fn select(model: &mut AppModel, key: &str) {
     model.update(Msg::Intent(Intent::SelectProject {
         key: key.to_string(),
@@ -110,7 +122,7 @@ fn select(model: &mut AppModel, key: &str) {
 
 fn main(model: &AppModel) -> MainView {
     match model.snapshot().screen {
-        Screen::Main(view) => view,
+        Screen::Main(view) => *view,
         other => panic!("expected the main screen, got {other:?}"),
     }
 }
@@ -409,10 +421,12 @@ fn an_error_after_the_first_page_keeps_the_rows_and_shows_the_error() {
         Shown::Rows {
             rows,
             cap_notice,
+            loading_more,
             error,
         } => {
             assert_eq!(rows.len(), 2);
             assert!(!cap_notice);
+            assert!(!loading_more);
             assert!(error.is_some_and(|text| text.contains("500")));
         }
         other => panic!("expected rows, got {other:?}"),
@@ -469,6 +483,7 @@ fn a_capped_list_shows_the_notice_and_its_interim_rows_do_not() {
         shown(&model).1,
         Shown::Rows {
             cap_notice: true,
+            loading_more: false,
             ..
         }
     ));
@@ -479,7 +494,110 @@ fn a_capped_list_shows_the_notice_and_its_interim_rows_do_not() {
         shown(&model).1,
         Shown::Rows {
             cap_notice: false,
+            loading_more: false,
             ..
         }
     ));
+}
+
+#[test]
+fn an_empty_first_page_with_a_token_stays_loading_and_asks_for_the_next_page() {
+    let mut model = model();
+
+    let cmds = answered(&mut model, "A", 1, paged(&[], "t2"));
+
+    assert!(matches!(cmds.as_slice(), [Cmd::LoadMoreIssues { .. }]));
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+}
+
+#[test]
+fn the_page_after_an_empty_first_page_decides_the_state() {
+    let mut rows = model();
+    answered(&mut rows, "A", 1, paged(&[], "t2"));
+    answered(&mut rows, "A", 1, paged(&["A-1", "A-2"], "t3"));
+    match shown(&rows).1 {
+        Shown::Rows {
+            rows, loading_more, ..
+        } => {
+            assert_eq!(rows.len(), 2);
+            assert!(loading_more);
+        }
+        other => panic!("expected rows, got {other:?}"),
+    }
+
+    let mut empty = model();
+    answered(&mut empty, "A", 1, paged(&[], "t2"));
+    answered(&mut empty, "A", 1, page(&[]));
+    assert_eq!(shown(&empty), ("A".to_string(), Shown::Empty));
+
+    let mut failed = model();
+    answered(&mut failed, "A", 1, paged(&[], "t2"));
+    fail_with(&mut failed, "A", 1, 503);
+    assert_eq!(
+        shown(&failed),
+        (
+            "A".to_string(),
+            Shown::Failed("Jira answered with HTTP 503.".to_string())
+        )
+    );
+}
+
+#[test]
+fn a_refresh_with_an_empty_first_page_and_a_token_keeps_the_earlier_rows() {
+    let mut model = model();
+    answered(&mut model, "A", 1, page(&["A-1", "A-2", "A-3"]));
+    select(&mut model, "B");
+    select(&mut model, "A");
+
+    let cmds = answered(&mut model, "A", 3, paged(&[], "t2"));
+
+    assert!(matches!(cmds.as_slice(), [Cmd::LoadMoreIssues { .. }]));
+    assert_eq!(keys(&model), ["A-1", "A-2", "A-3"]);
+    match shown(&model).1 {
+        Shown::Rows { loading_more, .. } => assert!(!loading_more),
+        other => panic!("expected rows, got {other:?}"),
+    }
+    answered(&mut model, "A", 3, page(&["A-9"]));
+    assert_eq!(keys(&model), ["A-9"]);
+}
+
+#[test]
+fn trying_again_twice_starts_only_one_load() {
+    let mut model = model();
+    refuse(&mut model, "A", 1);
+
+    let first = model.update(Msg::Intent(Intent::RetryIssues));
+    let second = model.update(Msg::Intent(Intent::RetryIssues));
+
+    assert_eq!(first.len(), 1);
+    assert!(second.is_empty());
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+}
+
+#[test]
+fn a_401_clears_the_list_on_the_first_page_and_on_a_later_page() {
+    let mut first = model();
+    fail_with(&mut first, "A", 1, 401);
+    assert_eq!(shown(&first), ("A".to_string(), Shown::Cleared));
+    assert!(first.update(Msg::Intent(Intent::RetryIssues)).is_empty());
+
+    let mut later = model();
+    answered(&mut later, "A", 1, paged(&["A-1"], "t2"));
+    fail_with(&mut later, "A", 1, 401);
+    assert_eq!(shown(&later), ("A".to_string(), Shown::Cleared));
+}
+
+#[test]
+fn the_loading_more_line_shows_only_while_a_later_page_is_out() {
+    let mut model = model();
+    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+    match shown(&model).1 {
+        Shown::Rows { loading_more, .. } => assert!(loading_more),
+        other => panic!("expected rows, got {other:?}"),
+    }
+    answered(&mut model, "A", 1, page(&["A-2"]));
+    match shown(&model).1 {
+        Shown::Rows { loading_more, .. } => assert!(!loading_more),
+        other => panic!("expected rows, got {other:?}"),
+    }
 }

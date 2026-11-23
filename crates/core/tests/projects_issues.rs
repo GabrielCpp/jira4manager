@@ -8,7 +8,8 @@ use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
-    current_projects, issues_view, main_view, open_first_issue, pane_view, project_keys, row_keys,
+    current_projects, issue_states, issues_view, main_view, open_first_issue, pane_view,
+    project_keys, row_keys, showed_loading_more, state_kinds,
 };
 
 mod support;
@@ -290,8 +291,7 @@ fn a_refused_list_names_the_status_and_try_again_loads_the_rows() {
     fake.refuse_next(Call::Search, 500);
     let harness = signed_in_to(&fake);
     let text = failed_text(&harness);
-    assert!(text.starts_with("The issues could not be loaded"));
-    assert!(text.contains("500"));
+    assert_eq!(text, "Jira answered with HTTP 500.");
     assert_eq!(saved_project(&harness), None);
     let held = fake.hold(Call::Search);
     harness.send(Intent::RetryIssues);
@@ -311,9 +311,7 @@ fn a_search_with_no_answer_for_30_seconds_says_jira_could_not_be_reached() {
     harness.advance(Duration::from_secs(29));
     assert_eq!(issues_state(&harness), IssuesState::Loading);
     harness.advance(Duration::from_secs(1));
-    let text = failed_text(&harness);
-    assert!(text.contains("could not reach Jira"));
-    assert!(!text.contains("HTTP"));
+    assert_eq!(failed_text(&harness), copy::ISSUES_NOT_REACHED);
     harness.send(Intent::RetryIssues);
     assert_eq!(issues_state(&harness), IssuesState::Loading);
     assert_eq!(requests_of(&fake, Call::Search).len(), 2);
@@ -402,7 +400,8 @@ fn a_visited_project_shows_its_earlier_rows_at_once_and_then_the_refreshed_list(
 }
 
 #[test]
-fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the_earlier_rows() {
+fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the_progress_state_alone()
+ {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     fake.refuse_next_on(Call::Search, "CASE", 500);
@@ -412,10 +411,10 @@ fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the
     assert_eq!(rows(&harness).len(), 7);
     held.release();
     harness.settle();
-    assert!(failed_text(&harness).contains("500"));
+    assert_eq!(failed_text(&harness), "Jira answered with HTTP 500.");
     let held = fake.hold_on(Call::Search, "CASE");
     harness.send(Intent::RetryIssues);
-    assert_eq!(rows(&harness).len(), 7);
+    assert_eq!(issues_state(&harness), IssuesState::Loading);
     held.release();
     harness.settle();
     assert_eq!(rows(&harness).len(), 7);
@@ -507,4 +506,119 @@ fn the_header_names_the_current_project_only_while_the_list_is_loaded() {
         (header.key.as_str(), header.name.as_str()),
         ("OPS", "Operations")
     );
+}
+
+#[test]
+fn the_progress_state_gives_way_to_rows_and_to_the_empty_state_in_one_update() {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold_on(Call::Search, "CASE");
+    let harness = signed_in_to(&fake);
+    held.release();
+    harness.settle();
+    assert_eq!(state_kinds(&issue_states(&harness)), ["Loading", "Rows"]);
+
+    let fake = FakeJira::mockup_world();
+    scenarios::with_project_without_open_issues(&fake);
+    let held = fake.hold_on(Call::Search, "CASE");
+    let harness = signed_in_to(&fake);
+    held.release();
+    harness.settle();
+    assert_eq!(state_kinds(&issue_states(&harness)), ["Loading", "Empty"]);
+}
+
+#[test]
+fn an_empty_first_page_with_a_token_keeps_the_progress_state_and_saves_no_project() {
+    let fake = FakeJira::mockup_world();
+    let first = fake.hold(Call::Search);
+    let harness = signed_in_to(&fake);
+    harness.settle_until(|_| !requests_of(&fake, Call::Search).is_empty());
+    fake.answer_next_search(&[], Some(false), Some("t2"));
+    let second = fake.hold(Call::Search);
+    first.release();
+    harness.settle_until(|_| requests_of(&fake, Call::Search).len() >= 2);
+    assert_eq!(issues_state(&harness), IssuesState::Loading);
+    assert_eq!(
+        requests_of(&fake, Call::Search)[1].token.as_deref(),
+        Some("t2")
+    );
+    assert_eq!(saved_project(&harness), None);
+    let states = issue_states(&harness);
+    assert_eq!(state_kinds(&states), ["Loading"]);
+    drop(second);
+}
+
+#[test]
+fn no_state_shows_the_loading_more_line_where_no_later_page_loads() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    harness.settle();
+    assert!(!showed_loading_more(&issue_states(&harness)));
+
+    let fake = FakeJira::mockup_world();
+    scenarios::with_project_without_open_issues(&fake);
+    let harness = signed_in_to(&fake);
+    harness.settle();
+    assert!(!showed_loading_more(&issue_states(&harness)));
+
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::Search, 503);
+    let harness = signed_in_to(&fake);
+    harness.settle();
+    let held = fake.hold(Call::Search);
+    harness.send(Intent::RetryIssues);
+    harness.settle();
+    assert_eq!(issues_state(&harness), IssuesState::Loading);
+    assert!(!showed_loading_more(&issue_states(&harness)));
+    drop(held);
+}
+
+fn late_answer_leaves_the_second_project_loading(prepare: impl Fn(&FakeJira)) {
+    let fake = FakeJira::mockup_world();
+    prepare(&fake);
+    let first = fake.hold_on(Call::Search, "CASE");
+    let second = fake.hold_on(Call::Search, "CASE1");
+    let harness = signed_in_to(&fake);
+    select_project(&harness, "CASE1");
+    first.release();
+    harness.settle();
+    let view = issues_view(&harness);
+    assert_eq!(view.project_key, "CASE1");
+    assert_eq!(view.project_name, "Case Portal");
+    assert_eq!(view.state, IssuesState::Loading);
+    drop(second);
+}
+
+#[test]
+fn a_late_answer_with_rows_with_none_or_refused_shows_nothing_under_the_second_project() {
+    late_answer_leaves_the_second_project_loading(|_| {});
+    late_answer_leaves_the_second_project_loading(|fake| {
+        scenarios::with_project_without_open_issues(fake);
+    });
+    late_answer_leaves_the_second_project_loading(|fake| {
+        fake.refuse_next_on(Call::Search, "CASE", 503);
+    });
+}
+
+#[test]
+fn try_again_sends_only_the_calls_a_first_open_sends_and_no_write() {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::Search, 503);
+    let harness = signed_in_to(&fake);
+    harness.settle();
+    fake.clear_requests();
+    harness.send(Intent::RetryIssues);
+    harness.settle();
+    let calls: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|request| (request.call, request.target))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Call::CreatableTypes, "CASE".to_string()),
+            (Call::Search, "CASE".to_string()),
+        ]
+    );
+    assert_eq!(rows(&harness).len(), 7);
 }
