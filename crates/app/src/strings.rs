@@ -26,5 +26,7 @@ pub const LOADING_STATUSES: &str = "Loading statuses";
 pub const PROJECT_LIST: &str = "Project list";
 pub const ISSUE_LIST: &str = "Open issues";
 pub const ISSUE_PANE: &str = "Issue details";
+pub const OPEN_IN_BROWSER: &str = "Open in browser";
+pub const DISMISS: &str = "Dismiss";
 pub const MESSAGE_SLOT: &str = "Message";
 pub const ISSUES: &str = "Issues";

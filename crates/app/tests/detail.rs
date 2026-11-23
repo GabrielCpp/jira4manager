@@ -76,7 +76,7 @@ fn detail_unsupported_content_shows_read_only(cx: &mut TestAppContext) {
     support::none(ui.by_role("pane", Role::TextInput));
     support::none(ui.by_role("pane", Role::PasswordInput));
     let labels = ui.labels_of("pane", Role::Button);
-    assert_eq!(labels, [strings::CLOSE]);
+    assert_eq!(labels, [strings::OPEN_IN_BROWSER, strings::CLOSE]);
     for request in ui.rig.jira.requests() {
         assert!(matches!(
             request.call,

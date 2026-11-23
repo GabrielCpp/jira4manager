@@ -99,6 +99,14 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
                     .text_lg(),
                 )
                 .child(
+                    button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
+                        handle,
+                        Intent::OpenInBrowser {
+                            key: pane.key.clone(),
+                        },
+                    )),
+                )
+                .child(
                     button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)),
                 ),
         )

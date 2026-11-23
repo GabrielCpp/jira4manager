@@ -10,8 +10,8 @@ use j4m_core::snapshot::{MainView, MessageKind, ProjectsView, Screen};
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::views::sign_in::Form;
-use crate::views::{detail_pane, header, issues_list, sidebar, sign_in};
-use crate::widgets::{note, region};
+use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
+use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
 
 pub struct Shell {
@@ -194,12 +194,27 @@ impl Render for Shell {
                     MessageKind::Confirmation => cx.theme().success,
                     MessageKind::Failure => cx.theme().danger,
                 };
-                note("message", role, &message.text)
+                let text = note("message", role, &message.text)
                     .px_3()
                     .py_1()
-                    .text_color(color)
+                    .text_color(color);
+                match &message.browse {
+                    Some(key) => h_flex()
+                        .child(text)
+                        .child(
+                            button("message-open-in-browser", strings::OPEN_IN_BROWSER).on_click(
+                                send(&self.handle, Intent::OpenInBrowser { key: key.clone() }),
+                            ),
+                        )
+                        .child(
+                            button("message-dismiss", strings::DISMISS)
+                                .on_click(send(&self.handle, Intent::DismissMessage)),
+                        )
+                        .into_any_element(),
+                    None => text.into_any_element(),
+                }
             }
-            None => region("message", strings::MESSAGE_SLOT, Role::Status),
+            None => region("message", strings::MESSAGE_SLOT, Role::Status).into_any_element(),
         };
         let body = match &self.snapshot.screen {
             Screen::Checking => v_flex()
