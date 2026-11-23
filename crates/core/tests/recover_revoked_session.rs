@@ -41,11 +41,11 @@ fn count(jira: &FakeJira, call: Call) -> usize {
 fn listed_status(harness: &CoreHarness, key: &str) -> String {
     harness.settle();
     match issues_view(harness).state {
-        IssuesState::Rows { rows, .. } => rows
-            .into_iter()
-            .find(|row| row.key == key)
-            .map(|row| row.status)
-            .unwrap_or_else(|| panic!("expected a row for {key}")),
+        IssuesState::Rows { rows, .. } => {
+            let row = rows.into_iter().find(|row| row.key == key);
+            row.unwrap_or_else(|| panic!("expected a row for {key}"))
+                .status
+        }
         other => panic!("expected rows, got {other:?}"),
     }
 }
