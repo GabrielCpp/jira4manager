@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, Styled as _, Subscription, Window, div,
+    ParentElement as _, Render, Role, ScrollHandle, Styled as _, Subscription, Window, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -21,6 +21,8 @@ pub struct Shell {
     form_revision: Option<u64>,
     token_reset: Option<u64>,
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    highlighted: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -43,6 +45,8 @@ impl Shell {
             form_revision: None,
             token_reset: None,
             focus,
+            scroll: ScrollHandle::new(),
+            highlighted: None,
             _subscriptions: subscriptions,
         };
         shell.sync_form(window, cx);
@@ -91,6 +95,10 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     pub fn form(&self) -> &Form {
         &self.form
     }
@@ -119,7 +127,24 @@ impl Shell {
     fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         self.snapshot = snapshot;
         self.sync_form(window, cx);
+        self.follow_highlight();
         cx.notify();
+    }
+
+    fn follow_highlight(&mut self) {
+        let shown = match &self.snapshot.screen {
+            Screen::Main(main) => main.issues.as_ref().and_then(|issues| {
+                issues_list::highlighted(issues).map(|key| (key, issues_list::row_index(issues)))
+            }),
+            _ => None,
+        };
+        let key = shown.as_ref().map(|(key, _)| key.clone());
+        if key != self.highlighted {
+            if let Some((_, Some(at))) = shown {
+                self.scroll.scroll_to_item(at);
+            }
+            self.highlighted = key;
+        }
     }
 
     fn pane_open(&self) -> bool {
@@ -150,7 +175,7 @@ impl Shell {
             }
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
-                    area = area.child(issues_list::render(issues, &self.handle, cx));
+                    area = area.child(issues_list::render(issues, &self.scroll, &self.handle, cx));
                 }
             }
         }
@@ -160,6 +185,7 @@ impl Shell {
     fn main(&self, main: &MainView, cx: &gpui::App) -> impl IntoElement {
         let mut layout = h_flex()
             .flex_1()
+            .min_h_0()
             .w_full()
             .child(sidebar::render(
                 &main.projects,
@@ -230,15 +256,28 @@ impl Render for Shell {
                 .into_any_element(),
             Screen::Main(main) => self.main(main, cx).into_any_element(),
         };
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
         let handle = Rc::clone(&self.handle);
+        let focus = self.focus.clone();
         let pane_open = self.pane_open();
+        let in_main = matches!(self.snapshot.screen, Screen::Main(_));
         v_flex()
             .id("shell")
             .key_context("Shell")
             .track_focus(&self.focus)
-            .on_key_down(move |event, _, _| {
-                if pane_open && event.keystroke.key == "escape" {
-                    handle.send(Intent::ClosePane);
+            .on_key_down(move |event, window, _| {
+                let keystroke = &event.keystroke;
+                if !in_main || keystroke.modifiers.modified() {
+                    return;
+                }
+                match keystroke.key.as_str() {
+                    "j" | "down" => handle.send(Intent::HighlightNext),
+                    "k" | "up" => handle.send(Intent::HighlightPrevious),
+                    "enter" if focus.is_focused(window) => handle.send(Intent::OpenHighlighted),
+                    "escape" if pane_open => handle.send(Intent::ClosePane),
+                    _ => {}
                 }
             })
             .size_full()

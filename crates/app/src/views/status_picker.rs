@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{App, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::PickerView;
 use j4m_core::{CoreHandle, Intent};
@@ -16,7 +16,13 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("status-picker");
-    let mut body = select("status-options", strings::CHANGE_STATUS).gap_1();
+    let mut body = select("status-options", strings::CHANGE_STATUS)
+        .gap_1()
+        .on_key_down(|event, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "j" | "k" | "up" | "down") {
+                cx.stop_propagation();
+            }
+        });
     match picker {
         PickerView::Loading => {
             body = body.child(note(

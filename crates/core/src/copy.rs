@@ -8,6 +8,7 @@ pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/ap
 pub const CONFIRMATION_TIME: Duration = Duration::from_millis(2600);
 pub const FAILURE_TIME: Duration = Duration::from_millis(4200);
 pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
+pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
 pub const NO_SITE_AT_THAT_ADDRESS: &str =
@@ -39,6 +40,7 @@ pub const NO_DESCRIPTION: &str = "No description";
 pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
+pub const ISSUE_NOT_LOADED: &str = "The issue could not be loaded.";
 
 #[must_use]
 pub fn and_list(names: &[&str]) -> String {
@@ -104,6 +106,28 @@ pub fn issues_failure_line(error: &JiraError) -> String {
         (Some(code), None) => format!("Jira answered with {code}"),
         (None, _) => ISSUES_NOT_REACHED.to_string(),
     }
+}
+
+#[must_use]
+pub fn issue_failure_line(error: &JiraError) -> String {
+    match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => ISSUES_NOT_REACHED.to_string(),
+        JiraError::Status { code, messages, .. } => {
+            let text = messages
+                .iter()
+                .map(|message| message.trim())
+                .find(|message| !message.is_empty())
+                .unwrap_or(ISSUE_NOT_LOADED);
+            format!("{code} {text}")
+        }
+        JiraError::RateLimited { .. } => format!("429 {ISSUE_NOT_LOADED}"),
+        JiraError::Decode(_) => ISSUE_NOT_LOADED.to_string(),
+    }
+}
+
+#[must_use]
+pub fn browser_failed(url: &str) -> String {
+    format!("No browser could be opened. The address is {url}")
 }
 
 #[must_use]
@@ -198,8 +222,8 @@ mod tests {
     use jira_api::JiraError;
 
     use super::{
-        ISSUES_NOT_REACHED, age, and_list, done_banner, incomplete_banner, issue_count,
-        issues_failure_line, refresh_banner,
+        ISSUES_NOT_REACHED, age, and_list, browser_failed, done_banner, incomplete_banner,
+        issue_count, issue_failure_line, issues_failure_line, refresh_banner,
     };
 
     #[test]
@@ -298,5 +322,59 @@ mod tests {
         assert_eq!(before(364 * 86_400), "52w");
         assert_eq!(before(365 * 86_400), "1y");
         assert_eq!(before(-30), "now");
+    }
+
+    #[test]
+    fn the_issue_failure_line_names_the_code_and_jiras_first_message() {
+        let not_found = JiraError::status(
+            404,
+            vec!["Issue does not exist or you do not have permission to see it.".to_string()],
+        );
+        assert_eq!(
+            issue_failure_line(&not_found),
+            "404 Issue does not exist or you do not have permission to see it."
+        );
+    }
+
+    #[test]
+    fn the_issue_failure_line_falls_back_when_jira_gave_no_readable_message() {
+        assert_eq!(
+            issue_failure_line(&JiraError::status(500, Vec::new())),
+            "500 The issue could not be loaded."
+        );
+        assert_eq!(
+            issue_failure_line(&JiraError::status(502, vec!["  ".to_string()])),
+            "502 The issue could not be loaded."
+        );
+        assert_eq!(
+            issue_failure_line(&JiraError::RateLimited {
+                retry_after: Some(1)
+            }),
+            "429 The issue could not be loaded."
+        );
+        assert_eq!(
+            issue_failure_line(&JiraError::Decode("<html>secret-token</html>".to_string())),
+            "The issue could not be loaded."
+        );
+    }
+
+    #[test]
+    fn the_issue_failure_line_says_jira_could_not_be_reached_with_no_code() {
+        assert_eq!(
+            issue_failure_line(&JiraError::Unreachable),
+            ISSUES_NOT_REACHED
+        );
+        assert_eq!(
+            issue_failure_line(&JiraError::NoSuchHost),
+            ISSUES_NOT_REACHED
+        );
+    }
+
+    #[test]
+    fn the_browser_failure_names_the_address() {
+        assert_eq!(
+            browser_failed("https://acme.atlassian.net/browse/CASE-3"),
+            "No browser could be opened. The address is https://acme.atlassian.net/browse/CASE-3"
+        );
     }
 }

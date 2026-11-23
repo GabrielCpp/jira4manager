@@ -3,7 +3,7 @@ use std::rc::Rc;
 use adf::{Block, DescriptionView, Inline};
 use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{PaneBody, PaneView};
+use j4m_core::snapshot::{CrumbView, PaneBody, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::{send, status_picker};
@@ -82,6 +82,29 @@ fn description(view: &DescriptionView, cx: &App) -> impl IntoElement {
         .child(column)
 }
 
+fn crumb_text(crumb: &CrumbView) -> String {
+    let mut parts = vec![crumb.project.as_str()];
+    if let Some(kind) = &crumb.issue_type {
+        parts.push(kind);
+    }
+    parts.push(&crumb.key);
+    parts.join(" › ")
+}
+
+fn title(pane: &PaneView, cx: &App) -> gpui::AnyElement {
+    match &pane.title {
+        Some(text) => note("pane-title", Role::Heading, text)
+            .text_lg()
+            .into_any_element(),
+        None => region("pane-title-loading", strings::LOADING_ISSUE, Role::Status)
+            .h(gpui::px(20.))
+            .w(gpui::px(260.))
+            .rounded_sm()
+            .bg(cx.theme().muted)
+            .into_any_element(),
+    }
+}
+
 pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let _scope = a11y::enter("pane");
     let mut column = v_flex()
@@ -90,13 +113,9 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
             h_flex()
                 .gap_2()
                 .child(
-                    note(
-                        "pane-title",
-                        Role::Heading,
-                        &format!("{} {}", pane.key, pane.summary),
-                    )
-                    .flex_1()
-                    .text_lg(),
+                    note("pane-crumb", Role::Label, &crumb_text(&pane.crumb))
+                        .flex_1()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .child(
                     button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
@@ -110,6 +129,7 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
                     button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)),
                 ),
         )
+        .child(title(pane, cx))
         .child(
             note("pane-status", Role::Label, &pane.status).text_color(cx.theme().muted_foreground),
         );
@@ -117,14 +137,13 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         column = column.child(note("pane-saving", Role::Status, strings::SAVING));
     }
     match &pane.body {
-        PaneBody::Loading => {
-            column = column.child(note("pane-loading", Role::Status, strings::LOADING_ISSUE));
-        }
+        PaneBody::Loading => {}
         PaneBody::Failed(message) => {
             column = column
                 .child(note("pane-error", Role::Alert, message).text_color(cx.theme().danger))
                 .child(
-                    button("pane-retry", strings::RETRY).on_click(send(handle, Intent::RetryIssue)),
+                    button("pane-retry", strings::TRY_AGAIN)
+                        .on_click(send(handle, Intent::RetryIssue)),
                 );
         }
         PaneBody::Shown {
@@ -136,11 +155,15 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
                 .child(status_picker::render(&pane.key, picker, handle, cx));
         }
     }
-    region("issue-pane", strings::ISSUE_PANE, Role::Complementary)
-        .w(gpui::px(420.))
-        .h_full()
-        .p_3()
-        .border_l_1()
-        .border_color(cx.theme().border)
-        .child(column)
+    region(
+        "issue-pane",
+        &format!("{} {}", strings::ISSUE_PANE, pane.key),
+        Role::Complementary,
+    )
+    .w(gpui::px(420.))
+    .h_full()
+    .p_3()
+    .border_l_1()
+    .border_color(cx.theme().border)
+    .child(column)
 }

@@ -38,6 +38,7 @@ pub struct MessageView {
     pub text: String,
     pub kind: MessageKind,
     pub browse: Option<String>,
+    pub dismiss: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,9 +148,17 @@ pub struct RowView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrumbView {
+    pub project: String,
+    pub issue_type: Option<String>,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneView {
     pub key: String,
-    pub summary: String,
+    pub crumb: CrumbView,
+    pub title: Option<String>,
     pub status: String,
     pub saving: bool,
     pub body: PaneBody,
@@ -202,6 +211,9 @@ pub enum Intent {
     SelectIssue {
         key: String,
     },
+    HighlightNext,
+    HighlightPrevious,
+    OpenHighlighted,
     ClosePane,
     RetryIssue,
     RetryTransitions,
@@ -211,6 +223,9 @@ pub enum Intent {
     },
     OpenInBrowser {
         key: String,
+    },
+    BrowserFailed {
+        url: String,
     },
     DismissMessage,
     SignOut,

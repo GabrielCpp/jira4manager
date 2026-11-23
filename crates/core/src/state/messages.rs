@@ -16,6 +16,7 @@ impl Messages {
             text: text.into(),
             kind,
             browse: None,
+            dismiss: false,
         });
         let duration = match kind {
             MessageKind::Confirmation => CONFIRMATION_TIME,
@@ -28,8 +29,21 @@ impl Messages {
         let shown = self.show(text, MessageKind::Failure);
         if let Some(message) = self.current.as_mut() {
             message.browse = Some(key.to_owned());
+            message.dismiss = true;
         }
         shown
+    }
+
+    pub fn show_dismissable(
+        &mut self,
+        text: impl Into<String>,
+        duration: Duration,
+    ) -> (u64, Duration) {
+        let (generation, _) = self.show(text, MessageKind::Failure);
+        if let Some(message) = self.current.as_mut() {
+            message.dismiss = true;
+        }
+        (generation, duration)
     }
 
     pub fn expire(&mut self, generation: u64) {
@@ -50,6 +64,8 @@ impl Messages {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::Messages;
     use crate::copy::FAILURE_TIME;
     use crate::snapshot::MessageKind;
@@ -62,6 +78,7 @@ mod tests {
         assert_eq!(shown.text, "blocked");
         assert_eq!(shown.kind, MessageKind::Failure);
         assert_eq!(shown.browse.as_deref(), Some("CASE-3"));
+        assert!(shown.dismiss);
         assert_eq!(duration, FAILURE_TIME);
         assert_eq!(generation, 1);
     }
@@ -75,6 +92,31 @@ mod tests {
         messages.expire(old);
         assert!(messages.view().is_some());
         messages.expire(new);
+        assert!(messages.view().is_none());
+    }
+
+    #[test]
+    fn a_plain_message_has_no_dismiss_and_a_dismissable_one_has_no_browse() {
+        let mut messages = Messages::default();
+        messages.show("saved", MessageKind::Confirmation);
+        assert!(!messages.view().unwrap().dismiss);
+        messages.show_dismissable("no browser", Duration::from_secs(4));
+        let shown = messages.view().unwrap();
+        assert!(shown.dismiss);
+        assert_eq!(shown.browse, None);
+        assert_eq!(shown.kind, MessageKind::Failure);
+    }
+
+    #[test]
+    fn a_second_dismissable_message_restarts_the_clock_and_the_first_timer_no_longer_expires_it() {
+        let mut messages = Messages::default();
+        let (first, duration) = messages.show_dismissable("one", Duration::from_secs(4));
+        assert_eq!(duration, Duration::from_secs(4));
+        let (second, _) = messages.show_dismissable("two", Duration::from_secs(4));
+        assert_ne!(first, second);
+        messages.expire(first);
+        assert_eq!(messages.view().unwrap().text, "two");
+        messages.expire(second);
         assert!(messages.view().is_none());
     }
 }

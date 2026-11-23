@@ -1368,3 +1368,345 @@ fn late_field_errors_use_the_offers_name_else_the_key_in_error_order() {
         copy::screen_fields("A-1", "Done", &["customfield_10020", "Resolution"])
     );
 }
+
+fn highlight_next(model: &mut AppModel) -> Vec<Cmd> {
+    model.update(Msg::Intent(Intent::HighlightNext))
+}
+
+fn highlight_previous(model: &mut AppModel) -> Vec<Cmd> {
+    model.update(Msg::Intent(Intent::HighlightPrevious))
+}
+
+fn highlighted(model: &AppModel) -> Vec<String> {
+    groups(model)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .filter(|row| row.selected)
+        .map(|row| row.key)
+        .collect()
+}
+
+fn pane_key(model: &AppModel) -> Option<String> {
+    main(model).pane.map(|pane| pane.key)
+}
+
+fn read_cmds(cmds: &[Cmd]) -> Vec<&str> {
+    cmds.iter()
+        .filter_map(|cmd| match cmd {
+            Cmd::ReadIssue { key, .. } => Some(key.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn mixed() -> AppModel {
+    let mut model = model();
+    answer(
+        &mut model,
+        "A",
+        1,
+        IssuesPage {
+            rows: vec![
+                row("A-1", "To Do"),
+                row("A-2", "In Progress"),
+                row("A-3", "To Do"),
+            ],
+            next: None,
+        },
+    );
+    model
+}
+
+#[test]
+fn the_first_move_highlights_the_first_visible_row_in_group_order_and_opens_nothing() {
+    let mut model = mixed();
+    assert_eq!(keys(&model), ["A-2", "A-1", "A-3"]);
+
+    let cmds = highlight_next(&mut model);
+
+    assert!(cmds.is_empty());
+    assert_eq!(highlighted(&model), ["A-2"]);
+    assert!(main(&model).pane.is_none());
+}
+
+#[test]
+fn a_move_goes_down_the_displayed_order_and_stops_at_both_ends() {
+    let mut model = mixed();
+    highlight_next(&mut model);
+    highlight_next(&mut model);
+    assert_eq!(highlighted(&model), ["A-1"]);
+    highlight_next(&mut model);
+    highlight_next(&mut model);
+    highlight_next(&mut model);
+    assert_eq!(highlighted(&model), ["A-3"]);
+    highlight_previous(&mut model);
+    assert_eq!(highlighted(&model), ["A-1"]);
+    highlight_previous(&mut model);
+    highlight_previous(&mut model);
+    highlight_previous(&mut model);
+    assert_eq!(highlighted(&model), ["A-2"]);
+}
+
+#[test]
+fn a_move_with_no_visible_rows_does_nothing() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&[]));
+    assert!(highlight_next(&mut model).is_empty());
+    assert!(highlight_previous(&mut model).is_empty());
+    assert!(main(&model).pane.is_none());
+}
+
+#[test]
+fn a_move_skips_the_rows_of_a_collapsed_group() {
+    let mut model = mixed();
+    let first = groups(&model)[0].id.clone();
+    model.update(Msg::Intent(Intent::ToggleGroup { id: first }));
+    assert_eq!(keys(&model), ["A-1", "A-3"]);
+
+    highlight_next(&mut model);
+
+    assert_eq!(highlighted(&model), ["A-1"]);
+}
+
+#[test]
+fn a_move_with_a_pane_open_makes_the_pane_follow_with_a_new_read() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-2");
+    let first = model.pane.as_ref().unwrap().generation;
+
+    let cmds = highlight_next(&mut model);
+
+    assert_eq!(highlighted(&model), ["A-1"]);
+    assert_eq!(pane_key(&model).as_deref(), Some("A-1"));
+    assert_eq!(read_cmds(&cmds), ["A-1"]);
+    assert!(
+        cmds.iter()
+            .any(|cmd| matches!(cmd, Cmd::LoadTransitions { key, .. } if key == "A-1"))
+    );
+    assert!(model.pane.as_ref().unwrap().generation > first);
+    assert_eq!(main(&model).pane.unwrap().title, None);
+}
+
+#[test]
+fn a_move_that_stays_on_the_pane_issue_sends_nothing() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-3");
+
+    let cmds = highlight_next(&mut model);
+
+    assert!(cmds.is_empty());
+    assert_eq!(highlighted(&model), ["A-3"]);
+    assert_eq!(pane_key(&model).as_deref(), Some("A-3"));
+}
+
+#[test]
+fn the_late_answer_of_the_issue_the_pane_left_changes_nothing() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-2");
+    let stale = model.pane.as_ref().unwrap().generation;
+    highlight_next(&mut model);
+
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: stale,
+        result: Ok(detail("A-2", "Late title")),
+    });
+
+    assert_eq!(pane_key(&model).as_deref(), Some("A-1"));
+    assert_eq!(main(&model).pane.unwrap().title, None);
+}
+
+#[test]
+fn opening_the_highlighted_row_reads_it_and_a_second_press_sends_nothing() {
+    let mut model = mixed();
+    highlight_next(&mut model);
+
+    let cmds = model.update(Msg::Intent(Intent::OpenHighlighted));
+    assert_eq!(read_cmds(&cmds), ["A-2"]);
+    assert_eq!(pane_key(&model).as_deref(), Some("A-2"));
+
+    assert!(
+        model
+            .update(Msg::Intent(Intent::OpenHighlighted))
+            .is_empty()
+    );
+}
+
+#[test]
+fn opening_with_no_highlight_does_nothing() {
+    let mut model = mixed();
+    assert!(
+        model
+            .update(Msg::Intent(Intent::OpenHighlighted))
+            .is_empty()
+    );
+    assert!(main(&model).pane.is_none());
+}
+
+#[test]
+fn closing_the_pane_keeps_the_highlight_and_the_next_move_continues_from_it() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-1");
+    model.update(Msg::Intent(Intent::ClosePane));
+    assert!(main(&model).pane.is_none());
+    assert_eq!(highlighted(&model), ["A-1"]);
+
+    let cmds = highlight_next(&mut model);
+
+    assert!(cmds.is_empty());
+    assert_eq!(highlighted(&model), ["A-3"]);
+}
+
+#[test]
+fn clicking_a_row_highlights_it_and_a_move_continues_from_there() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-1");
+    assert_eq!(highlighted(&model), ["A-1"]);
+    highlight_previous(&mut model);
+    assert_eq!(highlighted(&model), ["A-2"]);
+}
+
+#[test]
+fn collapsing_the_highlighted_rows_group_drops_the_highlight_and_keeps_the_pane() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-2");
+    let id = groups(&model)[0].id.clone();
+
+    model.update(Msg::Intent(Intent::ToggleGroup { id }));
+
+    assert_eq!(highlighted(&model), Vec::<String>::new());
+    assert_eq!(pane_key(&model).as_deref(), Some("A-2"));
+    highlight_next(&mut model);
+    assert_eq!(highlighted(&model), ["A-1"]);
+}
+
+#[test]
+fn turning_done_rows_off_drops_a_highlight_on_a_done_row() {
+    let mut model = settled(&["A-1"]);
+    let (generation, request) = done_cmd(&toggle(&mut model));
+    later(&mut model, "A", generation, &request, done_rows(&["A-9"]));
+    highlight_next(&mut model);
+    highlight_next(&mut model);
+    assert_eq!(highlighted(&model), ["A-9"]);
+
+    toggle(&mut model);
+
+    assert_eq!(highlighted(&model), Vec::<String>::new());
+}
+
+#[test]
+fn switching_project_clears_the_highlight() {
+    let mut model = mixed();
+    highlight_next(&mut model);
+    select(&mut model, "B");
+    select(&mut model, "A");
+    assert_eq!(highlighted(&model), Vec::<String>::new());
+}
+
+#[test]
+fn the_pane_names_its_crumb_from_the_row_and_its_title_from_the_read() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-2");
+
+    let loading = main(&model).pane.unwrap();
+    assert_eq!(loading.crumb.key, "A-2");
+    assert_eq!(loading.crumb.project, model.project_name("A"));
+    assert_eq!(loading.title, None);
+
+    let generation = model.pane.as_ref().unwrap().generation;
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation,
+        result: Ok(detail("A-2", "Real title")),
+    });
+
+    assert_eq!(
+        main(&model).pane.unwrap().title.as_deref(),
+        Some("Real title")
+    );
+}
+
+#[test]
+fn a_failed_read_shows_the_failure_line_and_retry_loads_again() {
+    let mut model = mixed();
+    select_issue(&mut model, "A-2");
+    let generation = model.pane.as_ref().unwrap().generation;
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation,
+        result: Err(JiraError::status(
+            404,
+            vec!["Issue does not exist".to_string()],
+        )),
+    });
+    match main(&model).pane.unwrap().body {
+        crate::snapshot::PaneBody::Failed(line) => {
+            assert_eq!(line, "404 Issue does not exist");
+        }
+        other => panic!("expected a failed body, got {other:?}"),
+    }
+
+    let cmds = model.update(Msg::Intent(Intent::RetryIssue));
+
+    assert_eq!(read_cmds(&cmds), ["A-2"]);
+    assert_eq!(
+        main(&model).pane.unwrap().body,
+        crate::snapshot::PaneBody::Loading
+    );
+}
+
+#[test]
+fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_replaces_it() {
+    let mut model = mixed();
+
+    let first = model.update(Msg::Intent(Intent::BrowserFailed {
+        url: "https://x.atlassian.net/browse/A-1".to_string(),
+    }));
+    let message = model.snapshot().message.unwrap();
+    assert_eq!(
+        message.text,
+        copy::browser_failed("https://x.atlassian.net/browse/A-1")
+    );
+    assert!(message.dismiss);
+    assert_eq!(message.browse, None);
+    let Some(Cmd::StartTimer {
+        generation: one,
+        duration,
+    }) = first.into_iter().next()
+    else {
+        panic!("expected a timer");
+    };
+    assert_eq!(duration, copy::BROWSER_FAILURE_TIME);
+
+    let second = model.update(Msg::Intent(Intent::BrowserFailed {
+        url: "https://x.atlassian.net/browse/A-2".to_string(),
+    }));
+    let Some(Cmd::StartTimer {
+        generation: two, ..
+    }) = second.into_iter().next()
+    else {
+        panic!("expected a timer");
+    };
+    assert!(two > one);
+    model.update(Msg::Timer { generation: one });
+    assert!(model.snapshot().message.is_some());
+    model.update(Msg::Timer { generation: two });
+    assert!(model.snapshot().message.is_none());
+}
+
+fn select_issue(model: &mut AppModel, key: &str) {
+    model.update(Msg::Intent(Intent::SelectIssue {
+        key: key.to_string(),
+    }));
+}
+
+fn detail(key: &str, summary: &str) -> IssueDetail {
+    IssueDetail {
+        key: key.to_string(),
+        fields: jira_api::DetailFields {
+            summary: summary.to_string(),
+            status: status("To Do"),
+            description: None,
+        },
+    }
+}

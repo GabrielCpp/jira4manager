@@ -127,7 +127,7 @@ fn selecting_a_row_marks_it_and_shows_the_pane_while_the_read_loads() {
     assert_eq!(marked, vec!["CASE-3".to_string()]);
     let pane = pane_view(&harness);
     assert_eq!(pane.key, "CASE-3");
-    assert_eq!(pane.summary, "Archive closed cases");
+    assert_eq!(pane.title, None);
     assert_eq!(pane.body, PaneBody::Loading);
     held.release();
     harness.settle();
@@ -143,12 +143,17 @@ fn selecting_a_row_marks_it_and_shows_the_pane_while_the_read_loads() {
 }
 
 #[test]
-fn closing_the_pane_clears_the_selection() {
+fn closing_the_pane_keeps_the_row_highlighted() {
     let harness = ready();
     select(&harness, "CASE-3");
     harness.send(Intent::ClosePane);
     assert!(main_view(&harness).pane.is_none());
-    assert!(rows(&harness).iter().all(|row| !row.selected));
+    let marked: Vec<String> = rows(&harness)
+        .into_iter()
+        .filter(|row| row.selected)
+        .map(|row| row.key)
+        .collect();
+    assert_eq!(marked, vec!["CASE-3".to_string()]);
 }
 
 #[test]
@@ -180,7 +185,7 @@ fn a_late_read_for_another_row_is_dropped() {
     assert_eq!(requests_of(&harness, Call::ReadIssue).len(), 2);
     let pane = pane_view(&harness);
     assert_eq!(pane.key, "CASE-3");
-    assert_eq!(pane.summary, "Archive closed cases");
+    assert_eq!(pane.title.as_deref(), Some("Archive closed cases"));
     assert_eq!(description(&harness), DescriptionView::Empty);
     assert!(row(&harness, "CASE-3").selected);
     assert!(!row(&harness, "CASE-1").selected);
@@ -532,7 +537,7 @@ fn a_failed_read_back_is_unconfirmed_and_leaves_the_last_known_status() {
 }
 
 #[test]
-fn a_read_with_no_answer_fails_with_could_not_reach_jira_and_retry_loads_it() {
+fn a_read_with_no_answer_fails_with_jira_could_not_be_reached_and_retry_loads_it() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::ReadIssue, "CASE-3");
     select(&harness, "CASE-3");
@@ -540,7 +545,7 @@ fn a_read_with_no_answer_fails_with_could_not_reach_jira_and_retry_loads_it() {
     let PaneBody::Failed(error) = pane_view(&harness).body else {
         panic!("expected a failed pane");
     };
-    assert!(error.contains(copy::COULD_NOT_REACH));
+    assert_eq!(error, copy::ISSUES_NOT_REACHED);
     assert!(!error.contains("HTTP"));
     held.release();
     let held = retry_held(&harness, Call::ReadIssue, Intent::RetryIssue);

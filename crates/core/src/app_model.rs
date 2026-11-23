@@ -12,8 +12,8 @@ use crate::config::DebugSession;
 use crate::copy;
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView,
-    ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
+    CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption,
+    PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
 };
 use crate::state::detail::{Pane, ReadState};
 use crate::state::issues::{IssuesLoad, ProjectMemory};
@@ -282,6 +282,7 @@ pub struct AppModel {
     memories: HashMap<String, ProjectMemory>,
     now: i64,
     pane: Option<Pane>,
+    highlight: Option<String>,
     changes: Changes,
     messages: Messages,
 }
@@ -312,6 +313,7 @@ impl AppModel {
             memories: HashMap::new(),
             now: 0,
             pane: None,
+            highlight: None,
             changes: Changes::default(),
             messages: Messages::default(),
         }
@@ -324,6 +326,7 @@ impl AppModel {
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
         let mut cmds = self.apply(msg);
+        self.retain_highlight();
         if was_main && self.place != Place::Main {
             cmds.push(Cmd::StopIssues);
         }
@@ -473,6 +476,7 @@ impl AppModel {
         self.issues = None;
         self.memories.clear();
         self.pane = None;
+        self.highlight = None;
         self.pending = None;
         self.restore_project = None;
         self.changes.clear();
@@ -529,6 +533,7 @@ impl AppModel {
         self.issues = None;
         self.memories.clear();
         self.pane = None;
+        self.highlight = None;
         self.changes.clear();
         self.form.error = None;
         self.form.mark = Mark::None;
@@ -743,6 +748,9 @@ impl AppModel {
             Intent::ToggleShowDone => self.toggle_show_done(),
             Intent::ToggleGroup { id } => self.toggle_group(&id),
             Intent::SelectIssue { key } => self.select_issue(&key),
+            Intent::HighlightNext => self.move_highlight(true),
+            Intent::HighlightPrevious => self.move_highlight(false),
+            Intent::OpenHighlighted => self.open_highlighted(),
             Intent::ClosePane => {
                 self.pane = None;
                 Vec::new()
@@ -751,6 +759,7 @@ impl AppModel {
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
+            Intent::BrowserFailed { url } => self.browser_failed(&url),
             Intent::DismissMessage => {
                 self.messages.clear();
                 Vec::new()
@@ -890,10 +899,13 @@ impl AppModel {
         let Some(pane) = self.live_pane(epoch, generation) else {
             return Vec::new();
         };
-        pane.read = match result {
-            Ok(detail) => ReadState::Done(to_view(detail.fields.description.as_ref())),
-            Err(error) => ReadState::Failed(copy::load_failed("issue", &error)),
-        };
+        match result {
+            Ok(detail) => {
+                pane.title = Some(detail.fields.summary.clone());
+                pane.read = ReadState::Done(to_view(detail.fields.description.as_ref()));
+            }
+            Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
+        }
         Vec::new()
     }
 
@@ -1045,6 +1057,16 @@ impl AppModel {
         }]
     }
 
+    fn browser_failed(&mut self, url: &str) -> Vec<Cmd> {
+        let (generation, duration) = self
+            .messages
+            .show_dismissable(copy::browser_failed(url), copy::BROWSER_FAILURE_TIME);
+        vec![Cmd::StartTimer {
+            generation,
+            duration,
+        }]
+    }
+
     fn open_in_browser(&self, key: &str) -> Vec<Cmd> {
         let Some(session) = self.session.as_ref().filter(|_| self.place == Place::Main) else {
             return Vec::new();
@@ -1192,7 +1214,12 @@ impl AppModel {
         };
         PaneView {
             key: pane.key.clone(),
-            summary: pane.summary.clone(),
+            crumb: CrumbView {
+                project: pane.crumb.project.clone(),
+                issue_type: pane.crumb.issue_type.clone(),
+                key: pane.key.clone(),
+            },
+            title: pane.title.clone(),
             status: self.shown_status(&pane.key, &pane.status),
             saving,
             body,

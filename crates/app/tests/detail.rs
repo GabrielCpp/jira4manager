@@ -28,22 +28,26 @@ fn detail_pane_opens_loads_and_closes(cx: &mut TestAppContext) {
     let summary = ui.summary_of("CASE-3", "To Do");
     ui.open_issue("CASE-3");
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
-    assert_eq!(ui.label("pane-title"), format!("CASE-3 {summary}"));
-    assert_eq!(ui.label("pane-loading"), strings::LOADING_ISSUE);
+    assert!(ui.label("pane-crumb").ends_with(" › CASE-3"));
+    assert_eq!(ui.label("pane-title-loading"), strings::LOADING_ISSUE);
+    assert!(!ui.has("pane-title"));
+    assert!(ui.has("pane-close"));
+    assert!(ui.has("pane-open-in-browser"));
     assert!(!ui.has("status-options"));
     held.release();
     ui.settle();
-    assert!(!ui.has("pane-loading"));
+    assert!(!ui.has("pane-title-loading"));
+    assert_eq!(ui.label("pane-title"), summary);
     assert!(ui.has("description"));
     support::some(ui.option_names());
     ui.click("pane-close");
     assert!(!ui.has("issue-pane"));
-    support::none(ui.selected_rows());
+    assert_eq!(ui.selected_rows(), ["CASE-3"]);
     ui.open_issue("CASE-4");
     assert!(ui.has("issue-pane"));
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
-    support::none(ui.selected_rows());
+    assert_eq!(ui.selected_rows(), ["CASE-4"]);
 }
 
 #[gpui::test]
@@ -54,9 +58,9 @@ fn detail_read_error_offers_retry(cx: &mut TestAppContext) {
     ui.open_issue("CASE-3");
     assert_eq!(
         ui.label("pane-error"),
-        copy::load_failed("issue", &http_error(404))
+        "404 The fake refused this call with 404."
     );
-    assert_eq!(ui.label("pane-retry"), strings::RETRY);
+    assert_eq!(ui.label("pane-retry"), strings::TRY_AGAIN);
     assert!(!ui.has("status-options"));
     assert!(!ui.has("description"));
     ui.click("pane-retry");

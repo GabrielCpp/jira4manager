@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, IntoElement, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    App, Div, IntoElement, ParentElement as _, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
@@ -12,12 +12,55 @@ use crate::views::{issue_groups, issues_toolbar, send};
 use crate::widgets::{button, note, region, select};
 use crate::{a11y, strings};
 
-pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+#[must_use]
+pub fn highlighted(issues: &IssuesView) -> Option<String> {
+    let IssuesState::Groups { groups, .. } = &issues.state else {
+        return None;
+    };
+    groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.selected)
+        .map(|row| row.key.clone())
+}
+
+#[must_use]
+pub fn row_index(issues: &IssuesView) -> Option<usize> {
+    let IssuesState::Groups {
+        groups,
+        cap_notice,
+        banner,
+        ..
+    } = &issues.state
+    else {
+        return None;
+    };
+    let mut at = usize::from(*cap_notice) + usize::from(banner.is_some());
+    for group in groups {
+        at += 1;
+        for row in &group.rows {
+            if row.selected {
+                return Some(at);
+            }
+            at += 1;
+        }
+    }
+    None
+}
+
+pub fn render(
+    issues: &IssuesView,
+    scroll: &ScrollHandle,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let _scope = a11y::enter("issues");
     let toolbar = issues_toolbar::render(&issues.toolbar, handle, cx);
     let mut list = select("issue-list", strings::ISSUE_LIST)
-        .gap_1()
-        .overflow_y_scroll();
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll);
     match &issues.state {
         IssuesState::Loading => {
             list = list
@@ -35,15 +78,16 @@ pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl In
             banner,
         } => {
             if *cap_notice {
-                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE));
+                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE).pb_1());
             }
             if let Some(message) = banner {
-                list = list.child(banner_line(message, handle, cx));
+                list = list.child(banner_line(message, handle, cx).mb_1());
             }
-            list = list.child(issue_groups::render(groups, handle, cx));
+            list = list.children(issue_groups::children(groups, handle, cx));
             if *loading_more {
                 list = list.child(
                     note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
+                        .pt_1()
                         .text_color(cx.theme().muted_foreground),
                 );
             }

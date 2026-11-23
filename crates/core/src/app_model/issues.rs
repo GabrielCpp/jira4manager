@@ -6,8 +6,8 @@ use crate::snapshot::{
     EpicChip, GroupView, Indicator, IssuesState as Shown, IssuesView, RowView, ToggleView,
     ToolbarView,
 };
-use crate::state::detail::{Pane, ReadState};
-use crate::state::groups::{StatusBook, group};
+use crate::state::detail::{Crumb, Pane, ReadState};
+use crate::state::groups::{Group, StatusBook, group};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
     ProjectMemory, Refresh, ShowDone,
@@ -20,6 +20,7 @@ impl AppModel {
         let generation = self.next_generation();
         self.current = Some(key.to_string());
         self.pane = None;
+        self.highlight = None;
         let state = match self.memories.get(key) {
             Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
             None => IssuesState::Skeleton,
@@ -89,6 +90,7 @@ impl AppModel {
         if matches!(load.state, IssuesState::Failed(_)) {
             load.state = IssuesState::Skeleton;
             self.pane = None;
+            self.highlight = None;
             let generation = self.restamp();
             return vec![self.load_issues(&project, generation)];
         }
@@ -498,27 +500,111 @@ impl AppModel {
     }
 
     pub(super) fn select_issue(&mut self, key: &str) -> Vec<Cmd> {
+        if self.place != Place::Main || self.listed_row(key).is_none() {
+            return Vec::new();
+        }
+        self.highlight = Some(key.to_string());
+        self.open_issue(key)
+    }
+
+    pub(super) fn open_highlighted(&mut self) -> Vec<Cmd> {
         if self.place != Place::Main {
             return Vec::new();
         }
-        let Some(row) = self.listing().and_then(|(_, memory)| {
-            memory
-                .open
-                .rows()
-                .iter()
-                .chain(memory.done.rows())
-                .find(|row| row.key == key)
-                .cloned()
-        }) else {
+        let Some(key) = self.highlight.clone() else {
             return Vec::new();
         };
+        self.open_issue(&key)
+    }
+
+    pub(super) fn move_highlight(&mut self, forward: bool) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        let keys = self.visible_keys();
+        let Some(last) = keys.len().checked_sub(1) else {
+            return Vec::new();
+        };
+        let at = self
+            .highlight
+            .as_ref()
+            .and_then(|key| keys.iter().position(|shown| shown == key));
+        let next = match at {
+            None => 0,
+            Some(at) if forward => (at + 1).min(last),
+            Some(at) => at.saturating_sub(1),
+        };
+        let key = keys[next].clone();
+        self.highlight = Some(key.clone());
+        if self.pane.is_some() {
+            self.open_issue(&key)
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn retain_highlight(&mut self) {
+        let Some(key) = self.highlight.as_ref() else {
+            return;
+        };
+        if !self.visible_keys().contains(key) {
+            self.highlight = None;
+        }
+    }
+
+    fn listed_row(&self, key: &str) -> Option<IssueRow> {
+        let (_, memory) = self.shown_memory()?;
+        memory
+            .open
+            .rows()
+            .iter()
+            .chain(memory.done.rows())
+            .find(|row| row.key == key)
+            .cloned()
+    }
+
+    fn shown_memory(&self) -> Option<(&Listing, &ProjectMemory)> {
+        let load = self.issues.as_ref()?;
+        let memory = self.memories.get(&load.project)?;
+        match &load.state {
+            IssuesState::Listing(listing) if !listing.is_skeleton(memory) => {
+                Some((listing, memory))
+            }
+            IssuesState::Listing(_) | IssuesState::Skeleton | IssuesState::Failed(_) => None,
+        }
+    }
+
+    fn visible_keys(&self) -> Vec<String> {
+        let Some((_, memory)) = self.shown_memory() else {
+            return Vec::new();
+        };
+        visible_groups(memory)
+            .into_iter()
+            .filter(|group| !memory.collapsed.contains(&group.id))
+            .flat_map(|group| group.rows.into_iter().map(|row| row.key.clone()))
+            .collect()
+    }
+
+    fn open_issue(&mut self, key: &str) -> Vec<Cmd> {
         if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
             return Vec::new();
         }
+        let Some(row) = self.listed_row(key) else {
+            return Vec::new();
+        };
+        let project = self
+            .issues
+            .as_ref()
+            .map(|load| self.project_name(&load.project))
+            .unwrap_or_default();
         let generation = self.next_generation();
         self.pane = Some(Pane {
             key: row.key.clone(),
-            summary: row.fields.summary.clone(),
+            crumb: Crumb {
+                project,
+                issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
+            },
+            title: None,
             status: row.fields.status.clone(),
             generation,
             read: ReadState::Loading,
@@ -539,7 +625,7 @@ impl AppModel {
     }
 
     pub(super) fn issues_view(&self, load: &IssuesLoad) -> IssuesView {
-        let selected = self.pane.as_ref().map(|pane| pane.key.as_str());
+        let selected = self.highlight.as_deref();
         let idle = ToggleView {
             label: copy::SHOW_DONE.to_string(),
             on: false,
@@ -582,8 +668,7 @@ impl AppModel {
         selected: Option<&str>,
     ) -> (ToolbarView, Shown) {
         let on = memory.show_done == ShowDone::On;
-        let done: &[IssueRow] = if on { memory.done.rows() } else { &[] };
-        let groups = group(memory.open.rows(), done, &memory.statuses);
+        let groups = visible_groups(memory);
         let displayed: usize = groups.iter().map(|group| group.rows.len()).sum();
         let in_flight = listing.open_busy()
             || listing.done_busy()
@@ -692,4 +777,13 @@ impl AppModel {
                 .map_or_else(String::new, |updated| copy::age(updated, self.now)),
         }
     }
+}
+
+fn visible_groups(memory: &ProjectMemory) -> Vec<Group<'_>> {
+    let done: &[IssueRow] = if memory.show_done == ShowDone::On {
+        memory.done.rows()
+    } else {
+        &[]
+    };
+    group(memory.open.rows(), done, &memory.statuses)
 }

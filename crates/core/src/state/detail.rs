@@ -11,9 +11,16 @@ pub enum ReadState {
 }
 
 #[derive(Debug, Clone)]
+pub struct Crumb {
+    pub project: String,
+    pub issue_type: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Pane {
     pub key: String,
-    pub summary: String,
+    pub crumb: Crumb,
+    pub title: Option<String>,
     pub status: Status,
     pub generation: u64,
     pub read: ReadState,

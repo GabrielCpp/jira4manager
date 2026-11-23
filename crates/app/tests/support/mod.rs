@@ -621,6 +621,27 @@ impl Ui<'_> {
         self.cx.opened_url()
     }
 
+    pub fn list_probe(
+        &mut self,
+    ) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)> {
+        let snapshot = self.rig.handle.latest();
+        let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
+            return None;
+        };
+        let at = j4m_app::views::issues_list::row_index(main.issues.as_ref()?)?;
+        self.cx.read_entity(&self.shell, |shell, _| {
+            let scroll = shell.scroll();
+            let mut row = scroll.bounds_for_item(at)?;
+            row.origin += scroll.offset();
+            Some((scroll.bounds(), row))
+        })
+    }
+
+    pub fn scroll_offset(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.cx
+            .read_entity(&self.shell, |shell, _| shell.scroll().offset())
+    }
+
     pub fn header(&mut self) -> Vec<(String, String)> {
         self.within("header")
             .into_iter()

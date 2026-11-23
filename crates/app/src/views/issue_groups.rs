@@ -1,7 +1,11 @@
 use std::rc::Rc;
 
-use gpui::{App, Div, IntoElement, ParentElement as _, Role, Styled as _, div, px};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Div, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _, div, px,
+};
+use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{Category, GroupView, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -9,12 +13,15 @@ use crate::strings;
 use crate::views::send;
 use crate::widgets::{header, note, region, row, tip};
 
-pub fn render(groups: &[GroupView], handle: &Rc<CoreHandle>, cx: &App) -> Div {
-    let mut list = v_flex().gap_2();
-    for group in groups {
-        list = list.child(render_group(group, handle, cx));
+pub fn children(groups: &[GroupView], handle: &Rc<CoreHandle>, cx: &App) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    for (at, group) in groups.iter().enumerate() {
+        out.push(render_header(group, at > 0, handle, cx).into_any_element());
+        for item in &group.rows {
+            out.push(render_row(item, handle, cx).into_any_element());
+        }
     }
-    list
+    out
 }
 
 fn header_label(group: &GroupView) -> String {
@@ -30,13 +37,18 @@ fn header_label(group: &GroupView) -> String {
     )
 }
 
-fn render_group(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+fn render_header(
+    group: &GroupView,
+    spaced: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let (glyph, state) = if group.expanded {
         ("▾", strings::EXPANDED)
     } else {
         ("▸", strings::COLLAPSED)
     };
-    let line = header(&group.id, &header_label(group), group.expanded)
+    header(&group.id, &header_label(group), group.expanded)
         .on_click(send(
             handle,
             Intent::ToggleGroup {
@@ -45,6 +57,7 @@ fn render_group(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
         ))
         .px_2()
         .py_1()
+        .when(spaced, gpui::Styled::mt_2)
         .child(
             h_flex()
                 .gap_2()
@@ -65,12 +78,7 @@ fn render_group(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
                         .text_color(cx.theme().muted_foreground)
                         .child(group.count.to_string()),
                 ),
-        );
-    let mut block = v_flex().child(line);
-    for item in &group.rows {
-        block = block.child(render_row(item, handle, cx));
-    }
-    block
+        )
 }
 
 fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
@@ -98,6 +106,7 @@ fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
 
 fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
     note(id, Role::Label, text)
+        .on_click(|_, _, cx| cx.stop_propagation())
         .px_2()
         .rounded_full()
         .bg(cx.theme().muted)
