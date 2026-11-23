@@ -17,7 +17,8 @@ use session_support::{
     message, relaunched, sign_in_intent, stored_token,
 };
 use support::{
-    issues_view, main_view, pick, rate_limited, row_keys, select, sign_in_view, signed_in,
+    IN_PROGRESS, issues_view, main_view, pick, rate_limited, row_keys, select, sign_in_view,
+    signed_in,
 };
 
 const KEY: &str = "CASE-3";
@@ -48,6 +49,23 @@ fn listed_status(harness: &CoreHarness, key: &str) -> String {
 fn held_status(jira: &FakeJira, key: &str) -> String {
     jira.with_world(|world| world.issue(key).map(|issue| issue.status.clone()))
         .unwrap_or_else(|| panic!("expected {key} in the world"))
+}
+
+fn apply_in_progress(jira: &FakeJira, key: &str) {
+    let offered = jira
+        .with_world(|world| world.transitions(key))
+        .unwrap()
+        .body;
+    let id = offered["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|transition| transition["to"]["id"] == IN_PROGRESS)
+        .and_then(|transition| transition["id"].as_str())
+        .unwrap()
+        .to_string();
+    jira.with_world(|world| world.run_transition(key, &id))
+        .unwrap();
 }
 
 #[test]
@@ -352,24 +370,29 @@ fn a_401_on_the_read_back_shows_the_new_status_after_the_next_sign_in() {
 
 #[test]
 fn a_401_while_a_change_is_out_drops_its_answer_and_reads_nothing_back() {
-    let harness = signed_in();
-    select(&harness, KEY);
-    harness.settle();
-    let held = harness.jira.hold_on(Call::RunTransition, KEY);
-    pick(&harness, KEY);
-    harness.settle_until(|_| !requests_of(&harness.jira, Call::RunTransition).is_empty());
-    harness.jira.refuse_next_on(Call::ReadIssue, "CASE-2", 401);
-    select(&harness, "CASE-2");
-    assert_revoked_screen(&harness);
-    held.release();
-    harness.settle();
-    assert_revoked_screen(&harness);
-    assert_eq!(requests_of(&harness.jira, Call::ReadStatus).len(), 0);
-    assert_eq!(requests_of(&harness.jira, Call::RunTransition).len(), 1);
-    sign_in_again(&harness);
-    assert_eq!(
-        listed_status(&harness, KEY),
-        held_status(&harness.jira, KEY)
-    );
-    assert_eq!(requests_of(&harness.jira, Call::ReadStatus).len(), 0);
+    for applied in [false, true] {
+        let harness = signed_in();
+        let earlier = listed_status(&harness, KEY);
+        select(&harness, KEY);
+        harness.settle();
+        let held = harness.jira.hold_on(Call::RunTransition, KEY);
+        pick(&harness, KEY);
+        harness.settle_until(|_| !requests_of(&harness.jira, Call::RunTransition).is_empty());
+        harness.jira.refuse_next_on(Call::ReadIssue, "CASE-2", 401);
+        select(&harness, "CASE-2");
+        assert_revoked_screen(&harness);
+        if applied {
+            apply_in_progress(&harness.jira, KEY);
+        }
+        held.release();
+        harness.settle();
+        assert_revoked_screen(&harness);
+        assert_eq!(requests_of(&harness.jira, Call::ReadStatus).len(), 0);
+        assert_eq!(requests_of(&harness.jira, Call::RunTransition).len(), 1);
+        sign_in_again(&harness);
+        let later = listed_status(&harness, KEY);
+        assert_eq!(later, held_status(&harness.jira, KEY));
+        assert_eq!(later != earlier, applied);
+        assert_eq!(requests_of(&harness.jira, Call::ReadStatus).len(), 0);
+    }
 }
