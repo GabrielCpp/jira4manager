@@ -7,7 +7,7 @@ use j4m_core::snapshot::{MessageView, PaneBody, PickerView, Screen, SignInView};
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View};
 use jira_api::JiraError;
-use jira_api::fake::FakeJira;
+use jira_api::fake::{Call, FakeJira};
 
 use crate::support::{pane_view, sign_in_view};
 
@@ -57,6 +57,32 @@ pub fn filled_sign_in(harness: &CoreHarness) -> SignInView {
     assert_eq!(view.email, TEST_EMAIL);
     assert!(!view.checking);
     view
+}
+
+pub const SAVED_FORM: &str = "acme-labs";
+
+pub fn saved_sign_in(harness: &CoreHarness) -> SignInView {
+    let view = sign_in_view(harness);
+    assert_eq!(view.site, SAVED_FORM);
+    assert_eq!(view.email, TEST_EMAIL);
+    assert!(!view.checking);
+    view
+}
+
+pub fn assert_failed_check(view: &SignInView, error: &str, site_marked: bool) {
+    assert_eq!(view.error.as_deref(), Some(error));
+    assert_eq!(view.site_marked, site_marked);
+    assert!(!view.token_marked);
+    assert!(!view.checking);
+}
+
+pub fn requested_calls(harness: &CoreHarness) -> Vec<Call> {
+    harness
+        .jira
+        .requests()
+        .into_iter()
+        .map(|request| request.call)
+        .collect()
 }
 
 pub fn still_signed_in(harness: &CoreHarness) {

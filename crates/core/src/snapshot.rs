@@ -18,6 +18,7 @@ pub struct SignInView {
     pub site: String,
     pub email: String,
     pub error: Option<String>,
+    pub site_marked: bool,
     pub token_marked: bool,
     pub checking: bool,
     pub form_revision: u64,

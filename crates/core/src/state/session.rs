@@ -1,11 +1,19 @@
 use jira_api::Site;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mark {
+    #[default]
+    None,
+    Site,
+    Token,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Form {
     pub site: String,
     pub email: String,
     pub error: Option<String>,
-    pub token_marked: bool,
+    pub mark: Mark,
     pub checking: bool,
     pub revision: u64,
     pub token_reset: u64,

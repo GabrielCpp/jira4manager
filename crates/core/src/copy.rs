@@ -8,7 +8,9 @@ pub const FAILURE_TIME: Duration = Duration::from_millis(4200);
 pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
-pub const GENERIC_SIGN_IN: &str = "The site could not be reached or verified.";
+pub const NO_SITE_AT_THAT_ADDRESS: &str =
+    "No Jira Cloud site answers at that address. Check the site name.";
+pub const CANNOT_REACH_SITE: &str = "Can't reach the site. Check your connection and try again.";
 pub const CANNOT_STORE: &str = "The app cannot store the token.";
 pub const CANNOT_READ: &str = "The app cannot read the stored token.";
 pub const TOKEN_STOPPED: &str = "The token stopped working. Enter a new one to sign in.";
@@ -34,6 +36,16 @@ pub fn empty_fields(names: &[&str]) -> String {
 }
 
 #[must_use]
+pub fn no_site_at(name: &str) -> String {
+    format!("No Jira Cloud site answers at {name}. Check the site name.")
+}
+
+#[must_use]
+pub fn unverified(code: u16) -> String {
+    format!("Jira could not verify the account. It answered HTTP {code}. Try again.")
+}
+
+#[must_use]
 pub fn signed_in(host: &str, display_name: &str) -> String {
     format!("Signed in to {host} as {display_name}")
 }
@@ -42,7 +54,7 @@ pub fn signed_in(host: &str, display_name: &str) -> String {
 pub fn failure_detail(error: &JiraError) -> String {
     match error {
         JiraError::Status { code, .. } => format!("HTTP {code}"),
-        JiraError::Unreachable => COULD_NOT_REACH.to_string(),
+        JiraError::Unreachable | JiraError::NoSuchHost => COULD_NOT_REACH.to_string(),
         JiraError::Decode(_) => "Jira's answer could not be read".to_string(),
     }
 }
@@ -58,7 +70,7 @@ pub fn load_failed(what: &str, error: &JiraError) -> String {
 #[must_use]
 pub fn change_refused(key: &str, error: &JiraError) -> String {
     match error {
-        JiraError::Unreachable => could_not_reach_to_change(key),
+        JiraError::Unreachable | JiraError::NoSuchHost => could_not_reach_to_change(key),
         other => format!("Could not change {key} ({}).", failure_detail(other)),
     }
 }

@@ -7,10 +7,11 @@ use j4m_core::test_support::{
     CoreHarness, KeychainMode, StoreCall, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
 use j4m_core::{Intent, copy};
+use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 use session_support::{
-    filled_sign_in, message, pick_first_status, relaunched, saved_config, status_error,
-    still_signed_in, stored_token, wait_for_timer,
+    assert_failed_check, filled_sign_in, message, pick_first_status, relaunched, saved_config,
+    saved_sign_in, sign_in_intent, status_error, still_signed_in, stored_token, wait_for_timer,
 };
 use support::{current_projects, issues_view, main_view, open_first_issue, pane_view, signed_in};
 
@@ -65,9 +66,10 @@ fn a_401_on_relaunch_deletes_the_entry_and_marks_the_token() {
     let jira = FakeJira::mockup_world();
     jira.revoke();
     let harness = relaunched(&jira, Some("CASE"));
-    let view = filled_sign_in(&harness);
+    let view = saved_sign_in(&harness);
     assert_eq!(view.error.as_deref(), Some(copy::TOKEN_STOPPED));
     assert!(view.token_marked);
+    assert!(!view.site_marked);
     assert_eq!(stored_token(&harness), None);
     assert!(harness.keychain.calls().contains(&delete_call()));
     assert_eq!(message(&harness), None);
@@ -78,44 +80,118 @@ fn pressing_sign_in_after_a_relaunch_401_drops_the_mark_and_the_stopped_message(
     let jira = FakeJira::mockup_world();
     jira.revoke();
     let harness = relaunched(&jira, Some("CASE"));
-    let stopped = filled_sign_in(&harness);
+    let stopped = saved_sign_in(&harness);
     assert_eq!(stopped.error.as_deref(), Some(copy::TOKEN_STOPPED));
     assert!(stopped.token_marked);
     jira.restore();
     jira.refuse_next(Call::Myself, 500);
     harness.sign_in();
     let view = filled_sign_in(&harness);
-    assert_eq!(view.error.as_deref(), Some(copy::GENERIC_SIGN_IN));
-    assert!(!view.token_marked);
+    assert_failed_check(&view, &copy::unverified(500), false);
 }
 
-fn assert_kept_with_generic_error(harness: &CoreHarness) {
-    let view = filled_sign_in(harness);
-    assert_eq!(view.error.as_deref(), Some(copy::GENERIC_SIGN_IN));
-    assert!(!view.token_marked);
+fn assert_kept_with(harness: &CoreHarness, error: &str, site_marked: bool) {
+    let view = saved_sign_in(harness);
+    assert_failed_check(&view, error, site_marked);
+    assert_eq!(view.token_reset, 1);
     assert_eq!(stored_token(harness).as_deref(), Some(TEST_TOKEN));
     assert!(!harness.keychain.calls().contains(&delete_call()));
+    assert_eq!(harness.config.saves(), vec![]);
+    assert_eq!(message(harness), None);
 }
 
 #[test]
-fn a_403_or_a_500_on_relaunch_keeps_the_entry_with_the_generic_error() {
-    for status in [403, 500] {
+fn a_status_the_check_cannot_verify_on_relaunch_keeps_the_entry_and_names_the_status() {
+    for status in [302, 403, 429, 500, 503] {
         let jira = FakeJira::mockup_world();
         jira.refuse_next(Call::Myself, status);
         let harness = relaunched(&jira, Some("CASE"));
-        assert_kept_with_generic_error(&harness);
+        assert_kept_with(&harness, &copy::unverified(status), false);
     }
 }
 
 #[test]
-fn no_answer_for_30_seconds_on_relaunch_keeps_the_entry_with_the_generic_error() {
+fn an_unknown_site_on_relaunch_marks_the_site_and_keeps_the_entry() {
+    let failures = [
+        JiraError::NoSuchHost,
+        status_error(404),
+        JiraError::Decode("not an account".to_string()),
+    ];
+    for failure in failures {
+        let jira = FakeJira::mockup_world();
+        jira.fail_next(Call::Myself, failure);
+        let harness = relaunched(&jira, Some("CASE"));
+        assert_kept_with(&harness, &copy::no_site_at("acme-labs.atlassian.net"), true);
+    }
+}
+
+#[test]
+fn an_unreachable_site_on_relaunch_marks_nothing_and_keeps_the_entry() {
+    let jira = FakeJira::mockup_world();
+    jira.fail_next(Call::Myself, JiraError::Unreachable);
+    let harness = relaunched(&jira, Some("CASE"));
+    assert_kept_with(&harness, copy::CANNOT_REACH_SITE, false);
+}
+
+#[test]
+fn no_answer_for_30_seconds_on_relaunch_cannot_reach_the_site_and_keeps_the_entry() {
     let jira = FakeJira::mockup_world();
     let _held = jira.hold(Call::Myself);
     let harness = relaunched(&jira, Some("CASE"));
     assert_eq!(harness.snapshot().screen, Screen::Checking);
     wait_for_timer(&harness, 0);
     harness.advance(copy::NO_ANSWER_TIME);
-    assert_kept_with_generic_error(&harness);
+    assert_kept_with(&harness, copy::CANNOT_REACH_SITE, false);
+}
+
+#[test]
+fn signing_in_again_after_a_failed_relaunch_recovers_without_a_restart() {
+    let jira = FakeJira::mockup_world();
+    jira.fail_next(Call::Myself, JiraError::NoSuchHost);
+    let harness = relaunched(&jira, Some("CASE"));
+    assert!(saved_sign_in(&harness).site_marked);
+    harness.send(sign_in_intent("acme-labs", TEST_EMAIL, TEST_TOKEN));
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(stored_token(&harness).as_deref(), Some(TEST_TOKEN));
+}
+
+#[test]
+fn the_saved_form_after_sign_out_and_relaunch_is_the_resolved_site() {
+    let cases = [
+        ("acme-labs", "https://acme-labs.atlassian.net", "acme-labs"),
+        (
+            "https://foo.bar.atlassian.net/jira",
+            "https://foo.bar.atlassian.net",
+            "https://foo.bar.atlassian.net",
+        ),
+        (
+            "jira.example.com",
+            "https://jira.example.com",
+            "https://jira.example.com",
+        ),
+        (
+            "acme-labs.atlassian.net:8443",
+            "https://acme-labs.atlassian.net:8443",
+            "https://acme-labs.atlassian.net:8443",
+        ),
+    ];
+    for (typed, saved, shown_after) in cases {
+        let harness = CoreHarness::builder().start();
+        harness.send(sign_in_intent(typed, TEST_EMAIL, TEST_TOKEN));
+        assert_eq!(harness.config.current().unwrap().site, saved, "{typed}");
+        harness.send(Intent::SignOut);
+        let view = sign_in_form(&harness);
+        assert_eq!(view.site, shown_after, "{typed}");
+        assert_eq!(view.error, None);
+        let again = CoreHarness::builder()
+            .config(harness.config.current().unwrap())
+            .start();
+        assert_eq!(sign_in_form(&again).site, shown_after, "{typed}");
+    }
+}
+
+fn sign_in_form(harness: &CoreHarness) -> j4m_core::snapshot::SignInView {
+    support::sign_in_view(harness)
 }
 
 #[test]
@@ -123,9 +199,10 @@ fn a_config_without_a_token_shows_sign_in_with_no_message_and_sends_nothing() {
     let harness = CoreHarness::builder()
         .config(saved_config(Some("CASE")))
         .start();
-    let view = filled_sign_in(&harness);
+    let view = saved_sign_in(&harness);
     assert_eq!(view.error, None);
     assert!(!view.token_marked);
+    assert!(!view.site_marked);
     assert_eq!(message(&harness), None);
     assert_eq!(harness.jira.requests(), vec![]);
     assert_eq!(harness.connector.seen(), vec![]);
@@ -138,7 +215,7 @@ fn an_unreadable_keychain_on_relaunch_names_the_cause_and_touches_nothing() {
         .config(saved_config(Some("CASE")))
         .stored_token(TEST_TOKEN)
         .start();
-    let view = filled_sign_in(&harness);
+    let view = saved_sign_in(&harness);
     assert_eq!(view.error.as_deref(), Some(copy::CANNOT_READ));
     assert!(!view.token_marked);
     assert_eq!(harness.jira.requests(), vec![]);
@@ -160,7 +237,7 @@ fn sign_out_deletes_the_entry_keeps_the_account_and_confirms_for_2_6_seconds() {
     harness.send(Intent::SignOut);
     assert_eq!(stored_token(&harness), None);
     assert!(harness.keychain.calls().contains(&delete_call()));
-    let view = filled_sign_in(&harness);
+    let view = saved_sign_in(&harness);
     assert_eq!(view.error, None);
     let kept = harness.config.current().unwrap();
     assert_eq!(kept.site, TEST_SITE);
@@ -180,7 +257,7 @@ fn relaunch_after_sign_out_shows_sign_in_with_no_message() {
     let again = CoreHarness::builder()
         .config(harness.config.current().unwrap())
         .start();
-    let view = filled_sign_in(&again);
+    let view = saved_sign_in(&again);
     assert_eq!(view.error, None);
     assert_eq!(message(&again), None);
     assert_eq!(again.jira.requests(), vec![]);

@@ -93,9 +93,14 @@ impl HarnessBuilder {
     }
 
     #[must_use]
-    pub fn debug_session(mut self) -> Self {
+    pub fn debug_session(self) -> Self {
+        self.debug_site(TEST_SITE)
+    }
+
+    #[must_use]
+    pub fn debug_site(mut self, site: &str) -> Self {
         self.debug = Some(DebugSession {
-            site: TEST_SITE.to_string(),
+            site: site.to_string(),
             email: TEST_EMAIL.to_string(),
             token: Token::new(TEST_TOKEN),
         });

@@ -6,12 +6,14 @@ pub mod runner;
 pub mod snapshot;
 
 mod app_model;
+mod check;
 mod state;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
 pub use config::{DebugOverrides, DebugSession};
+pub use jira_api::shows_atlassian_suffix;
 pub use ports::{
     Account, Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector,
     KeychainError, View,

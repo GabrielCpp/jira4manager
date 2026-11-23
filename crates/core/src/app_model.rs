@@ -3,9 +3,10 @@ use std::time::Duration;
 use adf::to_view;
 use jira_api::{
     Credentials, IssueDetail, IssueRow, IssueStatus, JiraError, LoopbackHttp, Myself, Project,
-    Site, Token, Transition,
+    Site, SiteError, Token, Transition,
 };
 
+use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::copy;
 use crate::ports::{Account, Config, ConfigError, KeychainError, View};
@@ -18,7 +19,7 @@ use crate::state::issues::{IssuesLoad, IssuesState};
 use crate::state::messages::Messages;
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
-use crate::state::session::{Form, Session};
+use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::{Change, Changes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,20 +274,28 @@ impl AppModel {
         let Some(debug) = self.debug.clone() else {
             return vec![Cmd::LoadConfig];
         };
-        self.form.site.clone_from(&debug.site);
         self.form.email.clone_from(&debug.email);
-        if let Ok(site) = Site::parse(&debug.site, self.loopback) {
-            vec![Cmd::CheckAccount {
-                credentials: Credentials::new(site, debug.email, debug.token),
-                origin: Origin::Debug,
-            }]
-        } else {
-            self.open_sign_in(Some(copy::GENERIC_SIGN_IN.to_string()), false);
-            Vec::new()
+        match Site::parse(&debug.site, self.loopback) {
+            Ok(site) => {
+                self.form.site = site.field_form();
+                vec![Cmd::CheckAccount {
+                    credentials: Credentials::new(site, debug.email, debug.token),
+                    origin: Origin::Debug,
+                }]
+            }
+            Err(error) => {
+                self.form.site = match error {
+                    SiteError::Credentials => String::new(),
+                    SiteError::Invalid => debug.site.trim().to_string(),
+                };
+                self.open_sign_in(None, Mark::None);
+                self.refuse_site(error, &debug.site);
+                Vec::new()
+            }
         }
     }
 
-    fn open_sign_in(&mut self, error: Option<String>, mark: bool) {
+    fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
         self.epoch += 1;
         self.place = Place::SignIn;
         self.session = None;
@@ -299,8 +308,41 @@ impl AppModel {
         self.changes.clear();
         self.messages.clear();
         self.form.error = error;
-        self.form.token_marked = mark;
+        self.form.mark = mark;
         self.form.checking = false;
+    }
+
+    fn refuse_site(&mut self, error: SiteError, typed: &str) {
+        self.form.error = Some(match error {
+            SiteError::Credentials => copy::NO_SITE_AT_THAT_ADDRESS.to_string(),
+            SiteError::Invalid => copy::no_site_at(typed.trim()),
+        });
+        self.form.mark = Mark::Site;
+        self.form.checking = false;
+    }
+
+    fn show_failure(&mut self, failure: CheckFailure, site: &Site) {
+        self.pending = None;
+        self.form.checking = false;
+        match failure {
+            CheckFailure::Rejected => {
+                self.form.error = Some(copy::REJECTED.to_string());
+                self.form.mark = Mark::Token;
+                self.form.token_reset += 1;
+            }
+            CheckFailure::UnknownSite => {
+                self.form.error = Some(copy::no_site_at(&site.authority()));
+                self.form.mark = Mark::Site;
+            }
+            CheckFailure::Unreachable => {
+                self.form.error = Some(copy::CANNOT_REACH_SITE.to_string());
+                self.form.mark = Mark::None;
+            }
+            CheckFailure::Unverified(code) => {
+                self.form.error = Some(copy::unverified(code));
+                self.form.mark = Mark::None;
+            }
+        }
     }
 
     fn enter_main(&mut self, site: Site, email: String, persist: bool) {
@@ -316,13 +358,14 @@ impl AppModel {
         self.pane = None;
         self.changes.clear();
         self.form.error = None;
-        self.form.token_marked = false;
+        self.form.mark = Mark::None;
         self.form.checking = false;
     }
 
     fn config_loaded(&mut self, result: Result<Option<Config>, ConfigError>) -> Vec<Cmd> {
         if let Ok(Some(config)) = result {
-            self.form.site.clone_from(&config.site);
+            self.form.site = Site::parse(&config.site, self.loopback)
+                .map_or_else(|_| config.site.clone(), |site| site.field_form());
             self.form.email.clone_from(&config.email);
             let account = Account {
                 site: config.site.clone(),
@@ -331,7 +374,7 @@ impl AppModel {
             self.saved = Some(config);
             vec![Cmd::ReadToken(account)]
         } else {
-            self.open_sign_in(None, false);
+            self.open_sign_in(None, Mark::None);
             Vec::new()
         }
     }
@@ -342,25 +385,27 @@ impl AppModel {
         };
         match result {
             Err(_) => {
-                self.open_sign_in(Some(copy::CANNOT_READ.to_string()), false);
+                self.open_sign_in(Some(copy::CANNOT_READ.to_string()), Mark::None);
                 Vec::new()
             }
             Ok(None) => {
-                self.open_sign_in(None, false);
+                self.open_sign_in(None, Mark::None);
                 Vec::new()
             }
-            Ok(Some(token)) => {
-                if let Ok(site) = Site::parse(&config.site, self.loopback) {
+            Ok(Some(token)) => match Site::parse(&config.site, self.loopback) {
+                Ok(site) => {
                     self.restore_project.clone_from(&config.last_project);
                     vec![Cmd::CheckAccount {
                         credentials: Credentials::new(site, config.email, token),
                         origin: Origin::Relaunch,
                     }]
-                } else {
-                    self.open_sign_in(Some(copy::GENERIC_SIGN_IN.to_string()), false);
+                }
+                Err(error) => {
+                    self.open_sign_in(None, Mark::None);
+                    self.refuse_site(error, &config.site);
                     Vec::new()
                 }
-            }
+            },
         }
     }
 
@@ -387,14 +432,8 @@ impl AppModel {
                 }]
             }
             Err(error) => {
-                self.pending = None;
-                self.form.checking = false;
-                if error.status_code() == Some(401) {
-                    self.form.error = Some(copy::REJECTED.to_string());
-                    self.form.token_marked = true;
-                    self.form.token_reset += 1;
-                } else {
-                    self.form.error = Some(copy::GENERIC_SIGN_IN.to_string());
+                if let Some(site) = self.pending.as_ref().map(|p| p.credentials.site.clone()) {
+                    self.show_failure(CheckFailure::of(&error), &site);
                 }
                 Vec::new()
             }
@@ -413,19 +452,25 @@ impl AppModel {
                 self.enter_main(site, config.email, true);
                 vec![Cmd::LoadProjects { epoch: self.epoch }]
             }
-            Err(error) if error.status_code() == Some(401) => {
-                self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), true);
-                vec![Cmd::DeleteToken {
-                    epoch: self.epoch,
-                    account: Account {
-                        site: config.site,
-                        email: config.email,
-                    },
-                    reason: DeleteReason::Stale,
-                }]
-            }
-            Err(_) => {
-                self.open_sign_in(Some(copy::GENERIC_SIGN_IN.to_string()), false);
+            Err(error) => {
+                let failure = CheckFailure::of(&error);
+                if failure == CheckFailure::Rejected {
+                    self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), Mark::Token);
+                    return vec![Cmd::DeleteToken {
+                        epoch: self.epoch,
+                        account: Account {
+                            site: config.site,
+                            email: config.email,
+                        },
+                        reason: DeleteReason::Stale,
+                    }];
+                }
+                self.open_sign_in(None, Mark::None);
+                self.form.token_reset += 1;
+                match Site::parse(&config.site, self.loopback) {
+                    Ok(site) => self.show_failure(failure, &site),
+                    Err(site_error) => self.refuse_site(site_error, &config.site),
+                }
                 Vec::new()
             }
         }
@@ -435,12 +480,24 @@ impl AppModel {
         let Some(debug) = self.debug.clone() else {
             return Vec::new();
         };
-        if let (Ok(_), Ok(site)) = (result, Site::parse(&debug.site, self.loopback)) {
-            self.enter_main(site, debug.email, false);
-            vec![Cmd::LoadProjects { epoch: self.epoch }]
-        } else {
-            self.open_sign_in(Some(copy::GENERIC_SIGN_IN.to_string()), false);
-            Vec::new()
+        let site = match Site::parse(&debug.site, self.loopback) {
+            Ok(site) => site,
+            Err(error) => {
+                self.open_sign_in(None, Mark::None);
+                self.refuse_site(error, &debug.site);
+                return Vec::new();
+            }
+        };
+        match result {
+            Ok(_) => {
+                self.enter_main(site, debug.email, false);
+                vec![Cmd::LoadProjects { epoch: self.epoch }]
+            }
+            Err(error) => {
+                self.open_sign_in(None, Mark::None);
+                self.show_failure(CheckFailure::of(&error), &site);
+                Vec::new()
+            }
         }
     }
 
@@ -477,10 +534,10 @@ impl AppModel {
         match result {
             Ok(()) => {
                 if let Some(session) = self.session.clone() {
-                    self.form.site = session.site.as_str().to_string();
+                    self.form.site = session.site.field_form();
                     self.form.email = session.email;
                 }
-                self.open_sign_in(None, false);
+                self.open_sign_in(None, Mark::None);
                 self.form.revision += 1;
                 self.toast(copy::SIGNED_OUT, MessageKind::Confirmation)
             }
@@ -514,7 +571,7 @@ impl AppModel {
         self.form.site = site.to_string();
         self.form.email = email.to_string();
         self.form.error = None;
-        self.form.token_marked = false;
+        self.form.mark = Mark::None;
         let mut empty = Vec::new();
         if site.trim().is_empty() {
             empty.push("Site");
@@ -529,9 +586,12 @@ impl AppModel {
             self.form.error = Some(copy::empty_fields(&empty));
             return Vec::new();
         }
-        let Ok(parsed) = Site::parse(site, self.loopback) else {
-            self.form.error = Some(copy::GENERIC_SIGN_IN.to_string());
-            return Vec::new();
+        let parsed = match Site::parse(site, self.loopback) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                self.refuse_site(error, site);
+                return Vec::new();
+            }
         };
         let credentials = Credentials::new(parsed, email.trim(), Token::new(token.trim()));
         self.form.checking = true;
@@ -553,9 +613,9 @@ impl AppModel {
             return Vec::new();
         }
         if !session.persist {
-            self.form.site = session.site.as_str().to_string();
+            self.form.site = session.site.field_form();
             self.form.email = session.email;
-            self.open_sign_in(None, false);
+            self.open_sign_in(None, Mark::None);
             self.form.revision += 1;
             return Vec::new();
         }
@@ -889,7 +949,8 @@ impl AppModel {
                 site: self.form.site.clone(),
                 email: self.form.email.clone(),
                 error: self.form.error.clone(),
-                token_marked: self.form.token_marked,
+                site_marked: self.form.mark == Mark::Site,
+                token_marked: self.form.mark == Mark::Token,
                 checking: self.form.checking,
                 form_revision: self.form.revision,
                 token_reset: self.form.token_reset,
