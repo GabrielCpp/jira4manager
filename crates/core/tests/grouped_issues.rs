@@ -543,3 +543,168 @@ fn every_request_is_a_read_for_the_selected_project() {
         );
     }
 }
+
+fn open_keys(harness: &CoreHarness) -> Vec<String> {
+    group_views(harness)
+        .into_iter()
+        .filter(|group| group.category != Category::Done)
+        .flat_map(|group| group.rows)
+        .map(|row| row.key)
+        .collect()
+}
+
+fn done_keys(harness: &CoreHarness) -> Vec<String> {
+    group_views(harness)
+        .into_iter()
+        .filter(|group| group.category == Category::Done)
+        .flat_map(|group| group.rows)
+        .map(|row| row.key)
+        .collect()
+}
+
+#[test]
+fn a_revisit_refresh_with_show_done_on_rereads_done_issues_and_drops_what_left() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_done_issue(&fake, "CASE");
+    let harness = signed_in_to(&fake);
+    toggle(&harness);
+    harness.settle_until(|_| toolbar_view(&harness).show_done.on);
+    harness.settle();
+    assert_eq!(done_searches(&fake).len(), 1);
+    let open = open_keys(&harness);
+    let (deleted, moved) = (open[0].clone(), open[1].clone());
+    fake.with_world(|world| {
+        world.issues.retain(|issue| issue.key != deleted);
+        world.issue_mut(&moved).unwrap().status = "Done".to_owned();
+    });
+    select_project(&harness, "CASE1");
+    harness.settle();
+    select_project(&harness, "CASE");
+    harness
+        .settle_until(|_| done_searches(&fake).len() == 2 && done_keys(&harness).contains(&moved));
+    harness.settle();
+    assert!(
+        done_searches(&fake)
+            .iter()
+            .all(|search| search.detail.contains(DONE_CLAUSE))
+    );
+    assert!(toolbar_view(&harness).show_done.on);
+    assert_eq!(toolbar_view(&harness).indicator, Indicator::Updated);
+    assert!(!row_keys(&harness).contains(&deleted));
+    assert!(!open_keys(&harness).contains(&moved));
+    assert!(done_keys(&harness).contains(&moved));
+}
+
+#[test]
+fn a_row_carries_its_priority_and_issue_type() {
+    let fake = FakeJira::mockup_world();
+    let key = fake.with_world(|world| {
+        world.add_issue("CASE", "Task", "Probe the row fields", "To Do", "High")
+    });
+    scenarios::with_priorityless_issue(&fake, "CASE");
+    let harness = signed_in_to(&fake);
+    let row = support::row_view(&harness, &key);
+    assert_eq!(row.priority.as_deref(), Some("High"));
+    assert_eq!(row.issue_type.as_deref(), Some("Task"));
+    let bare = group_views(&harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .find(|row| row.summary == "Triage the inbox")
+        .unwrap();
+    assert_eq!(bare.priority, None);
+    assert_eq!(bare.issue_type.as_deref(), Some("Task"));
+}
+
+#[test]
+fn the_switch_label_reads_show_done_off_and_showing_done_issues_on() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_done_issue(&fake, "CASE");
+    let harness = signed_in_to(&fake);
+    assert_eq!(toolbar_view(&harness).show_done.label, copy::SHOW_DONE);
+    toggle(&harness);
+    harness.settle_until(|_| toolbar_view(&harness).show_done.on);
+    assert_eq!(toolbar_view(&harness).show_done.label, copy::SHOWING_DONE);
+    toggle(&harness);
+    assert_eq!(toolbar_view(&harness).show_done.label, copy::SHOW_DONE);
+}
+
+#[test]
+fn the_error_that_replaces_the_list_has_no_count_and_try_again_reads_refreshing() {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next_on(Call::Search, "CASE", 503);
+    let harness = signed_in_to(&fake);
+    harness.settle();
+    let failed = toolbar_view(&harness);
+    assert_eq!(failed.count, None);
+    assert_eq!(failed.indicator, Indicator::RefreshFailed);
+    assert!(!failed.show_done.enabled);
+    let held = fake.hold_on(Call::Search, "CASE");
+    harness.send(Intent::RetryIssues);
+    assert!(is_loading(&harness));
+    assert_eq!(toolbar_view(&harness).indicator, Indicator::Refreshing);
+    held.release();
+    harness.settle();
+    let loaded = toolbar_view(&harness);
+    assert!(loaded.count.is_some());
+    assert_eq!(loaded.indicator, Indicator::Updated);
+}
+
+#[test]
+fn a_later_page_failing_again_on_try_again_shows_a_fresh_banner_over_the_same_rows() {
+    let fake = jira_with_open_issues("CASE", 250);
+    let held = fake.hold(Call::Search);
+    let harness = signed_in_to(&fake);
+    harness.settle_until(|_| !requests_to(&fake, Call::Search).is_empty());
+    fake.refuse_next(Call::Search, 503);
+    held.release();
+    await_banner(&harness);
+    assert_eq!(row_keys(&harness).len(), 100);
+    fake.refuse_next(Call::Search, 500);
+    let again = fake.hold(Call::Search);
+    harness.send(Intent::RetryIssues);
+    assert_eq!(banner(&harness), None);
+    assert!(!is_loading(&harness));
+    again.release();
+    await_banner(&harness);
+    assert_eq!(
+        banner(&harness),
+        Some(copy::incomplete_banner(&copy::issues_failure_line(
+            &JiraError::status(500, Vec::new())
+        )))
+    );
+    assert_eq!(row_keys(&harness).len(), 100);
+    assert!(!is_loading(&harness));
+    harness.send(Intent::RetryIssues);
+    await_rows(&harness, 250);
+    harness.settle();
+    assert_eq!(banner(&harness), None);
+}
+
+#[test]
+fn a_refresh_failing_again_on_try_again_shows_a_fresh_banner_over_the_cached_rows() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    let first = sorted_row_keys(&harness);
+    select_project(&harness, "CASE1");
+    harness.settle();
+    fake.refuse_next_on(Call::Search, "CASE", 503);
+    select_project(&harness, "CASE");
+    harness.settle();
+    assert!(banner(&harness).is_some());
+    fake.refuse_next_on(Call::Search, "CASE", 500);
+    let held = fake.hold_on(Call::Search, "CASE");
+    harness.send(Intent::RetryIssues);
+    assert_eq!(banner(&harness), None);
+    assert!(!is_loading(&harness));
+    held.release();
+    await_banner(&harness);
+    assert_eq!(
+        banner(&harness),
+        Some(copy::refresh_banner(&copy::issues_failure_line(
+            &JiraError::status(500, Vec::new())
+        )))
+    );
+    assert_eq!(sorted_row_keys(&harness), first);
+    assert!(!is_loading(&harness));
+    assert_eq!(toolbar_view(&harness).indicator, Indicator::RefreshFailed);
+}
