@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
@@ -39,10 +39,11 @@ pub fn render(
         .on_click(send(handle, Intent::ToggleShowDone));
     let mut bar = h_flex().gap_3().items_center().child(switch);
     if let Some(text) = &toolbar.count {
-        bar = bar.child(count_stop(text, count, cx));
+        let mut anchor = div().relative().child(count_stop(text, count, cx));
         if let (true, Some(jql)) = (count.shown, &toolbar.filters.jql) {
-            bar = bar.child(query_line(jql, cx));
+            anchor = anchor.child(deferred(query_line(jql, cx)).with_priority(1));
         }
+        bar = bar.child(anchor);
     }
     let bar = bar
         .child(div().flex_1())
@@ -75,9 +76,12 @@ fn count_stop(text: &str, count: &CountControls, cx: &App) -> impl IntoElement {
     stop
 }
 
-fn query_line(jql: &str, cx: &App) -> impl IntoElement {
+fn query_line(jql: &str, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     region("issues-count-jql", jql, Role::Tooltip)
+        .absolute()
+        .top(px(30.))
+        .left_0()
         .px_2()
         .py_1()
         .rounded_md()
