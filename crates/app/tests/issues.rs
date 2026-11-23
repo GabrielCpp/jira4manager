@@ -161,9 +161,11 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         ids,
         [
             "issue-list",
+            "issues-filter-hint",
             "issues-filter-text",
             "issues-filters",
             "issues-indicator",
+            "issues-letter-issues-type-all",
             "issues-loading",
             "issues-show-done",
             "issues-type-all"
