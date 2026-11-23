@@ -359,7 +359,7 @@ impl Styled for Row {
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let accent = cx.theme().accent;
+        let tint = selected_tint(cx);
         let focus = track_focus(&self.id, 0, true, window, cx);
         let focused = focus.is_focused(window);
         let is_row = self.role == Role::ListItem;
@@ -373,11 +373,32 @@ impl RenderOnce for Row {
                 gpui::StatefulInteractiveElement::aria_expanded,
             )
             .cursor_pointer()
-            .when(self.selected, |this| this.bg(accent))
+            .when(self.selected, |this| this.bg(tint))
+            .when(self.selected && is_row, |this| this.child(accent_bar()))
             .when_some(self.handler, |this, handler| {
                 this.on_click(move |_, window, app| handler(window, app))
             })
     }
+}
+
+const ACCENT: u32 = 0x007c_6cf0;
+
+fn selected_tint(cx: &App) -> Hsla {
+    if cx.theme().is_dark() {
+        gpui::rgb(0x0024_242b).into()
+    } else {
+        gpui::rgb(0x00ec_ecf0).into()
+    }
+}
+
+fn accent_bar() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(px(2.))
+        .bg(gpui::rgb(ACCENT))
 }
 
 #[must_use]

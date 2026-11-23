@@ -158,11 +158,7 @@ fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpu
 
 fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let quiet = if item.selected {
-        theme.accent_foreground
-    } else {
-        theme.muted_foreground
-    };
+    let quiet = theme.muted_foreground;
     let id = format!("issue-{}", item.key);
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();
