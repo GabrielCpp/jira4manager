@@ -51,6 +51,18 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
     }
 }
 
+fn mark_selected(id: &str, selected: bool) -> bool {
+    a11y::update(id, |node| node.selected = selected);
+    selected
+}
+
+fn register_handler(id: &str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Handler {
+    let handler: Handler = Rc::new(handler);
+    let stored = handler.clone();
+    a11y::update(id, |node| node.handler = Some(stored));
+    handler
+}
+
 #[must_use]
 pub fn button(id: &str, label: &str) -> Btn {
     base_button(id, label, Variant::Plain, Role::Button)
@@ -93,8 +105,7 @@ impl Btn {
 
     #[must_use]
     pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        a11y::update(&self.id, |node| node.selected = selected);
+        self.selected = mark_selected(&self.id, selected);
         self
     }
 
@@ -119,9 +130,7 @@ impl Btn {
 
     #[must_use]
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        let handler: Handler = Rc::new(handler);
-        self.handler = Some(handler.clone());
-        a11y::update(&self.id, |node| node.handler = Some(handler));
+        self.handler = Some(register_handler(&self.id, handler));
         self
     }
 }
@@ -263,16 +272,13 @@ pub fn row(id: &str, label: &str) -> Row {
 impl Row {
     #[must_use]
     pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        a11y::update(&self.id, |node| node.selected = selected);
+        self.selected = mark_selected(&self.id, selected);
         self
     }
 
     #[must_use]
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        let handler: Handler = Rc::new(handler);
-        self.handler = Some(handler.clone());
-        a11y::update(&self.id, |node| node.handler = Some(handler));
+        self.handler = Some(register_handler(&self.id, handler));
         self
     }
 }
