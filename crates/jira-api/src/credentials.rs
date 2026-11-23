@@ -77,7 +77,7 @@ fn is_loopback(host: &str) -> bool {
 
 impl Site {
     pub fn parse(raw: &str, loopback: LoopbackHttp) -> Result<Self, SiteError> {
-        let value = raw.trim().to_lowercase();
+        let value = raw.trim().to_ascii_lowercase();
         if holds_credentials(&value) {
             return Err(SiteError::Credentials);
         }

@@ -131,6 +131,7 @@ fn invalid_values_do_not_name_a_site() {
         "[::1]",
         "https://[::1]",
         "café.example.com",
+        "\u{212A}-labs",
         "ftp://acme-labs",
         "https://",
         "https:///x",
