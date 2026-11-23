@@ -28,7 +28,7 @@ fn detail_pane_opens_loads_and_closes(cx: &mut TestAppContext) {
     let summary = ui.summary_of("CASE-3", "To Do");
     ui.open_issue("CASE-3");
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
-    assert!(ui.label("pane-crumb").ends_with(" › CASE-3"));
+    assert_eq!(ui.label("pane-crumb"), "Case Platform › Task › CASE-3");
     assert_eq!(ui.label("pane-title-loading"), strings::LOADING_ISSUE);
     assert!(!ui.has("pane-title"));
     assert!(ui.has("pane-close"));
@@ -45,6 +45,7 @@ fn detail_pane_opens_loads_and_closes(cx: &mut TestAppContext) {
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
     ui.open_issue("CASE-4");
     assert!(ui.has("issue-pane"));
+    assert_eq!(ui.label("pane-crumb"), "Case Platform › Story › CASE-4");
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
     assert_eq!(ui.selected_rows(), ["CASE-4"]);

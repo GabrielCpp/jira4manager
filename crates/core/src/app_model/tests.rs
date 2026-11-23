@@ -1659,6 +1659,7 @@ fn the_pane_names_its_crumb_from_the_row_and_its_title_from_the_read() {
     let loading = main(&model).pane.unwrap();
     assert_eq!(loading.crumb.key, "A-2");
     assert_eq!(loading.crumb.project, model.project_name("A"));
+    assert_eq!(loading.crumb.issue_type.as_deref(), Some("Task"));
     assert_eq!(loading.title, None);
 
     let generation = model.pane.as_ref().unwrap().generation;
