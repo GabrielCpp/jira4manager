@@ -65,6 +65,13 @@ fn open_with_failing_browser(ui: &mut Ui<'_>) {
     ui.settle();
 }
 
+fn assert_labels_hold_no_token(ui: &mut Ui<'_>) {
+    for node in ui.nodes() {
+        assert!(!node.label.contains(TOKEN), "{}", node.id);
+        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
+    }
+}
+
 fn pane_key(ui: &mut Ui<'_>) -> Option<String> {
     ui.find("issue-pane")
         .and_then(|node| node.label.split(' ').next_back().map(str::to_string))
@@ -229,10 +236,13 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
         Some(JiraError::RateLimited { retry_after: None }),
     ];
     for failure in failures {
+        let failed = failure.is_some();
         if let Some(error) = failure {
             fake.fail_next(Call::ReadIssue, error);
         }
         ui.open_issue("CASE-3");
+        assert_eq!(ui.has("pane-error"), failed);
+        assert_labels_hold_no_token(&mut ui);
         ui.click("pane-close");
         ui.open_issue("CASE-4");
         ui.click("pane-close");
@@ -240,10 +250,7 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
     ui.open_issue("CASE-3");
     ui.click("pane-open-in-browser");
     open_with_failing_browser(&mut ui);
-    for node in ui.nodes() {
-        assert!(!node.label.contains(TOKEN), "{}", node.id);
-        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
-    }
+    assert_labels_hold_no_token(&mut ui);
     for url in ui.opened_urls() {
         assert!(!url.contains(TOKEN));
     }
