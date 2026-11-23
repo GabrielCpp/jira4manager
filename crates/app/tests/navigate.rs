@@ -80,23 +80,25 @@ fn one_row_is_selected_and_the_next_key_moves_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_row_click_highlights_and_opens_and_a_chip_click_does_nothing(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let epic = fake.with_world(|world| {
+    fake.with_world(|world| {
         let epic = world.add_issue("CASE", "Epic", "Case intake overhaul", "To Do", "Medium");
         let issue = world.issue_mut("CASE-5").unwrap();
         issue.labels = vec!["alpha".into()];
-        issue.parent = Some(epic.clone());
-        epic
+        issue.parent = Some(epic);
     });
-    let _ = epic;
     let mut ui = Ui::signed_in_with(cx, &fake);
     clear_log(&ui);
     ui.open_issue("CASE-3");
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
     assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
     assert_eq!(ui.read_count(), 1);
-    assert!(ui.has("issue-CASE-5-label-0"));
-    assert!(ui.has("issue-CASE-5-epic"));
+    for chip in ["issue-CASE-5-label-0", "issue-CASE-5-epic"] {
+        assert!(ui.has(chip), "{chip}");
+    }
+    ui.pointer_click("issue-CASE-5-label-0");
+    ui.pointer_click("issue-CASE-5-epic");
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
     assert_eq!(ui.read_count(), 1);
 }
 

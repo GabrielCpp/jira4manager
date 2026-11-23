@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{Category, GroupView, RowView};
@@ -106,6 +106,7 @@ fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
 
 fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
     note(id, Role::Label, text)
+        .debug_selector(|| id.to_owned())
         .on_click(|_, _, cx| cx.stop_propagation())
         .px_2()
         .rounded_full()

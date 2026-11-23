@@ -477,6 +477,16 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn pointer_click(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} has no recorded bounds"));
+        self.cx
+            .simulate_click(bounds.center(), gpui::Modifiers::none());
+        self.settle();
+    }
+
     pub fn click_without_settling(&mut self, id: &str) -> bool {
         let clicked = query::click(self.cx, id);
         self.rig.quiet();
