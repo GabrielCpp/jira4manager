@@ -98,6 +98,56 @@ pub enum Msg {
     },
 }
 
+impl Msg {
+    fn rejected_epoch(&self) -> Option<u64> {
+        match self {
+            Self::ProjectsLoaded {
+                epoch,
+                result: Err(error),
+            }
+            | Self::IssuesLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::IssueRead {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::TransitionsLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::TransitionRan {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::StatusRead {
+                epoch,
+                result: Err(error),
+                ..
+            } if error.status_code() == Some(401) => Some(*epoch),
+            Self::Boot
+            | Self::Intent(_)
+            | Self::ConfigLoaded(_)
+            | Self::TokenRead(_)
+            | Self::AccountChecked { .. }
+            | Self::SignInSaved(_)
+            | Self::TokenDeleted { .. }
+            | Self::ProjectsLoaded { .. }
+            | Self::IssuesLoaded { .. }
+            | Self::IssueRead { .. }
+            | Self::TransitionsLoaded { .. }
+            | Self::TransitionRan { .. }
+            | Self::StatusRead { .. }
+            | Self::Timer { .. } => None,
+        }
+    }
+}
+
 pub enum Cmd {
     LoadConfig,
     ReadToken,
@@ -112,6 +162,7 @@ pub enum Cmd {
     DeleteToken {
         epoch: u64,
         reason: DeleteReason,
+        issued_for: Token,
     },
     LoadProjects {
         epoch: u64,
@@ -253,6 +304,17 @@ impl AppModel {
     }
 
     fn apply(&mut self, msg: Msg) -> Vec<Cmd> {
+        if let Some(epoch) = msg.rejected_epoch() {
+            if !self.in_main(epoch) {
+                return Vec::new();
+            }
+            let token = self
+                .session
+                .as_ref()
+                .filter(|session| session.persist)
+                .map(|session| session.token.clone());
+            return self.revoke(token);
+        }
         match msg {
             Msg::Boot => self.boot(),
             Msg::Intent(intent) => self.intent(intent),
@@ -347,6 +409,26 @@ impl AppModel {
         }
     }
 
+    fn revoke(&mut self, rejected: Option<Token>) -> Vec<Cmd> {
+        if let Some(session) = self.session.clone() {
+            self.form.site = session.site.field_form();
+            self.form.email = session.email;
+        }
+        let removing = self.signing_out;
+        self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), Mark::Token);
+        self.form.revision += 1;
+        self.form.token_reset += 1;
+        let mut cmds = vec![Cmd::EndSession];
+        if let (Some(issued_for), false) = (rejected, removing) {
+            cmds.push(Cmd::DeleteToken {
+                epoch: self.epoch,
+                reason: DeleteReason::Stale,
+                issued_for,
+            });
+        }
+        cmds
+    }
+
     fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
         self.epoch += 1;
         self.place = Place::SignIn;
@@ -399,13 +481,14 @@ impl AppModel {
         }
     }
 
-    fn enter_main(&mut self, site: Site, email: String, persist: bool) {
+    fn enter_main(&mut self, site: Site, email: String, persist: bool, token: Token) {
         self.place = Place::Main;
         self.signing_out = false;
         self.session = Some(Session {
             site,
             email,
             persist,
+            token,
         });
         self.projects = ProjectsState::Loading;
         self.current = None;
@@ -454,8 +537,13 @@ impl AppModel {
             Ok(Some(token)) => match Site::parse(&config.site, self.loopback) {
                 Ok(site) => {
                     self.restore_project.clone_from(&config.last_project);
+                    let credentials = Credentials::new(site, config.email, token);
+                    self.pending = Some(Pending {
+                        credentials: credentials.clone(),
+                        display_name: None,
+                    });
                     vec![Cmd::CheckAccount {
-                        credentials: Credentials::new(site, config.email, token),
+                        credentials,
                         origin: Origin::Relaunch,
                     }]
                 }
@@ -503,22 +591,21 @@ impl AppModel {
         let Some(config) = self.saved.clone() else {
             return Vec::new();
         };
+        let credentials = self.pending.take().map(|pending| pending.credentials);
         match result {
             Ok(_) => {
-                let Ok(site) = Site::parse(&config.site, self.loopback) else {
+                let (Ok(site), Some(credentials)) =
+                    (Site::parse(&config.site, self.loopback), credentials)
+                else {
                     return Vec::new();
                 };
-                self.enter_main(site, config.email, true);
+                self.enter_main(site, config.email, true, credentials.token);
                 vec![Cmd::LoadProjects { epoch: self.epoch }]
             }
             Err(error) => {
                 let failure = CheckFailure::of(&error);
                 if failure == CheckFailure::Rejected {
-                    self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), Mark::Token);
-                    return vec![Cmd::DeleteToken {
-                        epoch: self.epoch,
-                        reason: DeleteReason::Stale,
-                    }];
+                    return self.revoke(credentials.map(|credentials| credentials.token));
                 }
                 self.open_sign_in(None, Mark::None);
                 self.form.token_reset += 1;
@@ -545,7 +632,7 @@ impl AppModel {
         };
         match result {
             Ok(_) => {
-                self.enter_main(site, debug.email, false);
+                self.enter_main(site, debug.email, false, debug.token);
                 vec![Cmd::LoadProjects { epoch: self.epoch }]
             }
             Err(error) => {
@@ -577,7 +664,12 @@ impl AppModel {
         let credentials = pending.credentials;
         let name = pending.display_name.unwrap_or_default();
         let host = credentials.site.host().to_string();
-        self.enter_main(credentials.site.clone(), credentials.email.clone(), true);
+        self.enter_main(
+            credentials.site.clone(),
+            credentials.email.clone(),
+            true,
+            credentials.token.clone(),
+        );
         let mut cmds = vec![Cmd::LoadProjects { epoch: self.epoch }];
         cmds.extend(self.toast(copy::signed_in(&host, &name), MessageKind::Confirmation));
         cmds
@@ -685,6 +777,7 @@ impl AppModel {
         vec![Cmd::DeleteToken {
             epoch: self.epoch,
             reason: DeleteReason::SignOut,
+            issued_for: session.token,
         }]
     }
 
@@ -814,11 +907,6 @@ impl AppModel {
         }
         let first = load.shown != Some(generation);
         match result {
-            Err(error) if error.status_code() == Some(401) => {
-                load.shown = Some(generation);
-                load.state = IssuesState::Cleared;
-                Vec::new()
-            }
             Err(error) => {
                 let text = copy::issues_failure_line(&error);
                 if first {
@@ -1139,7 +1227,6 @@ impl AppModel {
                 project_name: self.project_name(&load.project),
                 state: match &load.state {
                     IssuesState::Loading => IssuesShown::Loading,
-                    IssuesState::Cleared => IssuesShown::Cleared,
                     IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
                     IssuesState::Rows { list, paging }
                         if list.is_empty() && *paging == Paging::Complete =>

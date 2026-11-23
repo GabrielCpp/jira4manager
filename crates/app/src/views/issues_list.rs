@@ -22,7 +22,6 @@ pub fn render(issues: &IssuesView, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                 ))
                 .child(placeholders(cx));
         }
-        IssuesState::Cleared => {}
         IssuesState::Rows {
             rows,
             cap_notice,

@@ -16,7 +16,8 @@ pub const SETTINGS_UNREADABLE: &str =
     "The saved settings could not be read. Sign in to save them again.";
 pub const CANNOT_SAVE_SETTINGS: &str = "The app cannot save its settings, so you are not signed in. Check that its settings folder can be written, then sign in again.";
 pub const CANNOT_READ: &str = "The app cannot read the stored token.";
-pub const TOKEN_STOPPED: &str = "The token stopped working. Enter a new one to sign in.";
+pub const TOKEN_STOPPED: &str =
+    "Your API token stopped working. Sign in again with a new token. Your site and email are kept.";
 pub const SIGNED_OUT: &str = "Signed out. The API token was removed from the keychain.";
 pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";

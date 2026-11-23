@@ -1,4 +1,4 @@
-use jira_api::Site;
+use jira_api::{Site, Token};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mark {
@@ -24,4 +24,5 @@ pub struct Session {
     pub site: Site,
     pub email: String,
     pub persist: bool,
+    pub token: Token,
 }

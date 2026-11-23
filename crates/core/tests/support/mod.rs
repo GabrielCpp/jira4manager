@@ -91,7 +91,6 @@ pub fn state_kinds(states: &[IssuesState]) -> Vec<&'static str> {
             IssuesState::Rows { .. } => "Rows",
             IssuesState::Empty => "Empty",
             IssuesState::Failed(_) => "Failed",
-            IssuesState::Cleared => "Cleared",
         };
         if kinds.last() != Some(&kind) {
             kinds.push(kind);

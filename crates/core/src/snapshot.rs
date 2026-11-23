@@ -85,7 +85,6 @@ pub enum IssuesState {
     },
     Empty,
     Failed(String),
-    Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

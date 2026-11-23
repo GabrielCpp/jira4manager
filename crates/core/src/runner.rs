@@ -238,7 +238,11 @@ impl Executor {
             } => self.check_account(&credentials, origin).await,
             Cmd::SaveSignIn { credentials } => self.save_sign_in(credentials).await,
             Cmd::SaveConfig(config) => self.save_config(config).await,
-            Cmd::DeleteToken { epoch, reason } => self.delete_token(epoch, reason).await,
+            Cmd::DeleteToken {
+                epoch,
+                reason,
+                issued_for,
+            } => self.delete_token(epoch, reason, issued_for).await,
             Cmd::LoadProjects { epoch } => {
                 let result = self.all_projects().await;
                 self.send(Msg::ProjectsLoaded { epoch, result });
@@ -344,9 +348,10 @@ impl Executor {
         self.send(Msg::AccountChecked { origin, result });
     }
 
-    async fn delete_token(&self, epoch: u64, reason: DeleteReason) {
+    async fn delete_token(&self, epoch: u64, reason: DeleteReason, issued_for: jira_api::Token) {
         let store = Arc::clone(&self.ports.credentials);
-        let result = keychain_task(tokio::task::spawn_blocking(move || store.delete()).await);
+        let result =
+            keychain_task(tokio::task::spawn_blocking(move || store.delete(&issued_for)).await);
         self.send(Msg::TokenDeleted {
             epoch,
             reason,
@@ -391,7 +396,7 @@ impl Executor {
             if saved.is_err() {
                 let restored = match &earlier {
                     Some(token) => store.write(token),
-                    None => store.delete(),
+                    None => store.delete(&credentials.token),
                 };
                 if let Err(error) = restored {
                     tracing::warn!(%error, "the earlier keychain entry was not restored");

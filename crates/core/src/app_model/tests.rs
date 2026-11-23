@@ -1,5 +1,6 @@
 use jira_api::{
     IssueRow, IssueStatus, JiraError, LoopbackHttp, OpenIssuesQuery, Project, Site, StatusFields,
+    Token,
 };
 
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage};
@@ -63,7 +64,12 @@ fn projects() -> Vec<Project> {
 
 fn sign_in(model: &mut AppModel) {
     let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
-    model.enter_main(site, "me@example.com".to_string(), false);
+    model.enter_main(
+        site,
+        "me@example.com".to_string(),
+        false,
+        Token::new("secret"),
+    );
     model.update(Msg::ProjectsLoaded {
         epoch: model.epoch,
         result: Ok(projects()),
@@ -150,7 +156,12 @@ fn statuses(model: &AppModel) -> Vec<String> {
 fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_one() {
     let mut model = AppModel::new(None);
     let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
-    model.enter_main(site, "me@example.com".to_string(), false);
+    model.enter_main(
+        site,
+        "me@example.com".to_string(),
+        false,
+        Token::new("secret"),
+    );
     let loading = main(&model);
     assert_eq!(loading.projects, ProjectsView::Loading);
     assert_eq!(loading.header, None);
@@ -575,16 +586,24 @@ fn trying_again_twice_starts_only_one_load() {
 }
 
 #[test]
-fn a_401_clears_the_list_on_the_first_page_and_on_a_later_page() {
+fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
     let mut first = model();
-    fail_with(&mut first, "A", 1, 401);
-    assert_eq!(shown(&first), ("A".to_string(), Shown::Cleared));
-    assert!(first.update(Msg::Intent(Intent::RetryIssues)).is_empty());
+    let cmds = first.update(Msg::IssuesLoaded {
+        epoch: first.epoch,
+        project: "A".to_string(),
+        generation: 1,
+        result: Err(JiraError::Status {
+            code: 401,
+            messages: Vec::new(),
+        }),
+    });
+    assert!(matches!(first.snapshot().screen, Screen::SignIn(_)));
+    assert!(matches!(cmds.first(), Some(Cmd::EndSession)));
 
     let mut later = model();
     answered(&mut later, "A", 1, paged(&["A-1"], "t2"));
     fail_with(&mut later, "A", 1, 401);
-    assert_eq!(shown(&later), ("A".to_string(), Shown::Cleared));
+    assert!(matches!(later.snapshot().screen, Screen::SignIn(_)));
 }
 
 #[test]
@@ -605,7 +624,12 @@ fn the_loading_more_line_shows_only_while_a_later_page_is_out() {
 fn persisted_model() -> AppModel {
     let mut model = AppModel::new(None);
     let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
-    model.enter_main(site, "me@example.com".to_string(), true);
+    model.enter_main(
+        site,
+        "me@example.com".to_string(),
+        true,
+        Token::new("secret"),
+    );
     model.update(Msg::ProjectsLoaded {
         epoch: model.epoch,
         result: Ok(projects()),
@@ -766,6 +790,7 @@ fn only_commands_that_reach_jira_report_it() {
         Cmd::DeleteToken {
             epoch: 1,
             reason: DeleteReason::SignOut,
+            issued_for: Token::new("secret"),
         },
         Cmd::StopIssues,
         Cmd::EndSession,

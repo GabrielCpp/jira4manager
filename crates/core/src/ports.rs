@@ -47,7 +47,7 @@ pub enum SaveFailure {
 pub trait CredentialStore: Send + Sync {
     fn read(&self) -> Result<Option<Token>, KeychainError>;
     fn write(&self, token: &Token) -> Result<(), KeychainError>;
-    fn delete(&self) -> Result<(), KeychainError>;
+    fn delete(&self, issued_for: &Token) -> Result<(), KeychainError>;
 }
 
 pub trait ConfigStore: Send + Sync {

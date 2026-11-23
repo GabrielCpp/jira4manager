@@ -40,6 +40,21 @@ pub(crate) fn delete_outcome(result: &Result<(), keyring::Error>) -> Result<(), 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removal {
+    Keep,
+    Delete,
+    Refused,
+}
+
+pub(crate) fn removal(read: &Result<String, keyring::Error>, issued_for: &Token) -> Removal {
+    match read {
+        Ok(secret) if secret == issued_for.expose() => Removal::Delete,
+        Ok(_) | Err(keyring::Error::NoEntry) => Removal::Keep,
+        Err(_) => Removal::Refused,
+    }
+}
+
 impl CredentialStore for KeyringStore {
     fn read(&self) -> Result<Option<Token>, KeychainError> {
         match Self::entry() {
@@ -53,9 +68,16 @@ impl CredentialStore for KeyringStore {
         write_outcome(result)
     }
 
-    fn delete(&self) -> Result<(), KeychainError> {
-        let result = Self::entry().and_then(|entry| entry.delete_credential());
-        delete_outcome(&result)
+    fn delete(&self, issued_for: &Token) -> Result<(), KeychainError> {
+        let entry = match Self::entry() {
+            Ok(entry) => entry,
+            Err(error) => return delete_outcome(&Err(error)),
+        };
+        match removal(&entry.get_password(), issued_for) {
+            Removal::Keep => Ok(()),
+            Removal::Refused => Err(KeychainError::Refused),
+            Removal::Delete => delete_outcome(&entry.delete_credential()),
+        }
     }
 }
 
@@ -105,6 +127,21 @@ mod tests {
     fn delete_outcome_treats_a_missing_entry_as_done() {
         assert_eq!(delete_outcome(&Ok(())), Ok(()));
         assert_eq!(delete_outcome(&Err(keyring::Error::NoEntry)), Ok(()));
+    }
+
+    #[test]
+    fn removal_deletes_only_the_entry_that_holds_the_rejected_value() {
+        let rejected = Token::new("old".to_owned());
+        assert_eq!(removal(&Ok("old".to_owned()), &rejected), Removal::Delete);
+        assert_eq!(removal(&Ok("new".to_owned()), &rejected), Removal::Keep);
+        assert_eq!(
+            removal(&Err(keyring::Error::NoEntry), &rejected),
+            Removal::Keep
+        );
+        assert_eq!(
+            removal(&Err(platform_failure()), &rejected),
+            Removal::Refused
+        );
     }
 
     #[test]

@@ -50,6 +50,7 @@ struct Keychain {
     mode: KeychainMode,
     entry: Option<String>,
     calls: Vec<StoreCall>,
+    deletions: Vec<String>,
     holds: Vec<(StoreOp, Receiver<()>)>,
 }
 
@@ -65,6 +66,7 @@ impl FakeCredentialStore {
                 mode,
                 entry: None,
                 calls: Vec::new(),
+                deletions: Vec::new(),
                 holds: Vec::new(),
             }),
         }
@@ -95,6 +97,11 @@ impl FakeCredentialStore {
     #[must_use]
     pub fn calls(&self) -> Vec<StoreCall> {
         self.lock().calls.clone()
+    }
+
+    #[must_use]
+    pub fn deletions(&self) -> Vec<String> {
+        self.lock().deletions.clone()
     }
 
     #[must_use]
@@ -141,16 +148,19 @@ impl CredentialStore for FakeCredentialStore {
         Ok(())
     }
 
-    fn delete(&self) -> Result<(), KeychainError> {
+    fn delete(&self, issued_for: &Token) -> Result<(), KeychainError> {
         self.arrive(StoreOp::Delete);
         let mut inner = self.lock();
+        inner.deletions.push(issued_for.expose().to_string());
         if matches!(
             inner.mode,
             KeychainMode::Unavailable | KeychainMode::Unreadable | KeychainMode::RefusesDelete
         ) {
             return Err(KeychainError::Refused);
         }
-        inner.entry = None;
+        if inner.entry.as_deref() == Some(issued_for.expose()) {
+            inner.entry = None;
+        }
         Ok(())
     }
 }

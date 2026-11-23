@@ -10,8 +10,8 @@ use j4m_core::test_support::{
     searches,
 };
 use j4m_core::{Config, CredentialStore, Intent, View, copy};
-use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
+use jira_api::{JiraError, Token};
 use session_support::{
     assert_failed_check, assert_idle_unmarked_and_silent, filled_sign_in, message,
     pick_first_status, relaunched, saved_builder, saved_config, saved_sign_in, sign_in_intent,
@@ -336,106 +336,6 @@ fn a_message_arriving_after_sign_out_does_not_show_on_sign_in() {
     assert_eq!(message(&harness), None);
 }
 
-#[test]
-fn a_401_on_the_project_list_after_the_check_is_a_plain_status() {
-    let harness = CoreHarness::builder().start();
-    harness.jira.refuse_next(Call::Projects, 503);
-    harness.sign_in();
-    harness.jira.revoke();
-    harness.send(Intent::RetryProjects);
-    assert_eq!(
-        main_view(&harness).projects,
-        ProjectsView::Failed(copy::load_failed("projects", &status_error(401)))
-    );
-    still_signed_in(&harness);
-    harness.jira.restore();
-    harness.send(Intent::RetryProjects);
-    assert!(matches!(
-        main_view(&harness).projects,
-        ProjectsView::Loaded(_)
-    ));
-}
-
-#[test]
-fn a_401_on_the_issue_list_after_the_check_clears_the_list_and_keeps_the_session() {
-    let harness = signed_in();
-    harness.jira.revoke();
-    harness.send(Intent::SelectProject {
-        key: "CASE1".to_string(),
-    });
-    assert_eq!(
-        issues_view(&harness).state,
-        j4m_core::snapshot::IssuesState::Cleared
-    );
-    still_signed_in(&harness);
-    harness.jira.restore();
-    harness.send(Intent::RetryIssues);
-    assert_eq!(
-        issues_view(&harness).state,
-        j4m_core::snapshot::IssuesState::Cleared
-    );
-}
-
-#[test]
-fn a_401_on_the_issue_read_and_the_transitions_is_a_plain_status() {
-    let harness = signed_in();
-    harness.jira.revoke();
-    open_first_issue(&harness);
-    assert_eq!(
-        pane_view(&harness).body,
-        PaneBody::Failed(copy::load_failed("issue", &status_error(401)))
-    );
-    harness.jira.restore();
-    harness.send(Intent::RetryIssue);
-    let PaneBody::Shown { picker, .. } = pane_view(&harness).body else {
-        panic!("expected the issue to show");
-    };
-    assert_eq!(
-        picker,
-        j4m_core::snapshot::PickerView::Failed(copy::load_failed("statuses", &status_error(401)))
-    );
-    harness.send(Intent::RetryTransitions);
-    let PaneBody::Shown { picker, .. } = pane_view(&harness).body else {
-        panic!("expected the issue to show");
-    };
-    assert!(matches!(
-        picker,
-        j4m_core::snapshot::PickerView::Ready { .. }
-    ));
-    still_signed_in(&harness);
-}
-
-#[test]
-fn a_401_on_a_transition_and_on_its_read_back_is_a_plain_status() {
-    let harness = signed_in();
-    let key = open_first_issue(&harness);
-    harness.jira.revoke();
-    pick_first_status(&harness, &key);
-    assert_eq!(
-        message(&harness),
-        Some(shown(
-            &copy::change_refused(&key, &status_error(401)),
-            MessageKind::Failure
-        ))
-    );
-    assert!(!pane_view(&harness).saving);
-    harness.jira.restore();
-    let held = harness.jira.hold(Call::RunTransition);
-    pick_first_status(&harness, &key);
-    harness.jira.revoke();
-    held.release();
-    harness.settle();
-    assert_eq!(
-        message(&harness),
-        Some(shown(
-            &copy::unconfirmed(&key, &status_error(401)),
-            MessageKind::Failure
-        ))
-    );
-    assert!(!pane_view(&harness).saving);
-    still_signed_in(&harness);
-}
-
 fn project_pages(harness: &CoreHarness) -> Vec<String> {
     requests_of(&harness.jira, Call::Projects)
         .into_iter()
@@ -702,7 +602,7 @@ fn a_second_press_while_the_removal_is_pending_sends_nothing() {
 #[test]
 fn an_empty_keychain_counts_as_removed() {
     let harness = signed_in();
-    CredentialStore::delete(&*harness.keychain).unwrap();
+    CredentialStore::delete(&*harness.keychain, &Token::new(TEST_TOKEN)).unwrap();
     assert_eq!(stored_token(&harness), None);
     assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
     harness.send(Intent::SignOut);
