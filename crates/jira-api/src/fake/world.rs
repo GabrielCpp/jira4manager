@@ -1064,6 +1064,7 @@ impl World {
             "issueTypes": paged(&all, start, size),
             "startAt": start,
             "maxResults": size,
+            "total": all.len(),
         }))
     }
 

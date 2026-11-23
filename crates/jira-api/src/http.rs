@@ -21,6 +21,8 @@ use crate::model::{
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
+const TYPE_PAGE_SIZE: u32 = 50;
+const TYPE_PAGES: u32 = 20;
 const LONGEST_WAIT: u64 = 30;
 
 #[derive(Clone)]
@@ -229,8 +231,32 @@ impl JiraApi for HttpJira {
 
     async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError> {
         let path = format!("/rest/api/3/issue/createmeta/{project_key}/issuetypes");
-        let page: CreatableTypes = self.read(&path, &[]).await?;
-        Ok(page.issue_types)
+        let mut all = Vec::new();
+        let mut start: u32 = 0;
+        for _ in 0..TYPE_PAGES {
+            let page: CreatableTypes = self
+                .read(
+                    &path,
+                    &[
+                        ("startAt", start.to_string()),
+                        ("maxResults", TYPE_PAGE_SIZE.to_string()),
+                    ],
+                )
+                .await?;
+            let count = u32::try_from(page.issue_types.len()).unwrap_or(u32::MAX);
+            let asked = if page.max_results == 0 {
+                TYPE_PAGE_SIZE
+            } else {
+                page.max_results
+            };
+            all.extend(page.issue_types);
+            start = start.saturating_add(count);
+            let finished = count == 0 || page.total.map_or(count < asked, |total| start >= total);
+            if finished {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {

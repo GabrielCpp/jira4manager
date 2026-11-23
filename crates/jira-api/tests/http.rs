@@ -168,6 +168,62 @@ async fn creatable_types_reads_createmeta_and_the_hierarchy_level() {
 }
 
 #[tokio::test]
+async fn creatable_types_follows_every_page_until_the_total() {
+    let server = MockServer::start().await;
+    let kind = |id: &str, name: &str| json!({"id": id, "name": name, "hierarchyLevel": 0});
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes"))
+        .and(query_param("startAt", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issueTypes": [kind("1", "Bug"), kind("2", "Story")],
+            "startAt": 0,
+            "maxResults": 2,
+            "total": 3,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes"))
+        .and(query_param("startAt", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issueTypes": [kind("3", "Task")],
+            "startAt": 2,
+            "maxResults": 2,
+            "total": 3,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).creatable_types("CASE").await.unwrap();
+
+    let names: Vec<_> = types.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Bug", "Story", "Task"]);
+    assert_eq!(count(&server).await, 2);
+}
+
+#[tokio::test]
+async fn creatable_types_without_a_total_stops_at_a_short_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issueTypes": [{"id": "1", "name": "Bug"}],
+            "startAt": 0,
+            "maxResults": 50,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).creatable_types("CASE").await.unwrap();
+
+    assert_eq!(types.len(), 1);
+    assert_eq!(count(&server).await, 1);
+}
+
+#[tokio::test]
 async fn search_page_posts_the_open_issues_jql() {
     let server = MockServer::start().await;
     let expected = json!({

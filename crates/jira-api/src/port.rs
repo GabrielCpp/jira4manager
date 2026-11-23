@@ -46,11 +46,15 @@ impl IssueQuery {
 
     #[must_use]
     pub fn jql(&self) -> String {
-        let head = format!(
-            "project = {} AND issuetype in ({})",
-            self.project_key,
-            self.type_ids.join(", ")
-        );
+        let head = if self.type_ids.is_empty() {
+            format!("project = {}", self.project_key)
+        } else {
+            format!(
+                "project = {} AND issuetype in ({})",
+                self.project_key,
+                self.type_ids.join(", ")
+            )
+        };
         match self.scope {
             Scope::Open => {
                 format!("{head} AND statusCategory != Done ORDER BY priority DESC, updated DESC")
@@ -110,6 +114,17 @@ mod tests {
             query(Scope::DoneRecent).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
         );
+    }
+
+    #[test]
+    fn a_search_with_no_type_id_leaves_out_the_type_clause() {
+        let none = IssueQuery::new("CASE", &[], Scope::Open);
+
+        assert_eq!(
+            none.jql(),
+            "project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+        assert!(!none.jql().contains("standardIssueTypes"));
     }
 
     #[test]
