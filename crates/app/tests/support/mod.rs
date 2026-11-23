@@ -374,6 +374,13 @@ impl Ui<'_> {
             .read_entity(&state, |state, _| state.value().to_string())
     }
 
+    pub fn placeholder(&mut self, field: Field) -> String {
+        let state = self.state(field);
+        self.cx.read_entity(&state, |state, _| {
+            state.presentation().placeholder().to_string()
+        })
+    }
+
     pub fn values(&mut self) -> [String; 3] {
         [Field::Site, Field::Email, Field::Token].map(|field| self.value(field))
     }

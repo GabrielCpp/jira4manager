@@ -23,6 +23,7 @@ fn sign_in_first_launch(cx: &mut TestAppContext) {
     assert_eq!(ui.label("token-expiry"), strings::TOKEN_EXPIRY_NOTE);
     assert_eq!(ui.label("site-hint"), strings::SITE_HINT);
     assert_eq!(ui.label("site-suffix"), strings::SITE_SUFFIX);
+    assert_eq!(ui.placeholder(Field::Site), strings::SITE_PLACEHOLDER);
     assert!(!ui.node("site").invalid);
     assert!(!ui.node("sign-in").disabled);
     assert!(!ui.has("sign-in-error"));
