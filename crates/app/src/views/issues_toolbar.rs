@@ -1,10 +1,8 @@
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui::{
-    Animation, AnimationExt as _, App, IntoElement, ParentElement as _, Role, Styled as _, div,
-};
-use gpui_component::{ActiveTheme as _, h_flex};
+use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui_component::spinner::Spinner;
+use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex};
 use j4m_core::snapshot::{Indicator, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -26,6 +24,21 @@ pub fn render(toolbar: &ToolbarView, handle: &Rc<CoreHandle>, cx: &App) -> impl 
         .child(indicator(toolbar.indicator, cx))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Glyph {
+    Spinner,
+    Failed,
+    Updated,
+}
+
+fn glyph(state: Indicator) -> Glyph {
+    match state {
+        Indicator::Refreshing => Glyph::Spinner,
+        Indicator::RefreshFailed => Glyph::Failed,
+        Indicator::Updated => Glyph::Updated,
+    }
+}
+
 fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
     let text = match state {
         Indicator::Refreshing => copy::REFRESHING,
@@ -33,17 +46,13 @@ fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
         Indicator::Updated => copy::UPDATED_JUST_NOW,
     };
     let color = cx.theme().muted_foreground;
-    let glyph = match state {
-        Indicator::Refreshing => div()
-            .child("↻")
-            .with_animation(
-                "issues-indicator-spin",
-                Animation::new(Duration::from_millis(1200)).repeat(),
-                |this, delta| this.opacity(0.4 + 0.6 * (delta * std::f32::consts::TAU).sin().abs()),
-            )
+    let glyph = match glyph(state) {
+        Glyph::Spinner => Spinner::new()
+            .with_size(Size::XSmall)
+            .color(color)
             .into_any_element(),
-        Indicator::RefreshFailed => div().child("!").into_any_element(),
-        Indicator::Updated => div().child("✓").into_any_element(),
+        Glyph::Failed => div().child("!").into_any_element(),
+        Glyph::Updated => div().child("✓").into_any_element(),
     };
     region("issues-indicator", text, Role::Status)
         .flex()
@@ -52,4 +61,17 @@ fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
         .text_color(color)
         .child(glyph)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Glyph, glyph};
+    use j4m_core::snapshot::Indicator;
+
+    #[test]
+    fn only_the_refreshing_indicator_spins() {
+        assert_eq!(glyph(Indicator::Refreshing), Glyph::Spinner);
+        assert_eq!(glyph(Indicator::RefreshFailed), Glyph::Failed);
+        assert_eq!(glyph(Indicator::Updated), Glyph::Updated);
+    }
 }
