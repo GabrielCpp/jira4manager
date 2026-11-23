@@ -1,7 +1,12 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::FakeJira;
-use super::world::{Offer, generated_project};
+use super::world::{MANAGER_ID, Offer, generated_project};
+
+const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
+project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
+done-issue=<project>, rich-description=<issue>, no-description=<issue>, \
+duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>]";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -38,12 +43,16 @@ pub fn browses_nothing(fake: &FakeJira) {
 }
 
 pub fn with_project_without_open_issues(fake: &FakeJira) {
+    with_no_open_issues_in(fake, "CASE");
+}
+
+pub fn with_no_open_issues_in(fake: &FakeJira, project: &str) {
     fake.with_world(|world| {
         world
             .issues
-            .retain(|i| i.project != "CASE" || i.status == "Done");
-        if world.issues.iter().all(|i| i.project != "CASE") {
-            world.add_issue("CASE", "Task", "Remove the legacy exporter", "Done", "Low");
+            .retain(|i| i.project != project || i.status == "Done");
+        if world.issues.iter().all(|i| i.project != project) {
+            world.add_issue(project, "Task", "Remove the legacy exporter", "Done", "Low");
         }
     });
 }
@@ -85,4 +94,211 @@ pub fn with_no_description(fake: &FakeJira, key: &str) {
 
 pub fn with_transition_screen(fake: &FakeJira) {
     fake.transition_screen("Done");
+}
+
+pub fn with_subtask(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        world.subtasks = true;
+        let parent = world
+            .issues
+            .iter()
+            .find(|i| i.project == project && i.issue_type != "Sub-task")
+            .map(|i| i.key.clone());
+        let initial = world.initial_status(project);
+        let key = world.add_issue(project, "Sub-task", "Write the checklist", initial, "High");
+        if let Some(issue) = world.issue_mut(&key) {
+            issue.parent = parent;
+        }
+    });
+}
+
+pub fn with_epic(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        let initial = world.initial_status(project);
+        world.add_issue(project, "Epic", "Case intake overhaul", initial, "Medium");
+    });
+}
+
+pub fn with_done_issue(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        world.add_issue(project, "Task", "Retire the old intake form", "Done", "Low");
+    });
+}
+
+fn text(value: &str) -> Value {
+    json!({"type": "text", "text": value})
+}
+
+fn marked(value: &str, mark: &Value) -> Value {
+    json!({"type": "text", "text": value, "marks": [mark]})
+}
+
+fn paragraph(content: &[Value]) -> Value {
+    json!({"type": "paragraph", "content": content})
+}
+
+fn item(content: &[Value]) -> Value {
+    json!({"type": "listItem", "content": content})
+}
+
+fn heading(level: u8) -> Value {
+    json!({
+        "type": "heading",
+        "attrs": {"level": level},
+        "content": [text(&format!("Heading level {level}"))],
+    })
+}
+
+#[must_use]
+pub fn rich_document() -> Value {
+    let mut content: Vec<Value> = (1..=6).map(heading).collect();
+    content.extend([
+        paragraph(&[
+            text("Plain words, "),
+            marked("bold", &json!({"type": "strong"})),
+            text(", "),
+            marked("italic", &json!({"type": "em"})),
+            text(", "),
+            marked("code", &json!({"type": "code"})),
+            text(", "),
+            marked("struck", &json!({"type": "strike"})),
+            text(" and "),
+            marked(
+                "a link",
+                &json!({"type": "link", "attrs": {"href": "https://example.test/target"}}),
+            ),
+            json!({"type": "hardBreak"}),
+            text("after the break"),
+        ]),
+        json!({
+            "type": "bulletList",
+            "content": [
+                item(&[
+                    paragraph(&[text("Bullet one")]),
+                    paragraph(&[text("Second paragraph of bullet one")]),
+                    json!({
+                        "type": "orderedList",
+                        "content": [item(&[paragraph(&[text("Nested ordered")])])],
+                    }),
+                ]),
+                item(&[paragraph(&[text("Bullet two")])]),
+            ],
+        }),
+        json!({
+            "type": "orderedList",
+            "content": [
+                item(&[paragraph(&[text("Step one")])]),
+                item(&[paragraph(&[text("Step two")])]),
+            ],
+        }),
+        json!({"type": "codeBlock", "content": [text("let answer = 42;")]}),
+        paragraph(&[
+            text("Before "),
+            json!({"type": "mention", "attrs": {"id": MANAGER_ID, "text": "@Ana Ruiz"}}),
+            text(" middle "),
+            json!({"type": "emoji", "attrs": {"shortName": ":smile:"}}),
+            text(" and "),
+            json!({"type": "inlineCard", "attrs": {"url": "https://example.test/card"}}),
+            text(" then "),
+            json!({"type": "status", "attrs": {"text": "Ready", "color": "green"}}),
+            text(" on "),
+            json!({"type": "date", "attrs": {"timestamp": "1700000000000"}}),
+            text(" after"),
+        ]),
+        json!({"type": "table", "content": []}),
+        json!({
+            "type": "panel",
+            "attrs": {"panelType": "info"},
+            "content": [paragraph(&[text("Panel text")])],
+        }),
+        json!({
+            "type": "blockquote",
+            "content": [paragraph(&[text("Quoted text")])],
+        }),
+        json!({
+            "type": "mediaSingle",
+            "content": [{"type": "media", "attrs": {"id": "1", "type": "file"}}],
+        }),
+        json!({"type": "rule"}),
+        paragraph(&[text("The last paragraph still shows")]),
+    ]);
+    json!({"type": "doc", "version": 1, "content": content})
+}
+
+fn required<'a>(name: &str, arg: Option<&'a str>) -> Result<&'a str, String> {
+    arg.ok_or_else(|| format!("scenario {name} needs an argument, as {name}=<value>"))
+}
+
+fn bare(name: &str, arg: Option<&str>) -> Result<(), String> {
+    match arg {
+        None => Ok(()),
+        Some(_) => Err(format!("scenario {name} takes no argument")),
+    }
+}
+
+fn number(name: &str, arg: Option<&str>) -> Result<usize, String> {
+    let text = required(name, arg)?;
+    text.parse()
+        .map_err(|_| format!("scenario {name}={text} needs a number"))
+}
+
+fn known<'a>(name: &str, what: &str, key: &'a str, found: bool) -> Result<&'a str, String> {
+    if found {
+        Ok(key)
+    } else {
+        Err(format!("scenario {name}: no {what} {key} in the world"))
+    }
+}
+
+fn project<'a>(fake: &FakeJira, name: &str, arg: Option<&'a str>) -> Result<&'a str, String> {
+    let key = required(name, arg)?;
+    known(
+        name,
+        "project",
+        key,
+        fake.with_world(|world| world.project(key).is_some()),
+    )
+}
+
+fn issue<'a>(fake: &FakeJira, name: &str, arg: Option<&'a str>) -> Result<&'a str, String> {
+    let key = required(name, arg)?;
+    known(
+        name,
+        "issue",
+        key,
+        fake.with_world(|world| world.issue(key).is_some()),
+    )
+}
+
+pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
+    let (name, arg) = spec
+        .split_once('=')
+        .map_or((spec, None), |(name, arg)| (name, Some(arg)));
+    match name {
+        "open-issues" => with_open_issues(fake, "CASE", number(name, arg)?),
+        "projects" => with_projects(fake, number(name, arg)?),
+        "browses-nothing" => {
+            bare(name, arg)?;
+            browses_nothing(fake);
+        }
+        "project-without-open-issues" => {
+            let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
+            with_no_open_issues_in(fake, key);
+        }
+        "subtask" => with_subtask(fake, project(fake, name, arg)?),
+        "epic" => with_epic(fake, project(fake, name, arg)?),
+        "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
+        "rich-description" => {
+            with_rich_description(fake, issue(fake, name, arg)?, rich_document());
+        }
+        "no-description" => with_no_description(fake, issue(fake, name, arg)?),
+        "duplicate-transitions" => with_duplicate_transitions(fake, issue(fake, name, arg)?),
+        "no-transitions" => with_no_transitions(fake, issue(fake, name, arg)?),
+        "transition-screen" => match arg {
+            Some(screen) => fake.transition_screen(screen),
+            None => with_transition_screen(fake),
+        },
+        _ => return Err(format!("unknown scenario {name}; known scenarios: {NAMES}")),
+    }
+    Ok(())
 }

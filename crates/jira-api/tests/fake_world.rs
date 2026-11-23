@@ -402,6 +402,260 @@ fn scenarios_reshape_the_world() {
     );
 }
 
+fn creatable(fake: &FakeJira, project: &str) -> Vec<Value> {
+    let page = fake.with_world(|w| body(w.creatable_types(project, None, None)));
+    page["issueTypes"].as_array().unwrap().clone()
+}
+
+fn first_key_of_type(fake: &FakeJira, type_name: &str) -> String {
+    fake.with_world(|w| {
+        w.issues
+            .iter()
+            .find(|i| i.issue_type == type_name)
+            .unwrap()
+            .key
+            .clone()
+    })
+}
+
+#[test]
+fn a_subtask_type_is_offered_at_level_minus_one() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_subtask(&fake, "CASE");
+    let types = creatable(&fake, "CASE");
+    let sub = types.iter().find(|t| t["name"] == "Sub-task").unwrap();
+    assert_eq!(sub["hierarchyLevel"], json!(-1));
+    assert_eq!(sub["subtask"], json!(true));
+    assert_ne!(sub["id"], json!(""));
+    let epic = types.iter().find(|t| t["name"] == "Epic").unwrap();
+    assert_eq!(epic["subtask"], json!(false));
+    let ids: Vec<String> = ["CASE", "CASE1", "OPS"]
+        .iter()
+        .flat_map(|key| creatable(&fake, key))
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len());
+}
+
+#[test]
+fn the_mockup_world_offers_no_subtask_type() {
+    let fake = FakeJira::mockup_world();
+    let names: Vec<String> = creatable(&fake, "CASE")
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["Bug", "Story", "Task", "Epic"]);
+}
+
+#[test]
+fn a_subtask_never_matches_the_standard_type_search() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_subtask(&fake, "CASE");
+    let standard: Vec<String> = creatable(&fake, "CASE")
+        .iter()
+        .filter(|t| t["hierarchyLevel"] == json!(0))
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(standard.len(), 3);
+    let sub_key = first_key_of_type(&fake, "Sub-task");
+    let jql = format!(
+        "project = CASE AND issuetype in ({}) AND statusCategory != Done",
+        standard.join(", ")
+    );
+    let page = fake.with_world(|w| body(w.search(&jql, Some(100), &["summary".to_owned()], None)));
+    assert!(!keys(&page).contains(&sub_key));
+    assert_eq!(keys(&page).len(), 7);
+    let issue = fake.with_world(|w| body(w.read_issue(&sub_key, Some("issuetype,parent"), None)));
+    assert_eq!(issue["fields"]["issuetype"]["subtask"], json!(true));
+    assert_eq!(issue["fields"]["issuetype"]["hierarchyLevel"], json!(-1));
+    assert!(issue["fields"]["parent"]["key"].is_string());
+}
+
+#[test]
+fn the_subtask_screen_is_listed_like_the_other_types() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_subtask(&fake, "CASE");
+    let types = creatable(&fake, "CASE");
+    let id = types.iter().find(|t| t["name"] == "Sub-task").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fields = fake.with_world(|w| body(w.create_fields("CASE", &id, None, None)));
+    let names: Vec<&str> = fields["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["fieldId"].as_str().unwrap())
+        .collect();
+    assert_eq!(&names[..3], ["summary", "issuetype", "project"]);
+    assert!(names.contains(&"parent"));
+}
+
+#[test]
+fn a_scenario_spec_reshapes_the_world() {
+    let fake = FakeJira::mockup_world();
+    for spec in [
+        "open-issues=150",
+        "subtask=CASE",
+        "epic=CASE",
+        "done-issue=CASE",
+        "rich-description=CASE-1",
+        "no-description=CASE-2",
+        "duplicate-transitions=CASE-3",
+        "no-transitions=CASE-4",
+        "project-without-open-issues=OPS",
+        "transition-screen",
+    ] {
+        scenarios::apply(&fake, spec).unwrap();
+    }
+    let (open, ops, standard, epic, done) = fake.with_world(|w| {
+        let fields = ["summary".to_owned()];
+        (
+            body(w.search(
+                "project = CASE AND issuetype in (Story, Task) AND statusCategory != Done",
+                Some(100),
+                &fields,
+                None,
+            )),
+            body(w.search("project = OPS AND statusCategory != Done", None, &[], None)),
+            body(w.search(
+                "project = CASE AND issuetype = Sub-task",
+                None,
+                &fields,
+                None,
+            )),
+            body(w.search("project = CASE AND issuetype = Epic", None, &fields, None)),
+            body(w.search(
+                "project = CASE AND statusCategory = Done",
+                None,
+                &fields,
+                None,
+            )),
+        )
+    });
+    assert_eq!(keys(&open).len(), 100);
+    assert_eq!(open["isLast"], json!(false));
+    assert_eq!(keys(&ops), Vec::<String>::new());
+    assert_eq!(keys(&standard).len(), 1);
+    assert_eq!(keys(&epic).len(), 1);
+    assert_eq!(keys(&done).len(), 1);
+    let (rich, none, dupes, empty, screen) = fake.with_world(|w| {
+        (
+            body(w.read_issue("CASE-1", Some("description"), None)),
+            body(w.read_issue("CASE-2", Some("description"), None)),
+            body(w.transitions("CASE-3")),
+            body(w.transitions("CASE-4")),
+            w.transition_screen.clone(),
+        )
+    });
+    assert_eq!(rich["fields"]["description"], scenarios::rich_document());
+    assert!(none["fields"]["description"].is_null());
+    assert_eq!(dupes["transitions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        empty["transitions"].as_array().unwrap().as_slice(),
+        Vec::<Value>::new()
+    );
+    assert_eq!(screen.as_deref(), Some("Done"));
+}
+
+#[test]
+fn project_and_account_scenarios_apply_by_name() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "projects=120").unwrap();
+    let page = fake.with_world(|w| body(w.search_projects(Some(0), Some(100), None)));
+    assert_eq!(page["isLast"], json!(false));
+    scenarios::apply(&fake, "browses-nothing").unwrap();
+    let page = fake.with_world(|w| body(w.search_projects(None, None, None)));
+    assert_eq!(
+        page["values"].as_array().unwrap().as_slice(),
+        Vec::<Value>::new()
+    );
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "transition-screen=Review").unwrap();
+    assert_eq!(
+        fake.with_world(|w| w.transition_screen.clone()).as_deref(),
+        Some("Review")
+    );
+}
+
+#[test]
+fn a_bad_scenario_spec_is_rejected_with_a_reason() {
+    let fake = FakeJira::mockup_world();
+    let cases = [
+        ("nonsense", "unknown scenario"),
+        ("open-issues", "needs"),
+        ("open-issues=many", "number"),
+        ("browses-nothing=1", "takes no"),
+        ("subtask=NOPE", "project"),
+        ("rich-description=CASE-999", "issue"),
+        ("no-transitions=NOPE-1", "issue"),
+    ];
+    for (spec, needle) in cases {
+        let error = scenarios::apply(&fake, spec).unwrap_err();
+        assert!(error.contains(needle), "{spec}: {error}");
+        assert!(
+            error.contains(spec.split('=').next().unwrap()),
+            "{spec}: {error}"
+        );
+    }
+    assert_eq!(fake.with_world(|w| w.issues.len()), 10);
+}
+
+#[test]
+fn the_rich_document_holds_every_named_node() {
+    fn collect(value: &Value, types: &mut Vec<String>) {
+        if let Some(kind) = value["type"].as_str() {
+            types.push(kind.to_owned());
+        }
+        for child in value["content"].as_array().into_iter().flatten() {
+            collect(child, types);
+        }
+        for mark in value["marks"].as_array().into_iter().flatten() {
+            collect(mark, types);
+        }
+    }
+    let mut types = Vec::new();
+    collect(&scenarios::rich_document(), &mut types);
+    for node in [
+        "paragraph",
+        "heading",
+        "bulletList",
+        "orderedList",
+        "listItem",
+        "codeBlock",
+        "hardBreak",
+        "text",
+        "strong",
+        "em",
+        "code",
+        "strike",
+        "link",
+        "mention",
+        "emoji",
+        "inlineCard",
+        "status",
+        "date",
+        "table",
+        "panel",
+        "blockquote",
+        "mediaSingle",
+        "rule",
+    ] {
+        assert!(types.iter().any(|t| t == node), "missing {node}");
+    }
+    let levels: Vec<i64> = scenarios::rich_document()["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["type"] == "heading")
+        .map(|n| n["attrs"]["level"].as_i64().unwrap())
+        .collect();
+    assert_eq!(levels, [1, 2, 3, 4, 5, 6]);
+}
+
 #[test]
 fn duplicate_and_empty_transition_lists() {
     let fake = FakeJira::mockup_world();

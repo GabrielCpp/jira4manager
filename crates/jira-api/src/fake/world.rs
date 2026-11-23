@@ -28,7 +28,13 @@ const PRIORITIES: [(&str, &str); 5] = [
     ("5", "Lowest"),
 ];
 
-const TYPES: [(&str, i32); 4] = [("Bug", 0), ("Story", 0), ("Task", 0), ("Epic", 1)];
+const TYPES: [(&str, i32); 5] = [
+    ("Bug", 0),
+    ("Story", 0),
+    ("Task", 0),
+    ("Epic", 1),
+    ("Sub-task", -1),
+];
 
 const SEVERITIES: [&str; 4] = ["S1 Critical", "S2 Major", "S3 Minor", "S4 Trivial"];
 const BROWSERS: [&str; 4] = ["Chrome", "Firefox", "Safari", "Edge"];
@@ -491,6 +497,7 @@ impl Profile {
                 "duedate",
             ],
             (Self::Portal | Self::Ops, "Epic") => &["priority", "assignee", "labels", "duedate"],
+            (_, "Sub-task") => &["priority", "assignee", "parent", "labels"],
             _ => &[],
         }
     }
@@ -548,7 +555,8 @@ impl ProjectDef {
 
     fn type_id(&self, type_name: &str) -> Option<String> {
         let at = TYPES.iter().position(|(name, _)| *name == type_name)?;
-        Some((10_100 + self.ordinal * 4 + u32::try_from(at).ok()?).to_string())
+        let stride = u32::try_from(TYPES.len()).ok()?;
+        Some((10_100 + self.ordinal * stride + u32::try_from(at).ok()?).to_string())
     }
 
     fn type_named(&self, text: &str) -> Option<&'static str> {
@@ -592,7 +600,7 @@ impl ProjectDef {
             "id": self.type_id(type_name).unwrap_or_default(),
             "name": type_name,
             "hierarchyLevel": level,
-            "subtask": false,
+            "subtask": level < 0,
         })
     }
 
@@ -646,6 +654,7 @@ pub struct World {
     pub issues: Vec<IssueRec>,
     pub transition_screen: Option<String>,
     pub offers: BTreeMap<String, Vec<Offer>>,
+    pub subtasks: bool,
     counters: BTreeMap<String, u32>,
     next_id: u64,
     clock: i64,
@@ -1030,7 +1039,11 @@ impl World {
         let def = self.project(key).ok_or_else(|| missing_project(key))?;
         let start = clamp(start_at, 0, usize::MAX);
         let size = clamp(max_results, DEFAULT_PAGE, 200);
-        let all: Vec<Value> = TYPES.iter().map(|(name, _)| def.issue_type(name)).collect();
+        let all: Vec<Value> = TYPES
+            .iter()
+            .filter(|(_, level)| *level >= 0 || self.subtasks)
+            .map(|(name, _)| def.issue_type(name))
+            .collect();
         ok(json!({
             "issueTypes": paged(&all, start, size),
             "startAt": start,

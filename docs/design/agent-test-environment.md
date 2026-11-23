@@ -73,6 +73,25 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 
 `cargo xtask fake-jira --port 8787` serves `FakeJira::mockup_world()` over HTTP on `127.0.0.1`. It answers exactly the requests in [jira-api-per-view.md](jira-api-per-view.md). Any other request gets a 404 with `fake-jira does not serve <method> <path>` and a line on stderr, so a request missing from the note shows at once. Flags match the knobs of layer 3: `--refuse-writes <status>`, `--refuse-field <field id>`, `--delay-ms <n>` and `--transition-screen`.
 
+`--scenario <name>[=<arg>]` repeats and applies the builders of `fake::scenarios` in the order given, before the server starts. An unknown name, a missing or malformed argument, or a project or issue the world lacks stops the command with a message and a non-zero exit. A scenario that rebuilds a project's issues wipes the issues an earlier one added, so list `open-issues` first.
+
+| Scenario | Effect |
+|---|---|
+| `open-issues=<n>` | Replaces the issues of `CASE` with `<n>` open standard issues, keys `CASE-1` to `CASE-<n>`. |
+| `projects=<n>` | Replaces the projects with `<n>` generated ones and drops the issues. |
+| `browses-nothing` | The account browses no project. |
+| `project-without-open-issues[=<project>]` | Leaves the project with done issues only. The default is `OPS`. |
+| `subtask=<project>` | Adds the `Sub-task` type to the create metadata and one sub-task under the first issue of the project. |
+| `epic=<project>` | Adds one epic. |
+| `done-issue=<project>` | Adds one issue in a done status. |
+| `rich-description=<issue>` | Gives the issue a description that holds every supported and unsupported node of the detail pane. |
+| `no-description=<issue>` | Clears the description of the issue. |
+| `duplicate-transitions=<issue>` | The issue offers two transitions to `In Progress` and one to `Done`. |
+| `no-transitions=<issue>` | The issue offers no transition. |
+| `transition-screen[=<status>]` | Asks for a transition screen. The default status is `Done`. |
+
+`mockup_world()` keeps no sub-task type and no epic, so the book's world and the fake stay equal. Only `subtask=<project>` adds the type.
+
 Debug builds of the app read three variables:
 
 - `JIRA4MANAGER_SITE`, which may be a loopback `http://` URL;
