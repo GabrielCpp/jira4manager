@@ -5,11 +5,11 @@ use std::time::Duration;
 use j4m_core::snapshot::{IssuesState, PaneBody, RowView, Screen, Snapshot};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
 use j4m_core::{Intent, copy};
-use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
-    issue_states, issues_view, main_view, pane_view, pick, row_keys, select, showed_loading_more,
+    issue_states, issues_view, main_view, pane_view, pick, rate_limited, row_keys, select,
+    showed_loading_more,
 };
 
 mod session_support;
@@ -173,12 +173,6 @@ fn searched(fake: &FakeJira, project: &str) -> usize {
 
 fn keys_of(rows: &[RowView]) -> Vec<String> {
     rows.iter().map(|row| row.key.clone()).collect()
-}
-
-fn rate_limited(seconds: Option<u64>) -> JiraError {
-    JiraError::RateLimited {
-        retry_after: seconds,
-    }
 }
 
 fn select_project(harness: &CoreHarness, key: &str) {

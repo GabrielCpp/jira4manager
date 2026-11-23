@@ -5,6 +5,7 @@ use j4m_core::snapshot::{
     IssuesState, IssuesView, MainView, PaneView, ProjectsView, Screen, SignInView,
 };
 use j4m_core::test_support::CoreHarness;
+use jira_api::JiraError;
 
 pub fn sign_in_view(harness: &CoreHarness) -> SignInView {
     match harness.snapshot().screen {
@@ -124,4 +125,10 @@ pub fn pick(harness: &CoreHarness, key: &str) {
         key: key.to_string(),
         status_id: IN_PROGRESS.to_string(),
     });
+}
+
+pub fn rate_limited(seconds: Option<u64>) -> JiraError {
+    JiraError::RateLimited {
+        retry_after: seconds,
+    }
 }
