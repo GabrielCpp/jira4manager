@@ -8,7 +8,7 @@ use super::{
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, Opened};
 use crate::copy;
-use crate::snapshot::Intent;
+use crate::snapshot::{Indicator, Intent};
 
 fn typed(key: &str, summary: &str, status: &str, type_id: &str, type_name: &str) -> IssueRow {
     let mut issue = row(key, status);
@@ -137,6 +137,31 @@ fn the_bar_offers_all_types_then_each_standard_type_in_jira_order() {
         .map(|chip| chip.letter)
         .collect();
     assert_eq!(letters, ["A", "T", "B", "S"]);
+}
+
+#[test]
+fn the_chip_letters_are_the_first_character_of_each_type_name_upper_cased() {
+    let mut model = model();
+    answered_with(
+        &mut model,
+        1,
+        Some(vec![
+            kind("1", "Bug"),
+            kind("2", "incident"),
+            kind("3", "2nd line"),
+        ]),
+        IssuesPage {
+            rows: Vec::new(),
+            next: None,
+        },
+    );
+
+    let chips = toolbar(&model).filters.types;
+
+    let names: Vec<&str> = chips.iter().map(|chip| chip.name.as_str()).collect();
+    assert_eq!(names, [copy::ALL_TYPES, "Bug", "incident", "2nd line"]);
+    let letters: Vec<&str> = chips.iter().map(|chip| chip.letter.as_str()).collect();
+    assert_eq!(letters, ["A", "B", "I", "2"]);
 }
 
 #[test]
@@ -422,6 +447,29 @@ fn a_filter_after_a_failed_page_shows_the_incomplete_line_until_try_again() {
 }
 
 #[test]
+fn a_filter_after_a_failed_page_with_the_done_read_running_still_shows_the_incomplete_line() {
+    let mut model = model();
+    answered_with(
+        &mut model,
+        1,
+        Some(offered()),
+        IssuesPage {
+            rows: vec![task("A-1", "Login fails", "To Do")],
+            ..paged(&[], "t2")
+        },
+    );
+    later_refused(&mut model, "A", 1, &request("t2"), 503);
+    done_cmd(&toggle(&mut model));
+    assert_eq!(toolbar(&model).indicator, Indicator::Refreshing);
+
+    type_text(&mut model, "zzz");
+
+    let (line, _, _, banner) = no_match(&model);
+    assert_eq!(line, copy::NO_MATCH_INCOMPLETE);
+    assert!(banner.is_some());
+}
+
+#[test]
 fn a_failed_show_done_read_shows_the_incomplete_line() {
     let mut model = lineup();
     let (generation, page) = done_cmd(&toggle(&mut model));
@@ -576,6 +624,35 @@ fn a_refresh_that_drops_the_chosen_type_clears_it_and_keeps_the_text() {
     assert_eq!(selected_chips(&model), [copy::ALL_TYPES]);
     assert_eq!(toolbar(&model).filters.text, "login");
     assert_eq!(keys(&model), ["A-1"]);
+}
+
+#[test]
+fn a_refresh_that_still_offers_the_chosen_type_keeps_both_filters() {
+    let mut model = lineup();
+    select(&mut model, "B");
+    select(&mut model, "A");
+    choose(&mut model, Some("2"));
+    type_text(&mut model, "login");
+    assert_eq!(keys(&model), ["A-3"]);
+
+    answered_with(
+        &mut model,
+        3,
+        Some(offered()),
+        IssuesPage {
+            rows: vec![
+                task("A-1", "Login fails", "To Do"),
+                bug("A-2", "Export", "In Progress"),
+                task("A-12", "Case study", "To Do"),
+                bug("A-3", "Login page crash", "To Do"),
+            ],
+            next: None,
+        },
+    );
+
+    assert_eq!(selected_chips(&model), ["Bug"]);
+    assert_eq!(toolbar(&model).filters.text, "login");
+    assert_eq!(keys(&model), ["A-3"]);
 }
 
 #[test]
