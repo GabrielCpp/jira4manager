@@ -8,8 +8,11 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
+use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Size, v_flex,
+};
 
 use crate::a11y::{self, Handler, Node};
 use crate::strings;
@@ -23,6 +26,7 @@ enum Variant {
 }
 
 #[derive(IntoElement)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Btn {
     id: SharedString,
     label: SharedString,
@@ -30,6 +34,7 @@ pub struct Btn {
     role: Option<Role>,
     selected: bool,
     disabled: bool,
+    pending: bool,
     handler: Option<Handler>,
     target: Option<SharedString>,
     tab_index: Option<isize>,
@@ -45,6 +50,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         role: None,
         selected: false,
         disabled: false,
+        pending: false,
         handler: None,
         target: None,
         tab_index: None,
@@ -150,6 +156,13 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
+        a11y::update(&self.id, |node| node.pending = pending);
+        self
+    }
+
+    #[must_use]
     pub fn label(mut self, label: &str) -> Self {
         self.label = SharedString::from(label.to_owned());
         a11y::update(&self.id, |node| label.clone_into(&mut node.label));
@@ -192,6 +205,9 @@ impl RenderOnce for Btn {
             Variant::Ghost => button.ghost(),
             Variant::Link => button.link(),
         };
+        if self.pending {
+            button = button.icon(Spinner::new().with_size(Size::XSmall));
+        }
         if let Some(role) = self.role {
             button = button.role(role);
         }

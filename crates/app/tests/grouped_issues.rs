@@ -223,3 +223,24 @@ fn grouped_keyboard_collapses_and_expands_a_focused_header(cx: &mut TestAppConte
         assert!(!node.label.is_empty(), "{} has no label", node.id);
     }
 }
+
+const DONE_JQL: &str = "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC";
+
+#[gpui::test]
+fn grouped_show_done_switch_is_pending_until_the_done_read_answers(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold_where(Call::Search, DONE_JQL);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    assert!(!ui.node("issues-show-done").pending);
+    ui.click_without_settling("issues-show-done");
+    ui.settle();
+    let switch = ui.node("issues-show-done");
+    assert!(switch.pending);
+    assert!(!switch.selected);
+    assert!(!switch.disabled);
+    held.release();
+    ui.settle();
+    let switch = ui.node("issues-show-done");
+    assert!(!switch.pending);
+    assert!(switch.selected);
+}

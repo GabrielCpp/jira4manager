@@ -263,6 +263,7 @@ dependencies = [
  "app",
  "async-channel",
  "gpui-component",
+ "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "image",

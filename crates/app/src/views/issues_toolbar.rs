@@ -16,6 +16,7 @@ pub fn render(toolbar: &ToolbarView, handle: &Rc<CoreHandle>, cx: &App) -> impl 
         .role(Role::Switch)
         .selected(toolbar.show_done.on)
         .disabled(!toolbar.show_done.enabled)
+        .pending(toolbar.show_done.pending)
         .on_click(send(handle, Intent::ToggleShowDone));
     let mut bar = h_flex().gap_3().items_center().child(switch);
     if let Some(count) = &toolbar.count {

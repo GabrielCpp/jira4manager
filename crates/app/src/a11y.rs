@@ -7,6 +7,7 @@ use gpui::{App, FocusHandle, Role, Window, WindowId};
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Node {
     pub id: String,
     pub role: Role,
@@ -14,6 +15,7 @@ pub struct Node {
     pub disabled: bool,
     pub selected: bool,
     pub invalid: bool,
+    pub pending: bool,
     pub target: Option<String>,
     pub tooltip: Option<String>,
     pub scope: Vec<String>,
@@ -31,6 +33,7 @@ impl Node {
             disabled: false,
             selected: false,
             invalid: false,
+            pending: false,
             target: None,
             tooltip: None,
             scope: Vec::new(),
