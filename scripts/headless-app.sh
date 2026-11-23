@@ -142,7 +142,31 @@ timeout 20 "${xdo[@]}" key Escape
 sleep 1
 shot 02e-pane-closed
 
-timeout 20 "${xdo[@]}" mousemove 330 111 click 1
+timeout 20 "${xdo[@]}" mousemove 409 110 click 1
+sleep 1
+shot 02f-filter-bug
+
+timeout 20 "${xdo[@]}" key slash
+timeout 20 "${xdo[@]}" type --delay 20 "attach"
+sleep 1
+shot 02g-filter-text
+
+timeout 20 "${xdo[@]}" key Escape
+for _ in 1 2 3; do
+  timeout 20 "${xdo[@]}" key Tab
+done
+sleep 1
+shot 02h-filter-tooltip
+
+timeout 20 "${xdo[@]}" type --delay 20 "zzz"
+timeout 20 "${xdo[@]}" key slash
+timeout 20 "${xdo[@]}" type --delay 20 "zzz"
+sleep 1
+shot 02i-filter-no-match
+
+timeout 20 "${xdo[@]}" mousemove 316 110 click 1
+sleep 1
+timeout 20 "${xdo[@]}" mousemove 330 152 click 1
 sleep 1
 shot 03-group-collapsed
 
