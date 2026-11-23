@@ -8,8 +8,9 @@ use j4m_core::{CoreEvent, Intent, View, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 use session_support::{
-    assert_failed_check, filled_sign_in, message, relaunched, requested_calls as calls,
-    saved_config, saved_sign_in, sign_in_intent, status_error, stored_token, wait_for_timer,
+    assert_failed_check, assert_idle_unmarked_and_silent, filled_sign_in, message, relaunched,
+    requested_calls as calls, saved_config, saved_sign_in, sign_in_intent, status_error,
+    stored_token, wait_for_timer,
 };
 use support::{main_view, project_keys, sign_in_view};
 
@@ -25,10 +26,7 @@ fn boot_without_a_saved_account_shows_an_empty_sign_in() {
     assert_eq!(view.site, "");
     assert_eq!(view.email, "");
     assert_eq!(view.error, None);
-    assert!(!view.token_marked);
-    assert!(!view.checking);
-    assert_eq!(message(&harness), None);
-    assert_eq!(harness.jira.requests(), vec![]);
+    assert_idle_unmarked_and_silent(&harness, &view);
     assert_eq!(harness.keychain.entries(), Vec::<String>::new());
 }
 

@@ -50,6 +50,14 @@ pub fn message(harness: &CoreHarness) -> Option<MessageView> {
     harness.snapshot().message
 }
 
+pub fn assert_idle_unmarked_and_silent(harness: &CoreHarness, view: &SignInView) {
+    assert!(!view.site_marked);
+    assert!(!view.token_marked);
+    assert!(!view.checking);
+    assert_eq!(message(harness), None);
+    assert_eq!(harness.jira.requests(), vec![]);
+}
+
 pub fn stored_token(harness: &CoreHarness) -> Option<String> {
     harness.keychain.token()
 }

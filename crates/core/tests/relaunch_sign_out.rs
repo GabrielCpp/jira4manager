@@ -13,9 +13,9 @@ use j4m_core::{Config, CredentialStore, Intent, View, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use session_support::{
-    assert_failed_check, filled_sign_in, message, pick_first_status, relaunched, saved_builder,
-    saved_config, saved_sign_in, sign_in_intent, status_error, still_signed_in, stored_token,
-    wait_for_timer,
+    assert_failed_check, assert_idle_unmarked_and_silent, filled_sign_in, message,
+    pick_first_status, relaunched, saved_builder, saved_config, saved_sign_in, sign_in_intent,
+    status_error, still_signed_in, stored_token, wait_for_timer,
 };
 use support::{
     current_projects, issues_view, main_view, open_first_issue, pane_view, project_keys, row_keys,
@@ -591,11 +591,7 @@ fn an_unreadable_config_shows_the_settings_message_and_nothing_else() {
     assert_eq!(view.site, "");
     assert_eq!(view.email, "");
     assert_eq!(view.error.as_deref(), Some(copy::SETTINGS_UNREADABLE));
-    assert!(!view.site_marked);
-    assert!(!view.token_marked);
-    assert!(!view.checking);
-    assert_eq!(message(&harness), None);
-    assert_eq!(harness.jira.requests(), vec![]);
+    assert_idle_unmarked_and_silent(&harness, &view);
     assert_eq!(harness.keychain.calls(), vec![]);
     assert_eq!(harness.config.saves(), vec![]);
 }
