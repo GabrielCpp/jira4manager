@@ -5,7 +5,7 @@ mod support;
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{MessageKind, Screen};
+use j4m_core::snapshot::{IssuesState, MessageKind, Screen};
 use j4m_core::test_support::{
     CoreHarness, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, jira_with_open_issues, searches,
 };
@@ -16,7 +16,7 @@ use session_support::{
     FRESH_TOKEN, SAVED_FORM, assert_failed_check, assert_revoked_screen, assert_token_removed_once,
     message, relaunched, sign_in_intent, stored_token,
 };
-use support::{main_view, pick, row_keys, select, sign_in_view, signed_in};
+use support::{issues_view, main_view, pick, row_keys, select, sign_in_view, signed_in};
 
 const KEY: &str = "CASE-3";
 
@@ -36,6 +36,23 @@ fn count(jira: &FakeJira, call: Call) -> usize {
         .into_iter()
         .filter(|request| request.call == call)
         .count()
+}
+
+fn listed_status(harness: &CoreHarness, key: &str) -> String {
+    harness.settle();
+    match issues_view(harness).state {
+        IssuesState::Rows { rows, .. } => rows
+            .into_iter()
+            .find(|row| row.key == key)
+            .map(|row| row.status)
+            .unwrap_or_else(|| panic!("expected a row for {key}")),
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn held_status(jira: &FakeJira, key: &str) -> String {
+    jira.with_world(|world| world.issue(key).map(|issue| issue.status.clone()))
+        .unwrap_or_else(|| panic!("expected {key} in the world"))
 }
 
 fn rate_limited(seconds: u64) -> JiraError {
@@ -312,4 +329,58 @@ fn a_held_removal_delays_nothing_and_never_deletes_a_newer_token() {
     harness.release_keychain();
     assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
     assert_eq!(stored_token(&harness).as_deref(), Some(FRESH_TOKEN));
+}
+
+#[test]
+fn a_401_on_the_change_leaves_the_earlier_status_after_the_next_sign_in() {
+    let harness = signed_in();
+    let earlier = listed_status(&harness, KEY);
+    select(&harness, KEY);
+    harness.jira.refuse_next_on(Call::RunTransition, KEY, 401);
+    pick(&harness, KEY);
+    assert_revoked_screen(&harness);
+    assert_eq!(count(&harness.jira, Call::ReadStatus), 0);
+    assert_eq!(count(&harness.jira, Call::RunTransition), 1);
+    sign_in_again(&harness);
+    assert_eq!(listed_status(&harness, KEY), earlier);
+    assert_eq!(held_status(&harness.jira, KEY), earlier);
+}
+
+#[test]
+fn a_401_on_the_read_back_shows_the_new_status_after_the_next_sign_in() {
+    let harness = signed_in();
+    let earlier = listed_status(&harness, KEY);
+    select(&harness, KEY);
+    harness.jira.refuse_next_on(Call::ReadStatus, KEY, 401);
+    pick(&harness, KEY);
+    assert_revoked_screen(&harness);
+    assert_eq!(count(&harness.jira, Call::RunTransition), 1);
+    sign_in_again(&harness);
+    let later = listed_status(&harness, KEY);
+    assert_ne!(later, earlier);
+    assert_eq!(held_status(&harness.jira, KEY), later);
+}
+
+#[test]
+fn a_401_while_a_change_is_out_drops_its_answer_and_reads_nothing_back() {
+    let harness = signed_in();
+    select(&harness, KEY);
+    harness.settle();
+    let held = harness.jira.hold_on(Call::RunTransition, KEY);
+    pick(&harness, KEY);
+    harness.settle_until(|_| count(&harness.jira, Call::RunTransition) >= 1);
+    harness.jira.refuse_next_on(Call::ReadIssue, "CASE-2", 401);
+    select(&harness, "CASE-2");
+    assert_revoked_screen(&harness);
+    held.release();
+    harness.settle();
+    assert_revoked_screen(&harness);
+    assert_eq!(count(&harness.jira, Call::ReadStatus), 0);
+    assert_eq!(count(&harness.jira, Call::RunTransition), 1);
+    sign_in_again(&harness);
+    assert_eq!(
+        listed_status(&harness, KEY),
+        held_status(&harness.jira, KEY)
+    );
+    assert_eq!(count(&harness.jira, Call::ReadStatus), 0);
 }
