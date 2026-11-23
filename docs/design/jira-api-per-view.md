@@ -18,7 +18,7 @@ A call marked UNCONFIRMED rests on a fact no official page states. The first sto
 - **Page size.** Issue lists ask for 100 issues a page and stop at 1,000. createmeta asks for 200 fields a page, its maximum. User and label searches ask for 50.
 - **Issue fields.** A list requests only the fields its rows or cards show. These are the row fields: `summary`, `status`, `issuetype`, `priority`, `assignee`, `parent`, `labels` and `updated`. A list of sprint or backlog issues adds the Sprint field's id.
 - **Batches.** A sprint move or a backlog move sends at most 50 issues a call. A `parent in (...)` search sends at most 100 keys a query.
-- **Retries.** On 429 with `Retry-After`, `HttpJira` retries GET requests, the search POST and PUT edits up to 4 times. It never retries a create, a transition or a move.
+- **Retries.** On 429 with a whole-number `Retry-After` of 30 seconds or less, `HttpJira` retries GET requests and PUT edits up to 4 attempts. Any other `Retry-After` fails at once with HTTP 429. The core retries each search page itself, on the same token, up to 4 attempts. `HttpJira` never retries a create, a transition or a move.
 - **Errors.** A 4xx answer is read as `{"errorMessages": [...], "errors": {"<fieldId>": "..."}}`. Field errors go to their fields and the rest to the view's error.
 
 ## Session
