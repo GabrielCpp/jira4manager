@@ -334,6 +334,10 @@ fn sign_out_is_busy_while_the_window_stays_live(cx: &mut TestAppContext) {
     let first = ui.option_names().into_iter().next().unwrap();
     assert!(ui.pick(&first));
     ui.settle();
+    let sent = ui.rig.requests_of(Call::RunTransition);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].target, "ZULU-1");
+    assert_eq!(ui.label("pane-status"), first);
     assert!(ui.has("issue-pane"));
     assert!(ui.node("sign-out").disabled);
 
@@ -451,11 +455,16 @@ fn the_window_stays_live_while_the_relaunch_keychain_read_is_held(cx: &mut TestA
         .hold_keychain(StoreOp::Read)
         .open(cx);
     assert!(ui.has("checking"));
+    assert!(!ui.has("sign-in-form"));
+    assert!(!ui.has("sidebar-list"));
     ui.press("tab");
     ui.redraw();
     assert!(ui.has("checking"));
+    assert!(!ui.has("sign-in-form"));
     ui.rig.release_keychain();
     ui.settle();
     assert!(!ui.has("checking"));
+    assert!(!ui.has("sign-in-form"));
+    assert!(ui.has("sidebar-list"));
     assert_eq!(ui.current_projects(), ["CASE"]);
 }
