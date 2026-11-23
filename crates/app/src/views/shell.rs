@@ -95,7 +95,19 @@ impl Shell {
         let events = handle.events();
         cx.spawn(async move |this, cx| {
             while let Ok(CoreEvent::OpenUrl(url)) = events.recv().await {
-                if this.update(cx, |shell, _| shell.open_url(&url)).is_err() {
+                let Ok(opener) = this.update(cx, |shell, _| Arc::clone(&shell.opener)) else {
+                    break;
+                };
+                let target = url.clone();
+                let failed = cx
+                    .background_executor()
+                    .spawn(async move { opener.open(&target).is_err() })
+                    .await;
+                if failed
+                    && this
+                        .update(cx, |shell, _| shell.browser_failed(&url))
+                        .is_err()
+                {
                     break;
                 }
             }
@@ -103,12 +115,10 @@ impl Shell {
         .detach();
     }
 
-    fn open_url(&self, url: &str) {
-        if self.opener.open(url).is_err() {
-            self.handle.send(Intent::BrowserFailed {
-                url: url.to_owned(),
-            });
-        }
+    fn browser_failed(&self, url: &str) {
+        self.handle.send(Intent::BrowserFailed {
+            url: url.to_owned(),
+        });
     }
 
     #[must_use]
