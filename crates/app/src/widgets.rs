@@ -58,6 +58,17 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
     }
 }
 
+macro_rules! disabled_builder {
+    () => {
+        #[must_use]
+        pub fn disabled(mut self, disabled: bool) -> Self {
+            self.disabled = disabled;
+            a11y::update(&self.id, |node| node.disabled = disabled);
+            self
+        }
+    };
+}
+
 macro_rules! activation_builders {
     () => {
         #[must_use]
@@ -148,12 +159,7 @@ impl Btn {
         self
     }
 
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        a11y::update(&self.id, |node| node.disabled = disabled);
-        self
-    }
+    disabled_builder!();
 
     #[must_use]
     pub fn pending(mut self, pending: bool) -> Self {
@@ -258,12 +264,7 @@ pub fn text_input(id: &str, label: &str, state: &Entity<InputState>) -> TextFiel
 }
 
 impl TextField {
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        a11y::update(&self.id, |node| node.disabled = disabled);
-        self
-    }
+    disabled_builder!();
 
     #[must_use]
     pub fn invalid(mut self, invalid: bool) -> Self {
