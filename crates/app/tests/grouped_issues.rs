@@ -169,13 +169,13 @@ fn grouped_later_pages_merge_into_the_groups_with_a_loading_line(cx: &mut TestAp
     ui.await_rows(100);
     let count_after_one = ui.label("issues-count");
     assert_eq!(count_after_one, "100 issues");
+    ui.scroll_to_end();
     assert_eq!(ui.label("issues-more"), copy::LOADING_MORE_ISSUES);
     third.release();
     ui.await_rows(250);
     assert_eq!(ui.label("issues-count"), "250 issues");
     assert!(!ui.has("issues-more"));
-    let counted: usize = ui.groups().iter().map(|id| ui.rows_in(id).len()).sum();
-    assert_eq!(counted, 250);
+    assert_eq!(ui.loaded_rows().len(), 250);
 }
 
 #[gpui::test]

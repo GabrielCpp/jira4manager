@@ -106,7 +106,8 @@ fn keyboard_enter_and_space_open_a_row_that_arrived_on_a_later_page(cx: &mut Tes
     let fake = jira_with_open_issues("CASE", 102);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(102);
-    let rows = ui.rows();
+    let rows = ui.loaded_rows();
+    ui.scroll_to_end();
     let enter = format!("issue-{}", rows[100]);
     ui.tab_to(&enter);
     ui.activate("enter");

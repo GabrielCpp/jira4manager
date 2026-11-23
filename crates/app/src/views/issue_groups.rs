@@ -13,15 +13,40 @@ use crate::strings;
 use crate::views::send;
 use crate::widgets::{header, note, quiet_text, region, row, tip};
 
-pub fn children(groups: &[GroupView], handle: &Rc<CoreHandle>, cx: &App) -> Vec<AnyElement> {
+#[derive(Clone)]
+pub enum Entry {
+    Header { group: GroupView, spaced: bool },
+    Row(RowView),
+}
+
+#[must_use]
+pub fn entries(groups: &[GroupView]) -> Vec<Entry> {
     let mut out = Vec::new();
     for (at, group) in groups.iter().enumerate() {
-        out.push(render_header(group, at > 0, handle, cx).into_any_element());
-        for item in &group.rows {
-            out.push(render_row(item, handle, cx).into_any_element());
-        }
+        out.push(Entry::Header {
+            group: GroupView {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                category: group.category,
+                count: group.count,
+                expanded: group.expanded,
+                rows: Vec::new(),
+            },
+            spaced: at > 0,
+        });
+        out.extend(group.rows.iter().cloned().map(Entry::Row));
     }
     out
+}
+
+pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    match entry {
+        Entry::Header { group, spaced } => div()
+            .when(*spaced, gpui::Styled::pt_2)
+            .child(render_header(group, handle, cx))
+            .into_any_element(),
+        Entry::Row(item) => render_row(item, handle, cx).into_any_element(),
+    }
 }
 
 fn header_label(group: &GroupView) -> String {
@@ -37,12 +62,7 @@ fn header_label(group: &GroupView) -> String {
     )
 }
 
-fn render_header(
-    group: &GroupView,
-    spaced: bool,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+fn render_header(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let (glyph, state) = if group.expanded {
         ("▾", strings::EXPANDED)
     } else {
@@ -57,7 +77,6 @@ fn render_header(
         ))
         .px_2()
         .py_1()
-        .when(spaced, gpui::Styled::mt_2)
         .child(
             h_flex()
                 .gap_2()

@@ -1,16 +1,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ListState,
+    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::issues_toolbar::CountControls;
-use crate::views::{issue_filters, issue_groups, issues_toolbar, send};
+use crate::views::{issue_filters, issues_toolbar, send};
 use crate::widgets::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
 
@@ -50,8 +51,84 @@ pub fn row_index(issues: &IssuesView) -> Option<usize> {
     None
 }
 
+pub const ROW_HINT: gpui::Pixels = px(32.);
+pub const OVERDRAW: gpui::Pixels = px(200.);
+
+#[derive(Clone)]
+enum Entry {
+    Cap,
+    Banner(String),
+    Group(Box<GroupEntry>),
+    More,
+}
+
+fn entries(state: &IssuesState) -> Vec<Entry> {
+    let IssuesState::Groups {
+        groups,
+        cap_notice,
+        loading_more,
+        banner,
+    } = state
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if *cap_notice {
+        out.push(Entry::Cap);
+    }
+    if let Some(message) = banner {
+        out.push(Entry::Banner(message.clone()));
+    }
+    out.extend(
+        issue_groups::entries(groups)
+            .into_iter()
+            .map(|entry| Entry::Group(Box::new(entry))),
+    );
+    if *loading_more {
+        out.push(Entry::More);
+    }
+    out
+}
+
+#[must_use]
+pub fn entry_count(issues: &IssuesView) -> usize {
+    let IssuesState::Groups {
+        groups,
+        cap_notice,
+        loading_more,
+        banner,
+    } = &issues.state
+    else {
+        return 0;
+    };
+    usize::from(*cap_notice)
+        + usize::from(banner.is_some())
+        + groups
+            .iter()
+            .map(|group| 1 + group.rows.len())
+            .sum::<usize>()
+        + usize::from(*loading_more)
+}
+
+fn render_entry(entry: &Entry, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    match entry {
+        Entry::Cap => note("issues-cap", Role::Status, copy::CAP_NOTICE)
+            .pb_1()
+            .into_any_element(),
+        Entry::Banner(message) => div()
+            .pb_1()
+            .child(banner_line(message, handle, cx))
+            .into_any_element(),
+        Entry::Group(entry) => issue_groups::render(entry, handle, cx),
+        Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
+            .pt_1()
+            .text_color(cx.theme().muted_foreground)
+            .into_any_element(),
+    }
+}
+
 pub struct Controls<'a> {
-    pub scroll: &'a ScrollHandle,
+    pub rows: &'a ListState,
     pub filter: &'a Entity<InputState>,
     pub list_focus: &'a FocusHandle,
     pub list_focused: bool,
@@ -74,13 +151,15 @@ pub fn render(
         cx,
     );
     let list_focus = controls.list_focus.clone().tab_index(0).tab_stop(true);
+    let windowed = matches!(issues.state, IssuesState::Groups { .. });
     let mut list = select("issue-list", strings::ISSUE_LIST)
         .relative()
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(controls.scroll)
         .track_focus(&list_focus);
+    if !windowed {
+        list = list.overflow_y_scroll();
+    }
     let stored = list_focus.clone();
     a11y::update("issue-list", |node| node.focus = Some(stored));
     match &issues.state {
@@ -93,26 +172,16 @@ pub fn render(
                 ))
                 .child(placeholders(cx));
         }
-        IssuesState::Groups {
-            groups,
-            cap_notice,
-            loading_more,
-            banner,
-        } => {
-            if *cap_notice {
-                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE).pb_1());
-            }
-            if let Some(message) = banner {
-                list = list.child(banner_line(message, handle, cx).mb_1());
-            }
-            list = list.children(issue_groups::children(groups, handle, cx));
-            if *loading_more {
-                list = list.child(
-                    note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
-                        .pt_1()
-                        .text_color(cx.theme().muted_foreground),
-                );
-            }
+        IssuesState::Groups { .. } => {
+            let shown = Rc::new(entries(&issues.state));
+            let handle = Rc::clone(handle);
+            list = list.child(
+                gpui::list(controls.rows.clone(), move |at, _, cx| {
+                    let _scope = a11y::enter("issues");
+                    render_entry(&shown[at], &handle, cx)
+                })
+                .size_full(),
+            );
         }
         IssuesState::Empty { banner } => {
             if let Some(message) = banner {

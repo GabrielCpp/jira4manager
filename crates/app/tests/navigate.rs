@@ -166,19 +166,20 @@ fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut Test
     }
     let key = ui.selected_rows()[0].clone();
     let rows = ui.rows();
+    let in_view = ui.groups();
     let labels = ui.group_labels();
-    let offset = ui.scroll_offset();
-    assert!(offset.y < gpui::px(-100.0));
+    assert!(ui.scroll_offset().y < gpui::px(-100.0));
+    let top = ui.scroll_top();
     none(ui.rows_in(&collapsed));
     clear_log(&ui);
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
     assert_eq!(ui.read_count(), 1);
     assert_eq!(ui.rows(), rows);
-    assert_eq!(ui.groups(), groups);
+    assert_eq!(ui.groups(), in_view);
     assert_eq!(ui.group_labels(), labels);
     assert_eq!(ui.selected_rows(), std::slice::from_ref(&key));
-    assert_eq!(ui.scroll_offset(), offset);
+    assert_eq!(ui.scroll_top(), top);
     ui.press("j");
     let next = ui.selected_rows()[0].clone();
     assert_ne!(next, key);

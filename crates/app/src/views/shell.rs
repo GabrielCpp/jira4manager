@@ -4,7 +4,8 @@ use std::sync::Arc;
 use gpui::Focusable as _;
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, ScrollHandle, Styled as _, Subscription, Window, div,
+    ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _, Subscription, Window,
+    div,
 };
 use gpui_component::input::{InputEvent, InputState, Paste};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -33,7 +34,7 @@ pub struct Shell {
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
-    scroll: ScrollHandle,
+    rows: ListState,
     highlighted: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -81,7 +82,7 @@ impl Shell {
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
-            scroll: ScrollHandle::new(),
+            rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
             highlighted: None,
             _subscriptions: subscriptions,
         };
@@ -165,8 +166,8 @@ impl Shell {
     }
 
     #[must_use]
-    pub fn scroll(&self) -> &ScrollHandle {
-        &self.scroll
+    pub fn rows(&self) -> &ListState {
+        &self.rows
     }
 
     pub fn form(&self) -> &Form {
@@ -232,8 +233,24 @@ impl Shell {
         }
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
+        self.sync_rows();
         self.follow_highlight();
         cx.notify();
+    }
+
+    fn sync_rows(&self) {
+        let count = match &self.snapshot.screen {
+            Screen::Main(main) => main.issues.as_ref().map_or(0, issues_list::entry_count),
+            _ => 0,
+        };
+        if count == self.rows.item_count() {
+            self.rows.remeasure_items(0..count);
+        } else {
+            let top = self.rows.logical_scroll_top();
+            self.rows
+                .reset_with_uniform_height(count, issues_list::ROW_HINT);
+            self.rows.scroll_to(top);
+        }
     }
 
     fn follow_highlight(&mut self) {
@@ -246,7 +263,7 @@ impl Shell {
         let key = shown.as_ref().map(|(key, _)| key.clone());
         if key != self.highlighted {
             if let Some((_, Some(at))) = shown {
-                self.scroll.scroll_to_item(at);
+                self.rows.scroll_to_reveal_item(at);
             }
             self.highlighted = key;
         }
@@ -320,7 +337,7 @@ impl Shell {
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
                     let controls = issues_list::Controls {
-                        scroll: &self.scroll,
+                        rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
                         list_focused: self.list_focus.is_focused(window),

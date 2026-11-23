@@ -309,9 +309,10 @@ impl Ui<'_> {
 
     pub fn await_rows(&mut self, count: usize) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while self.rows().len() != count && Instant::now() < deadline {
+        while self.loaded_rows().len() != count && Instant::now() < deadline {
             self.settle();
         }
+        self.settle();
     }
 
     pub fn await_has(&mut self, id: &str) {
@@ -387,6 +388,38 @@ impl Ui<'_> {
             .into_iter()
             .map(|id| id.trim_start_matches("issue-").to_string())
             .collect()
+    }
+
+    pub fn loaded_rows(&mut self) -> Vec<String> {
+        let snapshot = self.rig.handle.latest();
+        let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
+            return Vec::new();
+        };
+        let Some(issues) = main.issues else {
+            return Vec::new();
+        };
+        let j4m_core::snapshot::IssuesState::Groups { groups, .. } = issues.state else {
+            return Vec::new();
+        };
+        groups
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .map(|row| row.key)
+            .collect()
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            let rows = shell.rows();
+            let count = rows.item_count();
+            if count > 0 {
+                rows.scroll_to(gpui::ListOffset {
+                    item_ix: count - 1,
+                    offset_in_item: gpui::px(0.),
+                });
+            }
+        });
+        self.redraw();
     }
 
     pub fn groups(&mut self) -> Vec<String> {
@@ -759,16 +792,20 @@ impl Ui<'_> {
         };
         let at = j4m_app::views::issues_list::row_index(main.issues.as_ref()?)?;
         self.cx.read_entity(&self.shell, |shell, _| {
-            let scroll = shell.scroll();
-            let mut row = scroll.bounds_for_item(at)?;
-            row.origin += scroll.offset();
-            Some((scroll.bounds(), row))
+            let rows = shell.rows();
+            Some((rows.viewport_bounds(), rows.bounds_for_item(at)?))
         })
     }
 
     pub fn scroll_offset(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.rows().scroll_px_offset_for_scrollbar()
+        })
+    }
+
+    pub fn scroll_top(&mut self) -> gpui::ListOffset {
         self.cx
-            .read_entity(&self.shell, |shell, _| shell.scroll().offset())
+            .read_entity(&self.shell, |shell, _| shell.rows().logical_scroll_top())
     }
 
     pub fn header(&mut self) -> Vec<(String, String)> {

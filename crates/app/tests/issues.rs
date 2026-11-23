@@ -87,7 +87,7 @@ fn issues_cap_notice_shows_at_a_thousand_rows_and_no_first_100_line_ever(cx: &mu
     let fake = jira_with_open_issues("CASE", 1500);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
-    assert_eq!(ui.rows().len(), 1000);
+    assert_eq!(ui.loaded_rows().len(), 1000);
     assert_eq!(ui.label("issues-cap"), copy::CAP_NOTICE);
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issues-loading"));
@@ -99,7 +99,7 @@ fn issues_show_no_notice_when_all_pages_fit(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(250);
-    assert_eq!(ui.rows().len(), 250);
+    assert_eq!(ui.loaded_rows().len(), 250);
     assert!(!ui.has("issues-cap"));
     assert!(!ui.has("issues-first-page"));
 }
@@ -112,7 +112,7 @@ fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppCon
     fake.refuse_next(Call::Search, 503);
     first.release();
     ui.await_has("issues-banner");
-    assert_eq!(ui.rows().len(), 100);
+    assert_eq!(ui.loaded_rows().len(), 100);
     assert_eq!(
         ui.label("issues-banner"),
         copy::incomplete_banner("Jira answered with 503 Service Unavailable")
@@ -131,11 +131,12 @@ fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppCon
     let held = fake.hold(Call::Search);
     ui.click("issues-retry");
     assert!(!ui.has("issues-banner"));
+    assert_eq!(ui.loaded_rows().len(), 100);
+    ui.scroll_to_end();
     assert!(ui.has("issues-more"));
-    assert_eq!(ui.rows().len(), 100);
     held.release();
     ui.await_rows(250);
-    assert_eq!(ui.rows().len(), 250);
+    assert_eq!(ui.loaded_rows().len(), 250);
     assert!(!ui.has("issues-banner"));
     assert!(!ui.has("issues-more"));
     let searches = ui.search_targets();
@@ -438,7 +439,8 @@ fn issues_loading_more_line_shows_under_the_rows_until_the_last_page(cx: &mut Te
     let second = fake.hold(Call::Search);
     first.release();
     ui.await_rows(100);
-    assert_eq!(ui.rows().len(), 100);
+    assert_eq!(ui.loaded_rows().len(), 100);
+    ui.scroll_to_end();
     let more = ui.node("issues-more");
     assert_eq!(more.role, Role::Status);
     assert_eq!(more.label, copy::LOADING_MORE_ISSUES);
@@ -456,7 +458,8 @@ fn issues_loading_more_line_ends_on_a_switch_and_on_sign_out(cx: &mut TestAppCon
     let mut ui = Ui::signed_in_with(cx, &fake);
     let second = fake.hold(Call::Search);
     first.release();
-    ui.await_has("issues-more");
+    ui.await_rows(100);
+    ui.scroll_to_end();
     assert!(ui.has("issues-more"));
     ui.click("project-CASE1");
     assert!(!ui.has("issues-more"));
