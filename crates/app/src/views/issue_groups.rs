@@ -137,6 +137,16 @@ fn avatar(item: &RowView, cx: &App) -> gpui::Stateful<Div> {
     }
 }
 
+fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpui::AnyElement {
+    match text {
+        Some(text) => note(id, Role::Label, text)
+            .w(px(width))
+            .text_color(color)
+            .into_any_element(),
+        None => div().w(px(width)).into_any_element(),
+    }
+}
+
 fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let quiet = if item.selected {
@@ -169,19 +179,20 @@ fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEle
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(
-                    div()
-                        .w(px(64.))
-                        .text_color(quiet)
-                        .child(item.priority.clone().unwrap_or_default()),
-                )
+                .child(attribute(
+                    &format!("{id}-priority"),
+                    item.priority.as_deref(),
+                    64.,
+                    quiet,
+                ))
                 .child(div().w(px(90.)).child(item.key.clone()))
                 .child(div().text_color(quiet).child(item.status.clone()))
-                .child(
-                    div()
-                        .text_color(quiet)
-                        .child(item.issue_type.clone().unwrap_or_default()),
-                )
+                .child(attribute(
+                    &format!("{id}-type"),
+                    item.issue_type.as_deref(),
+                    70.,
+                    quiet,
+                ))
                 .child(div().flex_1().child(item.summary.clone()))
                 .child(meta)
                 .child(avatar(item, cx))

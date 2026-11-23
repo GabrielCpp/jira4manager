@@ -256,3 +256,26 @@ fn grouped_chevron_names_the_header_state_and_follows_a_toggle(cx: &mut TestAppC
     ui.click(header);
     assert_eq!(ui.label(&chevron), "expanded");
 }
+
+#[gpui::test]
+fn grouped_row_shows_its_priority_and_issue_type_when_it_has_them(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_priorityless_issue(&fake, "CASE");
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    let (priority, kind) = fake.with_world(|world| {
+        let issue = world.issue("CASE-4").unwrap();
+        (issue.priority.clone().unwrap(), issue.issue_type.clone())
+    });
+    assert_eq!(ui.label("issue-CASE-4-priority"), priority);
+    assert_eq!(ui.label("issue-CASE-4-type"), kind);
+    let bare = fake.with_world(|world| {
+        world
+            .issues
+            .iter()
+            .find(|issue| issue.summary == "Triage the inbox")
+            .map(|issue| issue.key.clone())
+            .unwrap()
+    });
+    assert!(!ui.has(&format!("issue-{bare}-priority")));
+    assert!(ui.has(&format!("issue-{bare}-type")));
+}
