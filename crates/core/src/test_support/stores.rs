@@ -1,8 +1,9 @@
-use std::sync::{Mutex, PoisonError};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jira_api::Token;
 
-use crate::ports::{Account, Config, ConfigError, ConfigStore, CredentialStore, KeychainError};
+use crate::ports::{Config, ConfigError, ConfigStore, CredentialStore, KeychainError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeychainMode {
@@ -12,17 +13,44 @@ pub enum KeychainMode {
     RefusesDelete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreCall {
-    Read(String, String),
-    Write(String, String),
-    Delete(String, String),
+    Read,
+    Write,
+    Delete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreOp {
+    Read,
+    Delete,
+}
+
+impl StoreOp {
+    fn call(self) -> StoreCall {
+        match self {
+            Self::Read => StoreCall::Read,
+            Self::Delete => StoreCall::Delete,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct StoreHold {
+    gate: Sender<()>,
+}
+
+impl StoreHold {
+    pub fn release(self) {
+        let _ = self.gate.send(());
+    }
 }
 
 struct Keychain {
     mode: KeychainMode,
-    entries: Vec<(String, String, String)>,
+    entry: Option<String>,
     calls: Vec<StoreCall>,
+    holds: Vec<(StoreOp, Receiver<()>)>,
 }
 
 pub struct FakeCredentialStore {
@@ -35,8 +63,9 @@ impl FakeCredentialStore {
         Self {
             inner: Mutex::new(Keychain {
                 mode,
-                entries: Vec::new(),
+                entry: None,
                 calls: Vec::new(),
+                holds: Vec::new(),
             }),
         }
     }
@@ -45,14 +74,8 @@ impl FakeCredentialStore {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn put(&self, site: &str, email: &str, token: &str) {
-        let mut inner = self.lock();
-        inner
-            .entries
-            .retain(|(known_site, known_email, _)| !(known_site == site && known_email == email));
-        inner
-            .entries
-            .push((site.to_string(), email.to_string(), token.to_string()));
+    pub fn put(&self, token: &str) {
+        self.lock().entry = Some(token.to_string());
     }
 
     pub fn set_mode(&self, mode: KeychainMode) {
@@ -60,77 +83,74 @@ impl FakeCredentialStore {
     }
 
     #[must_use]
-    pub fn token_for(&self, site: &str, email: &str) -> Option<String> {
-        self.lock()
-            .entries
-            .iter()
-            .find(|(known_site, known_email, _)| known_site == site && known_email == email)
-            .map(|(_, _, token)| token.clone())
+    pub fn token(&self) -> Option<String> {
+        self.lock().entry.clone()
     }
 
     #[must_use]
-    pub fn entries(&self) -> usize {
-        self.lock().entries.len()
+    pub fn entries(&self) -> Vec<String> {
+        self.lock().entry.iter().cloned().collect()
     }
 
     #[must_use]
     pub fn calls(&self) -> Vec<StoreCall> {
         self.lock().calls.clone()
     }
+
+    #[must_use]
+    pub fn hold(&self, op: StoreOp) -> StoreHold {
+        let (gate, receiver) = channel();
+        self.lock().holds.push((op, receiver));
+        StoreHold { gate }
+    }
+
+    fn arrive(&self, op: StoreOp) {
+        let held = {
+            let mut inner = self.lock();
+            inner.calls.push(op.call());
+            inner
+                .holds
+                .iter()
+                .position(|(held, _)| *held == op)
+                .map(|at| inner.holds.remove(at).1)
+        };
+        if let Some(gate) = held {
+            let _ = gate.recv();
+        }
+    }
 }
 
 impl CredentialStore for FakeCredentialStore {
-    fn read(&self, account: &Account) -> Result<Option<Token>, KeychainError> {
-        let mut inner = self.lock();
-        inner
-            .calls
-            .push(StoreCall::Read(account.site.clone(), account.email.clone()));
+    fn read(&self) -> Result<Option<Token>, KeychainError> {
+        self.arrive(StoreOp::Read);
+        let inner = self.lock();
         match inner.mode {
             KeychainMode::Unavailable => Err(KeychainError::Unavailable),
             KeychainMode::Unreadable => Err(KeychainError::Unreadable),
-            _ => Ok(inner
-                .entries
-                .iter()
-                .find(|(site, email, _)| *site == account.site && *email == account.email)
-                .map(|(_, _, token)| Token::new(token.clone()))),
+            _ => Ok(inner.entry.clone().map(Token::new)),
         }
     }
 
-    fn write(&self, account: &Account, token: &Token) -> Result<(), KeychainError> {
+    fn write(&self, token: &Token) -> Result<(), KeychainError> {
         let mut inner = self.lock();
-        inner.calls.push(StoreCall::Write(
-            account.site.clone(),
-            account.email.clone(),
-        ));
+        inner.calls.push(StoreCall::Write);
         if inner.mode == KeychainMode::Unavailable {
             return Err(KeychainError::Unavailable);
         }
-        inner
-            .entries
-            .retain(|(site, email, _)| !(*site == account.site && *email == account.email));
-        inner.entries.push((
-            account.site.clone(),
-            account.email.clone(),
-            token.expose().to_string(),
-        ));
+        inner.entry = Some(token.expose().to_string());
         Ok(())
     }
 
-    fn delete(&self, account: &Account) -> Result<(), KeychainError> {
+    fn delete(&self) -> Result<(), KeychainError> {
+        self.arrive(StoreOp::Delete);
         let mut inner = self.lock();
-        inner.calls.push(StoreCall::Delete(
-            account.site.clone(),
-            account.email.clone(),
-        ));
         if matches!(
             inner.mode,
-            KeychainMode::Unavailable | KeychainMode::RefusesDelete
+            KeychainMode::Unavailable | KeychainMode::Unreadable | KeychainMode::RefusesDelete
         ) {
             return Err(KeychainError::Refused);
         }
-        inner
-            .entries
-            .retain(|(site, email, _)| !(*site == account.site && *email == account.email));
+        inner.entry = None;
         Ok(())
     }
 }
@@ -139,6 +159,7 @@ impl CredentialStore for FakeCredentialStore {
 struct Memory {
     config: Option<Config>,
     unreadable: bool,
+    unwritable: bool,
     saves: Vec<Config>,
 }
 
@@ -165,6 +186,10 @@ impl MemoryConfig {
         self.lock().unreadable = true;
     }
 
+    pub fn make_unwritable(&self) {
+        self.lock().unwritable = true;
+    }
+
     #[must_use]
     pub fn current(&self) -> Option<Config> {
         self.lock().config.clone()
@@ -189,8 +214,41 @@ impl ConfigStore for MemoryConfig {
 
     fn save(&self, config: &Config) -> Result<(), ConfigError> {
         let mut inner = self.lock();
+        if inner.unwritable {
+            return Err(ConfigError::Unwritable(
+                "the folder is read-only".to_string(),
+            ));
+        }
+        inner.unreadable = false;
         inner.config = Some(config.clone());
         inner.saves.push(config.clone());
         Ok(())
     }
+}
+
+#[must_use]
+pub fn arranged_stores(
+    mode: KeychainMode,
+    token: Option<&str>,
+    config: Option<Config>,
+    unreadable: bool,
+    unwritable: bool,
+    holds: &[StoreOp],
+) -> (Arc<FakeCredentialStore>, Arc<MemoryConfig>, Vec<StoreHold>) {
+    let keychain = Arc::new(FakeCredentialStore::new(mode));
+    if let Some(token) = token {
+        keychain.put(token);
+    }
+    let file = Arc::new(MemoryConfig::new());
+    if let Some(saved) = config {
+        file.put(saved);
+    }
+    if unreadable {
+        file.make_unreadable();
+    }
+    if unwritable {
+        file.make_unwritable();
+    }
+    let held = holds.iter().map(|op| keychain.hold(*op)).collect();
+    (keychain, file, held)
 }

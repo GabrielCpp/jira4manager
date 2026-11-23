@@ -1,8 +1,9 @@
 use jira_api::Token;
 
-use crate::ports::{Account, CredentialStore, KeychainError};
+use crate::ports::{CredentialStore, KeychainError};
 
 const SERVICE: &str = "jira4manager";
+const USER: &str = "api-token";
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KeyringStore;
@@ -13,8 +14,8 @@ impl KeyringStore {
         Self
     }
 
-    fn entry(account: &Account) -> Result<keyring::Entry, keyring::Error> {
-        keyring::Entry::new(SERVICE, &format!("{} {}", account.site, account.email))
+    fn entry() -> Result<keyring::Entry, keyring::Error> {
+        keyring::Entry::new(SERVICE, USER)
     }
 }
 
@@ -40,20 +41,20 @@ pub(crate) fn delete_outcome(result: &Result<(), keyring::Error>) -> Result<(), 
 }
 
 impl CredentialStore for KeyringStore {
-    fn read(&self, account: &Account) -> Result<Option<Token>, KeychainError> {
-        match Self::entry(account) {
+    fn read(&self) -> Result<Option<Token>, KeychainError> {
+        match Self::entry() {
             Ok(entry) => read_outcome(entry.get_password()),
             Err(error) => read_outcome(Err(error)),
         }
     }
 
-    fn write(&self, account: &Account, token: &Token) -> Result<(), KeychainError> {
-        let result = Self::entry(account).and_then(|entry| entry.set_password(token.expose()));
+    fn write(&self, token: &Token) -> Result<(), KeychainError> {
+        let result = Self::entry().and_then(|entry| entry.set_password(token.expose()));
         write_outcome(result)
     }
 
-    fn delete(&self, account: &Account) -> Result<(), KeychainError> {
-        let result = Self::entry(account).and_then(|entry| entry.delete_credential());
+    fn delete(&self) -> Result<(), KeychainError> {
+        let result = Self::entry().and_then(|entry| entry.delete_credential());
         delete_outcome(&result)
     }
 }

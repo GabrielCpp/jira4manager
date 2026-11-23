@@ -38,16 +38,16 @@ pub struct Config {
     pub last_view: Option<View>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Account {
-    pub site: String,
-    pub email: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveFailure {
+    Settings,
+    Keychain(KeychainError),
 }
 
 pub trait CredentialStore: Send + Sync {
-    fn read(&self, account: &Account) -> Result<Option<Token>, KeychainError>;
-    fn write(&self, account: &Account, token: &Token) -> Result<(), KeychainError>;
-    fn delete(&self, account: &Account) -> Result<(), KeychainError>;
+    fn read(&self) -> Result<Option<Token>, KeychainError>;
+    fn write(&self, token: &Token) -> Result<(), KeychainError>;
+    fn delete(&self) -> Result<(), KeychainError>;
 }
 
 pub trait ConfigStore: Send + Sync {

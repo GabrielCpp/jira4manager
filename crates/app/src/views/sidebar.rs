@@ -10,7 +10,12 @@ use crate::views::send;
 use crate::widgets::{button, note, region, row, select};
 use crate::{a11y, strings};
 
-pub fn render(projects: &ProjectsView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+pub fn render(
+    projects: &ProjectsView,
+    signing_out: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let _scope = a11y::enter("sidebar");
     let mut list = select("project-list", strings::PROJECT_LIST).gap_1();
     match projects {
@@ -70,5 +75,14 @@ pub fn render(projects: &ProjectsView, handle: &Rc<CoreHandle>, cx: &App) -> imp
         .child(div().text_sm().child(strings::PROJECTS))
         .child(region("sidebar-list", strings::PROJECTS, Role::Navigation).child(list))
         .child(div().flex_1())
-        .child(button("sign-out", strings::SIGN_OUT).on_click(send(handle, Intent::SignOut)))
+        .child(
+            button("sign-out", strings::SIGN_OUT)
+                .label(if signing_out {
+                    strings::SIGNING_OUT
+                } else {
+                    strings::SIGN_OUT
+                })
+                .disabled(signing_out)
+                .on_click(send(handle, Intent::SignOut)),
+        )
 }

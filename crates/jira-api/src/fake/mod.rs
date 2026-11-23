@@ -50,6 +50,7 @@ struct ScriptedPage {
 struct Hold {
     call: Call,
     target: Option<String>,
+    detail: Option<String>,
     gate: watch::Receiver<bool>,
 }
 
@@ -59,11 +60,17 @@ struct Refuse {
     status: u16,
 }
 
+struct Failure {
+    call: Call,
+    detail: Option<String>,
+    error: JiraError,
+}
+
 struct State {
     world: World,
     log: Vec<Recorded>,
     refusals: Vec<Refuse>,
-    failures: Vec<(Call, JiraError)>,
+    failures: Vec<Failure>,
     holds: Vec<Hold>,
     writes: Option<u16>,
     revoked: bool,
@@ -156,7 +163,19 @@ impl FakeJira {
     }
 
     pub fn fail_next(&self, call: Call, error: JiraError) {
-        self.lock().failures.push((call, error));
+        self.lock().failures.push(Failure {
+            call,
+            detail: None,
+            error,
+        });
+    }
+
+    pub fn fail_where(&self, call: Call, detail: &str, error: JiraError) {
+        self.lock().failures.push(Failure {
+            call,
+            detail: Some(detail.to_owned()),
+            error,
+        });
     }
 
     pub fn answer_next_search(&self, keys: &[&str], is_last: Option<bool>, token: Option<&str>) {
@@ -200,19 +219,25 @@ impl FakeJira {
 
     #[must_use]
     pub fn hold(&self, call: Call) -> Held {
-        self.add_hold(call, None)
+        self.add_hold(call, None, None)
     }
 
     #[must_use]
     pub fn hold_on(&self, call: Call, target: &str) -> Held {
-        self.add_hold(call, Some(target.to_owned()))
+        self.add_hold(call, Some(target.to_owned()), None)
     }
 
-    fn add_hold(&self, call: Call, target: Option<String>) -> Held {
+    #[must_use]
+    pub fn hold_where(&self, call: Call, detail: &str) -> Held {
+        self.add_hold(call, None, Some(detail.to_owned()))
+    }
+
+    fn add_hold(&self, call: Call, target: Option<String>, detail: Option<String>) -> Held {
         let (gate, receiver) = watch::channel(false);
         self.lock().holds.push(Hold {
             call,
             target,
+            detail,
             gate: receiver,
         });
         Held { gate }
@@ -248,8 +273,12 @@ impl FakeJira {
             }
             let failure = call
                 .filter(|_| failures)
-                .and_then(|c| state.failures.iter().position(|(wanted, _)| *wanted == c))
-                .map(|at| state.failures.remove(at).1);
+                .and_then(|c| {
+                    state.failures.iter().position(|failure| {
+                        failure.call == c && matches_target(failure.detail.as_ref(), detail)
+                    })
+                })
+                .map(|at| state.failures.remove(at).error);
             let planned = if state.revoked {
                 Some(401)
             } else if let Some(at) = call.and_then(|c| {
@@ -273,7 +302,11 @@ impl FakeJira {
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
                 .iter()
-                .filter(|h| Some(h.call) == call && matches_target(h.target.as_ref(), target))
+                .filter(|h| {
+                    Some(h.call) == call
+                        && matches_target(h.target.as_ref(), target)
+                        && matches_target(h.detail.as_ref(), detail)
+                })
                 .map(|h| h.gate.clone())
                 .collect();
             (gates, state.delay, admission)

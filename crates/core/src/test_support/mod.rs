@@ -6,7 +6,9 @@ mod stores;
 pub use clock::ManualClock;
 pub use harness::{CoreHarness, FakeConnector, HarnessBuilder};
 pub use issues::{jira_with_open_issues, open_issue_order, searches};
-pub use stores::{FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall};
+pub use stores::{
+    FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall, StoreHold, StoreOp, arranged_stores,
+};
 
 pub const TEST_SITE: &str = "https://acme-labs.atlassian.net";
 pub const TEST_EMAIL: &str = "ana.ruiz@acme-labs.test";

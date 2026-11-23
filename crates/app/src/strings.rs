@@ -12,6 +12,7 @@ pub const TOKEN_LINK: &str = "Create an API token";
 pub const TOKEN_EXPIRY_NOTE: &str = "API tokens expire. Create a new one when Jira rejects it.";
 pub const INVALID: &str = "Invalid";
 pub const SIGN_OUT: &str = "Sign out";
+pub const SIGNING_OUT: &str = "Signing out…";
 pub const PROJECTS: &str = "Projects";
 pub const LOADING_PROJECTS: &str = "Loading projects";
 pub const TRY_AGAIN: &str = "Try again";

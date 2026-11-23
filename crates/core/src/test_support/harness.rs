@@ -7,7 +7,8 @@ use jira_api::fake::FakeJira;
 use jira_api::{Credentials, JiraApi, LoopbackHttp, Site};
 
 use super::{
-    FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
+    FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold, StoreOp, TEST_EMAIL,
+    TEST_SITE, TEST_TOKEN, arranged_stores,
 };
 use crate::config::{DebugOverrides, DebugSession};
 use crate::ports::{Config, JiraConnector};
@@ -17,6 +18,7 @@ use jira_api::Token;
 
 pub struct FakeConnector {
     jira: FakeJira,
+    sites: Vec<(String, FakeJira)>,
     seen: Mutex<Vec<(String, String, String)>>,
 }
 
@@ -25,8 +27,24 @@ impl FakeConnector {
     pub fn new(jira: FakeJira) -> Self {
         Self {
             jira,
+            sites: Vec::new(),
             seen: Mutex::new(Vec::new()),
         }
+    }
+
+    #[must_use]
+    pub fn with_sites(jira: FakeJira, sites: Vec<(String, FakeJira)>) -> Self {
+        sites
+            .into_iter()
+            .fold(Self::new(jira), |connector, (site, jira)| {
+                connector.site(&site, jira)
+            })
+    }
+
+    #[must_use]
+    pub fn site(mut self, site: &str, jira: FakeJira) -> Self {
+        self.sites.push((site_text(site), jira));
+        self
     }
 
     #[must_use]
@@ -48,16 +66,31 @@ impl JiraConnector for FakeConnector {
                 credentials.email.clone(),
                 credentials.token.expose().to_string(),
             ));
-        Arc::new(self.jira.clone())
+        let site = credentials.site.as_str();
+        let jira = self
+            .sites
+            .iter()
+            .find(|(known, _)| known == site)
+            .map_or(&self.jira, |(_, jira)| jira);
+        Arc::new(jira.clone())
     }
+}
+
+fn site_text(site: &str) -> String {
+    Site::parse(site, LoopbackHttp::Allowed)
+        .map(|site| site.as_str().to_string())
+        .unwrap_or_default()
 }
 
 pub struct HarnessBuilder {
     jira: FakeJira,
     mode: KeychainMode,
-    stored: Option<(String, String)>,
+    stored: Option<String>,
     config: Option<Config>,
     config_unreadable: bool,
+    config_unwritable: bool,
+    other_sites: Vec<(String, FakeJira)>,
+    holds: Vec<StoreOp>,
     debug: Option<DebugSession>,
 }
 
@@ -76,7 +109,25 @@ impl HarnessBuilder {
 
     #[must_use]
     pub fn stored_token(mut self, token: &str) -> Self {
-        self.stored = Some((TEST_EMAIL.to_string(), token.to_string()));
+        self.stored = Some(token.to_string());
+        self
+    }
+
+    #[must_use]
+    pub fn other_site(mut self, site: &str, jira: FakeJira) -> Self {
+        self.other_sites.push((site.to_string(), jira));
+        self
+    }
+
+    #[must_use]
+    pub fn config_unwritable(mut self) -> Self {
+        self.config_unwritable = true;
+        self
+    }
+
+    #[must_use]
+    pub fn hold_keychain(mut self, op: StoreOp) -> Self {
+        self.holds.push(op);
         self
     }
 
@@ -109,44 +160,61 @@ impl HarnessBuilder {
 
     #[must_use]
     pub fn start(self) -> CoreHarness {
-        let keychain = Arc::new(FakeCredentialStore::new(self.mode));
-        if let Some((email, token)) = &self.stored {
-            keychain.put(&account_site(), email, token);
-        }
-        let config = Arc::new(MemoryConfig::new());
-        if let Some(saved) = self.config {
-            config.put(saved);
-        }
-        if self.config_unreadable {
-            config.make_unreadable();
-        }
-        let clock = Arc::new(ManualClock::new());
-        let connector = Arc::new(FakeConnector::new(self.jira.clone()));
-        let handle = Core::start(Ports {
-            connector: connector.clone(),
-            credentials: keychain.clone(),
-            config: config.clone(),
-            clock: clock.clone(),
-            overrides: DebugOverrides {
-                session: self.debug,
-                config_dir: None,
-            },
-        });
-        let events = handle.events();
-        let snapshots = handle.snapshots();
-        let harness = CoreHarness {
-            handle,
-            jira: self.jira,
+        let (keychain, config, holds) = arranged_stores(
+            self.mode,
+            self.stored.as_deref(),
+            self.config,
+            self.config_unreadable,
+            self.config_unwritable,
+            &self.holds,
+        );
+        let connector = FakeConnector::with_sites(self.jira.clone(), self.other_sites);
+        let mut harness = launch(
+            self.jira,
             keychain,
             config,
-            clock,
-            connector,
-            events,
-            snapshots,
-        };
-        harness.settle();
+            Arc::new(ManualClock::new()),
+            Arc::new(connector),
+            self.debug,
+        );
+        harness.holds = holds;
         harness
     }
+}
+
+fn launch(
+    jira: FakeJira,
+    keychain: Arc<FakeCredentialStore>,
+    config: Arc<MemoryConfig>,
+    clock: Arc<ManualClock>,
+    connector: Arc<FakeConnector>,
+    debug: Option<DebugSession>,
+) -> CoreHarness {
+    let handle = Core::start(Ports {
+        connector: connector.clone(),
+        credentials: keychain.clone(),
+        config: config.clone(),
+        clock: clock.clone(),
+        overrides: DebugOverrides {
+            session: debug,
+            config_dir: None,
+        },
+    });
+    let events = handle.events();
+    let snapshots = handle.snapshots();
+    let harness = CoreHarness {
+        handle,
+        jira,
+        keychain,
+        config,
+        clock,
+        connector,
+        holds: Vec::new(),
+        events,
+        snapshots,
+    };
+    harness.settle();
+    harness
 }
 
 pub struct CoreHarness {
@@ -156,15 +224,9 @@ pub struct CoreHarness {
     pub config: Arc<MemoryConfig>,
     pub clock: Arc<ManualClock>,
     pub connector: Arc<FakeConnector>,
+    holds: Vec<StoreHold>,
     events: Receiver<CoreEvent>,
     snapshots: Receiver<Snapshot>,
-}
-
-#[must_use]
-pub fn account_site() -> String {
-    Site::parse(TEST_SITE, LoopbackHttp::Allowed)
-        .map(|site| site.as_str().to_string())
-        .unwrap_or_default()
 }
 
 impl CoreHarness {
@@ -176,8 +238,33 @@ impl CoreHarness {
             stored: None,
             config: None,
             config_unreadable: false,
+            config_unwritable: false,
+            other_sites: Vec::new(),
+            holds: Vec::new(),
             debug: None,
         }
+    }
+
+    #[must_use]
+    pub fn relaunch(self) -> CoreHarness {
+        let Self {
+            handle,
+            jira,
+            keychain,
+            config,
+            clock,
+            connector,
+            ..
+        } = self;
+        drop(handle);
+        launch(jira, keychain, config, clock, connector, None)
+    }
+
+    pub fn release_keychain(&mut self) {
+        for hold in self.holds.drain(..) {
+            hold.release();
+        }
+        self.settle();
     }
 
     pub fn send(&self, intent: Intent) {

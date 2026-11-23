@@ -161,7 +161,12 @@ impl Shell {
         let mut layout = h_flex()
             .flex_1()
             .w_full()
-            .child(sidebar::render(&main.projects, &self.handle, cx))
+            .child(sidebar::render(
+                &main.projects,
+                main.signing_out,
+                &self.handle,
+                cx,
+            ))
             .child(
                 v_flex()
                     .flex_1()

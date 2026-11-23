@@ -9,7 +9,7 @@ use jira_api::{
 use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::copy;
-use crate::ports::{Account, Config, ConfigError, KeychainError, View};
+use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     HeaderView, Intent, IssuesState as IssuesShown, IssuesView, MainView, MessageKind, PaneBody,
     PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, RowView, Screen, SignInView,
@@ -57,7 +57,7 @@ pub enum Msg {
         origin: Origin,
         result: Result<Myself, JiraError>,
     },
-    SignInSaved(Result<(), KeychainError>),
+    SignInSaved(Result<(), SaveFailure>),
     TokenDeleted {
         epoch: u64,
         reason: DeleteReason,
@@ -100,7 +100,7 @@ pub enum Msg {
 
 pub enum Cmd {
     LoadConfig,
-    ReadToken(Account),
+    ReadToken,
     CheckAccount {
         credentials: Credentials,
         origin: Origin,
@@ -111,7 +111,6 @@ pub enum Cmd {
     SaveConfig(Config),
     DeleteToken {
         epoch: u64,
-        account: Account,
         reason: DeleteReason,
     },
     LoadProjects {
@@ -129,6 +128,7 @@ pub enum Cmd {
         next: NextPage,
     },
     StopIssues,
+    EndSession,
     ReadIssue {
         epoch: u64,
         key: String,
@@ -155,6 +155,31 @@ pub enum Cmd {
     OpenUrl(String),
 }
 
+impl Cmd {
+    #[must_use]
+    pub fn uses_jira(&self) -> bool {
+        match self {
+            Self::CheckAccount { .. }
+            | Self::LoadProjects { .. }
+            | Self::LoadIssues { .. }
+            | Self::LoadMoreIssues { .. }
+            | Self::ReadIssue { .. }
+            | Self::LoadTransitions { .. }
+            | Self::RunTransition { .. }
+            | Self::ReadStatus { .. } => true,
+            Self::LoadConfig
+            | Self::ReadToken
+            | Self::SaveSignIn { .. }
+            | Self::SaveConfig(_)
+            | Self::DeleteToken { .. }
+            | Self::StopIssues
+            | Self::EndSession
+            | Self::StartTimer { .. }
+            | Self::OpenUrl(_) => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Checking,
@@ -178,6 +203,7 @@ pub struct AppModel {
     pending: Option<Pending>,
     restore_project: Option<String>,
     session: Option<Session>,
+    signing_out: bool,
     projects: ProjectsState,
     current: Option<String>,
     issues: Option<IssuesLoad>,
@@ -206,6 +232,7 @@ impl AppModel {
             pending: None,
             restore_project: None,
             session: None,
+            signing_out: false,
             projects: ProjectsState::Loading,
             current: None,
             issues: None,
@@ -324,6 +351,7 @@ impl AppModel {
         self.epoch += 1;
         self.place = Place::SignIn;
         self.session = None;
+        self.signing_out = false;
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
@@ -373,6 +401,7 @@ impl AppModel {
 
     fn enter_main(&mut self, site: Site, email: String, persist: bool) {
         self.place = Place::Main;
+        self.signing_out = false;
         self.session = Some(Session {
             site,
             email,
@@ -390,19 +419,22 @@ impl AppModel {
     }
 
     fn config_loaded(&mut self, result: Result<Option<Config>, ConfigError>) -> Vec<Cmd> {
-        if let Ok(Some(config)) = result {
-            self.form.site = Site::parse(&config.site, self.loopback)
-                .map_or_else(|_| config.site.clone(), |site| site.field_form());
-            self.form.email.clone_from(&config.email);
-            let account = Account {
-                site: config.site.clone(),
-                email: config.email.clone(),
-            };
-            self.saved = Some(config);
-            vec![Cmd::ReadToken(account)]
-        } else {
-            self.open_sign_in(None, Mark::None);
-            Vec::new()
+        match result {
+            Ok(Some(config)) => {
+                self.form.site = Site::parse(&config.site, self.loopback)
+                    .map_or_else(|_| config.site.clone(), |site| site.field_form());
+                self.form.email.clone_from(&config.email);
+                self.saved = Some(config);
+                vec![Cmd::ReadToken]
+            }
+            Ok(None) => {
+                self.open_sign_in(None, Mark::None);
+                Vec::new()
+            }
+            Err(_) => {
+                self.open_sign_in(Some(copy::SETTINGS_UNREADABLE.to_string()), Mark::None);
+                Vec::new()
+            }
         }
     }
 
@@ -485,10 +517,6 @@ impl AppModel {
                     self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), Mark::Token);
                     return vec![Cmd::DeleteToken {
                         epoch: self.epoch,
-                        account: Account {
-                            site: config.site,
-                            email: config.email,
-                        },
                         reason: DeleteReason::Stale,
                     }];
                 }
@@ -528,16 +556,22 @@ impl AppModel {
         }
     }
 
-    fn sign_in_saved(&mut self, result: Result<(), KeychainError>) -> Vec<Cmd> {
+    fn sign_in_saved(&mut self, result: Result<(), SaveFailure>) -> Vec<Cmd> {
         if self.place != Place::SignIn || !self.form.checking {
             return Vec::new();
         }
         let Some(pending) = self.pending.take() else {
             return Vec::new();
         };
-        if result.is_err() {
+        if let Err(failure) = result {
             self.form.checking = false;
-            self.form.error = Some(copy::CANNOT_STORE.to_string());
+            self.form.error = Some(
+                match failure {
+                    SaveFailure::Settings => copy::CANNOT_SAVE_SETTINGS,
+                    SaveFailure::Keychain(_) => copy::CANNOT_STORE,
+                }
+                .to_string(),
+            );
             return Vec::new();
         }
         let credentials = pending.credentials;
@@ -558,18 +592,19 @@ impl AppModel {
         if reason == DeleteReason::Stale || self.place != Place::Main || epoch != self.epoch {
             return Vec::new();
         }
-        match result {
-            Ok(()) => {
-                if let Some(session) = self.session.clone() {
-                    self.form.site = session.site.field_form();
-                    self.form.email = session.email;
-                }
-                self.open_sign_in(None, Mark::None);
-                self.form.revision += 1;
-                self.toast(copy::SIGNED_OUT, MessageKind::Confirmation)
-            }
-            Err(_) => self.toast(copy::SIGN_OUT_REFUSED, MessageKind::Failure),
+        if result.is_err() {
+            self.signing_out = false;
+            return self.toast(copy::SIGN_OUT_REFUSED, MessageKind::Failure);
         }
+        if let Some(session) = self.session.clone() {
+            self.form.site = session.site.field_form();
+            self.form.email = session.email;
+        }
+        self.open_sign_in(None, Mark::None);
+        self.form.revision += 1;
+        let mut cmds = vec![Cmd::EndSession];
+        cmds.extend(self.toast(copy::SIGNED_OUT, MessageKind::Confirmation));
+        cmds
     }
 
     fn intent(&mut self, intent: Intent) -> Vec<Cmd> {
@@ -636,7 +671,7 @@ impl AppModel {
         let Some(session) = self.session.clone() else {
             return Vec::new();
         };
-        if self.place != Place::Main {
+        if self.place != Place::Main || self.signing_out {
             return Vec::new();
         }
         if !session.persist {
@@ -644,14 +679,11 @@ impl AppModel {
             self.form.email = session.email;
             self.open_sign_in(None, Mark::None);
             self.form.revision += 1;
-            return Vec::new();
+            return vec![Cmd::EndSession];
         }
+        self.signing_out = true;
         vec![Cmd::DeleteToken {
             epoch: self.epoch,
-            account: Account {
-                site: session.site.as_str().to_string(),
-                email: session.email,
-            },
             reason: DeleteReason::SignOut,
         }]
     }
@@ -1151,6 +1183,7 @@ impl AppModel {
             header,
             issues,
             pane,
+            signing_out: self.signing_out,
         }
     }
 

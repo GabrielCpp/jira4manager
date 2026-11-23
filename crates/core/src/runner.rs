@@ -12,7 +12,8 @@ use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage, O
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
 use crate::ports::{
-    Account, Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
+    Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
+    SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 
@@ -78,6 +79,7 @@ struct Executor {
     ports: Ports,
     api: Mutex<Option<Arc<dyn JiraApi>>>,
     paging: Mutex<Option<tokio::task::AbortHandle>>,
+    session: Mutex<Vec<tokio::task::AbortHandle>>,
     messages: Sender<Msg>,
     events: Sender<CoreEvent>,
 }
@@ -102,6 +104,7 @@ impl Core {
             ports,
             api: Mutex::new(None),
             paging: Mutex::new(None),
+            session: Mutex::new(Vec::new()),
             messages: messages.clone(),
             events: event_tx,
         });
@@ -150,12 +153,25 @@ fn keychain_task(
 impl Executor {
     fn dispatch(self: &Arc<Self>, cmd: Cmd) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadMoreIssues { .. });
-        if matches!(cmd, Cmd::StopIssues) {
-            self.stop_paging();
-            return;
+        match cmd {
+            Cmd::StopIssues => {
+                self.stop_paging();
+                return;
+            }
+            Cmd::EndSession => {
+                self.end_session();
+                return;
+            }
+            _ => {}
         }
+        let tracked = cmd.uses_jira();
         let executor = Arc::clone(self);
         let handle = tokio::spawn(async move { executor.execute(cmd).await });
+        if tracked {
+            let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+            session.retain(|held| !held.is_finished());
+            session.push(handle.abort_handle());
+        }
         if pages {
             let previous = self
                 .paging
@@ -166,6 +182,16 @@ impl Executor {
                 previous.abort();
             }
         }
+    }
+
+    fn end_session(&self) {
+        let held =
+            std::mem::take(&mut *self.session.lock().unwrap_or_else(PoisonError::into_inner));
+        for task in held {
+            task.abort();
+        }
+        self.stop_paging();
+        *self.api.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn stop_paging(&self) {
@@ -205,18 +231,14 @@ impl Executor {
     async fn execute(&self, cmd: Cmd) {
         match cmd {
             Cmd::LoadConfig => self.load_config().await,
-            Cmd::ReadToken(account) => self.read_token(account).await,
+            Cmd::ReadToken => self.read_token().await,
             Cmd::CheckAccount {
                 credentials,
                 origin,
             } => self.check_account(&credentials, origin).await,
             Cmd::SaveSignIn { credentials } => self.save_sign_in(credentials).await,
             Cmd::SaveConfig(config) => self.save_config(config).await,
-            Cmd::DeleteToken {
-                epoch,
-                account,
-                reason,
-            } => self.delete_token(epoch, account, reason).await,
+            Cmd::DeleteToken { epoch, reason } => self.delete_token(epoch, reason).await,
             Cmd::LoadProjects { epoch } => {
                 let result = self.all_projects().await;
                 self.send(Msg::ProjectsLoaded { epoch, result });
@@ -238,7 +260,7 @@ impl Executor {
                 let result = self.issues_page(&next).await;
                 self.send_issues(epoch, project, generation, result);
             }
-            Cmd::StopIssues => self.stop_paging(),
+            Cmd::StopIssues | Cmd::EndSession => {}
             Cmd::ReadIssue {
                 epoch,
                 key,
@@ -322,10 +344,9 @@ impl Executor {
         self.send(Msg::AccountChecked { origin, result });
     }
 
-    async fn delete_token(&self, epoch: u64, account: Account, reason: DeleteReason) {
+    async fn delete_token(&self, epoch: u64, reason: DeleteReason) {
         let store = Arc::clone(&self.ports.credentials);
-        let result =
-            keychain_task(tokio::task::spawn_blocking(move || store.delete(&account)).await);
+        let result = keychain_task(tokio::task::spawn_blocking(move || store.delete()).await);
         self.send(Msg::TokenDeleted {
             epoch,
             reason,
@@ -345,9 +366,9 @@ impl Executor {
         self.send(Msg::ConfigLoaded(result));
     }
 
-    async fn read_token(&self, account: Account) {
+    async fn read_token(&self) {
         let store = Arc::clone(&self.ports.credentials);
-        let result = tokio::task::spawn_blocking(move || store.read(&account))
+        let result = tokio::task::spawn_blocking(move || store.read())
             .await
             .unwrap_or(Err(KeychainError::Unavailable));
         self.send(Msg::TokenRead(result));
@@ -357,24 +378,21 @@ impl Executor {
         let store = Arc::clone(&self.ports.credentials);
         let config = Arc::clone(&self.ports.config);
         let result = tokio::task::spawn_blocking(move || {
-            let account = Account {
-                site: credentials.site.as_str().to_string(),
-                email: credentials.email.clone(),
-            };
-            store.write(&account, &credentials.token)?;
-            let saved = config.save(&Config {
-                site: account.site,
-                email: account.email,
-                last_project: None,
-                last_view: None,
-            });
-            if let Err(error) = saved {
-                tracing::warn!(%error, "the settings file was not written");
-            }
-            Ok(())
+            config
+                .save(&Config {
+                    site: credentials.site.as_str().to_string(),
+                    email: credentials.email.clone(),
+                    last_project: None,
+                    last_view: None,
+                })
+                .map_err(|_| SaveFailure::Settings)?;
+            store
+                .write(&credentials.token)
+                .map_err(SaveFailure::Keychain)
         })
-        .await;
-        self.send(Msg::SignInSaved(keychain_task(result)));
+        .await
+        .unwrap_or(Err(SaveFailure::Keychain(KeychainError::Unavailable)));
+        self.send(Msg::SignInSaved(result));
     }
 
     async fn save_config(&self, config: Config) {

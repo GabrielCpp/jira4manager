@@ -43,6 +43,7 @@ pub struct MainView {
     pub header: Option<HeaderView>,
     pub issues: Option<IssuesView>,
     pub pane: Option<PaneView>,
+    pub signing_out: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -7,7 +7,7 @@ const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, rich-description=<issue>, no-description=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-alpha-to-zulu";
+alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -46,7 +46,17 @@ pub fn alpha_to_zulu(fake: &FakeJira) {
         for key in ["ALPHA", "ZULU"] {
             let initial = world.initial_status(key);
             world.add_issue(key, "Task", "Open issue", initial, "Medium");
+            world.add_issue(key, "Task", "Second open issue", initial, "Medium");
         }
+    });
+}
+
+pub fn omega(fake: &FakeJira) {
+    fake.with_world(|world| {
+        world.issues.clear();
+        world.projects = vec![ProjectDef::new("OMEGA", "Omega Ops", 1, Profile::Ops)];
+        let initial = world.initial_status("OMEGA");
+        world.add_issue("OMEGA", "Task", "Omega issue", initial, "Medium");
     });
 }
 
@@ -299,6 +309,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "alpha-to-zulu" => {
             bare(name, arg)?;
             alpha_to_zulu(fake);
+        }
+        "omega" => {
+            bare(name, arg)?;
+            omega(fake);
         }
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

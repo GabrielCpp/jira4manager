@@ -17,8 +17,8 @@ pub mod test_support;
 pub use config::{DebugOverrides, DebugSession};
 pub use jira_api::shows_atlassian_suffix;
 pub use ports::{
-    Account, Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector,
-    KeychainError, View,
+    Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
+    SaveFailure, View,
 };
 pub use runner::{Core, CoreHandle, Ports};
 pub use snapshot::{CoreEvent, Intent, Snapshot};
