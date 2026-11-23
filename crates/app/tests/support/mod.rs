@@ -408,6 +408,16 @@ impl Ui<'_> {
             .collect()
     }
 
+    pub fn filter_text_in_snapshot(&self) -> String {
+        let snapshot = self.rig.handle.latest();
+        let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
+            return String::new();
+        };
+        main.issues
+            .map(|issues| issues.toolbar.filters.text)
+            .unwrap_or_default()
+    }
+
     pub fn scroll_to_end(&mut self) {
         self.cx.read_entity(&self.shell, |shell, _| {
             let rows = shell.rows();
