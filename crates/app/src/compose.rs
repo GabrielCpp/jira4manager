@@ -7,6 +7,13 @@ use j4m_core::adapters::KeyringStore;
 use j4m_core::adapters::TokioClock;
 use j4m_core::{DebugOverrides, Ports};
 
+use crate::opener::{Opener, SystemOpener};
+
+#[must_use]
+pub fn opener() -> Arc<dyn Opener> {
+    Arc::new(SystemOpener)
+}
+
 #[must_use]
 pub fn compose() -> Ports {
     let overrides = DebugOverrides::from_lookup(|name| std::env::var(name).ok());

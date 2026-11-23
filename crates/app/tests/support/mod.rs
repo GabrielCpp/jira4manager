@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use gpui::{
 use gpui_component::Root;
 use gpui_component::input::InputState;
 use j4m_app::a11y::{Node, query};
+use j4m_app::opener::{OpenFailed, Opener};
 use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
@@ -26,8 +28,41 @@ pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
 pub const TOKEN: &str = TEST_TOKEN;
 
+#[derive(Default)]
+pub struct RecordingOpener {
+    opened: Mutex<Vec<String>>,
+    refusing: AtomicBool,
+}
+
+impl RecordingOpener {
+    pub fn opened(&self) -> Vec<String> {
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn refuse(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
+    }
+}
+
+impl Opener for RecordingOpener {
+    fn open(&self, url: &str) -> Result<(), OpenFailed> {
+        if self.refusing.load(Ordering::SeqCst) {
+            return Err(OpenFailed);
+        }
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(url.to_owned());
+        Ok(())
+    }
+}
+
 pub struct Rig {
     pub handle: Rc<CoreHandle>,
+    pub opener: Arc<RecordingOpener>,
     pub jira: FakeJira,
     pub keychain: Arc<FakeCredentialStore>,
     pub config: Arc<MemoryConfig>,
@@ -145,6 +180,7 @@ impl Setup {
         let clock = Arc::new(ManualClock::new());
         let rig = Rig {
             handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
+            opener: Arc::new(RecordingOpener::default()),
             jira: self.jira,
             keychain,
             config,
@@ -178,9 +214,10 @@ impl Rig {
         cx.executor().allow_parking();
         cx.update(gpui_component::init);
         let handle = Rc::clone(&self.handle);
+        let opener = Arc::clone(&self.opener);
         let mut shell = None;
         let (_, window) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| Shell::new(handle, window, cx));
+            let view = cx.new(|cx| Shell::new(handle, opener, window, cx));
             shell = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -214,6 +251,7 @@ impl Rig {
     pub fn relaunch(self) -> Rig {
         let Rig {
             handle,
+            opener,
             jira,
             keychain,
             config,
@@ -224,6 +262,7 @@ impl Rig {
         drop(handle);
         let rig = Rig {
             handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
+            opener,
             jira,
             keychain,
             config,
@@ -618,7 +657,11 @@ impl Ui<'_> {
     }
 
     pub fn opened_url(&self) -> Option<String> {
-        self.cx.opened_url()
+        self.rig.opener.opened().last().cloned()
+    }
+
+    pub fn opened_urls(&self) -> Vec<String> {
+        self.rig.opener.opened()
     }
 
     pub fn list_probe(

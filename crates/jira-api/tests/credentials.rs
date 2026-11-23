@@ -317,3 +317,21 @@ fn credentials_debug_hides_the_token() {
 
     assert!(!format!("{credentials:?}").contains("tok-SECRET"));
 }
+
+#[test]
+fn the_browse_address_has_no_double_slash_for_any_site_form() {
+    for typed in [
+        "acme",
+        "acme.atlassian.net",
+        "https://acme.atlassian.net",
+        "https://acme.atlassian.net/",
+    ] {
+        let site = parse(typed).unwrap();
+
+        assert_eq!(
+            site.url("/browse/CASE-3"),
+            "https://acme.atlassian.net/browse/CASE-3",
+            "{typed}"
+        );
+    }
+}

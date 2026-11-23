@@ -116,9 +116,10 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
         Theme::change(theme.1, None, app);
     });
     let handle = Rc::clone(&rig.handle);
+    let opener = Arc::clone(&rig.opener);
     let window = cx
         .open_window(size(px(1100.0), px(720.0)), |window, app| {
-            let shell = app.new(|cx| Shell::new(handle, window, cx));
+            let shell = app.new(|cx| Shell::new(handle, opener, window, cx));
             app.new(|cx| Root::new(shell, window, cx))
         })
         .unwrap();

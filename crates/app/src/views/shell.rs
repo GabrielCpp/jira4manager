@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -9,6 +10,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{MainView, MessageKind, ProjectsView, Screen};
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
+use crate::opener::Opener;
 use crate::views::sign_in::Form;
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, note, region};
@@ -16,6 +18,7 @@ use crate::{a11y, strings};
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
+    opener: Arc<dyn Opener>,
     snapshot: Snapshot,
     form: Form,
     form_revision: Option<u64>,
@@ -27,7 +30,12 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(handle: Rc<CoreHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        handle: Rc<CoreHandle>,
+        opener: Arc<dyn Opener>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let site = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SITE_PLACEHOLDER));
         let email = cx.new(|cx| InputState::new(window, cx));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -41,6 +49,7 @@ impl Shell {
         let mut shell = Self {
             snapshot: handle.latest(),
             handle,
+            opener,
             form,
             form_revision: None,
             token_reset: None,
@@ -86,12 +95,20 @@ impl Shell {
         let events = handle.events();
         cx.spawn(async move |this, cx| {
             while let Ok(CoreEvent::OpenUrl(url)) = events.recv().await {
-                if this.update(cx, |_, cx| cx.open_url(&url)).is_err() {
+                if this.update(cx, |shell, _| shell.open_url(&url)).is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    fn open_url(&self, url: &str) {
+        if self.opener.open(url).is_err() {
+            self.handle.send(Intent::BrowserFailed {
+                url: url.to_owned(),
+            });
+        }
     }
 
     #[must_use]
@@ -225,20 +242,24 @@ impl Render for Shell {
                     .px_3()
                     .py_1()
                     .text_color(color);
-                match &message.browse {
-                    Some(key) => h_flex()
-                        .child(text)
-                        .child(
+                if message.browse.is_none() && !message.dismiss {
+                    text.into_any_element()
+                } else {
+                    let mut line = h_flex().child(text);
+                    if let Some(key) = &message.browse {
+                        line = line.child(
                             button("message-open-in-browser", strings::OPEN_IN_BROWSER).on_click(
                                 send(&self.handle, Intent::OpenInBrowser { key: key.clone() }),
                             ),
-                        )
-                        .child(
+                        );
+                    }
+                    if message.dismiss {
+                        line = line.child(
                             button("message-dismiss", strings::DISMISS)
                                 .on_click(send(&self.handle, Intent::DismissMessage)),
-                        )
-                        .into_any_element(),
-                    None => text.into_any_element(),
+                        );
+                    }
+                    line.into_any_element()
                 }
             }
             None => region("message", strings::MESSAGE_SLOT, Role::Status).into_any_element(),
