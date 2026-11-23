@@ -102,16 +102,18 @@ With the first three set, the app skips the sign-in screen and the keychain and 
 
 `scripts/headless-app.sh` runs one session on Linux:
 
-1. It starts `Xvfb :99 -screen 0 1440x900x24`.
+1. It starts `Xvfb :99 -screen 0 1280x800x24`.
 2. It starts `cargo xtask fake-jira` and waits for its port.
-3. It starts the app's debug build with `DISPLAY=:99`, `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` and the variables above.
-4. It reads key steps from its arguments, sends each with `xdotool`, and saves `import -window root target/headless/<n>.png` after each.
+3. It builds and starts the app with `--features x11`, `DISPLAY=:99` and the variables above. The `x11` feature makes GPUI open an X window. Without it GPUI runs headless and draws nothing. The build links `libxkbcommon-x11`. When only the runtime library is installed, the script links it through a symlink under `target/headless`.
+4. It signs in, collapses a status group, turns on show done and saves `import -window root target/headless/<n>.png` after each step. The driver is `xdotool` when it is on the PATH and `scripts/xdo.py` otherwise.
 
 ```bash
-scripts/headless-app.sh "c" "type:Login fails on Safari" "ctrl+Return"
+J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
 ```
 
-A window that draws fully transparent is a known GPUI defect on some software Vulkan setups. The script then hides the Vulkan driver by pointing `VK_ICD_FILENAMES` at an empty file, and GPUI falls back to GL on llvmpipe. The machine needs `xvfb`, `xdotool`, `imagemagick` and `mesa-vulkan-drivers`.
+`J4M_FAKE_ARGS` passes extra arguments to the fake. `J4M_SCROLL=<n>` sends `n` wheel clicks over the list and saves `02b-scrolled.png`. XTest wheel buttons do not move the list under Xvfb today, so a scroll check needs another route.
+
+A window that draws fully transparent is a known GPUI defect on some software Vulkan setups. The script then hides the Vulkan driver by pointing `VK_ICD_FILENAMES` at an empty file, and GPUI falls back to GL on llvmpipe. The machine needs `xvfb`, `imagemagick`, `mesa-vulkan-drivers` and `libxkbcommon-x11-0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback.
 
 ## 7. The live sandbox
 

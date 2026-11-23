@@ -12,7 +12,14 @@ need_cmd() {
   fi
 }
 need_cmd Xvfb xvfb
-need_cmd xdotool xdotool
+if command -v xdotool >/dev/null 2>&1; then
+  xdo=(xdotool)
+elif command -v python3 >/dev/null 2>&1 && python3 -c 'import ctypes.util, sys; sys.exit(0 if ctypes.util.find_library("Xtst") and ctypes.util.find_library("X11") else 1)'; then
+  xdo=(python3 "$root/scripts/xdo.py")
+else
+  echo "missing xdotool and the python3 fallback: apt install xdotool, or python3 with libXtst6 and libX11-6" >&2
+  missing=1
+fi
 need_cmd import imagemagick
 
 icd_found=0
@@ -56,17 +63,25 @@ shot() {
   timeout 20 import -window root "$out/$1.png"
 }
 
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/headless-build}"
+lib_dir=/usr/lib/x86_64-linux-gnu
+if [ ! -e "$lib_dir/libxkbcommon-x11.so" ] && [ -e "$lib_dir/libxkbcommon-x11.so.0" ]; then
+  mkdir -p "$out/xkb"
+  ln -sf "$lib_dir/libxkbcommon-x11.so.0" "$out/xkb/libxkbcommon-x11.so"
+  export RUSTFLAGS="${RUSTFLAGS:-} -L $out/xkb"
+fi
+
 Xvfb :99 -screen 0 1280x800x24 >"$out/xvfb.log" 2>&1 &
 pids+=("$!")
 
 for _ in $(seq 1 50); do
-  if DISPLAY=:99 timeout 2 xdotool getdisplaygeometry >/dev/null 2>&1; then
+  if DISPLAY=:99 timeout 2 "${xdo[@]}" getdisplaygeometry >/dev/null 2>&1; then
     break
   fi
   sleep 0.2
 done
 
-cargo xtask fake-jira --port 18788 >"$out/fake.out" 2>"$out/fake.err" &
+cargo xtask fake-jira --port 18788 ${J4M_FAKE_ARGS:-} >"$out/fake.out" 2>"$out/fake.err" &
 pids+=("$!")
 
 for _ in $(seq 1 100); do
@@ -76,14 +91,14 @@ for _ in $(seq 1 100); do
   sleep 0.3
 done
 
-timeout 900 cargo build -p app || exit 1
+timeout 900 cargo build -p app --features x11 || exit 1
 
-DISPLAY=:99 JIRA4MANAGER_CONFIG_DIR="$config_dir" cargo run -p app >"$out/app.log" 2>&1 &
+DISPLAY=:99 JIRA4MANAGER_CONFIG_DIR="$config_dir" cargo run -p app --features x11 >"$out/app.log" 2>&1 &
 pids+=("$!")
 
 window=""
 for _ in $(seq 1 100); do
-  window="$(DISPLAY=:99 timeout 2 xdotool search --onlyvisible --name . 2>/dev/null | tail -n 1)"
+  window="$(DISPLAY=:99 timeout 2 "${xdo[@]}" search --onlyvisible --name . 2>/dev/null | tail -n 1)"
   if [ -n "$window" ]; then
     break
   fi
@@ -98,25 +113,29 @@ sleep 3
 export DISPLAY=:99
 shot 01-sign-in
 
-timeout 20 xdotool mousemove 640 400 click 1
-timeout 20 xdotool type --delay 20 "http://127.0.0.1:18788"
-timeout 20 xdotool key Tab
-timeout 20 xdotool type --delay 20 "ana.ruiz@acme-labs.test"
-timeout 20 xdotool key Tab
-timeout 20 xdotool type --delay 20 "fake-jira-token"
-timeout 20 xdotool key Return
+timeout 20 "${xdo[@]}" mousemove 590 84 click 1
+timeout 20 "${xdo[@]}" type --delay 20 "http://127.0.0.1:18788"
+timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" type --delay 20 "ana.ruiz@acme-labs.test"
+timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" type --delay 20 "fake-jira-token"
+timeout 20 "${xdo[@]}" key Return
 sleep 4
 shot 02-signed-in
 
-timeout 20 xdotool mousemove 400 200 click 1
-sleep 2
-shot 03-issue-opened
+if [ -n "${J4M_SCROLL:-}" ]; then
+  timeout 60 "${xdo[@]}" mousemove 700 400 mousemove 701 401 scroll down "$J4M_SCROLL"
+  sleep 2
+  shot 02b-scrolled
+fi
 
-timeout 20 xdotool mousemove 1000 300 click 1
+timeout 20 "${xdo[@]}" mousemove 330 111 click 1
 sleep 1
-timeout 20 xdotool mousemove 1000 340 click 1
-sleep 2
-shot 04-status-changed
+shot 03-group-collapsed
+
+timeout 20 "${xdo[@]}" mousemove 320 70 click 1
+sleep 3
+shot 04-show-done
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
