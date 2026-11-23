@@ -18,13 +18,16 @@ use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use support::{EMAIL, SITE, Setup, TOKEN};
 
-const STATES: [&str; 6] = [
+const STATES: [&str; 9] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
     "issues-loading",
     "issues-empty",
     "issues-failed",
+    "filter-chip",
+    "filter-no-match",
+    "filter-tooltip",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -68,6 +71,50 @@ fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) -> RgbaImage
     cx.capture_screenshot(window).unwrap()
 }
 
+fn chip_id(snapshot: &Snapshot, name: &str) -> Option<String> {
+    let Screen::Main(main) = &snapshot.screen else {
+        panic!("expected the main screen");
+    };
+    main.issues
+        .as_ref()
+        .unwrap()
+        .toolbar
+        .filters
+        .types
+        .iter()
+        .find(|chip| chip.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn narrow(rig: &support::Rig, state: &str) {
+    let id = chip_id(&rig.handle.latest(), "Bug");
+    rig.handle.send(Intent::ChooseType { id });
+    rig.quiet();
+    if state == "filter-no-match" {
+        rig.handle.send(Intent::SetFilterText {
+            text: "zzz-no-such-issue".to_string(),
+        });
+        rig.quiet();
+    }
+}
+
+fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    let id = window.window_id();
+    for _ in 0..40 {
+        cx.update_window(window, |_, window, app| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("shift-tab").unwrap(), app);
+        })
+        .unwrap();
+        draw(cx, window);
+        if j4m_app::a11y::query::find(id, "issues-count-jql").is_some() {
+            return;
+        }
+    }
+    panic!("shift-tab never opened the count tooltip");
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -83,6 +130,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         return loading;
     }
     if state == "issues-empty" || state == "issues-failed" {
+        return None;
+    }
+    if state.starts_with("filter-") {
+        narrow(rig, state);
         return None;
     }
     let key = first_row(&rig.handle.latest());
@@ -124,6 +175,9 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
         })
         .unwrap();
     let held = reach(&rig, state);
+    if state == "filter-tooltip" {
+        focus_count(&mut cx, window.into());
+    }
     let image = draw(&mut cx, window.into());
     drop(held);
     image
@@ -226,6 +280,11 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                     theme.background,
                 ),
                 ("foreground on chip", theme.foreground, theme.muted),
+                (
+                    "count tooltip text on its popover",
+                    theme.popover_foreground,
+                    theme.popover,
+                ),
                 (
                     "quiet text on an unselected row",
                     quiet_text(false, app),
