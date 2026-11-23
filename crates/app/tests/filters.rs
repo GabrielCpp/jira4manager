@@ -473,3 +473,100 @@ fn filters_pasted_newlines_become_blanks_and_case_folds_by_unicode(cx: &mut Test
     ui.type_text("ÉTÉ");
     assert_eq!(ui.rows(), ["CASE-9"]);
 }
+
+const OPEN_ECHO: &str = "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done ORDER BY priority DESC, updated DESC";
+
+#[gpui::test]
+fn filters_tab_reaches_the_count_after_the_list_and_focus_opens_its_tooltip(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in(cx);
+    assert!(!ui.has("issues-count-jql"));
+    let order = ui.tab_stops(40);
+    let at = |id: &str| order.iter().position(|stop| stop.as_deref() == Some(id));
+    let count = at("issues-count").expect("the count is a tab stop");
+    assert!(count > at("issues-filter-text").unwrap());
+    assert!(count > at("issue-list").unwrap());
+    assert_eq!(ui.focused_id().as_deref(), order[39].as_deref());
+    ui.tab_to("issues-count");
+    assert_eq!(ui.node("issues-count-jql").label, OPEN_ECHO);
+    assert_eq!(ui.node("issues-count-jql").role, Role::Tooltip);
+}
+
+#[gpui::test]
+fn filters_hover_opens_the_tooltip_and_leaving_closes_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.hover("issues-count");
+    assert_eq!(ui.node("issues-count-jql").label, OPEN_ECHO);
+    ui.leave();
+    assert!(!ui.has("issues-count-jql"));
+    ui.tab_to("issues-count");
+    ui.hover("issues-count");
+    ui.leave();
+    assert!(ui.has("issues-count-jql"));
+}
+
+#[gpui::test]
+fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("issues-count");
+    let before = counts(&ui);
+    choose(&mut ui, "Bug");
+    assert_eq!(
+        ui.node("issues-count-jql").label,
+        "project = CASE AND issuetype = Bug AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+    );
+    assert_eq!(counts(&ui), before);
+    ui.click("issues-show-done");
+    assert_eq!(
+        ui.node("issues-count-jql").label,
+        "project = CASE AND issuetype = Bug AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
+    );
+    let after = counts(&ui);
+    let search = CALLS.iter().position(|call| *call == Call::Search).unwrap();
+    for (at, (was, now)) in before.iter().zip(&after).enumerate() {
+        if at == search {
+            assert!(now > was, "the Show done read went missing");
+        } else {
+            assert_eq!(now, was, "{:?}", CALLS[at]);
+        }
+    }
+}
+
+#[gpui::test]
+fn filters_escape_closes_the_tooltip_keeps_focus_and_the_pane_and_it_reopens_on_return(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in(cx);
+    ui.open_issue("CASE-3");
+    ui.tab_to("issues-count");
+    assert!(ui.has("issues-count-jql"));
+    ui.press("escape");
+    assert!(!ui.has("issues-count-jql"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-count"));
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
+    ui.press("tab");
+    ui.tab_to("issues-count");
+    assert!(ui.has("issues-count-jql"));
+}
+
+#[gpui::test]
+fn filters_slash_from_the_count_closes_the_tooltip_and_focuses_the_box(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("issues-count");
+    assert!(ui.has("issues-count-jql"));
+    ui.press("/");
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
+    assert!(!ui.has("issues-count-jql"));
+    assert_eq!(ui.filter_value(), "");
+}
+
+#[gpui::test]
+fn filters_the_tooltip_shows_at_no_other_time(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    choose(&mut ui, "Bug");
+    ui.filter_typing("att");
+    ui.click("issues-show-done");
+    ui.press("escape");
+    assert!(!ui.has("issues-count-jql"));
+}

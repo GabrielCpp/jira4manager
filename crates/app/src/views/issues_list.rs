@@ -9,6 +9,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::issues_toolbar::CountControls;
 use crate::views::{issue_filters, issue_groups, issues_toolbar, send};
 use crate::widgets::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
@@ -54,6 +55,7 @@ pub struct Controls<'a> {
     pub filter: &'a Entity<InputState>,
     pub list_focus: &'a FocusHandle,
     pub list_focused: bool,
+    pub count: CountControls<'a>,
 }
 
 pub fn render(
@@ -67,6 +69,7 @@ pub fn render(
         &issues.toolbar,
         controls.filter,
         controls.list_focus,
+        &controls.count,
         handle,
         cx,
     );

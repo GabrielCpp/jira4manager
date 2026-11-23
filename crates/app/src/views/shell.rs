@@ -12,6 +12,8 @@ use j4m_core::snapshot::{FilterBarView, MainView, MessageKind, ProjectsView, Scr
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
+use crate::views::count_tip::CountTip;
+use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, note, region};
@@ -28,6 +30,9 @@ pub struct Shell {
     filter_revision: Option<u64>,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    count_focus: FocusHandle,
+    count_tip: CountTip,
+    count_hover: HoverFn,
     scroll: ScrollHandle,
     highlighted: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -52,6 +57,15 @@ impl Shell {
         subscriptions.push(Self::subscribe_filter(&filter, &handle, window, cx));
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
+        let count_focus = cx.focus_handle();
+        let weak = cx.weak_entity();
+        let count_hover: HoverFn = Rc::new(move |over, _, cx| {
+            weak.update(cx, |shell, cx| {
+                shell.count_tip.hover(over);
+                cx.notify();
+            })
+            .ok();
+        });
         window.focus(&focus, cx);
         let mut shell = Self {
             snapshot: handle.latest(),
@@ -64,6 +78,9 @@ impl Shell {
             filter_revision: None,
             focus,
             list_focus,
+            count_focus,
+            count_tip: CountTip::default(),
+            count_hover,
             scroll: ScrollHandle::new(),
             highlighted: None,
             _subscriptions: subscriptions,
@@ -307,6 +324,12 @@ impl Shell {
                         filter: &self.filter,
                         list_focus: &self.list_focus,
                         list_focused: self.list_focus.is_focused(window),
+                        count: CountControls {
+                            focus: &self.count_focus,
+                            focused: self.count_focus.is_focused(window),
+                            shown: self.count_tip.shown(),
+                            hover: Rc::clone(&self.count_hover),
+                        },
                     };
                     area = area.child(issues_list::render(issues, &controls, &self.handle, cx));
                 }
@@ -341,9 +364,19 @@ impl Shell {
     }
 }
 
+fn dismiss_tip(shell: &gpui::WeakEntity<Shell>, cx: &mut gpui::App) {
+    shell
+        .update(cx, |shell, cx| {
+            shell.count_tip.dismiss();
+            cx.notify();
+        })
+        .ok();
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         a11y::begin_frame(window);
+        self.count_tip.focus(self.count_focus.is_focused(window));
         let message = self.message_line(cx);
         let body = match &self.snapshot.screen {
             Screen::Checking => v_flex()
@@ -369,6 +402,9 @@ impl Render for Shell {
         let in_main = matches!(self.snapshot.screen, Screen::Main(_));
         let filters_enabled = self.filters().is_some_and(|filters| filters.enabled);
         let filter = self.filter.clone();
+        let count_focus = self.count_focus.clone();
+        let tip_shown = self.count_tip.shown();
+        let shell = cx.weak_entity();
         v_flex()
             .id("shell")
             .key_context("Shell")
@@ -406,6 +442,7 @@ impl Render for Shell {
                 }
                 match keystroke.key.as_str() {
                     "/" if filters_enabled => {
+                        dismiss_tip(&shell, cx);
                         window.focus(&filter_focus, cx);
                         window.prevent_default();
                         cx.stop_propagation();
@@ -414,6 +451,10 @@ impl Render for Shell {
                     "k" | "up" => handle.send(Intent::HighlightPrevious),
                     "enter" if focus.is_focused(window) || list_focus.is_focused(window) => {
                         handle.send(Intent::OpenHighlighted);
+                    }
+                    "escape" if tip_shown && count_focus.is_focused(window) => {
+                        dismiss_tip(&shell, cx);
+                        cx.stop_propagation();
                     }
                     "escape" if pane_open => handle.send(Intent::ClosePane),
                     _ => {}

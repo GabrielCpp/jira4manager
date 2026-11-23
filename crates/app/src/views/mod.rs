@@ -1,3 +1,4 @@
+pub mod count_tip;
 pub mod detail_pane;
 pub mod header;
 pub mod issue_filters;

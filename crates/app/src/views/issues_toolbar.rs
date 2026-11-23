@@ -1,19 +1,33 @@
 use std::rc::Rc;
 
-use gpui::{App, Entity, FocusHandle, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{
+    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
+};
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::a11y;
 use crate::views::{issue_filters, send};
-use crate::widgets::{button, note, region};
+use crate::widgets::{button, focus_ring, region, ring_color};
+
+pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+pub struct CountControls<'a> {
+    pub focus: &'a FocusHandle,
+    pub focused: bool,
+    pub shown: bool,
+    pub hover: HoverFn,
+}
 
 pub fn render(
     toolbar: &ToolbarView,
     input: &Entity<InputState>,
     list: &FocusHandle,
+    count: &CountControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -24,8 +38,11 @@ pub fn render(
         .pending(toolbar.show_done.pending)
         .on_click(send(handle, Intent::ToggleShowDone));
     let mut bar = h_flex().gap_3().items_center().child(switch);
-    if let Some(count) = &toolbar.count {
-        bar = bar.child(note("issues-count", Role::Status, count));
+    if let Some(text) = &toolbar.count {
+        bar = bar.child(count_stop(text, count, cx));
+        if let (true, Some(jql)) = (count.shown, &toolbar.filters.jql) {
+            bar = bar.child(query_line(jql, cx));
+        }
     }
     let bar = bar
         .child(div().flex_1())
@@ -37,6 +54,40 @@ pub fn render(
         handle,
         cx,
     ))
+}
+
+fn count_stop(text: &str, count: &CountControls, cx: &App) -> impl IntoElement {
+    let focus = count.focus.clone().tab_index(1).tab_stop(true);
+    let stored = focus.clone();
+    let hover = Rc::clone(&count.hover);
+    let mut stop = region("issues-count", text, Role::Status)
+        .relative()
+        .px_1()
+        .rounded_md()
+        .debug_selector(|| "issues-count".to_owned())
+        .track_focus(&focus)
+        .on_hover(move |over, window, cx| hover(*over, window, cx))
+        .child(text.to_owned());
+    a11y::update("issues-count", |node| node.focus = Some(stored));
+    if count.focused {
+        stop = stop.child(focus_ring(ring_color(cx)));
+    }
+    stop
+}
+
+fn query_line(jql: &str, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    region("issues-count-jql", jql, Role::Tooltip)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .text_xs()
+        .whitespace_nowrap()
+        .child(jql.to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

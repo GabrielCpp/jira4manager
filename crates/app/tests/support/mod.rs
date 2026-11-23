@@ -487,6 +487,25 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn hover(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} has no recorded bounds"));
+        self.cx
+            .simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+        self.settle();
+    }
+
+    pub fn leave(&mut self) {
+        self.cx.simulate_mouse_move(
+            gpui::point(gpui::px(1.), gpui::px(1.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        self.settle();
+    }
+
     pub fn click_without_settling(&mut self, id: &str) -> bool {
         let clicked = query::click(self.cx, id);
         self.rig.quiet();
