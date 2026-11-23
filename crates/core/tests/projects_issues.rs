@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use j4m_core::snapshot::{IssuesState, ProjectsView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
-use j4m_core::{Config, Intent, View};
+use j4m_core::{Config, Intent, View, copy};
+use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
     current_projects, issues_view, main_view, open_first_issue, pane_view, project_keys, row_keys,
@@ -29,6 +30,17 @@ fn requests_of(fake: &FakeJira, call: Call) -> Vec<Recorded> {
 
 fn issues_state(harness: &CoreHarness) -> IssuesState {
     issues_view(harness).state
+}
+
+fn loaded_state(harness: &CoreHarness) -> IssuesState {
+    for _ in 0..100 {
+        let state = issues_state(harness);
+        if state != IssuesState::Loading {
+            return state;
+        }
+        harness.settle();
+    }
+    issues_state(harness)
 }
 
 fn rows(harness: &CoreHarness) -> Vec<RowView> {
@@ -197,7 +209,7 @@ fn a_hundred_and_one_open_issues_show_a_hundred_rows_and_the_first_100_line() {
     let fake = FakeJira::mockup_world();
     scenarios::with_open_issues(&fake, "CASE", 101);
     let harness = signed_in_to(&fake);
-    match issues_state(&harness) {
+    match loaded_state(&harness) {
         IssuesState::Rows {
             rows,
             more_than_page,
@@ -214,7 +226,7 @@ fn exactly_a_hundred_open_issues_show_no_first_100_line() {
     let fake = FakeJira::mockup_world();
     scenarios::with_open_issues(&fake, "CASE", 100);
     let harness = signed_in_to(&fake);
-    match issues_state(&harness) {
+    match loaded_state(&harness) {
         IssuesState::Rows {
             rows,
             more_than_page,
@@ -365,4 +377,179 @@ fn a_project_load_with_no_answer_for_30_seconds_says_jira_could_not_be_reached()
     assert_eq!(saved_project(&harness), None);
     harness.send(Intent::RetryProjects);
     assert_eq!(main_view(&harness).projects, ProjectsView::Loading);
+}
+
+#[test]
+fn a_project_repeated_across_pages_is_listed_once_at_its_first_place() {
+    let fake = FakeJira::mockup_world();
+    fake.with_world(|world| {
+        let copy = world.projects[0].clone();
+        world.projects.push(copy);
+    });
+    let harness = signed_in_to(&fake);
+    assert_eq!(project_keys(&harness), ["CASE", "CASE1", "OPS"]);
+}
+
+#[test]
+fn an_unreadable_projects_answer_is_named_by_its_200_status() {
+    let fake = FakeJira::mockup_world();
+    fake.fail_next(Call::Projects, JiraError::Decode("not json".to_string()));
+    let harness = signed_in_to(&fake);
+    let text = projects_failed_text(&harness);
+    assert_eq!(
+        text,
+        copy::load_failed("projects", &JiraError::Decode("x".to_string()))
+    );
+    assert!(text.contains("HTTP 200"));
+}
+
+#[test]
+fn the_alpha_to_zulu_world_lists_201_projects_over_three_pages() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    let harness = signed_in_to(&fake);
+    let keys = project_keys(&harness);
+    assert_eq!(keys.len(), 201);
+    assert_eq!(keys.first().map(String::as_str), Some("ALPHA"));
+    assert_eq!(keys.last().map(String::as_str), Some("ZULU"));
+    let details: Vec<String> = requests_of(&fake, Call::Projects)
+        .into_iter()
+        .map(|request| request.detail)
+        .collect();
+    assert_eq!(details, ["startAt=0", "startAt=100", "startAt=200"]);
+    harness.send(Intent::SelectProject {
+        key: "ZULU".to_string(),
+    });
+    assert_eq!(row_keys(&harness), ["ZULU-1"]);
+}
+
+fn select_project(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::SelectProject {
+        key: key.to_string(),
+    });
+}
+
+#[test]
+fn a_visited_project_shows_its_earlier_rows_at_once_and_then_the_refreshed_list() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    assert_eq!(rows(&harness).len(), 7);
+    select_project(&harness, "CASE1");
+    fake.with_world(|world| {
+        world.add_issue("CASE", "Task", "Added meanwhile", "To Do", "High");
+    });
+    let held = fake.hold_on(Call::Search, "CASE");
+    select_project(&harness, "CASE");
+    assert_eq!(rows(&harness).len(), 7);
+    held.release();
+    harness.settle();
+    assert_eq!(rows(&harness).len(), 8);
+}
+
+#[test]
+fn a_failed_refresh_of_a_visited_project_shows_the_error_and_try_again_shows_the_earlier_rows() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    fake.refuse_next_on(Call::Search, "CASE", 500);
+    let held = fake.hold_on(Call::Search, "CASE");
+    select_project(&harness, "CASE1");
+    select_project(&harness, "CASE");
+    assert_eq!(rows(&harness).len(), 7);
+    held.release();
+    harness.settle();
+    assert!(failed_text(&harness).contains("500"));
+    let held = fake.hold_on(Call::Search, "CASE");
+    harness.send(Intent::RetryIssues);
+    assert_eq!(rows(&harness).len(), 7);
+    held.release();
+    harness.settle();
+    assert_eq!(rows(&harness).len(), 7);
+    assert_eq!(requests_of(&fake, Call::Search).len(), 4);
+}
+
+#[test]
+fn a_switch_sends_no_write_and_saves_no_token() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    for key in ["CASE1", "OPS", "CASE"] {
+        select_project(&harness, key);
+    }
+    let searched: Vec<String> = requests_of(&fake, Call::Search)
+        .into_iter()
+        .map(|request| request.target)
+        .collect();
+    assert_eq!(searched, ["CASE", "CASE1", "OPS", "CASE"]);
+    assert_eq!(requests_of(&fake, Call::RunTransition), vec![]);
+    assert_eq!(saved_project(&harness).as_deref(), Some("CASE"));
+    assert!(
+        harness
+            .config
+            .saves()
+            .iter()
+            .all(|config| !format!("{config:?}").contains(TEST_TOKEN))
+    );
+}
+
+#[test]
+fn a_status_change_in_flight_survives_a_switch_and_shows_on_return() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    let held = fake.hold_on(Call::RunTransition, "CASE-3");
+    harness.send(Intent::SelectIssue {
+        key: "CASE-3".to_string(),
+    });
+    harness.send(Intent::PickStatus {
+        key: "CASE-3".to_string(),
+        status_id: "20001".to_string(),
+    });
+    select_project(&harness, "CASE1");
+    held.release();
+    harness.settle();
+    assert_eq!(requests_of(&fake, Call::RunTransition).len(), 1);
+    assert_eq!(requests_of(&fake, Call::ReadStatus).len(), 1);
+    assert_eq!(row_keys(&harness), ["CASE1-1"]);
+    assert!(main_view(&harness).pane.is_none());
+    let held = fake.hold_on(Call::Search, "CASE");
+    select_project(&harness, "CASE");
+    let shown = rows(&harness);
+    let row = shown.iter().find(|row| row.key == "CASE-3").unwrap();
+    assert_eq!(row.status, "In Progress");
+    held.release();
+    harness.settle();
+}
+
+#[test]
+fn a_404_on_the_configuration_read_shows_the_issues_error_under_the_new_header() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    fake.refuse_next_on(Call::CreatableTypes, "CASE1", 404);
+    select_project(&harness, "CASE1");
+    assert!(failed_text(&harness).contains("404"));
+    assert_eq!(current_projects(&harness), ["CASE1"]);
+    let header = main_view(&harness).header.unwrap();
+    assert_eq!(
+        (header.key.as_str(), header.name.as_str()),
+        ("CASE1", "Case Portal")
+    );
+}
+
+#[test]
+fn the_header_names_the_current_project_only_while_the_list_is_loaded() {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold(Call::Projects);
+    let harness = signed_in_to(&fake);
+    assert!(main_view(&harness).header.is_none());
+    held.release();
+    harness.settle();
+    let header = main_view(&harness).header.unwrap();
+    assert_eq!(
+        (header.key.as_str(), header.name.as_str()),
+        ("CASE", "Case Platform")
+    );
+    select_project(&harness, "OPS");
+    let header = main_view(&harness).header.unwrap();
+    assert_eq!(
+        (header.key.as_str(), header.name.as_str()),
+        ("OPS", "Operations")
+    );
 }

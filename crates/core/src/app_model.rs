@@ -11,11 +11,12 @@ use crate::config::DebugSession;
 use crate::copy;
 use crate::ports::{Account, Config, ConfigError, KeychainError, View};
 use crate::snapshot::{
-    Intent, IssuesState as IssuesShown, IssuesView, MainView, MessageKind, PaneBody, PaneView,
-    PickerOption, PickerView, ProjectEntry, ProjectsView, RowView, Screen, SignInView, Snapshot,
+    HeaderView, Intent, IssuesState as IssuesShown, IssuesView, MainView, MessageKind, PaneBody,
+    PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, RowView, Screen, SignInView,
+    Snapshot,
 };
 use crate::state::detail::{Pane, ReadState};
-use crate::state::issues::{IssuesLoad, IssuesState};
+use crate::state::issues::{IssueCache, IssuesLoad, IssuesState};
 use crate::state::messages::Messages;
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -167,6 +168,7 @@ pub struct AppModel {
     projects: ProjectsState,
     current: Option<String>,
     issues: Option<IssuesLoad>,
+    cache: IssueCache,
     pane: Option<Pane>,
     changes: Changes,
     messages: Messages,
@@ -194,6 +196,7 @@ impl AppModel {
             projects: ProjectsState::Loading,
             current: None,
             issues: None,
+            cache: IssueCache::default(),
             pane: None,
             changes: Changes::default(),
             messages: Messages::default(),
@@ -302,6 +305,7 @@ impl AppModel {
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
+        self.cache.clear();
         self.pane = None;
         self.pending = None;
         self.restore_project = None;
@@ -355,6 +359,7 @@ impl AppModel {
         self.projects = ProjectsState::Loading;
         self.current = None;
         self.issues = None;
+        self.cache.clear();
         self.pane = None;
         self.changes.clear();
         self.form.error = None;
@@ -680,10 +685,21 @@ impl AppModel {
         let generation = self.next_generation();
         self.current = Some(key.to_string());
         self.pane = None;
+        let (shown, state) = match self.cache.earlier(key) {
+            Some((earlier, page)) => (
+                Some(earlier),
+                IssuesState::Rows {
+                    rows: page.rows.clone(),
+                    more: page.more,
+                },
+            ),
+            None => (None, IssuesState::Loading),
+        };
         self.issues = Some(IssuesLoad {
             project: key.to_string(),
             generation,
-            state: IssuesState::Loading,
+            shown,
+            state,
         });
         vec![Cmd::LoadIssues {
             epoch: self.epoch,
@@ -716,19 +732,28 @@ impl AppModel {
         let Some(load) = self.issues.as_mut() else {
             return Vec::new();
         };
-        if load.project != project || load.generation != generation {
+        if load.project != project {
             return Vec::new();
         }
         match result {
             Err(error) => {
+                if load.generation != generation {
+                    return Vec::new();
+                }
+                load.shown = Some(generation);
                 load.state = IssuesState::Failed(copy::load_failed("issues", &error));
                 Vec::new()
             }
             Ok(page) => {
+                if load.shown.is_some_and(|shown| generation < shown) {
+                    return Vec::new();
+                }
+                load.shown = Some(generation);
                 load.state = IssuesState::Rows {
-                    rows: page.rows,
+                    rows: page.rows.clone(),
                     more: page.more,
                 };
+                self.cache.remember(project, generation, page);
                 self.persist_choice(project)
             }
         }
@@ -909,6 +934,7 @@ impl AppModel {
             Err(error) => self.toast(copy::unconfirmed(key, &error), MessageKind::Failure),
             Ok(read) => {
                 let status = read.fields.status;
+                self.cache.set_status(key, &status);
                 if let Some(IssuesLoad {
                     state: IssuesState::Rows { rows, .. },
                     ..
@@ -979,30 +1005,46 @@ impl AppModel {
             ),
         };
         let selected = self.pane.as_ref().map(|pane| pane.key.as_str());
-        let issues = self.issues.as_ref().map(|load| IssuesView {
-            project_key: load.project.clone(),
-            state: match &load.state {
-                IssuesState::Loading => IssuesShown::Loading,
-                IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
-                IssuesState::Rows { rows, .. } if rows.is_empty() => IssuesShown::Empty,
-                IssuesState::Rows { rows, more } => IssuesShown::Rows {
-                    rows: rows
-                        .iter()
-                        .map(|row| RowView {
-                            key: row.key.clone(),
-                            summary: row.fields.summary.clone(),
-                            status: self.shown_status(&row.key, &row.fields.status),
-                            selected: selected == Some(row.key.as_str()),
-                            saving: self.changes.get(&row.key).is_some(),
-                        })
-                        .collect(),
-                    more_than_page: *more,
+        let listed = matches!(self.projects, ProjectsState::Loaded(_));
+        let issues = self
+            .issues
+            .as_ref()
+            .filter(|_| listed)
+            .map(|load| IssuesView {
+                project_key: load.project.clone(),
+                state: match &load.state {
+                    IssuesState::Loading => IssuesShown::Loading,
+                    IssuesState::Failed(text) => IssuesShown::Failed(text.clone()),
+                    IssuesState::Rows { rows, .. } if rows.is_empty() => IssuesShown::Empty,
+                    IssuesState::Rows { rows, more } => IssuesShown::Rows {
+                        rows: rows
+                            .iter()
+                            .map(|row| RowView {
+                                key: row.key.clone(),
+                                summary: row.fields.summary.clone(),
+                                status: self.shown_status(&row.key, &row.fields.status),
+                                selected: selected == Some(row.key.as_str()),
+                                saving: self.changes.get(&row.key).is_some(),
+                            })
+                            .collect(),
+                        more_than_page: *more,
+                    },
                 },
-            },
-        });
+            });
         let pane = self.pane.as_ref().map(|pane| self.pane_view(pane));
+        let header = match (&self.projects, self.current.as_deref()) {
+            (ProjectsState::Loaded(list), Some(key)) => list
+                .iter()
+                .find(|project| project.key == key)
+                .map(|project| HeaderView {
+                    key: project.key.clone(),
+                    name: project.name.clone(),
+                }),
+            _ => None,
+        };
         MainView {
             projects,
+            header,
             issues,
             pane,
         }
@@ -1047,3 +1089,6 @@ impl AppModel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

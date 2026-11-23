@@ -1,0 +1,334 @@
+use jira_api::{
+    IssueRow, IssueStatus, IssueType, JiraError, LoopbackHttp, Project, RowFields, Site, Status,
+    StatusFields,
+};
+
+use super::{AppModel, IssuesPage, Msg};
+use crate::snapshot::{HeaderView, Intent, IssuesState as Shown, MainView, ProjectsView, Screen};
+
+fn status(name: &str) -> Status {
+    Status {
+        id: name.to_string(),
+        name: name.to_string(),
+        status_category: None,
+    }
+}
+
+fn row(key: &str, status_name: &str) -> IssueRow {
+    IssueRow {
+        key: key.to_string(),
+        fields: RowFields {
+            summary: format!("Summary of {key}"),
+            status: status(status_name),
+            issuetype: IssueType {
+                id: "1".to_string(),
+                name: "Task".to_string(),
+                hierarchy_level: None,
+                subtask: false,
+            },
+            priority: None,
+            assignee: None,
+            parent: None,
+            labels: Vec::new(),
+            updated: String::new(),
+        },
+    }
+}
+
+fn page(keys: &[&str]) -> IssuesPage {
+    IssuesPage {
+        rows: keys.iter().map(|key| row(key, "To Do")).collect(),
+        more: false,
+    }
+}
+
+fn project(key: &str, name: &str) -> Project {
+    Project {
+        id: key.to_string(),
+        key: key.to_string(),
+        name: name.to_string(),
+        style: None,
+        simplified: None,
+    }
+}
+
+fn projects() -> Vec<Project> {
+    vec![
+        project("A", "Alpha"),
+        project("B", "Bravo"),
+        project("C", "Charlie"),
+    ]
+}
+
+fn sign_in(model: &mut AppModel) {
+    let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
+    model.enter_main(site, "me@example.com".to_string(), false);
+    model.update(Msg::ProjectsLoaded {
+        epoch: model.epoch,
+        result: Ok(projects()),
+    });
+}
+
+fn model() -> AppModel {
+    let mut model = AppModel::new(None);
+    sign_in(&mut model);
+    model
+}
+
+fn answer_shows(model: &mut AppModel, project: &str, generation: u64, expected: &[&str]) {
+    answer(model, project, generation, page(expected));
+    assert_eq!(keys(model), expected);
+}
+
+fn answer(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) {
+    model.update(Msg::IssuesLoaded {
+        epoch: model.epoch,
+        project: project.to_string(),
+        generation,
+        result: Ok(page),
+    });
+}
+
+fn refuse(model: &mut AppModel, project: &str, generation: u64) {
+    model.update(Msg::IssuesLoaded {
+        epoch: model.epoch,
+        project: project.to_string(),
+        generation,
+        result: Err(JiraError::Status {
+            code: 500,
+            messages: Vec::new(),
+        }),
+    });
+}
+
+fn select(model: &mut AppModel, key: &str) {
+    model.update(Msg::Intent(Intent::SelectProject {
+        key: key.to_string(),
+    }));
+}
+
+fn main(model: &AppModel) -> MainView {
+    match model.snapshot().screen {
+        Screen::Main(view) => view,
+        other => panic!("expected the main screen, got {other:?}"),
+    }
+}
+
+fn shown(model: &AppModel) -> (String, Shown) {
+    let view = main(model).issues.unwrap();
+    (view.project_key, view.state)
+}
+
+fn keys(model: &AppModel) -> Vec<String> {
+    match shown(model).1 {
+        Shown::Rows { rows, .. } => rows.into_iter().map(|row| row.key).collect(),
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn statuses(model: &AppModel) -> Vec<String> {
+    match shown(model).1 {
+        Shown::Rows { rows, .. } => rows.into_iter().map(|row| row.status).collect(),
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_one() {
+    let mut model = AppModel::new(None);
+    let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
+    model.enter_main(site, "me@example.com".to_string(), false);
+    let loading = main(&model);
+    assert_eq!(loading.projects, ProjectsView::Loading);
+    assert_eq!(loading.header, None);
+    assert!(loading.issues.is_none());
+
+    model.update(Msg::ProjectsLoaded {
+        epoch: model.epoch,
+        result: Err(JiraError::Status {
+            code: 503,
+            messages: Vec::new(),
+        }),
+    });
+    let failed = main(&model);
+    assert!(matches!(failed.projects, ProjectsView::Failed(_)));
+    assert_eq!(failed.header, None);
+    assert!(failed.issues.is_none());
+
+    model.update(Msg::Intent(Intent::RetryProjects));
+    model.update(Msg::ProjectsLoaded {
+        epoch: model.epoch,
+        result: Ok(Vec::new()),
+    });
+    let none = main(&model);
+    assert_eq!(none.projects, ProjectsView::NoProject);
+    assert_eq!(none.header, None);
+    assert!(none.issues.is_none());
+
+    let loaded = main(&self::model());
+    assert!(matches!(loaded.projects, ProjectsView::Loaded(_)));
+    assert_eq!(
+        loaded.header,
+        Some(HeaderView {
+            key: "A".to_string(),
+            name: "Alpha".to_string(),
+        })
+    );
+    assert!(loaded.issues.is_some());
+}
+
+#[test]
+fn a_project_reload_hides_the_header_and_the_list_until_the_projects_answer() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    assert!(main(&model).header.is_some());
+    model.projects = crate::state::projects::ProjectsState::Loading;
+    let view = main(&model);
+    assert_eq!(view.header, None);
+    assert!(view.issues.is_none());
+}
+
+#[test]
+fn a_switch_leaves_nothing_of_the_previous_projects_list_state() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1", "A-2"]));
+    select(&mut model, "B");
+    assert_eq!(shown(&model), ("B".to_string(), Shown::Loading));
+
+    refuse(&mut model, "B", 2);
+    assert!(matches!(shown(&model), (_, Shown::Failed(_))));
+    select(&mut model, "A");
+    let (project, state) = shown(&model);
+    assert_eq!(project, "A");
+    assert!(matches!(state, Shown::Rows { .. }));
+    select(&mut model, "C");
+    assert_eq!(shown(&model), ("C".to_string(), Shown::Loading));
+
+    answer(&mut model, "C", 4, page(&[]));
+    assert_eq!(shown(&model), ("C".to_string(), Shown::Empty));
+    select(&mut model, "B");
+    assert_eq!(shown(&model), ("B".to_string(), Shown::Loading));
+}
+
+#[test]
+fn a_visited_project_with_an_empty_earlier_result_shows_the_empty_state_at_once() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&[]));
+    select(&mut model, "B");
+    select(&mut model, "A");
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Empty));
+}
+
+#[test]
+fn a_visited_project_shows_its_earlier_rows_while_the_refresh_is_out_and_then_the_refresh() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    select(&mut model, "B");
+    assert_eq!(shown(&model), ("B".to_string(), Shown::Loading));
+    select(&mut model, "A");
+    assert_eq!(keys(&model), ["A-1"]);
+    answer_shows(&mut model, "A", 3, &["A-1", "A-2"]);
+}
+
+#[test]
+fn a_failed_refresh_shows_the_error_and_keeps_the_earlier_rows_for_the_next_visit() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    select(&mut model, "B");
+    select(&mut model, "A");
+    refuse(&mut model, "A", 3);
+    assert!(matches!(shown(&model), (_, Shown::Failed(_))));
+    select(&mut model, "B");
+    select(&mut model, "A");
+    assert_eq!(keys(&model), ["A-1"]);
+}
+
+#[test]
+fn a_late_answer_for_a_project_the_user_left_changes_nothing_and_leaves_it_unvisited() {
+    for late in [Ok(page(&["A-1"])), Ok(page(&[])), Err(500)] {
+        let mut model = model();
+        select(&mut model, "B");
+        let before = main(&model);
+        match late {
+            Ok(page) => answer(&mut model, "A", 1, page),
+            Err(_) => refuse(&mut model, "A", 1),
+        }
+        assert_eq!(main(&model), before);
+        select(&mut model, "C");
+        select(&mut model, "A");
+        assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+    }
+}
+
+#[test]
+fn going_back_to_a_project_shows_its_first_answer_and_then_its_second() {
+    let mut model = model();
+    select(&mut model, "B");
+    select(&mut model, "A");
+    answer_shows(&mut model, "A", 1, &["A-1"]);
+    answer_shows(&mut model, "A", 3, &["A-1", "A-2"]);
+}
+
+#[test]
+fn going_back_to_a_project_drops_the_first_answer_when_the_second_landed_first() {
+    let mut model = model();
+    select(&mut model, "B");
+    select(&mut model, "A");
+    answer(&mut model, "A", 3, page(&["A-1", "A-2"]));
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    assert_eq!(keys(&model), ["A-1", "A-2"]);
+}
+
+#[test]
+fn a_failure_of_an_older_read_of_the_current_project_is_dropped() {
+    let mut model = model();
+    select(&mut model, "B");
+    select(&mut model, "A");
+    refuse(&mut model, "A", 1);
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+    answer(&mut model, "A", 3, page(&["A-1"]));
+    refuse(&mut model, "A", 1);
+    assert_eq!(keys(&model), ["A-1"]);
+}
+
+#[test]
+fn a_status_read_back_for_another_project_updates_only_its_cached_row() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1", "A-2"]));
+    select(&mut model, "B");
+    answer(&mut model, "B", 2, page(&["B-1"]));
+    model.update(Msg::StatusRead {
+        epoch: model.epoch,
+        key: "A-1".to_string(),
+        result: Ok(IssueStatus {
+            key: "A-1".to_string(),
+            fields: StatusFields {
+                status: status("Done"),
+                updated: String::new(),
+            },
+        }),
+    });
+    assert_eq!(statuses(&model), ["To Do"]);
+    assert_eq!(keys(&model), ["B-1"]);
+    select(&mut model, "A");
+    assert_eq!(statuses(&model), ["Done", "To Do"]);
+}
+
+#[test]
+fn signing_out_and_in_again_forgets_every_visited_project() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    sign_in(&mut model);
+    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
+}
+
+#[test]
+fn selecting_the_current_project_sends_no_read() {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    let cmds = model.update(Msg::Intent(Intent::SelectProject {
+        key: "A".to_string(),
+    }));
+    assert!(cmds.is_empty());
+    assert_eq!(keys(&model), ["A-1"]);
+}

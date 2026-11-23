@@ -337,7 +337,14 @@ impl Executor {
         loop {
             let page = self.race(api.projects_page(start)).await?;
             let count = u32::try_from(page.values.len()).unwrap_or(u32::MAX);
-            all.extend(page.values);
+            for project in page.values {
+                if all
+                    .iter()
+                    .all(|seen: &jira_api::Project| seen.key != project.key)
+                {
+                    all.push(project);
+                }
+            }
             start = start.saturating_add(count);
             let finished = count == 0
                 || page.is_last == Some(true)

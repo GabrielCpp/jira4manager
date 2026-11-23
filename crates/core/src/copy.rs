@@ -55,7 +55,7 @@ pub fn failure_detail(error: &JiraError) -> String {
     match error {
         JiraError::Status { code, .. } => format!("HTTP {code}"),
         JiraError::Unreachable | JiraError::NoSuchHost => COULD_NOT_REACH.to_string(),
-        JiraError::Decode(_) => "Jira's answer could not be read".to_string(),
+        JiraError::Decode(_) => "HTTP 200, Jira's answer could not be read".to_string(),
     }
 }
 
