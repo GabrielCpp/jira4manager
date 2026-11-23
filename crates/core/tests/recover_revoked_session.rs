@@ -456,3 +456,27 @@ fn the_next_sign_in_carries_nothing_of_the_revoked_session() {
     assert!(!row.saving);
     assert!(!row.selected);
 }
+
+#[test]
+fn no_timed_message_returns_after_the_401_or_the_late_answer_of_a_change() {
+    let harness = signed_in();
+    let confirmation = message(&harness).unwrap();
+    assert_eq!(confirmation.kind, MessageKind::Confirmation);
+    select(&harness, KEY);
+    harness.settle();
+    let held = harness.jira.hold_on(Call::RunTransition, KEY);
+    pick(&harness, KEY);
+    harness.settle_until(|_| !requests_of(&harness.jira, Call::RunTransition).is_empty());
+    harness.jira.refuse_next_on(Call::ReadIssue, "CASE-2", 401);
+    select(&harness, "CASE-2");
+    assert_revoked_screen(&harness);
+    harness.advance(Duration::from_millis(4200));
+    assert_revoked_screen(&harness);
+    harness.jira.refuse_writes(409);
+    held.release();
+    harness.settle();
+    assert_revoked_screen(&harness);
+    harness.jira.accept_writes();
+    sign_in_again(&harness);
+    assert_eq!(message(&harness), Some(confirmation));
+}
