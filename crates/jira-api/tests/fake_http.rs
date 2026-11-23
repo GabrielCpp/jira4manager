@@ -403,3 +403,49 @@ async fn agile_routes_describe_the_boards() {
     let (status, _) = send(&app, "GET", "/rest/agile/1.0/board/2/sprint", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn project_search_answers_400_unless_it_has_the_contract_shape() {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    let base = "/rest/api/3/project/search";
+    for query in [
+        "startAt=0&maxResults=100",
+        "startAt=0&maxResults=100&orderBy=key",
+        "startAt=0&maxResults=200&orderBy=name",
+        "startAt=0&maxResults=0&orderBy=name",
+        "startAt=0&orderBy=name",
+        "orderBy=name&maxResults=100",
+        "startAt=-1&maxResults=100&orderBy=name",
+        "startAt=0&maxResults=100&orderBy=name&query=zulu",
+    ] {
+        let (status, _) = send(&app, "GET", &format!("{base}?{query}"), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    assert_eq!(fake.requests().len(), 0);
+    for query in [
+        "maxResults=1&orderBy=name&startAt=0",
+        "startAt=200&maxResults=100&orderBy=name",
+        "startAt=0&maxResults=100&orderBy=NAME",
+        "startAt=0&maxResults=100&orderBy=%20name%20",
+    ] {
+        let (status, _) = send(&app, "GET", &format!("{base}?{query}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn alpha_to_zulu_lists_alpha_first_and_zulu_alone_on_page_three() {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    let page = |start: u32| {
+        format!("/rest/api/3/project/search?startAt={start}&maxResults=100&orderBy=name")
+    };
+    let (_, first) = send(&app, "GET", &page(0), None).await;
+    let (_, third) = send(&app, "GET", &page(200), None).await;
+    assert_eq!(first["values"][0]["key"], json!("ALPHA"));
+    assert_eq!(first["isLast"], json!(false));
+    assert_eq!(third["values"].as_array().unwrap().len(), 1);
+    assert_eq!(third["values"][0]["name"], json!("Zulu Unit"));
+    assert_eq!(third["isLast"], json!(true));
+}

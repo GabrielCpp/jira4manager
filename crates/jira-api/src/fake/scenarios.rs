@@ -1,12 +1,13 @@
 use serde_json::{Value, json};
 
 use super::FakeJira;
-use super::world::{MANAGER_ID, Offer, generated_project};
+use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, generated_project};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, rich-description=<issue>, no-description=<issue>, \
-duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>]";
+duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
+alpha-to-zulu";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -32,6 +33,20 @@ pub fn with_projects(fake: &FakeJira, count: usize) {
     fake.with_world(|world| {
         world.issues.clear();
         world.projects = (1..=count).map(generated_project).collect();
+    });
+}
+
+pub fn alpha_to_zulu(fake: &FakeJira) {
+    fake.with_world(|world| {
+        world.issues.clear();
+        let mut projects = vec![ProjectDef::new("ALPHA", "Alpha Desk", 1, Profile::Ops)];
+        projects.extend((1..=199).map(generated_project));
+        projects.push(ProjectDef::new("ZULU", "Zulu Unit", 2, Profile::Ops));
+        world.projects = projects;
+        for key in ["ALPHA", "ZULU"] {
+            let initial = world.initial_status(key);
+            world.add_issue(key, "Task", "Open issue", initial, "Medium");
+        }
     });
 }
 
@@ -280,6 +295,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "browses-nothing" => {
             bare(name, arg)?;
             browses_nothing(fake);
+        }
+        "alpha-to-zulu" => {
+            bare(name, arg)?;
+            alpha_to_zulu(fake);
         }
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

@@ -88,6 +88,14 @@ fn number(query: &[(String, String)], name: &str) -> Option<u32> {
     param(query, name).and_then(|v| v.parse().ok())
 }
 
+fn project_search_shape_ok(query: &[(String, String)]) -> bool {
+    let known = ["startAt", "maxResults", "orderBy"];
+    query.iter().all(|(key, _)| known.contains(&key.as_str()))
+        && number(query, "startAt").is_some()
+        && number(query, "maxResults").is_some_and(|size| (1..=100).contains(&size))
+        && param(query, "orderBy").is_some_and(|order| order.trim().eq_ignore_ascii_case("name"))
+}
+
 fn json_body(bytes: &Bytes) -> Result<Value, Refusal> {
     serde_json::from_slice(bytes).map_err(|_| Refusal::new(400, BAD_PAYLOAD))
 }
@@ -177,14 +185,18 @@ async fn route(
                 .await
         }
         ("GET", ["rest", "api", "3", "project", "search"]) => {
-            fake.run(Some(Call::Projects), "", raw_query, false, |w| {
-                w.search_projects(
-                    number(query, "startAt"),
-                    number(query, "maxResults"),
-                    param(query, "orderBy"),
-                )
-            })
-            .await
+            if project_search_shape_ok(query) {
+                fake.run(Some(Call::Projects), "", raw_query, false, |w| {
+                    w.search_projects(
+                        number(query, "startAt"),
+                        number(query, "maxResults"),
+                        param(query, "orderBy"),
+                    )
+                })
+                .await
+            } else {
+                Err(bad_payload())
+            }
         }
         ("GET", ["rest", "api", "3", "issue", "createmeta", key, "issuetypes"]) => {
             fake.run(Some(Call::CreatableTypes), key, raw_query, false, |w| {

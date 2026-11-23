@@ -92,6 +92,48 @@ async fn projects_page_asks_by_name_with_the_offset() {
 }
 
 #[tokio::test]
+async fn projects_page_sends_only_the_offset_the_page_size_and_the_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/search"))
+        .respond_with(json_answer("session/projects-page-2.json"))
+        .mount(&server)
+        .await;
+
+    client_for(&server).projects_page(200).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let mut query: Vec<(String, String)> = requests[0]
+        .url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    query.sort();
+    assert_eq!(
+        query,
+        [
+            ("maxResults".to_string(), "100".to_string()),
+            ("orderBy".to_string(), "name".to_string()),
+            ("startAt".to_string(), "200".to_string()),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn projects_page_a_429_that_stays_is_returned_as_a_429() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/search"))
+        .respond_with(rate_limited())
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).projects_page(0).await.unwrap_err();
+
+    assert_eq!(error.status_code(), Some(429));
+}
+
+#[tokio::test]
 async fn creatable_types_reads_createmeta_and_the_hierarchy_level() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
