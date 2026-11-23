@@ -117,6 +117,13 @@ fn filters_offered_types_are_chips_in_their_own_names_and_nothing_is_fetched(
     let after_open = counts(&ui);
     let names: Vec<String> = chips(&mut ui).into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["All types", "Bug", "incident", "2nd line"]);
+    let letters: Vec<String> = ui
+        .within("issues-filters")
+        .into_iter()
+        .filter(|node| node.id.starts_with("issues-letter-"))
+        .map(|node| node.label)
+        .collect();
+    assert_eq!(letters, ["A", "B", "I", "2"]);
     ui.redraw();
     assert_eq!(counts(&ui), after_open);
 }
@@ -163,6 +170,7 @@ fn filters_the_box_carries_its_label_and_the_slash_hint(cx: &mut TestAppContext)
     assert_eq!(node.role, Role::TextInput);
     assert_eq!(ui.filter_placeholder(), copy::FILTER_PLACEHOLDER);
     assert_eq!(ui.filter_value(), "");
+    assert_eq!(ui.node("issues-filter-hint").label, "/");
 }
 
 #[gpui::test]

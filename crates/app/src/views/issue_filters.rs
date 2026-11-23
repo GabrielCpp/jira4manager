@@ -10,7 +10,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
-use crate::widgets::{button, region, text_input};
+use crate::widgets::{button, note, region, text_input};
 
 pub fn clear_and_focus(
     handle: &Rc<CoreHandle>,
@@ -33,7 +33,8 @@ fn chip_id(chip: &TypeChip) -> String {
 
 fn letter(chip: &TypeChip, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    div()
+    let id = format!("issues-letter-{}", chip_id(chip));
+    note(&id, Role::Label, &chip.letter)
         .w(px(20.))
         .h(px(20.))
         .flex()
@@ -43,7 +44,6 @@ fn letter(chip: &TypeChip, cx: &App) -> impl IntoElement {
         .text_xs()
         .bg(theme.muted)
         .text_color(theme.foreground)
-        .child(chip.letter.clone())
 }
 
 fn type_chip(
@@ -97,10 +97,9 @@ pub fn render(
                 ),
             )
             .child(
-                div()
+                note("issues-filter-hint", Role::Label, strings::FILTER_KEY_HINT)
                     .text_xs()
-                    .text_color(crate::widgets::quiet_text(false, cx))
-                    .child(strings::FILTER_KEY_HINT),
+                    .text_color(crate::widgets::quiet_text(false, cx)),
             ),
     );
     if let Some(clear) = filters.clear {
