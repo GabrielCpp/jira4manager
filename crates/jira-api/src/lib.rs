@@ -5,6 +5,7 @@ mod http;
 mod model;
 mod ordered;
 mod port;
+mod time;
 
 #[cfg(feature = "fake")]
 pub mod fake;
@@ -16,6 +17,7 @@ pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
     CreatableTypes, DetailFields, IssueDetail, IssueRow, IssueStatus, IssueType, Myself, ParentRef,
     Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Status, StatusCategory,
-    StatusFields, Transition, Transitions,
+    StatusFields, Transition, Transitions, TypeStatuses,
 };
-pub use port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
+pub use port::{EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
+pub use time::parse_jira_time;

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::jql::{self, Field, JqlError, Order, OrderField, Query};
+use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
 pub const MANAGER_NAME: &str = "Ana Ruiz";
@@ -18,7 +19,7 @@ const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
 const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
-const BASE: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
+pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
 const PRIORITIES: [(&str, &str); 5] = [
     ("1", "Highest"),
@@ -272,32 +273,9 @@ fn schema_of(k: &Kind) -> Value {
     Value::Object(map)
 }
 
-const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
 #[must_use]
 pub fn format_time(offset: i64) -> String {
-    let stamp = BASE + offset;
+    let stamp = FAKE_EPOCH + offset;
     let (year, month, day) = civil_from_days(stamp.div_euclid(86_400));
     let secs = stamp.rem_euclid(86_400);
     format!(
@@ -550,6 +528,8 @@ pub struct ProjectDef {
     pub name: String,
     pub ordinal: u32,
     pub profile: Profile,
+    extra_statuses: Vec<(String, String)>,
+    hidden_statuses: Vec<String>,
 }
 
 impl ProjectDef {
@@ -560,7 +540,22 @@ impl ProjectDef {
             name: name.to_owned(),
             ordinal,
             profile,
+            extra_statuses: Vec::new(),
+            hidden_statuses: Vec::new(),
         }
+    }
+
+    fn flow(&self) -> Vec<(&str, &str)> {
+        self.profile
+            .flow()
+            .iter()
+            .copied()
+            .chain(
+                self.extra_statuses
+                    .iter()
+                    .map(|(name, category)| (name.as_str(), category.as_str())),
+            )
+            .collect()
     }
 
     fn id(&self) -> String {
@@ -595,17 +590,12 @@ impl ProjectDef {
     }
 
     fn status_id(&self, status: &str) -> Option<String> {
-        let at = self
-            .profile
-            .flow()
-            .iter()
-            .position(|(name, _)| *name == status)?;
+        let at = self.flow().iter().position(|(name, _)| *name == status)?;
         Some((20_000 + self.ordinal * 10 + u32::try_from(at).ok()?).to_string())
     }
 
     fn status(&self, status: &str) -> Value {
         let category = self
-            .profile
             .flow()
             .iter()
             .find(|(name, _)| *name == status)
@@ -1077,6 +1067,50 @@ impl World {
         }))
     }
 
+    pub fn project_statuses(&self, key: &str) -> Outcome {
+        let def = self.project(key).ok_or_else(|| missing_project(key))?;
+        let statuses: Vec<Value> = def
+            .flow()
+            .iter()
+            .filter(|(name, _)| !def.hidden_statuses.iter().any(|hidden| hidden == name))
+            .map(|(name, _)| def.status(name))
+            .collect();
+        let entries: Vec<Value> = TYPES
+            .iter()
+            .filter(|(_, level)| *level >= 0 || self.subtasks)
+            .map(|(name, level)| {
+                json!({
+                    "id": def.type_id(name).unwrap_or_default(),
+                    "name": name,
+                    "subtask": *level < 0,
+                    "statuses": statuses,
+                })
+            })
+            .collect();
+        ok(Value::Array(entries))
+    }
+
+    pub fn add_status(&mut self, project: &str, name: &str, category: &str) {
+        if let Some(def) = self
+            .projects
+            .iter_mut()
+            .find(|p| p.key.eq_ignore_ascii_case(project))
+        {
+            def.extra_statuses
+                .push((name.to_owned(), category.to_owned()));
+        }
+    }
+
+    pub fn hide_status(&mut self, project: &str, name: &str) {
+        if let Some(def) = self
+            .projects
+            .iter_mut()
+            .find(|p| p.key.eq_ignore_ascii_case(project))
+        {
+            def.hidden_statuses.push(name.to_owned());
+        }
+    }
+
     fn allowed_values(def: &ProjectDef, label: &str) -> Option<Vec<Value>> {
         let named = |list: &[&str], base: usize| -> Vec<Value> {
             list.iter()
@@ -1176,7 +1210,6 @@ impl World {
                 }),
                 Field::StatusCategory => {
                     let category = def
-                        .profile
                         .flow()
                         .iter()
                         .find(|(name, _)| *name == issue.status)
@@ -1202,12 +1235,7 @@ impl World {
     fn compare(&self, a: &IssueRec, b: &IssueRec, order: Order) -> Ordering {
         let position = |issue: &IssueRec| {
             self.project(&issue.project)
-                .and_then(|d| {
-                    d.profile
-                        .flow()
-                        .iter()
-                        .position(|(n, _)| *n == issue.status)
-                })
+                .and_then(|d| d.flow().iter().position(|(n, _)| *n == issue.status))
                 .unwrap_or(0)
         };
         let ord = match order.field {
@@ -1354,8 +1382,7 @@ impl World {
         let Some(def) = self.project(&issue.project) else {
             return Vec::new();
         };
-        def.profile
-            .flow()
+        def.flow()
             .iter()
             .enumerate()
             .filter(|(_, (name, _))| {
@@ -1826,7 +1853,6 @@ impl World {
     pub fn board_configuration(&self, id: &str) -> Outcome {
         let def = self.board(id)?;
         let columns: Vec<Value> = def
-            .profile
             .flow()
             .iter()
             .map(|(name, _)| json!({"name": name, "statuses": [{"id": def.status_id(name)}]}))

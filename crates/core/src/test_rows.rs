@@ -14,12 +14,12 @@ pub fn row_with(key: &str, summary: &str, status_name: &str) -> IssueRow {
         fields: RowFields {
             summary: summary.to_string(),
             status: status(status_name),
-            issuetype: IssueType {
+            issuetype: Some(IssueType {
                 id: "1".to_string(),
                 name: "Task".to_string(),
                 hierarchy_level: None,
                 subtask: false,
-            },
+            }),
             priority: None,
             assignee: None,
             parent: None,

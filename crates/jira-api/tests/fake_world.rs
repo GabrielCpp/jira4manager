@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jira_api::fake::world::World;
 use jira_api::fake::{Call, FakeJira, ScreenKind, scenarios};
-use jira_api::{JiraApi, JiraError, OpenIssuesQuery};
+use jira_api::{IssueQuery, JiraApi, JiraError, Scope};
 use serde_json::{Value, json};
 
 fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
@@ -751,8 +751,9 @@ async fn the_port_reads_the_world() {
         .collect();
     let page = fake
         .search_page(
-            &OpenIssuesQuery {
+            &IssueQuery {
                 project_key: "CASE".to_owned(),
+                scope: Scope::Open,
                 type_ids: ids,
             },
             None,
@@ -880,10 +881,11 @@ async fn a_delay_over_thirty_seconds_never_answers() {
     assert!(waited.is_err());
 }
 
-fn open_query(fake: &FakeJira) -> OpenIssuesQuery {
+fn open_query(fake: &FakeJira) -> IssueQuery {
     scenarios::with_open_issues(fake, "CASE", 250);
-    OpenIssuesQuery {
+    IssueQuery {
         project_key: "CASE".to_owned(),
+        scope: Scope::Open,
         type_ids: fake.with_world(|world| {
             body(world.creatable_types("CASE", None, None))["issueTypes"]
                 .as_array()
@@ -969,4 +971,157 @@ async fn a_refused_search_with_status_429_is_a_rate_limit_without_a_wait() {
     let error = fake.search_page(&query, None).await.unwrap_err();
 
     assert_eq!(error, JiraError::RateLimited { retry_after: None });
+}
+
+fn status_names(world: &World, project: &str, type_at: usize) -> Vec<(String, String)> {
+    let body = body(world.project_statuses(project));
+    body[type_at]["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap().to_owned(),
+                s["statusCategory"]["key"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_statuses_read_matches_the_checked_in_fixture() {
+    let world = World::mockup();
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(format!(
+            "{}/fixtures/jira/configuration/project-statuses-categories.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(body(world.project_statuses("CASE")), fixture);
+}
+
+#[test]
+fn the_statuses_read_has_one_entry_per_type_and_leaves_sub_tasks_out_until_enabled() {
+    let mut world = World::mockup();
+    let names = |world: &World| -> Vec<String> {
+        body(world.project_statuses("CASE"))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(names(&world), ["Bug", "Story", "Task", "Epic"]);
+    world.subtasks = true;
+    assert_eq!(names(&world), ["Bug", "Story", "Task", "Epic", "Sub-task"]);
+}
+
+#[test]
+fn the_statuses_read_of_an_unknown_project_is_a_404() {
+    let refusal = World::mockup().project_statuses("NOPE").unwrap_err();
+
+    assert_eq!(refusal.status, 404);
+}
+
+#[test]
+fn an_added_status_is_listed_and_a_hidden_one_is_not_but_both_keep_their_issues() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_wont_do(&fake, "CASE");
+    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
+
+    fake.with_world(|world| {
+        let listed = status_names(world, "CASE", 0);
+        assert!(listed.contains(&("Won't do".to_owned(), "done".to_owned())));
+        assert!(!listed.iter().any(|(name, _)| name == "Blocked"));
+        let on_issues: Vec<_> = world.issues.iter().map(|i| i.status.as_str()).collect();
+        assert!(on_issues.contains(&"Blocked"));
+        assert!(on_issues.contains(&"Won't do"));
+    });
+}
+
+#[tokio::test]
+async fn a_hidden_status_still_counts_as_open_and_a_wont_do_as_done() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 1);
+    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
+    scenarios::with_wont_do(&fake, "CASE");
+    let ids = fake.with_world(|world| {
+        body(world.creatable_types("CASE", None, None))["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["hierarchyLevel"] == 0)
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    });
+    let query = |scope| IssueQuery::new("CASE", &ids, scope);
+
+    let open = fake.search_page(&query(Scope::Open), None).await.unwrap();
+    let done = fake
+        .search_page(&query(Scope::DoneRecent), None)
+        .await
+        .unwrap();
+
+    let statuses = |page: &jira_api::SearchPage| -> Vec<String> {
+        page.issues
+            .iter()
+            .map(|i| i.fields.status.name.clone())
+            .collect()
+    };
+    assert!(statuses(&open).contains(&"Blocked".to_owned()));
+    assert_eq!(statuses(&done), ["Won't do"]);
+}
+
+#[tokio::test]
+async fn a_priorityless_issue_sorts_after_every_prioritised_one() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 3);
+    scenarios::with_priorityless_issue(&fake, "CASE");
+    let ids = fake.with_world(|world| {
+        body(world.creatable_types("CASE", None, None))["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["hierarchyLevel"] == 0)
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    });
+
+    let page = fake
+        .search_page(&IssueQuery::new("CASE", &ids, Scope::Open), None)
+        .await
+        .unwrap();
+
+    let last = page.issues.last().unwrap();
+    assert_eq!(last.fields.summary, "Triage the inbox");
+    assert!(last.fields.priority.is_none());
+    assert!(page.issues[..3].iter().all(|i| i.fields.priority.is_some()));
+}
+
+#[tokio::test]
+async fn an_epic_search_returns_only_the_summary_and_status_fields() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_epic(&fake, "CASE");
+    let epic_id = fake.with_world(|world| {
+        body(world.creatable_types("CASE", None, None))["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["hierarchyLevel"] == 1)
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .unwrap()
+    });
+
+    let page = fake
+        .search_page(&IssueQuery::new("CASE", &[epic_id], Scope::Epics), None)
+        .await
+        .unwrap();
+
+    assert_eq!(page.issues.len(), 1);
+    assert_eq!(page.issues[0].fields.summary, "Case intake overhaul");
+    assert!(page.issues[0].fields.priority.is_none());
 }

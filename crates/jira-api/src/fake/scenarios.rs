@@ -5,7 +5,8 @@ use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, generated_project};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
-done-issue=<project>, rich-description=<issue>, no-description=<issue>, \
+done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
+priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 alpha-to-zulu, omega";
 
@@ -148,6 +149,31 @@ pub fn with_epic(fake: &FakeJira, project: &str) {
     fake.with_world(|world| {
         let initial = world.initial_status(project);
         world.add_issue(project, "Epic", "Case intake overhaul", initial, "Medium");
+    });
+}
+
+pub fn with_unlisted_status(fake: &FakeJira, project: &str, status: &str) {
+    fake.with_world(|world| {
+        world.add_status(project, status, "indeterminate");
+        world.hide_status(project, status);
+        world.add_issue(project, "Task", "Waiting on a vendor", status, "Medium");
+    });
+}
+
+pub fn with_wont_do(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        world.add_status(project, "Won't do", "done");
+        world.add_issue(project, "Task", "Drop the legacy export", "Won't do", "Low");
+    });
+}
+
+pub fn with_priorityless_issue(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        let initial = world.initial_status(project);
+        let key = world.add_issue(project, "Task", "Triage the inbox", initial, "Medium");
+        if let Some(issue) = world.issue_mut(&key) {
+            issue.priority = None;
+        }
     });
 }
 
@@ -328,6 +354,9 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "subtask" => with_subtask(fake, project(fake, name, arg)?),
         "epic" => with_epic(fake, project(fake, name, arg)?),
         "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
+        "unlisted-status" => with_unlisted_status(fake, project(fake, name, arg)?, "Blocked"),
+        "wont-do" => with_wont_do(fake, project(fake, name, arg)?),
+        "priorityless-issue" => with_priorityless_issue(fake, project(fake, name, arg)?),
         "rich-description" => {
             with_rich_description(fake, issue(fake, name, arg)?, rich_document());
         }

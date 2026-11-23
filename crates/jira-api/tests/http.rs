@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    Credentials, HttpJira, JiraApi, JiraError, LoopbackHttp, NoSuchHost, OpenIssuesQuery, Site,
+    Credentials, HttpJira, IssueQuery, JiraApi, JiraError, LoopbackHttp, NoSuchHost, Scope, Site,
     Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -184,8 +184,9 @@ async fn search_page_posts_the_open_issues_jql() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = OpenIssuesQuery {
+    let query = IssueQuery {
         project_key: "CASE".into(),
+        scope: Scope::Open,
         type_ids: vec!["10004".into(), "10005".into(), "10006".into()],
     };
 
@@ -217,8 +218,9 @@ async fn search_page_an_empty_last_page_does_not_continue() {
         .respond_with(json_answer("issues/search-empty.json"))
         .mount(&server)
         .await;
-    let query = OpenIssuesQuery {
+    let query = IssueQuery {
         project_key: "OPS".into(),
+        scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
 
@@ -652,8 +654,9 @@ async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
         .respond_with(rate_limited())
         .mount(&server)
         .await;
-    let query = OpenIssuesQuery {
+    let query = IssueQuery {
         project_key: "CASE".into(),
+        scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
 
@@ -687,8 +690,9 @@ async fn search_page_sends_the_token_with_the_same_jql_size_and_fields() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = OpenIssuesQuery {
+    let query = IssueQuery {
         project_key: "CASE".into(),
+        scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
 
@@ -742,8 +746,9 @@ async fn a_429_carries_its_wait_only_for_a_whole_number_of_seconds_up_to_30() {
             .respond_with(answer)
             .mount(&server)
             .await;
-        let query = OpenIssuesQuery {
+        let query = IssueQuery {
             project_key: "CASE".into(),
+            scope: Scope::Open,
             type_ids: vec!["1".into()],
         };
 
@@ -809,6 +814,126 @@ async fn myself_a_429_without_retry_after_is_returned_at_once() {
 
     assert_eq!(error.status_code(), Some(429));
     assert_eq!(count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn project_statuses_reads_each_type_and_keeps_a_missing_category_as_none() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/CASE/statuses"))
+        .and(header("authorization", basic().as_str()))
+        .respond_with(json_answer("configuration/project-statuses.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).project_statuses("CASE").await.unwrap();
+
+    let shape: Vec<_> = types
+        .iter()
+        .map(|t| {
+            (
+                t.id.as_str(),
+                t.name.as_str(),
+                t.subtask,
+                t.statuses
+                    .iter()
+                    .map(|s| (s.name.as_str(), s.status_category.is_some()))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (
+                "3",
+                "Task",
+                false,
+                vec![("In Progress", false), ("Closed", false)]
+            ),
+            ("1", "Bug", false, vec![("In Progress", false)]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn project_statuses_decodes_the_category_key_the_fake_world_answers() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/CASE/statuses"))
+        .respond_with(json_answer(
+            "configuration/project-statuses-categories.json",
+        ))
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).project_statuses("CASE").await.unwrap();
+
+    let bug = &types[0];
+    assert_eq!(bug.name, "Bug");
+    let categories: Vec<_> = bug
+        .statuses
+        .iter()
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.status_category.as_ref().unwrap().key.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        categories,
+        [
+            ("To Do", "new"),
+            ("In Progress", "indeterminate"),
+            ("In Review", "indeterminate"),
+            ("Done", "done"),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_statuses_retries_a_429_up_to_the_fourth_attempt() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/CASE/statuses"))
+        .respond_with(rate_limited())
+        .up_to_n_times(3)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/project/CASE/statuses"))
+        .respond_with(json_answer("configuration/project-statuses.json"))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server).project_statuses("CASE").await.unwrap();
+
+    assert_eq!(types.len(), 2);
+    assert_eq!(count(&server).await, 4);
+}
+
+#[tokio::test]
+async fn search_page_asks_an_epic_scope_for_the_summary_and_status_only() {
+    let server = MockServer::start().await;
+    let expected = json!({
+        "jql": "project = CASE AND issuetype in (7) ORDER BY updated DESC",
+        "maxResults": 100,
+        "fields": ["summary", "status"],
+    });
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(expected))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let query = IssueQuery::new("CASE", &["7".to_owned()], Scope::Epics);
+
+    client_for(&server).search_page(&query, None).await.unwrap();
 }
 
 #[derive(Clone, Default)]

@@ -33,6 +33,12 @@ impl JiraError {
     }
 
     #[must_use]
+    pub fn reason(&self) -> Option<&'static str> {
+        let code = self.status_code()?;
+        reqwest::StatusCode::from_u16(code).ok()?.canonical_reason()
+    }
+
+    #[must_use]
     pub fn status_code(&self) -> Option<u16> {
         match self {
             Self::Status { code, .. } => Some(*code),

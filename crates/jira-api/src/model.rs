@@ -73,6 +73,17 @@ pub struct Status {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeStatuses {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub subtask: bool,
+    #[serde(default)]
+    pub statuses: Vec<Status>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Priority {
     pub id: String,
     pub name: String,
@@ -88,7 +99,8 @@ pub struct RowFields {
     #[serde(default)]
     pub summary: String,
     pub status: Status,
-    pub issuetype: IssueType,
+    #[serde(default)]
+    pub issuetype: Option<IssueType>,
     #[serde(default)]
     pub priority: Option<Priority>,
     #[serde(default)]
@@ -99,6 +111,13 @@ pub struct RowFields {
     pub labels: Vec<String>,
     #[serde(default)]
     pub updated: String,
+}
+
+impl RowFields {
+    #[must_use]
+    pub fn updated_at(&self) -> Option<i64> {
+        crate::time::parse_jira_time(&self.updated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

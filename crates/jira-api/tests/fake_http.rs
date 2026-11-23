@@ -483,3 +483,66 @@ async fn alpha_to_zulu_lists_alpha_first_and_zulu_alone_on_page_three() {
     assert_eq!(third["values"][0]["name"], json!("Zulu Unit"));
     assert_eq!(third["isLast"], json!(true));
 }
+
+#[tokio::test]
+async fn the_statuses_route_answers_each_type_with_its_categories() {
+    let (fake, app) = app();
+
+    let (status, body) = send(&app, "GET", "/rest/api/3/project/CASE/statuses", None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let entries = body.as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    let names: Vec<_> = entries[0]["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap(),
+                s["statusCategory"]["key"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("To Do", "new"),
+            ("In Progress", "indeterminate"),
+            ("In Review", "indeterminate"),
+            ("Done", "done"),
+        ]
+    );
+    let calls: Vec<_> = fake
+        .requests()
+        .iter()
+        .map(|r| (r.call, r.target.clone()))
+        .collect();
+    assert_eq!(calls, [(Call::ProjectStatuses, "CASE".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_statuses_route_answers_404_for_an_unknown_project_and_401_when_revoked() {
+    let (fake, app) = app();
+
+    let (status, body) = send(&app, "GET", "/rest/api/3/project/NOPE/statuses", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        body["errorMessages"][0]
+            .as_str()
+            .unwrap()
+            .contains("No project")
+    );
+
+    fake.revoke();
+    let (status, text) = send_with(
+        &app,
+        Some(basic("fake-jira-token")),
+        "GET",
+        "/rest/api/3/project/CASE/statuses",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(text, "");
+}

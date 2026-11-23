@@ -198,6 +198,12 @@ async fn route(
                 Err(bad_payload())
             }
         }
+        ("GET", ["rest", "api", "3", "project", key, "statuses"]) => {
+            fake.run(Some(Call::ProjectStatuses), key, raw_query, false, |w| {
+                w.project_statuses(key)
+            })
+            .await
+        }
         ("GET", ["rest", "api", "3", "issue", "createmeta", key, "issuetypes"]) => {
             fake.run(Some(Call::CreatableTypes), key, raw_query, false, |w| {
                 w.creatable_types(key, number(query, "startAt"), number(query, "maxResults"))
@@ -233,7 +239,12 @@ async fn route(
                 Err(refusal) => return Some(Err(refusal)),
             };
             let target = project_of(&args.jql);
-            fake.run(Some(Call::Search), &target, &args.jql, false, |w| {
+            let call = if args.jql.contains("statusCategory") {
+                Call::Search
+            } else {
+                Call::SearchEpics
+            };
+            fake.run(Some(call), &target, &args.jql, false, |w| {
                 w.search(
                     &args.jql,
                     args.max_results,

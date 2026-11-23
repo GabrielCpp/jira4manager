@@ -1,0 +1,142 @@
+[
+  {
+    "id": "10100",
+    "name": "Bug",
+    "statuses": [
+      {
+        "id": "20000",
+        "name": "To Do",
+        "statusCategory": {
+          "key": "new"
+        }
+      },
+      {
+        "id": "20001",
+        "name": "In Progress",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20002",
+        "name": "In Review",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20003",
+        "name": "Done",
+        "statusCategory": {
+          "key": "done"
+        }
+      }
+    ],
+    "subtask": false
+  },
+  {
+    "id": "10101",
+    "name": "Story",
+    "statuses": [
+      {
+        "id": "20000",
+        "name": "To Do",
+        "statusCategory": {
+          "key": "new"
+        }
+      },
+      {
+        "id": "20001",
+        "name": "In Progress",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20002",
+        "name": "In Review",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20003",
+        "name": "Done",
+        "statusCategory": {
+          "key": "done"
+        }
+      }
+    ],
+    "subtask": false
+  },
+  {
+    "id": "10102",
+    "name": "Task",
+    "statuses": [
+      {
+        "id": "20000",
+        "name": "To Do",
+        "statusCategory": {
+          "key": "new"
+        }
+      },
+      {
+        "id": "20001",
+        "name": "In Progress",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20002",
+        "name": "In Review",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20003",
+        "name": "Done",
+        "statusCategory": {
+          "key": "done"
+        }
+      }
+    ],
+    "subtask": false
+  },
+  {
+    "id": "10103",
+    "name": "Epic",
+    "statuses": [
+      {
+        "id": "20000",
+        "name": "To Do",
+        "statusCategory": {
+          "key": "new"
+        }
+      },
+      {
+        "id": "20001",
+        "name": "In Progress",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20002",
+        "name": "In Review",
+        "statusCategory": {
+          "key": "indeterminate"
+        }
+      },
+      {
+        "id": "20003",
+        "name": "Done",
+        "statusCategory": {
+          "key": "done"
+        }
+      }
+    ],
+    "subtask": false
+  }
+]

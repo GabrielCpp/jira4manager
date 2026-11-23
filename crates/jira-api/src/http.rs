@@ -16,9 +16,9 @@ use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
     CreatableTypes, IssueDetail, IssueStatus, IssueType, Myself, ProjectPage, SearchPage,
-    Transition, Transitions,
+    Transition, Transitions, TypeStatuses,
 };
-use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
+use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
 const LONGEST_WAIT: u64 = 30;
@@ -233,15 +233,20 @@ impl JiraApi for HttpJira {
         Ok(page.issue_types)
     }
 
+    async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
+        self.read(&format!("/rest/api/3/project/{project_key}/statuses"), &[])
+            .await
+    }
+
     async fn search_page(
         &self,
-        query: &OpenIssuesQuery,
+        query: &IssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let mut body = json!({
             "jql": query.jql(),
             "maxResults": PAGE_SIZE,
-            "fields": ROW_FIELDS,
+            "fields": query.fields(),
         });
         if let Some(token) = next_page_token {
             body["nextPageToken"] = json!(token);

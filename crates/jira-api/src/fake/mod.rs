@@ -8,15 +8,15 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{CreatableTypes, IssueDetail, IssueStatus, IssueType};
-use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions};
-use crate::port::{JiraApi, OpenIssuesQuery, PAGE_SIZE, ROW_FIELDS};
+use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
+use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
 pub mod http;
 pub mod jql;
 pub mod scenarios;
 pub mod world;
 
-pub use world::{Answer, Outcome, Refusal, Screen, ScreenKind, World};
+pub use world::{Answer, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, World};
 
 const NEVER: Duration = Duration::from_secs(30);
 
@@ -25,7 +25,9 @@ pub enum Call {
     Myself,
     Projects,
     CreatableTypes,
+    ProjectStatuses,
     Search,
+    SearchEpics,
     ReadIssue,
     ReadStatus,
     Transitions,
@@ -422,32 +424,41 @@ impl JiraApi for FakeJira {
         Ok(page.issue_types)
     }
 
+    async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
+        self.typed(Call::ProjectStatuses, project_key, "", |w| {
+            w.project_statuses(project_key)
+        })
+        .await
+    }
+
     async fn search_page(
         &self,
-        query: &OpenIssuesQuery,
+        query: &IssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let jql = query.jql();
-        let fields: Vec<String> = ROW_FIELDS.iter().map(|f| (*f).to_owned()).collect();
+        let fields: Vec<String> = query.fields().iter().map(|f| (*f).to_owned()).collect();
         let scripted = Arc::clone(&self.scripted);
-        self.typed_with_token(
-            Call::Search,
-            &query.project_key,
-            &jql,
-            next_page_token,
-            |w| {
-                let next = scripted
+        let epics = query.scope == Scope::Epics;
+        let call = if epics {
+            Call::SearchEpics
+        } else {
+            Call::Search
+        };
+        self.typed_with_token(call, &query.project_key, &jql, next_page_token, |w| {
+            let next = if epics {
+                None
+            } else {
+                scripted
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .pop_front();
-                match next {
-                    Some(page) => {
-                        w.scripted_search_page(&page.keys, page.is_last, page.token, &fields)
-                    }
-                    None => w.search(&jql, Some(PAGE_SIZE), &fields, next_page_token),
-                }
-            },
-        )
+                    .pop_front()
+            };
+            match next {
+                Some(page) => w.scripted_search_page(&page.keys, page.is_last, page.token, &fields),
+                None => w.search(&jql, Some(PAGE_SIZE), &fields, next_page_token),
+            }
+        })
         .await
     }
 
