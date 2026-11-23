@@ -373,7 +373,7 @@ fn the_alpha_to_zulu_world_lists_201_projects_over_three_pages() {
     harness.send(Intent::SelectProject {
         key: "ZULU".to_string(),
     });
-    assert_eq!(row_keys(&harness), ["ZULU-1"]);
+    assert_eq!(row_keys(&harness), ["ZULU-2", "ZULU-1"]);
 }
 
 fn select_project(harness: &CoreHarness, key: &str) {

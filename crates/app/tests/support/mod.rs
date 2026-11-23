@@ -15,12 +15,12 @@ use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
-    FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, TEST_EMAIL,
-    TEST_SITE, TEST_TOKEN,
+    FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold,
+    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
 };
 use j4m_core::{Config, Core, CoreHandle, DebugOverrides, Ports, View};
+use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded};
-use jira_api::{JiraError, LoopbackHttp, Site};
 
 pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
@@ -32,19 +32,37 @@ pub struct Rig {
     pub keychain: Arc<FakeCredentialStore>,
     pub config: Arc<MemoryConfig>,
     pub clock: Arc<ManualClock>,
+    pub connector: Arc<FakeConnector>,
+    holds: Vec<StoreHold>,
 }
 
 pub struct Setup {
     jira: FakeJira,
     mode: KeychainMode,
-    token: bool,
+    token: Option<String>,
     config: Option<Config>,
+    unreadable: bool,
+    unwritable: bool,
+    other_sites: Vec<(String, FakeJira)>,
+    holds: Vec<StoreOp>,
 }
 
-pub fn account_site() -> String {
-    Site::parse(SITE, LoopbackHttp::Allowed)
-        .map(|site| site.as_str().to_string())
-        .unwrap_or_default()
+fn launch(
+    keychain: &Arc<FakeCredentialStore>,
+    config: &Arc<MemoryConfig>,
+    clock: &Arc<ManualClock>,
+    connector: &Arc<FakeConnector>,
+) -> CoreHandle {
+    Core::start(Ports {
+        connector: connector.clone(),
+        credentials: keychain.clone(),
+        config: config.clone(),
+        clock: clock.clone(),
+        overrides: DebugOverrides {
+            session: None,
+            config_dir: None,
+        },
+    })
 }
 
 pub fn none<T>(items: impl IntoIterator<Item = T>) {
@@ -77,8 +95,12 @@ impl Setup {
         Self {
             jira: FakeJira::mockup_world(),
             mode: KeychainMode::Works,
-            token: false,
+            token: None,
             config: None,
+            unreadable: false,
+            unwritable: false,
+            other_sites: Vec::new(),
+            holds: Vec::new(),
         }
     }
 
@@ -92,8 +114,33 @@ impl Setup {
         self
     }
 
+    pub fn stored_token(mut self, token: &str) -> Self {
+        self.token = Some(token.to_string());
+        self
+    }
+
+    pub fn other_site(mut self, site: &str, jira: &FakeJira) -> Self {
+        self.other_sites.push((site.to_string(), jira.clone()));
+        self
+    }
+
+    pub fn config_unreadable(mut self) -> Self {
+        self.unreadable = true;
+        self
+    }
+
+    pub fn config_unwritable(mut self) -> Self {
+        self.unwritable = true;
+        self
+    }
+
+    pub fn hold_keychain(mut self, op: StoreOp) -> Self {
+        self.holds.push(op);
+        self
+    }
+
     pub fn saved_session(mut self, project: Option<&str>) -> Self {
-        self.token = true;
+        self.token = Some(TOKEN.to_string());
         self.config = Some(saved_config(project));
         self
     }
@@ -104,31 +151,27 @@ impl Setup {
     }
 
     pub fn start(self) -> Rig {
-        let keychain = Arc::new(FakeCredentialStore::new(self.mode));
-        if self.token {
-            keychain.put(&account_site(), EMAIL, TOKEN);
-        }
-        let config = Arc::new(MemoryConfig::new());
-        if let Some(saved) = self.config {
-            config.put(saved);
-        }
+        let (keychain, config, holds) = arranged_stores(
+            self.mode,
+            self.token.as_deref(),
+            self.config,
+            self.unreadable,
+            self.unwritable,
+            &self.holds,
+        );
+        let connector = Arc::new(FakeConnector::with_sites(
+            self.jira.clone(),
+            self.other_sites,
+        ));
         let clock = Arc::new(ManualClock::new());
-        let handle = Core::start(Ports {
-            connector: Arc::new(FakeConnector::new(self.jira.clone())),
-            credentials: keychain.clone(),
-            config: config.clone(),
-            clock: clock.clone(),
-            overrides: DebugOverrides {
-                session: None,
-                config_dir: None,
-            },
-        });
         let rig = Rig {
-            handle: Rc::new(handle),
+            handle: Rc::new(launch(&keychain, &config, &clock, &connector)),
             jira: self.jira,
             keychain,
             config,
             clock,
+            connector,
+            holds,
         };
         rig.quiet();
         rig
@@ -182,6 +225,40 @@ impl Rig {
     pub fn hold(&self, call: Call) -> Held {
         self.jira.hold(call)
     }
+
+    pub fn hold_keychain(&self, op: StoreOp) -> StoreHold {
+        self.keychain.hold(op)
+    }
+
+    pub fn release_keychain(&mut self) {
+        for hold in self.holds.drain(..) {
+            hold.release();
+        }
+    }
+
+    pub fn relaunch(self) -> Rig {
+        let Rig {
+            handle,
+            jira,
+            keychain,
+            config,
+            clock,
+            connector,
+            ..
+        } = self;
+        drop(handle);
+        let rig = Rig {
+            handle: Rc::new(launch(&keychain, &config, &clock, &connector)),
+            jira,
+            keychain,
+            config,
+            clock,
+            connector,
+            holds: Vec::new(),
+        };
+        rig.quiet();
+        rig
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,6 +275,18 @@ pub struct Ui<'a> {
 }
 
 impl Ui<'_> {
+    pub fn relaunch(self) -> Rig {
+        let Ui {
+            cx: window,
+            rig,
+            shell,
+        } = self;
+        window.update(|window, _| window.remove_window());
+        drop(shell);
+        window.run_until_parked();
+        rig.relaunch()
+    }
+
     pub fn settle(&mut self) {
         self.rig.quiet();
         self.cx.run_until_parked();

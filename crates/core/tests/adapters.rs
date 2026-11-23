@@ -8,7 +8,7 @@ use j4m_core::{Config, ConfigError, ConfigStore, DebugOverrides, View};
 
 fn sample() -> Config {
     Config {
-        site: "acme.atlassian.net".to_owned(),
+        site: "https://acme.atlassian.net".to_owned(),
         email: "boss@acme.test".to_owned(),
         last_project: Some("PLAT".to_owned()),
         last_view: Some(View::Issues),
@@ -100,4 +100,102 @@ fn debug_overrides_return_the_config_dir_when_set() {
         DebugOverrides::from_lookup(lookup(&[("JIRA4MANAGER_CONFIG_DIR", "/tmp/j4m-config")]));
     assert_eq!(overrides.config_dir, Some(PathBuf::from("/tmp/j4m-config")));
     assert_eq!(overrides.session, None);
+}
+
+fn file_with(bytes: &str) -> (tempfile::TempDir, ConfigFile) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), bytes).unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+    (dir, file)
+}
+
+#[test]
+fn config_file_reads_empty_and_partial_files_as_no_session() {
+    let cases = [
+        "",
+        "   \n\n",
+        "email = \"boss@acme.test\"\n",
+        "site = \"https://acme.atlassian.net\"\n",
+        "site = \"\"\nemail = \"boss@acme.test\"\n",
+        "site = \"https://acme.atlassian.net\"\nemail = \"  \"\n",
+        "unknown = 1\n",
+    ];
+    for bytes in cases {
+        let (_dir, file) = file_with(bytes);
+        assert_eq!(file.load().unwrap(), None, "{bytes:?}");
+    }
+}
+
+#[test]
+fn config_file_reads_damaged_files_as_unreadable_and_leaves_them_as_they_were() {
+    let cases = [
+        "site = [not toml",
+        "site = 1\nemail = \"boss@acme.test\"\n",
+        "site = \"https://acme.atlassian.net\"\nemail = []\n",
+        "site = \"https://acme.atlassian.net\"\nemail = \"boss@acme.test\"\nlast_project = 3\n",
+        "site = \"https://acme.atlassian.net\"\nemail = \"boss@acme.test\"\nlast_view = true\n",
+        "site = \"acme\"\nemail = \"boss@acme.test\"\n",
+        "site = \"acme.atlassian.net\"\nemail = \"boss@acme.test\"\n",
+        "site = \"https://\"\nemail = \"boss@acme.test\"\n",
+        "site = \"ftp://acme.atlassian.net\"\nemail = \"boss@acme.test\"\n",
+        "site = \"acme\"\n",
+    ];
+    for bytes in cases {
+        let (dir, file) = file_with(bytes);
+        assert!(
+            matches!(file.load(), Err(ConfigError::Unreadable(_))),
+            "{bytes:?}"
+        );
+        let after = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert_eq!(after, bytes);
+    }
+}
+
+#[test]
+fn config_file_reads_a_directory_at_its_path_as_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("config.toml")).unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+    assert!(matches!(file.load(), Err(ConfigError::Unreadable(_))));
+}
+
+#[test]
+fn config_file_save_replaces_a_damaged_file() {
+    let (_dir, file) = file_with("site = [not toml");
+    assert!(file.load().is_err());
+    file.save(&sample()).unwrap();
+    assert_eq!(file.load().unwrap(), Some(sample()));
+}
+
+#[test]
+fn config_file_drops_an_unknown_view_and_a_blank_last_project() {
+    let head = "site = \"https://acme.atlassian.net\"\nemail = \"boss@acme.test\"\n";
+    let cases = [
+        (
+            "last_project = \"PLAT\"\nlast_view = \"board\"\n",
+            Some("PLAT"),
+            None,
+        ),
+        ("last_project = \"PLAT\"\n", Some("PLAT"), None),
+        (
+            "last_project = \"   \"\nlast_view = \"Issues\"\n",
+            None,
+            Some(View::Issues),
+        ),
+    ];
+    for (tail, project, view) in cases {
+        let (_dir, file) = file_with(&format!("{head}{tail}"));
+        let loaded = file.load().unwrap().unwrap();
+        assert_eq!(loaded.last_project.as_deref(), project, "{tail:?}");
+        assert_eq!(loaded.last_view, view, "{tail:?}");
+    }
+}
+
+#[test]
+fn config_file_ignores_unknown_keys_and_reads_a_full_url_with_a_port() {
+    let (_dir, file) = file_with(
+        "site = \"https://acme.atlassian.net:8443\"\nemail = \"boss@acme.test\"\nfuture = true\n",
+    );
+    let loaded = file.load().unwrap().unwrap();
+    assert_eq!(loaded.site, "https://acme.atlassian.net:8443");
 }

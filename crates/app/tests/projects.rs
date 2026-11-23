@@ -556,7 +556,7 @@ fn projects_a_switch_sends_no_write_and_leaves_the_token_where_it_was(cx: &mut T
     ui.click("project-CASE1");
     ui.click("project-OPS");
     support::none(ui.rig.requests_of(Call::RunTransition));
-    assert_eq!(ui.rig.keychain.entries(), 1);
+    assert_eq!(ui.rig.keychain.entries().len(), 1);
 }
 
 #[gpui::test]

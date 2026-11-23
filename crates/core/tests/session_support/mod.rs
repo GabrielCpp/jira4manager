@@ -48,7 +48,7 @@ pub fn message(harness: &CoreHarness) -> Option<MessageView> {
 }
 
 pub fn stored_token(harness: &CoreHarness) -> Option<String> {
-    harness.keychain.token_for(TEST_SITE, TEST_EMAIL)
+    harness.keychain.token()
 }
 
 pub fn filled_sign_in(harness: &CoreHarness) -> SignInView {

@@ -29,7 +29,7 @@ fn boot_without_a_saved_account_shows_an_empty_sign_in() {
     assert!(!view.checking);
     assert_eq!(message(&harness), None);
     assert_eq!(harness.jira.requests(), vec![]);
-    assert_eq!(harness.keychain.entries(), 0);
+    assert_eq!(harness.keychain.entries(), Vec::<String>::new());
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn no_failed_check_writes_the_config_or_the_keychain() {
 }
 
 #[test]
-fn a_keychain_that_cannot_store_ends_checking_and_writes_no_config() {
+fn a_keychain_that_cannot_store_ends_checking_and_keeps_only_the_account() {
     let harness = CoreHarness::builder()
         .keychain(KeychainMode::Unavailable)
         .start();
@@ -573,9 +573,11 @@ fn a_keychain_that_cannot_store_ends_checking_and_writes_no_config() {
     let view = filled_sign_in(&harness);
     assert_eq!(view.error.as_deref(), Some(copy::CANNOT_STORE));
     assert!(!view.token_marked);
-    assert_eq!(harness.config.saves(), vec![]);
-    assert_eq!(harness.config.current(), None);
-    assert_eq!(harness.keychain.entries(), 0);
+    let kept = harness.config.current().unwrap();
+    assert_eq!(kept.site, TEST_SITE);
+    assert_eq!(kept.email, TEST_EMAIL);
+    assert_eq!(kept.last_project, None);
+    assert_eq!(harness.keychain.entries(), Vec::<String>::new());
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
 }
 

@@ -2,7 +2,7 @@ use jira_api::{
     IssueRow, IssueStatus, JiraError, LoopbackHttp, OpenIssuesQuery, Project, Site, StatusFields,
 };
 
-use super::{AppModel, Cmd, IssuesPage, Msg, NextPage};
+use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage};
 use crate::snapshot::{HeaderView, Intent, IssuesState as Shown, MainView, ProjectsView, Screen};
 use crate::test_rows::{row_with, status};
 
@@ -599,5 +599,183 @@ fn the_loading_more_line_shows_only_while_a_later_page_is_out() {
     match shown(&model).1 {
         Shown::Rows { loading_more, .. } => assert!(!loading_more),
         other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn persisted_model() -> AppModel {
+    let mut model = AppModel::new(None);
+    let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
+    model.enter_main(site, "me@example.com".to_string(), true);
+    model.update(Msg::ProjectsLoaded {
+        epoch: model.epoch,
+        result: Ok(projects()),
+    });
+    model
+}
+
+#[test]
+fn answers_of_an_earlier_epoch_change_nothing_and_ask_for_nothing() {
+    let mut model = model();
+    let old = model.epoch;
+    model.update(Msg::Intent(Intent::SignOut));
+    sign_in(&mut model);
+    assert_ne!(model.epoch, old);
+    let before = model.snapshot();
+
+    let stale = [
+        Msg::ProjectsLoaded {
+            epoch: old,
+            result: Ok(vec![project("Z", "Zulu")]),
+        },
+        Msg::IssuesLoaded {
+            epoch: old,
+            project: "A".to_string(),
+            generation: 1,
+            result: Ok(page(&["A-9"])),
+        },
+        Msg::TransitionRan {
+            epoch: old,
+            key: "A-1".to_string(),
+            result: Ok(()),
+        },
+        Msg::StatusRead {
+            epoch: old,
+            key: "A-1".to_string(),
+            result: Ok(IssueStatus {
+                key: "A-1".to_string(),
+                fields: StatusFields {
+                    status: status("Done"),
+                    updated: String::new(),
+                },
+            }),
+        },
+    ];
+    for msg in stale {
+        assert_eq!(model.update(msg).len(), 0);
+        assert_eq!(model.snapshot(), before);
+    }
+}
+
+#[test]
+fn a_successful_removal_ends_the_session_before_the_toast_timer() {
+    let mut model = persisted_model();
+    let sent = model.update(Msg::Intent(Intent::SignOut));
+    assert!(matches!(
+        sent.as_slice(),
+        [Cmd::DeleteToken {
+            reason: DeleteReason::SignOut,
+            ..
+        }]
+    ));
+    assert!(main(&model).signing_out);
+
+    let cmds = model.update(Msg::TokenDeleted {
+        epoch: model.epoch,
+        reason: DeleteReason::SignOut,
+        result: Ok(()),
+    });
+
+    assert!(matches!(cmds.first(), Some(Cmd::EndSession)));
+    assert!(cmds.iter().any(|cmd| matches!(cmd, Cmd::StartTimer { .. })));
+    assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
+}
+
+#[test]
+fn a_second_sign_out_press_while_the_removal_is_out_sends_nothing() {
+    let mut model = persisted_model();
+    model.update(Msg::Intent(Intent::SignOut));
+    assert_eq!(model.update(Msg::Intent(Intent::SignOut)).len(), 0);
+    assert!(main(&model).signing_out);
+}
+
+#[test]
+fn a_refused_removal_clears_the_busy_flag() {
+    let mut model = persisted_model();
+    model.update(Msg::Intent(Intent::SignOut));
+    model.update(Msg::TokenDeleted {
+        epoch: model.epoch,
+        reason: DeleteReason::SignOut,
+        result: Err(crate::ports::KeychainError::Refused),
+    });
+    assert!(!main(&model).signing_out);
+}
+
+#[test]
+fn only_commands_that_reach_jira_report_it() {
+    use crate::ports::Config;
+    let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
+    let credentials = || {
+        jira_api::Credentials::new(
+            site.clone(),
+            "me@example.com".to_string(),
+            jira_api::Token::new("t"),
+        )
+    };
+    let jira = [
+        Cmd::CheckAccount {
+            credentials: credentials(),
+            origin: super::Origin::Interactive,
+        },
+        Cmd::LoadProjects { epoch: 1 },
+        Cmd::LoadIssues {
+            epoch: 1,
+            project: "A".to_string(),
+            generation: 1,
+        },
+        Cmd::LoadMoreIssues {
+            epoch: 1,
+            project: "A".to_string(),
+            generation: 1,
+            next: token("t"),
+        },
+        Cmd::ReadIssue {
+            epoch: 1,
+            key: "A-1".to_string(),
+            generation: 1,
+        },
+        Cmd::LoadTransitions {
+            epoch: 1,
+            key: "A-1".to_string(),
+            generation: 1,
+        },
+        Cmd::RunTransition {
+            epoch: 1,
+            key: "A-1".to_string(),
+            transition_id: "1".to_string(),
+        },
+        Cmd::ReadStatus {
+            epoch: 1,
+            key: "A-1".to_string(),
+        },
+    ];
+    for cmd in jira {
+        assert!(cmd.uses_jira());
+    }
+    let local = [
+        Cmd::LoadConfig,
+        Cmd::ReadToken,
+        Cmd::SaveSignIn {
+            credentials: credentials(),
+        },
+        Cmd::SaveConfig(Config {
+            site: "acme.atlassian.net".to_string(),
+            email: "me@example.com".to_string(),
+            last_project: None,
+            last_view: None,
+        }),
+        Cmd::DeleteToken {
+            epoch: 1,
+            reason: DeleteReason::SignOut,
+        },
+        Cmd::StopIssues,
+        Cmd::EndSession,
+        Cmd::StartTimer {
+            generation: 1,
+            duration: std::time::Duration::from_secs(1),
+        },
+        Cmd::OpenUrl("https://example.com".to_string()),
+    ];
+    for cmd in local {
+        assert!(!cmd.uses_jira());
     }
 }

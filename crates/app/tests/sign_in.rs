@@ -201,16 +201,14 @@ fn sign_in_rejected_marks_and_clears_the_token(cx: &mut TestAppContext) {
     assert_eq!(ui.values(), [SITE, EMAIL, ""]);
     assert_eq!(ui.label("sign-in"), strings::SIGN_IN);
     assert!(!ui.node("sign-in").disabled);
-    assert_eq!(ui.rig.keychain.entries(), 0);
+    assert_eq!(ui.rig.keychain.entries(), Vec::<String>::new());
     assert!(ui.rig.config.current().is_none());
 }
 
 #[gpui::test]
 fn sign_in_other_failures_say_what_jira_answered(cx: &mut TestAppContext) {
     let mut ui = Setup::new().open(cx);
-    ui.rig
-        .keychain
-        .put(&support::account_site(), "other@acme-labs.test", "kept");
+    ui.rig.keychain.put("kept");
     for status in [403, 500] {
         ui.rig.jira.refuse_next(Call::Myself, status);
         ui.sign_in();
@@ -227,7 +225,7 @@ fn sign_in_other_failures_say_what_jira_answered(cx: &mut TestAppContext) {
     assert!(!ui.node("token").invalid);
     assert!(!ui.node("site").invalid);
     assert!(!ui.node("sign-in").disabled);
-    assert_eq!(ui.rig.keychain.entries(), 1);
+    assert_eq!(ui.rig.keychain.entries().len(), 1);
     assert!(ui.rig.config.current().is_none());
     held.release();
 }
@@ -237,7 +235,7 @@ fn sign_in_keychain_unavailable_names_the_store(cx: &mut TestAppContext) {
     let mut ui = Setup::new().keychain(KeychainMode::Unavailable).open(cx);
     ui.sign_in();
     assert_eq!(ui.label("sign-in-error"), copy::CANNOT_STORE);
-    assert!(ui.rig.config.current().is_none());
+    assert_eq!(ui.rig.config.current().unwrap().last_project, None);
     let held = ui.rig.hold(Call::Myself);
     ui.click("sign-in");
     assert!(!ui.has("sign-in-error"));
