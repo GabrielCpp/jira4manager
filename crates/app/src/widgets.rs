@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, div,
+    AnyElement, App, Div, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
@@ -361,9 +361,12 @@ impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let accent = cx.theme().accent;
         let focus = track_focus(&self.id, 0, true, window, cx);
+        let focused = focus.is_focused(window);
         let is_row = self.role == Role::ListItem;
         self.base
+            .relative()
             .track_focus(&focus)
+            .when(focused, |this| this.child(focus_ring(ring_color(cx))))
             .when(is_row, |this| this.aria_selected(self.selected))
             .when_some(
                 self.expanded,
@@ -375,6 +378,23 @@ impl RenderOnce for Row {
                 this.on_click(move |_, window, app| handler(window, app))
             })
     }
+}
+
+#[must_use]
+pub fn ring_color(cx: &App) -> Hsla {
+    cx.theme().foreground
+}
+
+fn focus_ring(color: Hsla) -> Div {
+    div()
+        .absolute()
+        .top(px(-2.))
+        .left(px(-2.))
+        .right(px(-2.))
+        .bottom(px(-2.))
+        .border_2()
+        .border_color(color)
+        .rounded_md()
 }
 
 #[must_use]

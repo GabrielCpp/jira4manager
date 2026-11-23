@@ -12,6 +12,7 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::shell::Shell;
+use j4m_app::widgets::ring_color;
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
@@ -169,6 +170,32 @@ fn luminance(color: gpui::Hsla) -> f32 {
 fn contrast(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        let pairs = cx.update(|app| {
+            Theme::change(mode, None, app);
+            let theme = app.theme();
+            vec![
+                ("ring on background", ring_color(app), theme.background),
+                ("ring on the selected row", ring_color(app), theme.accent),
+            ]
+        });
+        for (label, color, ground) in pairs {
+            let ratio = contrast(color, ground);
+            assert!(
+                ratio >= 3.0,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
+    }
 }
 
 #[test]
