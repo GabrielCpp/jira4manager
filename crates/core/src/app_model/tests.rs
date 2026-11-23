@@ -1,9 +1,10 @@
 use jira_api::{
-    IssueRow, IssueStatus, JiraError, LoopbackHttp, OpenIssuesQuery, Project, Site, StatusFields,
-    Token,
+    FieldError, IssueDetail, IssueRow, IssueStatus, JiraError, LoopbackHttp, OpenIssuesQuery,
+    Project, ScreenField, Site, StatusFields, Token, Transition,
 };
 
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, NextPage};
+use crate::copy;
 use crate::snapshot::{HeaderView, Intent, IssuesState as Shown, MainView, ProjectsView, Screen};
 use crate::test_rows::{row_with, status};
 
@@ -866,4 +867,135 @@ fn only_commands_that_reach_jira_report_it() {
     for cmd in local {
         assert!(!cmd.uses_jira());
     }
+}
+
+fn screen_field(id: &str, name: &str, required: bool, has_default_value: bool) -> ScreenField {
+    ScreenField {
+        id: id.to_string(),
+        name: name.to_string(),
+        required,
+        has_default_value,
+    }
+}
+
+fn transition_into_done(id: &str, fields: Vec<ScreenField>) -> Transition {
+    Transition {
+        id: id.to_string(),
+        name: "Done".to_string(),
+        to: status("Done"),
+        has_screen: !fields.is_empty(),
+        is_available: true,
+        fields,
+    }
+}
+
+fn model_offering(transitions: Vec<Transition>) -> AppModel {
+    let mut model = model();
+    answer(&mut model, "A", 1, page(&["A-1"]));
+    model.update(Msg::Intent(Intent::SelectIssue {
+        key: "A-1".to_string(),
+    }));
+    let generation = model.pane.as_ref().unwrap().generation;
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation,
+        result: Ok(IssueDetail {
+            key: "A-1".to_string(),
+            fields: jira_api::DetailFields {
+                summary: "Summary of A-1".to_string(),
+                status: status("To Do"),
+                description: None,
+            },
+        }),
+    });
+    model.update(Msg::TransitionsLoaded {
+        epoch: model.epoch,
+        generation,
+        result: Ok(transitions),
+    });
+    model
+}
+
+fn pick_done(model: &mut AppModel) -> Vec<Cmd> {
+    model.update(Msg::Intent(Intent::PickStatus {
+        key: "A-1".to_string(),
+        status_id: "Done".to_string(),
+    }))
+}
+
+fn sent_transition(cmds: &[Cmd]) -> Option<&str> {
+    cmds.iter().find_map(|cmd| match cmd {
+        Cmd::RunTransition { transition_id, .. } => Some(transition_id.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn every_blocking_field_is_named_in_screen_order_and_nothing_is_sent() {
+    let mut model = model_offering(vec![transition_into_done(
+        "t1",
+        vec![
+            screen_field("customfield_10020", "Sprint", true, false),
+            screen_field("comment", "Comment", false, false),
+            screen_field("resolution", "Resolution", true, true),
+            screen_field("fixVersions", "Fix versions", true, false),
+        ],
+    )]);
+    let cmds = pick_done(&mut model);
+    assert_eq!(sent_transition(&cmds), None);
+    assert_eq!(
+        model.snapshot().message.unwrap().text,
+        copy::screen_fields("A-1", "Done", &["Sprint", "Fix versions"])
+    );
+}
+
+#[test]
+fn the_first_transition_into_a_status_decides_the_stop() {
+    let free = transition_into_done("free", Vec::new());
+    let blocked = transition_into_done(
+        "blocked",
+        vec![screen_field("resolution", "Resolution", true, false)],
+    );
+
+    let mut free_first = model_offering(vec![free.clone(), blocked.clone()]);
+    let cmds = pick_done(&mut free_first);
+    assert_eq!(sent_transition(&cmds), Some("free"));
+    assert_eq!(free_first.snapshot().message, None);
+
+    let mut blocked_first = model_offering(vec![blocked, free]);
+    let cmds = pick_done(&mut blocked_first);
+    assert_eq!(sent_transition(&cmds), None);
+    assert!(blocked_first.snapshot().message.is_some());
+}
+
+#[test]
+fn late_field_errors_use_the_offers_name_else_the_key_in_error_order() {
+    let mut model = model_offering(vec![transition_into_done(
+        "t1",
+        vec![screen_field("resolution", "Resolution", true, true)],
+    )]);
+    let cmds = pick_done(&mut model);
+    assert_eq!(sent_transition(&cmds), Some("t1"));
+    model.update(Msg::TransitionRan {
+        epoch: model.epoch,
+        key: "A-1".to_string(),
+        result: Err(JiraError::Status {
+            code: 400,
+            messages: Vec::new(),
+            fields: vec![
+                FieldError {
+                    id: "customfield_10020".to_string(),
+                    text: "Sprint is required.".to_string(),
+                },
+                FieldError {
+                    id: "resolution".to_string(),
+                    text: "Resolution is required.".to_string(),
+                },
+            ],
+        }),
+    });
+    assert_eq!(
+        model.snapshot().message.unwrap().text,
+        copy::screen_fields("A-1", "Done", &["customfield_10020", "Resolution"])
+    );
 }

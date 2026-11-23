@@ -133,7 +133,15 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
 mod tests {
     use jira_api::JiraError;
 
-    use super::{ISSUES_NOT_REACHED, issues_failure_line};
+    use super::{ISSUES_NOT_REACHED, and_list, issues_failure_line};
+
+    #[test]
+    fn and_list_joins_names_the_way_the_messages_read() {
+        assert_eq!(and_list(&[]), "");
+        assert_eq!(and_list(&["a"]), "a");
+        assert_eq!(and_list(&["a", "b"]), "a and b");
+        assert_eq!(and_list(&["a", "b", "c"]), "a, b and c");
+    }
 
     #[test]
     fn every_error_without_a_status_gives_the_no_answer_line() {
