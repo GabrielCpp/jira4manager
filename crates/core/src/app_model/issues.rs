@@ -15,11 +15,16 @@ use crate::state::issues::{
 use crate::state::picker::PickerState;
 
 impl AppModel {
+    pub(super) fn close_pane(&mut self) -> Option<Cmd> {
+        let pane = self.pane.take()?;
+        matches!(pane.read, ReadState::Loading).then_some(Cmd::StopRead)
+    }
+
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
         self.leave_project();
         let generation = self.next_generation();
         self.current = Some(key.to_string());
-        self.pane = None;
+        let stop = self.close_pane();
         self.highlight = None;
         let state = match self.memories.get(key) {
             Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
@@ -30,7 +35,9 @@ impl AppModel {
             generation,
             state,
         });
-        vec![self.load_issues(key, generation)]
+        stop.into_iter()
+            .chain([self.load_issues(key, generation)])
+            .collect()
     }
 
     fn leave_project(&mut self) {
@@ -89,10 +96,13 @@ impl AppModel {
         let project = load.project.clone();
         if matches!(load.state, IssuesState::Failed(_)) {
             load.state = IssuesState::Skeleton;
-            self.pane = None;
+            let stop = self.close_pane();
             self.highlight = None;
             let generation = self.restamp();
-            return vec![self.load_issues(&project, generation)];
+            return stop
+                .into_iter()
+                .chain([self.load_issues(&project, generation)])
+                .collect();
         }
         let banner = match &mut load.state {
             IssuesState::Listing(listing) => listing.banner.take(),

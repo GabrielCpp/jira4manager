@@ -200,6 +200,7 @@ pub enum Cmd {
         page: PageRequest,
     },
     StopIssues,
+    StopRead,
     EndSession,
     ReadIssue {
         epoch: u64,
@@ -245,6 +246,7 @@ impl Cmd {
             | Self::SaveConfig(_)
             | Self::DeleteToken { .. }
             | Self::StopIssues
+            | Self::StopRead
             | Self::EndSession
             | Self::StartTimer { .. }
             | Self::OpenUrl(_) => false,
@@ -751,10 +753,7 @@ impl AppModel {
             Intent::HighlightNext => self.move_highlight(true),
             Intent::HighlightPrevious => self.move_highlight(false),
             Intent::OpenHighlighted => self.open_highlighted(),
-            Intent::ClosePane => {
-                self.pane = None;
-                Vec::new()
-            }
+            Intent::ClosePane => self.close_pane().into_iter().collect(),
             Intent::RetryIssue => self.retry_issue(),
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),

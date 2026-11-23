@@ -81,6 +81,7 @@ struct Executor {
     ports: Ports,
     api: Mutex<Option<Arc<dyn JiraApi>>>,
     paging: Mutex<Option<tokio::task::AbortHandle>>,
+    reading: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     messages: Sender<Msg>,
     events: Sender<CoreEvent>,
@@ -106,6 +107,7 @@ impl Core {
             ports,
             api: Mutex::new(None),
             paging: Mutex::new(None),
+            reading: Mutex::new(None),
             session: Mutex::new(Vec::new()),
             messages: messages.clone(),
             events: event_tx,
@@ -156,9 +158,14 @@ fn keychain_task(
 impl Executor {
     fn dispatch(self: &Arc<Self>, cmd: Cmd) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadPage { .. });
+        let reads = matches!(cmd, Cmd::ReadIssue { .. });
         match cmd {
             Cmd::StopIssues => {
                 self.stop_paging();
+                return;
+            }
+            Cmd::StopRead => {
+                self.stop_reading();
                 return;
             }
             Cmd::EndSession => {
@@ -185,6 +192,16 @@ impl Executor {
                 previous.abort();
             }
         }
+        if reads {
+            let previous = self
+                .reading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(handle.abort_handle());
+            if let Some(previous) = previous {
+                previous.abort();
+            }
+        }
     }
 
     fn end_session(&self) {
@@ -194,12 +211,24 @@ impl Executor {
             task.abort();
         }
         self.stop_paging();
+        self.stop_reading();
         *self.api.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn stop_paging(&self) {
         let held = self
             .paging
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(held) = held {
+            held.abort();
+        }
+    }
+
+    fn stop_reading(&self) {
+        let held = self
+            .reading
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
@@ -278,7 +307,7 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::StopIssues | Cmd::EndSession => {}
+            Cmd::StopIssues | Cmd::StopRead | Cmd::EndSession => {}
             Cmd::StartTimer {
                 generation,
                 duration,

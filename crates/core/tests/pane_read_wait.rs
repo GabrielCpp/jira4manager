@@ -93,3 +93,48 @@ fn moving_on_during_a_wait_drops_the_waiting_read_for_the_new_issue() {
     assert_eq!(pane_view(&harness).key, "CASE-4");
     assert!(matches!(pane_view(&harness).body, PaneBody::Shown { .. }));
 }
+
+fn read_keys(harness: &CoreHarness) -> Vec<String> {
+    requests_of(harness, Call::ReadIssue)
+        .into_iter()
+        .map(|request| request.target)
+        .collect()
+}
+
+fn waiting_on_case_3(harness: &CoreHarness) {
+    harness
+        .jira
+        .fail_next(Call::ReadIssue, rate_limited(Some(5)));
+    select(harness, "CASE-3");
+    await_wait(harness, 5, 1);
+}
+
+#[test]
+fn moving_on_during_a_wait_sends_no_further_read_for_the_old_issue() {
+    let harness = ready();
+    waiting_on_case_3(&harness);
+    select(&harness, "CASE-4");
+    harness.settle_until(|_| matches!(pane_view(&harness).body, PaneBody::Shown { .. }));
+    let sent = read_keys(&harness);
+    assert_eq!(sent.len(), 2);
+    harness.advance(Duration::from_secs(60));
+    assert_eq!(read_keys(&harness), sent);
+}
+
+#[test]
+fn closing_the_pane_during_a_wait_sends_no_further_read() {
+    let harness = ready();
+    waiting_on_case_3(&harness);
+    harness.send(j4m_core::Intent::ClosePane);
+    harness.advance(Duration::from_secs(60));
+    assert_eq!(reads(&harness), 1);
+}
+
+#[test]
+fn switching_project_during_a_wait_sends_no_further_read() {
+    let harness = ready();
+    waiting_on_case_3(&harness);
+    support::select_project(&harness, "CASE1");
+    harness.advance(Duration::from_secs(60));
+    assert_eq!(reads(&harness), 1);
+}
