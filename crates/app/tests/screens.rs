@@ -341,6 +341,26 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                     theme.popover,
                 ),
                 (
+                    "selected chip text on its fill",
+                    theme.button_foreground,
+                    theme.button_active,
+                ),
+                (
+                    "filtered-empty heading on the list",
+                    theme.foreground,
+                    theme.background,
+                ),
+                (
+                    "filtered-empty hint on the list",
+                    theme.muted_foreground,
+                    theme.background,
+                ),
+                (
+                    "slash hint beside the box",
+                    quiet_text(false, app),
+                    theme.background,
+                ),
+                (
                     "quiet text on an unselected row",
                     quiet_text(false, app),
                     theme.background,
