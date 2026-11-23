@@ -248,6 +248,26 @@ async fn read_issue_asks_for_every_field_with_the_expansions() {
     assert_eq!(issue.fields.description.unwrap()["type"], "doc");
 }
 
+#[tokio::test(start_paused = true)]
+async fn read_issue_a_429_is_sent_once_and_returned_with_its_wait() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).read_issue("CASE-3").await.unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::RateLimited {
+            retry_after: Some(2)
+        }
+    );
+    assert_eq!(count(&server).await, 1);
+}
+
 #[tokio::test]
 async fn read_issue_a_null_description_decodes_as_none() {
     let server = MockServer::start().await;

@@ -74,7 +74,7 @@ impl Drop for CoreHandle {
     }
 }
 
-const SEARCH_ATTEMPTS: u32 = 4;
+const WAIT_ATTEMPTS: u32 = 4;
 const EPIC_PAGES: usize = 10;
 
 struct Executor {
@@ -301,7 +301,7 @@ impl Executor {
                 generation,
             } => {
                 let result = match self.api() {
-                    Ok(api) => self.race(api.read_issue(&key)).await,
+                    Ok(api) => self.with_wait(|| api.read_issue(&key)).await,
                     Err(error) => Err(error),
                 };
                 self.send(Msg::IssueRead {
@@ -531,12 +531,20 @@ impl Executor {
         query: &IssueQuery,
         token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
+        self.with_wait(|| api.search_page(query, token)).await
+    }
+
+    async fn with_wait<T, F, Fut>(&self, mut op: F) -> Result<T, JiraError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<T, JiraError>> + Send,
+    {
         let mut attempt = 1;
         loop {
-            match self.race(api.search_page(query, token)).await {
+            match self.race(op()).await {
                 Err(JiraError::RateLimited {
                     retry_after: Some(seconds),
-                }) if attempt < SEARCH_ATTEMPTS => {
+                }) if attempt < WAIT_ATTEMPTS => {
                     self.ports.clock.sleep(Duration::from_secs(seconds)).await;
                     attempt += 1;
                 }

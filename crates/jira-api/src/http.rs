@@ -264,14 +264,19 @@ impl JiraApi for HttpJira {
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
-        self.read(
-            &format!("/rest/api/3/issue/{key}"),
-            &[
-                ("fields", "*all".to_owned()),
-                ("expand", "names,schema,editmeta".to_owned()),
-            ],
-        )
-        .await
+        let response = self
+            .send(
+                Method::GET,
+                &format!("/rest/api/3/issue/{key}"),
+                &[
+                    ("fields", "*all".to_owned()),
+                    ("expand", "names,schema,editmeta".to_owned()),
+                ],
+                None,
+                Retry::Never,
+            )
+            .await?;
+        decode(response).await
     }
 
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {
