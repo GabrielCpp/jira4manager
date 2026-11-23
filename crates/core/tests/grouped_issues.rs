@@ -7,8 +7,8 @@ use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
-    group_names, group_views, issues_view, requests_to, row_keys, select_project, signed_in_to,
-    sorted_row_keys, toolbar_view,
+    group_names, group_views, issues_view, requests_to, row_keys, select_project, shown_rows,
+    signed_in_to, sorted_row_keys, toolbar_view,
 };
 
 mod support;
@@ -51,13 +51,6 @@ fn indicators(harness: &CoreHarness) -> Vec<Indicator> {
         }
     }
     seen
-}
-
-fn shown_rows(harness: &CoreHarness) -> usize {
-    match issues_view(harness).state {
-        IssuesState::Groups { groups, .. } => groups.iter().map(|group| group.rows.len()).sum(),
-        _ => 0,
-    }
 }
 
 fn await_rows(harness: &CoreHarness, count: usize) {

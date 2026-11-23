@@ -63,6 +63,13 @@ pub fn row_keys(harness: &CoreHarness) -> Vec<String> {
         .collect()
 }
 
+pub fn shown_rows(harness: &CoreHarness) -> usize {
+    match issues_view(harness).state {
+        IssuesState::Groups { groups, .. } => groups.iter().map(|group| group.rows.len()).sum(),
+        _ => 0,
+    }
+}
+
 pub fn sorted_row_keys(harness: &CoreHarness) -> Vec<String> {
     let mut keys = row_keys(harness);
     keys.sort();
