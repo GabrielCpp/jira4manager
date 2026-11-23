@@ -712,6 +712,14 @@ impl Ui<'_> {
         ui
     }
 
+    pub fn signed_in_to_a_failed_list(cx: &mut TestAppContext) -> Ui<'_> {
+        let fake = FakeJira::mockup_world();
+        fake.refuse_next(Call::Search, 503);
+        let mut ui = Ui::signed_in_with(cx, &fake);
+        assert!(ui.has("issues-error"));
+        ui
+    }
+
     pub fn signed_in(cx: &mut TestAppContext) -> Ui<'_> {
         let mut ui = Setup::new().open(cx);
         ui.sign_in();

@@ -134,10 +134,7 @@ fn grouped_show_done_is_off_and_disabled_while_the_skeleton_shows(cx: &mut TestA
 
 #[gpui::test]
 fn grouped_show_done_stays_disabled_on_the_error_until_try_again_succeeds(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    assert!(ui.has("issues-error"));
+    let mut ui = Ui::signed_in_to_a_failed_list(cx);
     assert!(ui.node("issues-show-done").disabled);
     ui.click("issues-retry");
     assert!(!ui.node("issues-show-done").disabled);

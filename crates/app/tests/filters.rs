@@ -379,10 +379,7 @@ fn filters_are_disabled_under_the_skeleton_and_slash_does_nothing(cx: &mut TestA
 
 #[gpui::test]
 fn filters_are_disabled_under_the_load_error_and_return_with_try_again(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    assert!(ui.has("issues-error"));
+    let mut ui = Ui::signed_in_to_a_failed_list(cx);
     assert!(ui.node("issues-type-all").disabled);
     assert!(ui.node("issues-filter-text").disabled);
     ui.press("/");
