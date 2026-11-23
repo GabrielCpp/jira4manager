@@ -403,14 +403,7 @@ impl AppModel {
         let Some((listing, memory)) = self.listing() else {
             return Vec::new();
         };
-        if matches!(&listing.banner, Some(Banner::Done(_)))
-            || matches!(
-                &listing.banner,
-                Some(Banner::Page { resume, .. }) if resume.query.scope == Scope::DoneRecent
-            )
-        {
-            listing.banner = None;
-        }
+        listing.clear_done_banner();
         if memory.open.len() >= ISSUE_CAP {
             if memory.show_done == ShowDone::Pending {
                 memory.show_done = ShowDone::On;
@@ -459,14 +452,7 @@ impl AppModel {
             ShowDone::Pending | ShowDone::On => {
                 memory.show_done = ShowDone::Off;
                 listing.done_waiting = false;
-                if matches!(&listing.banner, Some(Banner::Done(_)))
-                    || matches!(
-                        &listing.banner,
-                        Some(Banner::Page { resume, .. }) if resume.query.scope == Scope::DoneRecent
-                    )
-                {
-                    listing.banner = None;
-                }
+                listing.clear_done_banner();
                 if listing.done_busy() {
                     listing.done_refresh = None;
                     listing.done_paging = Paging::resting(memory.done_capped);

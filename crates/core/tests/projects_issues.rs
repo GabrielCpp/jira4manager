@@ -6,28 +6,16 @@ use j4m_core::snapshot::{IssuesState, ProjectsView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
+use jira_api::fake::{Call, FakeJira, scenarios};
 use support::{
     current_projects, issue_states, issues_view, main_view, open_first_issue, pane_view,
-    project_keys, row_keys, select_project, showed_loading_more, state_kinds,
+    project_keys, requests_to, row_keys, select_project, showed_loading_more, signed_in_to,
+    state_kinds,
 };
 
 mod support;
 
 const NO_ANSWER: Duration = Duration::from_secs(30);
-
-fn signed_in_to(fake: &FakeJira) -> CoreHarness {
-    let harness = CoreHarness::builder().jira(fake.clone()).start();
-    harness.sign_in();
-    harness
-}
-
-fn requests_of(fake: &FakeJira, call: Call) -> Vec<Recorded> {
-    fake.requests()
-        .into_iter()
-        .filter(|request| request.call == call)
-        .collect()
-}
 
 fn issues_state(harness: &CoreHarness) -> IssuesState {
     issues_view(harness).state
@@ -75,7 +63,7 @@ fn the_sidebar_lists_every_project_in_the_order_jira_returned() {
     let fake = FakeJira::mockup_world();
     scenarios::with_projects(&fake, 150);
     let harness = signed_in_to(&fake);
-    let details: Vec<String> = requests_of(&fake, Call::Projects)
+    let details: Vec<String> = requests_to(&fake, Call::Projects)
         .into_iter()
         .map(|request| request.detail)
         .collect();
@@ -107,7 +95,7 @@ fn selecting_a_project_closes_the_pane_and_loads_its_first_page() {
     assert_eq!(issues_view(&harness).project_key, "CASE1");
     assert_eq!(row_keys(&harness), ["CASE1-1"]);
     assert!(rows(&harness).iter().all(|row| !row.selected));
-    let searches = requests_of(&fake, Call::Search);
+    let searches = requests_to(&fake, Call::Search);
     assert_eq!(searches.last().unwrap().target, "CASE1");
 }
 
@@ -146,8 +134,8 @@ fn no_project_to_browse_sends_no_search() {
     assert_eq!(main.projects, ProjectsView::NoProject);
     assert!(main.issues.is_none());
     assert!(main.pane.is_none());
-    assert_eq!(requests_of(&fake, Call::Search).len(), 0);
-    assert_eq!(requests_of(&fake, Call::CreatableTypes).len(), 0);
+    assert_eq!(requests_to(&fake, Call::Search).len(), 0);
+    assert_eq!(requests_to(&fake, Call::CreatableTypes).len(), 0);
     assert_eq!(saved_project(&harness), None);
 }
 
@@ -192,7 +180,7 @@ fn the_first_page_reads_the_types_then_searches_open_standard_issues() {
             (Call::Search, "CASE".to_string()),
         ]
     );
-    let searches = requests_of(&fake, Call::Search);
+    let searches = requests_to(&fake, Call::Search);
     assert_eq!(
         searches[0].detail,
         "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory != Done ORDER BY priority DESC, updated DESC"
@@ -310,7 +298,7 @@ fn a_refused_list_names_the_status_and_try_again_loads_the_rows() {
     held.release();
     harness.settle();
     assert_eq!(rows(&harness).len(), 7);
-    assert_eq!(requests_of(&fake, Call::Search).len(), 2);
+    assert_eq!(requests_to(&fake, Call::Search).len(), 2);
     assert_eq!(saved_project(&harness).as_deref(), Some("CASE"));
 }
 
@@ -325,7 +313,7 @@ fn a_search_with_no_answer_for_30_seconds_says_jira_could_not_be_reached() {
     assert_eq!(failed_text(&harness), copy::ISSUES_NOT_REACHED);
     harness.send(Intent::RetryIssues);
     assert_eq!(issues_state(&harness), IssuesState::Loading);
-    assert_eq!(requests_of(&fake, Call::Search).len(), 2);
+    assert_eq!(requests_to(&fake, Call::Search).len(), 2);
 }
 
 #[test]
@@ -376,7 +364,7 @@ fn the_alpha_to_zulu_world_lists_201_projects_over_three_pages() {
     assert_eq!(keys.len(), 201);
     assert_eq!(keys.first().map(String::as_str), Some("ALPHA"));
     assert_eq!(keys.last().map(String::as_str), Some("ZULU"));
-    let details: Vec<String> = requests_of(&fake, Call::Projects)
+    let details: Vec<String> = requests_to(&fake, Call::Projects)
         .into_iter()
         .map(|request| request.detail)
         .collect();
@@ -426,7 +414,7 @@ fn a_failed_refresh_of_a_visited_project_keeps_the_rows_under_a_banner_and_try_a
     harness.settle();
     assert_eq!(rows(&harness).len(), 7);
     assert_eq!(banner_text(&harness), None);
-    assert_eq!(requests_of(&fake, Call::Search).len(), 4);
+    assert_eq!(requests_to(&fake, Call::Search).len(), 4);
 }
 
 #[test]
@@ -436,12 +424,12 @@ fn a_switch_sends_no_write_and_saves_no_token() {
     for key in ["CASE1", "OPS", "CASE"] {
         select_project(&harness, key);
     }
-    let searched: Vec<String> = requests_of(&fake, Call::Search)
+    let searched: Vec<String> = requests_to(&fake, Call::Search)
         .into_iter()
         .map(|request| request.target)
         .collect();
     assert_eq!(searched, ["CASE", "CASE1", "OPS", "CASE"]);
-    assert_eq!(requests_of(&fake, Call::RunTransition), vec![]);
+    assert_eq!(requests_to(&fake, Call::RunTransition), vec![]);
     assert_eq!(saved_project(&harness).as_deref(), Some("CASE"));
     assert!(
         harness
@@ -467,8 +455,8 @@ fn a_status_change_in_flight_survives_a_switch_and_shows_on_return() {
     select_project(&harness, "CASE1");
     held.release();
     harness.settle();
-    assert_eq!(requests_of(&fake, Call::RunTransition).len(), 1);
-    assert_eq!(requests_of(&fake, Call::ReadStatus).len(), 1);
+    assert_eq!(requests_to(&fake, Call::RunTransition).len(), 1);
+    assert_eq!(requests_to(&fake, Call::ReadStatus).len(), 1);
     assert_eq!(row_keys(&harness), ["CASE1-1"]);
     assert!(main_view(&harness).pane.is_none());
     let held = fake.hold_on(Call::Search, "CASE");
@@ -539,14 +527,14 @@ fn an_empty_first_page_with_a_token_keeps_the_progress_state_and_saves_no_projec
     let fake = FakeJira::mockup_world();
     let first = fake.hold(Call::Search);
     let harness = signed_in_to(&fake);
-    harness.settle_until(|_| !requests_of(&fake, Call::Search).is_empty());
+    harness.settle_until(|_| !requests_to(&fake, Call::Search).is_empty());
     fake.answer_next_search(&[], Some(false), Some("t2"));
     let second = fake.hold(Call::Search);
     first.release();
-    harness.settle_until(|_| requests_of(&fake, Call::Search).len() >= 2);
+    harness.settle_until(|_| requests_to(&fake, Call::Search).len() >= 2);
     assert_eq!(issues_state(&harness), IssuesState::Loading);
     assert_eq!(
-        requests_of(&fake, Call::Search)[1].token.as_deref(),
+        requests_to(&fake, Call::Search)[1].token.as_deref(),
         Some("t2")
     );
     assert_eq!(saved_project(&harness), None);

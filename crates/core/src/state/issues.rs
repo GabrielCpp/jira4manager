@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, Status};
+use jira_api::{IssueRow, Scope, Status};
 
 use crate::app_model::{IssuesPage, PageRequest};
 use crate::state::groups::StatusBook;
@@ -173,6 +173,17 @@ pub struct Listing {
 }
 
 impl Listing {
+    pub fn clear_done_banner(&mut self) {
+        if matches!(&self.banner, Some(Banner::Done(_)))
+            || matches!(
+                &self.banner,
+                Some(Banner::Page { resume, .. }) if resume.query.scope == Scope::DoneRecent
+            )
+        {
+            self.banner = None;
+        }
+    }
+
     #[must_use]
     pub fn fresh() -> Self {
         Self {

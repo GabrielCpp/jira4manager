@@ -7,7 +7,8 @@ use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
-    group_names, group_views, issues_view, row_keys, select_project, sorted_row_keys, toolbar_view,
+    group_names, group_views, issues_view, requests_to, row_keys, select_project, signed_in_to,
+    sorted_row_keys, toolbar_view,
 };
 
 mod support;
@@ -15,21 +16,8 @@ mod support;
 const DONE_CLAUSE: &str = "statusCategory = Done AND updated >= -30d";
 const DONE_JQL: &str = "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC";
 
-fn signed_in_to(fake: &FakeJira) -> CoreHarness {
-    let harness = CoreHarness::builder().jira(fake.clone()).start();
-    harness.sign_in();
-    harness
-}
-
-fn requests_of(fake: &FakeJira, call: Call) -> Vec<Recorded> {
-    fake.requests()
-        .into_iter()
-        .filter(|request| request.call == call)
-        .collect()
-}
-
 fn done_searches(fake: &FakeJira) -> Vec<Recorded> {
-    requests_of(fake, Call::Search)
+    requests_to(fake, Call::Search)
         .into_iter()
         .filter(|request| request.detail.contains(DONE_CLAUSE))
         .collect()
@@ -316,11 +304,11 @@ fn a_revisit_shows_the_cache_at_once_and_the_refresh_reflects_jira() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     let first = sorted_row_keys(&harness);
-    select_project(&harness, "CASE1");
-    harness.settle();
     fake.with_world(|world| {
         world.add_issue("CASE", "Task", "Added meanwhile", "To Do", "High");
     });
+    select_project(&harness, "CASE1");
+    harness.settle();
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
     assert_eq!(sorted_row_keys(&harness), first);

@@ -221,3 +221,16 @@ pub fn picker_disabled(harness: &CoreHarness) -> bool {
         other => panic!("expected a ready picker, got {other:?}"),
     }
 }
+
+pub fn signed_in_to(fake: &FakeJira) -> CoreHarness {
+    let harness = CoreHarness::builder().jira(fake.clone()).start();
+    harness.sign_in();
+    harness
+}
+
+pub fn requests_to(fake: &FakeJira, call: Call) -> Vec<Recorded> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| request.call == call)
+        .collect()
+}
