@@ -1,1 +1,20 @@
+pub mod adapters;
+pub mod config;
+pub mod copy;
+pub mod ports;
+pub mod runner;
+pub mod snapshot;
 
+mod app_model;
+mod state;
+
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+pub use config::{DebugOverrides, DebugSession};
+pub use ports::{
+    Account, Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector,
+    KeychainError, View,
+};
+pub use runner::{Core, CoreHandle, Ports};
+pub use snapshot::{CoreEvent, Intent, Snapshot};
