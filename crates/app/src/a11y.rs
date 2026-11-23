@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, Role, Window, WindowId};
+use gpui::{App, FocusHandle, Role, Window, WindowId};
 
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -17,6 +17,7 @@ pub struct Node {
     pub target: Option<String>,
     pub scope: Vec<String>,
     pub handler: Option<Handler>,
+    pub focus: Option<FocusHandle>,
 }
 
 impl Node {
@@ -32,6 +33,7 @@ impl Node {
             target: None,
             scope: Vec::new(),
             handler: None,
+            focus: None,
         }
     }
 }

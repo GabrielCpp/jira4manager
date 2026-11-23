@@ -61,7 +61,7 @@ pub fn render(
         )
         .child(
             link("token-link", strings::TOKEN_LINK, copy::TOKEN_URL)
-                .tab_stop(false)
+                .tab_index(5)
                 .on_click(send(handle, Intent::OpenTokenLink)),
         )
         .child(

@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role,
-    TestAppContext, VisualTestContext,
+    AppContext as _, Entity, FocusHandle, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke,
+    Role, TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
@@ -416,6 +416,47 @@ impl Ui<'_> {
                 .find(|(_, state)| state.read(app).focus_handle(app).is_focused(window))
                 .map(|(field, _)| *field)
         })
+    }
+
+    pub fn focused_id(&mut self) -> Option<String> {
+        let field = self.focused().map(|field| match field {
+            Field::Site => "site",
+            Field::Email => "email",
+            Field::Token => "token",
+        });
+        if let Some(id) = field {
+            return Some(id.to_string());
+        }
+        let handles: Vec<(String, FocusHandle)> = self
+            .nodes()
+            .into_iter()
+            .filter_map(|node| node.focus.map(|focus| (node.id, focus)))
+            .collect();
+        self.cx.update(|window, _| {
+            handles
+                .into_iter()
+                .find(|(_, focus)| focus.is_focused(window))
+                .map(|(id, _)| id)
+        })
+    }
+
+    pub fn tab_stops(&mut self, count: usize) -> Vec<Option<String>> {
+        (0..count)
+            .map(|_| {
+                self.press("tab");
+                self.focused_id()
+            })
+            .collect()
+    }
+
+    pub fn tab_to(&mut self, id: &str) {
+        for _ in 0..200 {
+            self.press("tab");
+            if self.focused_id().as_deref() == Some(id) {
+                return;
+            }
+        }
+        panic!("Tab never reached {id}");
     }
 
     pub fn sign_in(&mut self) {

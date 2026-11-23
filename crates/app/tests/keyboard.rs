@@ -1,0 +1,61 @@
+#![allow(clippy::unwrap_used)]
+
+use gpui::TestAppContext;
+use support::Ui;
+
+mod support;
+
+fn ids(items: &[&str]) -> Vec<Option<String>> {
+    items.iter().map(|id| Some((*id).to_string())).collect()
+}
+
+#[gpui::test]
+fn keyboard_tab_reaches_every_project_and_issue_row(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    let mut expected: Vec<String> = ui
+        .projects()
+        .into_iter()
+        .map(|key| format!("project-{key}"))
+        .collect();
+    expected.push("sign-out".to_string());
+    expected.extend(ui.rows().into_iter().map(|key| format!("issue-{key}")));
+    let order: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(ui.tab_stops(order.len()), ids(&order));
+}
+
+#[gpui::test]
+fn keyboard_tab_goes_from_the_list_to_the_pane_controls(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.open_issue("CASE-3");
+    let last = ui.rows().pop().unwrap();
+    ui.tab_to(&format!("issue-{last}"));
+    ui.press("tab");
+    assert_eq!(ui.focused_id().as_deref(), Some("pane-close"));
+}
+
+#[gpui::test]
+fn keyboard_enter_on_a_focused_project_row_loads_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("project-CASE1");
+    ui.activate("enter");
+    assert_eq!(ui.current_projects(), ["CASE1"]);
+    assert_eq!(ui.rows(), ["CASE1-1"]);
+}
+
+#[gpui::test]
+fn keyboard_enter_on_a_focused_issue_row_opens_the_pane(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("issue-CASE-3");
+    ui.activate("enter");
+    assert_eq!(ui.selected_rows(), ["CASE-3"]);
+    assert!(ui.has("issue-pane"));
+}
+
+#[gpui::test]
+fn keyboard_space_on_a_focused_issue_row_opens_the_pane(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.tab_to("issue-CASE-4");
+    ui.activate("space");
+    assert_eq!(ui.selected_rows(), ["CASE-4"]);
+    assert!(ui.has("issue-pane"));
+}

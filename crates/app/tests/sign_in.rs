@@ -178,20 +178,26 @@ fn sign_in_keychain_unavailable_names_the_store(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn sign_in_tab_order_skips_the_token_link(cx: &mut TestAppContext) {
+fn sign_in_tab_order_ends_on_the_token_link(cx: &mut TestAppContext) {
     let mut ui = Setup::new().open(cx);
     ui.fill_valid();
     ui.focus(Field::Site);
-    ui.press("tab");
-    assert_eq!(ui.focused(), Some(Field::Email));
-    ui.press("tab");
-    assert_eq!(ui.focused(), Some(Field::Token));
-    ui.press("tab");
-    assert_eq!(ui.focused(), None);
+    assert_eq!(
+        ui.tab_stops(4),
+        [
+            Some("email".to_string()),
+            Some("token".to_string()),
+            Some("sign-in".to_string()),
+            Some("token-link".to_string()),
+        ]
+    );
     let held = ui.rig.hold(Call::Myself);
     ui.activate("enter");
+    assert_eq!(ui.opened_url().as_deref(), Some(copy::TOKEN_URL));
+    assert_eq!(ui.rig.requests_of(Call::Myself).len(), 0);
+    ui.tab_to("sign-in");
+    ui.activate("enter");
     assert_eq!(ui.rig.requests_of(Call::Myself).len(), 1);
-    assert_eq!(ui.opened_url(), None);
     held.release();
 }
 

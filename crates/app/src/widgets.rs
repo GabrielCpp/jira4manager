@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    div,
+    AnyElement, App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
@@ -61,6 +61,26 @@ fn register_handler(id: &str, handler: impl Fn(&mut Window, &mut App) + 'static)
     let stored = handler.clone();
     a11y::update(id, |node| node.handler = Some(stored));
     handler
+}
+
+fn track_focus(
+    id: &str,
+    tab_index: isize,
+    tab_stop: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    let handle = window
+        .use_keyed_state(SharedString::from(id.to_owned()), cx, |_, cx| {
+            cx.focus_handle()
+        })
+        .read(cx)
+        .clone()
+        .tab_index(tab_index)
+        .tab_stop(tab_stop);
+    let stored = handle.clone();
+    a11y::update(id, |node| node.focus = Some(stored));
+    handle
 }
 
 #[must_use]
@@ -136,8 +156,16 @@ impl Btn {
 }
 
 impl RenderOnce for Btn {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = track_focus(
+            &self.id,
+            self.tab_index.unwrap_or(0),
+            self.tab_stop,
+            window,
+            cx,
+        );
         let mut button = Button::new(self.id.clone())
+            .track_focus(&focus)
             .label(self.label.clone())
             .accessibility_id(self.id.clone())
             .accessibility_label(self.label.clone())
@@ -262,8 +290,7 @@ pub fn row(id: &str, label: &str) -> Row {
         base: div()
             .id(SharedString::from(id.to_owned()))
             .role(Role::ListItem)
-            .aria_label(SharedString::from(label.to_owned()))
-            .focusable(),
+            .aria_label(SharedString::from(label.to_owned())),
         selected: false,
         handler: None,
     }
@@ -296,9 +323,11 @@ impl Styled for Row {
 }
 
 impl RenderOnce for Row {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let accent = cx.theme().accent;
+        let focus = track_focus(&self.id, 0, true, window, cx);
         self.base
+            .track_focus(&focus)
             .aria_selected(self.selected)
             .cursor_pointer()
             .when(self.selected, |this| this.bg(accent))
