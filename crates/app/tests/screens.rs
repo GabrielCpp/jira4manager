@@ -16,9 +16,10 @@ use j4m_app::widgets::{highlight_ring, quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
-use support::{EMAIL, SITE, Setup, TOKEN};
+use serde_json::json;
+use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 12] = [
+const STATES: [&str; 13] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -31,6 +32,7 @@ const STATES: [&str; 12] = [
     "list-focused",
     "create-required",
     "create-browser",
+    "properties-revealed",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -175,6 +177,34 @@ fn create_dialog(rig: &support::Rig, state: &str) {
     rig.quiet();
 }
 
+const PROPERTIES_KEY: &str = "CASE-9";
+
+fn bug_with_root_cause(fake: &FakeJira) {
+    let cause = screen_field(fake, "CASE-5", "Root cause");
+    let severity = screen_field(fake, "CASE-5", "Severity");
+    let key = created(
+        fake,
+        "CASE",
+        "Bug",
+        "Attachments fail to upload",
+        &json!({
+            severity: {"value": "S2 Major"},
+            cause: {"value": "Backend", "child": {"value": "Database"}},
+            "labels": ["j4m-edit-screen"],
+        }),
+    );
+    assert_eq!(key, PROPERTIES_KEY);
+}
+
+fn reveal_properties(rig: &support::Rig) {
+    rig.handle.send(Intent::SelectIssue {
+        key: PROPERTIES_KEY.to_owned(),
+    });
+    rig.quiet();
+    rig.handle.send(Intent::ToggleEmptyFields);
+    rig.quiet();
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -200,6 +230,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         create_dialog(rig, state);
         return None;
     }
+    if state == "properties-revealed" {
+        reveal_properties(rig);
+        return None;
+    }
     let key = first_row(&rig.handle.latest());
     rig.handle.send(Intent::SelectIssue { key: key.clone() });
     rig.quiet();
@@ -218,6 +252,7 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     match state {
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
+        "properties-revealed" => bug_with_root_cause(&fake),
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
