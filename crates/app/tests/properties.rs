@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Pixels, Role, TestAppContext, px};
+use gpui::{AssetSource as _, Bounds, Pixels, Role, TestAppContext, px};
+use j4m_app::assets::{AppAssets, lock_icon};
 use j4m_core::copy;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
@@ -583,6 +584,16 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     }
     assert_inside_the_column(&mut ui);
     assert_j_moves_from(&mut ui, &story);
+}
+
+#[gpui::test]
+fn the_locked_value_carries_a_lock_mark_the_app_can_load(cx: &mut TestAppContext) {
+    let mark = lock_icon();
+    let bytes = AppAssets.load(&mark).unwrap();
+    some(bytes.iter().flat_map(|bytes| bytes.iter()));
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    let lock = ui.node(&format!("prop-{}-lock", bug.cause));
+    assert_eq!(lock.mark, Some(mark.to_string()));
 }
 
 #[gpui::test]

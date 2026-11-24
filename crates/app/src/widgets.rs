@@ -285,6 +285,7 @@ impl RenderOnce for Btn {
         if self.pending {
             button = button.icon(Spinner::new().with_size(Size::XSmall));
         } else if let Some(path) = &self.mark {
+            a11y::update(&self.id, |node| node.mark = Some(path.to_string()));
             button = button.icon(Icon::empty().path(path.clone()));
         }
         if let Some(role) = self.role {
