@@ -564,6 +564,12 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn resize(&mut self, width: f32, height: f32) {
+        self.cx
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        self.settle();
+    }
+
     pub fn bounds(&mut self, id: &str) -> gpui::Bounds<gpui::Pixels> {
         let selector: &'static str = Box::leak(id.to_owned().into_boxed_str());
         self.cx

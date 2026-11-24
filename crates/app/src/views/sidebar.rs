@@ -67,6 +67,7 @@ pub fn render(
     }
     v_flex()
         .w(gpui::px(240.))
+        .flex_none()
         .h_full()
         .p_3()
         .gap_2()

@@ -6,7 +6,7 @@ use gpui::Focusable as _;
 use gpui::{
     AppContext as _, Canvas, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ListAlignment, ListState, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
-    Subscription, WeakEntity, Window, canvas, div,
+    Subscription, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -26,6 +26,8 @@ use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
+
+const LIST_MIN_WIDTH: f32 = 360.;
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -670,6 +672,7 @@ impl Shell {
             .child(
                 v_flex()
                     .flex_1()
+                    .min_w(px(LIST_MIN_WIDTH))
                     .h_full()
                     .min_h_0()
                     .child(header::render(main.header.as_ref()))

@@ -15,8 +15,11 @@ use crate::views::{issue_properties, send, status_picker};
 use crate::widgets::{button, note, region, region_of};
 use crate::{a11y, strings};
 
+const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
+const PROPERTIES_MIN_WIDTH: f32 = 240.;
 const PANE_WIDTH: f32 = 660.;
+const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
 struct Line {
     text: String,
@@ -185,6 +188,7 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         .child(
             note("pane-crumb", Role::Label, &crumb_text(&pane.crumb))
                 .flex_1()
+                .min_w_0()
                 .text_color(cx.theme().muted_foreground),
         )
         .child(
@@ -229,7 +233,7 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
     }
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
         region_of(
-            main.flex_1().min_w_0().h_full().p_3(),
+            main.flex_1().min_w(px(MAIN_MIN_WIDTH)).h_full().p_3(),
             "pane-main",
             strings::PANE_MAIN,
             Role::Group,
@@ -240,8 +244,9 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         body = body.child(
             div()
                 .id("pane-properties-scroll")
+                .debug_selector(|| "pane-properties".to_owned())
                 .w(px(PROPERTIES_WIDTH))
-                .flex_none()
+                .min_w(px(PROPERTIES_MIN_WIDTH))
                 .h_full()
                 .p_3()
                 .border_l_1()
@@ -255,7 +260,9 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         &format!("{} {}", strings::ISSUE_PANE, pane.key),
         Role::Complementary,
     )
+    .debug_selector(|| "issue-pane".to_owned())
     .w(px(PANE_WIDTH))
+    .min_w(px(PANE_MIN_WIDTH))
     .h_full()
     .flex()
     .flex_col()

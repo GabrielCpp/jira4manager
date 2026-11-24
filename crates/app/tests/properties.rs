@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Role, TestAppContext};
+use gpui::{Role, TestAppContext, px};
 use j4m_core::copy;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
@@ -12,6 +12,7 @@ use support::{TOKEN, Ui, assert_no_token, created, none, property_labels, screen
 mod support;
 
 const BROWSE: &str = "https://acme-labs.atlassian.net/browse/";
+const SIDEBAR: f32 = 240.;
 
 fn criteria() -> Value {
     json!({
@@ -251,6 +252,36 @@ fn the_locked_field_carries_the_lock_and_a_supported_row_does_not(cx: &mut TestA
     let buttons = ui.ids_of("properties", Role::Button);
     assert_eq!(buttons, [lock, "empty-fields".to_owned()]);
     ui.assert_unique_ids();
+}
+
+#[gpui::test]
+fn a_narrow_window_keeps_the_close_button_and_the_whole_column_in_view(cx: &mut TestAppContext) {
+    let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
+    ui.resize(1100., 720.);
+    for selector in ["pane-close", "pane-properties"] {
+        let found = ui.bounds(selector);
+        assert!(
+            found.left() >= px(0.) && found.right() <= px(1100.),
+            "{selector} at {found:?}"
+        );
+    }
+    let list = ui.bounds("issue-pane").left() - px(SIDEBAR);
+    assert!(list >= px(360.), "the issue list is {list:?} wide");
+}
+
+#[gpui::test]
+fn the_pane_keeps_its_width_and_the_whole_locked_value_when_room_allows(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    let lock = format!("prop-{}-lock", bug.cause);
+    let whole = ui.bounds(&lock).size.width;
+    ui.resize(1280., 800.);
+    let pane = ui.bounds("issue-pane");
+    assert_eq!(pane.size.width, px(660.));
+    assert_eq!(pane.right(), px(1280.));
+    let column = ui.bounds("pane-properties");
+    let value = ui.bounds(&lock);
+    assert_eq!(value.size.width, whole);
+    assert!(value.right() <= column.right(), "{value:?} past {column:?}");
 }
 
 #[gpui::test]
