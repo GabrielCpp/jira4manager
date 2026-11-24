@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use jira_api::fake::world::World;
+use jira_api::fake::world::{World, plain_document};
 use jira_api::fake::{Call, FakeJira, ScreenKind, scenarios};
 use jira_api::{IssueQuery, JiraApi, JiraError, Scope};
 use serde_json::{Value, json};
@@ -1262,6 +1262,7 @@ fn creating(summary: &str) -> jira_api::NewIssue {
         type_id: String::new(),
         summary: summary.to_owned(),
         description: None,
+        values: Vec::new(),
     }
 }
 
@@ -1325,4 +1326,892 @@ async fn the_port_refuses_a_blank_summary_under_its_field_id_and_makes_nothing()
         panic!("expected a 400");
     };
     assert_eq!(fields[0].id, "summary");
+}
+
+fn screen_fields(world: &World, project: &str, type_name: &str) -> Vec<Value> {
+    let id = type_id(world, project, type_name);
+    body(world.create_fields(project, &id, None, Some(200)))["fields"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn field_named(world: &World, project: &str, type_name: &str, name: &str) -> Value {
+    screen_fields(world, project, type_name)
+        .into_iter()
+        .find(|field| field["name"] == json!(name))
+        .unwrap_or_else(|| panic!("{project} {type_name} has no {name}"))
+}
+
+fn id_of(world: &World, project: &str, type_name: &str, name: &str) -> String {
+    field_named(world, project, type_name, name)["fieldId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn names_after(world: &World, project: &str, type_name: &str, name: &str) -> Vec<String> {
+    let names: Vec<String> = screen_fields(world, project, type_name)
+        .iter()
+        .map(|field| field["name"].as_str().unwrap().to_owned())
+        .collect();
+    let at = names.iter().position(|n| n == name).unwrap();
+    names[at + 1..].to_vec()
+}
+
+fn values_of(field: &Value) -> Vec<(String, String)> {
+    field["allowedValues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            let label = entry.get("value").or_else(|| entry.get("name")).unwrap();
+            (
+                entry["id"].as_str().unwrap().to_owned(),
+                label.as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(id, label)| ((*id).to_owned(), (*label).to_owned()))
+        .collect()
+}
+
+fn create(
+    world: &mut World,
+    project: &str,
+    type_name: &str,
+    summary: &str,
+    fields: &[(&str, Value)],
+) -> Result<Value, jira_api::fake::Refusal> {
+    let mut sent = json!({
+        "project": {"key": project},
+        "issuetype": {"id": type_id(world, project, type_name)},
+        "summary": summary,
+    });
+    for (name, value) in fields {
+        let id = if matches!(
+            *name,
+            "duedate" | "priority" | "description" | "environment"
+        ) || name.starts_with("customfield_")
+        {
+            (*name).to_owned()
+        } else {
+            id_of(world, project, type_name, name)
+        };
+        sent[id] = value.clone();
+    }
+    world
+        .create_issue(&json!({"fields": sent}))
+        .map(|answer| answer.body)
+}
+
+fn created_key(
+    world: &mut World,
+    project: &str,
+    type_name: &str,
+    fields: &[(&str, Value)],
+) -> String {
+    let made = create(world, project, type_name, "A summary", fields).unwrap();
+    made["key"].as_str().unwrap().to_owned()
+}
+
+fn read_fields(world: &World, key: &str) -> Value {
+    body(world.read_issue(key, None, None))["fields"].clone()
+}
+
+fn document(heading: &str, items: &[&str]) -> Value {
+    json!({
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": heading}]},
+            {"type": "bulletList", "content": items.iter().map(|item| json!({
+                "type": "listItem",
+                "content": [{"type": "paragraph", "content": [{"type": "text", "text": item}]}],
+            })).collect::<Vec<_>>()},
+        ],
+    })
+}
+
+fn refused_with(
+    world: &mut World,
+    project: &str,
+    type_name: &str,
+    fields: &[(&str, Value)],
+    field: &str,
+    text: &str,
+) {
+    let before = world.issues.len();
+
+    let refusal = create(world, project, type_name, "A summary", fields).unwrap_err();
+
+    assert_eq!(refusal.status, 400);
+    assert_eq!(refusal.messages(), Vec::<String>::new());
+    assert_eq!(refusal.fields(), [(field.to_owned(), text.to_owned())]);
+    assert_eq!(world.issues.len(), before);
+}
+
+#[test]
+fn the_new_fields_follow_the_existing_ones_so_no_earlier_id_moves() {
+    let world = World::mockup();
+
+    assert_eq!(
+        id_of(&world, "CASE", "Bug", "Severity"),
+        "customfield_10005"
+    );
+    assert_eq!(
+        id_of(&world, "CASE1", "Bug", "Browsers"),
+        "customfield_10010"
+    );
+    let new_ids: Vec<String> = ["Regions", "Go-live", "Ticket ref", "Runbook"]
+        .iter()
+        .map(|name| id_of(&world, "CASE", "Task", name))
+        .collect();
+    assert_eq!(
+        new_ids,
+        [
+            "customfield_10011",
+            "customfield_10013",
+            "customfield_10014",
+            "customfield_10015"
+        ]
+    );
+    assert_eq!(
+        id_of(&world, "OPS", "Epic", "Escalation"),
+        "customfield_10012"
+    );
+}
+
+#[test]
+fn each_new_field_carries_the_schema_of_its_kind() {
+    let world = World::mockup();
+    let cft = "com.atlassian.jira.plugin.system.customfieldtypes:";
+    let table = [
+        (
+            "CASE",
+            "Task",
+            "Regions",
+            "array",
+            Some("option"),
+            "multiselect",
+        ),
+        ("OPS", "Epic", "Escalation", "option", None, "radiobuttons"),
+        ("CASE", "Task", "Go-live", "date", None, "datepicker"),
+        ("CASE", "Task", "Ticket ref", "string", None, "textfield"),
+        ("CASE", "Task", "Runbook", "string", None, "url"),
+    ];
+    for (project, type_name, name, ty, items, custom) in table {
+        let field = field_named(&world, project, type_name, name);
+
+        assert_eq!(field["schema"]["type"], json!(ty), "{name}");
+        assert_eq!(
+            field["schema"].get("items"),
+            items.map(|i| json!(i)).as_ref()
+        );
+        assert_eq!(field["schema"]["custom"], json!(format!("{cft}{custom}")));
+        assert_eq!(
+            field["operations"],
+            if name == "Regions" {
+                json!(["add", "set", "remove"])
+            } else {
+                json!(["set"])
+            }
+        );
+    }
+}
+
+#[test]
+fn the_task_the_ops_story_and_the_ops_epic_screens_gain_their_fields_after_due_date() {
+    let world = World::mockup();
+
+    assert_eq!(
+        names_after(&world, "CASE", "Task", "Due date"),
+        ["Regions", "Go-live", "Ticket ref", "Runbook"]
+    );
+    assert_eq!(
+        names_after(&world, "OPS", "Story", "Due date"),
+        ["Escalation", "Regions"]
+    );
+    assert_eq!(
+        names_after(&world, "OPS", "Epic", "Due date"),
+        ["Escalation"]
+    );
+    assert_eq!(
+        names_after(&world, "CASE1", "Epic", "Due date"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names_after(&world, "OPS", "Task", "Due date"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names_after(&world, "CASE", "Epic", "Due date"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_ops_epic_requires_escalation_and_no_other_new_field_is_required() {
+    let world = World::mockup();
+
+    assert_eq!(
+        field_named(&world, "OPS", "Epic", "Escalation")["required"],
+        json!(true)
+    );
+    for (project, type_name, name) in [
+        ("OPS", "Story", "Escalation"),
+        ("OPS", "Story", "Regions"),
+        ("CASE", "Task", "Regions"),
+        ("CASE", "Task", "Go-live"),
+        ("CASE", "Task", "Ticket ref"),
+        ("CASE", "Task", "Runbook"),
+    ] {
+        assert_eq!(
+            field_named(&world, project, type_name, name)["required"],
+            json!(false),
+            "{type_name} {name}"
+        );
+    }
+}
+
+#[test]
+fn the_case_bug_screen_is_unchanged_and_the_portal_epic_keeps_its_four_fields() {
+    let world = World::mockup();
+
+    assert_eq!(screen(&world, "CASE", "Bug").len(), 16);
+    assert_eq!(
+        names_after(&world, "CASE1", "Epic", "Description"),
+        ["Priority", "Assignee", "Labels", "Due date"]
+    );
+}
+
+#[test]
+fn regions_and_escalation_offer_their_values_in_the_books_order() {
+    let world = World::mockup();
+
+    assert_eq!(
+        values_of(&field_named(&world, "CASE", "Task", "Regions")),
+        pairs(&[
+            ("10700", "EMEA"),
+            ("10701", "APAC"),
+            ("10702", "Americas"),
+            ("10703", "Nordics")
+        ])
+    );
+    assert_eq!(
+        values_of(&field_named(&world, "OPS", "Story", "Escalation")),
+        pairs(&[
+            ("10800", "Routine"),
+            ("10801", "Urgent"),
+            ("10802", "Critical")
+        ])
+    );
+    assert_eq!(
+        values_of(&field_named(&world, "OPS", "Story", "Regions")),
+        values_of(&field_named(&world, "CASE", "Task", "Regions"))
+    );
+}
+
+#[test]
+fn priority_starts_at_medium_on_case_and_ops_screens_and_at_nothing_on_the_portal() {
+    let world = World::mockup();
+    let medium = json!({"id": "3", "name": "Medium"});
+
+    for (project, type_name) in [
+        ("CASE", "Story"),
+        ("CASE", "Bug"),
+        ("CASE", "Task"),
+        ("CASE", "Epic"),
+        ("OPS", "Story"),
+        ("OPS", "Bug"),
+        ("OPS", "Epic"),
+    ] {
+        let priority = field_named(&world, project, type_name, "Priority");
+
+        assert_eq!(
+            priority["hasDefaultValue"],
+            json!(true),
+            "{project} {type_name}"
+        );
+        assert_eq!(priority["defaultValue"], medium, "{project} {type_name}");
+    }
+    for type_name in ["Story", "Bug", "Task", "Epic"] {
+        let priority = field_named(&world, "CASE1", type_name, "Priority");
+
+        assert_eq!(
+            priority["hasDefaultValue"],
+            json!(false),
+            "CASE1 {type_name}"
+        );
+        assert_eq!(priority.get("defaultValue"), None, "CASE1 {type_name}");
+    }
+}
+
+#[test]
+fn escalation_starts_at_routine_on_the_ops_story_and_at_nothing_on_the_ops_epic() {
+    let world = World::mockup();
+
+    let story = field_named(&world, "OPS", "Story", "Escalation");
+    let epic = field_named(&world, "OPS", "Epic", "Escalation");
+
+    assert_eq!(story["hasDefaultValue"], json!(true));
+    assert_eq!(
+        story["defaultValue"],
+        json!({"id": "10800", "value": "Routine"})
+    );
+    assert_eq!(epic["hasDefaultValue"], json!(false));
+    assert_eq!(epic.get("defaultValue"), None);
+}
+
+#[test]
+fn no_field_but_priority_and_the_ops_story_escalation_has_a_default() {
+    let world = World::mockup();
+
+    for (project, type_name) in [
+        ("CASE", "Story"),
+        ("CASE", "Bug"),
+        ("CASE", "Task"),
+        ("CASE1", "Bug"),
+        ("OPS", "Story"),
+        ("OPS", "Epic"),
+    ] {
+        for field in screen_fields(&world, project, type_name) {
+            let name = field["name"].as_str().unwrap();
+            let defaulted = name == "Priority" && project != "CASE1"
+                || (project, type_name, name) == ("OPS", "Story", "Escalation");
+
+            assert_eq!(
+                field["hasDefaultValue"],
+                json!(defaulted),
+                "{project} {type_name} {name}"
+            );
+            assert_eq!(field.get("defaultValue").is_some(), defaulted);
+        }
+    }
+}
+
+#[test]
+fn a_story_reads_back_its_priority_points_due_date_and_acceptance_criteria_as_sent() {
+    let mut world = World::mockup();
+    let criteria = document("Done when", &["Reviewers see cases in age order"]);
+
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[
+            ("priority", json!({"id": "2"})),
+            ("Story Points", json!(8)),
+            ("duedate", json!("2026-12-01")),
+            ("Acceptance criteria", criteria.clone()),
+        ],
+    );
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["priority"], json!({"id": "2", "name": "High"}));
+    assert_eq!(fields["customfield_10001"], json!(8));
+    assert_eq!(fields["duedate"], json!("2026-12-01"));
+    assert_eq!(fields["customfield_10006"], criteria);
+    let named = body(world.read_issue(&key, Some("priority,duedate,customfield_10001"), None));
+    assert_eq!(named["fields"]["customfield_10001"], json!(8));
+    assert_eq!(named["fields"]["priority"]["name"], json!("High"));
+}
+
+#[test]
+fn a_story_sent_without_a_priority_reads_back_medium_and_no_other_value() {
+    let mut world = World::mockup();
+
+    let key = created_key(&mut world, "CASE", "Story", &[]);
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["priority"], json!({"id": "3", "name": "Medium"}));
+    assert_eq!(fields["customfield_10001"], Value::Null);
+    assert_eq!(fields["duedate"], Value::Null);
+    assert_eq!(fields["customfield_10006"], Value::Null);
+}
+
+#[test]
+fn story_points_keep_a_negative_number_and_a_fraction_as_sent() {
+    let mut world = World::mockup();
+
+    let negative = created_key(&mut world, "CASE", "Story", &[("Story Points", json!(-7))]);
+    let fraction = created_key(&mut world, "CASE", "Story", &[("Story Points", json!(0.5))]);
+    let zero = created_key(&mut world, "CASE", "Story", &[("Story Points", json!(0))]);
+
+    assert_eq!(
+        read_fields(&world, &negative)["customfield_10001"],
+        json!(-7)
+    );
+    assert_eq!(
+        read_fields(&world, &fraction)["customfield_10001"],
+        json!(0.5)
+    );
+    assert_eq!(read_fields(&world, &zero)["customfield_10001"], json!(0));
+}
+
+#[test]
+fn a_paragraph_holding_a_table_reads_back_as_the_document_sent_and_a_leap_day_is_a_due_date() {
+    let mut world = World::mockup();
+    let table = plain_document("| Role | Sees |\n| --- | --- |\n| Reviewer | Queue |");
+
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[
+            ("Acceptance criteria", table.clone()),
+            ("duedate", json!("2024-02-29")),
+        ],
+    );
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["customfield_10006"], table);
+    assert_eq!(fields["duedate"], json!("2024-02-29"));
+}
+
+#[test]
+fn a_bug_reads_back_its_severity_priority_and_environment_document() {
+    let mut world = World::mockup();
+    let environment = plain_document("Safari 17 on macOS 14");
+
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Bug",
+        &[
+            ("priority", json!({"id": "1"})),
+            ("Severity", json!({"value": "S3 Minor"})),
+            ("environment", environment.clone()),
+        ],
+    );
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["priority"]["name"], json!("Highest"));
+    assert_eq!(fields["customfield_10005"], json!({"value": "S3 Minor"}));
+    assert_eq!(fields["environment"], environment);
+}
+
+#[test]
+fn a_task_reads_back_regions_go_live_ticket_ref_and_runbook_as_sent() {
+    let mut world = World::mockup();
+
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[
+            ("priority", json!({"id": "4"})),
+            ("Regions", json!([{"value": "EMEA"}, {"value": "Nordics"}])),
+            ("Go-live", json!("2026-12-15")),
+            ("Ticket ref", json!("OPS-4412")),
+            (
+                "Runbook",
+                json!("https://wiki.example.com/runbooks/cutover"),
+            ),
+        ],
+    );
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["priority"]["name"], json!("Low"));
+    assert_eq!(
+        fields["customfield_10011"],
+        json!([{"value": "EMEA"}, {"value": "Nordics"}])
+    );
+    assert_eq!(fields["customfield_10013"], json!("2026-12-15"));
+    assert_eq!(fields["customfield_10014"], json!("OPS-4412"));
+    assert_eq!(
+        fields["customfield_10015"],
+        json!("https://wiki.example.com/runbooks/cutover")
+    );
+}
+
+#[test]
+fn a_task_left_bare_reads_the_new_fields_back_empty() {
+    let mut world = World::mockup();
+
+    let key = created_key(&mut world, "CASE", "Task", &[]);
+
+    let fields = read_fields(&world, &key);
+    for id in [
+        "customfield_10011",
+        "customfield_10013",
+        "customfield_10014",
+        "customfield_10015",
+    ] {
+        assert_eq!(fields[id], Value::Null, "{id}");
+    }
+}
+
+#[test]
+fn a_portal_bug_keeps_its_browsers_and_a_portal_story_its_fractional_estimate() {
+    let mut world = World::mockup();
+
+    let bug = created_key(
+        &mut world,
+        "CASE1",
+        "Bug",
+        &[
+            (
+                "Browsers",
+                json!([{"value": "Chrome"}, {"value": "Safari"}]),
+            ),
+            ("duedate", json!("2026-12-05")),
+            ("environment", plain_document("iOS 17")),
+        ],
+    );
+    let story = created_key(
+        &mut world,
+        "CASE1",
+        "Story",
+        &[("Story point estimate", json!(3.25))],
+    );
+
+    let fields = read_fields(&world, &bug);
+    assert_eq!(
+        fields["customfield_10010"],
+        json!([{"value": "Chrome"}, {"value": "Safari"}])
+    );
+    assert_eq!(fields["duedate"], json!("2026-12-05"));
+    assert_eq!(fields["environment"], plain_document("iOS 17"));
+    let story_fields = read_fields(&world, &story);
+    assert_eq!(story_fields["customfield_10009"], json!(3.25));
+}
+
+#[test]
+fn a_portal_story_sent_without_a_priority_still_reads_medium() {
+    let mut world = World::mockup();
+
+    let key = created_key(&mut world, "CASE1", "Story", &[]);
+
+    assert_eq!(
+        read_fields(&world, &key)["priority"]["name"],
+        json!("Medium")
+    );
+}
+
+#[test]
+fn an_ops_story_reads_back_its_escalation_and_regions_and_an_ops_epic_its_escalation() {
+    let mut world = World::mockup();
+
+    let story = created_key(
+        &mut world,
+        "OPS",
+        "Story",
+        &[
+            ("priority", json!({"id": "3"})),
+            ("Escalation", json!({"value": "Urgent"})),
+            ("Regions", json!([{"value": "APAC"}])),
+        ],
+    );
+    let epic = created_key(
+        &mut world,
+        "OPS",
+        "Epic",
+        &[("Escalation", json!({"value": "Critical"}))],
+    );
+
+    let fields = read_fields(&world, &story);
+    assert_eq!(fields["customfield_10012"], json!({"value": "Urgent"}));
+    assert_eq!(fields["customfield_10011"], json!([{"value": "APAC"}]));
+    assert_eq!(
+        read_fields(&world, &epic)["customfield_10012"],
+        json!({"value": "Critical"})
+    );
+}
+
+#[test]
+fn an_option_sent_by_id_reads_back_as_its_value_alone() {
+    let mut world = World::mockup();
+
+    let key = created_key(
+        &mut world,
+        "OPS",
+        "Story",
+        &[
+            ("Escalation", json!({"id": "10801"})),
+            ("Regions", json!([{"id": "10702"}, {"id": "10700"}])),
+        ],
+    );
+
+    let fields = read_fields(&world, &key);
+    assert_eq!(fields["customfield_10012"], json!({"value": "Urgent"}));
+    assert_eq!(
+        fields["customfield_10011"],
+        json!([{"value": "Americas"}, {"value": "EMEA"}])
+    );
+}
+
+#[test]
+fn an_option_the_screen_does_not_offer_is_refused_under_its_field_id() {
+    let mut world = World::mockup();
+
+    refused_with(
+        &mut world,
+        "OPS",
+        "Story",
+        &[("Escalation", json!({"value": "Whenever"}))],
+        "customfield_10012",
+        "The option is not valid.",
+    );
+}
+
+#[test]
+fn the_ops_epic_still_needs_its_escalation() {
+    let mut world = World::mockup();
+
+    refused_with(
+        &mut world,
+        "OPS",
+        "Epic",
+        &[],
+        "customfield_10012",
+        "Escalation is required.",
+    );
+}
+
+#[test]
+fn a_plain_string_in_acceptance_criteria_or_environment_is_refused_under_its_field_id() {
+    let mut world = World::mockup();
+    let text = "Operation value must be an Atlassian Document";
+
+    refused_with(
+        &mut world,
+        "CASE",
+        "Story",
+        &[(
+            "Acceptance criteria",
+            json!("Reviewers see cases in age order"),
+        )],
+        "customfield_10006",
+        text,
+    );
+    refused_with(
+        &mut world,
+        "CASE",
+        "Bug",
+        &[
+            ("Severity", json!({"value": "S2 Major"})),
+            ("environment", json!("Edge 120")),
+        ],
+        "environment",
+        text,
+    );
+    refused_with(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("description", json!("plain"))],
+        "description",
+        text,
+    );
+}
+
+#[test]
+fn an_impossible_due_date_or_go_live_date_is_refused_under_its_field_id_with_the_text_sent() {
+    let mut world = World::mockup();
+
+    for text in ["2023-02-29", "2026-13-01", "12/01/2026", "20261201"] {
+        refused_with(
+            &mut world,
+            "CASE",
+            "Story",
+            &[("duedate", json!(text))],
+            "duedate",
+            &format!("Error parsing date string: {text}"),
+        );
+        refused_with(
+            &mut world,
+            "CASE",
+            "Task",
+            &[("Go-live", json!(text))],
+            "customfield_10013",
+            &format!("Error parsing date string: {text}"),
+        );
+    }
+}
+
+#[test]
+fn a_leap_day_a_year_end_and_a_year_start_are_dates_but_a_century_non_leap_day_is_not() {
+    let mut world = World::mockup();
+
+    for text in ["2024-02-29", "2000-02-29", "2026-12-31", "2026-01-01"] {
+        let key = created_key(&mut world, "CASE", "Task", &[("Go-live", json!(text))]);
+
+        assert_eq!(read_fields(&world, &key)["customfield_10013"], json!(text));
+    }
+    for text in [
+        "1900-02-29",
+        "2026-04-31",
+        "2026-00-10",
+        "2026-01-00",
+        "2026-1-01",
+        "2026-01-011",
+    ] {
+        refused_with(
+            &mut world,
+            "CASE",
+            "Task",
+            &[("Go-live", json!(text))],
+            "customfield_10013",
+            &format!("Error parsing date string: {text}"),
+        );
+    }
+}
+
+#[test]
+fn a_date_refusal_names_the_paragraph_first_when_both_are_wrong() {
+    let mut world = World::mockup();
+
+    refused_with(
+        &mut world,
+        "CASE",
+        "Story",
+        &[
+            ("duedate", json!("2023-02-29")),
+            ("Acceptance criteria", json!("plain")),
+        ],
+        "customfield_10006",
+        "Operation value must be an Atlassian Document",
+    );
+}
+
+#[test]
+fn a_summary_or_a_screen_refusal_comes_before_the_value_refusals() {
+    let mut world = World::mockup();
+    let before = world.issues.len();
+
+    let blank = create(
+        &mut world,
+        "CASE",
+        "Story",
+        " ",
+        &[("duedate", json!("2023-02-29"))],
+    )
+    .unwrap_err();
+    let off = create(
+        &mut world,
+        "CASE",
+        "Bug",
+        "A summary",
+        &[
+            ("Severity", json!({"value": "S2 Major"})),
+            ("customfield_10011", json!([{"value": "APAC"}])),
+            ("environment", json!("plain")),
+        ],
+    )
+    .unwrap_err();
+
+    assert_eq!(blank.fields()[0].0, "summary");
+    assert_eq!(
+        off.fields(),
+        [(
+            "customfield_10011".to_owned(),
+            "Field 'customfield_10011' cannot be set. It is not on the appropriate screen, or unknown."
+                .to_owned()
+        )]
+    );
+    assert_eq!(world.issues.len(), before);
+}
+
+#[test]
+fn regions_sent_on_a_bug_is_refused_as_off_screen_and_makes_nothing() {
+    let mut world = World::mockup();
+    let regions = id_of(&world, "CASE", "Task", "Regions");
+
+    refused_with(
+        &mut world,
+        "CASE",
+        "Bug",
+        &[
+            ("Severity", json!({"value": "S2 Major"})),
+            (&regions, json!([{"value": "APAC"}])),
+        ],
+        &regions,
+        &format!(
+            "Field '{regions}' cannot be set. It is not on the appropriate screen, or unknown."
+        ),
+    );
+}
+
+#[test]
+fn every_valid_create_makes_exactly_one_issue_and_a_refused_one_makes_none() {
+    let mut world = World::mockup();
+    let start = world.issues.len();
+
+    let first = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("duedate", json!("2026-12-01"))],
+    );
+    let second = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("duedate", json!("2026-12-01"))],
+    );
+    refused_with(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("duedate", json!("2023-02-29"))],
+        "duedate",
+        "Error parsing date string: 2023-02-29",
+    );
+    refused_with(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("duedate", json!("2023-02-29"))],
+        "duedate",
+        "Error parsing date string: 2023-02-29",
+    );
+    let third = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("duedate", json!("2026-12-31"))],
+    );
+
+    assert_eq!(world.issues.len(), start + 3);
+    assert_ne!(first, second);
+    assert_eq!(read_fields(&world, &first)["duedate"], json!("2026-12-01"));
+    assert_eq!(read_fields(&world, &third)["duedate"], json!("2026-12-31"));
+}
+
+#[test]
+fn an_earlier_issue_reads_back_unchanged_after_later_creates() {
+    let mut world = World::mockup();
+    let first = created_key(&mut world, "CASE", "Story", &[("Story Points", json!(-7))]);
+    let before = read_fields(&world, &first);
+
+    created_key(&mut world, "CASE", "Story", &[("Story Points", json!(-7))]);
+    created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("Go-live", json!("2026-12-15"))],
+    );
+
+    assert_eq!(read_fields(&world, &first), before);
+}
+
+#[test]
+fn the_read_names_and_schema_of_a_new_field_come_with_the_expand() {
+    let mut world = World::mockup();
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("Ticket ref", json!("OPS-1"))],
+    );
+
+    let read = body(world.read_issue(&key, Some("customfield_10014"), Some("names,schema")));
+
+    assert_eq!(read["names"]["customfield_10014"], json!("Ticket ref"));
+    assert_eq!(read["schema"]["customfield_10014"]["type"], json!("string"));
 }

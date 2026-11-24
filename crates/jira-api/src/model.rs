@@ -250,6 +250,32 @@ pub struct Transitions {
 pub struct FieldSchema {
     #[serde(default)]
     pub custom: Option<String>,
+    #[serde(default)]
+    pub system: Option<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub items: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AllowedValue {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+impl AllowedValue {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.value
+            .as_deref()
+            .or(self.name.as_deref())
+            .unwrap_or(&self.id)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -264,6 +290,10 @@ pub struct CreateField {
     pub has_default_value: bool,
     #[serde(default)]
     pub schema: FieldSchema,
+    #[serde(default)]
+    pub allowed_values: Vec<AllowedValue>,
+    #[serde(default)]
+    pub default_value: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -287,6 +317,7 @@ pub struct NewIssue {
     pub type_id: String,
     pub summary: String,
     pub description: Option<Value>,
+    pub values: Vec<(String, Value)>,
 }
 
 impl NewIssue {
@@ -299,6 +330,9 @@ impl NewIssue {
         });
         if let Some(description) = &self.description {
             fields["description"] = description.clone();
+        }
+        for (id, value) in &self.values {
+            fields[id.as_str()] = value.clone();
         }
         serde_json::json!({ "fields": fields })
     }

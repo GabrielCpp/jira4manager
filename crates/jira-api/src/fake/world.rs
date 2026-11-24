@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::jql::{self, Field, JqlError, Order, OrderField, Query};
-use crate::time::days_from_civil;
+use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
 pub const MANAGER_NAME: &str = "Ana Ruiz";
@@ -15,6 +15,7 @@ const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission 
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
 const UNBOUNDED: &str =
     "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
+const NOT_A_DOCUMENT: &str = "Operation value must be an Atlassian Document";
 const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
 const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
@@ -39,6 +40,9 @@ const TYPES: [(&str, i32); 5] = [
 
 const SEVERITIES: [&str; 4] = ["S1 Critical", "S2 Major", "S3 Minor", "S4 Trivial"];
 const BROWSERS: [&str; 4] = ["Chrome", "Firefox", "Safari", "Edge"];
+const REGIONS: [&str; 4] = ["EMEA", "APAC", "Americas", "Nordics"];
+const ESCALATIONS: [&str; 3] = ["Routine", "Urgent", "Critical"];
+const DEFAULT_PRIORITY: &str = "Medium";
 
 const CASE_FLOW: [(&str, &str); 4] = [
     ("To Do", "new"),
@@ -112,7 +116,7 @@ const NONE: &[&str] = &[];
 const ADD_SET_REMOVE: &[&str] = &["add", "set", "remove"];
 const SET_ADD_REMOVE: &[&str] = &["set", "add", "remove"];
 
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 28] = [
     system("summary", "Summary", "string", None, SET),
     system("issuetype", "Issue Type", "issuetype", None, NONE),
     system("project", "Project", "project", None, SET),
@@ -224,6 +228,46 @@ const KINDS: [Kind; 23] = [
         Some("option"),
         "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
         ADD_SET_REMOVE,
+    ),
+    custom(
+        "cf[Regions]",
+        "Regions",
+        "array",
+        Some("option"),
+        "com.atlassian.jira.plugin.system.customfieldtypes:multiselect",
+        ADD_SET_REMOVE,
+    ),
+    custom(
+        "cf[Escalation]",
+        "Escalation",
+        "option",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:radiobuttons",
+        SET,
+    ),
+    custom(
+        "cf[Go-live]",
+        "Go-live",
+        "date",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+        SET,
+    ),
+    custom(
+        "cf[Ticket ref]",
+        "Ticket ref",
+        "string",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+        SET,
+    ),
+    custom(
+        "cf[Runbook]",
+        "Runbook",
+        "string",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:url",
+        SET,
     ),
 ];
 
@@ -401,6 +445,15 @@ impl Profile {
         self == Self::Case && from == "In Review" && to == "To Do"
     }
 
+    fn default_of(self, type_name: &str, label: &str) -> Option<&'static str> {
+        match (self, type_name, label) {
+            (Self::Case | Self::Ops, _, "priority") => Some(DEFAULT_PRIORITY),
+            (Self::Ops, "Story", "cf[Escalation]") => Some(ESCALATIONS[0]),
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn screen(self, type_name: &str) -> &'static [&'static str] {
         match (self, type_name) {
             (Self::Case, "Bug") => &[
@@ -440,6 +493,10 @@ impl Profile {
                 "labels",
                 "components",
                 "duedate",
+                "cf[Regions]",
+                "cf[Go-live]",
+                "cf[Ticket ref]",
+                "cf[Runbook]",
             ],
             (Self::Case, "Epic") => &[
                 "priority",
@@ -484,7 +541,17 @@ impl Profile {
                 "components",
                 "environment",
             ],
-            (Self::Ops, "Story" | "Task") => &[
+            (Self::Ops, "Story") => &[
+                "priority",
+                "assignee",
+                "parent",
+                "labels",
+                "components",
+                "duedate",
+                "cf[Escalation]",
+                "cf[Regions]",
+            ],
+            (Self::Ops, "Task") => &[
                 "priority",
                 "assignee",
                 "parent",
@@ -492,7 +559,14 @@ impl Profile {
                 "components",
                 "duedate",
             ],
-            (Self::Portal | Self::Ops, "Epic") => &["priority", "assignee", "labels", "duedate"],
+            (Self::Portal, "Epic") => &["priority", "assignee", "labels", "duedate"],
+            (Self::Ops, "Epic") => &[
+                "priority",
+                "assignee",
+                "labels",
+                "duedate",
+                "cf[Escalation]!",
+            ],
             (_, "Sub-task") => &["priority", "assignee", "parent", "labels"],
             _ => &[],
         }
@@ -1155,6 +1229,8 @@ impl World {
             "fixVersions" => Some(named(versions_of(def.profile), 10_400)),
             "cf[Severity]" => Some(options(&SEVERITIES, 10_500)),
             "cf[Browsers]" => Some(options(&BROWSERS, 10_600)),
+            "cf[Regions]" => Some(options(&REGIONS, 10_700)),
+            "cf[Escalation]" => Some(options(&ESCALATIONS, 10_800)),
             _ => None,
         }
     }
@@ -1192,11 +1268,24 @@ impl World {
                 map.insert("key".to_owned(), json!(id));
                 map.insert("name".to_owned(), json!(k.name));
                 map.insert("required".to_owned(), json!(required));
-                map.insert("hasDefaultValue".to_owned(), json!(false));
+                let allowed = Self::allowed_values(def, label);
+                let default = def
+                    .profile
+                    .default_of(type_name, label)
+                    .and_then(|wanted| {
+                        allowed.as_ref()?.iter().find(|entry| {
+                            entry["name"] == json!(wanted) || entry["value"] == json!(wanted)
+                        })
+                    })
+                    .cloned();
+                map.insert("hasDefaultValue".to_owned(), json!(default.is_some()));
                 map.insert("schema".to_owned(), schema_of(k));
                 map.insert("operations".to_owned(), json!(k.ops));
-                if let Some(allowed) = Self::allowed_values(def, label) {
+                if let Some(allowed) = allowed {
                     map.insert("allowedValues".to_owned(), Value::Array(allowed));
+                }
+                if let Some(default) = default {
+                    map.insert("defaultValue".to_owned(), default);
                 }
                 Some(Value::Object(map))
             })
@@ -1534,6 +1623,7 @@ impl World {
                 ));
             }
         }
+        refuse_unreadable(&screen, fields)?;
         let at = self.tick();
         let counter = self.counters.get(&def.key).copied().unwrap_or(0) + 1;
         let mut issue = IssueRec {
@@ -1652,7 +1742,7 @@ impl World {
                     })
                     .ok_or_else(|| field_error(&id, "The value is not valid."))
             }
-            "cf[Severity]" | "cf[Browsers]" => {
+            "cf[Severity]" | "cf[Escalation]" | "cf[Browsers]" | "cf[Regions]" => {
                 let list = Self::allowed_values(def, label).unwrap_or_default();
                 let name = item.get("value").and_then(text_of);
                 let wanted = item.get("id").and_then(text_of);
@@ -1682,7 +1772,7 @@ impl World {
             }
             if !matches!(
                 label,
-                "labels" | "components" | "fixVersions" | "cf[Browsers]"
+                "labels" | "components" | "fixVersions" | "cf[Browsers]" | "cf[Regions]"
             ) {
                 if let Some(value) = op.get("set") {
                     self.set_field(issue, label, value)?;
@@ -1760,7 +1850,7 @@ impl World {
                     _ => return Err(bad_payload()),
                 };
             }
-            "labels" | "components" | "fixVersions" | "cf[Browsers]" => {
+            "labels" | "components" | "fixVersions" | "cf[Browsers]" | "cf[Regions]" => {
                 let list = if value.is_null() {
                     Vec::new()
                 } else {
@@ -1772,7 +1862,7 @@ impl World {
                     .collect::<Result<Vec<_>, _>>()?;
                 Self::list_put(issue, label, items);
             }
-            "cf[Severity]" => {
+            "cf[Severity]" | "cf[Escalation]" => {
                 if value.is_null() {
                     issue.extra.remove(label);
                 } else {
@@ -1929,6 +2019,63 @@ fn sprint_value(sprint: &(u32, &str, &str, Option<&str>)) -> Value {
         map.insert("goal".to_owned(), json!(goal));
     }
     Value::Object(map)
+}
+
+fn refuse_unreadable(screen: &[(&str, bool)], fields: &Map<String, Value>) -> Result<(), Refusal> {
+    let sent = |label: &str| {
+        let id = field_id(label);
+        fields.get(&id).filter(|v| !v.is_null()).map(|v| (id, v))
+    };
+    for (label, _) in screen {
+        if let Some((id, value)) = sent(label)
+            && is_paragraph(label)
+            && !value.is_object()
+        {
+            return Err(field_error(&id, NOT_A_DOCUMENT));
+        }
+    }
+    for (label, _) in screen {
+        if let Some((id, value)) = sent(label)
+            && is_date(label)
+            && !value.as_str().is_some_and(is_calendar_day)
+        {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            return Err(field_error(
+                &id,
+                &format!("Error parsing date string: {text}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_paragraph(label: &str) -> bool {
+    matches!(label, "description" | "environment")
+        || kind(label).is_some_and(|k| k.custom.is_some_and(|c| c.ends_with("textarea")))
+}
+
+fn is_date(label: &str) -> bool {
+    label == "duedate"
+        || kind(label).is_some_and(|k| k.custom.is_some_and(|c| c.ends_with("datepicker")))
+}
+
+fn is_calendar_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let shaped = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
+    if !shaped {
+        return false;
+    }
+    let part = |range: std::ops::Range<usize>| text[range].parse::<i64>().ok();
+    let (Some(year), Some(month), Some(day)) = (part(0..4), part(5..7), part(8..10)) else {
+        return false;
+    };
+    civil_from_days(days_from_civil(year, month, day)) == (year, month, day)
 }
 
 fn off_screen(key: &str) -> Refusal {

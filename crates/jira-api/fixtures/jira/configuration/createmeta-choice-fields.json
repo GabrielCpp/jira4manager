@@ -1,0 +1,89 @@
+{
+  "fields": [
+    {
+      "allowedValues": [
+        {
+          "id": "1",
+          "name": "Highest"
+        },
+        {
+          "id": "2",
+          "name": "High"
+        },
+        {
+          "id": "3",
+          "name": "Medium"
+        },
+        {
+          "id": "4",
+          "name": "Low"
+        },
+        {
+          "id": "5",
+          "name": "Lowest"
+        }
+      ],
+      "defaultValue": {
+        "id": "3",
+        "name": "Medium"
+      },
+      "fieldId": "priority",
+      "hasDefaultValue": true,
+      "key": "priority",
+      "name": "Priority",
+      "operations": [
+        "set"
+      ],
+      "required": false,
+      "schema": {
+        "system": "priority",
+        "type": "priority"
+      }
+    },
+    {
+      "fieldId": "customfield_10001",
+      "hasDefaultValue": false,
+      "key": "customfield_10001",
+      "name": "Story Points",
+      "operations": [
+        "set"
+      ],
+      "required": false,
+      "schema": {
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:float",
+        "type": "number"
+      }
+    },
+    {
+      "fieldId": "duedate",
+      "hasDefaultValue": false,
+      "key": "duedate",
+      "name": "Due date",
+      "operations": [
+        "set"
+      ],
+      "required": false,
+      "schema": {
+        "system": "duedate",
+        "type": "date"
+      }
+    },
+    {
+      "fieldId": "customfield_10006",
+      "hasDefaultValue": false,
+      "key": "customfield_10006",
+      "name": "Acceptance criteria",
+      "operations": [
+        "set"
+      ],
+      "required": false,
+      "schema": {
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+        "type": "string"
+      }
+    }
+  ],
+  "maxResults": 200,
+  "startAt": 0,
+  "total": 4
+}

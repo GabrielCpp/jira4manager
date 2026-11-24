@@ -1185,6 +1185,59 @@ async fn create_fields_pages_the_type_screen_and_keeps_the_screen_order() {
 }
 
 #[tokio::test]
+async fn create_fields_decodes_the_values_the_default_and_the_schema_parts_of_a_choice_screen() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .respond_with(json_answer("configuration/createmeta-choice-fields.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fields = client_for(&server)
+        .create_fields("CASE", "10004")
+        .await
+        .unwrap();
+
+    let ids: Vec<_> = fields.iter().map(|f| f.field_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "priority",
+            "customfield_10001",
+            "duedate",
+            "customfield_10006"
+        ]
+    );
+    let labels: Vec<_> = fields[0]
+        .allowed_values
+        .iter()
+        .map(jira_api::AllowedValue::label)
+        .collect();
+    assert_eq!(labels, ["Highest", "High", "Medium", "Low", "Lowest"]);
+    assert!(fields[0].has_default_value);
+    assert_eq!(
+        fields[0].default_value.as_ref().unwrap()["id"],
+        json!(fields[0].allowed_values[2].id)
+    );
+    assert_eq!(fields[1].schema.kind.as_deref(), Some("number"));
+    assert_eq!(
+        fields[1].schema.custom.as_deref(),
+        Some("com.atlassian.jira.plugin.system.customfieldtypes:float")
+    );
+    assert_eq!(fields[2].schema.system.as_deref(), Some("duedate"));
+    assert!(
+        fields[3]
+            .schema
+            .custom
+            .as_deref()
+            .is_some_and(|key| key.ends_with("textarea"))
+    );
+    assert_eq!(fields[1].allowed_values, vec![]);
+    assert_eq!(fields[1].default_value, None);
+}
+
+#[tokio::test]
 async fn create_fields_lists_201_fields_once_in_order_across_two_pages() {
     let server = MockServer::start().await;
     let page = |start: u32, count: u32| {
@@ -1302,6 +1355,7 @@ fn new_issue() -> jira_api::NewIssue {
         type_id: "10004".to_owned(),
         summary: "Fix login".to_owned(),
         description: None,
+        values: Vec::new(),
     }
 }
 
@@ -1328,6 +1382,59 @@ async fn create_issue_posts_the_project_type_and_summary_and_no_description() {
         .unwrap();
 
     assert_eq!(created.key, "CASE-12");
+}
+
+fn valued_issue() -> jira_api::NewIssue {
+    let mut issue = new_issue();
+    issue.description = Some(json!({"type": "doc", "version": 1, "content": []}));
+    issue.values = vec![
+        ("priority".to_owned(), json!({"id": "2"})),
+        ("customfield_10005".to_owned(), json!({"value": "S3 Minor"})),
+        (
+            "customfield_10011".to_owned(),
+            json!([{"value": "EMEA"}, {"value": "Nordics"}]),
+        ),
+        ("customfield_10001".to_owned(), json!(-7)),
+        ("duedate".to_owned(), json!("2026-12-01")),
+    ];
+    issue
+}
+
+#[test]
+fn a_new_issue_body_carries_each_value_in_the_shape_it_was_given() {
+    let body = valued_issue().body();
+
+    assert_eq!(
+        body,
+        json!({"fields": {
+            "project": {"key": "CASE"},
+            "issuetype": {"id": "10004"},
+            "summary": "Fix login",
+            "description": {"type": "doc", "version": 1, "content": []},
+            "priority": {"id": "2"},
+            "customfield_10005": {"value": "S3 Minor"},
+            "customfield_10011": [{"value": "EMEA"}, {"value": "Nordics"}],
+            "customfield_10001": -7,
+            "duedate": "2026-12-01"
+        }})
+    );
+}
+
+#[tokio::test]
+async fn create_issue_posts_the_values_beside_the_summary() {
+    let server = MockServer::start().await;
+    let issue = valued_issue();
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .and(body_json(issue.body()))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(fixture("issues/create-created.json")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client_for(&server).create_issue(&issue).await.unwrap();
 }
 
 #[tokio::test]
