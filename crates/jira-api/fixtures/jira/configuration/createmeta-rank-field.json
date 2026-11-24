@@ -1,0 +1,22 @@
+{
+  "fields": [
+    {
+      "required": false,
+      "schema": {
+        "type": "any",
+        "custom": "com.pyxis.greenhopper.jira:gh-lexo-rank",
+        "customId": 10019
+      },
+      "name": "Classement",
+      "key": "customfield_10019",
+      "hasDefaultValue": false,
+      "operations": [
+        "set"
+      ],
+      "fieldId": "customfield_10019"
+    }
+  ],
+  "startAt": 0,
+  "maxResults": 200,
+  "total": 1
+}

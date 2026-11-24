@@ -246,7 +246,13 @@ pub struct Transitions {
     pub transitions: Vec<Transition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct FieldSchema {
+    #[serde(default)]
+    pub custom: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateField {
     pub field_id: String,
@@ -256,6 +262,8 @@ pub struct CreateField {
     pub required: bool,
     #[serde(default)]
     pub has_default_value: bool,
+    #[serde(default)]
+    pub schema: FieldSchema,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

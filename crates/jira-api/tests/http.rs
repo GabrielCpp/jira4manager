@@ -1177,6 +1177,49 @@ async fn create_fields_pages_the_type_screen_and_keeps_the_screen_order() {
     );
     assert!(fields[0].required);
     assert!(!fields[3].required);
+    assert_eq!(
+        fields[4].schema.custom.as_deref(),
+        Some("com.atlassian.jira.plugin.system.customfieldtypes:select")
+    );
+    assert_eq!(fields[0].schema.custom, None);
+}
+
+#[tokio::test]
+async fn create_fields_lists_201_fields_once_in_order_across_two_pages() {
+    let server = MockServer::start().await;
+    let page = |start: u32, count: u32| {
+        json!({
+            "fields": (start..start + count)
+                .map(|n| json!({"fieldId": format!("f{n}"), "name": format!("F{n}"), "required": false}))
+                .collect::<Vec<_>>(),
+            "startAt": start, "maxResults": 200, "total": 201
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .and(query_param("startAt", "0"))
+        .and(query_param("maxResults", "200"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(0, 200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .and(query_param("startAt", "200"))
+        .and(query_param("maxResults", "200"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(200, 1)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fields = client_for(&server)
+        .create_fields("CASE", "10004")
+        .await
+        .unwrap();
+
+    let ids: Vec<String> = fields.into_iter().map(|f| f.field_id).collect();
+    let expected: Vec<String> = (0..201).map(|n| format!("f{n}")).collect();
+    assert_eq!(ids, expected);
 }
 
 #[tokio::test]

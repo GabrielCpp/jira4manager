@@ -81,6 +81,90 @@ fn unknown_project_has_no_creatable_types() {
     assert_eq!(types["issueTypes"][3]["hierarchyLevel"], json!(1));
 }
 
+fn type_id(world: &World, project: &str, name: &str) -> String {
+    let types = body(world.creatable_types(project, None, None));
+    types["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["name"] == json!(name))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn screen_ids(page: &Value) -> Vec<String> {
+    page["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn screen(world: &World, project: &str, name: &str) -> Vec<String> {
+    let id = type_id(world, project, name);
+    screen_ids(&body(world.create_fields(project, &id, None, Some(200))))
+}
+
+#[test]
+fn the_create_screens_of_two_types_differ_and_a_second_read_answers_alike() {
+    let world = World::mockup();
+    let bug = screen(&world, "CASE", "Bug");
+    let task = screen(&world, "CASE", "Task");
+    let story = screen(&world, "CASE", "Story");
+    assert_ne!(bug, task);
+    assert_ne!(task, story);
+    assert_eq!(bug[..4], ["summary", "issuetype", "project", "description"]);
+    assert_eq!(bug, screen(&world, "CASE", "Bug"));
+    assert_eq!(task, screen(&world, "CASE", "Task"));
+}
+
+#[test]
+fn a_create_screen_read_in_windows_of_five_lists_every_field_once_in_order() {
+    let world = World::mockup();
+    let id = type_id(&world, "CASE", "Bug");
+    let whole = screen(&world, "CASE", "Bug");
+    let count = u32::try_from(whole.len()).unwrap();
+    let mut joined = Vec::new();
+    for start in (0..count).step_by(5) {
+        let page = body(world.create_fields("CASE", &id, Some(start), Some(5)));
+        assert_eq!(page["total"], json!(whole.len()));
+        joined.extend(screen_ids(&page));
+    }
+    assert_eq!(joined, whole);
+    let last = body(world.create_fields("CASE", &id, Some(count - 1), Some(5)));
+    assert_eq!(screen_ids(&last), whole[whole.len() - 1..]);
+    let past = body(world.create_fields("CASE", &id, Some(count), Some(5)));
+    assert_eq!(screen_ids(&past), Vec::<String>::new());
+    let single: Vec<String> = (0..3)
+        .flat_map(|start| {
+            screen_ids(&body(world.create_fields(
+                "CASE",
+                &id,
+                Some(start),
+                Some(1),
+            )))
+        })
+        .collect();
+    assert_eq!(single, whole[..3]);
+}
+
+#[test]
+fn a_create_screen_page_of_201_is_refused() {
+    let world = World::mockup();
+    let id = type_id(&world, "CASE", "Task");
+    let refusal = world
+        .create_fields("CASE", &id, None, Some(201))
+        .unwrap_err();
+    assert_eq!(refusal.status, 400);
+    assert_eq!(
+        refusal.messages(),
+        ["Parameter 'maxResults' must not exceed the limit '200'"]
+    );
+}
+
 #[test]
 fn open_search_orders_by_priority_then_newest() {
     let mut world = World::mockup();
