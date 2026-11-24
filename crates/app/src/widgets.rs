@@ -396,8 +396,10 @@ impl RenderOnce for TextField {
             }
         };
         let danger = cx.theme().danger;
+        let selector = self.id.to_string();
         div()
             .id(SharedString::from(format!("{}-group", self.id)))
+            .debug_selector(move || selector)
             .role(Role::Group)
             .aria_label(self.label)
             .when(self.invalid, |this| {
@@ -549,9 +551,13 @@ pub fn select(id: &str, label: &str) -> Stateful<Div> {
 
 #[must_use]
 pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
+    region_of(div(), id, label, role)
+}
+
+#[must_use]
+pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> {
     a11y::register(Node::new(id, role, label));
-    div()
-        .id(SharedString::from(id.to_owned()))
+    base.id(SharedString::from(id.to_owned()))
         .role(role)
         .aria_label(SharedString::from(label.to_owned()))
 }

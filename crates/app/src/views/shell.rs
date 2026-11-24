@@ -390,6 +390,15 @@ impl Shell {
         }
     }
 
+    fn reveal_create_focus(&self, window: &mut Window) {
+        let Some(view) = self.create() else {
+            return;
+        };
+        if self.create_inputs.reveal(window, view) {
+            window.refresh();
+        }
+    }
+
     fn follow_value_focus(&self, window: &Window) {
         let Some((pill, list)) = self.open_list() else {
             return;
@@ -415,6 +424,7 @@ impl Shell {
         } else if self.pending_focus.get().is_none() {
             self.follow_value_focus(window);
             self.follow_create_focus(window);
+            self.reveal_create_focus(window);
         }
     }
 
@@ -675,6 +685,8 @@ impl Shell {
                 focus: &self.create_focus,
                 inputs: &self.create_inputs.inputs,
                 search: &self.create_inputs.search,
+                scroll: &self.create_inputs.scroll,
+                rows: &self.create_inputs.rows,
             };
             layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
         }
@@ -893,7 +905,7 @@ impl Render for Shell {
         };
         let focus_after_frame = (self.focus_due.get()
             || self.open_list().is_some()
-            || self.create_list_field().is_some()
+            || self.create().is_some_and(|view| view.fields.is_some())
             || self.create_inputs.has_pending())
         .then(|| focus_after_prepaint(&shell));
         v_flex()

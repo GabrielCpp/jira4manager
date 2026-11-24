@@ -2,25 +2,55 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{
+    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription,
+    Window, point,
+};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use j4m_core::snapshot::{CreateView, FieldControl};
 use j4m_core::{CoreHandle, Intent};
 
+use crate::a11y;
 use crate::views::create_fields::{FieldInput, focus_id, picker_id};
 use crate::views::shell::Shell;
 
 const SEARCH_ID: &str = "create-list-search";
+const SUMMARY_ID: &str = "create-summary";
+const DESCRIPTION_ID: &str = "create-description";
 
 pub struct CreateInputs {
     pub inputs: HashMap<String, FieldInput>,
     pub search: Entity<InputState>,
+    pub scroll: ScrollHandle,
+    pub rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     subscriptions: HashMap<String, Subscription>,
     revision: Option<(u64, u64)>,
     list_field: Option<String>,
     focus_serial: u64,
     pending: RefCell<Option<String>>,
     _search: Subscription,
+}
+
+fn row_of(view: &CreateView, focused: &str) -> Option<usize> {
+    let field = if focused.starts_with("create-list-") {
+        view.list.as_ref()?.field.as_str()
+    } else {
+        let rest = focused.strip_prefix("create-field-")?;
+        view.fields
+            .as_ref()?
+            .rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .find(|id| {
+                rest.strip_prefix(id)
+                    .is_some_and(|tail| tail.starts_with('-'))
+            })?
+    };
+    view.fields
+        .as_ref()?
+        .rows
+        .iter()
+        .position(|row| row.id == field)
 }
 
 fn text_of(view: &CreateView, id: &str) -> Option<String> {
@@ -57,6 +87,8 @@ impl CreateInputs {
         Self {
             inputs: HashMap::new(),
             search,
+            scroll: ScrollHandle::new(),
+            rows: Rc::new(RefCell::new(Vec::new())),
             subscriptions: HashMap::new(),
             revision: None,
             list_field: None,
@@ -74,6 +106,40 @@ impl CreateInputs {
     #[must_use]
     pub fn take_pending(&self) -> Option<String> {
         self.pending.borrow_mut().take()
+    }
+
+    #[must_use]
+    pub fn reveal(&self, window: &Window, view: &CreateView) -> bool {
+        let Some(id) = a11y::focused_id(window) else {
+            return false;
+        };
+        let viewport = self.scroll.bounds();
+        let offset = self.scroll.offset();
+        if viewport.size.height <= Pixels::ZERO {
+            return false;
+        }
+        let delta = if id == SUMMARY_ID || id == DESCRIPTION_ID {
+            -offset.y
+        } else {
+            let Some(row) = row_of(view, &id) else {
+                return false;
+            };
+            let Some(bounds) = self.rows.borrow().get(row).copied() else {
+                return false;
+            };
+            if bounds.size.height > viewport.size.height || bounds.top() < viewport.top() {
+                viewport.top() - bounds.top()
+            } else if bounds.bottom() > viewport.bottom() {
+                viewport.bottom() - bounds.bottom()
+            } else {
+                return false;
+            }
+        };
+        if delta == Pixels::ZERO {
+            return false;
+        }
+        self.scroll.set_offset(point(offset.x, offset.y + delta));
+        true
     }
 
     fn watch<T: EventEmitter<InputEvent> + 'static>(

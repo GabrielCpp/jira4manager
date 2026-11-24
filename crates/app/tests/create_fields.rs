@@ -245,6 +245,35 @@ fn esc_a_click_outside_and_tab_close_only_the_list_and_return_focus(cx: &mut Tes
 }
 
 #[gpui::test]
+fn tab_scrolls_a_field_below_the_fold_into_the_dialog_and_back_up_to_summary(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Task");
+    let runbook = input(&mut ui, "Runbook");
+    let footer = ui.bounds("create-submit");
+    let summary_top = ui.bounds("create-summary").top();
+
+    tab_to(&mut ui, &runbook);
+
+    let field = ui.bounds(&runbook);
+    assert!(
+        field.bottom() <= footer.top(),
+        "{runbook} ends at {:?} under the footer at {:?}",
+        field.bottom(),
+        footer.top()
+    );
+    for _ in 0..40 {
+        if ui.focused_id().as_deref() == Some("create-summary") {
+            break;
+        }
+        ui.press("shift-tab");
+    }
+    assert_eq!(ui.focused_id().as_deref(), Some("create-summary"));
+    assert_eq!(ui.bounds("create-summary").top(), summary_top);
+}
+
+#[gpui::test]
 fn opening_a_list_closes_the_other_and_ctrl_enter_inside_one_creates(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Task");

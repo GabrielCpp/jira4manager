@@ -1,9 +1,10 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, deferred, div, px,
+    App, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_flex};
@@ -13,7 +14,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::strings;
 use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
-use crate::widgets::{button, note, region, text_area, text_input};
+use crate::widgets::{button, note, region, region_of, text_area, text_input};
 
 pub struct DialogControls<'a> {
     pub focus: &'a FocusHandle,
@@ -21,6 +22,8 @@ pub struct DialogControls<'a> {
     pub description: &'a Entity<TextareaState>,
     pub inputs: &'a HashMap<String, FieldInput>,
     pub search: &'a Entity<InputState>,
+    pub scroll: &'a ScrollHandle,
+    pub rows: &'a Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
 fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
@@ -58,7 +61,9 @@ fn field_rows(
         search: controls.search,
         busy: view.busy(),
     };
-    let mut rows = region("create-fields", &list.header, Role::List)
+    let seen = Rc::clone(controls.rows);
+    let base = div().on_children_prepainted(move |bounds, _, _| *seen.borrow_mut() = bounds);
+    let mut rows = region_of(base, "create-fields", &list.header, Role::List)
         .flex()
         .flex_col()
         .gap_2();
@@ -91,6 +96,7 @@ fn body(
 ) -> gpui::AnyElement {
     let mut column = v_flex()
         .id("create-body")
+        .track_scroll(controls.scroll)
         .gap_3()
         .flex_1()
         .min_h_0()
