@@ -12,7 +12,7 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::shell::Shell;
-use j4m_app::widgets::{quiet_text, ring_color, selected_tint};
+use j4m_app::widgets::{highlight_ring, quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
@@ -493,7 +493,7 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
             let ring = vec![
                 ("ring on the open list", ring_color(app), theme.popover),
                 ("ring on the filter bar", ring_color(app), theme.background),
-                ("ring on the highlight", ring_color(app), theme.accent),
+                ("ring on the highlight", highlight_ring(app), theme.accent),
                 (
                     "ring on a ticked value",
                     ring_color(app),

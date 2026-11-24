@@ -483,6 +483,11 @@ pub fn ring_color(cx: &App) -> Hsla {
     cx.theme().foreground
 }
 
+#[must_use]
+pub fn highlight_ring(cx: &App) -> Hsla {
+    ring_color(cx)
+}
+
 pub fn focus_ring(color: Hsla) -> Div {
     div()
         .absolute()

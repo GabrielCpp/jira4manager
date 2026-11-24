@@ -13,7 +13,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::strings;
 use crate::views::send;
-use crate::widgets::{button, note, quiet_text, region, select_option, text_input};
+use crate::widgets::{button, highlight_ring, note, quiet_text, region, select_option, text_input};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusTarget {
@@ -186,7 +186,7 @@ fn value_row(
         .rounded_md()
         .border_2()
         .border_color(if highlighted {
-            theme.ring
+            highlight_ring(cx)
         } else {
             theme.transparent
         })
