@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_component::input::{Input, InputContentType, InputState};
+use gpui_component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -285,11 +285,16 @@ impl RenderOnce for Btn {
     }
 }
 
+enum Entry {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
 #[derive(IntoElement)]
 pub struct TextField {
     id: SharedString,
     label: SharedString,
-    state: Entity<InputState>,
+    entry: Entry,
     invalid: bool,
     password: bool,
     disabled: bool,
@@ -298,11 +303,20 @@ pub struct TextField {
 
 #[must_use]
 pub fn text_input(id: &str, label: &str, state: &Entity<InputState>) -> TextField {
+    field(id, label, Entry::Line(state.clone()))
+}
+
+#[must_use]
+pub fn text_area(id: &str, label: &str, state: &Entity<TextareaState>) -> TextField {
+    field(id, label, Entry::Area(state.clone()))
+}
+
+fn field(id: &str, label: &str, entry: Entry) -> TextField {
     a11y::register(Node::new(id, Role::TextInput, label));
     TextField {
         id: SharedString::from(id.to_owned()),
         label: SharedString::from(label.to_owned()),
-        state: state.clone(),
+        entry,
         invalid: false,
         password: false,
         disabled: false,
@@ -336,23 +350,38 @@ impl TextField {
 
 impl RenderOnce for TextField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = self
-            .state
-            .read(cx)
-            .focus_handle(cx)
-            .tab_stop(!self.disabled);
+        let focus = match &self.entry {
+            Entry::Line(state) => state.read(cx).focus_handle(cx),
+            Entry::Area(state) => state.read(cx).focus_handle(cx),
+        }
+        .tab_stop(!self.disabled);
         a11y::update(&self.id, |node| node.focus = Some(focus));
-        let mut input = Input::new(&self.state)
-            .id(self.id.clone())
-            .accessibility_id(self.id.clone())
-            .aria_label(self.label.clone())
-            .disabled(self.disabled);
-        if self.password {
-            input = input.content_type(InputContentType::Password);
-        }
-        if let Some(index) = self.tab_index {
-            input = input.tab_index(index);
-        }
+        let input = match &self.entry {
+            Entry::Line(state) => {
+                let mut input = Input::new(state)
+                    .id(self.id.clone())
+                    .accessibility_id(self.id.clone())
+                    .aria_label(self.label.clone())
+                    .disabled(self.disabled);
+                if self.password {
+                    input = input.content_type(InputContentType::Password);
+                }
+                if let Some(index) = self.tab_index {
+                    input = input.tab_index(index);
+                }
+                input.into_any_element()
+            }
+            Entry::Area(state) => {
+                let mut input = Textarea::new(state)
+                    .accessibility_id(self.id.clone())
+                    .aria_label(self.label.clone())
+                    .disabled(self.disabled);
+                if let Some(index) = self.tab_index {
+                    input = input.tab_index(index);
+                }
+                input.into_any_element()
+            }
+        };
         let danger = cx.theme().danger;
         div()
             .id(SharedString::from(format!("{}-group", self.id)))

@@ -38,7 +38,9 @@ pub fn render(
         .disabled(!toolbar.show_done.enabled)
         .pending(toolbar.show_done.pending)
         .on_click(send(handle, Intent::ToggleShowDone));
-    let mut bar = h_flex().gap_3().items_center().child(switch);
+    let mut bar = h_flex().gap_3().items_center().child(switch).child(
+        button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
+    );
     if let Some(text) = &toolbar.count {
         let mut anchor = div().relative().child(count_stop(text, count, cx));
         if let (true, Some(jql)) = (count.shown, &toolbar.filters.jql) {

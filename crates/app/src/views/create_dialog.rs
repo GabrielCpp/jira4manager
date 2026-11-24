@@ -1,0 +1,165 @@
+use std::rc::Rc;
+
+use gpui::{
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _,
+    deferred, div, px,
+};
+use gpui_component::input::{InputState, TextareaState};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use j4m_core::snapshot::CreateView;
+use j4m_core::{CoreHandle, Intent, copy};
+
+use crate::strings;
+use crate::views::send;
+use crate::widgets::{button, note, region, text_area, text_input};
+
+pub struct DialogControls<'a> {
+    pub summary: &'a Entity<InputState>,
+    pub description: &'a Entity<TextareaState>,
+}
+
+fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
+    let label = format!("{} {}", view.project_key, strings::ISSUE_TYPE);
+    let mut group = region("create-types", &label, Role::RadioGroup)
+        .flex()
+        .flex_row()
+        .gap_1();
+    for kind in &view.types {
+        group = group.child(
+            button(&format!("create-type-{}", kind.id), &kind.name)
+                .role(Role::RadioButton)
+                .selected(kind.selected)
+                .disabled(view.busy())
+                .on_click(send(
+                    handle,
+                    Intent::ChooseCreateType {
+                        id: kind.id.clone(),
+                    },
+                )),
+        );
+    }
+    group.into_any_element()
+}
+
+fn body(
+    view: &CreateView,
+    controls: &DialogControls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> gpui::AnyElement {
+    let mut column = v_flex().gap_3();
+    if let Some(none) = &view.none {
+        return column
+            .child(note("create-none", Role::Status, none))
+            .into_any_element();
+    }
+    if !view.types.is_empty() {
+        column = column.child(type_choice(view, handle));
+    }
+    column = column.child(
+        text_input("create-summary", strings::SUMMARY, controls.summary)
+            .invalid(view.mark.is_some()),
+    );
+    if let Some(mark) = &view.mark {
+        column = column.child(note("create-mark", Role::Alert, mark).text_color(cx.theme().danger));
+    }
+    if view.description_visible {
+        column = column.child(text_area(
+            "create-description",
+            strings::DESCRIPTION,
+            controls.description,
+        ));
+    }
+    column = column.child(
+        note("create-line", Role::Status, &view.line).text_color(cx.theme().muted_foreground),
+    );
+    if view.loading {
+        column = column.child(note(
+            "create-loading",
+            Role::Status,
+            strings::LOADING_CREATE,
+        ));
+    }
+    if let Some(error) = &view.load_error {
+        column = column.child(
+            failure("create-load-error", error, cx).child(
+                button("create-retry", strings::TRY_AGAIN)
+                    .on_click(send(handle, Intent::RetryCreateRead)),
+            ),
+        );
+    }
+    if let Some(error) = &view.error {
+        column = column.child(failure("create-error", error, cx));
+    }
+    column.into_any_element()
+}
+
+fn failure(id: &str, text: &str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    region(id, text, Role::Alert)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_color(cx.theme().danger).child(text.to_owned()))
+}
+
+fn footer(view: &CreateView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+    let mut row = h_flex().gap_2().items_center();
+    if let Some(landing) = &view.landing {
+        row = row.child(
+            note("create-landing", Role::Status, landing).text_color(cx.theme().muted_foreground),
+        );
+    }
+    row = row.child(div().flex_1()).child(
+        button("create-cancel", strings::CANCEL)
+            .disabled(view.busy())
+            .on_click(send(handle, Intent::CloseCreate)),
+    );
+    if view.none.is_none() {
+        row = row.child(
+            button("create-submit", strings::CREATE)
+                .primary()
+                .pending(view.busy())
+                .disabled(!view.can_create())
+                .on_click(send(handle, Intent::SubmitCreate)),
+        );
+    }
+    row
+}
+
+pub fn render(
+    view: &CreateView,
+    controls: &DialogControls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let title = format!("{} › {}", view.project_name, copy::NEW_ISSUE);
+    let card = region("create-dialog", &title, Role::Dialog)
+        .flex()
+        .flex_col()
+        .w(px(680.))
+        .max_h(px(560.))
+        .gap_3()
+        .p_4()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background)
+        .text_color(cx.theme().foreground)
+        .shadow_lg()
+        .child(note("create-title", Role::Heading, &title).text_lg())
+        .child(body(view, controls, handle, cx))
+        .child(footer(view, handle, cx));
+    deferred(
+        div()
+            .id("create-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().overlay)
+            .child(card),
+    )
+    .with_priority(2)
+}

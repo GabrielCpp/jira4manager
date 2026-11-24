@@ -189,7 +189,7 @@ fn grouped_empty_open_list_gives_way_to_a_done_group_when_show_done_is_on(cx: &m
         ui.label("issues-empty"),
         copy::no_open_issues_in("Case Portal")
     );
-    assert!(ui.node("issues-new").disabled);
+    assert!(!ui.node("issues-new").disabled);
     assert!(!ui.node("issues-show-done").disabled);
     ui.click("issues-show-done");
     assert!(!ui.has("issues-empty"));

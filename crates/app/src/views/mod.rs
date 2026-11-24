@@ -1,4 +1,5 @@
 pub mod count_tip;
+pub mod create_dialog;
 pub mod detail_pane;
 pub mod header;
 pub mod issue_filters;

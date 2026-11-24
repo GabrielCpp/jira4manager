@@ -8,15 +8,16 @@ use gpui::{
     ListAlignment, ListState, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
     Subscription, WeakEntity, Window, canvas, div,
 };
-use gpui_component::input::{InputEvent, InputState, Paste};
+use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    FilterBarView, MainView, MessageKind, Pill, PillList, ProjectsView, Screen,
+    CreateView, FilterBarView, MainView, MessageKind, Pill, PillList, ProjectsView, Screen,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::count_tip::CountTip;
+use crate::views::create_dialog::{self, DialogControls};
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
@@ -35,6 +36,9 @@ pub struct Shell {
     filter_revision: Option<u64>,
     pill_search: Entity<InputState>,
     pill_search_revision: Option<u64>,
+    create_summary: Entity<InputState>,
+    create_description: Entity<TextareaState>,
+    create_revision: Option<u64>,
     pill_scroll: ScrollHandle,
     scrolled_to: Option<String>,
     label_press: LabelPress,
@@ -74,6 +78,21 @@ impl Shell {
             window,
             cx,
         ));
+        let create_summary = cx.new(|cx| InputState::new(window, cx));
+        let create_description = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10));
+        subscriptions.push(Self::subscribe_text(
+            &create_summary,
+            &handle,
+            window,
+            cx,
+            |text| Intent::SetCreateSummary { text },
+        ));
+        subscriptions.push(Self::subscribe_description(
+            &create_description,
+            &handle,
+            window,
+            cx,
+        ));
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let count_focus = cx.focus_handle();
@@ -97,6 +116,9 @@ impl Shell {
             filter_revision: None,
             pill_search,
             pill_search_revision: None,
+            create_summary,
+            create_description,
+            create_revision: None,
             pill_scroll: ScrollHandle::new(),
             scrolled_to: None,
             label_press: LabelPress::default(),
@@ -150,10 +172,44 @@ impl Shell {
         cx: &mut Context<Self>,
         intent: impl Fn(String) -> Intent + 'static,
     ) -> Subscription {
+        Self::subscribe_change(
+            state,
+            handle,
+            window,
+            cx,
+            |state| state.value().to_string(),
+            intent,
+        )
+    }
+
+    fn subscribe_description(
+        state: &Entity<TextareaState>,
+        handle: &Rc<CoreHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        Self::subscribe_change(
+            state,
+            handle,
+            window,
+            cx,
+            |state| state.value().to_string(),
+            |text| Intent::SetCreateDescription { text },
+        )
+    }
+
+    fn subscribe_change<T: gpui::EventEmitter<InputEvent> + 'static>(
+        state: &Entity<T>,
+        handle: &Rc<CoreHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        read: impl Fn(&T) -> String + 'static,
+        intent: impl Fn(String) -> Intent + 'static,
+    ) -> Subscription {
         let handle = Rc::clone(handle);
         cx.subscribe_in(state, window, move |_, state, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
-                handle.send(intent(state.read(cx).value().to_string()));
+                handle.send(intent(read(state.read(cx))));
             }
         })
     }
@@ -232,6 +288,16 @@ impl Shell {
     #[must_use]
     pub fn filter(&self) -> &Entity<InputState> {
         &self.filter
+    }
+
+    #[must_use]
+    pub fn create_summary(&self) -> &Entity<InputState> {
+        &self.create_summary
+    }
+
+    #[must_use]
+    pub fn create_description(&self) -> &Entity<TextareaState> {
+        &self.create_description
     }
 
     #[must_use]
@@ -331,6 +397,32 @@ impl Shell {
         }
     }
 
+    fn create(&self) -> Option<&CreateView> {
+        match &self.snapshot.screen {
+            Screen::Main(main) => main.create.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn sync_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.create().map(|create| create.revision);
+        if revision == self.create_revision {
+            return;
+        }
+        let closed = revision.is_none();
+        self.create_revision = revision;
+        if closed {
+            window.focus(&self.list_focus, cx);
+            return;
+        }
+        self.create_summary
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.create_description
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let summary = self.create_summary.read(cx).focus_handle(cx);
+        window.focus(&summary, cx);
+    }
+
     fn filters(&self) -> Option<&FilterBarView> {
         match &self.snapshot.screen {
             Screen::Main(main) => main.issues.as_ref().map(|issues| &issues.toolbar.filters),
@@ -369,6 +461,7 @@ impl Shell {
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
+        self.sync_create(window, cx);
         self.follow_value_highlight();
         self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
@@ -422,7 +515,7 @@ impl Shell {
                     .px_3()
                     .py_1()
                     .text_color(color);
-                if message.browse.is_none() && !message.dismiss {
+                if message.browse.is_none() && !message.dismiss && message.open.is_none() {
                     text.into_any_element()
                 } else {
                     let mut line = h_flex().child(text);
@@ -432,6 +525,12 @@ impl Shell {
                                 send(&self.handle, Intent::OpenInBrowser { key: key.clone() }),
                             ),
                         );
+                    }
+                    if let Some(key) = &message.open {
+                        line = line.child(button("message-open", strings::OPEN).on_click(send(
+                            &self.handle,
+                            Intent::OpenCreated { key: key.clone() },
+                        )));
                     }
                     if message.dismiss {
                         line = line.child(
@@ -521,6 +620,13 @@ impl Shell {
         if let Some(pane) = &main.pane {
             layout = layout.child(detail_pane::render(pane, &self.handle, cx));
         }
+        if let Some(create) = &main.create {
+            let controls = DialogControls {
+                summary: &self.create_summary,
+                description: &self.create_description,
+            };
+            layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
+        }
         layout
     }
 }
@@ -549,6 +655,89 @@ fn focus_after_prepaint(shell: &WeakEntity<Shell>) -> Canvas<()> {
     .size_0()
 }
 
+#[allow(clippy::struct_excessive_bools)]
+struct Keys {
+    handle: Rc<CoreHandle>,
+    focus: FocusHandle,
+    list_focus: FocusHandle,
+    filter_focus: FocusHandle,
+    count_focus: FocusHandle,
+    shell: WeakEntity<Shell>,
+    pane_open: bool,
+    in_main: bool,
+    create_open: bool,
+    filters_enabled: bool,
+    tip_shown: bool,
+}
+
+impl Keys {
+    fn press(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
+        if !self.in_main {
+            return;
+        }
+        if self.create_open {
+            self.press_in_dialog(keystroke, cx);
+            return;
+        }
+        if keystroke.modifiers.modified() {
+            return;
+        }
+        if self.filter_focus.is_focused(window) {
+            if keystroke.key == "escape" {
+                window.focus(&self.list_focus, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if window
+            .focused(cx)
+            .is_some_and(|focused| focused.is_focused(window) && a11y::text_input_focused(window))
+        {
+            return;
+        }
+        self.press_on_list(keystroke, window, cx);
+    }
+
+    fn press_in_dialog(&self, keystroke: &gpui::Keystroke, cx: &mut gpui::App) {
+        let submit = keystroke.key == "enter"
+            && (keystroke.modifiers.control || keystroke.modifiers.platform);
+        if keystroke.key == "escape" {
+            self.handle.send(Intent::CloseCreate);
+        } else if submit {
+            self.handle.send(Intent::SubmitCreate);
+        }
+        if keystroke.key == "escape" || submit {
+            cx.stop_propagation();
+        }
+    }
+
+    fn press_on_list(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
+        match keystroke.key.as_str() {
+            "/" if self.filters_enabled => {
+                dismiss_tip(&self.shell, cx);
+                window.focus(&self.filter_focus, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            "c" => {
+                self.handle.send(Intent::OpenCreate);
+                cx.stop_propagation();
+            }
+            "j" | "down" => self.handle.send(Intent::HighlightNext),
+            "k" | "up" => self.handle.send(Intent::HighlightPrevious),
+            "enter" if self.focus.is_focused(window) || self.list_focus.is_focused(window) => {
+                self.handle.send(Intent::OpenHighlighted);
+            }
+            "escape" if self.tip_shown && self.count_focus.is_focused(window) => {
+                dismiss_tip(&self.shell, cx);
+                cx.stop_propagation();
+            }
+            "escape" if self.pane_open => self.handle.send(Intent::ClosePane),
+            _ => {}
+        }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         a11y::begin_frame(window);
@@ -570,25 +759,30 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        let handle = Rc::clone(&self.handle);
-        let focus = self.focus.clone();
-        let list_focus = self.list_focus.clone();
         let filter_focus = self.filter.read(cx).focus_handle(cx);
-        let pane_open = self.pane_open();
-        let in_main = matches!(self.snapshot.screen, Screen::Main(_));
-        let filters_enabled = self.filters().is_some_and(|filters| filters.enabled);
         let filter = self.filter.clone();
-        let count_focus = self.count_focus.clone();
-        let tip_shown = self.count_tip.shown();
         let shell = cx.weak_entity();
+        let keys = Keys {
+            handle: Rc::clone(&self.handle),
+            focus: self.focus.clone(),
+            list_focus: self.list_focus.clone(),
+            filter_focus: filter_focus.clone(),
+            count_focus: self.count_focus.clone(),
+            shell: shell.clone(),
+            pane_open: self.pane_open(),
+            in_main: matches!(self.snapshot.screen, Screen::Main(_)),
+            create_open: self.create().is_some(),
+            filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
+            tip_shown: self.count_tip.shown(),
+        };
         let focus_after_frame = (self.focus_due.get() || self.open_list().is_some())
             .then(|| focus_after_prepaint(&shell));
         v_flex()
             .id("shell")
+            .relative()
             .key_context("Shell")
             .track_focus(&self.focus)
             .capture_action({
-                let filter_focus = filter_focus.clone();
                 move |_: &Paste, window, cx| {
                     if !filter_focus.is_focused(window) {
                         return;
@@ -601,43 +795,7 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             })
-            .on_key_down(move |event, window, cx| {
-                let keystroke = &event.keystroke;
-                if !in_main || keystroke.modifiers.modified() {
-                    return;
-                }
-                if filter_focus.is_focused(window) {
-                    if keystroke.key == "escape" {
-                        window.focus(&list_focus, cx);
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                if window.focused(cx).is_some_and(|focused| {
-                    focused.is_focused(window) && a11y::text_input_focused(window)
-                }) {
-                    return;
-                }
-                match keystroke.key.as_str() {
-                    "/" if filters_enabled => {
-                        dismiss_tip(&shell, cx);
-                        window.focus(&filter_focus, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                    "j" | "down" => handle.send(Intent::HighlightNext),
-                    "k" | "up" => handle.send(Intent::HighlightPrevious),
-                    "enter" if focus.is_focused(window) || list_focus.is_focused(window) => {
-                        handle.send(Intent::OpenHighlighted);
-                    }
-                    "escape" if tip_shown && count_focus.is_focused(window) => {
-                        dismiss_tip(&shell, cx);
-                        cx.stop_propagation();
-                    }
-                    "escape" if pane_open => handle.send(Intent::ClosePane),
-                    _ => {}
-                }
-            })
+            .on_key_down(move |event, window, cx| keys.press(&event.keystroke, window, cx))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

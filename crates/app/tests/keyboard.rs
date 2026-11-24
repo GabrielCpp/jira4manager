@@ -20,6 +20,7 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
         .collect();
     expected.push("sign-out".to_string());
     expected.push("issues-show-done".to_string());
+    expected.push("issues-new-issue".to_string());
     expected.extend(
         [
             "issues-type-all",

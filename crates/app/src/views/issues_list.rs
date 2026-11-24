@@ -195,7 +195,7 @@ pub fn render(
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx));
             }
-            list = list.child(empty(&issues.project_name, cx));
+            list = list.child(empty(&issues.project_name, handle, cx));
         }
         IssuesState::NoMatch {
             line,
@@ -292,7 +292,7 @@ fn placeholders(cx: &App) -> Div {
     bars
 }
 
-fn empty(name: &str, cx: &App) -> Stateful<Div> {
+fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
     let heading = copy::no_open_issues_in(name);
     region("issues-empty", &heading, Role::Status)
         .flex()
@@ -304,7 +304,7 @@ fn empty(name: &str, cx: &App) -> Stateful<Div> {
         .child(
             note("issues-empty-heading", Role::Heading, &heading).text_color(cx.theme().foreground),
         )
-        .child(button("issues-new", copy::NEW_ISSUE).disabled(true))
+        .child(button("issues-new", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)))
 }
 
 fn no_match(line: &str, pending: &Pending, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {

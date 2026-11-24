@@ -168,6 +168,7 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
             "issues-indicator",
             "issues-letter-issues-type-all",
             "issues-loading",
+            "issues-new-issue",
             "issues-pill-assignee",
             "issues-pill-epic",
             "issues-pill-label",
@@ -242,7 +243,7 @@ fn issues_per_project_states_survive_switches(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issues_empty_state_names_the_project_and_offers_a_disabled_new_issue(cx: &mut TestAppContext) {
+fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     scenarios::with_project_without_open_issues(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
@@ -255,7 +256,11 @@ fn issues_empty_state_names_the_project_and_offers_a_disabled_new_issue(cx: &mut
     let buttons: Vec<_> = ui
         .by_role("issues", Role::Button)
         .into_iter()
-        .filter(|node| !node.id.starts_with("issues-type-") && !node.id.starts_with("issues-pill-"))
+        .filter(|node| {
+            !node.id.starts_with("issues-type-")
+                && !node.id.starts_with("issues-pill-")
+                && node.id != "issues-new-issue"
+        })
         .collect();
     assert_eq!(
         buttons
@@ -265,7 +270,7 @@ fn issues_empty_state_names_the_project_and_offers_a_disabled_new_issue(cx: &mut
         ["issues-new"]
     );
     assert_eq!(buttons[0].label, copy::NEW_ISSUE);
-    assert!(buttons[0].disabled);
+    assert!(!buttons[0].disabled);
     for id in [
         "issues-loading",
         "issues-error",

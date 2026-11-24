@@ -672,6 +672,41 @@ impl Ui<'_> {
             .read_entity(&state, |state, _| state.value().to_string())
     }
 
+    pub fn create_summary_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.create_summary().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn create_description_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.create_description().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn create_summary_focused(&mut self) -> bool {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.create_summary().clone());
+        self.cx
+            .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
+    }
+
+    pub fn focus_create_description(&mut self) {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.create_description().clone());
+        self.cx.update(|window, app| {
+            let handle = state.read(app).focus_handle(app);
+            window.focus(&handle, app);
+        });
+        self.settle();
+    }
+
     pub fn focus_filter(&mut self) {
         let state = self.filter_state();
         self.cx.update(|window, app| {
