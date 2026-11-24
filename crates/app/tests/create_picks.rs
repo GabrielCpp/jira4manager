@@ -6,9 +6,7 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::scenarios::{with_create_people, with_epic};
 use jira_api::fake::{Call, FakeJira};
-use support::{
-    THEMES, TOKEN, Ui, choose, created_key, creates, open_as, picker, stored_issue, theme,
-};
+use support::{THEMES, TOKEN, Ui, created_key, creates, open_as, picker, stored_issue, theme};
 
 mod support;
 
