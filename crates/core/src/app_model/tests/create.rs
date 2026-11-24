@@ -144,7 +144,10 @@ pub(super) fn screen_of(fields: Vec<CreateField>) -> Vec<CreateField> {
 }
 
 pub(super) fn open(fields: Vec<CreateField>) -> (AppModel, u64) {
-    let mut model = settled(&["A-1"]);
+    open_in(settled(&["A-1"]), fields)
+}
+
+pub(super) fn open_in(mut model: AppModel, fields: Vec<CreateField>) -> (AppModel, u64) {
     let generation = generation(&press(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_screen(&mut model, generation, read, fields);

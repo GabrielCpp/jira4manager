@@ -2,9 +2,10 @@ use jira_api::{CreateField, FieldError, JiraError, Person};
 use serde_json::{Value, json};
 
 use super::create::{
-    created, field_row, open, press, read_of, refused, screen_of, sent_create, submit, switch,
-    typed, view,
+    created, field_row, open, open_in, press, read_of, refused, screen_of, sent_create, submit,
+    switch, typed, view,
 };
+use super::settled;
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{CreateView, FieldControl, Intent};
@@ -879,4 +880,38 @@ fn closing_the_dialog_drops_every_pick_and_a_new_one_starts_at_the_defaults() {
     assert_eq!(picked(&model, "assignee"), copy::UNASSIGNED);
     assert_eq!(picked(&model, "labels"), "");
     assert_eq!(picked(&model, SPRINT), copy::BACKLOG);
+}
+
+#[test]
+fn an_unreachable_sprint_read_shows_the_error_with_the_clearing_row_and_the_chosen_sprint() {
+    let (mut model, _) = open(story());
+    pick(&mut model, SPRINT, "", sprints(), "15");
+    let read = open_list(&mut model, SPRINT).unwrap();
+    answer(&mut model, read.serial, Err(JiraError::Unreachable));
+    assert_eq!(
+        list_of(&model).error.as_deref(),
+        Some("Jira could not be reached.")
+    );
+    assert_eq!(labels_in(&model), [copy::BACKLOG, "Sprint 15"]);
+    assert_eq!(picked(&model, SPRINT), "Sprint 15");
+}
+
+#[test]
+fn a_filter_hiding_a_create_into_a_sprint_adds_the_hidden_sentence_after_the_sprint_toast() {
+    let mut model = settled(&["A-1"]);
+    press(
+        &mut model,
+        Intent::SetFilterText {
+            text: "A-1".to_owned(),
+        },
+    );
+    let (mut model, generation) = open_in(model, story());
+    pick(&mut model, SPRINT, "", sprints(), "15");
+    typed(&mut model, "Fix login", "");
+    submit(&mut model);
+    created(&mut model, generation, "A-9");
+    assert_eq!(
+        model.snapshot().message.unwrap().text,
+        copy::created_in_sprint_hidden("A-9", "Sprint 15")
+    );
 }
