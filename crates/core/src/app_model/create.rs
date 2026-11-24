@@ -1,6 +1,6 @@
 use jira_api::{
-    Board, CreateField, Created, IssueRow, IssueType, JiraError, RowFields, Status, TypeStatuses,
-    format_jira_time,
+    Board, CreateField, Created, IssueRow, IssueType, JiraError, NewIssue, RowFields, Status,
+    TypeStatuses, format_jira_time,
 };
 
 use super::{AppModel, Cmd, Place};
@@ -199,7 +199,7 @@ impl AppModel {
             return Vec::new();
         };
         dialog.marked = false;
-        dialog.phase = Phase::Sending;
+        dialog.phase = Phase::Sending(Box::new(issue.clone()));
         vec![Cmd::CreateIssue {
             epoch,
             generation: dialog.generation,
@@ -226,9 +226,12 @@ impl AppModel {
         let Some(dialog) = self.create.take() else {
             return Vec::new();
         };
+        let Phase::Sending(sent) = &dialog.phase else {
+            return Vec::new();
+        };
         let key = created.key;
         let known = dialog.landing_status().cloned();
-        let row = created_row(&dialog, &key, known.clone(), self.now);
+        let row = created_row(&dialog, sent, &key, known.clone(), self.now);
         let placed = known.is_some()
             && row
                 .clone()
@@ -312,7 +315,7 @@ impl AppModel {
             landing: dialog.landing(),
             error: match &dialog.phase {
                 Phase::Failed(text) => Some(text.clone()),
-                Phase::Idle | Phase::Sending => None,
+                Phase::Idle | Phase::Sending(_) => None,
             },
             submit: if dialog.sending() {
                 Submit::Busy
@@ -327,15 +330,20 @@ impl AppModel {
 
 fn created_row(
     dialog: &CreateDialog,
+    sent: &NewIssue,
     key: &str,
     status: Option<Status>,
     now: i64,
 ) -> Option<IssueRow> {
-    let kind = dialog.chosen_type()?.clone();
+    let kind = dialog
+        .offered()
+        .iter()
+        .find(|kind| kind.id == sent.type_id)?
+        .clone();
     Some(IssueRow {
         key: key.to_owned(),
         fields: RowFields {
-            summary: dialog.summary.trim().to_owned(),
+            summary: sent.summary.clone(),
             status: status.unwrap_or(Status {
                 id: String::new(),
                 name: String::new(),

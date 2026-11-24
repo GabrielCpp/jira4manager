@@ -694,6 +694,27 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
 }
 
 #[test]
+fn the_new_row_shows_the_summary_that_was_sent_not_the_text_edited_in_flight() {
+    let mut model = settled(&["A-1"]);
+    let generation = ready(&mut model);
+    typed(&mut model, "  Fix login  ", "");
+    submit(&mut model);
+    press(
+        &mut model,
+        Intent::SetCreateSummary {
+            text: "Edited while waiting".to_string(),
+        },
+    );
+
+    created(&mut model, generation, "A-9");
+
+    let shown = groups(&model);
+    let added = shown[0].rows.last().unwrap();
+    assert_eq!(added.key, "A-9");
+    assert_eq!(added.summary, "Fix login");
+}
+
+#[test]
 fn a_later_page_listing_the_new_key_keeps_one_row() {
     let mut model = settled(&["A-1"]);
     let generation = ready(&mut model);

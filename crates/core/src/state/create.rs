@@ -26,7 +26,7 @@ pub enum Boards {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Idle,
-    Sending,
+    Sending(Box<NewIssue>),
     Failed(String),
 }
 
@@ -131,7 +131,7 @@ impl CreateDialog {
 
     #[must_use]
     pub fn sending(&self) -> bool {
-        self.phase == Phase::Sending
+        matches!(self.phase, Phase::Sending(_))
     }
 
     #[must_use]
