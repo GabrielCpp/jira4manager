@@ -79,6 +79,8 @@ While a screen loads or has failed the action reads Create and is unavailable.
 The people, label, epic and sprint lists read from Jira each time they open and each time their text changes, and an answer for changed text, a closed list or a reopened list is dropped by its serial.
 The component and version lists show what the create screen offers and send nothing.
 A person goes as `{accountId}`, an empty optional single person as `null`, labels as strings, components and versions as `[{id}]`, the parent as `{key}` and the Sprint as a bare number.
+When the Epic filter holds exactly one epic and not No epic, the dialog opens with that epic as the starting Parent, read from the filter's tick with no request, and it wins over a Parent default the screen gives at open and after each switch.
+A Parent the manager changed or cleared keeps that choice across a switch between screens that hold Parent, and a screen without Parent forgets it.
 Only the Assignee key (`schema.system` `assignee`) reads the assignable people. Any other person field waits for typed text and reads the site's people.
 
 ## Confirmed on the sandbox
