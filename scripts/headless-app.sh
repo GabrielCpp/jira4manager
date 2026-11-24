@@ -190,6 +190,23 @@ timeout 20 "${xdo[@]}" mousemove 1049 488 click 1
 sleep 1
 shot 07-row-label-ticks
 
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
+timeout 20 "${xdo[@]}" key c
+sleep 3
+shot 08-create-dialog
+
+timeout 20 "${xdo[@]}" key shift+Tab key Return
+sleep 2
+timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
+sleep 1
+shot 08b-create-typed
+
+timeout 20 "${xdo[@]}" key ctrl+Return
+sleep 3
+shot 08c-created
+
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
   exit 1
