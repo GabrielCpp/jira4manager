@@ -396,7 +396,7 @@ fn a_screen_with_no_description_hides_the_field_and_the_request_leaves_it_out() 
 }
 
 #[test]
-fn the_landing_line_follows_the_first_board_and_the_first_status_unsorted() {
+fn the_landing_line_follows_the_first_board_and_the_first_new_status_in_any_order() {
     let mut model = settled(&["A-1"]);
     let generation = generation(&press(&mut model, Intent::OpenCreate));
     assert!(view(&model).landing.is_none(), "reading shows no line");
@@ -417,7 +417,12 @@ fn the_landing_line_follows_the_first_board_and_the_first_status_unsorted() {
         id: "1".to_string(),
         name: "Task".to_string(),
         subtask: false,
-        statuses: vec![listed("Zeta", "new"), listed("Alpha", "new")],
+        statuses: vec![
+            listed("Working", "indeterminate"),
+            listed("Finished", "done"),
+            listed("Zeta", "new"),
+            listed("Alpha", "new"),
+        ],
     }];
     answer_landing(&mut model, generation, Ok(board("kanban")), Ok(backward));
     assert_eq!(
@@ -442,6 +447,15 @@ fn the_landing_line_is_left_out_when_it_cannot_name_a_place_and_create_stays_ava
                 name: "Task".to_string(),
                 subtask: false,
                 statuses: Vec::new(),
+            }]),
+        ),
+        (
+            Ok(board("kanban")),
+            Ok(vec![TypeStatuses {
+                id: "1".to_string(),
+                name: "Task".to_string(),
+                subtask: false,
+                statuses: vec![listed("Working", "indeterminate"), listed("Done", "done")],
             }]),
         ),
     ];

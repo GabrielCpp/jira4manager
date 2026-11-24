@@ -158,13 +158,19 @@ impl CreateDialog {
     }
 
     #[must_use]
-    pub fn first_status(&self) -> Option<&jira_api::Status> {
+    pub fn landing_status(&self) -> Option<&jira_api::Status> {
         let id = self.chosen.as_deref()?;
         self.statuses
             .iter()
             .find(|entry| entry.id == id)?
             .statuses
-            .first()
+            .iter()
+            .find(|status| {
+                status
+                    .status_category
+                    .as_ref()
+                    .is_some_and(|category| category.key == "new")
+            })
     }
 
     #[must_use]
@@ -178,7 +184,7 @@ impl CreateDialog {
         match kind {
             BoardKind::Scrum => Some(copy::landing_backlog(&self.project_key)),
             BoardKind::Kanban => self
-                .first_status()
+                .landing_status()
                 .map(|status| copy::landing_starts(&self.project_key, &status.name)),
         }
     }
