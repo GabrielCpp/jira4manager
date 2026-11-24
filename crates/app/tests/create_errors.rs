@@ -99,6 +99,7 @@ fn several_empty_fields_are_named_in_screen_order_with_summary_first(cx: &mut Te
     open_as(&mut ui, "Bug");
     let severity = field_id(&mut ui, "Severity");
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(creates(&ui), 0);
@@ -169,6 +170,7 @@ fn whitespace_in_summary_is_empty(cx: &mut TestAppContext) {
     open_as(&mut ui, "Task");
     ui.type_text("   ");
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(creates(&ui), 0);
@@ -195,6 +197,7 @@ fn a_required_mark_and_a_number_mark_come_from_one_press(cx: &mut TestAppContext
     ui.focus_node(&input);
     ui.type_text("1e5");
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(creates(&ui), 0);
@@ -425,6 +428,7 @@ fn a_400_keyed_to_a_row_marks_it_with_jiras_text_keeps_values_and_focuses_it(
         status_400(&[], &[(&severity, "Option id '10' is not valid.")]),
     );
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(creates(&ui), 1);
@@ -540,6 +544,7 @@ fn the_fakes_summary_limit_lands_under_summary_with_the_typed_text_kept(cx: &mut
     open_as(&mut ui, "Task");
     ui.type_text(&"s".repeat(300));
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(creates(&ui), 1);
@@ -565,6 +570,7 @@ fn a_description_refusal_lands_under_description(cx: &mut TestAppContext) {
         status_400(&[], &[("description", "Description is not valid.")]),
     );
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     assert_eq!(
@@ -590,6 +596,7 @@ fn a_refusal_that_marks_nothing_keeps_its_lines_and_returns_focus_to_the_action(
         status_400(&["Issue creation is not permitted."], &[("xyz", text)]),
     );
 
+    ui.focus_node("create-cancel");
     ui.click("create-submit");
 
     let error = ui.node("create-error");
