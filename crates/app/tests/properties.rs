@@ -206,6 +206,14 @@ fn a_story_with_every_field_filled_shows_no_empty_fields_line(cx: &mut TestAppCo
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
 }
 
+fn assert_no_button_on_the_paragraph(ui: &mut Ui<'_>, id: &str, text: &str) {
+    let covered: Vec<String> = ui.within(id).into_iter().map(|node| node.id).collect();
+    for part in ["heading", text] {
+        assert!(covered.contains(&format!("{id}-{part}")), "{covered:?}");
+    }
+    none(ui.ids_of(id, Role::Button));
+}
+
 #[gpui::test]
 fn a_paragraph_field_sits_under_the_description_and_never_in_the_column(cx: &mut TestAppContext) {
     let story = story_with(Some(criteria()));
@@ -222,7 +230,7 @@ fn a_paragraph_field_sits_under_the_description_and_never_in_the_column(cx: &mut
             .iter()
             .any(|label| label.starts_with("Acceptance criteria"))
     );
-    none(ui.by_role(&id, Role::Button));
+    assert_no_button_on_the_paragraph(&mut ui, &id, "line-0");
 }
 
 #[gpui::test]
@@ -236,7 +244,7 @@ fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mu
     ui.click("empty-fields");
     assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
     assert_eq!(ui.label(&format!("{id}-empty")), copy::EMPTY_PARAGRAPH);
-    none(ui.by_role(&id, Role::Button));
+    assert_no_button_on_the_paragraph(&mut ui, &id, "empty");
     ui.click("empty-fields");
     assert!(!ui.has(&format!("{id}-heading")));
 }

@@ -143,6 +143,7 @@ pub fn paragraphs(views: &[ParagraphView], cx: &App) -> impl IntoElement {
     let mut section = v_flex().gap_3();
     for view in views {
         let id = format!("paragraph-{}", view.id);
+        let _scope = a11y::enter(&id);
         let mut body = region(&id, &view.name, Role::Document)
             .flex()
             .flex_col()
