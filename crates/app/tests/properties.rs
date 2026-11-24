@@ -238,6 +238,38 @@ fn a_paragraph_field_sits_under_the_description_and_never_in_the_column(cx: &mut
 }
 
 #[gpui::test]
+fn a_paragraph_field_sits_in_the_main_column_under_the_title(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let id = format!("paragraph-{}", story.criteria);
+    let main = ui.bounds("pane-main");
+    let column = ui.bounds("pane-properties");
+    let mut above = ui.bounds("pane-title").bottom();
+    for part in ["heading", "line-0", "line-1", "line-2", "line-3"] {
+        let part = format!("{id}-{part}");
+        let found = ui.bounds(&part);
+        assert_between(&part, found, main);
+        assert!(found.right() <= column.left(), "{part} at {found:?}");
+        assert!(found.top() >= above, "{part} at {found:?} above {above:?}");
+        above = found.bottom();
+    }
+}
+
+#[gpui::test]
+fn a_screen_with_no_paragraph_field_shows_no_paragraph_heading(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.open_issue("CASE-3");
+    ui.click("empty-fields");
+    some(property_labels(&mut ui));
+    none(
+        ui.nodes()
+            .into_iter()
+            .filter(|node| node.id.starts_with("paragraph-")),
+    );
+}
+
+#[gpui::test]
 fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mut TestAppContext) {
     let story = story_with(Some(rule_only()));
     let mut ui = Ui::signed_in_with(cx, &story.fake);

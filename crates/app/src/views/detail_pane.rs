@@ -238,6 +238,7 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
             strings::PANE_MAIN,
             Role::Group,
         )
+        .debug_selector(|| "pane-main".to_owned())
         .overflow_y_scroll(),
     );
     if let Some(side) = side {
