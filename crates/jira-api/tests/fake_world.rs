@@ -2524,3 +2524,36 @@ async fn open_epics_come_by_project_then_number_not_by_text() {
     let keys: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
     assert_eq!(keys, ["CASE-9", "CASE-10"]);
 }
+
+#[test]
+fn assignable_people_resolve_the_project_from_an_issue_and_refuse_one_nobody_holds() {
+    let world = World::mockup();
+    let everyone = ids_of(&body(world.assignable_people("CASE", None)));
+
+    let by_issue = ids_of(&body(world.assignable_for(None, Some("CASE-1"), None)));
+    let both = ids_of(&body(world.assignable_for(
+        Some("OPS"),
+        Some("CASE-1"),
+        None,
+    )));
+    let spaced = ids_of(&body(world.assignable_for(Some(" CASE "), None, None)));
+
+    assert_eq!(by_issue, everyone);
+    assert_eq!(both, everyone);
+    assert_eq!(spaced, everyone);
+    for refusal in [
+        world.assignable_for(None, Some("NOPE-1"), None),
+        world.assignable_for(Some("CASE"), Some("NOPE-1"), None),
+    ] {
+        let refusal = refusal.unwrap_err();
+        assert_eq!(refusal.status, 404);
+        assert!(
+            refusal
+                .body
+                .to_string()
+                .contains("Issue does not exist or you do not have permission to see it.")
+        );
+    }
+    let neither = world.assignable_for(None, None, None).unwrap_err();
+    assert_eq!(neither.status, 404);
+}

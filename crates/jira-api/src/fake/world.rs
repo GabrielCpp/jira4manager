@@ -1021,8 +1021,20 @@ impl World {
     }
 
     pub fn assignable_people(&self, project: &str, query: Option<&str>) -> Outcome {
-        self.project(project)
-            .ok_or_else(|| missing_project(project))?;
+        self.assignable_for(Some(project), None, query)
+    }
+
+    pub fn assignable_for(
+        &self,
+        project: Option<&str>,
+        issue_key: Option<&str>,
+        query: Option<&str>,
+    ) -> Outcome {
+        let key = match issue_key {
+            Some(issue) => self.issue(issue).ok_or_else(missing_issue)?.project.clone(),
+            None => project.unwrap_or_default().trim().to_owned(),
+        };
+        self.project(&key).ok_or_else(|| missing_project(&key))?;
         ok(Value::Array(self.matching_people(query)))
     }
 

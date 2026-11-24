@@ -588,3 +588,40 @@ async fn the_statuses_route_answers_404_for_an_unknown_project_and_401_when_revo
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(text, "");
 }
+
+#[tokio::test]
+async fn the_assignable_route_takes_an_issue_key_with_or_without_a_project() {
+    let app = router(FakeJira::mockup_world());
+
+    let (by_issue, people) = send(
+        &app,
+        "GET",
+        "/rest/api/3/user/assignable/search?issueKey=CASE-1",
+        None,
+    )
+    .await;
+    let (unknown, refusal) = send(
+        &app,
+        "GET",
+        "/rest/api/3/user/assignable/search?issueKey=NOPE-1",
+        None,
+    )
+    .await;
+    let (with_project, _) = send(
+        &app,
+        "GET",
+        "/rest/api/3/user/assignable/search?project=CASE&issueKey=NOPE-1",
+        None,
+    )
+    .await;
+
+    assert_eq!(by_issue, StatusCode::OK);
+    assert!(!people.as_array().unwrap().is_empty());
+    assert_eq!(unknown, StatusCode::NOT_FOUND);
+    assert!(
+        refusal
+            .to_string()
+            .contains("Issue does not exist or you do not have permission to see it.")
+    );
+    assert_eq!(with_project, StatusCode::NOT_FOUND);
+}

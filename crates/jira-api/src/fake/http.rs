@@ -322,13 +322,15 @@ async fn route(
             .await
         }
         ("GET", ["rest", "api", "3", "user", "assignable", "search"]) => {
-            let project = param(query, "project").unwrap_or_default();
+            let issue = param(query, "issueKey");
+            let project = param(query, "project");
+            let target = issue.or(project).unwrap_or_default();
             fake.run(
                 Some(Call::AssignablePeople),
-                project,
+                target,
                 raw_query,
                 false,
-                |w| w.assignable_people(project, param(query, "query")),
+                |w| w.assignable_for(project, issue, param(query, "query")),
             )
             .await
         }
