@@ -176,7 +176,7 @@ timeout 20 "${xdo[@]}" type --delay 20 "zzz"
 sleep 1
 shot 02i-filter-no-match
 
-timeout 20 "${xdo[@]}" mousemove 301 150 click 1
+timeout 20 "${xdo[@]}" mousemove 1222 110 click 1
 sleep 1
 shot 02j-filters-cleared
 
