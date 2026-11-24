@@ -1,6 +1,6 @@
 use jira_api::{IssueRow, IssueType};
 
-use super::value_filters::ValueFilters;
+use super::value_filters::{ValueFilters, quote};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const DONE_OFF: &str = "statusCategory != Done";
@@ -75,16 +75,15 @@ impl Filters {
         let mut clauses = vec![format!("project = {project}")];
         clauses.push(match type_name {
             None => "issuetype in standardIssueTypes()".to_string(),
-            Some(name) if name.contains(char::is_whitespace) => {
-                format!("issuetype = \"{name}\"")
+            Some(name) if name.contains(char::is_whitespace) || name.contains(['"', '\\']) => {
+                format!("issuetype = {}", quote(name))
             }
             Some(name) => format!("issuetype = {name}"),
         });
         clauses.extend(values.jql_clauses());
         let trimmed = text.trim();
         if !trimmed.is_empty() {
-            let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
-            clauses.push(format!("text ~ \"{escaped}\""));
+            clauses.push(format!("text ~ {}", quote(trimmed)));
         }
         clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
         format!("{} {ORDER}", clauses.join(" AND "))
@@ -340,6 +339,20 @@ mod tests {
         assert_eq!(
             Filters::jql("CASE", None, &ValueFilters::default(), "a\\b", false),
             "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn a_type_name_with_a_quote_or_a_backslash_is_escaped_like_the_text() {
+        assert_eq!(
+            Filters::jql(
+                "CASE",
+                Some("Odd \"one\" a\\b"),
+                &ValueFilters::default(),
+                "",
+                false
+            ),
+            "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
         );
     }
 }

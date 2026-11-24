@@ -148,7 +148,7 @@ fn number_order(left: &str, right: &str) -> Ordering {
     }
 }
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
