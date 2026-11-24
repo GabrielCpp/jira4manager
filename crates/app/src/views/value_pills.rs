@@ -58,6 +58,7 @@ fn value_option(pill: Pill, value: &ValueView, handle: &Rc<CoreHandle>) -> crate
         .role(Role::CheckBox)
         .text(&text)
         .selected(value.ticked)
+        .toggled(value.ticked)
         .on_click(send(
             handle,
             Intent::ToggleValue {
@@ -75,6 +76,7 @@ fn mode_choice(mode: LabelMode, current: LabelMode, handle: &Rc<CoreHandle>) -> 
     select_option(id, label)
         .role(Role::RadioButton)
         .selected(mode == current)
+        .toggled(mode == current)
         .on_click(send(handle, Intent::SetLabelMode { mode }))
         .into_any_element()
 }
@@ -168,6 +170,7 @@ fn render_pill(
             .selected(view.applied)
             .disabled(!view.enabled)
             .expanded(view.open)
+            .toggled(view.open)
             .on_click(send(handle, Intent::TogglePill { pill })),
     );
     if view.applied {

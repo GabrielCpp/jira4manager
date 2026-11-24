@@ -482,3 +482,24 @@ fn value_filters_the_manager_filters_by_value_end_to_end_without_a_request(
     assert_eq!(ui.focused_id().as_deref(), Some("issues-pill-epic"));
     assert_eq!(counts(&ui), before);
 }
+
+#[gpui::test]
+fn value_filters_every_stateful_control_hands_its_state_to_the_accessible_tree(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = mixed(cx);
+    assert_eq!(ui.node("issues-pill-label").toggled, Some(false));
+    open(&mut ui, "label");
+    assert_eq!(ui.node("issues-pill-label").toggled, Some(true));
+    let backend = value_id(&mut ui, "label", "backend");
+    assert_eq!(ui.node(&backend).toggled, Some(false));
+    assert_eq!(ui.node("issues-pill-label-mode-any").toggled, Some(true));
+    assert_eq!(ui.node("issues-pill-label-mode-all").toggled, Some(false));
+    ui.click(&backend);
+    assert_eq!(ui.node(&backend).toggled, Some(true));
+    ui.click("issues-pill-label-mode-all");
+    assert_eq!(ui.node("issues-pill-label-mode-any").toggled, Some(false));
+    assert_eq!(ui.node("issues-pill-label-mode-all").toggled, Some(true));
+    ui.click(&pill("label"));
+    assert_eq!(ui.node("issues-pill-label").toggled, Some(false));
+}

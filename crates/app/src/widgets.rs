@@ -35,6 +35,7 @@ pub struct Btn {
     selected: bool,
     disabled: bool,
     pending: bool,
+    toggled: Option<bool>,
     text: Option<SharedString>,
     handler: Option<Handler>,
     target: Option<SharedString>,
@@ -52,6 +53,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         selected: false,
         disabled: false,
         pending: false,
+        toggled: None,
         text: None,
         handler: None,
         target: None,
@@ -171,6 +173,13 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn toggled(mut self, toggled: bool) -> Self {
+        self.toggled = Some(toggled);
+        a11y::update(&self.id, |node| node.toggled = Some(toggled));
+        self
+    }
+
+    #[must_use]
     pub fn expanded(self, expanded: bool) -> Self {
         a11y::update(&self.id, |node| node.expanded = Some(expanded));
         self
@@ -225,6 +234,9 @@ impl RenderOnce for Btn {
             Variant::Ghost => button.ghost(),
             Variant::Link => button.link(),
         };
+        if let Some(toggled) = self.toggled {
+            button = button.toggled(toggled);
+        }
         if self.pending {
             button = button.icon(Spinner::new().with_size(Size::XSmall));
         }
