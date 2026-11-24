@@ -10,6 +10,7 @@ use crate::state::create::{
     CreateDialog, DESCRIPTION_TARGET, Load, Phase, Route, SUBMIT_TARGET, SUMMARY_TARGET, Sent,
     board_kind, create_path,
 };
+use crate::state::field_value::Pick;
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
 use crate::state::pick_list::{PickAnswer, PickRead};
@@ -27,7 +28,13 @@ impl AppModel {
             return Vec::new();
         };
         let name = self.project_name(&project);
-        self.create = Some(CreateDialog::open(&project, &id, &name, generation));
+        let epic = self
+            .filters
+            .values
+            .single_epic()
+            .map(|(key, summary)| Pick::epic(key, summary));
+        self.create =
+            Some(CreateDialog::open(&project, &id, &name, generation).starting_parent(epic));
         vec![
             Cmd::LoadCreateTypes {
                 epoch: self.epoch,

@@ -201,6 +201,14 @@ impl ValueFilters {
     }
 
     #[must_use]
+    pub fn single_epic(&self) -> Option<(&str, &str)> {
+        match self.ticked(Pill::Epic) {
+            [ValueKey::Epic { key, summary }] => Some((key.as_str(), summary.as_str())),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn count(&self, pill: Pill) -> usize {
         self.ticked(pill).len()
     }
@@ -636,6 +644,40 @@ mod tests {
         values.toggle(Pill::Label, ValueKey::None);
 
         assert!(!values.active());
+    }
+
+    #[test]
+    fn only_exactly_one_epic_without_no_epic_is_a_single_epic() {
+        let mut values = ValueFilters::default();
+        assert_eq!(values.single_epic(), None);
+
+        values.toggle(Pill::Epic, ValueKey::None);
+        assert_eq!(values.single_epic(), None);
+
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        assert_eq!(values.single_epic(), None);
+
+        values.toggle(Pill::Epic, ValueKey::None);
+        assert_eq!(values.single_epic(), Some(("A-9", "Nine")));
+
+        values.toggle(Pill::Epic, epic("A-8", "Eight"));
+        assert_eq!(values.single_epic(), None);
+
+        values.toggle(Pill::Epic, ValueKey::None);
+        assert_eq!(values.single_epic(), None);
+
+        values.reset();
+        assert_eq!(values.single_epic(), None);
+    }
+
+    #[test]
+    fn a_single_epic_ignores_the_other_pills() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        values.toggle(Pill::Label, label("ui"));
+        values.toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
+
+        assert_eq!(values.single_epic(), Some(("A-9", "Nine")));
     }
 
     #[test]

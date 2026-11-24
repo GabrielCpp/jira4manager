@@ -49,7 +49,7 @@ fn rated(mut row: IssueRow, id: &str, name: &str) -> IssueRow {
     row
 }
 
-fn under(mut row: IssueRow, key: &str, summary: Option<&str>) -> IssueRow {
+pub(super) fn under(mut row: IssueRow, key: &str, summary: Option<&str>) -> IssueRow {
     row.fields.parent = Some(ParentRef {
         key: key.to_string(),
         fields: summary.map(|summary| ParentFields {
@@ -115,7 +115,7 @@ fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<C
     })
 }
 
-fn open(rows: Vec<IssueRow>) -> AppModel {
+pub(super) fn open(rows: Vec<IssueRow>) -> AppModel {
     let mut model = model();
     answer_rows(&mut model, 1, rows);
     model
@@ -154,7 +154,7 @@ fn open_list(model: &mut AppModel, which: Pill) {
     }
 }
 
-fn tick(model: &mut AppModel, which: Pill, text: &str) {
+pub(super) fn tick(model: &mut AppModel, which: Pill, text: &str) {
     open_list(model, which);
     let token = pill(model, which)
         .list
@@ -167,7 +167,7 @@ fn tick(model: &mut AppModel, which: Pill, text: &str) {
     send(model, Intent::ToggleValue { pill: which, token });
 }
 
-fn ticked(model: &AppModel, which: Pill) -> Vec<String> {
+pub(super) fn ticked(model: &AppModel, which: Pill) -> Vec<String> {
     pill(model, which)
         .list
         .unwrap()

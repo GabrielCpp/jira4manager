@@ -81,7 +81,7 @@ fn shown(model: &AppModel, id: &str) -> (String, Option<String>) {
     }
 }
 
-fn picked(model: &AppModel, id: &str) -> String {
+pub(super) fn picked(model: &AppModel, id: &str) -> String {
     shown(model, id).0
 }
 
@@ -95,7 +95,7 @@ fn read_in(cmds: &[Cmd]) -> Option<PickRead> {
     first
 }
 
-fn open_list(model: &mut AppModel, id: &str) -> Option<PickRead> {
+pub(super) fn open_list(model: &mut AppModel, id: &str) -> Option<PickRead> {
     read_in(&press(model, Intent::OpenCreateList { id: id.to_owned() }))
 }
 
@@ -108,7 +108,7 @@ fn search(model: &mut AppModel, text: &str) -> Option<PickRead> {
     ))
 }
 
-fn choose_row(model: &mut AppModel, token: &str) {
+pub(super) fn choose_row(model: &mut AppModel, token: &str) {
     press(
         model,
         Intent::ChooseCreateListRow {
@@ -127,7 +127,7 @@ fn answer(model: &mut AppModel, serial: u64, result: Result<PickAnswer, JiraErro
     });
 }
 
-fn answered(model: &mut AppModel, read: &PickRead, result: PickAnswer) {
+pub(super) fn answered(model: &mut AppModel, read: &PickRead, result: PickAnswer) {
     answer(model, read.serial, Ok(result));
 }
 
@@ -187,7 +187,7 @@ fn sprints() -> PickAnswer {
     ])
 }
 
-fn epics() -> PickAnswer {
+pub(super) fn epics() -> PickAnswer {
     PickAnswer::Picks(vec![
         crate::state::field_value::Pick::epic("CASE-3", "Audit trail"),
         crate::state::field_value::Pick::epic("CASE-9", "Intake form"),

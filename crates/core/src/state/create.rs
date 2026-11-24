@@ -136,6 +136,7 @@ pub struct CreateDialog {
     focus_serial: u64,
     list_reads: u64,
     epic_types: Vec<String>,
+    preselect: Option<Pick>,
 }
 
 impl CreateDialog {
@@ -167,6 +168,30 @@ impl CreateDialog {
             focus_serial: 0,
             list_reads: 0,
             epic_types: Vec::new(),
+            preselect: None,
+        }
+    }
+
+    #[must_use]
+    pub fn starting_parent(mut self, epic: Option<Pick>) -> Self {
+        self.preselect = epic;
+        self
+    }
+
+    fn held_for(&self, field: &CreateField, kind: FieldKind) -> Held {
+        let own = self.values.get(&field.field_id);
+        match &self.preselect {
+            Some(epic)
+                if kind == FieldKind::Parent
+                    && !own.is_some_and(|held| held.kind == kind && held.touched) =>
+            {
+                Held {
+                    kind,
+                    entry: Entry::One(Some(epic.clone())),
+                    touched: false,
+                }
+            }
+            _ => reconcile(own, field, kind),
         }
     }
 
@@ -194,7 +219,7 @@ impl CreateDialog {
             for field in fields.iter().filter(|field| listed(field)) {
                 let kind = kind_of(&field.schema);
                 if kind.supported() {
-                    let held = reconcile(self.values.get(&field.field_id), field, kind);
+                    let held = self.held_for(field, kind);
                     next.insert(field.field_id.clone(), held);
                 }
             }
