@@ -160,48 +160,11 @@ fn default_id(value: &Value) -> Option<String> {
     }
 }
 
-fn blocks_text(value: &Value, lines: &mut Vec<String>) {
-    match value.get("type").and_then(Value::as_str) {
-        Some("text") => {
-            if let (Some(text), Some(line)) =
-                (value.get("text").and_then(Value::as_str), lines.last_mut())
-            {
-                line.push_str(text);
-            }
-        }
-        Some("paragraph" | "heading" | "codeBlock") => {
-            lines.push(String::new());
-            for child in value
-                .get("content")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                blocks_text(child, lines);
-            }
-        }
-        _ => {
-            for child in value
-                .get("content")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                blocks_text(child, lines);
-            }
-        }
-    }
-}
-
 fn default_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
-        Value::Object(_) => {
-            let mut lines = Vec::new();
-            blocks_text(value, &mut lines);
-            lines.join("\n")
-        }
+        Value::Object(_) => adf::plain_lines(value).join("\n"),
         _ => String::new(),
     }
 }
