@@ -91,3 +91,46 @@ fn typing_a_tick_and_an_untick_on_a_thousand_issues_redraw_within_the_budget(
     let slowest = redraws.iter().max().unwrap();
     assert!(*slowest < REDRAW_BUDGET, "{redraws:?}");
 }
+
+#[gpui::test]
+fn searching_and_ticking_a_value_list_on_a_thousand_issues_redraw_within_the_budget(
+    cx: &mut TestAppContext,
+) {
+    let fake = jira_with_open_issues("CASE", 1000);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.await_rows(1000);
+    ui.click("issues-pill-assignee");
+    let mut typed = String::new();
+    let mut redraws = Vec::new();
+
+    for character in "una".chars() {
+        typed.push(character);
+        let started = Instant::now();
+        ui.cx.simulate_input(&character.to_string());
+        let deadline = started + Duration::from_secs(10);
+        while ui.pill_search_value() != typed && Instant::now() < deadline {
+            ui.cx.run_until_parked();
+        }
+        ui.settle();
+        ui.redraw();
+        redraws.push(started.elapsed());
+    }
+    assert_eq!(ui.pill_search_value(), "una");
+
+    let value = ui
+        .by_role("issues-filters", gpui::Role::CheckBox)
+        .into_iter()
+        .find(|node| node.id.starts_with("issues-pill-assignee-value-"))
+        .unwrap()
+        .id;
+    for ticked in [true, false] {
+        let started = Instant::now();
+        ui.click(&value);
+        ui.redraw();
+        redraws.push(started.elapsed());
+        assert_eq!(ui.node(&value).selected, ticked);
+    }
+
+    let slowest = redraws.iter().max().unwrap();
+    assert!(*slowest < REDRAW_BUDGET, "{redraws:?}");
+}

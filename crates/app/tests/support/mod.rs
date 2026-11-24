@@ -7,8 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, FocusHandle, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke,
-    Role, TestAppContext, VisualTestContext,
+    AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role,
+    TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
@@ -370,6 +370,14 @@ impl Ui<'_> {
         query::within(window, scope)
     }
 
+    pub fn chip(&mut self, name: &str) -> String {
+        self.within("issues-filters")
+            .into_iter()
+            .find(|node| node.id.starts_with("issues-type-") && node.label == name)
+            .unwrap_or_else(|| panic!("expected a chip named {name}"))
+            .id
+    }
+
     pub fn by_role(&mut self, scope: &str, role: Role) -> Vec<Node> {
         self.within(scope)
             .into_iter()
@@ -538,6 +546,20 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn pointer_click_id(&mut self, id: &str) {
+        self.pointer_click(Box::leak(id.to_owned().into_boxed_str()));
+    }
+
+    pub fn pointer_click_corner(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} has no recorded bounds"));
+        let at = gpui::point(bounds.right() - gpui::px(6.), bounds.top() + gpui::px(6.));
+        self.cx.simulate_click(at, gpui::Modifiers::none());
+        self.settle();
+    }
+
     pub fn hover(&mut self, selector: &'static str) {
         let bounds = self
             .cx
@@ -631,6 +653,14 @@ impl Ui<'_> {
             .read_entity(&state, |state, _| state.value().to_string())
     }
 
+    pub fn pill_search_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.pill_search().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
     pub fn focus_filter(&mut self) {
         let state = self.filter_state();
         self.cx.update(|window, app| {
@@ -711,17 +741,8 @@ impl Ui<'_> {
         if let Some(id) = field {
             return Some(id.to_string());
         }
-        let handles: Vec<(String, FocusHandle)> = self
-            .nodes()
-            .into_iter()
-            .filter_map(|node| node.focus.map(|focus| (node.id, focus)))
-            .collect();
-        self.cx.update(|window, _| {
-            handles
-                .into_iter()
-                .find(|(_, focus)| focus.is_focused(window))
-                .map(|(id, _)| id)
-        })
+        self.cx
+            .update(|window, _| j4m_app::a11y::focused_id(window))
     }
 
     pub fn tab_stops(&mut self, count: usize) -> Vec<Option<String>> {

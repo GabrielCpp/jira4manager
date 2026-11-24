@@ -11,7 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::issues_toolbar::CountControls;
-use crate::views::value_pills::Pending;
+use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{issue_filters, issues_toolbar, send};
 use crate::widgets::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
@@ -111,7 +111,12 @@ pub fn entry_count(issues: &IssuesView) -> usize {
         + usize::from(*loading_more)
 }
 
-fn render_entry(entry: &Entry, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+fn render_entry(
+    entry: &Entry,
+    handle: &Rc<CoreHandle>,
+    press: &LabelPress,
+    cx: &App,
+) -> AnyElement {
     match entry {
         Entry::Cap => note("issues-cap", Role::Status, copy::CAP_NOTICE)
             .pb_1()
@@ -120,7 +125,7 @@ fn render_entry(entry: &Entry, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement 
             .pb_1()
             .child(banner_line(message, handle, cx))
             .into_any_element(),
-        Entry::Group(entry) => issue_groups::render(entry, handle, cx),
+        Entry::Group(entry) => issue_groups::render(entry, handle, press, cx),
         Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
             .pt_1()
             .text_color(cx.theme().muted_foreground)
@@ -132,7 +137,7 @@ pub struct Controls<'a> {
     pub rows: &'a ListState,
     pub filter: &'a Entity<InputState>,
     pub list_focus: &'a FocusHandle,
-    pub pending: &'a Pending,
+    pub pills: PillControls<'a>,
     pub list_focused: bool,
     pub count: CountControls<'a>,
 }
@@ -147,7 +152,7 @@ pub fn render(
     let toolbar = issues_toolbar::render(
         &issues.toolbar,
         controls.filter,
-        controls.pending,
+        controls.pills,
         &controls.count,
         handle,
         cx,
@@ -177,10 +182,11 @@ pub fn render(
         IssuesState::Groups { .. } => {
             let shown = Rc::new(entries(&issues.state));
             let handle = Rc::clone(handle);
+            let press = Rc::clone(controls.pills.label_press);
             list = list.child(
                 gpui::list(controls.rows.clone(), move |at, _, cx| {
                     let _scope = a11y::enter("issues");
-                    render_entry(&shown[at], &handle, cx)
+                    render_entry(&shown[at], &handle, &press, cx)
                 })
                 .size_full(),
             );
@@ -203,7 +209,7 @@ pub fn render(
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx).mb_1());
             }
-            list = list.child(no_match(line, controls.pending, handle, cx));
+            list = list.child(no_match(line, controls.pills.pending, handle, cx));
             if *loading_more {
                 list = list.child(
                     note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)

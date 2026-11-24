@@ -430,6 +430,56 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
                     theme.popover,
                 ),
                 (
+                    "search text on the filter bar",
+                    theme.foreground,
+                    theme.background,
+                ),
+                (
+                    "count text on the open list",
+                    theme.popover_foreground,
+                    theme.popover,
+                ),
+                (
+                    "zero count text on the open list",
+                    quiet_text(false, app),
+                    theme.popover,
+                ),
+                (
+                    "zero count text on the highlight",
+                    quiet_text(true, app),
+                    theme.accent,
+                ),
+                (
+                    "zero value text on the open list",
+                    quiet_text(true, app),
+                    theme.popover,
+                ),
+                (
+                    "zero value text on the highlight",
+                    quiet_text(true, app),
+                    theme.accent,
+                ),
+                (
+                    "zero value text on the selected tint",
+                    quiet_text(true, app),
+                    selected_tint(app),
+                ),
+                (
+                    "highlighted value text on the highlight",
+                    theme.popover_foreground,
+                    theme.accent,
+                ),
+                (
+                    "group heading text on the open list",
+                    quiet_text(false, app),
+                    theme.popover,
+                ),
+                (
+                    "key hint text on the open list",
+                    quiet_text(false, app),
+                    theme.popover,
+                ),
+                (
                     "row label chip text on the row",
                     theme.foreground,
                     theme.background,
@@ -443,6 +493,7 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
             let ring = vec![
                 ("ring on the open list", ring_color(app), theme.popover),
                 ("ring on the filter bar", ring_color(app), theme.background),
+                ("ring on the highlight", ring_color(app), theme.accent),
                 (
                     "ring on a ticked value",
                     ring_color(app),

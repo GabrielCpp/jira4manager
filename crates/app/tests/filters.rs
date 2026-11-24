@@ -15,16 +15,8 @@ fn counts(ui: &Ui<'_>) -> Vec<usize> {
         .collect()
 }
 
-fn chip(ui: &mut Ui<'_>, name: &str) -> String {
-    ui.within("issues-filters")
-        .into_iter()
-        .find(|node| node.id.starts_with("issues-type-") && node.label == name)
-        .unwrap_or_else(|| panic!("expected a chip named {name}"))
-        .id
-}
-
 fn choose(ui: &mut Ui<'_>, name: &str) {
-    let id = chip(ui, name);
+    let id = ui.chip(name);
     ui.click(&id);
 }
 
@@ -146,7 +138,7 @@ fn filters_a_type_with_no_loaded_issue_is_still_offered_and_shows_filtered_empty
     fake.with_world(|world| world.issues.retain(|issue| issue.issue_type != "Bug"));
     let mut ui = Ui::signed_in_with(cx, &fake);
     choose(&mut ui, "Bug");
-    let bug = chip(&mut ui, "Bug");
+    let bug = ui.chip("Bug");
     assert!(ui.node(&bug).selected);
     assert_eq!(ui.label("issues-no-match"), copy::NO_MATCH);
     assert_eq!(ui.label("issues-no-match-hint"), copy::NO_MATCH_HINT);
@@ -178,7 +170,7 @@ fn filters_slash_from_the_list_focuses_the_box_and_types_nothing(cx: &mut TestAp
 #[gpui::test]
 fn filters_slash_from_a_chip_focuses_the_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
-    let bug = chip(&mut ui, "Bug");
+    let bug = ui.chip("Bug");
     ui.tab_to(&bug);
     assert_eq!(ui.focused_id().as_deref(), Some(bug.as_str()));
     ui.press("/");
@@ -272,7 +264,7 @@ fn filters_show_done_keeps_the_filters_and_narrows_the_done_issues(cx: &mut Test
     let before = ui.rows();
     ui.click("issues-show-done");
     assert!(ui.rows().contains(&"CASE-6".to_string()), "{:?}", ui.rows());
-    let task = chip(&mut ui, "Task");
+    let task = ui.chip("Task");
     assert!(ui.node(&task).selected);
     assert_eq!(ui.filter_value(), "e");
     ui.click("issues-show-done");
@@ -450,7 +442,7 @@ fn filters_every_control_has_a_role_a_label_and_one_id(cx: &mut TestAppContext) 
         assert_ne!(node.label.len(), 0, "{id} has no label");
     }
     assert_eq!(ui.node("issues-clear-filters").role, Role::Button);
-    let bug = chip(&mut ui, "Bug");
+    let bug = ui.chip("Bug");
     assert!(ui.node(&bug).selected);
     assert!(!ui.node("issues-type-all").selected);
 }

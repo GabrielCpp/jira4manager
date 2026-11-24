@@ -18,6 +18,8 @@ pub struct Node {
     pub pending: bool,
     pub expanded: Option<bool>,
     pub toggled: Option<bool>,
+    pub active_descendant: Option<String>,
+    pub multiselectable: bool,
     pub target: Option<String>,
     pub tooltip: Option<String>,
     pub scope: Vec<String>,
@@ -38,6 +40,8 @@ impl Node {
             pending: false,
             expanded: None,
             toggled: None,
+            active_descendant: None,
+            multiselectable: false,
             target: None,
             tooltip: None,
             scope: Vec::new(),
@@ -110,6 +114,23 @@ pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
     handle.is_some_and(|handle| {
         window.focus(&handle, cx);
         true
+    })
+}
+
+#[must_use]
+pub fn focused_id(window: &Window) -> Option<String> {
+    let id = window.window_handle().window_id();
+    STATE.with_borrow(|state| {
+        state.nodes.get(&id).and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|node| {
+                    node.focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window))
+                })
+                .map(|node| node.id.clone())
+        })
     })
 }
 

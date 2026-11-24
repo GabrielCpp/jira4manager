@@ -11,6 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
+use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{button, header, note, quiet_text, region, row, tip};
 
 #[derive(Clone)]
@@ -39,13 +40,13 @@ pub fn entries(groups: &[GroupView]) -> Vec<Entry> {
     out
 }
 
-pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, press: &LabelPress, cx: &App) -> AnyElement {
     match entry {
         Entry::Header { group, spaced } => div()
             .when(*spaced, gpui::Styled::pt_2)
             .child(render_header(group, handle, cx))
             .into_any_element(),
-        Entry::Row(item) => render_row(item, handle, cx).into_any_element(),
+        Entry::Row(item) => render_row(item, handle, press, cx).into_any_element(),
     }
 }
 
@@ -134,7 +135,12 @@ fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
         .text_xs()
 }
 
-fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>) -> impl IntoElement {
+fn label_chip(
+    id: &str,
+    text: &str,
+    handle: &Rc<CoreHandle>,
+    press: &LabelPress,
+) -> impl IntoElement {
     let name = format!("{} {text}", strings::FILTER_BY_LABEL);
     let intent = Intent::TickLabel {
         label: text.to_owned(),
@@ -142,6 +148,7 @@ fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>) -> impl IntoElement
     let tick = send(handle, intent);
     div()
         .debug_selector(|| id.to_owned())
+        .capture_any_mouse_down(own_press(press))
         .child(
             button(id, &name)
                 .text(text)
@@ -195,13 +202,18 @@ fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpu
     }
 }
 
-fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+fn render_row(
+    item: &RowView,
+    handle: &Rc<CoreHandle>,
+    press: &LabelPress,
+    cx: &App,
+) -> impl IntoElement {
     let quiet = quiet_text(item.selected, cx);
     let id = format!("issue-{}", item.key);
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();
     for (at, text) in item.labels.iter().enumerate() {
-        meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle));
+        meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle, press));
     }
     if let Some(epic) = &item.epic {
         let epic_id = format!("{id}-epic");

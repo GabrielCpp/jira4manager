@@ -6,7 +6,7 @@ use gpui::{
     IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputContentType, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
@@ -35,6 +35,7 @@ pub struct Btn {
     selected: bool,
     disabled: bool,
     pending: bool,
+    muted: bool,
     toggled: Option<bool>,
     text: Option<SharedString>,
     handler: Option<Handler>,
@@ -53,6 +54,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         selected: false,
         disabled: false,
         pending: false,
+        muted: false,
         toggled: None,
         text: None,
         handler: None,
@@ -173,6 +175,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
+    #[must_use]
     pub fn toggled(mut self, toggled: bool) -> Self {
         self.toggled = Some(toggled);
         a11y::update(&self.id, |node| node.toggled = Some(toggled));
@@ -225,6 +233,10 @@ impl RenderOnce for Btn {
             .label(self.text.clone().unwrap_or_else(|| self.label.clone()))
             .accessibility_id(self.id.clone())
             .accessibility_label(self.label.clone())
+            .debug_selector({
+                let id = self.id.to_string();
+                move || id
+            })
             .disabled(self.disabled)
             .selected(self.selected)
             .tab_stop(self.tab_stop);
@@ -234,6 +246,15 @@ impl RenderOnce for Btn {
             Variant::Ghost => button.ghost(),
             Variant::Link => button.link(),
         };
+        if self.muted {
+            let theme = cx.theme();
+            button = button.custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(quiet_text(true, cx))
+                    .hover(theme.accent)
+                    .active(theme.accent),
+            );
+        }
         if let Some(toggled) = self.toggled {
             button = button.toggled(toggled);
         }
@@ -406,7 +427,9 @@ impl RenderOnce for Row {
         let focus = track_focus(&self.id, 0, true, window, cx);
         let focused = focus.is_focused(window);
         let is_row = self.role == Role::ListItem;
+        let selector = self.id.clone();
         self.base
+            .debug_selector(move || selector)
             .relative()
             .track_focus(&focus)
             .when(focused, |this| this.child(focus_ring(ring_color(cx))))

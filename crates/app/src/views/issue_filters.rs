@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{App, Entity, IntoElement, ParentElement as _, Role, Styled as _, Window, div, px};
+use gpui::{
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _,
+    Window, div, px,
+};
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{FilterBarView, TypeChip};
@@ -8,7 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
-use crate::views::value_pills::{self, FocusTarget, Pending};
+use crate::views::value_pills::{self, FocusTarget, Pending, PillControls};
 use crate::widgets::{button, note, region, text_input};
 
 pub fn clear_and_focus(
@@ -71,12 +74,13 @@ fn type_chip(
 pub fn render(
     filters: &FilterBarView,
     input: &Entity<InputState>,
-    pending: &Pending,
+    pills: PillControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = crate::a11y::enter("issues-filters");
     let mut bar = region("issues-filters", strings::FILTERS, Role::Group)
+        .debug_selector(|| "issues-filters".to_owned())
         .flex()
         .flex_row()
         .flex_wrap()
@@ -85,7 +89,7 @@ pub fn render(
     for chip in &filters.types {
         bar = bar.child(type_chip(chip, filters.enabled, handle, cx));
     }
-    for pill in value_pills::render(&filters.pills, handle, pending, cx) {
+    for pill in value_pills::render(&filters.pills, handle, pills, cx) {
         bar = bar.child(pill);
     }
     bar = bar.child(
@@ -108,7 +112,7 @@ pub fn render(
         bar = bar.child(
             button("issues-clear-filters", copy::CLEAR_FILTERS)
                 .disabled(!clear.enabled)
-                .on_click(clear_and_focus(handle, pending)),
+                .on_click(clear_and_focus(handle, pills.pending)),
         );
     }
     bar

@@ -5,19 +5,21 @@ use std::sync::Arc;
 use gpui::Focusable as _;
 use gpui::{
     AppContext as _, Canvas, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _, Subscription,
-    WeakEntity, Window, canvas, div,
+    ListAlignment, ListState, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
+    Subscription, WeakEntity, Window, canvas, div,
 };
 use gpui_component::input::{InputEvent, InputState, Paste};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{FilterBarView, MainView, MessageKind, ProjectsView, Screen};
+use j4m_core::snapshot::{
+    FilterBarView, MainView, MessageKind, Pill, PillList, ProjectsView, Screen,
+};
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::count_tip::CountTip;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
-use crate::views::value_pills::{self, Pending};
+use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
@@ -31,6 +33,11 @@ pub struct Shell {
     token_reset: Option<u64>,
     filter: Entity<InputState>,
     filter_revision: Option<u64>,
+    pill_search: Entity<InputState>,
+    pill_search_revision: Option<u64>,
+    pill_scroll: ScrollHandle,
+    scrolled_to: Option<String>,
+    label_press: LabelPress,
     focus: FocusHandle,
     list_focus: FocusHandle,
     pending_focus: Pending,
@@ -60,6 +67,13 @@ impl Shell {
         }
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(copy::FILTER_PLACEHOLDER));
         subscriptions.push(Self::subscribe_filter(&filter, &handle, window, cx));
+        let pill_search = cx.new(|cx| InputState::new(window, cx));
+        subscriptions.push(Self::subscribe_pill_search(
+            &pill_search,
+            &handle,
+            window,
+            cx,
+        ));
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let count_focus = cx.focus_handle();
@@ -81,6 +95,11 @@ impl Shell {
             token_reset: None,
             filter,
             filter_revision: None,
+            pill_search,
+            pill_search_revision: None,
+            pill_scroll: ScrollHandle::new(),
+            scrolled_to: None,
+            label_press: LabelPress::default(),
             focus,
             list_focus,
             pending_focus: Pending::default(),
@@ -119,14 +138,44 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Subscription {
+        Self::subscribe_text(state, handle, window, cx, |text| Intent::SetFilterText {
+            text,
+        })
+    }
+
+    fn subscribe_text(
+        state: &Entity<InputState>,
+        handle: &Rc<CoreHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        intent: impl Fn(String) -> Intent + 'static,
+    ) -> Subscription {
         let handle = Rc::clone(handle);
         cx.subscribe_in(state, window, move |_, state, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
-                handle.send(Intent::SetFilterText {
-                    text: state.read(cx).value().to_string(),
-                });
+                handle.send(intent(state.read(cx).value().to_string()));
             }
         })
+    }
+
+    fn subscribe_pill_search(
+        state: &Entity<InputState>,
+        handle: &Rc<CoreHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let handle = Rc::clone(handle);
+        cx.subscribe_in(
+            state,
+            window,
+            move |_, state, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => handle.send(Intent::SetPillSearch {
+                    text: state.read(cx).value().to_string(),
+                }),
+                InputEvent::PressEnter { .. } => handle.send(Intent::ToggleHighlightedValue),
+                _ => {}
+            },
+        )
     }
 
     fn watch(handle: &Rc<CoreHandle>, window: &mut Window, cx: &mut Context<Self>) {
@@ -185,6 +234,11 @@ impl Shell {
         &self.filter
     }
 
+    #[must_use]
+    pub fn pill_search(&self) -> &Entity<InputState> {
+        &self.pill_search
+    }
+
     fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((revision, text, enabled)) = self
             .filters()
@@ -199,6 +253,69 @@ impl Shell {
         }
         if !enabled && self.filter.read(cx).focus_handle(cx).is_focused(window) {
             window.focus(&self.list_focus, cx);
+        }
+    }
+
+    fn open_list(&self) -> Option<(Pill, &PillList)> {
+        self.filters()?
+            .pills
+            .iter()
+            .find_map(|view| view.list.as_ref().map(|list| (view.pill, list)))
+    }
+
+    fn sync_pill_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((revision, text)) = self
+            .open_list()
+            .map(|(_, list)| (list.search.revision, list.search.text.clone()))
+        else {
+            self.pill_search_revision = None;
+            return;
+        };
+        if self.pill_search_revision != Some(revision) {
+            self.pill_search_revision = Some(revision);
+            self.pill_search
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+    }
+
+    fn follow_value_highlight(&mut self) {
+        let target = self.open_list().and_then(|(_, list)| {
+            let token = list.highlight.clone()?;
+            let at = value_pills::child_index(list, &token)?;
+            Some((token, at))
+        });
+        match target {
+            Some((token, at)) if self.scrolled_to.as_ref() != Some(&token) => {
+                self.pill_scroll.scroll_to_item(at);
+                self.scrolled_to = Some(token);
+            }
+            Some(_) => {}
+            None => self.scrolled_to = None,
+        }
+    }
+
+    fn follow_value_focus(&self, window: &Window) {
+        let Some((pill, list)) = self.open_list() else {
+            return;
+        };
+        let Some(id) = a11y::focused_id(window) else {
+            return;
+        };
+        let Some(token) = id.strip_prefix(&value_pills::value_prefix(pill)) else {
+            return;
+        };
+        if list.highlight.as_deref() != Some(token) {
+            self.handle.send(Intent::HighlightValue {
+                token: token.to_owned(),
+            });
+        }
+    }
+
+    fn settle_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_due.get() {
+            self.resolve_pending_focus(window, cx);
+        } else if self.pending_focus.get().is_none() {
+            self.follow_value_focus(window);
         }
     }
 
@@ -251,6 +368,8 @@ impl Shell {
         }
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
+        self.sync_pill_search(window, cx);
+        self.follow_value_highlight();
         self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
         self.follow_highlight();
@@ -359,7 +478,12 @@ impl Shell {
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
-                        pending: &self.pending_focus,
+                        pills: PillControls {
+                            pending: &self.pending_focus,
+                            search: &self.pill_search,
+                            scroll: &self.pill_scroll,
+                            label_press: &self.label_press,
+                        },
                         list_focused: self.list_focus.is_focused(window),
                         count: CountControls {
                             focus: &self.count_focus,
@@ -416,7 +540,7 @@ fn focus_after_prepaint(shell: &WeakEntity<Shell>) -> Canvas<()> {
         move |_, window, app| {
             window.defer(app, move |window, app| {
                 shell
-                    .update(app, |shell, cx| shell.resolve_pending_focus(window, cx))
+                    .update(app, |shell, cx| shell.settle_focus(window, cx))
                     .ok();
             });
         },
@@ -457,7 +581,8 @@ impl Render for Shell {
         let count_focus = self.count_focus.clone();
         let tip_shown = self.count_tip.shown();
         let shell = cx.weak_entity();
-        let focus_after_frame = self.focus_due.get().then(|| focus_after_prepaint(&shell));
+        let focus_after_frame = (self.focus_due.get() || self.open_list().is_some())
+            .then(|| focus_after_prepaint(&shell));
         v_flex()
             .id("shell")
             .key_context("Shell")
