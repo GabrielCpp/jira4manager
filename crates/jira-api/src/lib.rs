@@ -15,9 +15,9 @@ pub use dns::SystemLookup;
 pub use error::{FieldError, JiraError, NoSuchHost};
 pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
-    CreatableTypes, DetailFields, IssueDetail, IssueRow, IssueStatus, IssueType, Myself, ParentRef,
-    Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Status, StatusCategory,
-    StatusFields, Transition, Transitions, TypeStatuses,
+    CreatableTypes, DetailFields, IssueDetail, IssueRow, IssueStatus, IssueType, Myself,
+    ParentFields, ParentRef, Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage,
+    Status, StatusCategory, StatusFields, Transition, Transitions, TypeStatuses,
 };
 pub use port::{EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
 pub use time::parse_jira_time;

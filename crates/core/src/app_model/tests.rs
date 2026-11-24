@@ -937,11 +937,13 @@ fn a_row_carries_its_epic_labels_and_age_and_the_epic_falls_back_to_its_key() {
     let mut with_epic = row("A-1", "To Do");
     with_epic.fields.parent = Some(ParentRef {
         key: "A-100".to_string(),
+        fields: None,
     });
     with_epic.fields.labels = vec!["x".to_string(), "y".to_string(), "z".to_string()];
     let mut without_name = row("A-2", "To Do");
     without_name.fields.parent = Some(ParentRef {
         key: "A-200".to_string(),
+        fields: None,
     });
     let mut model = model();
     model.update(Msg::IssuesOpened {

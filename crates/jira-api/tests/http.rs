@@ -267,6 +267,48 @@ async fn search_page_posts_the_open_issues_jql() {
 }
 
 #[tokio::test]
+async fn search_page_reads_the_parents_summary_when_jira_sends_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(json_answer("issues/search-epic-parent.json"))
+        .mount(&server)
+        .await;
+    let query = IssueQuery {
+        project_key: "CASE".into(),
+        scope: Scope::Open,
+        type_ids: vec![],
+    };
+
+    let page = client_for(&server).search_page(&query, None).await.unwrap();
+
+    let parent = page.issues[0].fields.parent.as_ref().unwrap();
+    assert_eq!(parent.key, "CASE-1");
+    assert_eq!(parent.fields.as_ref().unwrap().summary, "Case intake");
+}
+
+#[tokio::test]
+async fn search_page_keeps_a_parent_without_fields_as_its_key_alone() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(json_answer("issues/search-first-page.json"))
+        .mount(&server)
+        .await;
+    let query = IssueQuery {
+        project_key: "CASE".into(),
+        scope: Scope::Open,
+        type_ids: vec![],
+    };
+
+    let page = client_for(&server).search_page(&query, None).await.unwrap();
+
+    let parent = page.issues[1].fields.parent.as_ref().unwrap();
+    assert_eq!(parent.key, "CASE-1");
+    assert_eq!(parent.fields, None);
+}
+
+#[tokio::test]
 async fn search_page_an_empty_last_page_does_not_continue() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -1,0 +1,29 @@
+{
+  "isLast": true,
+  "issues": [
+    {
+      "id": "10032",
+      "key": "CASE-4",
+      "fields": {
+        "summary": "Archive closed cases",
+        "status": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+        "issuetype": {"id": "10006", "name": "Task", "hierarchyLevel": 0, "subtask": false},
+        "priority": {"id": "3", "name": "Medium"},
+        "assignee": null,
+        "parent": {
+          "id": "10010",
+          "key": "CASE-1",
+          "self": "https://acme-labs.atlassian.net/rest/api/3/issue/10010",
+          "fields": {
+            "summary": "Case intake",
+            "status": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+            "priority": {"id": "3", "name": "Medium"},
+            "issuetype": {"id": "10004", "name": "Epic", "hierarchyLevel": 1, "subtask": false}
+          }
+        },
+        "labels": [],
+        "updated": "2026-11-18T10:00:00.000+0000"
+      }
+    }
+  ]
+}
