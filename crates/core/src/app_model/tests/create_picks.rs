@@ -618,7 +618,8 @@ fn an_untouched_screen_sends_null_for_each_empty_optional_person_and_leaves_the_
 }
 
 #[test]
-fn a_person_chosen_then_cleared_goes_as_null_and_a_required_empty_person_is_left_out() {
+fn a_person_chosen_then_cleared_goes_as_null_and_a_required_empty_person_blocks_the_create_until_picked()
+ {
     let required = person_field("customfield_10103", "QA engineer", true);
     let (mut model, _) = open(screen_of(vec![
         person_field(REVIEWER, "Reviewer", false),
