@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
-use super::pills::{idle_pills, pills_view};
+use super::pills::{epic_summary, idle_pills, pills_view};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
@@ -920,12 +920,8 @@ impl AppModel {
             labels: row.fields.labels.iter().take(2).cloned().collect(),
             epic: row.fields.parent.as_ref().map(|parent| EpicChip {
                 key: parent.key.clone(),
-                summary: parent
-                    .fields
-                    .as_ref()
-                    .map(|fields| fields.summary.clone())
+                summary: Some(epic_summary(parent, &memory.epics))
                     .filter(|summary| !summary.is_empty())
-                    .or_else(|| memory.epics.get(&parent.key).cloned())
                     .unwrap_or_else(|| parent.key.clone()),
             }),
             assignee: row

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use jira_api::IssueRow;
+use jira_api::{IssueRow, ParentRef};
 
 use super::issues::scoped_rows;
 use super::{AppModel, Cmd, Place};
@@ -42,19 +42,13 @@ impl Collected {
     }
 }
 
-fn epic_summary(row: &IssueRow, epics: &HashMap<String, String>) -> String {
-    row.fields
-        .parent
+pub(super) fn epic_summary(parent: &ParentRef, epics: &HashMap<String, String>) -> String {
+    parent
+        .fields
         .as_ref()
-        .map(|parent| {
-            parent
-                .fields
-                .as_ref()
-                .map(|fields| fields.summary.clone())
-                .filter(|summary| !summary.is_empty())
-                .or_else(|| epics.get(&parent.key).cloned())
-                .unwrap_or_default()
-        })
+        .map(|fields| fields.summary.clone())
+        .filter(|summary| !summary.is_empty())
+        .or_else(|| epics.get(&parent.key).cloned())
         .unwrap_or_default()
 }
 
@@ -80,7 +74,7 @@ pub(super) fn options<'a>(
                 if let Some(parent) = &fields.parent {
                     found.add(ValueKey::Epic {
                         key: parent.key.clone(),
-                        summary: epic_summary(row, epics),
+                        summary: epic_summary(parent, epics),
                     });
                 }
             }
