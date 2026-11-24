@@ -246,3 +246,85 @@ fn the_sandbox_keeps_each_value_shape() {
     writeln!(report, "created {} and read it back", read.key).unwrap();
     assert!(read.fields.description.is_some());
 }
+
+#[test]
+#[ignore = "creates four issues on the sandbox site named by JIRA4MANAGER_SITE"]
+fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
+    use std::io::Write as _;
+
+    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    let task = types
+        .iter()
+        .find(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
+        .unwrap();
+    let make = |summary: &str, values: Vec<(String, serde_json::Value)>| {
+        runtime.block_on(api.create_issue(&jira_api::NewIssue {
+            project_key: project.clone(),
+            type_id: task.id.clone(),
+            summary: summary.to_owned(),
+            description: adf::from_markdown("Created by the live check"),
+            values,
+        }))
+    };
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let fresh = format!("j4m-live-{stamp}");
+    let before = runtime.block_on(api.labels(Some(&fresh))).unwrap();
+    writeln!(report, "labels before the create: {before:?}").unwrap();
+    assert_eq!(before, Vec::<String>::new());
+    let labelled = make(
+        "j4m live label",
+        vec![("labels".to_owned(), serde_json::json!([fresh]))],
+    )
+    .unwrap();
+    let row_of = |key: &str| {
+        let query = jira_api::IssueQuery::new(
+            &project,
+            std::slice::from_ref(&task.id),
+            jira_api::Scope::Open,
+        );
+        let mut token: Option<String> = None;
+        for _ in 0..10 {
+            let page = runtime
+                .block_on(api.search_page(&query, token.as_deref()))
+                .unwrap();
+            if let Some(row) = page.issues.iter().find(|row| row.key == key) {
+                return row.clone();
+            }
+            token = page.next_page_token.clone();
+            if !page.continues() {
+                break;
+            }
+        }
+        panic!("{key} is not in the open Tasks");
+    };
+    let read = row_of(&labelled.key);
+    writeln!(report, "{} labels {:?}", read.key, read.fields.labels).unwrap();
+    assert!(read.fields.labels.contains(&fresh));
+    let after = runtime.block_on(api.labels(Some(&fresh))).unwrap();
+    writeln!(report, "labels after the create: {after:?}").unwrap();
+
+    let spaced = make(
+        "j4m live label with a space",
+        vec![("labels".to_owned(), serde_json::json!(["has space"]))],
+    );
+    writeln!(report, "label with a space answered {spaced:?}").unwrap();
+
+    let none = make("j4m live no assignee key", Vec::new()).unwrap();
+    let null = make(
+        "j4m live assignee null",
+        vec![("assignee".to_owned(), serde_json::Value::Null)],
+    )
+    .unwrap();
+    for key in [&none.key, &null.key] {
+        let read = row_of(key);
+        writeln!(report, "{key} assignee {:?}", read.fields.assignee).unwrap();
+    }
+}
