@@ -615,6 +615,7 @@ pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
 pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> {
     a11y::register(Node::new(id, role, label));
     base.id(SharedString::from(id.to_owned()))
+        .accessibility_id(SharedString::from(id.to_owned()))
         .role(role)
         .aria_label(SharedString::from(label.to_owned()))
 }

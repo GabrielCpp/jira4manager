@@ -69,13 +69,7 @@ shot() {
 default_fake_args="--scenario epic=CASE --scenario create-people"
 J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/headless-build}"
-lib_dir=/usr/lib/x86_64-linux-gnu
-if [ ! -e "$lib_dir/libxkbcommon-x11.so" ] && [ -e "$lib_dir/libxkbcommon-x11.so.0" ]; then
-  mkdir -p "$out/xkb"
-  ln -sf "$lib_dir/libxkbcommon-x11.so.0" "$out/xkb/libxkbcommon-x11.so"
-  export RUSTFLAGS="${RUSTFLAGS:-} -L $out/xkb"
-fi
+. "$root/scripts/x11-build-env.sh"
 
 Xvfb :99 -screen 0 1280x800x24 >"$out/xvfb.log" 2>&1 &
 pids+=("$!")
