@@ -7,7 +7,9 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
+use gpui_component::input::{
+    Escape, Input, InputContentType, InputState, MoveDown, MoveUp, Textarea, TextareaState,
+};
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -291,6 +293,7 @@ enum Entry {
 }
 
 #[derive(IntoElement)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct TextField {
     id: SharedString,
     label: SharedString,
@@ -298,6 +301,7 @@ pub struct TextField {
     invalid: bool,
     password: bool,
     disabled: bool,
+    readonly: bool,
     tab_index: Option<isize>,
 }
 
@@ -320,6 +324,7 @@ fn field(id: &str, label: &str, entry: Entry) -> TextField {
         invalid: false,
         password: false,
         disabled: false,
+        readonly: false,
         tab_index: None,
     }
 }
@@ -331,6 +336,12 @@ impl TextField {
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
         a11y::update(&self.id, |node| node.invalid = invalid);
+        self
+    }
+
+    #[must_use]
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
         self
     }
 
@@ -362,7 +373,8 @@ impl RenderOnce for TextField {
                     .id(self.id.clone())
                     .accessibility_id(self.id.clone())
                     .aria_label(self.label.clone())
-                    .disabled(self.disabled);
+                    .disabled(self.disabled)
+                    .readonly(self.readonly);
                 if self.password {
                     input = input.content_type(InputContentType::Password);
                 }
@@ -375,7 +387,8 @@ impl RenderOnce for TextField {
                 let mut input = Textarea::new(state)
                     .accessibility_id(self.id.clone())
                     .aria_label(self.label.clone())
-                    .disabled(self.disabled);
+                    .disabled(self.disabled)
+                    .readonly(self.readonly);
                 if let Some(index) = self.tab_index {
                     input = input.tab_index(index);
                 }
@@ -545,7 +558,10 @@ pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
 
 #[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
-    region(id, text, role).child(SharedString::from(text.to_owned()))
+    let selector = id.to_owned();
+    region(id, text, role)
+        .debug_selector(move || selector)
+        .child(SharedString::from(text.to_owned()))
 }
 
 #[must_use]
@@ -555,4 +571,25 @@ pub fn tip(id: &str, element: Stateful<Div>, text: &str) -> Stateful<Div> {
     element
         .aria_description(shown.clone())
         .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
+}
+
+pub fn list_moves(
+    wrapper: Stateful<Div>,
+    step: Rc<dyn Fn(bool)>,
+    close: Rc<dyn Fn()>,
+) -> Stateful<Div> {
+    let down = Rc::clone(&step);
+    wrapper
+        .capture_action(move |_: &MoveDown, _, cx| {
+            down(true);
+            cx.stop_propagation();
+        })
+        .capture_action(move |_: &MoveUp, _, cx| {
+            step(false);
+            cx.stop_propagation();
+        })
+        .capture_action(move |_: &Escape, _, cx| {
+            close();
+            cx.stop_propagation();
+        })
 }

@@ -42,3 +42,4 @@ pub const OPEN: &str = "Open";
 pub const SUMMARY: &str = "Summary";
 pub const ISSUE_TYPE: &str = "issue type";
 pub const LOADING_CREATE: &str = "Loading the create screen";
+pub const CHOOSE: &str = "Choose";

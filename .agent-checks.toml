@@ -4,3 +4,10 @@ reasons = [
   "the issue list's import block names IssuesView and the helpers its loading, empty, failure and paging rows draw with, so it changes when the issue list gains or drops a state",
   "the sidebar's import block names ProjectsView and the helpers its project rows draw with, so it changes when the project list changes",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/create_fields.rs", "crates/app/src/views/value_pills.rs"]
+reasons = [
+  "the create field rows' import block names the field row snapshot types and the helpers a create picker draws with, so it changes when a create control gains or drops a part",
+  "the value pills' import block names the pill snapshot types and the helpers a filter pill draws with, so it changes when the filter pills change",
+]

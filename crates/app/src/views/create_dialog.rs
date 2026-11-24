@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -10,6 +11,7 @@ use j4m_core::snapshot::CreateView;
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
+use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
 use crate::widgets::{button, note, region, text_area, text_input};
 
@@ -17,6 +19,8 @@ pub struct DialogControls<'a> {
     pub focus: &'a FocusHandle,
     pub summary: &'a Entity<InputState>,
     pub description: &'a Entity<TextareaState>,
+    pub inputs: &'a HashMap<String, FieldInput>,
+    pub search: &'a Entity<InputState>,
 }
 
 fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
@@ -42,35 +46,30 @@ fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
     group.into_any_element()
 }
 
-fn field_rows(view: &CreateView, cx: &App) -> Option<gpui::AnyElement> {
+fn field_rows(
+    view: &CreateView,
+    controls: &DialogControls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Option<gpui::AnyElement> {
     let list = view.fields.as_ref()?;
+    let field_controls = FieldControls {
+        inputs: controls.inputs,
+        search: controls.search,
+        busy: view.busy(),
+    };
     let mut rows = region("create-fields", &list.header, Role::List)
         .flex()
         .flex_col()
-        .gap_1();
+        .gap_2();
     for field in &list.rows {
-        let label = if field.required {
-            copy::required_field_label(&field.name)
-        } else {
-            field.name.clone()
-        };
-        let mut row = region(
-            &format!("create-field-{}", field.id),
-            &label,
-            Role::ListItem,
-        )
-        .flex()
-        .flex_row()
-        .gap_1()
-        .child(field.name.clone());
-        if field.required {
-            row = row.child(
-                div()
-                    .text_color(cx.theme().danger)
-                    .child(copy::REQUIRED_MARK),
-            );
-        }
-        rows = rows.child(row);
+        rows = rows.child(create_fields::row(
+            view.list.as_ref(),
+            field,
+            &field_controls,
+            handle,
+            cx,
+        ));
     }
     Some(
         v_flex()
@@ -106,22 +105,26 @@ fn body(
     }
     column = column.child(
         text_input("create-summary", strings::SUMMARY, controls.summary)
-            .invalid(view.mark.is_some()),
+            .invalid(view.mark.is_some())
+            .readonly(view.busy()),
     );
     if let Some(mark) = &view.mark {
         column = column.child(note("create-mark", Role::Alert, mark).text_color(cx.theme().danger));
     }
     if view.description_visible {
-        column = column.child(text_area(
-            "create-description",
-            strings::DESCRIPTION,
-            controls.description,
-        ));
+        column = column.child(
+            text_area(
+                "create-description",
+                strings::DESCRIPTION,
+                controls.description,
+            )
+            .readonly(view.busy()),
+        );
     }
     column = column.child(
         note("create-line", Role::Status, &view.line).text_color(cx.theme().muted_foreground),
     );
-    if let Some(fields) = field_rows(view, cx) {
+    if let Some(fields) = field_rows(view, controls, handle, cx) {
         column = column.child(fields);
     }
     if view.loading {

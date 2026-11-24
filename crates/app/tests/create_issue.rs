@@ -7,25 +7,11 @@ use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::Ui;
+use support::{Ui, choose, creates};
 
 mod support;
 
 const THEMES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
-
-fn creates(ui: &Ui<'_>) -> usize {
-    ui.rig.requests_of(Call::CreateIssue).len()
-}
-
-fn choose(ui: &mut Ui<'_>, name: &str) {
-    let id = ui
-        .nodes()
-        .into_iter()
-        .find(|node| node.id.starts_with("create-type-") && node.label == name)
-        .unwrap()
-        .id;
-    ui.click(&id);
-}
 
 fn ready_on_task(ui: &mut Ui<'_>) {
     ui.press("c");
@@ -305,7 +291,10 @@ fn five_second_holds_keep_the_window_live(cx: &mut TestAppContext) {
     ui.focus_create_description();
     ui.press("tab");
     assert_eq!(ui.create_description_value(), "");
-    assert_eq!(ui.focused_id().as_deref(), Some("create-cancel"));
+    assert_eq!(
+        ui.focused_id().as_deref(),
+        Some("create-field-customfield_10005-picker")
+    );
 }
 
 #[gpui::test]
@@ -645,7 +634,10 @@ fn the_rows_have_roles_labels_and_unique_ids_in_both_themes(cx: &mut TestAppCont
         theme(&mut ui, mode);
         ui.assert_unique_ids();
         let nodes = ui.nodes();
-        let rows = nodes.iter().filter(|n| n.id.starts_with("create-field-"));
+        let rows = nodes.iter().filter(|n| {
+            n.id.strip_prefix("create-field-")
+                .is_some_and(|rest| !rest.contains('-'))
+        });
         let radios = nodes.iter().filter(|n| n.id.starts_with("create-type-"));
         let mut seen = 0;
         for node in rows {

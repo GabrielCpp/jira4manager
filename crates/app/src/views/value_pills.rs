@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
-use gpui_component::input::{Escape, InputState, MoveDown, MoveUp};
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{EpicGroup, LabelMode, Pill, PillFooter, PillList, PillView, ValueView};
 use j4m_core::{CoreHandle, Intent, copy};
@@ -13,7 +13,9 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::strings;
 use crate::views::send;
-use crate::widgets::{button, highlight_ring, note, quiet_text, region, select_option, text_input};
+use crate::widgets::{
+    button, highlight_ring, list_moves, note, quiet_text, region, select_option, text_input,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusTarget {
@@ -365,26 +367,17 @@ fn wire_list_keys(
     let list_for_keys = list.clone();
     let key_handle = Rc::clone(handle);
     let key_pending = Rc::clone(controls.pending);
-    let down_handle = Rc::clone(handle);
-    let up_handle = Rc::clone(handle);
+    let step_handle = Rc::clone(handle);
+    let step: Rc<dyn Fn(bool)> = Rc::new(move |down| {
+        step_handle.send(Intent::MoveValueHighlight { down });
+    });
     let esc_handle = Rc::clone(handle);
     let esc_pending = Rc::clone(controls.pending);
+    let close: Rc<dyn Fn()> = Rc::new(move || close_to_pill(pill, &esc_handle, &esc_pending));
     let out_handle = Rc::clone(handle);
     let press = Rc::clone(controls.label_press);
     let down_press = Rc::clone(&press);
-    wrapper
-        .capture_action(move |_: &MoveDown, _, cx| {
-            down_handle.send(Intent::MoveValueHighlight { down: true });
-            cx.stop_propagation();
-        })
-        .capture_action(move |_: &MoveUp, _, cx| {
-            up_handle.send(Intent::MoveValueHighlight { down: false });
-            cx.stop_propagation();
-        })
-        .capture_action(move |_: &Escape, _, cx| {
-            close_to_pill(pill, &esc_handle, &esc_pending);
-            cx.stop_propagation();
-        })
+    list_moves(wrapper, step, close)
         .on_key_down(move |event, window, cx| {
             if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
                 return;

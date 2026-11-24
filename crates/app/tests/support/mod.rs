@@ -696,6 +696,40 @@ impl Ui<'_> {
             .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
     }
 
+    pub fn option_nodes(&mut self) -> Vec<Node> {
+        self.nodes()
+            .into_iter()
+            .filter(|node| node.id.starts_with("create-list-option-"))
+            .collect()
+    }
+
+    pub fn focus_node(&mut self, id: &str) {
+        let focused = self
+            .cx
+            .update(|window, app| j4m_app::a11y::focus(id, window, app));
+        assert!(focused, "{id} cannot take focus");
+        self.settle();
+    }
+
+    pub fn field_text(&mut self, id: &str) -> String {
+        let id = id
+            .strip_prefix("create-field-")
+            .and_then(|rest| rest.strip_suffix("-input"))
+            .unwrap_or(id);
+        let input = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.create_field_input(id))
+            .unwrap_or_else(|| panic!("{id} has no text control"));
+        match input {
+            j4m_app::views::create_fields::FieldInput::Line(state) => self
+                .cx
+                .read_entity(&state, |state, _| state.value().to_string()),
+            j4m_app::views::create_fields::FieldInput::Area(state) => self
+                .cx
+                .read_entity(&state, |state, _| state.value().to_string()),
+        }
+    }
+
     pub fn focus_create_description(&mut self) {
         let state = self
             .cx
@@ -930,4 +964,24 @@ impl Ui<'_> {
             "rows {rows:?} are not all {project}'s"
         );
     }
+}
+
+pub fn stored_issue(fake: &FakeJira, key: &str) -> serde_json::Value {
+    fake.with_world(|world| world.read_issue(key, None, None))
+        .unwrap_or_else(|refusal| panic!("{key} is not stored: {refusal:?}"))
+        .body
+}
+
+pub fn creates(ui: &Ui<'_>) -> usize {
+    ui.rig.requests_of(Call::CreateIssue).len()
+}
+
+pub fn choose(ui: &mut Ui<'_>, name: &str) {
+    let id = ui
+        .nodes()
+        .into_iter()
+        .find(|node| node.id.starts_with("create-type-") && node.label == name)
+        .unwrap()
+        .id;
+    ui.click(&id);
 }

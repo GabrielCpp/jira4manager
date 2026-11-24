@@ -1,0 +1,495 @@
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use gpui::{Role, TestAppContext};
+use gpui_component::theme::{Theme, ThemeMode};
+use j4m_core::copy;
+use jira_api::fake::{Call, FakeJira};
+use support::{Ui, choose, creates, stored_issue};
+
+mod support;
+
+const THEMES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+
+fn open_as(ui: &mut Ui<'_>, kind: &str) {
+    ui.press("c");
+    ui.await_has("create-submit");
+    choose(ui, kind);
+    ui.await_has("create-fields");
+    ui.settle();
+}
+
+fn field_id(ui: &mut Ui<'_>, name: &str) -> String {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::ListItem)
+        .find(|node| node.label == name || node.label == format!("{name}, required"))
+        .and_then(|node| node.id.strip_prefix("create-field-").map(str::to_owned))
+        .unwrap_or_else(|| panic!("{name} has no row"))
+}
+
+fn picker(ui: &mut Ui<'_>, name: &str) -> String {
+    format!("create-field-{}-picker", field_id(ui, name))
+}
+
+fn input(ui: &mut Ui<'_>, name: &str) -> String {
+    format!("create-field-{}-input", field_id(ui, name))
+}
+
+fn type_in(ui: &mut Ui<'_>, id: &str, text: &str) {
+    ui.focus_node(id);
+    ui.type_text(text);
+}
+
+fn open_by_click(ui: &mut Ui<'_>, name: &str) -> String {
+    let id = picker(ui, name);
+    ui.click(&id);
+    assert!(
+        ui.has("create-list-search"),
+        "the list for {name} is closed"
+    );
+    id
+}
+
+fn option_labels(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.option_nodes()
+        .into_iter()
+        .map(|node| node.label)
+        .collect()
+}
+
+fn created_key(ui: &mut Ui<'_>) -> String {
+    ui.message()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+fn theme(ui: &mut Ui<'_>, mode: ThemeMode) {
+    ui.cx.update(|_, app| Theme::change(mode, None, app));
+    ui.settle();
+}
+
+fn tab_to(ui: &mut Ui<'_>, id: &str) {
+    for _ in 0..40 {
+        if ui.focused_id().as_deref() == Some(id) {
+            return;
+        }
+        ui.press("tab");
+    }
+    panic!("{id} is not reachable by Tab");
+}
+
+#[gpui::test]
+fn a_story_draws_a_control_per_kind_and_keeps_the_sibling_rows_bare(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let priority = picker(&mut ui, "Priority");
+    assert_eq!(ui.node(&priority).role, Role::ComboBox);
+    assert_eq!(ui.label(&priority), "Priority: Medium");
+    for name in ["Story Points", "Due date", "Acceptance criteria"] {
+        let id = input(&mut ui, name);
+        assert_eq!(ui.node(&id).role, Role::TextInput, "{name}");
+        assert_eq!(ui.label(&id), name);
+    }
+    let assignee = field_id(&mut ui, "Assignee");
+    assert!(
+        ui.nodes()
+            .iter()
+            .all(|node| !node.id.starts_with(&format!("create-field-{assignee}-"))),
+        "a sibling row holds no control, lock or text"
+    );
+    assert!(
+        !ui.nodes()
+            .iter()
+            .any(|node| node.label == copy::SET_IN_BROWSER)
+    );
+    ui.assert_unique_ids();
+}
+
+#[gpui::test]
+fn a_field_of_no_supported_kind_shows_the_lock_and_nothing_else(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    let root = field_id(&mut ui, "Root cause");
+    let lock = ui.node(&format!("create-field-{root}-lock"));
+    assert_eq!(lock.label, copy::SET_IN_BROWSER);
+    assert!(lock.handler.is_none());
+    assert!(!ui.has(&format!("create-field-{root}-picker")));
+    assert!(!ui.has(&format!("create-field-{root}-input")));
+    let severity = field_id(&mut ui, "Severity");
+    assert!(!ui.has(&format!("create-field-{severity}-lock")));
+    assert_eq!(
+        ui.nodes()
+            .iter()
+            .filter(|node| node.label == copy::SET_IN_BROWSER)
+            .count(),
+        1
+    );
+}
+
+#[gpui::test]
+fn a_list_opens_by_click_enter_space_or_down_and_chooses_by_keyboard(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let id = picker(&mut ui, "Priority");
+    for opener in ["click", "enter", "space", "down"] {
+        match opener {
+            "click" => ui.click(&id),
+            "enter" | "space" => {
+                ui.focus_node(&id);
+                ui.activate(if opener == "enter" { "enter" } else { "space" });
+            }
+            _ => {
+                ui.focus_node(&id);
+                ui.press("down");
+            }
+        }
+        assert!(ui.has("create-list-search"), "{opener} did not open it");
+        assert_eq!(ui.focused_id().as_deref(), Some("create-list-search"));
+        assert_eq!(
+            option_labels(&mut ui),
+            ["None", "Highest", "High", "Medium", "Low", "Lowest"]
+        );
+        ui.press("escape");
+        assert!(!ui.has("create-list-search"));
+        assert_eq!(ui.focused_id().as_deref(), Some(id.as_str()));
+    }
+    ui.focus_node(&id);
+    ui.press("down");
+    ui.type_text("hi");
+    assert_eq!(option_labels(&mut ui), ["Highest", "High"]);
+    ui.press("down");
+    ui.press("enter");
+    assert!(!ui.has("create-list-search"));
+    assert_eq!(ui.label(&id), "Priority: High");
+    assert_eq!(ui.focused_id().as_deref(), Some(id.as_str()));
+    assert!(ui.has("create-dialog"));
+}
+
+#[gpui::test]
+fn the_list_marks_the_current_value_and_none_clears_an_optional_field(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let id = open_by_click(&mut ui, "Priority");
+    let current: Vec<String> = ui
+        .option_nodes()
+        .into_iter()
+        .filter(|node| node.selected)
+        .map(|node| node.label)
+        .collect();
+    assert_eq!(current, ["Medium"]);
+    ui.press("up");
+    ui.press("up");
+    ui.press("up");
+    ui.press("up");
+    ui.press("enter");
+    assert_eq!(ui.label(&id), "Priority: None");
+    assert_eq!(ui.node(&id).role, Role::ComboBox);
+}
+
+#[gpui::test]
+fn a_multi_list_ticks_under_the_highlight_stays_open_and_shows_every_tick(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Task");
+    let id = open_by_click(&mut ui, "Regions");
+    assert!(ui.node("create-list-options").multiselectable);
+    ui.press("enter");
+    ui.press("down");
+    ui.press("enter");
+    assert!(ui.has("create-list-search"));
+    assert_eq!(ui.label(&id), "Regions: EMEA, APAC");
+    ui.press("up");
+    ui.press("enter");
+    assert_eq!(ui.label(&id), "Regions: APAC");
+    ui.press("escape");
+    assert_eq!(ui.focused_id().as_deref(), Some(id.as_str()));
+}
+
+#[gpui::test]
+fn no_match_shows_no_matches_and_enter_chooses_nothing(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let id = open_by_click(&mut ui, "Priority");
+    ui.type_text("zzz");
+    assert_eq!(ui.label("create-list-nothing"), copy::NO_MATCHES);
+    ui.press("enter");
+    assert!(ui.has("create-list-search"));
+    assert_eq!(ui.label(&id), "Priority: Medium");
+}
+
+#[gpui::test]
+fn esc_a_click_outside_and_tab_close_only_the_list_and_return_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    ui.type_text("Fix login");
+    let id = picker(&mut ui, "Priority");
+    for closer in ["escape", "outside", "tab"] {
+        open_by_click(&mut ui, "Priority");
+        ui.type_text("hi");
+        match closer {
+            "outside" => ui.pointer_click_id("create-title"),
+            key => ui.press(key),
+        }
+        assert!(!ui.has("create-list-search"), "{closer} left it open");
+        assert!(ui.has("create-dialog"));
+        assert_eq!(ui.create_summary_value(), "Fix login");
+        assert_eq!(ui.label(&id), "Priority: Medium");
+        assert_eq!(ui.focused_id().as_deref(), Some(id.as_str()), "{closer}");
+    }
+}
+
+#[gpui::test]
+fn opening_a_list_closes_the_other_and_ctrl_enter_inside_one_creates(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Task");
+    ui.focus_node("create-summary");
+    ui.type_text("Fix login");
+    open_by_click(&mut ui, "Priority");
+    let regions = picker(&mut ui, "Regions");
+    ui.click(&regions);
+    assert_eq!(
+        ui.nodes()
+            .iter()
+            .filter(|node| node.id == "create-list-search")
+            .count(),
+        1
+    );
+    ui.press("ctrl-enter");
+    assert!(!ui.has("create-list-search"));
+    assert_eq!(creates(&ui), 1);
+}
+
+#[gpui::test]
+fn enter_in_a_line_sends_nothing_and_in_a_paragraph_adds_a_line_break(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Fix login");
+    let points = input(&mut ui, "Story Points");
+    type_in(&mut ui, &points, "8");
+    ui.press("enter");
+    assert_eq!(creates(&ui), 0);
+    assert_eq!(ui.field_text(&points), "8");
+    let criteria = input(&mut ui, "Acceptance criteria");
+    type_in(&mut ui, &criteria, "a");
+    ui.press("enter");
+    ui.type_text("b");
+    assert_eq!(ui.field_text(&criteria), "a\nb");
+    assert_eq!(creates(&ui), 0);
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+}
+
+#[gpui::test]
+fn an_invalid_number_and_date_are_marked_together_with_no_request(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Fix login");
+    let points = input(&mut ui, "Story Points");
+    let due = input(&mut ui, "Due date");
+    type_in(&mut ui, &points, "1e5");
+    type_in(&mut ui, &due, "2023-02-29");
+    assert!(!ui.has(&points.replace("-input", "-mark")));
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 0);
+    assert_eq!(
+        ui.label(&points.replace("-input", "-mark")),
+        "Story Points must be a number"
+    );
+    assert_eq!(
+        ui.label(&due.replace("-input", "-mark")),
+        "Due date must be a date as YYYY-MM-DD"
+    );
+    assert!(!ui.has("create-error"));
+    assert!(ui.node(&points).invalid && ui.node(&due).invalid);
+    assert_eq!(ui.focused_id().as_deref(), Some(points.as_str()));
+    ui.type_text("5");
+    assert!(!ui.has(&points.replace("-input", "-mark")));
+    assert!(ui.has(&due.replace("-input", "-mark")));
+}
+
+#[gpui::test]
+fn the_values_chosen_are_on_the_issue_jira_stored(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Estimate the lookup");
+    let id = open_by_click(&mut ui, "Priority");
+    ui.type_text("highest");
+    ui.press("enter");
+    assert_eq!(ui.label(&id), "Priority: Highest");
+    let points = input(&mut ui, "Story Points");
+    type_in(&mut ui, &points, "  -7.5 ");
+    let due = input(&mut ui, "Due date");
+    type_in(&mut ui, &due, "2024-02-29");
+    let criteria = input(&mut ui, "Acceptance criteria");
+    type_in(&mut ui, &criteria, "# Done when\n\n- it ships");
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+    assert!(!ui.has("create-dialog"));
+    let key = created_key(&mut ui);
+    let stored = stored_issue(&fake, &key);
+    let fields = &stored["fields"];
+    assert_eq!(fields["priority"]["name"], "Highest");
+    assert_eq!(fields["duedate"], "2024-02-29");
+    let story_points = fields
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, value)| value.as_f64() == Some(-7.5))
+        .map(|(name, _)| name.clone());
+    assert!(story_points.is_some(), "{fields}");
+    assert!(fields.to_string().contains("Done when"));
+    assert!(fields.to_string().contains("it ships"));
+}
+
+#[gpui::test]
+fn a_priority_default_is_sent_and_the_new_row_shows_the_priority_sent(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Default priority");
+    ui.press("ctrl-enter");
+    assert!(!ui.has("create-dialog"));
+    let key = created_key(&mut ui);
+    assert_eq!(ui.label(&format!("issue-{key}-priority")), "Medium");
+}
+
+#[gpui::test]
+fn controls_refuse_changes_while_a_create_is_in_flight_and_take_them_again_after(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold(Call::CreateIssue);
+    fake.refuse_next(Call::CreateIssue, 400);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Fix login");
+    let points = input(&mut ui, "Story Points");
+    type_in(&mut ui, &points, "8");
+    let priority = picker(&mut ui, "Priority");
+    ui.focus_node("create-summary");
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+    ui.type_text("more");
+    assert_eq!(ui.create_summary_value(), "Fix login");
+    ui.focus_node(&points);
+    ui.type_text("9");
+    assert_eq!(ui.field_text(&points), "8");
+    ui.click(&priority);
+    assert!(!ui.has("create-list-search"));
+    ui.advance(Duration::from_secs(5));
+    let before = ui.focused_id();
+    ui.press("tab");
+    assert_ne!(ui.focused_id(), before);
+    held.release();
+    ui.settle();
+    assert!(ui.has("create-error"));
+    assert_eq!(ui.field_text(&points), "8");
+    ui.focus_node(&points);
+    ui.type_text("9");
+    assert_eq!(ui.field_text(&points), "89");
+}
+
+#[gpui::test]
+fn a_switch_keeps_the_value_of_a_shared_field_and_forgets_one_the_screen_lacks(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let id = open_by_click(&mut ui, "Priority");
+    ui.type_text("low");
+    ui.press("enter");
+    let criteria = input(&mut ui, "Acceptance criteria");
+    type_in(&mut ui, &criteria, "Remember me");
+    choose(&mut ui, "Task");
+    ui.await_has(&id);
+    ui.settle();
+    assert_eq!(ui.label(&id), "Priority: Low");
+    choose(&mut ui, "Story");
+    ui.await_has(&id);
+    ui.settle();
+    let criteria = input(&mut ui, "Acceptance criteria");
+    assert_eq!(ui.field_text(&criteria), "");
+    assert_eq!(ui.label(&id), "Priority: Low");
+}
+
+#[gpui::test]
+fn closing_and_opening_again_starts_each_field_at_jiras_default(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Story");
+    let id = open_by_click(&mut ui, "Priority");
+    ui.type_text("low");
+    ui.press("enter");
+    ui.press("escape");
+    assert!(!ui.has("create-dialog"));
+    assert_eq!(creates(&ui), 0);
+    open_as(&mut ui, "Story");
+    assert_eq!(ui.label(&id), "Priority: Medium");
+}
+
+#[gpui::test]
+fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Task");
+    open_by_click(&mut ui, "Regions");
+    for mode in THEMES {
+        theme(&mut ui, mode);
+        ui.assert_unique_ids();
+        for node in ui.nodes() {
+            if node.id.starts_with("create-") {
+                assert!(!node.label.is_empty(), "{} has no label", node.id);
+            }
+        }
+        assert!(!ui.option_nodes().is_empty());
+    }
+}
+
+#[gpui::test]
+fn the_whole_create_works_by_keyboard_alone(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Keyboard only");
+    let id = picker(&mut ui, "Priority");
+    let points = input(&mut ui, "Story Points");
+    tab_to(&mut ui, &id);
+    ui.activate("enter");
+    ui.type_text("lowest");
+    ui.press("enter");
+    assert_eq!(ui.label(&id), "Priority: Lowest");
+    tab_to(&mut ui, &points);
+    ui.type_text("5");
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+    assert!(!ui.has("create-dialog"));
+}
+
+#[gpui::test]
+fn a_five_second_fields_read_keeps_tab_moving_between_the_controls(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    let held = fake.hold(Call::CreateFields);
+    choose(&mut ui, "Task");
+    ui.advance(Duration::from_secs(5));
+    let before = ui.focused_id();
+    ui.press("tab");
+    assert_ne!(ui.focused_id(), before);
+    held.release();
+    ui.settle();
+    assert!(ui.has("create-fields"));
+}

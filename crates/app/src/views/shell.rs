@@ -18,6 +18,8 @@ use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 use crate::opener::Opener;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
+use crate::views::create_fields;
+use crate::views::create_inputs::CreateInputs;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
@@ -41,6 +43,7 @@ pub struct Shell {
     create_revision: Option<u64>,
     create_none: bool,
     create_focus: FocusHandle,
+    create_inputs: CreateInputs,
     pill_scroll: ScrollHandle,
     scrolled_to: Option<String>,
     label_press: LabelPress,
@@ -95,6 +98,7 @@ impl Shell {
             window,
             cx,
         ));
+        let create_inputs = CreateInputs::new(&handle, window, cx);
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let count_focus = cx.focus_handle();
@@ -123,6 +127,7 @@ impl Shell {
             create_revision: None,
             create_none: false,
             create_focus: cx.focus_handle(),
+            create_inputs,
             pill_scroll: ScrollHandle::new(),
             scrolled_to: None,
             label_press: LabelPress::default(),
@@ -305,6 +310,11 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn create_field_input(&self, id: &str) -> Option<crate::views::create_fields::FieldInput> {
+        self.create_inputs.inputs.get(id).cloned()
+    }
+
+    #[must_use]
     pub fn pill_search(&self) -> &Entity<InputState> {
         &self.pill_search
     }
@@ -364,6 +374,22 @@ impl Shell {
         }
     }
 
+    fn create_list_field(&self) -> Option<&str> {
+        self.create()?.list.as_ref().map(|list| list.field.as_str())
+    }
+
+    fn follow_create_focus(&self, window: &Window) {
+        let (Some(field), Some(id)) = (self.create_list_field(), a11y::focused_id(window)) else {
+            return;
+        };
+        let inside = id == "create-list-search"
+            || id.starts_with("create-list-option-")
+            || id == create_fields::picker_id(field);
+        if !inside {
+            self.handle.send(Intent::CloseCreateList);
+        }
+    }
+
     fn follow_value_focus(&self, window: &Window) {
         let Some((pill, list)) = self.open_list() else {
             return;
@@ -382,10 +408,13 @@ impl Shell {
     }
 
     fn settle_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus_due.get() {
+        if let Some(id) = self.create_inputs.take_pending() {
+            a11y::focus(&id, window, cx);
+        } else if self.focus_due.get() {
             self.resolve_pending_focus(window, cx);
         } else if self.pending_focus.get().is_none() {
             self.follow_value_focus(window);
+            self.follow_create_focus(window);
         }
     }
 
@@ -399,6 +428,14 @@ impl Shell {
         if !a11y::focus(&id, window, cx) {
             window.focus(&self.list_focus, cx);
         }
+    }
+
+    pub(crate) fn create_view(&self) -> Option<&CreateView> {
+        self.create()
+    }
+
+    pub(crate) fn send(&self, intent: Intent) {
+        self.handle.send(intent);
     }
 
     fn create(&self) -> Option<&CreateView> {
@@ -471,6 +508,8 @@ impl Shell {
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
         self.sync_create(window, cx);
+        let view = self.create().cloned();
+        self.create_inputs.sync(view.as_ref(), window, cx);
         self.follow_value_highlight();
         self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
@@ -634,6 +673,8 @@ impl Shell {
                 summary: &self.create_summary,
                 description: &self.create_description,
                 focus: &self.create_focus,
+                inputs: &self.create_inputs.inputs,
+                search: &self.create_inputs.search,
             };
             layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
         }
@@ -714,7 +755,7 @@ impl Keys {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        if self.choose_by_arrow(keystroke, window, cx) {
+        if self.choose_by_arrow(keystroke, window, cx) || self.list_key(keystroke, window) {
             cx.stop_propagation();
             return;
         }
@@ -728,6 +769,28 @@ impl Keys {
         if keystroke.key == "escape" || submit {
             cx.stop_propagation();
         }
+    }
+
+    fn list_key(&self, keystroke: &gpui::Keystroke, window: &Window) -> bool {
+        let Some(create) = &self.create else {
+            return false;
+        };
+        if keystroke.key == "escape" && create.list.is_some() {
+            self.handle.send(Intent::CloseCreateList);
+            return true;
+        }
+        if keystroke.key != "down" || keystroke.modifiers.modified() {
+            return false;
+        }
+        let field = a11y::focused_id(window).and_then(|id| {
+            id.strip_prefix("create-field-")
+                .and_then(|rest| rest.strip_suffix("-picker"))
+                .map(str::to_owned)
+        });
+        field.is_some_and(|id| {
+            self.handle.send(Intent::OpenCreateList { id });
+            true
+        })
     }
 
     fn choose_by_arrow(
@@ -828,8 +891,11 @@ impl Render for Shell {
             filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
             tip_shown: self.count_tip.shown(),
         };
-        let focus_after_frame = (self.focus_due.get() || self.open_list().is_some())
-            .then(|| focus_after_prepaint(&shell));
+        let focus_after_frame = (self.focus_due.get()
+            || self.open_list().is_some()
+            || self.create_list_field().is_some()
+            || self.create_inputs.has_pending())
+        .then(|| focus_after_prepaint(&shell));
         v_flex()
             .id("shell")
             .relative()
