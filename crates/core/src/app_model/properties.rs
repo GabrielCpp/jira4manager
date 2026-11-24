@@ -4,10 +4,10 @@ use crate::snapshot::{EmptyLine, ParagraphView, PropertiesView, PropertyRow};
 use crate::state::detail::Pane;
 use crate::state::properties::{Entry, Reading, Screen, paragraph_lines};
 
-fn row(entry: &Entry, leading: bool, reading: Option<Reading>) -> PropertyRow {
+fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> PropertyRow {
     PropertyRow {
         id: entry.id.clone(),
-        name: entry.name.clone(),
+        name: name.to_owned(),
         value: reading.unwrap_or_else(|| Reading::Text(copy::NONE.to_owned())),
         leading,
         locked: entry.locked(),
@@ -42,19 +42,24 @@ impl AppModel {
             let reading = entry
                 .reading(self.now, &self.zone)
                 .unwrap_or_else(|| Reading::Text(lead.empty_text().to_owned()));
-            rows.push(row(entry, true, Some(reading)));
+            rows.push(row(entry, lead.label(), true, Some(reading)));
         }
         let (filled, empty): (Vec<&Entry>, Vec<&Entry>) = screen
             .others
             .iter()
             .partition(|entry| entry.reading(self.now, &self.zone).is_some());
         for entry in filled {
-            rows.push(row(entry, false, entry.reading(self.now, &self.zone)));
+            rows.push(row(
+                entry,
+                &entry.name,
+                false,
+                entry.reading(self.now, &self.zone),
+            ));
         }
         let count = empty.len() + screen.empty_paragraphs();
         if pane.reveal {
             for entry in empty {
-                rows.push(row(entry, false, None));
+                rows.push(row(entry, &entry.name, false, None));
             }
         }
         let line = (count > 0).then(|| EmptyLine {

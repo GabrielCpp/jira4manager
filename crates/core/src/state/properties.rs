@@ -19,6 +19,17 @@ pub enum Lead {
 
 impl Lead {
     #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Priority => "Priority",
+            Self::Assignee => "Assignee",
+            Self::Epic => "Epic",
+            Self::Sprint => "Sprint",
+            Self::Labels => "Labels",
+        }
+    }
+
+    #[must_use]
     pub const fn empty_text(self) -> &'static str {
         match self {
             Self::Priority | Self::Epic | Self::Labels => copy::NONE,
