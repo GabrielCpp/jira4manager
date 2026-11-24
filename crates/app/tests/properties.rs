@@ -177,7 +177,7 @@ fn the_line_counts_reveals_and_hides_the_empty_fields_without_a_request(cx: &mut
 }
 
 #[gpui::test]
-fn one_empty_field_reads_in_the_singular(cx: &mut TestAppContext) {
+fn a_story_with_every_field_filled_shows_no_empty_fields_line(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let points = screen_field(&fake, "CASE-4", "Story Points");
     let reviewer = screen_field(&fake, "CASE-4", "Reviewer");
