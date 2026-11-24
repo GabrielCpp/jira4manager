@@ -2725,29 +2725,17 @@ fn edit_screen(world: &World, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn id_named(_world: &World, name: &str) -> String {
-    let at = match name {
-        "Sprint" => 0,
-        "Severity" => 5,
-        "Acceptance criteria" => 6,
-        "Root cause" => 7,
-        "Escalation" => 12,
-        other => panic!("{other}"),
-    };
-    format!("customfield_{}", 10_000 + at)
-}
-
 #[test]
 fn the_edit_screen_of_each_type_lists_summary_description_and_its_own_fields() {
     let mut world = World::mockup();
-    let sprint = id_named(&world, "Sprint");
+    let sprint = id_of(&world, "CASE", "Story", "Sprint");
     let key = created(&mut world, "CASE", "Story", &json!({}));
     let ids = edit_screen(&world, &key);
     assert_eq!(ids.len(), 15, "{ids:?}");
     assert_eq!(ids[..4], ["summary", "description", "priority", "assignee"]);
     assert_eq!(
         ids.last().unwrap(),
-        &id_named(&world, "Acceptance criteria")
+        &id_of(&world, "CASE", "Story", "Acceptance criteria")
     );
     for forbidden in ["status", "issuetype", "project"] {
         assert!(!ids.contains(&forbidden.to_owned()), "{forbidden}");
@@ -2757,8 +2745,8 @@ fn the_edit_screen_of_each_type_lists_summary_description_and_its_own_fields() {
     let portal_ids = edit_screen(&world, &portal);
     assert!(!portal_ids.contains(&sprint));
     assert!(portal_ids.contains(&"components".to_owned()));
-    let severity = id_named(&world, "Severity");
-    let escalation = id_named(&world, "Escalation");
+    let severity = id_of(&world, "CASE", "Bug", "Severity");
+    let escalation = id_of(&world, "OPS", "Epic", "Escalation");
     for (project, kind) in [
         ("CASE", "Bug"),
         ("CASE", "Task"),
@@ -2811,8 +2799,8 @@ fn a_read_without_the_expand_holds_no_edit_screen() {
 #[test]
 fn a_cascading_select_keeps_its_child_when_one_is_chosen() {
     let mut world = World::mockup();
-    let root = id_named(&world, "Root cause");
-    let severity = id_named(&world, "Severity");
+    let root = id_of(&world, "CASE", "Bug", "Root cause");
+    let severity = id_of(&world, "CASE", "Bug", "Severity");
     let bug = |world: &mut World, cause: Option<Value>| {
         let mut extra = json!({severity.clone(): {"value": "S2 Major"}});
         if let Some(cause) = cause {
