@@ -6,8 +6,12 @@ use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_core::copy;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
+use jira_api::parse_jira_time;
 use serde_json::{Value, json};
-use support::{TOKEN, Ui, assert_no_token, created, none, property_labels, screen_field, some};
+use support::dated::with_date_times;
+use support::{
+    Setup, TOKEN, Ui, assert_no_token, created, none, property_labels, screen_field, some,
+};
 
 mod support;
 
@@ -247,6 +251,75 @@ fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mu
     assert_no_button_on_the_paragraph(&mut ui, &id, "empty");
     ui.click("empty-fields");
     assert!(!ui.has(&format!("{id}-heading")));
+}
+
+#[gpui::test]
+fn dates_and_times_read_in_the_managers_zone_against_the_current_year(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let task = stored(
+        &fake,
+        "Task",
+        &[
+            (
+                "cf[Regions]",
+                json!([{"value": "EMEA"}, {"value": "Nordics"}]),
+            ),
+            ("cf[Go-live]", json!("2025-12-31")),
+            ("cf[Ticket ref]", json!("OPS-4412")),
+            (
+                "cf[Runbook]",
+                json!("https://wiki.example.com/runbooks/cutover"),
+            ),
+            ("duedate", json!("2026-01-01")),
+        ],
+    );
+    let id = |name: &str| format!("prop-{}", screen_field(&fake, &task, name));
+    let rig = Setup::new().jira(&fake).start();
+    let winter = parse_jira_time("2026-01-01T00:00:00.000+0000").unwrap();
+    rig.clock.set_offsets(&[(0, 3_600), (winter, 7_200)]);
+    let mut ui = with_date_times(
+        rig,
+        &[
+            ("window-opens", "2026-11-26T23:30:00.000+0000"),
+            ("window-closed", "2025-11-27T14:30:00.000+0000"),
+        ],
+    )
+    .open(cx);
+    ui.sign_in();
+    ui.open_issue(&task);
+    for (row, label) in [
+        (id("Go-live"), "Go-live: Dec 31, 2025"),
+        (id("Due date"), "Due date: Jan 1"),
+        (id("Ticket ref"), "Ticket ref: OPS-4412"),
+        (
+            id("Runbook"),
+            "Runbook: https://wiki.example.com/runbooks/cutover",
+        ),
+        (
+            "prop-window-opens".to_owned(),
+            "window-opens: Nov 27, 01:30",
+        ),
+        (
+            "prop-window-closed".to_owned(),
+            "window-closed: Nov 27, 2025, 15:30",
+        ),
+    ] {
+        assert_eq!(ui.label(&row), label);
+    }
+    let regions = id("Regions");
+    assert_eq!(ui.label(&format!("{regions}-chip-0")), "EMEA");
+    assert_eq!(ui.label(&format!("{regions}-chip-1")), "Nordics");
+}
+
+#[gpui::test]
+fn a_zero_is_a_value_and_is_not_counted_as_empty(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let story = stored(&fake, "Story", &[("cf[Story Points]", json!(0))]);
+    let points = screen_field(&fake, &story, "Story Points");
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue(&story);
+    assert_eq!(ui.label(&format!("prop-{points}")), "Story Points: 0");
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
 }
 
 #[gpui::test]
