@@ -1657,3 +1657,62 @@ fn the_counts_cover_only_the_issues_of_the_chosen_type_and_of_every_other_pill()
         ]
     );
 }
+
+fn two_pages() -> AppModel {
+    let mut model = model();
+    answer_page(
+        &mut model,
+        1,
+        IssuesPage {
+            rows: vec![labelled(row("A-1", "To Do"), &["backend"])],
+            next: Some(request("p2")),
+        },
+    );
+    model
+}
+
+fn second_page(model: &mut AppModel) {
+    later(
+        model,
+        "A",
+        1,
+        &request("p2"),
+        IssuesPage {
+            rows: vec![labelled(row("A-2", "To Do"), &["urgent", "backend"])],
+            next: None,
+        },
+    );
+}
+
+#[test]
+fn a_page_that_lands_keeps_the_highlight_on_its_value_and_refreshes_the_counts() {
+    let mut model = two_pages();
+    open_list(&mut model, Pill::Label);
+    step(&mut model, true);
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+
+    second_page(&mut model);
+
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [
+            ("No label".to_string(), 0),
+            ("backend".to_string(), 2),
+            ("urgent".to_string(), 1)
+        ]
+    );
+}
+
+#[test]
+fn a_page_that_lands_settles_the_highlight_on_the_first_shown_value_when_none_was_shown() {
+    let mut model = two_pages();
+    open_list(&mut model, Pill::Label);
+    search(&mut model, "urgent");
+    assert_eq!(list(&model, Pill::Label).highlight, None);
+
+    second_page(&mut model);
+
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
+    assert_eq!(counted(&model, Pill::Label), [("urgent".to_string(), 1)]);
+}
