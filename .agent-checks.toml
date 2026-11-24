@@ -11,3 +11,10 @@ reasons = [
   "the create field rows' import block names the field row snapshot types and the helpers a create picker draws with, so it changes when a create control gains or drops a part",
   "the value pills' import block names the pill snapshot types and the helpers a filter pill draws with, so it changes when the filter pills change",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/app/tests/create_errors.rs", "crates/app/tests/projects.rs"]
+reasons = [
+  "the create dialog error test's import block names the create dialog's copy, the fake's 400 builder and the support helpers a refusal test drives, so it changes when the dialog gains or drops a mark or an error line",
+  "the projects test's import block names the project list's copy, the fake's scenarios and the setup helpers a project list test drives, so it changes when the project list gains or drops a state",
+]
