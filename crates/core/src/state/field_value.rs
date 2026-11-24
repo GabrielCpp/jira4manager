@@ -15,7 +15,7 @@ impl Pick {
     pub fn person(person: &Person) -> Self {
         Self {
             token: person.account_id.clone(),
-            label: if person.display_name.is_empty() {
+            label: if person.display_name.trim().is_empty() {
                 person.account_id.clone()
             } else {
                 person.display_name.clone()
@@ -110,7 +110,7 @@ impl Held {
     }
 }
 
-fn pick_from_default(kind: FieldKind, value: &Value) -> Option<Pick> {
+pub(crate) fn pick_of(kind: FieldKind, value: &Value) -> Option<Pick> {
     match kind {
         FieldKind::Person | FieldKind::People => {
             let account = value.get("accountId")?.as_str()?;
@@ -185,12 +185,12 @@ pub fn start(field: &CreateField, kind: FieldKind) -> Held {
         };
         Entry::Set(ids)
     } else if kind.is_one() {
-        Entry::One(default.and_then(|value| pick_from_default(kind, value)))
+        Entry::One(default.and_then(|value| pick_of(kind, value)))
     } else if kind.is_many() {
         Entry::Many(match default {
             Some(Value::Array(list)) => list
                 .iter()
-                .filter_map(|value| pick_from_default(kind, value))
+                .filter_map(|value| pick_of(kind, value))
                 .collect(),
             _ => Vec::new(),
         })

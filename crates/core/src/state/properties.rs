@@ -2,7 +2,7 @@ use jira_api::{FieldSchema, IssueDetail};
 use serde_json::Value;
 
 use super::field_kind::{FieldKind, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is};
-use super::field_value::Pick;
+use super::field_value::pick_of;
 use super::when::{Zone, date_text, date_time_text, number_text};
 use crate::copy;
 
@@ -198,10 +198,6 @@ fn scalar_text(value: &Value) -> Option<String> {
     }
 }
 
-fn person_text(value: &Value) -> Option<String> {
-    text_of(value, "displayName").or_else(|| text_of(value, "accountId"))
-}
-
 #[must_use]
 pub fn locked_text(value: &Value, schema: &FieldSchema, now: i64, zone: &Zone) -> String {
     let kind = schema.kind.as_deref();
@@ -245,14 +241,18 @@ fn sprint_name(value: &Value) -> Option<String> {
         .and_then(|sprint| text_of(sprint, "name"))
 }
 
+fn pick_label(kind: FieldKind, value: &Value) -> Option<String> {
+    pick_of(kind, value).map(|pick| pick.label)
+}
+
 fn supported_reading(entry: &Entry, now: i64, zone: &Zone) -> Option<Reading> {
     let value = &entry.value;
     match entry.kind {
         FieldKind::Priority | FieldKind::Select | FieldKind::Radio => {
             object_text(value).map(Reading::Text)
         }
-        FieldKind::Person => person_text(value).map(Reading::Text),
-        FieldKind::People => chips(value, person_text),
+        FieldKind::Person | FieldKind::Parent => pick_label(entry.kind, value).map(Reading::Text),
+        FieldKind::People => chips(value, |person| pick_label(FieldKind::Person, person)),
         FieldKind::Labels => chips(value, |label| label.as_str().map(str::to_owned)),
         FieldKind::MultiSelect
         | FieldKind::Checkbox
@@ -266,14 +266,6 @@ fn supported_reading(entry: &Entry, now: i64, zone: &Zone) -> Option<Reading> {
             .map(|day| Reading::Text(date_text(day, now, zone).unwrap_or_else(|| day.to_owned()))),
         FieldKind::Text | FieldKind::Url => {
             value.as_str().map(|text| Reading::Text(text.to_owned()))
-        }
-        FieldKind::Parent => {
-            let key = text_of(value, "key")?;
-            let summary = value
-                .pointer("/fields/summary")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Some(Reading::Text(Pick::epic(&key, summary).label))
         }
         FieldKind::Sprint => sprint_name(value).map(Reading::Text),
         FieldKind::Paragraph => Some(Reading::Text(paragraph_lines(value).join("\n"))),
@@ -664,6 +656,14 @@ mod tests {
 
         assert!(!entry.locked());
         assert_eq!(entry.reading(NOW, &Zone::default()), text("five"));
+    }
+
+    #[test]
+    fn a_person_with_a_blank_name_reads_as_the_account_like_a_picked_person() {
+        let schema = custom("userpicker", "user");
+        let value = json!({"accountId": "acc-7", "displayName": "  "});
+
+        assert_eq!(read(&schema, &value), text("acc-7"));
     }
 
     #[test]
