@@ -101,3 +101,41 @@ fn the_sandbox_answers_the_create_questions() {
         assert_eq!(landed.fields.status.name, first.name);
     }
 }
+
+#[test]
+#[ignore = "reads the create screens of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+fn the_sandbox_create_screens_show_the_rank_key() {
+    use std::io::Write as _;
+
+    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    let mut seen = 0;
+    for kind in &types {
+        let fields = runtime
+            .block_on(api.create_fields(&project, &kind.id))
+            .unwrap();
+        writeln!(
+            report,
+            "{project} {} holds {} fields",
+            kind.name,
+            fields.len()
+        )
+        .unwrap();
+        for field in &fields {
+            let custom = field.schema.custom.as_deref().unwrap_or_default();
+            if field.name.eq_ignore_ascii_case("rank") || custom.to_lowercase().contains("rank") {
+                seen += 1;
+                writeln!(
+                    report,
+                    "{project} {} rank field id={} name={} schema.custom={custom}",
+                    kind.name, field.field_id, field.name
+                )
+                .unwrap();
+            }
+        }
+    }
+    writeln!(report, "{project} rank fields seen: {seen}").unwrap();
+}
