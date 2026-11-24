@@ -44,21 +44,13 @@ impl AppModel {
                 .unwrap_or_else(|| Reading::Text(lead.empty_text().to_owned()));
             rows.push(row(entry, lead.label(), true, Some(reading)));
         }
-        let (filled, empty): (Vec<&Entry>, Vec<&Entry>) = screen
-            .others
-            .iter()
-            .partition(|entry| entry.reading(self.now, &self.zone).is_some());
-        for entry in filled {
-            rows.push(row(
-                entry,
-                &entry.name,
-                false,
-                entry.reading(self.now, &self.zone),
-            ));
+        let split = screen.split(self.now, &self.zone);
+        let count = split.empty_count;
+        for (entry, reading) in split.filled {
+            rows.push(row(entry, &entry.name, false, Some(reading)));
         }
-        let count = empty.len() + screen.empty_paragraphs();
         if pane.reveal {
-            for entry in empty {
+            for entry in split.empty {
                 rows.push(row(entry, &entry.name, false, None));
             }
         }

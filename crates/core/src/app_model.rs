@@ -1123,7 +1123,7 @@ impl AppModel {
         let ReadState::Done(loaded) = &pane.read else {
             return;
         };
-        if loaded.screen.empties(self.now, &self.zone) > 0 {
+        if loaded.screen.split(self.now, &self.zone).empty_count > 0 {
             pane.reveal = !pane.reveal;
         }
     }

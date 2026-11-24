@@ -85,23 +85,26 @@ pub struct Screen {
     pub paragraphs: Vec<Entry>,
 }
 
+#[derive(Debug, Default)]
+pub struct Split<'a> {
+    pub filled: Vec<(&'a Entry, Reading)>,
+    pub empty: Vec<&'a Entry>,
+    pub empty_count: usize,
+}
+
 impl Screen {
     #[must_use]
-    pub fn empty_paragraphs(&self) -> usize {
-        self.paragraphs
-            .iter()
-            .filter(|entry| entry.is_empty())
-            .count()
-    }
-
-    #[must_use]
-    pub fn empties(&self, now: i64, zone: &Zone) -> usize {
-        let others = self
-            .others
-            .iter()
-            .filter(|entry| entry.reading(now, zone).is_none())
-            .count();
-        others + self.empty_paragraphs()
+    pub fn split(&self, now: i64, zone: &Zone) -> Split<'_> {
+        let mut split = Split::default();
+        for entry in &self.others {
+            match entry.reading(now, zone) {
+                Some(reading) => split.filled.push((entry, reading)),
+                None => split.empty.push(entry),
+            }
+        }
+        let paragraphs = self.paragraphs.iter().filter(|entry| entry.is_empty());
+        split.empty_count = split.empty.len() + paragraphs.count();
+        split
     }
 
     #[must_use]
