@@ -671,6 +671,7 @@ pub struct World {
     pub transition_screen: Option<Screen>,
     pub offers: BTreeMap<String, Vec<Offer>>,
     pub subtasks: bool,
+    pub people: BTreeMap<String, String>,
     counters: BTreeMap<String, u32>,
     next_id: u64,
     clock: i64,
@@ -874,6 +875,22 @@ impl World {
         self.issues.iter().find(|i| i.key == key)
     }
 
+    pub fn add_person(&mut self, account_id: &str, name: &str) {
+        self.people.insert(account_id.to_owned(), name.to_owned());
+    }
+
+    fn person(&self, account_id: &str) -> Value {
+        match self.people.get(account_id) {
+            Some(name) => json!({
+                "accountId": account_id,
+                "displayName": name,
+                "active": true,
+                "accountType": "atlassian",
+            }),
+            None => user_value(account_id),
+        }
+    }
+
     pub fn issue_mut(&mut self, key: &str) -> Option<&mut IssueRec> {
         self.issues.iter_mut().find(|i| i.key == key)
     }
@@ -943,7 +960,10 @@ impl World {
                 .priority
                 .as_deref()
                 .map_or(Value::Null, priority_value),
-            "assignee" => issue.assignee.as_deref().map_or(Value::Null, user_value),
+            "assignee" => issue
+                .assignee
+                .as_deref()
+                .map_or(Value::Null, |id| self.person(id)),
             "parent" => {
                 let parent = self.issue(issue.parent.as_deref()?)?;
                 let parent_def = self.project(&parent.project)?;

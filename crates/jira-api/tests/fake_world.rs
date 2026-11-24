@@ -1125,3 +1125,49 @@ async fn an_epic_search_returns_only_the_summary_and_status_fields() {
     assert_eq!(page.issues[0].fields.summary, "Case intake overhaul");
     assert!(page.issues[0].fields.priority.is_none());
 }
+
+#[tokio::test]
+async fn the_value_mix_seeds_two_people_with_one_name_epics_and_a_priorityless_issue() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    let ids = fake.with_world(|world| {
+        body(world.creatable_types("CASE", None, None))["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["hierarchyLevel"] == 0)
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    });
+
+    let page = fake
+        .search_page(&IssueQuery::new("CASE", &ids, Scope::Open), None)
+        .await
+        .unwrap();
+
+    let people: std::collections::BTreeSet<(String, String)> = page
+        .issues
+        .iter()
+        .filter_map(|row| row.fields.assignee.as_ref())
+        .map(|person| (person.account_id.clone(), person.display_name.clone()))
+        .collect();
+    assert!(people.contains(&("acc-dana-1".to_string(), "Dana Lee".to_string())));
+    assert!(people.contains(&("acc-dana-2".to_string(), "Dana Lee".to_string())));
+    assert!(people.contains(&("acc-omar".to_string(), "Omar Haddad".to_string())));
+    assert!(page.issues.iter().any(|row| row.fields.priority.is_none()));
+    assert!(page.issues.iter().any(|row| row.fields.assignee.is_none()));
+    assert!(
+        page.issues
+            .iter()
+            .any(|row| row.fields.labels.iter().any(|l| l == "a\"b\\c"))
+    );
+    let summaries: Vec<String> = page
+        .issues
+        .iter()
+        .filter_map(|row| row.fields.parent.as_ref())
+        .filter_map(|parent| parent.fields.as_ref())
+        .map(|fields| fields.summary.clone())
+        .collect();
+    assert!(summaries.contains(&"Alpha launch".to_string()));
+    assert!(summaries.contains(&String::new()));
+}

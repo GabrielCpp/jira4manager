@@ -8,7 +8,7 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-alpha-to-zulu, omega";
+value-mix=<project>, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -173,6 +173,156 @@ pub fn with_priorityless_issue(fake: &FakeJira, project: &str) {
         let key = world.add_issue(project, "Task", "Triage the inbox", initial, "Medium");
         if let Some(issue) = world.issue_mut(&key) {
             issue.priority = None;
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+struct MixRow {
+    kind: &'static str,
+    summary: &'static str,
+    status: Option<&'static str>,
+    priority: Option<&'static str>,
+    labels: &'static [&'static str],
+    assignee: Option<&'static str>,
+    epic: Option<usize>,
+}
+
+const fn mix(
+    kind: &'static str,
+    summary: &'static str,
+    priority: Option<&'static str>,
+    labels: &'static [&'static str],
+    assignee: Option<&'static str>,
+    epic: Option<usize>,
+) -> MixRow {
+    MixRow {
+        kind,
+        summary,
+        status: None,
+        priority,
+        labels,
+        assignee,
+        epic,
+    }
+}
+
+const fn mix_in(status: &'static str, row: MixRow) -> MixRow {
+    MixRow {
+        status: Some(status),
+        ..row
+    }
+}
+
+const VALUE_MIX: [MixRow; 9] = [
+    mix(
+        "Task",
+        "Wire the intake form",
+        Some("Highest"),
+        &["backend", "urgent"],
+        Some("acc-dana-1"),
+        Some(0),
+    ),
+    mix(
+        "Story",
+        "Draft the welcome mail",
+        Some("High"),
+        &["backend"],
+        Some("acc-dana-2"),
+        Some(0),
+    ),
+    mix(
+        "Bug",
+        "Fix the broken export",
+        Some("Medium"),
+        &["a\"b\\c"],
+        Some("acc-omar"),
+        Some(1),
+    ),
+    mix(
+        "Task",
+        "Review the vendor list",
+        Some("Low"),
+        &["urgent"],
+        None,
+        None,
+    ),
+    mix(
+        "Task",
+        "Archive the old board",
+        Some("Lowest"),
+        &[],
+        Some("acc-dana-1"),
+        Some(2),
+    ),
+    mix(
+        "Bug",
+        "Triage without a priority",
+        None,
+        &["backend"],
+        None,
+        None,
+    ),
+    mix_in(
+        "In Progress",
+        mix(
+            "Task",
+            "Plan the retro",
+            Some("Medium"),
+            &[],
+            Some("acc-omar"),
+            None,
+        ),
+    ),
+    mix_in(
+        "In Progress",
+        mix(
+            "Story",
+            "Plan the offsite",
+            Some("High"),
+            &["urgent"],
+            Some("acc-dana-2"),
+            None,
+        ),
+    ),
+    mix_in(
+        "Done",
+        mix(
+            "Task",
+            "Close the books",
+            Some("High"),
+            &["backend"],
+            None,
+            None,
+        ),
+    ),
+];
+
+pub fn with_value_mix(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        let initial = world.initial_status(project);
+        world.add_person("acc-dana-1", "Dana Lee");
+        world.add_person("acc-dana-2", "Dana Lee");
+        world.add_person("acc-omar", "Omar Haddad");
+        let epics = [
+            world.add_issue(project, "Epic", "Alpha launch", initial, "Medium"),
+            world.add_issue(project, "Epic", "", initial, "Medium"),
+            world.add_issue(project, "Epic", "Retired rollout", "Done", "Low"),
+        ];
+        for row in VALUE_MIX {
+            let key = world.add_issue(
+                project,
+                row.kind,
+                row.summary,
+                row.status.unwrap_or(initial),
+                row.priority.unwrap_or("Medium"),
+            );
+            if let Some(issue) = world.issue_mut(&key) {
+                issue.priority = row.priority.map(str::to_owned);
+                issue.labels = row.labels.iter().map(|label| (*label).to_owned()).collect();
+                issue.assignee = row.assignee.map(str::to_owned);
+                issue.parent = row.epic.map(|at| epics[at].clone());
+            }
         }
     });
 }
@@ -356,6 +506,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
         "unlisted-status" => with_unlisted_status(fake, project(fake, name, arg)?, "Blocked"),
         "wont-do" => with_wont_do(fake, project(fake, name, arg)?),
+        "value-mix" => with_value_mix(fake, project(fake, name, arg)?),
         "priorityless-issue" => with_priorityless_issue(fake, project(fake, name, arg)?),
         "rich-description" => {
             with_rich_description(fake, issue(fake, name, arg)?, rich_document());
