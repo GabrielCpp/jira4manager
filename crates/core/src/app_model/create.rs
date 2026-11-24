@@ -6,9 +6,10 @@ use jira_api::{
 use super::{AppModel, Cmd, Place, create_fields};
 use crate::copy;
 use crate::snapshot::{CreateView, Submit, TypeOption};
-use crate::state::create::{CreateDialog, Load, Phase, SUMMARY_TARGET, board_kind};
+use crate::state::create::{CreateDialog, Load, Phase, SUMMARY_TARGET, Sent, board_kind};
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
+use crate::state::pick_list::{PickAnswer, PickRead};
 
 impl AppModel {
     pub(super) fn open_create(&mut self) -> Vec<Cmd> {
@@ -193,9 +194,47 @@ impl AppModel {
         Vec::new()
     }
 
+    fn pick_read(&self, read: Option<PickRead>) -> Vec<Cmd> {
+        let Some(dialog) = &self.create else {
+            return Vec::new();
+        };
+        read.map(|read| Cmd::LoadPicks {
+            epoch: self.epoch,
+            generation: dialog.generation,
+            read,
+        })
+        .into_iter()
+        .collect()
+    }
+
     pub(super) fn open_create_list(&mut self, id: &str) -> Vec<Cmd> {
+        let read = self
+            .editing_create()
+            .and_then(|dialog| dialog.open_list(id));
+        self.pick_read(read)
+    }
+
+    pub(super) fn retry_create_list(&mut self) -> Vec<Cmd> {
+        let read = self.editing_create().and_then(CreateDialog::retry_list);
+        self.pick_read(read)
+    }
+
+    pub(super) fn clear_create_list(&mut self) -> Vec<Cmd> {
         if let Some(dialog) = self.editing_create() {
-            dialog.open_list(id);
+            dialog.clear_list();
+        }
+        Vec::new()
+    }
+
+    pub(super) fn picks_loaded(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        serial: u64,
+        result: Result<PickAnswer, JiraError>,
+    ) -> Vec<Cmd> {
+        if let Some(dialog) = self.live_create(epoch, generation) {
+            dialog.hold_rows(serial, result.map_err(|error| copy::answer_text(&error)));
         }
         Vec::new()
     }
@@ -207,11 +246,11 @@ impl AppModel {
         Vec::new()
     }
 
-    pub(super) fn set_create_list_search(&mut self, text: String) -> Vec<Cmd> {
-        if let Some(dialog) = self.editing_create() {
-            dialog.set_list_search(text);
-        }
-        Vec::new()
+    pub(super) fn set_create_list_search(&mut self, text: &str) -> Vec<Cmd> {
+        let read = self
+            .editing_create()
+            .and_then(|dialog| dialog.set_list_search(text));
+        self.pick_read(read)
     }
 
     pub(super) fn move_create_list_highlight(&mut self, down: bool) -> Vec<Cmd> {
@@ -310,17 +349,19 @@ impl AppModel {
         };
         let key = created.key;
         let known = dialog.start_status().cloned();
-        let row = created_row(&dialog, sent, &key, known.clone(), self.now);
+        let extras = dialog.sent(sent);
+        let row = created_row(&dialog, sent, &extras, &key, known.clone(), self.now);
         let placed = known.is_some()
             && row
                 .clone()
                 .is_some_and(|row| self.insert_created(&dialog.project_key, row));
         self.last_created = row;
         let hidden = placed && !self.visible_keys().contains(&key);
-        let text = if hidden {
-            copy::created_hidden(&key)
-        } else {
-            copy::created_toast(&key)
+        let text = match (&extras.sprint, hidden) {
+            (Some(sprint), true) => copy::created_in_sprint_hidden(&key, sprint),
+            (Some(sprint), false) => copy::created_in_sprint(&key, sprint),
+            (None, true) => copy::created_hidden(&key),
+            (None, false) => copy::created_toast(&key),
         };
         let (generation, duration) = self.messages.show_created(text, &key);
         vec![Cmd::StartTimer {
@@ -414,6 +455,7 @@ impl AppModel {
 fn created_row(
     dialog: &CreateDialog,
     sent: &NewIssue,
+    extras: &Sent,
     key: &str,
     status: Option<Status>,
     now: i64,
@@ -434,9 +476,9 @@ fn created_row(
             }),
             issuetype: Some(kind),
             priority: dialog.sent_priority(sent),
-            assignee: None,
-            parent: None,
-            labels: Vec::new(),
+            assignee: extras.assignee.clone(),
+            parent: extras.parent.clone(),
+            labels: extras.labels.clone(),
             updated: format_jira_time(now),
         },
     })

@@ -1,13 +1,68 @@
-use jira_api::{CreateField, civil_from_days, days_from_civil};
+use jira_api::{CreateField, Person, civil_from_days, days_from_civil};
 use serde_json::{Number, Value};
 
 use super::field_kind::FieldKind;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    pub token: String,
+    pub label: String,
+    pub detail: Option<String>,
+}
+
+impl Pick {
+    #[must_use]
+    pub fn person(person: &Person) -> Self {
+        Self {
+            token: person.account_id.clone(),
+            label: if person.display_name.is_empty() {
+                person.account_id.clone()
+            } else {
+                person.display_name.clone()
+            },
+            detail: Some(person.second_line()),
+        }
+    }
+
+    #[must_use]
+    pub fn label(text: &str) -> Self {
+        Self {
+            token: text.to_owned(),
+            label: text.to_owned(),
+            detail: None,
+        }
+    }
+
+    #[must_use]
+    pub fn epic(key: &str, summary: &str) -> Self {
+        let summary = summary.trim();
+        Self {
+            token: key.to_owned(),
+            label: if summary.is_empty() {
+                key.to_owned()
+            } else {
+                format!("{key} {summary}")
+            },
+            detail: None,
+        }
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> &str {
+        self.label
+            .strip_prefix(self.token.as_str())
+            .unwrap_or(&self.label)
+            .trim()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Choice(Option<String>),
     Set(Vec<String>),
     Text(String),
+    One(Option<Pick>),
+    Many(Vec<Pick>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +77,7 @@ impl Held {
     pub fn text(&self) -> &str {
         match &self.entry {
             Entry::Text(text) => text,
-            Entry::Choice(_) | Entry::Set(_) => "",
+            Entry::Choice(_) | Entry::Set(_) | Entry::One(_) | Entry::Many(_) => "",
         }
     }
 
@@ -30,8 +85,55 @@ impl Held {
     pub fn ticked(&self) -> &[String] {
         match &self.entry {
             Entry::Set(ids) => ids,
-            Entry::Choice(_) | Entry::Text(_) => &[],
+            Entry::Choice(_) | Entry::Text(_) | Entry::One(_) | Entry::Many(_) => &[],
         }
+    }
+
+    #[must_use]
+    pub fn picked(&self) -> Vec<&Pick> {
+        match &self.entry {
+            Entry::One(Some(pick)) => vec![pick],
+            Entry::Many(picks) => picks.iter().collect(),
+            Entry::Choice(_) | Entry::Set(_) | Entry::Text(_) | Entry::One(None) => Vec::new(),
+        }
+    }
+}
+
+fn pick_from_default(kind: FieldKind, value: &Value) -> Option<Pick> {
+    match kind {
+        FieldKind::Person | FieldKind::People => {
+            let account = value.get("accountId")?.as_str()?;
+            let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+            Some(Pick::person(&Person {
+                account_id: account.to_owned(),
+                display_name: text("displayName").unwrap_or_default(),
+                email_address: text("emailAddress"),
+            }))
+        }
+        FieldKind::Labels => value.as_str().map(Pick::label),
+        FieldKind::Parent => {
+            let key = value.get("key")?.as_str()?;
+            let summary = value
+                .pointer("/fields/summary")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some(Pick::epic(key, summary))
+        }
+        FieldKind::Sprint => {
+            let id = value
+                .as_u64()
+                .or_else(|| value.get("id").and_then(Value::as_u64))?;
+            let name = value
+                .get("name")
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("Sprint {id}"), str::to_owned);
+            Some(Pick {
+                token: id.to_string(),
+                label: name,
+                detail: None,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -108,6 +210,16 @@ pub fn start(field: &CreateField, kind: FieldKind) -> Held {
             _ => Vec::new(),
         };
         Entry::Set(ids)
+    } else if kind.is_one() {
+        Entry::One(default.and_then(|value| pick_from_default(kind, value)))
+    } else if kind.is_many() {
+        Entry::Many(match default {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(|value| pick_from_default(kind, value))
+                .collect(),
+            _ => Vec::new(),
+        })
     } else {
         Entry::Text(default.map(default_text).unwrap_or_default())
     };
@@ -143,7 +255,7 @@ pub fn reconcile(held: Option<&Held>, field: &CreateField, kind: FieldKind) -> H
                 }
             }
         }
-        Entry::Choice(_) | Entry::Text(_) => held.clone(),
+        Entry::Choice(_) | Entry::Text(_) | Entry::One(_) | Entry::Many(_) => held.clone(),
     }
 }
 
@@ -199,6 +311,10 @@ pub fn valid_date(text: &str) -> bool {
         && civil_from_days(days_from_civil(year, month, day)) == (year, month, day)
 }
 
+fn has_default_list(field: &CreateField) -> bool {
+    matches!(&field.default_value, Some(Value::Array(list)) if !list.is_empty())
+}
+
 impl Held {
     #[must_use]
     pub fn json(&self, field: &CreateField) -> Option<Value> {
@@ -210,6 +326,44 @@ impl Held {
                 .map(|value| value.label().to_owned())
         };
         match (&self.entry, self.kind) {
+            (Entry::One(pick), FieldKind::Person) => match pick {
+                Some(pick) => Some(serde_json::json!({ "accountId": pick.token })),
+                None => (!field.required).then_some(Value::Null),
+            },
+            (Entry::One(Some(pick)), FieldKind::Parent) => {
+                Some(serde_json::json!({ "key": pick.token }))
+            }
+            (Entry::One(Some(pick)), FieldKind::Sprint) => {
+                pick.token.parse::<u64>().ok().map(Value::from)
+            }
+            (Entry::Many(picks), FieldKind::People) => {
+                if picks.is_empty() {
+                    (self.touched && has_default_list(field)).then(|| Value::Array(Vec::new()))
+                } else {
+                    Some(Value::Array(
+                        picks
+                            .iter()
+                            .map(|pick| serde_json::json!({ "accountId": pick.token }))
+                            .collect(),
+                    ))
+                }
+            }
+            (Entry::Many(picks), FieldKind::Labels) => (!picks.is_empty()).then(|| {
+                Value::Array(
+                    picks
+                        .iter()
+                        .map(|pick| Value::String(pick.token.clone()))
+                        .collect(),
+                )
+            }),
+            (Entry::Set(ids), FieldKind::Components | FieldKind::Versions) => {
+                let values: Vec<Value> = ids
+                    .iter()
+                    .filter(|id| offered(field, id))
+                    .map(|id| serde_json::json!({ "id": id }))
+                    .collect();
+                (!values.is_empty()).then_some(Value::Array(values))
+            }
             (Entry::Choice(Some(id)), FieldKind::Priority) => Some(serde_json::json!({ "id": id })),
             (Entry::Choice(Some(id)), _) => {
                 label(id).map(|value| serde_json::json!({ "value": value }))

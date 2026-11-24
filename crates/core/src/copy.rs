@@ -318,6 +318,40 @@ pub const REQUIRED_MARK: &str = "*";
 pub const SET_IN_BROWSER: &str = "Set in the browser";
 pub const NO_MATCHES: &str = "No matches";
 pub const NONE: &str = "None";
+pub const BACKLOG: &str = "Backlog";
+pub const ACTIVE_SPRINT: &str = "Active";
+pub const LOADING: &str = "Loading…";
+pub const NO_PEOPLE_TO_ASSIGN: &str = "No people to assign";
+pub const NO_EPICS: &str = "No epics";
+pub const NO_SPRINTS: &str = "No sprints";
+pub const NO_LABELS: &str = "No labels";
+pub const NO_OPTIONS: &str = "No options";
+pub const TYPE_TO_SEARCH_PEOPLE: &str = "Type a name to search people";
+pub const NO_SCRUM_BOARD: &str = "This project has no scrum board with sprints.";
+pub const LABEL_NO_SPACES: &str = "A label can't contain spaces";
+pub const CLEAR_LIST: &str = "Clear";
+pub const ENTER_TOGGLES: &str = "Enter toggles";
+pub const ENTER_CHOOSES: &str = "Enter chooses";
+
+#[must_use]
+pub fn create_label(text: &str) -> String {
+    format!("Create {text}")
+}
+
+#[must_use]
+pub fn landing_sprint(key: &str, sprint: &str) -> String {
+    format!("Created in {key}. It lands in {sprint}.")
+}
+
+#[must_use]
+pub fn created_in_sprint(key: &str, sprint: &str) -> String {
+    format!("Created {key} in {sprint}.")
+}
+
+#[must_use]
+pub fn created_in_sprint_hidden(key: &str, sprint: &str) -> String {
+    format!("Created {key} in {sprint}. Hidden by the current filters.")
+}
 
 #[must_use]
 pub fn must_be_number(name: &str) -> String {

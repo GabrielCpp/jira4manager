@@ -16,8 +16,6 @@ const URL_KEY: &str = "url";
 const PARAGRAPH_KEY: &str = "textarea";
 const LABELS_KEY: &str = "labels";
 
-const SIBLING_SYSTEMS: [&str; 5] = ["labels", "components", "fixVersions", "versions", "parent"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
     Priority,
@@ -30,14 +28,20 @@ pub enum FieldKind {
     Text,
     Url,
     Paragraph,
-    Sibling,
+    Person,
+    People,
+    Labels,
+    Components,
+    Versions,
+    Parent,
+    Sprint,
     Locked,
 }
 
 impl FieldKind {
     #[must_use]
     pub const fn supported(self) -> bool {
-        !matches!(self, Self::Sibling | Self::Locked)
+        !matches!(self, Self::Locked)
     }
 
     #[must_use]
@@ -55,12 +59,40 @@ impl FieldKind {
 
     #[must_use]
     pub const fn is_set(self) -> bool {
-        matches!(self, Self::MultiSelect | Self::Checkbox)
+        matches!(
+            self,
+            Self::MultiSelect | Self::Checkbox | Self::Components | Self::Versions
+        )
+    }
+
+    #[must_use]
+    pub const fn is_one(self) -> bool {
+        matches!(self, Self::Person | Self::Parent | Self::Sprint)
+    }
+
+    #[must_use]
+    pub const fn is_many(self) -> bool {
+        matches!(self, Self::People | Self::Labels)
     }
 
     #[must_use]
     pub const fn has_list(self) -> bool {
-        matches!(self, Self::Priority | Self::Select | Self::MultiSelect)
+        !matches!(
+            self,
+            Self::Radio
+                | Self::Checkbox
+                | Self::Number
+                | Self::Date
+                | Self::Text
+                | Self::Url
+                | Self::Paragraph
+                | Self::Locked
+        )
+    }
+
+    #[must_use]
+    pub const fn multi_list(self) -> bool {
+        self.has_list() && (self.is_set() || self.is_many())
     }
 }
 
@@ -76,19 +108,16 @@ fn system_is(schema: &FieldSchema, system: &str) -> bool {
     schema.system.as_deref() == Some(system)
 }
 
-fn is_sibling(schema: &FieldSchema) -> bool {
-    schema.kind.as_deref() == Some("user")
-        || schema.items.as_deref() == Some("user")
-        || SIBLING_SYSTEMS.iter().any(|own| system_is(schema, own))
-        || custom_is(schema, LABELS_KEY)
-        || schema.custom.as_deref() == Some(SPRINT_KEY)
+#[must_use]
+pub fn is_assignee(schema: &FieldSchema) -> bool {
+    system_is(schema, "assignee")
 }
 
 #[must_use]
 pub fn kind_of(schema: &FieldSchema) -> FieldKind {
     let number = schema.kind.as_deref() == Some("number")
         && (custom_is(schema, NUMBER_KEY) || schema.custom.as_deref() == Some(STORY_POINTS_KEY));
-    let table: [(bool, FieldKind); 11] = [
+    let table: [(bool, FieldKind); 17] = [
         (system_is(schema, "priority"), FieldKind::Priority),
         (custom_is(schema, SELECT_KEY), FieldKind::Select),
         (custom_is(schema, MULTISELECT_KEY), FieldKind::MultiSelect),
@@ -105,7 +134,25 @@ pub fn kind_of(schema: &FieldSchema) -> FieldKind {
             custom_is(schema, PARAGRAPH_KEY) || system_is(schema, "environment"),
             FieldKind::Paragraph,
         ),
-        (is_sibling(schema), FieldKind::Sibling),
+        (
+            system_is(schema, "labels") || custom_is(schema, LABELS_KEY),
+            FieldKind::Labels,
+        ),
+        (system_is(schema, "components"), FieldKind::Components),
+        (
+            system_is(schema, "fixVersions") || system_is(schema, "versions"),
+            FieldKind::Versions,
+        ),
+        (system_is(schema, "parent"), FieldKind::Parent),
+        (
+            schema.custom.as_deref() == Some(SPRINT_KEY),
+            FieldKind::Sprint,
+        ),
+        (schema.kind.as_deref() == Some("user"), FieldKind::Person),
+        (
+            schema.kind.as_deref() == Some("array") && schema.items.as_deref() == Some("user"),
+            FieldKind::People,
+        ),
     ];
     table
         .into_iter()
@@ -164,15 +211,17 @@ mod tests {
             (custom("url", "string"), FieldKind::Url),
             (custom("textarea", "string"), FieldKind::Paragraph),
             (system("environment", "string"), FieldKind::Paragraph),
-            (custom("userpicker", "user"), FieldKind::Sibling),
-            (user_list, FieldKind::Sibling),
-            (system("labels", "array"), FieldKind::Sibling),
-            (system("components", "array"), FieldKind::Sibling),
-            (system("fixVersions", "array"), FieldKind::Sibling),
-            (system("versions", "array"), FieldKind::Sibling),
-            (system("parent", "issuelink"), FieldKind::Sibling),
-            (custom("labels", "array"), FieldKind::Sibling),
-            (sprint, FieldKind::Sibling),
+            (custom("userpicker", "user"), FieldKind::Person),
+            (system("assignee", "user"), FieldKind::Person),
+            (system("reporter", "user"), FieldKind::Person),
+            (user_list, FieldKind::People),
+            (system("labels", "array"), FieldKind::Labels),
+            (system("components", "array"), FieldKind::Components),
+            (system("fixVersions", "array"), FieldKind::Versions),
+            (system("versions", "array"), FieldKind::Versions),
+            (system("parent", "issuelink"), FieldKind::Parent),
+            (custom("labels", "array"), FieldKind::Labels),
+            (sprint, FieldKind::Sprint),
         ];
         for (schema, kind) in cases {
             assert_eq!(kind_of(&schema), kind, "{schema:?}");
@@ -209,7 +258,45 @@ mod tests {
         let select = custom("select", "option");
         assert_eq!(kind_of(&select), FieldKind::Select);
         assert!(FieldKind::Select.supported());
-        assert!(!FieldKind::Sibling.supported() && !FieldKind::Locked.supported());
+        assert!(!FieldKind::Locked.supported());
+    }
+
+    #[test]
+    fn only_the_assignee_system_key_reads_the_assignable_people() {
+        let assignee = system("assignee", "user");
+        let reviewer_named_assignee = FieldSchema {
+            custom: Some(format!("{CFT}userpicker")),
+            kind: Some("user".to_owned()),
+            ..FieldSchema::default()
+        };
+        assert!(is_assignee(&assignee));
+        assert!(!is_assignee(&reviewer_named_assignee));
+        assert_eq!(kind_of(&reviewer_named_assignee), FieldKind::Person);
+    }
+
+    #[test]
+    fn a_list_is_multi_for_sets_and_picks_and_single_for_the_rest() {
+        let multi = [
+            FieldKind::MultiSelect,
+            FieldKind::Components,
+            FieldKind::Versions,
+            FieldKind::People,
+            FieldKind::Labels,
+        ];
+        for kind in multi {
+            assert!(kind.multi_list(), "{kind:?}");
+        }
+        let single = [
+            FieldKind::Priority,
+            FieldKind::Select,
+            FieldKind::Person,
+            FieldKind::Parent,
+            FieldKind::Sprint,
+        ];
+        for kind in single {
+            assert!(kind.has_list() && !kind.multi_list(), "{kind:?}");
+        }
+        assert!(!FieldKind::Checkbox.multi_list() && !FieldKind::Radio.has_list());
     }
 
     #[test]
@@ -242,8 +329,8 @@ mod tests {
         assert_eq!(kind_at("duedate"), FieldKind::Date);
         assert_eq!(kind_at("customfield_10015"), FieldKind::Date);
         assert_eq!(kind_at("customfield_10021"), FieldKind::Checkbox);
-        assert_eq!(kind_at("labels"), FieldKind::Sibling);
-        assert_eq!(kind_at("parent"), FieldKind::Sibling);
-        assert_eq!(kind_at("customfield_10020"), FieldKind::Sibling);
+        assert_eq!(kind_at("labels"), FieldKind::Labels);
+        assert_eq!(kind_at("parent"), FieldKind::Parent);
+        assert_eq!(kind_at("customfield_10020"), FieldKind::Sprint);
     }
 }

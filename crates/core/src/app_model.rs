@@ -21,6 +21,7 @@ use crate::state::detail::{Pane, ReadState};
 use crate::state::filters::Filters;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
+use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
 use crate::state::session::{Form, Mark, Session};
@@ -125,6 +126,12 @@ pub enum Msg {
         read: u64,
         result: Result<Vec<CreateField>, JiraError>,
     },
+    PicksLoaded {
+        epoch: u64,
+        generation: u64,
+        serial: u64,
+        result: Result<PickAnswer, JiraError>,
+    },
     LandingLoaded {
         epoch: u64,
         generation: u64,
@@ -185,6 +192,11 @@ impl Msg {
                 result: Err(error),
                 ..
             }
+            | Self::PicksLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
             | Self::IssueCreated {
                 epoch,
                 result: Err(error),
@@ -218,6 +230,7 @@ impl Msg {
             | Self::StatusRead { .. }
             | Self::CreateTypesLoaded { .. }
             | Self::CreateFieldsLoaded { .. }
+            | Self::PicksLoaded { .. }
             | Self::LandingLoaded { .. }
             | Self::IssueCreated { .. }
             | Self::Timer { .. } => None,
@@ -299,6 +312,11 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
+    LoadPicks {
+        epoch: u64,
+        generation: u64,
+        read: PickRead,
+    },
     CreateIssue {
         epoch: u64,
         generation: u64,
@@ -321,6 +339,7 @@ impl Cmd {
             | Self::LoadCreateTypes { .. }
             | Self::LoadCreateFields { .. }
             | Self::LoadLanding { .. }
+            | Self::LoadPicks { .. }
             | Self::CreateIssue { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
@@ -489,6 +508,12 @@ impl AppModel {
                 read,
                 result,
             } => self.create_fields_loaded(epoch, generation, read, result),
+            Msg::PicksLoaded {
+                epoch,
+                generation,
+                serial,
+                result,
+            } => self.picks_loaded(epoch, generation, serial, result),
             Msg::LandingLoaded {
                 epoch,
                 generation,
@@ -902,7 +927,9 @@ impl AppModel {
             Intent::ToggleCreateOption { id, option } => self.toggle_create_option(&id, &option),
             Intent::OpenCreateList { id } => self.open_create_list(&id),
             Intent::CloseCreateList => self.close_create_list(),
-            Intent::SetCreateListSearch { text } => self.set_create_list_search(text),
+            Intent::SetCreateListSearch { text } => self.set_create_list_search(&text),
+            Intent::RetryCreateList => self.retry_create_list(),
+            Intent::ClearCreateList => self.clear_create_list(),
             Intent::MoveCreateListHighlight { down } => self.move_create_list_highlight(down),
             Intent::ChooseCreateListHighlight => self.choose_create_list_highlight(),
             Intent::ChooseCreateListRow { token } => self.choose_create_list_row(&token),

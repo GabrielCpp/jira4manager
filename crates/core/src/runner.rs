@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{IssueQuery, IssueType, JiraApi, JiraError, Scope, SearchPage};
+use jira_api::{IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
@@ -18,6 +18,9 @@ use crate::ports::{
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::filters::is_standard;
+use crate::state::pick_list::{
+    PickAnswer, PickWhat, epic_picks, label_picks, people_picks, sprint_picks,
+};
 
 #[derive(Clone)]
 pub struct Ports {
@@ -452,6 +455,23 @@ impl Executor {
                     statuses,
                 });
             }
+            Cmd::LoadPicks {
+                epoch,
+                generation,
+                read,
+            } => {
+                let serial = read.serial;
+                let result = match self.api() {
+                    Ok(api) => self.race(self.read_picks(&api, read.what)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::PicksLoaded {
+                    epoch,
+                    generation,
+                    serial,
+                    result,
+                });
+            }
             Cmd::CreateIssue {
                 epoch,
                 generation,
@@ -638,20 +658,62 @@ impl Executor {
             return Ok(epics);
         }
         let query = IssueQuery::new(project, epic_types, Scope::Epics);
+        for epic in self.search_all(api, &query).await? {
+            epics.insert(epic.key, epic.fields.summary);
+        }
+        Ok(epics)
+    }
+
+    async fn search_all(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &IssueQuery,
+    ) -> Result<Vec<IssueRow>, JiraError> {
+        let mut rows = Vec::new();
         let mut token: Option<String> = None;
         for _ in 0..EPIC_PAGES {
-            let page = self.search_with_wait(api, &query, token.as_deref()).await?;
+            let page = self.search_with_wait(api, query, token.as_deref()).await?;
             let more = page.continues();
             let next = page.next_page_token;
-            for epic in page.issues {
-                epics.insert(epic.key, epic.fields.summary);
-            }
+            rows.extend(page.issues);
             match next {
                 Some(next) if more => token = Some(next),
                 _ => break,
             }
         }
-        Ok(epics)
+        Ok(rows)
+    }
+
+    async fn read_picks(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        what: PickWhat,
+    ) -> Result<PickAnswer, JiraError> {
+        let picks = match what {
+            PickWhat::Assignable { project, text } => {
+                people_picks(&api.assignable_people(&project, text.as_deref()).await?)
+            }
+            PickWhat::People { text } => people_picks(&api.find_people(&text).await?),
+            PickWhat::Labels { prefix } => label_picks(&api.labels(prefix.as_deref()).await?),
+            PickWhat::Epics { project, types } => {
+                let query = IssueQuery::new(&project, &types, Scope::OpenEpics);
+                epic_picks(&self.search_all(api, &query).await?)
+            }
+            PickWhat::Sprints { project } => {
+                let boards = api.project_boards(&project).await?;
+                let Some(board) = boards.first().filter(|board| board.kind == "scrum") else {
+                    return Ok(PickAnswer::NoBoard);
+                };
+                match api.board_sprints(board.id).await {
+                    Ok(sprints) => sprint_picks(&sprints),
+                    Err(error) if error.status_code() == Some(400) => {
+                        return Ok(PickAnswer::NoBoard);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        Ok(PickAnswer::Picks(picks))
     }
 
     async fn issues_page(&self, request: &PageRequest) -> Result<IssuesPage, JiraError> {

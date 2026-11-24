@@ -48,6 +48,17 @@ pub fn rank_field(id: &str, name: &str, custom: &str) -> CreateField {
     }
 }
 
+fn allowed(options: &[(&str, &str)], with_value: bool) -> Vec<jira_api::AllowedValue> {
+    options
+        .iter()
+        .map(|(id, label)| jira_api::AllowedValue {
+            id: (*id).to_string(),
+            name: Some((*label).to_string()),
+            value: with_value.then(|| (*label).to_string()),
+        })
+        .collect()
+}
+
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
 
 fn schema_of(id: &str, suffix: &str, kind: &str) -> FieldSchema {
@@ -87,15 +98,94 @@ pub fn choice_field(
         schema: schema_of(id, suffix, kind),
         required,
         has_default_value: default.is_some(),
-        allowed_values: options
-            .iter()
-            .map(|(id, label)| jira_api::AllowedValue {
-                id: (*id).to_string(),
-                name: Some((*label).to_string()),
-                value: Some((*label).to_string()),
-            })
-            .collect(),
+        allowed_values: allowed(options, true),
         default_value: default.map(|id| serde_json::json!({ "id": id })),
         ..create_field(id, name, required)
     }
+}
+
+fn typed_field(
+    id: &str,
+    name: &str,
+    required: bool,
+    schema: FieldSchema,
+    options: &[(&str, &str)],
+) -> CreateField {
+    CreateField {
+        schema,
+        allowed_values: allowed(options, false),
+        ..create_field(id, name, required)
+    }
+}
+
+pub fn assignee_field(required: bool) -> CreateField {
+    let schema = FieldSchema {
+        system: Some("assignee".to_string()),
+        kind: Some("user".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field("assignee", "Assignee", required, schema, &[])
+}
+
+pub fn person_field(id: &str, name: &str, required: bool) -> CreateField {
+    let schema = FieldSchema {
+        custom: Some(format!("{CFT}userpicker")),
+        kind: Some("user".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field(id, name, required, schema, &[])
+}
+
+pub fn people_field(id: &str, name: &str) -> CreateField {
+    let schema = FieldSchema {
+        custom: Some(format!("{CFT}multiuserpicker")),
+        kind: Some("array".to_string()),
+        items: Some("user".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field(id, name, false, schema, &[])
+}
+
+pub fn labels_field() -> CreateField {
+    let schema = FieldSchema {
+        system: Some("labels".to_string()),
+        kind: Some("array".to_string()),
+        items: Some("string".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field("labels", "Labels", false, schema, &[])
+}
+
+pub fn options_field(
+    system: &str,
+    name: &str,
+    items: &str,
+    options: &[(&str, &str)],
+) -> CreateField {
+    let schema = FieldSchema {
+        system: Some(system.to_string()),
+        kind: Some("array".to_string()),
+        items: Some(items.to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field(system, name, false, schema, options)
+}
+
+pub fn parent_field(required: bool) -> CreateField {
+    let schema = FieldSchema {
+        system: Some("parent".to_string()),
+        kind: Some("issuelink".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field("parent", "Parent", required, schema, &[])
+}
+
+pub fn sprint_field(required: bool) -> CreateField {
+    let schema = FieldSchema {
+        custom: Some("com.pyxis.greenhopper.jira:gh-sprint".to_string()),
+        kind: Some("array".to_string()),
+        items: Some("json".to_string()),
+        ..FieldSchema::default()
+    };
+    typed_field("customfield_10000", "Sprint", required, schema, &[])
 }

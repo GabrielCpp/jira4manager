@@ -7,6 +7,7 @@ pub mod groups;
 pub mod highlight;
 pub mod issues;
 pub mod messages;
+pub mod pick_list;
 pub mod picker;
 pub mod projects;
 pub mod session;

@@ -118,6 +118,7 @@ pub enum FieldControl {
     Picker {
         multi: bool,
         text: String,
+        detail: Option<String>,
         open: bool,
     },
     Radio(Vec<OptionView>),
@@ -135,6 +136,7 @@ pub enum FieldControl {
 pub struct ListRowView {
     pub token: String,
     pub label: String,
+    pub detail: Option<String>,
     pub chosen: bool,
     pub highlighted: bool,
 }
@@ -147,6 +149,17 @@ pub struct ListView {
     pub search_label: String,
     pub rows: Vec<ListRowView>,
     pub nothing: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub spaces: Option<String>,
+    pub footer: Option<ListFooter>,
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListFooter {
+    pub text: String,
+    pub clear: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,6 +515,8 @@ pub enum Intent {
     SetCreateListSearch {
         text: String,
     },
+    RetryCreateList,
+    ClearCreateList,
     MoveCreateListHighlight {
         down: bool,
     },

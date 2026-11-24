@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
 
-use jira_api::{CreateField, IssueType, NewIssue, Priority, TypeStatuses};
+use jira_api::{
+    CreateField, IssueType, Myself, NewIssue, ParentFields, ParentRef, Priority, TypeStatuses,
+};
 
 use crate::copy;
-use crate::state::field_kind::{FieldKind, RANK_SCHEMA, kind_of};
-use crate::state::field_value::{Entry, Held, reconcile, valid_date, valid_number};
+use crate::state::field_kind::{FieldKind, RANK_SCHEMA, is_assignee, kind_of};
+use crate::state::field_value::{Entry, Held, Pick, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
 use crate::state::highlight;
+use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, Rows, Source, label_rows, narrow};
 
 pub const NONE_TOKEN: &str = "none";
+pub const NEW_LABEL_TOKEN: &str = " new label";
 pub const SUMMARY_TARGET: &str = "summary";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,12 +20,37 @@ pub struct OptionList {
     pub field: String,
     pub search: String,
     pub highlight: Option<String>,
+    pub serial: u64,
+    pub moved: bool,
+    pub rows: Rows,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRow {
     pub token: String,
     pub label: String,
+    pub detail: Option<String>,
+    pub pick: Option<Pick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListState {
+    Rows,
+    Loading,
+    Failed(String),
+    Empty,
+    NoMatches,
+    Hint,
+    NoBoard,
+    Spaces,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Sent {
+    pub assignee: Option<Myself>,
+    pub labels: Vec<String>,
+    pub parent: Option<ParentRef>,
+    pub sprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +102,8 @@ pub struct CreateDialog {
     pub values_revision: u64,
     pub focus: Option<(u64, String)>,
     focus_serial: u64,
+    list_reads: u64,
+    epic_types: Vec<String>,
 }
 
 impl CreateDialog {
@@ -99,10 +130,17 @@ impl CreateDialog {
             values_revision: 0,
             focus: None,
             focus_serial: 0,
+            list_reads: 0,
+            epic_types: Vec::new(),
         }
     }
 
     pub fn offer(&mut self, types: Vec<IssueType>) {
+        self.epic_types = types
+            .iter()
+            .filter(|kind| kind.hierarchy_level == Some(1))
+            .map(|kind| kind.id.clone())
+            .collect();
         let offered: Vec<IssueType> = types.into_iter().filter(is_standard).collect();
         self.chosen = offered.first().map(|kind| kind.id.clone());
         self.types = Load::Ready(offered);
@@ -271,7 +309,10 @@ impl CreateDialog {
             return None;
         };
         match kind {
-            BoardKind::Scrum => Some(copy::landing_backlog(&self.project_key)),
+            BoardKind::Scrum => Some(match self.chosen_sprint() {
+                Some(sprint) => copy::landing_sprint(&self.project_key, &sprint.label),
+                None => copy::landing_backlog(&self.project_key),
+            }),
             BoardKind::Kanban => self
                 .landing_status()
                 .map(|status| copy::landing_starts(&self.project_key, &status.name)),
@@ -427,38 +468,157 @@ impl CreateDialog {
         self.marks.remove(id);
     }
 
+    fn list_context(&self) -> Option<(&OptionList, &CreateField, FieldKind)> {
+        let list = self.list.as_ref()?;
+        let (field, kind) = self.field(&list.field)?;
+        Some((list, field, kind))
+    }
+
+    fn clearing_label(field: &CreateField, kind: FieldKind) -> Option<&'static str> {
+        if field.required {
+            return None;
+        }
+        match kind {
+            FieldKind::Person if is_assignee(&field.schema) => Some(copy::UNASSIGNED),
+            FieldKind::Priority | FieldKind::Select | FieldKind::Person => Some(copy::NONE),
+            FieldKind::Parent => Some(copy::NO_EPIC),
+            FieldKind::Sprint => Some(copy::BACKLOG),
+            _ => None,
+        }
+    }
+
     #[must_use]
-    pub fn list_rows(&self) -> Vec<ListRow> {
-        let Some(list) = &self.list else {
+    pub fn clearing_text(&self, id: &str) -> Option<&'static str> {
+        let (field, kind) = self.field(id)?;
+        Self::clearing_label(field, kind)
+    }
+
+    fn screen_rows(field: &CreateField, kind: FieldKind, needle: &str) -> Vec<ListRow> {
+        let mut rows: Vec<ListRow> = field
+            .allowed_values
+            .iter()
+            .map(|value| ListRow {
+                token: value.id.clone(),
+                label: value.label().to_owned(),
+                detail: None,
+                pick: None,
+            })
+            .collect();
+        if kind == FieldKind::Components {
+            rows.sort_by_key(|row| row.label.to_lowercase());
+        }
+        let needle = needle.to_lowercase();
+        rows.retain(|row| row.label.to_lowercase().contains(&needle));
+        rows
+    }
+
+    fn pick_row(pick: &Pick) -> ListRow {
+        ListRow {
+            token: pick.token.clone(),
+            label: pick.label.clone(),
+            detail: pick.detail.clone(),
+            pick: Some(pick.clone()),
+        }
+    }
+
+    fn chosen_rows(&self, field: &CreateField, kind: FieldKind) -> Vec<ListRow> {
+        let Some(held) = self.held(&field.field_id) else {
             return Vec::new();
         };
-        let Some((field, kind)) = self.field(&list.field) else {
+        if kind.is_set() {
+            return Self::screen_rows(field, kind, "")
+                .into_iter()
+                .filter(|row| held.ticked().contains(&row.token))
+                .collect();
+        }
+        held.picked().into_iter().map(Self::pick_row).collect()
+    }
+
+    fn body_rows(&self, list: &OptionList, field: &CreateField, kind: FieldKind) -> Vec<ListRow> {
+        match &list.rows {
+            Rows::Loading | Rows::Hint | Rows::NoBoard => Vec::new(),
+            Rows::Failed(_) => self.chosen_rows(field, kind),
+            Rows::Screen => Self::screen_rows(field, kind, &list.search),
+            Rows::Ready(picks) => match kind {
+                FieldKind::Labels => {
+                    let ticked: Vec<Pick> = self
+                        .held(&field.field_id)
+                        .map(|held| held.picked().into_iter().cloned().collect())
+                        .unwrap_or_default();
+                    let found = label_rows(picks, &ticked, &list.search);
+                    let mut rows: Vec<ListRow> = found.rows.iter().map(Self::pick_row).collect();
+                    if let Some(text) = found.create {
+                        rows.push(ListRow {
+                            token: NEW_LABEL_TOKEN.to_owned(),
+                            label: copy::create_label(&text),
+                            detail: None,
+                            pick: Some(Pick::label(&text)),
+                        });
+                    }
+                    rows
+                }
+                FieldKind::Parent | FieldKind::Sprint => narrow(picks, &list.search)
+                    .iter()
+                    .map(Self::pick_row)
+                    .collect(),
+                _ => picks.iter().map(Self::pick_row).collect(),
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn list_rows(&self) -> Vec<ListRow> {
+        let Some((list, field, kind)) = self.list_context() else {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        if kind.is_single() && !field.required {
+        if list.search.is_empty()
+            && let Some(label) = Self::clearing_label(field, kind)
+        {
             rows.push(ListRow {
                 token: NONE_TOKEN.to_owned(),
-                label: copy::NONE.to_owned(),
+                label: label.to_owned(),
+                detail: None,
+                pick: None,
             });
         }
-        rows.extend(field.allowed_values.iter().map(|value| ListRow {
-            token: value.id.clone(),
-            label: value.label().to_owned(),
-        }));
-        let needle = list.search.to_lowercase();
-        rows.retain(|row| {
-            if row.token == NONE_TOKEN {
-                needle.is_empty()
-            } else {
-                row.label.to_lowercase().contains(&needle)
-            }
-        });
+        rows.extend(self.body_rows(list, field, kind));
         rows
+    }
+
+    #[must_use]
+    pub fn list_state(&self) -> Option<ListState> {
+        let (list, field, kind) = self.list_context()?;
+        Some(match &list.rows {
+            Rows::Loading => ListState::Loading,
+            Rows::Failed(text) => ListState::Failed(text.clone()),
+            Rows::Hint => ListState::Hint,
+            Rows::NoBoard => ListState::NoBoard,
+            Rows::Screen | Rows::Ready(_) => {
+                if kind == FieldKind::Labels && list.search.contains(char::is_whitespace) {
+                    ListState::Spaces
+                } else if !self.body_rows(list, field, kind).is_empty() {
+                    ListState::Rows
+                } else if list.search.is_empty() {
+                    ListState::Empty
+                } else {
+                    ListState::NoMatches
+                }
+            }
+        })
     }
 
     fn list_tokens(&self) -> Vec<String> {
         self.list_rows().into_iter().map(|row| row.token).collect()
+    }
+
+    #[must_use]
+    pub fn ticked_count(&self, id: &str) -> usize {
+        self.held(id).map_or(0, |held| match &held.entry {
+            Entry::Set(ids) => ids.len(),
+            Entry::Many(picks) => picks.len(),
+            Entry::Choice(_) | Entry::Text(_) | Entry::One(_) => 0,
+        })
     }
 
     fn current_token(&self, id: &str) -> Option<String> {
@@ -471,46 +631,142 @@ impl CreateDialog {
                 .iter()
                 .find(|value| ids.contains(&value.id))
                 .map(|value| value.id.clone()),
-            Entry::Choice(None) | Entry::Text(_) => None,
+            Entry::One(Some(pick)) => Some(pick.token.clone()),
+            Entry::Many(picks) => picks.first().map(|pick| pick.token.clone()),
+            Entry::Choice(None) | Entry::Text(_) | Entry::One(None) => None,
         }
     }
 
-    pub fn open_list(&mut self, id: &str) {
-        if self.list.as_ref().is_some_and(|list| list.field == id) {
-            return;
+    fn plan_read(&self, source: Source, text: &str) -> (Rows, Option<PickWhat>) {
+        let project = self.project_key.clone();
+        match source {
+            Source::Screen => (Rows::Screen, None),
+            Source::Assignable => (
+                Rows::Loading,
+                Some(PickWhat::Assignable {
+                    project,
+                    text: (!text.is_empty()).then(|| text.to_owned()),
+                }),
+            ),
+            Source::People if text.is_empty() => (Rows::Hint, None),
+            Source::People => (
+                Rows::Loading,
+                Some(PickWhat::People {
+                    text: text.to_owned(),
+                }),
+            ),
+            Source::Labels if text.contains(char::is_whitespace) => (Rows::Ready(Vec::new()), None),
+            Source::Labels => (
+                Rows::Loading,
+                Some(PickWhat::Labels {
+                    prefix: (!text.is_empty()).then(|| text.to_owned()),
+                }),
+            ),
+            Source::Epics if self.epic_types.is_empty() => (Rows::Ready(Vec::new()), None),
+            Source::Epics => (
+                Rows::Loading,
+                Some(PickWhat::Epics {
+                    project,
+                    types: self.epic_types.clone(),
+                }),
+            ),
+            Source::Sprints => (Rows::Loading, Some(PickWhat::Sprints { project })),
         }
-        let Some(kind) = self.editable(id).map(|(_, kind)| kind) else {
+    }
+
+    fn list_source(&self) -> Option<Source> {
+        let (_, field, kind) = self.list_context()?;
+        Some(Source::of(kind, is_assignee(&field.schema)))
+    }
+
+    fn settle_highlight(&mut self, prefer_current: bool) {
+        let Some(list) = self.list.as_ref() else {
             return;
         };
-        if !kind.has_list() {
-            return;
-        }
-        self.list = Some(OptionList {
-            field: id.to_owned(),
-            search: String::new(),
-            highlight: None,
-        });
-        let current = self.current_token(id);
+        let current = if prefer_current {
+            self.current_token(&list.field)
+        } else {
+            list.highlight.clone()
+        };
         let highlighted = highlight::settle(&self.list_tokens(), current.as_deref());
         if let Some(list) = self.list.as_mut() {
             list.highlight = highlighted;
         }
+    }
+
+    fn restart_read(&mut self, text: &str) -> Option<PickRead> {
+        let source = self.list_source()?;
+        let (rows, what) = self.plan_read(source, text);
+        self.list_reads += 1;
+        let serial = self.list_reads;
+        let list = self.list.as_mut()?;
+        list.rows = rows;
+        list.serial = serial;
+        self.settle_highlight(false);
+        what.map(|what| PickRead { serial, what })
+    }
+
+    pub fn open_list(&mut self, id: &str) -> Option<PickRead> {
+        if self.list.as_ref().is_some_and(|list| list.field == id) {
+            return None;
+        }
+        let (kind, assignee) = self
+            .editable(id)
+            .map(|(field, kind)| (kind, is_assignee(&field.schema)))?;
+        if !kind.has_list() {
+            return None;
+        }
+        let (rows, what) = self.plan_read(Source::of(kind, assignee), "");
+        self.list_reads += 1;
+        let serial = self.list_reads;
+        self.list = Some(OptionList {
+            field: id.to_owned(),
+            search: String::new(),
+            highlight: None,
+            serial,
+            moved: false,
+            rows,
+        });
+        self.settle_highlight(true);
+        what.map(|what| PickRead { serial, what })
     }
 
     pub fn close_list(&mut self) {
         self.list = None;
     }
 
-    pub fn set_list_search(&mut self, text: String) {
-        let Some(list) = self.list.as_mut() else {
+    pub fn set_list_search(&mut self, text: &str) -> Option<PickRead> {
+        let source = self.list_source()?;
+        let list = self.list.as_mut()?;
+        text.clone_into(&mut list.search);
+        list.moved = false;
+        if source.reads_by_text() {
+            return self.restart_read(text);
+        }
+        self.settle_highlight(false);
+        None
+    }
+
+    pub fn retry_list(&mut self) -> Option<PickRead> {
+        let list = self.list.as_ref()?;
+        if !matches!(list.rows, Rows::Failed(_)) {
+            return None;
+        }
+        let text = list.search.clone();
+        self.restart_read(&text)
+    }
+
+    pub fn hold_rows(&mut self, serial: u64, answer: Result<PickAnswer, String>) {
+        let Some(list) = self.list.as_mut().filter(|list| list.serial == serial) else {
             return;
         };
-        list.search = text;
-        let current = list.highlight.clone();
-        let highlighted = highlight::settle(&self.list_tokens(), current.as_deref());
-        if let Some(list) = self.list.as_mut() {
-            list.highlight = highlighted;
-        }
+        list.rows = match answer {
+            Ok(PickAnswer::Picks(picks)) => Rows::Ready(picks),
+            Ok(PickAnswer::NoBoard) => Rows::NoBoard,
+            Err(text) => Rows::Failed(text),
+        };
+        let prefer = !list.moved;
+        self.settle_highlight(prefer);
     }
 
     pub fn move_list_highlight(&mut self, down: bool) {
@@ -520,6 +776,7 @@ impl CreateDialog {
         };
         if let Some(token) = highlight::moved(&tokens, list.highlight.as_deref(), down) {
             list.highlight = Some(token);
+            list.moved = true;
         }
     }
 
@@ -530,25 +787,164 @@ impl CreateDialog {
         self.choose_row(&token);
     }
 
-    pub fn choose_row(&mut self, token: &str) {
-        let Some(field) = self.list.as_ref().map(|list| list.field.clone()) else {
+    pub fn choose_pick(&mut self, id: &str, pick: Option<Pick>) {
+        let Some((_, kind)) = self.editable(id) else {
             return;
         };
-        if !self.list_tokens().iter().any(|own| own == token) {
+        if !kind.is_one() {
             return;
         }
-        let multi = self
-            .field(&field)
-            .is_some_and(|(_, kind)| kind == FieldKind::MultiSelect);
-        if multi {
-            self.toggle(&field, token);
-            if let Some(list) = self.list.as_mut() {
-                list.highlight = Some(token.to_owned());
-            }
+        self.values.insert(
+            id.to_owned(),
+            Held {
+                kind,
+                entry: Entry::One(pick),
+                touched: true,
+            },
+        );
+        self.marks.remove(id);
+    }
+
+    pub fn toggle_pick(&mut self, id: &str, pick: Pick) {
+        let Some((_, kind)) = self.editable(id) else {
+            return;
+        };
+        if !kind.is_many() {
+            return;
+        }
+        let mut picks: Vec<Pick> = self
+            .held(id)
+            .map(|held| held.picked().into_iter().cloned().collect())
+            .unwrap_or_default();
+        if let Some(at) = picks.iter().position(|own| own.token == pick.token) {
+            picks.remove(at);
         } else {
-            self.choose(&field, Some(token));
+            picks.push(pick);
+        }
+        self.values.insert(
+            id.to_owned(),
+            Held {
+                kind,
+                entry: Entry::Many(picks),
+                touched: true,
+            },
+        );
+        self.marks.remove(id);
+    }
+
+    pub fn clear_list(&mut self) {
+        let Some(id) = self.list.as_ref().map(|list| list.field.clone()) else {
+            return;
+        };
+        let Some((_, kind)) = self.editable(&id) else {
+            return;
+        };
+        let entry = if kind.is_many() {
+            Entry::Many(Vec::new())
+        } else if kind.is_set() {
+            Entry::Set(Vec::new())
+        } else {
+            return;
+        };
+        self.values.insert(
+            id.clone(),
+            Held {
+                kind,
+                entry,
+                touched: true,
+            },
+        );
+        self.marks.remove(&id);
+        self.settle_highlight(false);
+    }
+
+    pub fn choose_row(&mut self, token: &str) {
+        let Some(id) = self.list.as_ref().map(|list| list.field.clone()) else {
+            return;
+        };
+        let rows = self.list_rows();
+        let Some(row) = rows.iter().find(|row| row.token == token) else {
+            return;
+        };
+        let Some((_, kind)) = self.field(&id) else {
+            return;
+        };
+        if kind.is_one() {
+            self.choose_pick(&id, row.pick.clone());
+            self.list = None;
+        } else if kind.is_many() {
+            if let Some(pick) = row.pick.clone() {
+                self.toggle_pick(&id, pick);
+            }
+            self.keep_highlight(token);
+        } else if kind.multi_list() {
+            self.toggle(&id, token);
+            self.keep_highlight(token);
+        } else {
+            self.choose(&id, Some(token));
             self.list = None;
         }
+    }
+
+    fn keep_highlight(&mut self, token: &str) {
+        if let Some(list) = self.list.as_mut() {
+            list.highlight = Some(token.to_owned());
+        }
+    }
+
+    fn chosen_sprint(&self) -> Option<&Pick> {
+        let field = self
+            .screen()
+            .iter()
+            .filter(|field| listed(field))
+            .find(|field| kind_of(&field.schema) == FieldKind::Sprint)?;
+        self.held(&field.field_id)?.picked().into_iter().next()
+    }
+
+    #[must_use]
+    pub fn sent(&self, issue: &NewIssue) -> Sent {
+        let carried = |id: &str| {
+            issue
+                .values
+                .iter()
+                .any(|(own, value)| own == id && !value.is_null())
+        };
+        let mut sent = Sent::default();
+        for field in self.screen().iter().filter(|field| listed(field)) {
+            let kind = kind_of(&field.schema);
+            if !carried(&field.field_id) {
+                continue;
+            }
+            let Some(held) = self.held(&field.field_id) else {
+                continue;
+            };
+            let picks = held.picked();
+            match kind {
+                FieldKind::Person if is_assignee(&field.schema) => {
+                    sent.assignee = picks.first().map(|pick| Myself {
+                        account_id: pick.token.clone(),
+                        display_name: pick.label.clone(),
+                    });
+                }
+                FieldKind::Labels => {
+                    sent.labels = picks.iter().map(|pick| pick.token.clone()).collect();
+                }
+                FieldKind::Parent => {
+                    sent.parent = picks.first().map(|pick| ParentRef {
+                        key: pick.token.clone(),
+                        fields: Some(ParentFields {
+                            summary: pick.summary().to_owned(),
+                            status: None,
+                        }),
+                    });
+                }
+                FieldKind::Sprint => {
+                    sent.sprint = picks.first().map(|pick| pick.label.clone());
+                }
+                _ => {}
+            }
+        }
+        sent
     }
 
     #[must_use]

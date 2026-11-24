@@ -2,12 +2,12 @@ use jira_api::{CreateField, JiraError};
 use serde_json::json;
 
 use super::create::{
-    answer_landing, answer_screen, answer_types, board, created, creates, fail_with, generation,
-    press, read_of, refused, sent_create, submit, typed, types, view,
+    answer_screen, created, creates, fail_with, field_row, open, press, read_of, refused,
+    screen_of, sent_create, submit, switch, typed, view,
 };
-use super::{flow, main, settled};
+use super::main;
 use crate::app_model::AppModel;
-use crate::snapshot::{CreateView, FieldControl, FieldRow, Intent};
+use crate::snapshot::{CreateView, FieldControl, Intent};
 use crate::test_rows::{choice_field, create_field, scalar_field};
 
 const PRIORITIES: [(&str, &str); 3] = [("1", "Highest"), ("2", "High"), ("3", "Medium")];
@@ -119,23 +119,8 @@ fn assignee() -> CreateField {
     field
 }
 
-fn lead() -> Vec<CreateField> {
-    vec![
-        create_field("summary", "Summary", true),
-        create_field("issuetype", "Issue Type", true),
-        create_field("project", "Project", true),
-        create_field("description", "Description", false),
-    ]
-}
-
-fn screen(fields: Vec<CreateField>) -> Vec<CreateField> {
-    let mut all = lead();
-    all.extend(fields);
-    all
-}
-
 fn full() -> Vec<CreateField> {
-    screen(vec![
+    screen_of(vec![
         priority(Some("3")),
         severity(false),
         regions(),
@@ -149,33 +134,6 @@ fn full() -> Vec<CreateField> {
         root_cause(),
         assignee(),
     ])
-}
-
-fn open(fields: Vec<CreateField>) -> (AppModel, u64) {
-    let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
-    let (_, read) = read_of(&answer_types(&mut model, generation, types()));
-    answer_screen(&mut model, generation, read, fields);
-    answer_landing(&mut model, generation, Ok(board("scrum")), Ok(flow()));
-    (model, generation)
-}
-
-fn switch(model: &mut AppModel, generation: u64, id: &str, fields: Vec<CreateField>) {
-    let (_, read) = read_of(&press(
-        model,
-        Intent::ChooseCreateType { id: id.to_owned() },
-    ));
-    answer_screen(model, generation, read, fields);
-}
-
-fn row(model: &AppModel, id: &str) -> FieldRow {
-    view(model)
-        .fields
-        .unwrap()
-        .rows
-        .into_iter()
-        .find(|row| row.id == id)
-        .unwrap()
 }
 
 fn text(model: &mut AppModel, id: &str, value: &str) {
@@ -222,14 +180,14 @@ fn search(model: &mut AppModel, text: &str) {
 }
 
 fn picker_text(model: &AppModel, id: &str) -> String {
-    match row(model, id).control {
+    match field_row(model, id).control {
         FieldControl::Picker { text, .. } => text,
         other => panic!("not a picker: {other:?}"),
     }
 }
 
 fn line_text(model: &AppModel, id: &str) -> String {
-    match row(model, id).control {
+    match field_row(model, id).control {
         FieldControl::Line { text, .. } | FieldControl::Paragraph { text } => text,
         other => panic!("not a text control: {other:?}"),
     }
@@ -258,7 +216,7 @@ fn sent(model: &mut AppModel) -> Vec<(String, serde_json::Value)> {
 }
 
 #[test]
-fn each_kind_draws_its_control_and_a_sibling_row_stays_bare() {
+fn each_kind_draws_its_control_and_a_person_gets_a_picker() {
     let (model, _) = open(full());
     let kinds: Vec<(String, &str)> = view(&model)
         .fields
@@ -293,7 +251,7 @@ fn each_kind_draws_its_control_and_a_sibling_row_stays_bare() {
             ("Runbook".to_owned(), "line"),
             ("Acceptance criteria".to_owned(), "paragraph"),
             ("Root cause".to_owned(), "locked"),
-            ("Assignee".to_owned(), "bare"),
+            ("Assignee".to_owned(), "picker"),
         ]
     );
 }
@@ -309,7 +267,7 @@ fn an_unseen_custom_field_of_a_supported_kind_gets_the_same_control_and_value() 
         &[("51", "Local"), ("52", "Global")],
         None,
     );
-    let (mut model, _) = open(screen(vec![blast]));
+    let (mut model, _) = open(screen_of(vec![blast]));
     choose(&mut model, "customfield_19999", Some("52"));
     assert_eq!(picker_text(&model, "customfield_19999"), "Global");
     assert_eq!(
@@ -329,11 +287,12 @@ fn defaults_start_chosen_and_are_sent_while_a_screen_without_one_starts_empty() 
         [
             ("priority".to_owned(), json!({"id": "3"})),
             ("customfield_10012".to_owned(), json!({"value": "Routine"})),
+            ("assignee".to_owned(), serde_json::Value::Null),
         ]
     );
-    let (mut bare, _) = open(screen(vec![priority(None), escalation(true, None)]));
+    let (mut bare, _) = open(screen_of(vec![priority(None), escalation(true, None)]));
     assert_eq!(picker_text(&bare, "priority"), "None");
-    let FieldControl::Radio(options) = row(&bare, "customfield_10012").control else {
+    let FieldControl::Radio(options) = field_row(&bare, "customfield_10012").control else {
         panic!("not a radio");
     };
     assert!(options.iter().all(|option| !option.chosen), "{options:?}");
@@ -373,6 +332,7 @@ fn a_filled_form_sends_each_kind_in_the_shape_jira_takes_in_the_screens_order() 
             "customfield_10014",
             "customfield_10015",
             "customfield_10007",
+            "assignee",
         ]
     );
     assert_eq!(values[0].1, json!({"id": "2"}));
@@ -388,10 +348,11 @@ fn a_filled_form_sends_each_kind_in_the_shape_jira_takes_in_the_screens_order() 
     assert_eq!(values[7].1, json!("OPS-4412"));
     assert_eq!(values[8].1, json!("https://wiki.example.com/r"));
     assert_eq!(values[9].1["content"][0]["type"], "heading");
+    assert_eq!(values[10].1, serde_json::Value::Null);
 }
 
 #[test]
-fn a_locked_and_a_sibling_field_send_nothing_and_a_choice_never_takes_a_foreign_option() {
+fn a_locked_field_sends_nothing_a_person_takes_no_text_and_a_choice_never_takes_a_foreign_option() {
     let (mut model, _) = open(full());
     text(&mut model, "customfield_10008", "x");
     text(&mut model, "assignee", "x");
@@ -400,7 +361,7 @@ fn a_locked_and_a_sibling_field_send_nothing_and_a_choice_never_takes_a_foreign_
     assert_eq!(picker_text(&model, "priority"), "Medium");
     assert_eq!(picker_text(&model, "customfield_10011"), "");
     let ids: Vec<String> = sent(&mut model).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(ids, ["priority", "customfield_10012"]);
+    assert_eq!(ids, ["priority", "customfield_10012", "assignee"]);
 }
 
 #[test]
@@ -415,12 +376,15 @@ fn empty_none_blank_and_spaces_only_values_are_left_out() {
     text(&mut model, "customfield_10007", " \n ");
     toggle(&mut model, "customfield_10011", "21");
     toggle(&mut model, "customfield_10011", "21");
-    assert_eq!(sent(&mut model), vec![]);
+    assert_eq!(
+        sent(&mut model),
+        [("assignee".to_owned(), serde_json::Value::Null)]
+    );
 }
 
 #[test]
 fn none_is_offered_only_for_a_field_that_is_not_required_and_never_for_a_set() {
-    let (mut model, _) = open(screen(vec![
+    let (mut model, _) = open(screen_of(vec![
         priority(Some("3")),
         severity(true),
         escalation(true, None),
@@ -431,7 +395,7 @@ fn none_is_offered_only_for_a_field_that_is_not_required_and_never_for_a_set() {
     assert_eq!(picker_text(&model, "customfield_10005"), "S2 Major");
     choose(&mut model, "customfield_10012", Some("33"));
     choose(&mut model, "customfield_10012", None);
-    let FieldControl::Radio(options) = row(&model, "customfield_10012").control else {
+    let FieldControl::Radio(options) = field_row(&model, "customfield_10012").control else {
         panic!("not a radio");
     };
     assert_eq!(options.len(), 3, "a required radio offers no None");
@@ -453,9 +417,9 @@ fn none_is_offered_only_for_a_field_that_is_not_required_and_never_for_a_set() {
 
 #[test]
 fn a_radio_that_is_not_required_starts_at_none_and_choosing_one_clears_the_others() {
-    let (mut model, _) = open(screen(vec![escalation(false, None)]));
+    let (mut model, _) = open(screen_of(vec![escalation(false, None)]));
     let chosen = |model: &AppModel| -> Vec<String> {
-        let FieldControl::Radio(options) = row(model, "customfield_10012").control else {
+        let FieldControl::Radio(options) = field_row(model, "customfield_10012").control else {
             panic!("not a radio");
         };
         options
@@ -475,9 +439,9 @@ fn a_radio_that_is_not_required_starts_at_none_and_choosing_one_clears_the_other
 
 #[test]
 fn a_checkbox_set_checks_only_the_box_chosen() {
-    let (mut model, _) = open(screen(vec![browsers()]));
+    let (mut model, _) = open(screen_of(vec![browsers()]));
     toggle(&mut model, "customfield_10006", "41");
-    let FieldControl::Checkbox(options) = row(&model, "customfield_10006").control else {
+    let FieldControl::Checkbox(options) = field_row(&model, "customfield_10006").control else {
         panic!("not a checkbox");
     };
     let chosen: Vec<&str> = options
@@ -518,7 +482,7 @@ fn a_cleared_priority_opens_on_none_and_a_field_with_no_value_on_its_first_row()
     assert_eq!(highlighted(&view(&model)).as_deref(), Some("None"));
     open_list(&mut model, "customfield_10005");
     assert_eq!(highlighted(&view(&model)).as_deref(), Some("None"));
-    let (mut required, _) = open(screen(vec![severity(true)]));
+    let (mut required, _) = open(screen_of(vec![severity(true)]));
     open_list(&mut required, "customfield_10005");
     assert_eq!(
         highlighted(&view(&required)).as_deref(),
@@ -552,7 +516,7 @@ fn no_match_shows_no_matches_and_enter_chooses_nothing_and_a_none_row_needs_an_e
         &[],
         None,
     );
-    let (mut bare, _) = open(screen(vec![empty]));
+    let (mut bare, _) = open(screen_of(vec![empty]));
     open_list(&mut bare, "customfield_10005");
     assert_eq!(list_labels(&view(&bare)), ["None"]);
 }
@@ -605,7 +569,6 @@ fn a_list_refuses_to_open_for_a_radio_a_line_or_a_locked_field() {
         "customfield_10012",
         "customfield_10004",
         "customfield_10008",
-        "assignee",
     ] {
         open_list(&mut model, id);
         assert!(view(&model).list.is_none(), "{id}");
@@ -660,14 +623,14 @@ fn an_invalid_number_and_date_mark_every_field_at_once_and_send_nothing() {
     assert_eq!(shown.error, None);
     assert_eq!(shown.mark, None);
     assert_eq!(
-        row(&model, "customfield_10004").mark.as_deref(),
+        field_row(&model, "customfield_10004").mark.as_deref(),
         Some("Story Points must be a number")
     );
     assert_eq!(
-        row(&model, "duedate").mark.as_deref(),
+        field_row(&model, "duedate").mark.as_deref(),
         Some("Due date must be a date as YYYY-MM-DD")
     );
-    assert_eq!(row(&model, "customfield_10014").mark, None);
+    assert_eq!(field_row(&model, "customfield_10014").mark, None);
     assert_eq!(shown.focus, Some((1, "customfield_10004".to_owned())));
 }
 
@@ -679,7 +642,7 @@ fn a_blank_summary_marks_beside_the_field_marks_and_takes_the_focus() {
     assert_eq!(creates(&cmds), 0);
     let shown = view(&model);
     assert!(shown.mark.is_some());
-    assert!(row(&model, "customfield_10004").mark.is_some());
+    assert!(field_row(&model, "customfield_10004").mark.is_some());
     assert_eq!(shown.focus, Some((1, "summary".to_owned())));
 }
 
@@ -690,7 +653,11 @@ fn the_number_and_date_tables_are_checked_only_on_create() {
         "1e5", "1,5", "1 000", "+5", ".5", "5.", "NaN", "0x10", "-", "1.2.3",
     ] {
         text(&mut model, "customfield_10004", bad);
-        assert_eq!(row(&model, "customfield_10004").mark, None, "typing {bad}");
+        assert_eq!(
+            field_row(&model, "customfield_10004").mark,
+            None,
+            "typing {bad}"
+        );
         typed(&mut model, "Fix", "");
         assert_eq!(creates(&submit(&mut model)), 0, "{bad}");
     }
@@ -730,28 +697,28 @@ fn a_mark_goes_away_on_an_edit_of_that_field_and_on_any_switch() {
     typed(&mut model, "Fix", "");
     submit(&mut model);
     text(&mut model, "customfield_10004", "5");
-    assert_eq!(row(&model, "customfield_10004").mark, None);
-    assert!(row(&model, "duedate").mark.is_some());
+    assert_eq!(field_row(&model, "customfield_10004").mark, None);
+    assert!(field_row(&model, "duedate").mark.is_some());
     let (_, read) = read_of(&press(
         &mut model,
         Intent::ChooseCreateType { id: "2".to_owned() },
     ));
     assert_eq!(view(&model).fields.map(|list| list.rows.len()), None);
     answer_screen(&mut model, generation, read, full());
-    assert_eq!(row(&model, "duedate").mark, None);
+    assert_eq!(field_row(&model, "duedate").mark, None);
     assert_eq!(creates(&submit(&mut model)), 0);
-    assert!(row(&model, "duedate").mark.is_some());
+    assert!(field_row(&model, "duedate").mark.is_some());
 }
 
 #[test]
 fn a_switch_keeps_what_the_new_screen_holds_removes_the_rest_and_forgets_it() {
-    let task = screen(vec![
+    let task = screen_of(vec![
         priority(Some("3")),
         regions(),
         escalation(false, Some("31")),
         due(),
     ]);
-    let story = screen(vec![priority(Some("2")), escalation(true, None), due()]);
+    let story = screen_of(vec![priority(Some("2")), escalation(true, None), due()]);
     let (mut model, generation) = open(task.clone());
     toggle(&mut model, "customfield_10011", "22");
     choose(&mut model, "priority", None);
@@ -759,13 +726,13 @@ fn a_switch_keeps_what_the_new_screen_holds_removes_the_rest_and_forgets_it() {
     switch(&mut model, generation, "2", story);
     assert_eq!(picker_text(&model, "priority"), "None");
     assert_eq!(line_text(&model, "duedate"), "2026-12-01");
-    let FieldControl::Radio(options) = row(&model, "customfield_10012").control else {
+    let FieldControl::Radio(options) = field_row(&model, "customfield_10012").control else {
         panic!("not a radio");
     };
     assert!(options.iter().all(|option| !option.chosen));
     switch(&mut model, generation, "1", task);
     assert_eq!(picker_text(&model, "customfield_10011"), "");
-    let FieldControl::Radio(options) = row(&model, "customfield_10012").control else {
+    let FieldControl::Radio(options) = field_row(&model, "customfield_10012").control else {
         panic!("not a radio");
     };
     assert!(
@@ -777,12 +744,12 @@ fn a_switch_keeps_what_the_new_screen_holds_removes_the_rest_and_forgets_it() {
 
 #[test]
 fn an_untouched_field_takes_the_default_of_the_screen_that_answers() {
-    let (mut model, generation) = open(screen(vec![priority(Some("3"))]));
+    let (mut model, generation) = open(screen_of(vec![priority(Some("3"))]));
     switch(
         &mut model,
         generation,
         "2",
-        screen(vec![priority(Some("1"))]),
+        screen_of(vec![priority(Some("1"))]),
     );
     assert_eq!(picker_text(&model, "priority"), "Highest");
     choose(&mut model, "priority", Some("2"));
@@ -790,7 +757,7 @@ fn an_untouched_field_takes_the_default_of_the_screen_that_answers() {
         &mut model,
         generation,
         "1",
-        screen(vec![priority(Some("3"))]),
+        screen_of(vec![priority(Some("3"))]),
     );
     assert_eq!(picker_text(&model, "priority"), "High");
 }
@@ -815,11 +782,11 @@ fn a_kept_choice_the_new_screen_does_not_offer_is_removed_and_a_set_loses_only_t
         &[("11", "S1 Critical")],
         None,
     );
-    let (mut model, generation) = open(screen(vec![severity(false), regions()]));
+    let (mut model, generation) = open(screen_of(vec![severity(false), regions()]));
     choose(&mut model, "customfield_10005", Some("13"));
     toggle(&mut model, "customfield_10011", "21");
     toggle(&mut model, "customfield_10011", "23");
-    switch(&mut model, generation, "2", screen(vec![other, narrow]));
+    switch(&mut model, generation, "2", screen_of(vec![other, narrow]));
     assert_eq!(picker_text(&model, "customfield_10005"), "None");
     assert_eq!(picker_text(&model, "customfield_10011"), "EMEA");
 }
@@ -875,7 +842,7 @@ fn a_refusal_keeps_every_value_and_the_next_press_sends_the_same_body_once() {
 
 #[test]
 fn a_paragraph_with_a_table_is_sent_as_its_literal_text() {
-    let (mut model, _) = open(screen(vec![criteria()]));
+    let (mut model, _) = open(screen_of(vec![criteria()]));
     text(
         &mut model,
         "customfield_10007",
@@ -898,7 +865,7 @@ fn the_new_row_shows_the_priority_the_create_sent_or_none() {
         row.fields.priority.map(|priority| priority.name),
         Some("High".to_owned())
     );
-    let (mut bare, generation) = open(screen(vec![priority(None)]));
+    let (mut bare, generation) = open(screen_of(vec![priority(None)]));
     typed(&mut bare, "Fix login", "");
     submit(&mut bare);
     created(&mut bare, generation, "A-10");
@@ -913,7 +880,7 @@ fn the_create_sends_no_field_the_chosen_screen_lacks() {
         &mut model,
         generation,
         "2",
-        screen(vec![priority(Some("3"))]),
+        screen_of(vec![priority(Some("3"))]),
     );
     let ids: Vec<String> = sent(&mut model).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, ["priority"]);

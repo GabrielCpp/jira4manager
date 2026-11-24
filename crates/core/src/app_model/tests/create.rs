@@ -7,7 +7,7 @@ use super::{
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
 use crate::copy;
-use crate::snapshot::{CreateView, Intent, Screen};
+use crate::snapshot::{CreateView, FieldRow, Intent, Screen};
 use crate::test_rows::create_field;
 
 fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
@@ -126,6 +126,48 @@ pub(super) fn answer_landing(
         boards,
         statuses,
     });
+}
+
+fn lead() -> Vec<CreateField> {
+    vec![
+        create_field("summary", "Summary", true),
+        create_field("issuetype", "Issue Type", true),
+        create_field("project", "Project", true),
+        create_field("description", "Description", false),
+    ]
+}
+
+pub(super) fn screen_of(fields: Vec<CreateField>) -> Vec<CreateField> {
+    let mut all = lead();
+    all.extend(fields);
+    all
+}
+
+pub(super) fn open(fields: Vec<CreateField>) -> (AppModel, u64) {
+    let mut model = settled(&["A-1"]);
+    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let (_, read) = read_of(&answer_types(&mut model, generation, types()));
+    answer_screen(&mut model, generation, read, fields);
+    answer_landing(&mut model, generation, Ok(board("scrum")), Ok(flow()));
+    (model, generation)
+}
+
+pub(super) fn switch(model: &mut AppModel, generation: u64, id: &str, fields: Vec<CreateField>) {
+    let (_, read) = read_of(&press(
+        model,
+        Intent::ChooseCreateType { id: id.to_owned() },
+    ));
+    answer_screen(model, generation, read, fields);
+}
+
+pub(super) fn field_row(model: &AppModel, id: &str) -> FieldRow {
+    view(model)
+        .fields
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap()
 }
 
 pub(super) fn ready(model: &mut AppModel) -> u64 {
