@@ -198,6 +198,11 @@ shot 08-create-dialog
 
 timeout 20 "${xdo[@]}" key shift+Tab key Return
 sleep 2
+shot 08a-create-fields
+
+timeout 20 "${xdo[@]}" key Right
+sleep 3
+shot 08a-create-arrow-type
 timeout 20 "${xdo[@]}" key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
 sleep 1

@@ -675,7 +675,7 @@ struct Keys {
     shell: WeakEntity<Shell>,
     pane_open: bool,
     in_main: bool,
-    create_open: bool,
+    create: Option<CreateView>,
     filters_enabled: bool,
     tip_shown: bool,
 }
@@ -685,8 +685,8 @@ impl Keys {
         if !self.in_main {
             return;
         }
-        if self.create_open {
-            self.press_in_dialog(keystroke, cx);
+        if self.create.is_some() {
+            self.press_in_dialog(keystroke, window, cx);
             return;
         }
         if keystroke.modifiers.modified() {
@@ -708,7 +708,16 @@ impl Keys {
         self.press_on_list(keystroke, window, cx);
     }
 
-    fn press_in_dialog(&self, keystroke: &gpui::Keystroke, cx: &mut gpui::App) {
+    fn press_in_dialog(
+        &self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        if self.choose_by_arrow(keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let submit = keystroke.key == "enter"
             && (keystroke.modifiers.control || keystroke.modifiers.platform);
         if keystroke.key == "escape" {
@@ -719,6 +728,40 @@ impl Keys {
         if keystroke.key == "escape" || submit {
             cx.stop_propagation();
         }
+    }
+
+    fn choose_by_arrow(
+        &self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        const TYPE_PREFIX: &str = "create-type-";
+        let forward = match keystroke.key.as_str() {
+            "right" | "down" => true,
+            "left" | "up" => false,
+            _ => return false,
+        };
+        if keystroke.modifiers.modified() {
+            return false;
+        }
+        let Some(create) = &self.create else {
+            return false;
+        };
+        let Some(current) =
+            a11y::focused_id(window).and_then(|id| id.strip_prefix(TYPE_PREFIX).map(str::to_owned))
+        else {
+            return false;
+        };
+        if create.busy() {
+            return true;
+        }
+        if let Some(next) = create.neighbour(&current, forward) {
+            self.handle
+                .send(Intent::ChooseCreateType { id: next.clone() });
+            a11y::focus(&format!("{TYPE_PREFIX}{next}"), window, cx);
+        }
+        true
     }
 
     fn press_on_list(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
@@ -781,7 +824,7 @@ impl Render for Shell {
             shell: shell.clone(),
             pane_open: self.pane_open(),
             in_main: matches!(self.snapshot.screen, Screen::Main(_)),
-            create_open: self.create().is_some(),
+            create: self.create().cloned(),
             filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
             tip_shown: self.count_tip.shown(),
         };

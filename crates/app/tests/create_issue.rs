@@ -406,3 +406,257 @@ fn tab_and_shift_tab_stay_inside_the_dialog(cx: &mut TestAppContext) {
         assert!(wrapped, "{key} never wrapped to the type choice");
     }
 }
+
+fn type_id(ui: &mut Ui<'_>, name: &str) -> String {
+    ui.nodes()
+        .into_iter()
+        .find(|node| node.id.starts_with("create-type-") && node.label == name)
+        .unwrap()
+        .id
+}
+
+fn field_ids(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with("create-field-"))
+        .map(|node| node.id)
+        .collect()
+}
+
+fn reads(ui: &Ui<'_>) -> usize {
+    ui.rig.requests_of(Call::CreateFields).len()
+}
+
+#[gpui::test]
+fn the_first_types_screen_draws_with_its_header_and_required_marks(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+
+    assert_eq!(ui.label("create-line"), "CASE · Bug");
+    assert_eq!(
+        ui.label("create-fields-header"),
+        "Fields on the CASE create screen for a Bug · * required"
+    );
+    assert_eq!(ui.node("create-fields").role, Role::List);
+    let ids = field_ids(&mut ui);
+    assert_eq!(
+        ids.first().map(String::as_str),
+        Some("create-field-customfield_10005")
+    );
+    assert!(ids.contains(&"create-field-priority".to_owned()));
+    for owned in ["summary", "description", "issuetype", "project"] {
+        assert!(
+            !ui.has(&format!("create-field-{owned}")),
+            "{owned} is listed"
+        );
+    }
+    assert_eq!(
+        ui.label("create-field-customfield_10005"),
+        "Severity, required"
+    );
+    assert_eq!(ui.label("create-field-priority"), "Priority");
+    assert_eq!(ui.node("create-field-priority").role, Role::ListItem);
+}
+
+#[gpui::test]
+fn choosing_another_type_shows_that_types_own_list(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    let bug = field_ids(&mut ui);
+
+    choose(&mut ui, "Task");
+    ui.await_has("create-fields");
+
+    assert_eq!(ui.label("create-line"), "CASE · Task");
+    assert_eq!(
+        ui.label("create-fields-header"),
+        "Fields on the CASE create screen for a Task"
+    );
+    let task = field_ids(&mut ui);
+    assert_ne!(bug, task);
+    assert!(!ui.has("create-field-customfield_10005"));
+    assert!(ui.has("create-field-duedate"));
+}
+
+#[gpui::test]
+fn a_switch_keeps_summary_and_description_and_reads_again_on_each_choice(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    ui.type_text("Fix login");
+    ui.focus_create_description();
+    ui.type_text("Steps");
+    let first = reads(&ui);
+
+    choose(&mut ui, "Task");
+    choose(&mut ui, "Bug");
+    choose(&mut ui, "Bug");
+
+    assert_eq!(reads(&ui), first + 2);
+    assert_eq!(ui.create_summary_value(), "Fix login");
+    assert_eq!(ui.create_description_value(), "Steps");
+    assert_eq!(creates(&ui), 0);
+}
+
+#[gpui::test]
+fn a_held_read_replaces_the_list_with_the_loading_state_and_keeps_create_unavailable(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press("c");
+    ui.await_has("create-fields");
+    let held = fake.hold(Call::CreateFields);
+
+    choose(&mut ui, "Story");
+
+    assert_eq!(ui.label("create-line"), "CASE · Story");
+    assert!(ui.has("create-loading"));
+    assert!(!ui.has("create-fields"));
+    assert!(ui.node("create-submit").disabled);
+    ui.type_text("Typed while loading");
+    assert_eq!(ui.create_summary_value(), "Typed while loading");
+    held.release();
+    ui.settle();
+    assert!(!ui.has("create-loading"));
+    assert!(ui.has("create-fields"));
+    assert!(!ui.node("create-submit").disabled);
+}
+
+#[gpui::test]
+fn a_failed_read_shows_the_error_and_try_again_reads_the_same_type(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press("c");
+    ui.await_has("create-fields");
+    fake.fail_next(Call::CreateFields, jira_api::JiraError::Unreachable);
+
+    choose(&mut ui, "Story");
+    ui.settle();
+
+    assert!(ui.has("create-load-error"));
+    assert!(!ui.has("create-fields"));
+    assert!(ui.node("create-submit").disabled);
+    let before = reads(&ui);
+    ui.click("create-retry");
+    ui.settle();
+    assert_eq!(reads(&ui), before + 1);
+    assert!(!ui.has("create-load-error"));
+    assert_eq!(ui.label("create-line"), "CASE · Story");
+    assert!(ui.has("create-fields"));
+}
+
+#[gpui::test]
+fn arrow_keys_on_the_type_choice_choose_at_once_wrap_and_keep_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    let bug = type_id(&mut ui, "Bug");
+    let story = type_id(&mut ui, "Story");
+    let task = type_id(&mut ui, "Task");
+    ui.tab_to(&bug);
+    let start = reads(&ui);
+
+    ui.press("right");
+    assert_eq!(ui.label("create-line"), "CASE · Story");
+    assert_eq!(ui.focused_id().as_deref(), Some(story.as_str()));
+    ui.press("down");
+    assert_eq!(ui.label("create-line"), "CASE · Task");
+    assert_eq!(ui.focused_id().as_deref(), Some(task.as_str()));
+    ui.press("right");
+    assert_eq!(ui.label("create-line"), "CASE · Bug");
+    assert_eq!(ui.focused_id().as_deref(), Some(bug.as_str()));
+    ui.press("left");
+    assert_eq!(ui.label("create-line"), "CASE · Task");
+    ui.press("up");
+    assert_eq!(ui.label("create-line"), "CASE · Story");
+    ui.settle();
+
+    assert_eq!(reads(&ui), start + 5);
+    assert_eq!(ui.focused_id().as_deref(), Some(story.as_str()));
+    assert!(ui.has("create-fields"));
+}
+
+#[gpui::test]
+fn arrow_keys_in_summary_choose_nothing(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    let before = reads(&ui);
+
+    ui.press("right");
+    ui.press("down");
+
+    assert_eq!(ui.label("create-line"), "CASE · Bug");
+    assert_eq!(reads(&ui), before);
+}
+
+#[gpui::test]
+fn a_choice_while_a_create_is_in_flight_does_nothing(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold(Call::CreateIssue);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ready_on_task(&mut ui);
+    ui.await_has("create-fields");
+    ui.type_text("Held");
+    let task = type_id(&mut ui, "Task");
+    ui.click("create-submit");
+    let before = reads(&ui);
+    assert!(ui.node(&task).disabled);
+
+    let story = type_id(&mut ui, "Story");
+    assert!(!ui.click_without_settling(&story));
+
+    assert_eq!(ui.label("create-line"), "CASE · Task");
+    assert_eq!(reads(&ui), before);
+    held.release();
+    ui.settle();
+}
+
+#[gpui::test]
+fn a_five_second_fields_read_keeps_the_window_live(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press("c");
+    ui.await_has("create-fields");
+    let held = fake.hold(Call::CreateFields);
+    choose(&mut ui, "Story");
+
+    ui.advance(Duration::from_secs(5));
+    ui.type_text("abc");
+    ui.press("tab");
+
+    assert_eq!(ui.create_summary_value(), "abc");
+    assert!(ui.focused_id().is_some());
+    assert!(ui.has("create-loading"));
+    held.release();
+    ui.settle();
+    assert_eq!(ui.create_summary_value(), "abc");
+}
+
+#[gpui::test]
+fn the_rows_have_roles_labels_and_unique_ids_in_both_themes(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-fields");
+    for mode in THEMES {
+        theme(&mut ui, mode);
+        ui.assert_unique_ids();
+        let nodes = ui.nodes();
+        let rows = nodes.iter().filter(|n| n.id.starts_with("create-field-"));
+        let radios = nodes.iter().filter(|n| n.id.starts_with("create-type-"));
+        let mut seen = 0;
+        for node in rows {
+            seen += 1;
+            assert!(!node.label.is_empty(), "{} has no label", node.id);
+            assert_eq!(node.role, Role::ListItem);
+        }
+        assert!(seen > 0);
+        for node in radios {
+            assert_eq!(node.role, Role::RadioButton);
+            assert_ne!(node.label, "");
+        }
+    }
+}

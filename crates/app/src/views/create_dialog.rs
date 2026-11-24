@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    Styled as _, deferred, div, px,
+    StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_flex};
@@ -42,13 +42,60 @@ fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
     group.into_any_element()
 }
 
+fn field_rows(view: &CreateView, cx: &App) -> Option<gpui::AnyElement> {
+    let list = view.fields.as_ref()?;
+    let mut rows = region("create-fields", &list.header, Role::List)
+        .flex()
+        .flex_col()
+        .gap_1();
+    for field in &list.rows {
+        let label = if field.required {
+            copy::required_field_label(&field.name)
+        } else {
+            field.name.clone()
+        };
+        let mut row = region(
+            &format!("create-field-{}", field.id),
+            &label,
+            Role::ListItem,
+        )
+        .flex()
+        .flex_row()
+        .gap_1()
+        .child(field.name.clone());
+        if field.required {
+            row = row.child(
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(copy::REQUIRED_MARK),
+            );
+        }
+        rows = rows.child(row);
+    }
+    Some(
+        v_flex()
+            .gap_1()
+            .child(
+                note("create-fields-header", Role::Heading, &list.header)
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(rows)
+            .into_any_element(),
+    )
+}
+
 fn body(
     view: &CreateView,
     controls: &DialogControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> gpui::AnyElement {
-    let mut column = v_flex().gap_3();
+    let mut column = v_flex()
+        .id("create-body")
+        .gap_3()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll();
     if let Some(none) = &view.none {
         return column
             .child(note("create-none", Role::Status, none))
@@ -74,6 +121,9 @@ fn body(
     column = column.child(
         note("create-line", Role::Status, &view.line).text_color(cx.theme().muted_foreground),
     );
+    if let Some(fields) = field_rows(view, cx) {
+        column = column.child(fields);
+    }
     if view.loading {
         column = column.child(note(
             "create-loading",
