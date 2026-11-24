@@ -8,7 +8,7 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
-use support::{TOKEN, Ui};
+use support::{TOKEN, Ui, assert_no_token};
 use tracing_subscriber::fmt::MakeWriter;
 
 mod support;
@@ -63,13 +63,6 @@ fn open_with_failing_browser(ui: &mut Ui<'_>) {
     ui.tab_to("pane-open-in-browser");
     ui.activate("space");
     ui.settle();
-}
-
-fn assert_labels_hold_no_token(ui: &mut Ui<'_>) {
-    for node in ui.nodes() {
-        assert!(!node.label.contains(TOKEN), "{}", node.id);
-        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
-    }
 }
 
 #[gpui::test]
@@ -237,7 +230,7 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
         }
         ui.open_issue("CASE-3");
         assert_eq!(ui.has("pane-error"), failed);
-        assert_labels_hold_no_token(&mut ui);
+        assert_no_token(&mut ui);
         ui.click("pane-close");
         ui.open_issue("CASE-4");
         ui.click("pane-close");
@@ -245,7 +238,7 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
     ui.open_issue("CASE-3");
     ui.click("pane-open-in-browser");
     open_with_failing_browser(&mut ui);
-    assert_labels_hold_no_token(&mut ui);
+    assert_no_token(&mut ui);
     for url in ui.opened_urls() {
         assert!(!url.contains(TOKEN));
     }

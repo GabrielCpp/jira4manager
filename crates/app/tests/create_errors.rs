@@ -5,7 +5,10 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira};
 use jira_api::{FieldError, JiraError};
-use support::{THEMES, TOKEN, Ui, choose, created_key, creates, field_id, open_as, picker, theme};
+use support::{
+    THEMES, Ui, assert_no_token, choose, click_option, created_key, creates, field_id, open_as,
+    open_list, theme,
+};
 
 mod support;
 
@@ -35,15 +38,8 @@ fn bug_with_summary(ui: &mut Ui<'_>) {
 }
 
 fn choose_severity(ui: &mut Ui<'_>) {
-    let id = picker(ui, "Severity");
-    ui.click(&id);
-    let option = ui
-        .option_nodes()
-        .into_iter()
-        .find(|node| node.label == "S2 Major")
-        .unwrap()
-        .id;
-    ui.click(&option);
+    open_list(ui, "Severity");
+    click_option(ui, "S2 Major");
 }
 
 fn browser_dialog(ui: &mut Ui<'_>) {
@@ -54,13 +50,6 @@ fn browser_dialog(ui: &mut Ui<'_>) {
 fn open_ops(ui: &mut Ui<'_>) {
     ui.click("project-OPS");
     ui.settle();
-}
-
-fn assert_no_token(ui: &mut Ui<'_>) {
-    for node in ui.nodes() {
-        assert!(!node.label.contains(TOKEN), "{}", node.id);
-        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
-    }
 }
 
 #[gpui::test]

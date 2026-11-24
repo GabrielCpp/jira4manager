@@ -1022,6 +1022,34 @@ pub fn picker(ui: &mut Ui<'_>, name: &str) -> String {
     format!("create-field-{}-picker", field_id(ui, name))
 }
 
+pub fn open_list(ui: &mut Ui<'_>, name: &str) -> String {
+    let id = picker(ui, name);
+    ui.click(&id);
+    assert!(ui.has("create-list-search"), "{name} did not open");
+    ui.settle();
+    id
+}
+
+pub fn option_id(ui: &mut Ui<'_>, label: &str) -> String {
+    ui.option_nodes()
+        .into_iter()
+        .find(|node| node.label == label)
+        .unwrap_or_else(|| panic!("no option {label}"))
+        .id
+}
+
+pub fn click_option(ui: &mut Ui<'_>, label: &str) {
+    let id = option_id(ui, label);
+    ui.click(&id);
+}
+
+pub fn assert_no_token(ui: &mut Ui<'_>) {
+    for node in ui.nodes() {
+        assert!(!node.label.contains(TOKEN), "{}", node.id);
+        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
+    }
+}
+
 pub fn created_key(ui: &mut Ui<'_>) -> String {
     ui.message()
         .unwrap()

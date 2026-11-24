@@ -6,7 +6,10 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::scenarios::{with_create_people, with_epic};
 use jira_api::fake::{Call, FakeJira};
-use support::{THEMES, TOKEN, Ui, created_key, creates, open_as, picker, stored_issue, theme};
+use support::{
+    THEMES, TOKEN, Ui, click_option, created_key, creates, open_as, open_list, picker,
+    stored_issue, theme,
+};
 
 mod support;
 
@@ -17,32 +20,11 @@ fn world() -> FakeJira {
     fake
 }
 
-fn open_list(ui: &mut Ui<'_>, name: &str) -> String {
-    let id = picker(ui, name);
-    ui.click(&id);
-    assert!(ui.has("create-list-search"), "{name} did not open");
-    ui.settle();
-    id
-}
-
 fn options(ui: &mut Ui<'_>) -> Vec<String> {
     ui.option_nodes()
         .into_iter()
         .map(|node| node.label)
         .collect()
-}
-
-fn option_id(ui: &mut Ui<'_>, label: &str) -> String {
-    ui.option_nodes()
-        .into_iter()
-        .find(|node| node.label == label)
-        .unwrap_or_else(|| panic!("no option {label}"))
-        .id
-}
-
-fn click_option(ui: &mut Ui<'_>, label: &str) {
-    let id = option_id(ui, label);
-    ui.click(&id);
 }
 
 fn summary(ui: &mut Ui<'_>, text: &str) {
