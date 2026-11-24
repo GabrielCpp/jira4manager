@@ -1,11 +1,11 @@
 use jira_api::{CreateField, FieldError, JiraError, TypeStatuses};
 
 use super::create::{
-    answer_landing, answer_types, board, creates, generation, press, read_of, ready, refused,
-    submit, typed, types, view,
+    answer_landing, answer_screen, answer_types, board, creates, fail_with, generation, press,
+    read_of, ready, refused, submit, typed, types, view,
 };
 use super::{flow, listed, main, settled};
-use crate::app_model::{AppModel, Cmd, Msg};
+use crate::app_model::{AppModel, Cmd};
 use crate::snapshot::{CreateView, Intent};
 use crate::test_rows::{create_field, rank_field};
 
@@ -30,26 +30,17 @@ fn plain_screen() -> Vec<CreateField> {
     ]
 }
 
-fn answer(model: &mut AppModel, generation: u64, read: u64, fields: Vec<CreateField>) {
-    model.update(Msg::CreateFieldsLoaded {
-        epoch: model.epoch,
-        generation,
-        read,
-        result: Ok(fields),
-    });
-}
-
 fn fail(model: &mut AppModel, generation: u64, read: u64, code: u16) {
-    model.update(Msg::CreateFieldsLoaded {
-        epoch: model.epoch,
+    fail_with(
+        model,
         generation,
         read,
-        result: Err(JiraError::Status {
+        JiraError::Status {
             code,
             messages: vec!["Boom".to_string()],
             fields: Vec::<FieldError>::new(),
-        }),
-    });
+        },
+    );
 }
 
 fn choose(model: &mut AppModel, id: &str) -> Vec<Cmd> {
@@ -77,7 +68,7 @@ fn the_first_types_screen_draws_after_its_read_in_jiras_order_with_the_marks() {
     assert!(loading.loading && loading.fields.is_none());
     assert_eq!(loading.line, "A · Task");
 
-    answer(&mut model, generation, read, bug_screen());
+    answer_screen(&mut model, generation, read, bug_screen());
 
     let shown = view(&model);
     assert!(!shown.loading);
@@ -111,13 +102,13 @@ fn a_failed_first_read_shows_the_error_and_no_list_and_try_again_reads_the_same_
 fn a_switch_shows_the_new_types_own_rows_in_place_of_the_old() {
     let mut model = settled(&["A-1"]);
     let (generation, read) = opened(&mut model);
-    answer(&mut model, generation, read, bug_screen());
+    answer_screen(&mut model, generation, read, bug_screen());
 
     let cmds = choose(&mut model, "2");
     let switching = view(&model);
     assert_eq!(switching.line, "A · Story");
     assert!(switching.loading && switching.fields.is_none());
-    answer(&mut model, generation, read_of(&cmds).1, plain_screen());
+    answer_screen(&mut model, generation, read_of(&cmds).1, plain_screen());
 
     let shown = view(&model);
     assert_eq!(row_names(&shown), ["Priority", "Due date"]);
@@ -132,7 +123,7 @@ fn a_screen_of_only_owned_fields_shows_the_header_and_no_rows() {
     let mut model = settled(&["A-1"]);
     let (generation, read) = opened(&mut model);
 
-    answer(
+    answer_screen(
         &mut model,
         generation,
         read,
@@ -170,7 +161,7 @@ fn a_switch_keeps_summary_and_description_and_clears_the_notices() {
     assert!(shown.mark.is_none());
     typed(&mut model, "Fix login", "Steps");
     let (_, read) = read_of(&choose(&mut model, "1"));
-    answer(&mut model, generation, read, plain_screen());
+    answer_screen(&mut model, generation, read, plain_screen());
     let sent = submit(&mut model);
     let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
         panic!("expected one create");
@@ -213,12 +204,12 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
     assert!(view(&model).description_visible);
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     typed(&mut model, "Fix login", "Steps");
 
     let (_, story) = read_of(&choose(&mut model, "2"));
     assert!(view(&model).description_visible, "kept while loading");
-    answer(
+    answer_screen(
         &mut model,
         generation,
         story,
@@ -234,7 +225,7 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
     fail(&mut model, generation, back, 500);
     assert!(!view(&model).description_visible, "kept hidden on failure");
     let (_, retry) = read_of(&press(&mut model, Intent::RetryCreateRead));
-    answer(&mut model, generation, retry, bug_screen());
+    answer_screen(&mut model, generation, retry, bug_screen());
 
     assert!(view(&model).description_visible);
     let sent = submit(&mut model);
@@ -245,13 +236,35 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
 }
 
 #[test]
+fn description_stays_shown_through_a_failed_read_and_a_later_one_in_flight() {
+    let mut model = settled(&["A-1"]);
+    let (generation, first) = opened(&mut model);
+    fail(&mut model, generation, first, 500);
+    assert!(
+        view(&model).description_visible,
+        "a failed first read keeps the opening state"
+    );
+    let (_, retry) = read_of(&press(&mut model, Intent::RetryCreateRead));
+    answer_screen(&mut model, generation, retry, bug_screen());
+    assert!(view(&model).description_visible);
+
+    let (_, story) = read_of(&choose(&mut model, "2"));
+    assert!(view(&model).description_visible, "kept while loading");
+    fail(&mut model, generation, story, 500);
+    assert!(
+        view(&model).description_visible,
+        "kept after a failed read of a later type"
+    );
+}
+
+#[test]
 fn a_hidden_description_sends_no_description_though_text_is_held() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     typed(&mut model, "Fix login", "Steps");
     let (_, second) = read_of(&choose(&mut model, "2"));
-    answer(
+    answer_screen(
         &mut model,
         generation,
         second,
@@ -275,7 +288,7 @@ fn a_hidden_description_sends_no_description_though_text_is_held() {
 fn while_the_read_is_out_the_list_is_replaced_create_is_unavailable_and_text_is_taken() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     choose(&mut model, "2");
 
     typed(&mut model, "Fix login", "Steps");
@@ -291,7 +304,7 @@ fn try_again_and_a_type_choice_each_clear_the_error_and_read() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
     let (_, story) = read_of(&choose(&mut model, "2"));
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     fail(&mut model, generation, story, 500);
     assert!(view(&model).load_error.is_some());
 
@@ -327,7 +340,7 @@ fn only_the_last_choices_answer_draws_whatever_order_jira_answers_in() {
         ];
         let mut last_answered = false;
         for at in order {
-            answer(&mut model, generation, reads[at], screens[at].clone());
+            answer_screen(&mut model, generation, reads[at], screens[at].clone());
             last_answered |= reads[at] == third;
             let shown = view(&model);
             assert_eq!(shown.loading, !last_answered);
@@ -362,21 +375,24 @@ fn a_stale_failure_never_shows_and_the_latest_failure_does() {
 fn a_switch_back_reads_again_and_the_earlier_read_of_that_type_is_stale() {
     let mut model = settled(&["A-1"]);
     let (generation, first_task) = opened(&mut model);
-    let mut reads = 1;
     let (_, story) = read_of(&choose(&mut model, "2"));
-    reads += 1;
     let back = choose(&mut model, "1");
-    reads += 1;
     let (id, second_task) = read_of(&back);
-    assert_eq!((id.as_str(), reads), ("1", 3));
+    assert_eq!(id, "1");
+    assert_eq!(
+        back.iter()
+            .filter(|cmd| matches!(cmd, Cmd::LoadCreateFields { .. }))
+            .count(),
+        1
+    );
     assert_ne!(first_task, second_task);
-    answer(&mut model, generation, story, plain_screen());
+    answer_screen(&mut model, generation, story, plain_screen());
 
-    answer(&mut model, generation, first_task, bug_screen());
+    answer_screen(&mut model, generation, first_task, bug_screen());
     assert!(view(&model).loading, "the earlier read of Task is stale");
     assert!(!view(&model).can_create());
 
-    answer(&mut model, generation, second_task, plain_screen());
+    answer_screen(&mut model, generation, second_task, plain_screen());
     let shown = view(&model);
     assert!(!shown.loading && shown.can_create());
     assert_eq!(row_names(&shown), ["Priority", "Due date"]);
@@ -403,7 +419,7 @@ fn kanban_flow() -> Vec<TypeStatuses> {
 fn the_kanban_footer_follows_the_chosen_type_and_not_the_create_fields_read() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, plain_screen());
+    answer_screen(&mut model, generation, first, plain_screen());
     answer_landing(
         &mut model,
         generation,
@@ -439,7 +455,7 @@ fn the_kanban_footer_follows_the_chosen_type_and_not_the_create_fields_read() {
 fn a_type_with_no_entry_or_no_status_leaves_the_footer_out_and_it_returns_on_a_type_with_one() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, plain_screen());
+    answer_screen(&mut model, generation, first, plain_screen());
     let entries = vec![
         kanban_flow().remove(0),
         TypeStatuses {
@@ -453,19 +469,19 @@ fn a_type_with_no_entry_or_no_status_leaves_the_footer_out_and_it_returns_on_a_t
 
     let (_, story) = read_of(&choose(&mut model, "2"));
     assert!(view(&model).landing.is_none());
-    answer(&mut model, generation, story, plain_screen());
+    answer_screen(&mut model, generation, story, plain_screen());
     assert!(view(&model).landing.is_none() && view(&model).can_create());
 
     let (_, task) = read_of(&choose(&mut model, "1"));
-    answer(&mut model, generation, task, plain_screen());
+    answer_screen(&mut model, generation, task, plain_screen());
     assert!(view(&model).landing.is_some());
 
     let mut missing = settled(&["A-1"]);
     let (generation, first) = opened(&mut missing);
-    answer(&mut missing, generation, first, plain_screen());
+    answer_screen(&mut missing, generation, first, plain_screen());
     answer_landing(&mut missing, generation, Ok(board("kanban")), Ok(flow()));
     let (_, story) = read_of(&choose(&mut missing, "2"));
-    answer(&mut missing, generation, story, plain_screen());
+    answer_screen(&mut missing, generation, story, plain_screen());
     assert!(view(&missing).landing.is_none() && view(&missing).can_create());
 }
 
@@ -473,7 +489,7 @@ fn a_type_with_no_entry_or_no_status_leaves_the_footer_out_and_it_returns_on_a_t
 fn the_scrum_footer_is_the_same_for_every_type_even_when_the_statuses_read_failed() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, plain_screen());
+    answer_screen(&mut model, generation, first, plain_screen());
     answer_landing(
         &mut model,
         generation,
@@ -490,7 +506,7 @@ fn the_scrum_footer_is_the_same_for_every_type_even_when_the_statuses_read_faile
 fn a_choice_while_a_create_is_in_flight_does_nothing() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     typed(&mut model, "Fix login", "Steps");
     assert_eq!(creates(&submit(&mut model)), 1);
 
@@ -508,9 +524,9 @@ fn a_choice_while_a_create_is_in_flight_does_nothing() {
 fn a_create_after_a_switch_holds_only_the_chosen_type_and_the_text_typed() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, bug_screen());
     let (_, second) = read_of(&choose(&mut model, "2"));
-    answer(&mut model, generation, second, plain_screen());
+    answer_screen(&mut model, generation, second, plain_screen());
     typed(&mut model, "Fix login", "Steps");
 
     let sent = submit(&mut model);

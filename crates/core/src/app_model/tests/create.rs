@@ -87,13 +87,31 @@ pub(super) fn answer_types(
     })
 }
 
-fn answer_fields(model: &mut AppModel, generation: u64, read: u64, description: bool) {
+pub(super) fn answer_screen(
+    model: &mut AppModel,
+    generation: u64,
+    read: u64,
+    fields: Vec<CreateField>,
+) {
     model.update(Msg::CreateFieldsLoaded {
         epoch: model.epoch,
         generation,
         read,
-        result: Ok(screen(description)),
+        result: Ok(fields),
     });
+}
+
+pub(super) fn fail_with(model: &mut AppModel, generation: u64, read: u64, error: JiraError) {
+    model.update(Msg::CreateFieldsLoaded {
+        epoch: model.epoch,
+        generation,
+        read,
+        result: Err(error),
+    });
+}
+
+fn answer_fields(model: &mut AppModel, generation: u64, read: u64, description: bool) {
+    answer_screen(model, generation, read, screen(description));
 }
 
 pub(super) fn answer_landing(
@@ -258,12 +276,7 @@ fn a_failed_fields_read_retries_with_a_new_read_and_drops_the_older_answer() {
     let mut model = settled(&["A-1"]);
     let generation = generation(&press(&mut model, Intent::OpenCreate));
     let (_, first) = read_of(&answer_types(&mut model, generation, types()));
-    model.update(Msg::CreateFieldsLoaded {
-        epoch: model.epoch,
-        generation,
-        read: first,
-        result: Err(JiraError::Unreachable),
-    });
+    fail_with(&mut model, generation, first, JiraError::Unreachable);
     assert_eq!(
         view(&model).load_error.as_deref(),
         Some("Jira could not be reached.")

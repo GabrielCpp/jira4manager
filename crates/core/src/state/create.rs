@@ -391,5 +391,7 @@ mod tests {
         assert!(dialog.description_visible());
         dialog.start_fields_read();
         assert!(dialog.description_visible());
+        dialog.fields = Load::Failed("no".to_owned());
+        assert!(dialog.description_visible(), "a failed read keeps it shown");
     }
 }
