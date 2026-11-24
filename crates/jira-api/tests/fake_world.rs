@@ -2699,3 +2699,146 @@ fn an_epic_naming_a_parent_is_refused_under_parent_and_makes_nothing() {
         );
     }
 }
+
+fn created(world: &mut World, project: &str, kind: &str, extra: &Value) -> String {
+    let mut fields = json!({
+        "project": {"key": project},
+        "issuetype": {"name": kind},
+        "summary": format!("A {kind}"),
+    });
+    for (id, value) in extra.as_object().unwrap() {
+        fields[id.as_str()] = value.clone();
+    }
+    body(world.create_issue(&json!({ "fields": fields })))["key"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn edit_screen(world: &World, key: &str) -> Vec<String> {
+    let read = body(world.read_issue(key, Some("*all"), Some("names,schema,editmeta")));
+    read["editmeta"]["fields"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn id_named(_world: &World, name: &str) -> String {
+    let at = match name {
+        "Sprint" => 0,
+        "Severity" => 5,
+        "Acceptance criteria" => 6,
+        "Root cause" => 7,
+        "Escalation" => 12,
+        other => panic!("{other}"),
+    };
+    format!("customfield_{}", 10_000 + at)
+}
+
+#[test]
+fn the_edit_screen_of_each_type_lists_summary_description_and_its_own_fields() {
+    let mut world = World::mockup();
+    let sprint = id_named(&world, "Sprint");
+    let key = created(&mut world, "CASE", "Story", &json!({}));
+    let ids = edit_screen(&world, &key);
+    assert_eq!(ids.len(), 15, "{ids:?}");
+    assert_eq!(ids[..4], ["summary", "description", "priority", "assignee"]);
+    assert_eq!(
+        ids.last().unwrap(),
+        &id_named(&world, "Acceptance criteria")
+    );
+    for forbidden in ["status", "issuetype", "project"] {
+        assert!(!ids.contains(&forbidden.to_owned()), "{forbidden}");
+    }
+    assert!(ids.contains(&sprint));
+    let portal = created(&mut world, "CASE1", "Story", &json!({}));
+    let portal_ids = edit_screen(&world, &portal);
+    assert!(!portal_ids.contains(&sprint));
+    assert!(portal_ids.contains(&"components".to_owned()));
+    let severity = id_named(&world, "Severity");
+    let escalation = id_named(&world, "Escalation");
+    for (project, kind) in [
+        ("CASE", "Bug"),
+        ("CASE", "Task"),
+        ("CASE", "Epic"),
+        ("CASE1", "Bug"),
+        ("CASE1", "Task"),
+        ("CASE1", "Epic"),
+        ("OPS", "Story"),
+        ("OPS", "Task"),
+        ("OPS", "Epic"),
+    ] {
+        let extra = match (project, kind) {
+            ("OPS", "Epic") => json!({escalation.clone(): {"value": "Critical"}}),
+            ("CASE", "Bug") => json!({severity.clone(): {"value": "S2 Major"}}),
+            _ => json!({}),
+        };
+        let key = created(&mut world, project, kind, &extra);
+        let ids = edit_screen(&world, &key);
+        assert_eq!(ids[..2], ["summary", "description"], "{project} {kind}");
+        assert!(ids.len() > 2, "{project} {kind}");
+        assert!(!ids.contains(&"issuetype".to_owned()), "{project} {kind}");
+    }
+}
+
+#[test]
+fn the_edit_screen_fields_carry_name_schema_requirement_and_allowed_values() {
+    let world = World::mockup();
+    let read = body(world.read_issue("CASE-1", None, Some("editmeta")));
+    let fields = &read["editmeta"]["fields"];
+    let priority = &fields["priority"];
+    assert_eq!(priority["name"], json!("Priority"));
+    assert_eq!(priority["schema"]["system"], json!("priority"));
+    assert_eq!(priority["required"], json!(false));
+    assert_eq!(priority["allowedValues"][1]["name"], json!("High"));
+    assert_eq!(fields["summary"]["required"], json!(true));
+    assert!(fields["priority"].get("fieldId").is_none());
+    assert!(fields["priority"].get("hasDefaultValue").is_none());
+}
+
+#[test]
+fn a_read_without_the_expand_holds_no_edit_screen() {
+    let world = World::mockup();
+    let plain = body(world.read_issue("CASE-1", None, Some("names,schema")));
+    assert!(plain.get("editmeta").is_none());
+    let listed = body(world.read_issue("CASE-1", Some("summary,status"), Some("editmeta")));
+    assert!(listed["editmeta"]["fields"]["summary"].is_object());
+    assert!(listed["fields"].get("priority").is_none());
+}
+
+#[test]
+fn a_cascading_select_keeps_its_child_when_one_is_chosen() {
+    let mut world = World::mockup();
+    let root = id_named(&world, "Root cause");
+    let severity = id_named(&world, "Severity");
+    let bug = |world: &mut World, cause: Option<Value>| {
+        let mut extra = json!({severity.clone(): {"value": "S2 Major"}});
+        if let Some(cause) = cause {
+            extra[root.as_str()] = cause;
+        }
+        created(world, "CASE", "Bug", &extra)
+    };
+    let deep = bug(
+        &mut world,
+        Some(json!({"value": "Backend", "child": {"value": "Database"}})),
+    );
+    let shallow = bug(&mut world, Some(json!({"value": "Frontend"})));
+    let none = bug(&mut world, None);
+    let read = |key: &str| {
+        body(world.read_issue(key, Some("*all"), None))["fields"][root.as_str()].clone()
+    };
+    assert_eq!(
+        read(&deep),
+        json!({"value": "Backend", "child": {"value": "Database"}})
+    );
+    assert_eq!(read(&shallow), json!({"value": "Frontend"}));
+    assert_eq!(read(&none), Value::Null);
+    let refused = world
+        .create_issue(&json!({"fields": {
+            "project": {"key": "CASE"}, "issuetype": {"name": "Bug"}, "summary": "x",
+            severity.as_str(): {"value": "S2 Major"}, root.as_str(): {"value": "Backend", "child": {}}}}))
+        .unwrap_err();
+    assert_eq!(refused.status, 400);
+}

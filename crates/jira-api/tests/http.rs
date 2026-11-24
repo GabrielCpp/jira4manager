@@ -361,6 +361,74 @@ async fn read_issue_asks_for_every_field_with_the_expansions() {
     assert_eq!(issue.fields.description.unwrap()["type"], "doc");
 }
 
+#[tokio::test]
+async fn read_issue_decodes_the_edit_screen_in_the_order_jira_keyed_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/SCRUM-2"))
+        .respond_with(json_answer("issues/read-issue-editmeta-sandbox.json"))
+        .mount(&server)
+        .await;
+
+    let issue = client_for(&server).read_issue("SCRUM-2").await.unwrap();
+
+    let ids: Vec<&str> = issue
+        .editmeta
+        .fields
+        .iter()
+        .map(|field| field.id.as_str())
+        .collect();
+    assert_eq!(
+        ids[..6],
+        [
+            "summary",
+            "issuerestriction",
+            "issuetype",
+            "parent",
+            "description",
+            "customfield_10020"
+        ]
+    );
+    let sprint = issue
+        .editmeta
+        .fields
+        .iter()
+        .find(|field| field.id == "customfield_10020")
+        .unwrap();
+    assert_eq!(sprint.name, "Sprint");
+    assert_eq!(
+        sprint.schema.custom.as_deref(),
+        Some("com.pyxis.greenhopper.jira:gh-sprint")
+    );
+    assert_eq!(
+        issue.names.get("priority"),
+        Some(&Some("Priorité".to_owned()))
+    );
+    assert_eq!(issue.names.get("parent"), None);
+    assert_eq!(issue.fields.values["duedate"], json!("2026-12-03"));
+    assert_eq!(issue.fields.values["labels"], json!([]));
+    assert!(issue.fields.values.contains_key("customfield_10020"));
+}
+
+#[tokio::test]
+async fn read_issue_decodes_another_key_order_in_that_order() {
+    let server = MockServer::start().await;
+    let mut body = fixture("issues/read-issue-editmeta-sandbox.json");
+    let fields = body["editmeta"]["fields"].as_object().unwrap().clone();
+    let reversed: serde_json::Map<String, Value> = fields.into_iter().rev().collect();
+    body["editmeta"]["fields"] = Value::Object(reversed);
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/SCRUM-2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+
+    let issue = client_for(&server).read_issue("SCRUM-2").await.unwrap();
+
+    assert_eq!(issue.editmeta.fields[0].id, "assignee");
+    assert_eq!(issue.editmeta.fields.last().unwrap().id, "summary");
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_issue_a_429_is_sent_once_and_returned_with_its_wait() {
     let server = MockServer::start().await;

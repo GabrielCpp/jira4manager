@@ -616,7 +616,7 @@ impl JiraApi for FakeJira {
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
         self.typed(Call::ReadIssue, key, "", |w| {
-            w.read_issue(key, Some("summary,status,description"), None)
+            w.read_issue(key, Some("*all"), Some("names,schema,editmeta"))
         })
         .await
     }

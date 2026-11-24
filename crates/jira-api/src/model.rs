@@ -207,19 +207,60 @@ impl SearchPage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DetailFields {
     #[serde(default)]
     pub summary: String,
     pub status: Status,
     #[serde(default)]
     pub description: Option<Value>,
+    #[serde(flatten)]
+    pub values: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EditField {
+    pub id: String,
+    pub name: String,
+    pub schema: FieldSchema,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct EditMeta {
+    #[serde(default, deserialize_with = "edit_fields")]
+    pub fields: Vec<EditField>,
+}
+
+#[derive(Deserialize)]
+struct EditFieldBody {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    schema: FieldSchema,
+}
+
+fn edit_fields<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<EditField>, D::Error> {
+    let entries = crate::ordered::entries::<D, EditFieldBody>(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .map(|(id, body)| EditField {
+            id,
+            name: body.name,
+            schema: body.schema,
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct IssueDetail {
     pub key: String,
     pub fields: DetailFields,
+    #[serde(default)]
+    pub names: std::collections::HashMap<String, Option<String>>,
+    #[serde(default)]
+    pub editmeta: EditMeta,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

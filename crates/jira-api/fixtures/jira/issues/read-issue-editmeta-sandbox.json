@@ -1,0 +1,829 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10001",
+  "self": "https://acme-labs.atlassian.net/rest/api/3/issue/10001",
+  "key": "SCRUM-2",
+  "names": {
+    "statuscategorychangedate": "Catégorie d’état modifiée",
+    "issuetype": "Type de ticket",
+    "timespent": "Temps consacré",
+    "project": "Projet",
+    "fixVersions": "Versions corrigées",
+    "aggregatetimespent": "Σ Temps consacré",
+    "statusCategory": "Catégorie d'état",
+    "resolution": "Résolution",
+    "customfield_10036": "Modèles pour les équipes de design",
+    "customfield_10037": "Vulnérabilité",
+    "resolutiondate": "Résolu",
+    "workratio": "Ratio du travail réel comparé à l'estimation",
+    "issuerestriction": "Limiter à",
+    "watches": "Observateurs",
+    "lastViewed": "Dernier affichage",
+    "created": "Création",
+    "customfield_10020": "Sprint",
+    "customfield_10021": "Flagged",
+    "priority": "Priorité",
+    "labels": "Étiquettes",
+    "customfield_10026": "Sessions d’agent",
+    "customfield_10016": "Story point estimate",
+    "customfield_10017": "Couleur du ticket",
+    "customfield_10019": "Classement",
+    "timeestimate": "Estimation restante",
+    "aggregatetimeoriginalestimate": "Σ Estimation originale",
+    "versions": "Versions affectées",
+    "issuelinks": "Tickets liés",
+    "assignee": "Personne assignée",
+    "updated": "Mise à jour",
+    "status": "État",
+    "components": "Composants",
+    "timeoriginalestimate": "Estimation originale",
+    "description": "Description",
+    "timetracking": "Suivi temporel",
+    "customfield_10015": "Date de début",
+    "security": "Niveau de sécurité",
+    "attachment": "Pièce jointe",
+    "aggregatetimeestimate": "Σ Estimation restante",
+    "summary": "Résumé",
+    "creator": "Créateur",
+    "subtasks": "Sous-tâches",
+    "reporter": "Rapporteur",
+    "aggregateprogress": "Σ Progrès",
+    "customfield_10001": "Team",
+    "environment": "Environnement",
+    "duedate": "Date d'échéance",
+    "progress": "Progression",
+    "votes": "Votes",
+    "comment": "Commentaire",
+    "worklog": "Journal de travail"
+  },
+  "schema": {
+    "statuscategorychangedate": {
+      "type": "datetime",
+      "system": "statuscategorychangedate"
+    },
+    "issuetype": {
+      "type": "issuetype",
+      "system": "issuetype"
+    },
+    "timespent": {
+      "type": "number",
+      "system": "timespent"
+    },
+    "project": {
+      "type": "project",
+      "system": "project"
+    },
+    "fixVersions": {
+      "type": "array",
+      "items": "version",
+      "system": "fixVersions"
+    },
+    "aggregatetimespent": {
+      "type": "number",
+      "system": "aggregatetimespent"
+    },
+    "statusCategory": {
+      "type": "statusCategory",
+      "system": "statusCategory"
+    },
+    "resolution": {
+      "type": "resolution",
+      "system": "resolution"
+    },
+    "customfield_10036": {
+      "type": "array",
+      "items": "design.field.name",
+      "custom": "com.atlassian.jira.plugins.jira-development-integration-plugin:designcf",
+      "customId": 10036
+    },
+    "customfield_10037": {
+      "type": "any",
+      "custom": "com.atlassian.jira.plugins.jira-development-integration-plugin:vulnerabilitycf",
+      "customId": 10037
+    },
+    "resolutiondate": {
+      "type": "datetime",
+      "system": "resolutiondate"
+    },
+    "workratio": {
+      "type": "number",
+      "system": "workratio"
+    },
+    "issuerestriction": {
+      "type": "issuerestriction",
+      "system": "issuerestriction"
+    },
+    "watches": {
+      "type": "watches",
+      "system": "watches"
+    },
+    "lastViewed": {
+      "type": "datetime",
+      "system": "lastViewed"
+    },
+    "created": {
+      "type": "datetime",
+      "system": "created"
+    },
+    "customfield_10020": {
+      "type": "array",
+      "items": "json",
+      "custom": "com.pyxis.greenhopper.jira:gh-sprint",
+      "customId": 10020
+    },
+    "customfield_10021": {
+      "type": "array",
+      "items": "option",
+      "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+      "customId": 10021
+    },
+    "priority": {
+      "type": "priority",
+      "system": "priority"
+    },
+    "labels": {
+      "type": "array",
+      "items": "string",
+      "system": "labels"
+    },
+    "customfield_10026": {
+      "type": "array",
+      "items": "admin.customfield.type.agent.sessions.name",
+      "custom": "com.atlassian.jira.plugin.system.customfieldtypes:agent-sessions",
+      "customId": 10026
+    },
+    "customfield_10016": {
+      "type": "number",
+      "custom": "com.pyxis.greenhopper.jira:jsw-story-points",
+      "customId": 10016
+    },
+    "customfield_10017": {
+      "type": "string",
+      "custom": "com.pyxis.greenhopper.jira:jsw-issue-color",
+      "customId": 10017
+    },
+    "customfield_10019": {
+      "type": "any",
+      "custom": "com.pyxis.greenhopper.jira:gh-lexo-rank",
+      "customId": 10019
+    },
+    "timeestimate": {
+      "type": "number",
+      "system": "timeestimate"
+    },
+    "aggregatetimeoriginalestimate": {
+      "type": "number",
+      "system": "aggregatetimeoriginalestimate"
+    },
+    "versions": {
+      "type": "array",
+      "items": "version",
+      "system": "versions"
+    },
+    "issuelinks": {
+      "type": "array",
+      "items": "issuelinks",
+      "system": "issuelinks"
+    },
+    "assignee": {
+      "type": "user",
+      "system": "assignee"
+    },
+    "updated": {
+      "type": "datetime",
+      "system": "updated"
+    },
+    "status": {
+      "type": "status",
+      "system": "status"
+    },
+    "components": {
+      "type": "array",
+      "items": "component",
+      "system": "components"
+    },
+    "timeoriginalestimate": {
+      "type": "number",
+      "system": "timeoriginalestimate"
+    },
+    "description": {
+      "type": "string",
+      "system": "description"
+    },
+    "timetracking": {
+      "type": "timetracking",
+      "system": "timetracking"
+    },
+    "customfield_10015": {
+      "type": "date",
+      "custom": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+      "customId": 10015
+    },
+    "security": {
+      "type": "securitylevel",
+      "system": "security"
+    },
+    "attachment": {
+      "type": "array",
+      "items": "attachment",
+      "system": "attachment"
+    },
+    "aggregatetimeestimate": {
+      "type": "number",
+      "system": "aggregatetimeestimate"
+    },
+    "summary": {
+      "type": "string",
+      "system": "summary"
+    },
+    "creator": {
+      "type": "user",
+      "system": "creator"
+    },
+    "subtasks": {
+      "type": "array",
+      "items": "issuelinks",
+      "system": "subtasks"
+    },
+    "reporter": {
+      "type": "user",
+      "system": "reporter"
+    },
+    "aggregateprogress": {
+      "type": "progress",
+      "system": "aggregateprogress"
+    },
+    "customfield_10001": {
+      "type": "team",
+      "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+      "customId": 10001,
+      "configuration": {
+        "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+      }
+    },
+    "environment": {
+      "type": "string",
+      "system": "environment"
+    },
+    "duedate": {
+      "type": "date",
+      "system": "duedate"
+    },
+    "progress": {
+      "type": "progress",
+      "system": "progress"
+    },
+    "votes": {
+      "type": "votes",
+      "system": "votes"
+    },
+    "comment": {
+      "type": "comments-page",
+      "system": "comment"
+    },
+    "worklog": {
+      "type": "array",
+      "items": "worklog",
+      "system": "worklog"
+    }
+  },
+  "editmeta": {
+    "fields": {
+      "summary": {
+        "required": true,
+        "schema": {
+          "type": "string",
+          "system": "summary"
+        },
+        "name": "Résumé",
+        "key": "summary",
+        "operations": [
+          "set"
+        ]
+      },
+      "issuerestriction": {
+        "required": false,
+        "schema": {
+          "type": "issuerestriction",
+          "system": "issuerestriction"
+        },
+        "name": "Limiter à",
+        "key": "issuerestriction",
+        "operations": [
+          "set"
+        ],
+        "allowedValues": []
+      },
+      "issuetype": {
+        "required": true,
+        "schema": {
+          "type": "issuetype",
+          "system": "issuetype"
+        },
+        "name": "Type de ticket",
+        "key": "issuetype",
+        "operations": [],
+        "allowedValues": [
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/issuetype/10003",
+            "id": "10003",
+            "description": "Une tâche distincte.",
+            "iconUrl": "https://acme-labs.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10318?size=medium",
+            "name": "Tâche",
+            "subtask": false,
+            "avatarId": 10318,
+            "entityId": "80b0a69e-e72f-4d78-a75e-af303a5f0738",
+            "hierarchyLevel": 0
+          },
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/issuetype/10004",
+            "id": "10004",
+            "description": "Une fonctionnalité exprimée sous la forme d'un objectif utilisateur.",
+            "iconUrl": "https://acme-labs.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10315?size=medium",
+            "name": "Story",
+            "subtask": false,
+            "avatarId": 10315,
+            "entityId": "49f71b29-f1d0-473f-91cb-75d663dc4845",
+            "hierarchyLevel": 0
+          }
+        ]
+      },
+      "parent": {
+        "required": false,
+        "schema": {
+          "type": "issuelink",
+          "system": "parent"
+        },
+        "name": "Parent",
+        "key": "parent",
+        "hasDefaultValue": false,
+        "operations": [
+          "set"
+        ]
+      },
+      "description": {
+        "required": false,
+        "schema": {
+          "type": "string",
+          "system": "description"
+        },
+        "name": "Description",
+        "key": "description",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10020": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "json",
+          "custom": "com.pyxis.greenhopper.jira:gh-sprint",
+          "customId": 10020
+        },
+        "name": "Sprint",
+        "key": "customfield_10020",
+        "operations": [
+          "set"
+        ]
+      },
+      "reporter": {
+        "required": true,
+        "schema": {
+          "type": "user",
+          "system": "reporter"
+        },
+        "name": "Rapporteur",
+        "key": "reporter",
+        "autoCompleteUrl": "https://acme-labs.atlassian.net/rest/api/3/user/recommend?context=Reporter&issueKey=SCRUM-2",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10021": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "option",
+          "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+          "customId": 10021
+        },
+        "name": "Flagged",
+        "key": "customfield_10021",
+        "operations": [
+          "add",
+          "set",
+          "remove"
+        ],
+        "allowedValues": [
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/customFieldOption/10019",
+            "value": "Impediment",
+            "id": "10019"
+          }
+        ]
+      },
+      "customfield_10000": {
+        "required": false,
+        "schema": {
+          "type": "any",
+          "custom": "com.atlassian.jira.plugins.jira-development-integration-plugin:devsummarycf",
+          "customId": 10000
+        },
+        "name": "development",
+        "key": "customfield_10000",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10001": {
+        "required": false,
+        "schema": {
+          "type": "team",
+          "custom": "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+          "customId": 10001,
+          "configuration": {
+            "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team": true
+          }
+        },
+        "name": "Team",
+        "key": "customfield_10001",
+        "autoCompleteUrl": "https://acme-labs.atlassian.net/gateway/api/v1/recommendations",
+        "operations": [
+          "set"
+        ]
+      },
+      "priority": {
+        "required": false,
+        "schema": {
+          "type": "priority",
+          "system": "priority"
+        },
+        "name": "Priorité",
+        "key": "priority",
+        "operations": [
+          "set"
+        ],
+        "allowedValues": [
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/priority/1",
+            "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/highest_new.svg",
+            "name": "Highest",
+            "id": "1"
+          },
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/priority/2",
+            "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/high_new.svg",
+            "name": "High",
+            "id": "2"
+          },
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/priority/3",
+            "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/medium_new.svg",
+            "name": "Medium",
+            "id": "3"
+          },
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/priority/4",
+            "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/low_new.svg",
+            "name": "Low",
+            "id": "4"
+          },
+          {
+            "self": "https://acme-labs.atlassian.net/rest/api/3/priority/5",
+            "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/lowest_new.svg",
+            "name": "Lowest",
+            "id": "5"
+          }
+        ]
+      },
+      "customfield_10036": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "design.field.name",
+          "custom": "com.atlassian.jira.plugins.jira-development-integration-plugin:designcf",
+          "customId": 10036
+        },
+        "name": "Modèles pour les équipes de design",
+        "key": "customfield_10036",
+        "autoCompleteUrl": "",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10015": {
+        "required": false,
+        "schema": {
+          "type": "date",
+          "custom": "com.atlassian.jira.plugin.system.customfieldtypes:datepicker",
+          "customId": 10015
+        },
+        "name": "Date de début",
+        "key": "customfield_10015",
+        "operations": [
+          "set"
+        ]
+      },
+      "labels": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "string",
+          "system": "labels"
+        },
+        "name": "Étiquettes",
+        "key": "labels",
+        "autoCompleteUrl": "https://acme-labs.atlassian.net/rest/api/1.0/labels/10001/suggest?query=",
+        "operations": [
+          "add",
+          "set",
+          "remove"
+        ]
+      },
+      "customfield_10037": {
+        "required": false,
+        "schema": {
+          "type": "any",
+          "custom": "com.atlassian.jira.plugins.jira-development-integration-plugin:vulnerabilitycf",
+          "customId": 10037
+        },
+        "name": "Vulnérabilité",
+        "key": "customfield_10037",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10016": {
+        "required": false,
+        "schema": {
+          "type": "number",
+          "custom": "com.pyxis.greenhopper.jira:jsw-story-points",
+          "customId": 10016
+        },
+        "name": "Story point estimate",
+        "key": "customfield_10016",
+        "operations": [
+          "set"
+        ]
+      },
+      "environment": {
+        "required": false,
+        "schema": {
+          "type": "string",
+          "system": "environment"
+        },
+        "name": "Environnement",
+        "key": "environment",
+        "operations": [
+          "set"
+        ]
+      },
+      "customfield_10019": {
+        "required": false,
+        "schema": {
+          "type": "any",
+          "custom": "com.pyxis.greenhopper.jira:gh-lexo-rank",
+          "customId": 10019
+        },
+        "name": "Classement",
+        "key": "customfield_10019",
+        "operations": [
+          "set"
+        ]
+      },
+      "attachment": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "attachment",
+          "system": "attachment"
+        },
+        "name": "Pièce jointe",
+        "key": "attachment",
+        "operations": [
+          "set",
+          "copy"
+        ]
+      },
+      "duedate": {
+        "required": false,
+        "schema": {
+          "type": "date",
+          "system": "duedate"
+        },
+        "name": "Date d'échéance",
+        "key": "duedate",
+        "operations": [
+          "set"
+        ]
+      },
+      "comment": {
+        "required": false,
+        "schema": {
+          "type": "comments-page",
+          "system": "comment"
+        },
+        "name": "Commentaire",
+        "key": "comment",
+        "operations": [
+          "add",
+          "edit",
+          "remove"
+        ]
+      },
+      "issuelinks": {
+        "required": false,
+        "schema": {
+          "type": "array",
+          "items": "issuelinks",
+          "system": "issuelinks"
+        },
+        "name": "Tickets liés",
+        "key": "issuelinks",
+        "autoCompleteUrl": "https://acme-labs.atlassian.net/rest/api/3/issue/picker?currentProjectId=&showSubTaskParent=true&showSubTasks=true&currentIssueKey=SCRUM-2&query=",
+        "operations": [
+          "add",
+          "copy"
+        ]
+      },
+      "assignee": {
+        "required": false,
+        "schema": {
+          "type": "user",
+          "system": "assignee"
+        },
+        "name": "Personne assignée",
+        "key": "assignee",
+        "autoCompleteUrl": "https://acme-labs.atlassian.net/rest/api/3/user/assignable/search?issueKey=SCRUM-2&query=",
+        "operations": [
+          "set"
+        ]
+      }
+    }
+  },
+  "fields": {
+    "statuscategorychangedate": "2026-11-23T00:28:10.454-0500",
+    "issuetype": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/issuetype/10004",
+      "id": "10004",
+      "description": "Une fonctionnalité exprimée sous la forme d'un objectif utilisateur.",
+      "iconUrl": "https://acme-labs.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10315?size=medium",
+      "name": "Story",
+      "subtask": false,
+      "avatarId": 10315,
+      "entityId": "49f71b29-f1d0-473f-91cb-75d663dc4845",
+      "hierarchyLevel": 0
+    },
+    "timespent": null,
+    "project": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/project/10000",
+      "id": "10000",
+      "key": "SCRUM",
+      "name": "My Software Team",
+      "projectTypeKey": "software",
+      "simplified": true,
+      "avatarUrls": {
+        "48x48": "https://acme-labs.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10404",
+        "24x24": "https://acme-labs.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10404?size=small",
+        "16x16": "https://acme-labs.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10404?size=xsmall",
+        "32x32": "https://acme-labs.atlassian.net/rest/api/3/universal_avatar/view/type/project/avatar/10404?size=medium"
+      }
+    },
+    "fixVersions": [],
+    "aggregatetimespent": null,
+    "statusCategory": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/statuscategory/4",
+      "id": 4,
+      "key": "indeterminate",
+      "colorName": "yellow",
+      "name": "En cours"
+    },
+    "resolution": null,
+    "customfield_10036": null,
+    "customfield_10037": null,
+    "resolutiondate": null,
+    "workratio": -1,
+    "issuerestriction": {
+      "issuerestrictions": {},
+      "shouldDisplay": true
+    },
+    "watches": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/issue/SCRUM-2/watchers",
+      "watchCount": 1,
+      "isWatching": true
+    },
+    "lastViewed": null,
+    "created": "2026-11-23T00:28:09.981-0500",
+    "customfield_10020": [
+      {
+        "id": 2,
+        "name": "SCRUM Sprint 0",
+        "state": "active",
+        "boardId": 1,
+        "startDate": "2026-11-23T05:28:12.277Z",
+        "endDate": "2026-12-07T05:28:12.277Z"
+      }
+    ],
+    "customfield_10021": null,
+    "priority": null,
+    "labels": [],
+    "customfield_10026": null,
+    "customfield_10016": null,
+    "customfield_10017": null,
+    "customfield_10019": "0|i00002:",
+    "timeestimate": null,
+    "aggregatetimeoriginalestimate": null,
+    "versions": [],
+    "issuelinks": [],
+    "assignee": null,
+    "updated": "2026-11-23T00:28:12.728-0500",
+    "status": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/status/3",
+      "description": "Ce ticket est en cours de traitement par la personne assignée.",
+      "iconUrl": "https://acme-labs.atlassian.net/images/icons/statuses/inprogress.png",
+      "name": "En cours",
+      "id": "3",
+      "statusCategory": {
+        "self": "https://acme-labs.atlassian.net/rest/api/3/statuscategory/4",
+        "id": 4,
+        "key": "indeterminate",
+        "colorName": "yellow",
+        "name": "En cours"
+      }
+    },
+    "components": [],
+    "timeoriginalestimate": null,
+    "description": {
+      "type": "doc",
+      "version": 1,
+      "content": []
+    },
+    "timetracking": {},
+    "customfield_10015": null,
+    "security": null,
+    "attachment": [],
+    "aggregatetimeestimate": null,
+    "summary": "Tâche 2",
+    "creator": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5",
+      "accountId": "5b10ac8d82e05b22cc7d4ef5",
+      "emailAddress": "ana.ruiz@acme-labs.test",
+      "avatarUrls": {
+        "48x48": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "24x24": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "16x16": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "32x32": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png"
+      },
+      "displayName": "Ana Ruiz",
+      "active": true,
+      "timeZone": "UTC",
+      "accountType": "atlassian"
+    },
+    "subtasks": [],
+    "reporter": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5",
+      "accountId": "5b10ac8d82e05b22cc7d4ef5",
+      "emailAddress": "ana.ruiz@acme-labs.test",
+      "avatarUrls": {
+        "48x48": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "24x24": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "16x16": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png",
+        "32x32": "https://avatars.acme-labs.test/?d=https%3A%2F%2Favatar-management--avatars.us-west-2.prod.public.atl-paas.net%2Finitials%2FAR-3.png"
+      },
+      "displayName": "Ana Ruiz",
+      "active": true,
+      "timeZone": "UTC",
+      "accountType": "atlassian"
+    },
+    "aggregateprogress": {
+      "progress": 0,
+      "total": 0
+    },
+    "customfield_10001": null,
+    "environment": null,
+    "duedate": "2026-12-03",
+    "progress": {
+      "progress": 0,
+      "total": 0
+    },
+    "votes": {
+      "self": "https://acme-labs.atlassian.net/rest/api/3/issue/SCRUM-2/votes",
+      "votes": 0,
+      "hasVoted": false
+    },
+    "comment": {
+      "comments": [],
+      "self": "https://acme-labs.atlassian.net/rest/api/3/issue/10001/comment",
+      "maxResults": 0,
+      "total": 0,
+      "startAt": 0
+    },
+    "worklog": {
+      "startAt": 0,
+      "maxResults": 20,
+      "total": 0,
+      "worklogs": []
+    }
+  }
+}

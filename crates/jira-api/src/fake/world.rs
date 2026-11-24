@@ -1340,6 +1340,36 @@ impl World {
         }
     }
 
+    fn field_meta(def: &ProjectDef, label: &str, required: bool) -> Option<Map<String, Value>> {
+        let k = kind(label)?;
+        let id = field_id(label);
+        let mut map = Map::new();
+        map.insert("key".to_owned(), json!(id));
+        map.insert("name".to_owned(), json!(k.name));
+        map.insert("required".to_owned(), json!(required));
+        map.insert("schema".to_owned(), schema_of(k));
+        map.insert("operations".to_owned(), json!(k.ops));
+        if let Some(allowed) = Self::allowed_values(def, label) {
+            map.insert("allowedValues".to_owned(), Value::Array(allowed));
+        }
+        Some(map)
+    }
+
+    fn edit_meta(&self, issue: &IssueRec) -> Value {
+        let mut fields = Map::new();
+        if let Some(def) = self.project(&issue.project) {
+            for (label, required) in Self::screen(def, &issue.issue_type) {
+                if matches!(label, "issuetype" | "project") {
+                    continue;
+                }
+                if let Some(meta) = Self::field_meta(def, label, required) {
+                    fields.insert(field_id(label), Value::Object(meta));
+                }
+            }
+        }
+        json!({ "fields": fields })
+    }
+
     pub fn create_fields(
         &self,
         key: &str,
@@ -1366,13 +1396,7 @@ impl World {
         let entries: Vec<Value> = Self::screen(def, type_name)
             .into_iter()
             .filter_map(|(label, required)| {
-                let k = kind(label)?;
-                let id = field_id(label);
-                let mut map = Map::new();
-                map.insert("fieldId".to_owned(), json!(id));
-                map.insert("key".to_owned(), json!(id));
-                map.insert("name".to_owned(), json!(k.name));
-                map.insert("required".to_owned(), json!(required));
+                let mut map = Self::field_meta(def, label, required)?;
                 let allowed = Self::allowed_values(def, label);
                 let default = def
                     .profile
@@ -1383,12 +1407,8 @@ impl World {
                         })
                     })
                     .cloned();
+                map.insert("fieldId".to_owned(), json!(field_id(label)));
                 map.insert("hasDefaultValue".to_owned(), json!(default.is_some()));
-                map.insert("schema".to_owned(), schema_of(k));
-                map.insert("operations".to_owned(), json!(k.ops));
-                if let Some(allowed) = allowed {
-                    map.insert("allowedValues".to_owned(), Value::Array(allowed));
-                }
                 if let Some(default) = default {
                     map.insert("defaultValue".to_owned(), default);
                 }
@@ -1591,6 +1611,9 @@ impl World {
                 }
             }
             body["schema"] = Value::Object(schema);
+        }
+        if expands.contains(&"editmeta") {
+            body["editmeta"] = self.edit_meta(issue);
         }
         ok(body)
     }
@@ -2023,7 +2046,15 @@ impl World {
                 }
                 Value::Object(map) => {
                     let text = map.get("value").and_then(text_of).ok_or_else(bad_payload)?;
-                    issue.extra.insert(label.to_owned(), json!({"value": text}));
+                    let mut chosen = json!({"value": text});
+                    if let Some(child) = map.get("child") {
+                        let inner = child
+                            .get("value")
+                            .and_then(text_of)
+                            .ok_or_else(bad_payload)?;
+                        chosen["child"] = json!({"value": inner});
+                    }
+                    issue.extra.insert(label.to_owned(), chosen);
                 }
                 _ => return Err(bad_payload()),
             },

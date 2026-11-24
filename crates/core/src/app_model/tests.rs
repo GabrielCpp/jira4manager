@@ -1288,14 +1288,7 @@ fn model_offering(transitions: Vec<Transition>) -> AppModel {
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
-        result: Ok(IssueDetail {
-            key: "A-1".to_string(),
-            fields: jira_api::DetailFields {
-                summary: "Summary of A-1".to_string(),
-                status: status("To Do"),
-                description: None,
-            },
-        }),
+        result: Ok(detail("A-1", "Summary of A-1")),
     });
     model.update(Msg::TransitionsLoaded {
         epoch: model.epoch,
@@ -1776,6 +1769,9 @@ fn detail(key: &str, summary: &str) -> IssueDetail {
             summary: summary.to_string(),
             status: status("To Do"),
             description: None,
+            values: serde_json::Map::new(),
         },
+        names: std::collections::HashMap::new(),
+        editmeta: jira_api::EditMeta::default(),
     }
 }
