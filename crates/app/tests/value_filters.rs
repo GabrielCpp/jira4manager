@@ -176,6 +176,23 @@ fn value_filters_clear_in_the_footer_resets_the_mode_to_any(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn value_filters_clear_under_has_all_of_focuses_the_value_the_restored_list_leads_with(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = mixed(cx);
+    open(&mut ui, "label");
+    tick(&mut ui, "label", "backend");
+    ui.click("issues-pill-label-mode-all");
+    assert!(!ui.has("issues-pill-label-value-none"));
+    ui.click("issues-pill-label-clear");
+    assert!(ui.has("issues-pill-label-value-none"));
+    assert_eq!(
+        ui.focused_id().as_deref(),
+        Some("issues-pill-label-value-none")
+    );
+}
+
+#[gpui::test]
 fn value_filters_a_tick_narrows_at_once_and_an_untick_restores(cx: &mut TestAppContext) {
     let mut ui = mixed(cx);
     let all = summaries(&mut ui);

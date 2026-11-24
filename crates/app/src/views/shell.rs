@@ -1,11 +1,12 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::Focusable as _;
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _, Subscription, Window,
-    div,
+    AppContext as _, Canvas, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _, Subscription,
+    WeakEntity, Window, canvas, div,
 };
 use gpui_component::input::{InputEvent, InputState, Paste};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -33,6 +34,7 @@ pub struct Shell {
     focus: FocusHandle,
     list_focus: FocusHandle,
     pending_focus: Pending,
+    focus_due: Cell<bool>,
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
@@ -82,6 +84,7 @@ impl Shell {
             focus,
             list_focus,
             pending_focus: Pending::default(),
+            focus_due: Cell::default(),
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
@@ -200,6 +203,7 @@ impl Shell {
     }
 
     fn resolve_pending_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_due.set(false);
         let Some(target) = self.pending_focus.take() else {
             return;
         };
@@ -247,7 +251,7 @@ impl Shell {
         }
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
-        self.resolve_pending_focus(window, cx);
+        self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
         self.follow_highlight();
         cx.notify();
@@ -406,6 +410,21 @@ fn dismiss_tip(shell: &gpui::WeakEntity<Shell>, cx: &mut gpui::App) {
         .ok();
 }
 
+fn focus_after_prepaint(shell: &WeakEntity<Shell>) -> Canvas<()> {
+    let shell = shell.clone();
+    canvas(
+        move |_, window, app| {
+            window.defer(app, move |window, app| {
+                shell
+                    .update(app, |shell, cx| shell.resolve_pending_focus(window, cx))
+                    .ok();
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .size_0()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         a11y::begin_frame(window);
@@ -438,6 +457,7 @@ impl Render for Shell {
         let count_focus = self.count_focus.clone();
         let tip_shown = self.count_tip.shown();
         let shell = cx.weak_entity();
+        let focus_after_frame = self.focus_due.get().then(|| focus_after_prepaint(&shell));
         v_flex()
             .id("shell")
             .key_context("Shell")
@@ -498,5 +518,6 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .child(message)
             .child(body)
+            .children(focus_after_frame)
     }
 }
