@@ -580,22 +580,86 @@ fn closing_and_opening_again_starts_each_field_at_jiras_default(cx: &mut TestApp
     assert_eq!(ui.label(&id), "Priority: Medium");
 }
 
+fn sweep(ui: &mut Ui<'_>) -> Vec<(String, Role)> {
+    ui.assert_unique_ids();
+    let mut seen = Vec::new();
+    for node in ui.nodes() {
+        if !node.id.starts_with("create-field-") && !node.id.starts_with("create-list-") {
+            continue;
+        }
+        assert!(!node.label.is_empty(), "{} has no label", node.id);
+        let expected: &[Role] = if node.id.ends_with("-picker") {
+            &[Role::ComboBox]
+        } else if node.id.ends_with("-input") || node.id == "create-list-search" {
+            &[Role::TextInput]
+        } else if node.id.ends_with("-lock") {
+            &[Role::Label]
+        } else if node.id.ends_with("-mark") {
+            &[Role::Alert]
+        } else if node.id.ends_with("-options") && node.id.starts_with("create-field-") {
+            &[Role::RadioGroup, Role::Group]
+        } else if node.id.contains("-option-") && node.id.starts_with("create-field-") {
+            &[Role::RadioButton, Role::CheckBox]
+        } else if node.id.starts_with("create-list-option-") {
+            &[Role::ListBoxOption, Role::CheckBox]
+        } else {
+            continue;
+        };
+        assert!(
+            expected.contains(&node.role),
+            "{} has role {:?}, expected one of {expected:?}",
+            node.id,
+            node.role
+        );
+        seen.push((node.id, node.role));
+    }
+    seen
+}
+
+fn roles(seen: &[(String, Role)], suffix: &str) -> usize {
+    seen.iter().filter(|(id, _)| id.contains(suffix)).count()
+}
+
 #[gpui::test]
 fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
     cx: &mut TestAppContext,
 ) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
-    open_as(&mut ui, "Task");
-    open_by_click(&mut ui, "Regions");
+    open_as(&mut ui, "Bug");
+    let bug = sweep(&mut ui);
+    assert!(roles(&bug, "-lock") == 1 && roles(&bug, "-picker") >= 1 && roles(&bug, "-input") >= 1);
+
+    ui.press("escape");
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Count the cases");
+    let points = input(&mut ui, "Story Points");
+    type_in(&mut ui, &points, "1e5");
+    ui.press("ctrl-enter");
+    open_by_click(&mut ui, "Priority");
     for mode in THEMES {
         theme(&mut ui, mode);
-        ui.assert_unique_ids();
-        for node in ui.nodes() {
-            if node.id.starts_with("create-") {
-                assert!(!node.label.is_empty(), "{} has no label", node.id);
-            }
-        }
-        assert!(!ui.option_nodes().is_empty());
+        let story = sweep(&mut ui);
+        assert!(roles(&story, "-mark") == 1 && roles(&story, "create-list-option-") >= 2);
+        assert!(story.iter().any(|(id, _)| id == "create-list-search"));
+    }
+
+    ui.press("escape");
+    ui.press("escape");
+    ui.click("project-OPS");
+    open_as(&mut ui, "Story");
+    let ops = sweep(&mut ui);
+    assert!(roles(&ops, "-option-") >= 3 && roles(&ops, "-options") == 1);
+    ui.press("escape");
+
+    ui.click("project-CASE1");
+    open_as(&mut ui, "Bug");
+    let portal = sweep(&mut ui);
+    assert!(roles(&portal, "-option-") >= 4);
+    open_by_click(&mut ui, "Priority");
+    for mode in THEMES {
+        theme(&mut ui, mode);
+        sweep(&mut ui);
     }
 }
 
