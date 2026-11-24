@@ -324,6 +324,24 @@ fn tab_scrolls_a_field_below_the_fold_into_the_dialog_and_back_up_to_summary(
 }
 
 #[gpui::test]
+fn a_mouse_scroll_of_the_dialog_stays_where_the_wheel_left_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    open_as(&mut ui, "Task");
+    ui.focus_node("create-summary");
+    let top = ui.bounds("create-summary").top();
+    let over = ui.bounds("create-fields-header").center();
+
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+        ..Default::default()
+    });
+    ui.settle();
+
+    assert!(ui.bounds("create-summary").top() < top);
+}
+
+#[gpui::test]
 fn opening_a_list_closes_the_other_and_ctrl_enter_inside_one_creates(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Task");

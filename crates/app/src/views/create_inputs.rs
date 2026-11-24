@@ -28,6 +28,7 @@ pub struct CreateInputs {
     list_field: Option<String>,
     focus_serial: u64,
     pending: RefCell<Option<String>>,
+    revealed: RefCell<Option<String>>,
     _search: Subscription,
 }
 
@@ -94,6 +95,7 @@ impl CreateInputs {
             list_field: None,
             focus_serial: 0,
             pending: RefCell::new(None),
+            revealed: RefCell::new(None),
             _search: subscription,
         }
     }
@@ -113,6 +115,9 @@ impl CreateInputs {
         let Some(id) = a11y::focused_id(window) else {
             return false;
         };
+        if self.revealed.borrow().as_deref() == Some(id.as_str()) {
+            return false;
+        }
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
         if viewport.size.height <= Pixels::ZERO {
@@ -132,9 +137,10 @@ impl CreateInputs {
             } else if bounds.bottom() > viewport.bottom() {
                 viewport.bottom() - bounds.bottom()
             } else {
-                return false;
+                Pixels::ZERO
             }
         };
+        *self.revealed.borrow_mut() = Some(id);
         if delta == Pixels::ZERO {
             return false;
         }
@@ -273,6 +279,8 @@ impl CreateInputs {
             self.list_field = None;
             self.focus_serial = 0;
             *self.pending.borrow_mut() = None;
+            *self.revealed.borrow_mut() = None;
+            self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
             return;
         };
         if self
