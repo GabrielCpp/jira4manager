@@ -203,7 +203,12 @@ shot 08a-create-fields
 timeout 20 "${xdo[@]}" key Right
 sleep 3
 shot 08a-create-arrow-type
-timeout 20 "${xdo[@]}" key Tab
+
+timeout 20 "${xdo[@]}" key Right
+sleep 3
+shot 08a-create-arrow-story
+
+timeout 20 "${xdo[@]}" mousemove 640 238 click 1
 timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
 sleep 1
 shot 08b-create-typed
@@ -211,6 +216,14 @@ shot 08b-create-typed
 timeout 20 "${xdo[@]}" key ctrl+Return
 sleep 3
 shot 08c-created
+
+if [ -z "${J4M_FAKE_ARGS:-}" ]; then
+  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-9?fields=summary")"
+  if ! printf '%s' "$created" | grep -q "Smoke created issue"; then
+    echo "the smoke issue was not created: $created" >&2
+    exit 1
+  fi
+fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
