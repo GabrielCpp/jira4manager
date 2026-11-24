@@ -4,7 +4,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::a11y::Node;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::Ui;
+use support::{Ui, open_pill as open, pill_id as pill, tick_value as tick, value_id};
 
 mod support;
 
@@ -20,28 +20,6 @@ fn mixed(cx: &mut TestAppContext) -> Ui<'_> {
     let fake = FakeJira::mockup_world();
     scenarios::with_value_mix(&fake, "CASE");
     Ui::signed_in_with(cx, &fake)
-}
-
-fn pill(slug: &str) -> String {
-    format!("issues-pill-{slug}")
-}
-
-fn open(ui: &mut Ui<'_>, slug: &str) {
-    ui.click(&pill(slug));
-}
-
-fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
-    let prefix = format!("issues-pill-{slug}-value-");
-    ui.within("issues-filters")
-        .into_iter()
-        .find(|node| node.id.starts_with(&prefix) && node.label.starts_with(&format!("{text}, ")))
-        .unwrap_or_else(|| panic!("expected a {slug} value named {text}"))
-        .id
-}
-
-fn tick(ui: &mut Ui<'_>, slug: &str, text: &str) {
-    let id = value_id(ui, slug, text);
-    ui.click(&id);
 }
 
 fn values(ui: &mut Ui<'_>, slug: &str) -> Vec<(String, bool)> {

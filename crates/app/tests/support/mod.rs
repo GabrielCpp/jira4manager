@@ -1064,3 +1064,25 @@ pub fn theme(ui: &mut Ui<'_>, mode: ThemeMode) {
     ui.cx.update(|_, app| Theme::change(mode, None, app));
     ui.settle();
 }
+
+pub fn pill_id(slug: &str) -> String {
+    format!("issues-pill-{slug}")
+}
+
+pub fn open_pill(ui: &mut Ui<'_>, slug: &str) {
+    ui.click(&pill_id(slug));
+}
+
+pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
+    let prefix = format!("issues-pill-{slug}-value-");
+    ui.within("issues-filters")
+        .into_iter()
+        .find(|node| node.id.starts_with(&prefix) && node.label.starts_with(&format!("{text}, ")))
+        .unwrap_or_else(|| panic!("expected a {slug} value named {text}"))
+        .id
+}
+
+pub fn tick_value(ui: &mut Ui<'_>, slug: &str, text: &str) {
+    let id = value_id(ui, slug, text);
+    ui.click(&id);
+}
