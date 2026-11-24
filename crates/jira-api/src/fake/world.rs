@@ -646,7 +646,8 @@ impl ProjectDef {
             .collect()
     }
 
-    fn id(&self) -> String {
+    #[must_use]
+    pub fn id(&self) -> String {
         (10_000 + self.ordinal).to_string()
     }
 

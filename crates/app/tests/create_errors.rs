@@ -220,7 +220,8 @@ fn a_required_mark_and_a_number_mark_come_from_one_press(cx: &mut TestAppContext
 fn the_ops_bug_offers_create_in_the_browser_and_hands_over_one_address_per_press(
     cx: &mut TestAppContext,
 ) {
-    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
     open_ops(&mut ui);
     browser_dialog(&mut ui);
     let service = field_id(&mut ui, "Affected service");
@@ -241,12 +242,23 @@ fn the_ops_bug_offers_create_in_the_browser_and_hands_over_one_address_per_press
     assert_eq!(creates(&ui), 0);
     let urls = ui.opened_urls();
     assert_eq!(urls.len(), 2);
+    let (pid, kind) = fake.with_world(|world| {
+        let pid = world.project("OPS").unwrap().id();
+        let body = world.creatable_types("OPS", None, None).unwrap().body;
+        let kind = body["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|kind| kind["name"] == "Bug")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (pid, kind)
+    });
+    let address = format!("/secure/CreateIssueDetails!init.jspa?pid={pid}&issuetype={kind}");
     for url in &urls {
-        assert!(
-            url.contains("/secure/CreateIssueDetails!init.jspa?pid="),
-            "{url}"
-        );
-        assert!(url.contains("&issuetype="), "{url}");
+        assert!(url.ends_with(&address), "{url}");
     }
     assert!(ui.has("create-dialog"));
     assert_eq!(ui.create_summary_value(), "Backups stop at night");

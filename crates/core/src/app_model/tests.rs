@@ -149,7 +149,7 @@ fn later_refused(
 
 fn project(key: &str, name: &str) -> Project {
     Project {
-        id: key.to_string(),
+        id: format!("id-{key}"),
         key: key.to_string(),
         name: name.to_string(),
         style: None,

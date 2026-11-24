@@ -390,7 +390,7 @@ fn a_required_locked_field_turns_the_action_into_the_browser_with_its_explanatio
         assert_eq!(
             url,
             format!(
-                "https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa?pid=A&issuetype={kind}"
+                "https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa?pid=id-A&issuetype={kind}"
             )
         );
     }
