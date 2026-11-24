@@ -60,6 +60,10 @@ The kind of a field comes from its schema by the first matching rule, never from
 A field of a kind the dialog does not fill shows "Set in the browser" and sends nothing.
 Core holds one value per Jira field id and reconciles it only when a screen answers, so a read in flight or a failed read removes nothing.
 The number and date check runs on Create only, and a mark clears on edit, on a type switch and on close.
+The people, label, epic and sprint lists read from Jira each time they open and each time their text changes, and an answer for changed text, a closed list or a reopened list is dropped by its serial.
+The component and version lists show what the create screen offers and send nothing.
+A person goes as `{accountId}`, an empty optional single person as `null`, labels as strings, components and versions as `[{id}]`, the parent as `{key}` and the Sprint as a bare number.
+Only the Assignee key (`schema.system` `assignee`) reads the assignable people. Any other person field waits for typed text and reads the site's people.
 
 ## Confirmed on the sandbox
 
@@ -84,6 +88,12 @@ The sandbox keys of the choice and date fields, read on 2026-11-24 from the crea
 - A create that sent priority, Due date, a date, a number and a checkbox value in the shapes core builds answered 201, and the read of the new issue answered with its description.
 - The Story screen is captured, with the site redacted, in `crates/jira-api/fixtures/jira/configuration/createmeta-sandbox-story.json`, and core's field kind rule is tested against it.
 
+Confirmed on 2026-11-24 against the sandbox site, project `SCRUM`, by `the_sandbox_makes_a_label_and_keeps_no_assignee_for_null`:
+
+- A create that carries a label no issue has makes the label. A read of the labels with its prefix answered none before the create and listed it right after.
+- A create with the label `has space` answered 400 with a field error on `labels`, and the text says a label cannot hold spaces. The dialog refuses a space before it sends.
+- A create with no assignee key and a create with `"assignee": null` both stored no assignee.
+
 ## Unconfirmed
 
 No create screen of `SCRUM` holds a radio button field on 2026-11-24, so `RADIO_KEY` in `crates/core/src/state/field_kind.rs` is the research key `radiobuttons` and is not observed.
@@ -95,6 +105,11 @@ Two answers stay open until `cargo xtask seed-sandbox` has built them:
 
 - Whether a company-managed kanban project lands a new Task in its first category `new` status.
 - Whether the board of a company-managed project reports `scrum` or `kanban`.
+
+A Task with no assignee key stored no assignee on `SCRUM`, so its default assignee is Unassigned and the `null` case did not differ from it.
+Whether `null` keeps a project whose default assignee is a person unassigned is not observed here, and the book decision `an-empty-single-person-is-sent-as-null` rests on Atlassian's documentation.
+The fixtures `assignable-people.json`, `user-search.json`, `labels-page.json` and `board-sprints.json` are written from Atlassian's response examples. The port returns typed values, so the live test prints the answers and does not capture raw bodies.
+`SCRUM` is team-managed and has no scrum board with sprints, so the active and future sprint read, the open-epics search and the assignable and site people reads were not run against the sandbox.
 
 The live test is `crates/core/tests/live.rs`, behind the feature `live`, and it is ignored.
 It runs on request with `JIRA4MANAGER_PROJECT` naming the project to check, and it makes one Task.
