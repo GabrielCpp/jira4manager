@@ -2526,6 +2526,30 @@ async fn open_epics_come_by_project_then_number_not_by_text() {
 }
 
 #[test]
+fn an_issues_sprint_field_carries_what_jira_gives_it_and_the_board_list_keeps_its_own() {
+    let mut world = World::mockup();
+    let active = created_key(&mut world, "CASE", "Story", &[("Sprint", json!(14))]);
+    let future = created_key(&mut world, "CASE", "Story", &[("Sprint", json!(15))]);
+    let sprint_id = id_of(&world, "CASE", "Story", "Sprint");
+
+    let on_active = read_fields(&world, &active)[&sprint_id][0].clone();
+    let on_future = read_fields(&world, &future)[&sprint_id][0].clone();
+
+    assert_eq!(on_active["boardId"], json!(1));
+    assert!(on_active.get("originBoardId").is_none());
+    assert_eq!(on_active["state"], json!("active"));
+    assert!(on_active["startDate"].is_string() && on_active["endDate"].is_string());
+    assert_eq!(on_future["boardId"], json!(1));
+    assert!(on_future.get("originBoardId").is_none());
+    assert!(on_future.get("startDate").is_none());
+    assert_eq!(on_future["goal"], json!("Audit trail, first slice"));
+    let listed = body(world.board_sprints("1", Some("active,future")));
+    assert_eq!(listed["values"][0]["originBoardId"], json!(1));
+    assert!(listed["values"][0].get("boardId").is_none());
+    assert!(listed["values"][0]["startDate"].is_string());
+}
+
+#[test]
 fn assignable_people_resolve_the_project_from_an_issue_and_refuse_one_nobody_holds() {
     let world = World::mockup();
     let everyone = ids_of(&body(world.assignable_people("CASE", None)));

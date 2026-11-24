@@ -2035,7 +2035,7 @@ impl World {
                             .iter()
                             .find(|(sid, ..)| u64::from(*sid) == number)
                             .ok_or_else(|| field_error(&id, "The sprint is not valid."))?;
-                        sprints.push(sprint_value(sprint));
+                        sprints.push(sprint_value(sprint, true));
                     }
                     issue.extra.insert(label.to_owned(), Value::Array(sprints));
                 }
@@ -2117,7 +2117,7 @@ impl World {
         let values: Vec<Value> = SPRINTS
             .iter()
             .filter(|(_, _, state, _)| wanted.is_empty() || wanted.contains(state))
-            .map(sprint_value)
+            .map(|sprint| sprint_value(sprint, false))
             .collect();
         ok(json!({
             "values": values,
@@ -2140,13 +2140,21 @@ const SPRINTS: [(u32, &str, &str, Option<&str>); 3] = [
     (16, "Sprint 16", "future", None),
 ];
 
-fn sprint_value(sprint: &(u32, &str, &str, Option<&str>)) -> Value {
+const ACTIVE_SPRINT_START: &str = "2026-11-16T09:00:00.000Z";
+const ACTIVE_SPRINT_END: &str = "2026-11-30T09:00:00.000Z";
+
+fn sprint_value(sprint: &(u32, &str, &str, Option<&str>), on_issue: bool) -> Value {
     let (id, name, state, goal) = sprint;
     let mut map = Map::new();
     map.insert("id".to_owned(), json!(id));
     map.insert("name".to_owned(), json!(name));
     map.insert("state".to_owned(), json!(state));
-    map.insert("originBoardId".to_owned(), json!(1));
+    let board = if on_issue { "boardId" } else { "originBoardId" };
+    map.insert(board.to_owned(), json!(1));
+    if *state == "active" {
+        map.insert("startDate".to_owned(), json!(ACTIVE_SPRINT_START));
+        map.insert("endDate".to_owned(), json!(ACTIVE_SPRINT_END));
+    }
     if let Some(goal) = goal {
         map.insert("goal".to_owned(), json!(goal));
     }
