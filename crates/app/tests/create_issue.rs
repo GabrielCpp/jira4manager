@@ -629,7 +629,7 @@ fn a_five_second_fields_read_keeps_the_window_live(cx: &mut TestAppContext) {
     ui.press("tab");
 
     assert_eq!(ui.create_summary_value(), "abc");
-    assert!(ui.focused_id().is_some());
+    assert!(!ui.create_summary_focused());
     assert!(ui.has("create-loading"));
     held.release();
     ui.settle();
