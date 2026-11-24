@@ -834,6 +834,198 @@ fn the_pills_are_disabled_under_the_skeleton_and_the_load_error_and_enabled_unde
     );
 }
 
+fn set_mode(model: &mut AppModel, mode: LabelMode) {
+    send(model, Intent::SetLabelMode { mode });
+}
+
+fn mode_of(model: &mut AppModel) -> Option<LabelMode> {
+    open_list(model, Pill::Label);
+    pill(model, Pill::Label).list.unwrap().mode
+}
+
+#[test]
+fn the_mode_survives_an_untick_and_a_refresh_and_resets_on_remove_clear_clear_filters_and_a_switch()
+{
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "backend");
+    set_mode(&mut model, LabelMode::All);
+    tick(&mut model, Pill::Label, "backend");
+    answer_rows(&mut model, 1, mix_rows());
+    assert_eq!(mode_of(&mut model), Some(LabelMode::All));
+
+    set_mode(&mut model, LabelMode::All);
+    send(&mut model, Intent::RemovePill { pill: Pill::Label });
+    assert_eq!(mode_of(&mut model), Some(LabelMode::Any));
+
+    set_mode(&mut model, LabelMode::All);
+    send(&mut model, Intent::ClearPill { pill: Pill::Label });
+    assert_eq!(mode_of(&mut model), Some(LabelMode::Any));
+
+    set_mode(&mut model, LabelMode::All);
+    send(&mut model, Intent::ClearFilters);
+    assert_eq!(mode_of(&mut model), Some(LabelMode::Any));
+
+    set_mode(&mut model, LabelMode::All);
+    select(&mut model, "B");
+    select(&mut model, "A");
+    assert_eq!(mode_of(&mut model), Some(LabelMode::Any));
+}
+
+#[test]
+fn a_row_label_joins_the_ticks_and_keeps_the_none_entry_and_the_mode() {
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "No label");
+    tick(&mut model, Pill::Label, "backend");
+
+    send(
+        &mut model,
+        Intent::TickLabel {
+            label: "urgent".to_string(),
+        },
+    );
+
+    assert_eq!(
+        value_text(&model, Pill::Label).as_deref(),
+        Some("3 labels, any")
+    );
+    assert_eq!(
+        ticked(&model, Pill::Label),
+        ["No label", "backend", "urgent"]
+    );
+
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "backend");
+    set_mode(&mut model, LabelMode::All);
+    send(
+        &mut model,
+        Intent::TickLabel {
+            label: "urgent".to_string(),
+        },
+    );
+
+    assert_eq!(
+        value_text(&model, Pill::Label).as_deref(),
+        Some("2 labels, all")
+    );
+    assert_eq!(mode_of(&mut model), Some(LabelMode::All));
+}
+
+#[test]
+fn each_pill_reads_its_one_value_and_its_plural_count() {
+    let rows = vec![
+        under(
+            owned(
+                rated(labelled(row("A-1", "To Do"), &["a"]), "1", "Highest"),
+                PEOPLE[0].0,
+                PEOPLE[0].1,
+            ),
+            "A-100",
+            Some("Alpha"),
+        ),
+        under(
+            owned(
+                rated(labelled(row("A-2", "In Progress"), &["b"]), "2", "High"),
+                PEOPLE[1].0,
+                PEOPLE[1].1,
+            ),
+            "A-101",
+            Some("Beta"),
+        ),
+        owned(
+            rated(labelled(row("A-3", "Blocked"), &["c"]), "3", "Medium"),
+            PEOPLE[2].0,
+            PEOPLE[2].1,
+        ),
+    ];
+    let mut model = open(rows);
+    let one = |model: &mut AppModel, which: Pill, text: &str| {
+        tick(model, which, text);
+        let shown = value_text(model, which);
+        tick(model, which, text);
+        shown
+    };
+
+    assert_eq!(
+        one(&mut model, Pill::Assignee, &cue("Dana Lee", PEOPLE[0].0)).as_deref(),
+        Some(cue("Dana Lee", PEOPLE[0].0).as_str())
+    );
+    assert_eq!(
+        one(&mut model, Pill::Assignee, "Omar Haddad").as_deref(),
+        Some("Omar Haddad")
+    );
+    assert_eq!(
+        one(&mut model, Pill::Epic, "No epic").as_deref(),
+        Some("No epic")
+    );
+    assert_eq!(
+        one(&mut model, Pill::Label, "No label").as_deref(),
+        Some("No label")
+    );
+    assert_eq!(
+        one(&mut model, Pill::Priority, "High").as_deref(),
+        Some("High")
+    );
+    assert_eq!(
+        one(&mut model, Pill::Status, "Blocked").as_deref(),
+        Some("Blocked")
+    );
+
+    for (which, plural) in [
+        (Pill::Epic, "3 epics"),
+        (Pill::Label, "3 labels, any"),
+        (Pill::Assignee, "3 people"),
+        (Pill::Priority, "3 priorities"),
+        (Pill::Status, "3 statuses"),
+    ] {
+        let values: Vec<String> = {
+            open_list(&mut model, which);
+            pill(&model, which)
+                .list
+                .unwrap()
+                .values
+                .into_iter()
+                .map(|value| value.text)
+                .take(3)
+                .collect()
+        };
+        for text in &values {
+            tick(&mut model, which, text);
+        }
+        assert_eq!(value_text(&model, which).as_deref(), Some(plural));
+    }
+}
+
+#[test]
+fn the_query_runs_priorities_in_list_order_and_all_mode_writes_each_label_once() {
+    let mut model = mix();
+    tick(&mut model, Pill::Priority, "Medium");
+    tick(&mut model, Pill::Priority, "High");
+    assert_eq!(
+        jql(&model),
+        "project = A AND issuetype in standardIssueTypes() AND priority in (\"High\", \"Medium\") AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+    );
+
+    let mut model = mix();
+    send(
+        &mut model,
+        Intent::ChooseType {
+            id: Some("1".to_string()),
+        },
+    );
+    tick(&mut model, Pill::Label, "backend");
+    tick(&mut model, Pill::Label, "urgent");
+    set_mode(&mut model, LabelMode::All);
+    tick(&mut model, Pill::Status, "In Progress");
+    assert_eq!(
+        jql(&model),
+        "project = A AND issuetype = Task AND labels = \"backend\" AND labels = \"urgent\" AND status in (\"In Progress\") AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+    );
+
+    let mut model = mix();
+    set_mode(&mut model, LabelMode::All);
+    assert!(!jql(&model).contains("labels"));
+}
+
 fn refuse_later(model: &mut AppModel) {
     select(model, "B");
     select(model, "A");
