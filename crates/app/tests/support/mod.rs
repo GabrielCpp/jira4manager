@@ -1059,6 +1059,23 @@ pub fn assert_no_token(ui: &mut Ui<'_>) {
     }
 }
 
+pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>) {
+    assert!(ui.has("message-dismiss"));
+    ui.advance(Duration::from_millis(3900));
+    assert!(ui.has("message-dismiss"));
+    ui.advance(Duration::from_millis(100));
+    assert!(!ui.has("message-dismiss"));
+    assert!(ui.has("issue-pane"));
+}
+
+pub fn open_case_3_with_its_read_refused(cx: &mut TestAppContext) -> (FakeJira, Ui<'_>) {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::ReadIssue, 404);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-3");
+    (fake, ui)
+}
+
 pub fn created_key(ui: &mut Ui<'_>) -> String {
     ui.message()
         .unwrap()

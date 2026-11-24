@@ -8,7 +8,7 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
-use support::{TOKEN, Ui, assert_no_token};
+use support::{TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds};
 use tracing_subscriber::fmt::MakeWriter;
 
 mod support;
@@ -106,11 +106,7 @@ fn a_browser_that_cannot_open_shows_a_toast_for_four_seconds(cx: &mut TestAppCon
     assert!(!ui.has("message-open-in-browser"));
     assert!(ui.has("issue-pane"));
     ui.tab_to("message-dismiss");
-    ui.advance(Duration::from_millis(3900));
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(100));
-    assert!(!ui.has("message-dismiss"));
-    assert!(ui.has("issue-pane"));
+    assert_toast_clears_at_four_seconds(&mut ui);
 }
 
 #[gpui::test]
@@ -132,10 +128,7 @@ fn dismiss_clears_the_toast_and_a_second_failure_restarts_the_four_seconds(
         ui.label("message"),
         copy::browser_failed("https://acme-labs.atlassian.net/browse/CASE-4")
     );
-    ui.advance(Duration::from_millis(3900));
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(100));
-    assert!(!ui.has("message-dismiss"));
+    assert_toast_clears_at_four_seconds(&mut ui);
 }
 
 #[gpui::test]

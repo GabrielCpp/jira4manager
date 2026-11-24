@@ -53,10 +53,7 @@ fn detail_pane_opens_loads_and_closes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn detail_read_error_offers_retry(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::ReadIssue, 404);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue("CASE-3");
+    let (_, mut ui) = support::open_case_3_with_its_read_refused(cx);
     assert_eq!(
         ui.label("pane-error"),
         "404 The fake refused this call with 404."

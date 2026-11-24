@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
 use gpui::{AssetSource as _, Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::assets::{AppAssets, lock_icon};
 use j4m_core::copy;
@@ -11,7 +9,8 @@ use jira_api::parse_jira_time;
 use serde_json::{Value, json};
 use support::screen_fields::{with_date_times, with_texts};
 use support::{
-    Setup, TOKEN, Ui, assert_no_token, created, none, property_labels, screen_field, some,
+    Setup, TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds, created, none,
+    open_case_3_with_its_read_refused, property_labels, screen_field, some,
 };
 
 mod support;
@@ -707,12 +706,7 @@ fn a_browser_that_cannot_open_shows_the_toast_from_the_lock(cx: &mut TestAppCont
     let url = format!("{BROWSE}{}", bug.key);
     ui.settle();
     assert_eq!(ui.label("message"), copy::browser_failed(&url));
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(3900));
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(100));
-    assert!(!ui.has("message-dismiss"));
-    assert!(ui.has("issue-pane"));
+    assert_toast_clears_at_four_seconds(&mut ui);
 }
 
 #[gpui::test]
@@ -768,10 +762,7 @@ fn fields_outside_the_edit_screen_never_show(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn nothing_shows_while_the_read_is_pending_or_failed(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::ReadIssue, 404);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue("CASE-3");
+    let (fake, mut ui) = open_case_3_with_its_read_refused(cx);
     assert!(ui.has("pane-error"));
     none(property_labels(&mut ui));
     assert!(!ui.has("empty-fields"));
