@@ -276,21 +276,15 @@ fn the_sprint_list_marks_the_active_sprint_and_the_footer_and_toast_name_the_cho
 }
 
 #[gpui::test]
-fn the_kanban_project_says_there_is_no_scrum_board_and_keeps_backlog(cx: &mut TestAppContext) {
+fn a_sprint_read_the_site_refuses_shows_no_scrum_board_with_backlog_above(cx: &mut TestAppContext) {
     let fake = world();
+    fake.refuse_next(Call::Sprints, 400);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.click("project-CASE1");
-    ui.settle();
-    ui.press("c");
-    ui.await_has("create-submit");
-    choose(&mut ui, "Story");
-    ui.await_has("create-fields");
-    ui.settle();
-    if ui.nodes().iter().any(|node| node.label == "Sprint") {
-        open_list(&mut ui, "Sprint");
-        assert_eq!(ui.label("create-list-nothing"), copy::NO_SCRUM_BOARD);
-        assert_eq!(options(&mut ui), [copy::BACKLOG]);
-    }
+    open_as(&mut ui, "Story");
+    open_list(&mut ui, "Sprint");
+    assert_eq!(ui.label("create-list-nothing"), copy::NO_SCRUM_BOARD);
+    assert_eq!(options(&mut ui), [copy::BACKLOG]);
+    assert!(!ui.has("create-list-error"));
 }
 
 #[gpui::test]
