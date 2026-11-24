@@ -20,6 +20,7 @@ else
   echo "missing xdotool and the python3 fallback: apt install xdotool, or python3 with libXtst6 and libX11-6" >&2
   missing=1
 fi
+need_cmd python3 python3
 need_cmd import imagemagick
 need_cmd xwininfo x11-utils
 
@@ -64,7 +65,8 @@ shot() {
   timeout 20 import -window root "$out/$1.png"
 }
 
-J4M_FAKE_ARGS="${J4M_FAKE_ARGS---scenario epic=CASE --scenario create-people}"
+default_fake_args="--scenario epic=CASE --scenario create-people"
+J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/headless-build}"
 lib_dir=/usr/lib/x86_64-linux-gnu
@@ -280,13 +282,35 @@ timeout 20 "${xdo[@]}" key ctrl+Return
 sleep 3
 shot 08c-created
 
-created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10")"
-for expected in "Smoke created issue" '"name":"High"' '"duedate":"2026-12-01"' "Ana Ruiz" "Dana Lee" "j4m-smoke-new" "Intake" "2026.12" '"key":"CASE-9"' "Sprint 15"; do
-  if ! printf '%s' "$created" | grep -q -- "$expected"; then
-    echo "the smoke issue lacks $expected: $created" >&2
+if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
+  fields="summary,priority,duedate,assignee,labels,components,fixVersions,parent,customfield_10000,customfield_10001,customfield_10002"
+  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10?fields=$fields")"
+  if ! printf '%s' "$created" | python3 -I -c '
+import json, sys
+
+fields = json.load(sys.stdin)["fields"]
+names = lambda items: [item["name"] for item in items]
+expected = {
+    "summary": fields["summary"] == "Smoke created issue",
+    "priority": fields["priority"]["name"] == "High",
+    "duedate": fields["duedate"] == "2026-12-01",
+    "story points": fields["customfield_10001"] == 8,
+    "assignee": (fields["assignee"] or {}).get("displayName") == "Ana Ruiz",
+    "reviewer": (fields["customfield_10002"] or {}).get("displayName") == "Dana Lee",
+    "labels": "j4m-smoke-new" in fields["labels"],
+    "component": "Intake" in names(fields["components"]),
+    "fix version": "2026.12" in names(fields["fixVersions"]),
+    "parent": (fields["parent"] or {}).get("key") == "CASE-9",
+    "sprint": "Sprint 15" in names(fields["customfield_10000"] or []),
+}
+missing = [name for name, held in expected.items() if not held]
+if missing:
+    sys.exit("the smoke issue lacks " + ", ".join(missing))
+'; then
+    echo "the smoke issue read back wrong: $created" >&2
     exit 1
   fi
-done
+fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
