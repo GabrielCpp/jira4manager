@@ -49,6 +49,10 @@ The kanban footer line names the first status of the chosen type in the order th
 When the first status has another category, the footer line is left out for that project and Create stays available.
 The row goes last in the group of the first status of the chosen type whose category is `new`.
 When no status has that category, no row is added, and the toast Open still works.
+The dialog reads the chosen type's create screen on open and on every choice, a return to a type read before included, and keeps no earlier answer.
+Only the latest read draws, and an answer or a failure of any other read is dropped.
+The field list leaves out Summary, Description, Issue Type and Project by field id, and Rank by `schema.custom`, never by name.
+Description follows the last answered screen and keeps its text while it is hidden.
 A 401 on the create ends the session, as the service decision `a-revoked-session-ends-in-the-app` says.
 The description is Markdown typed by the manager, and `adf::from_markdown` turns it into ADF.
 A table, an HTML block or an image goes out as its literal source text.
@@ -63,6 +67,10 @@ Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed)
 - The agile board of a team-managed project reports the type `simple`, so the footer has no landing line there.
 - The create-screen read answers an unknown numeric type id with 404 and no body, a non-numeric or space id with 400 and an `errorMessages` line naming the id, and a blank id with 200 and the list of types, because the path then names the list route. The sandbox text is French, so the English wording the fake uses for the 400 is unconfirmed.
 - A create with an ADF description answered 201 with the key, and the status read of that key answered the landing status.
+
+The create screens of `SCRUM` hold a Rank field on every type (read on 2026-11-24).
+Its `schema.custom` is `com.pyxis.greenhopper.jira:gh-lexo-rank`, as the app assumed, and its name is `Classement`.
+The entry is captured in `crates/jira-api/fixtures/jira/configuration/createmeta-rank-field.json`, and the filter is tested against it.
 
 ## Unconfirmed
 

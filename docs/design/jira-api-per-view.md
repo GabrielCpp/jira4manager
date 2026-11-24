@@ -91,7 +91,7 @@ Writes from the detail pane:
 
 | When | Request | What it gives |
 | --- | --- | --- |
-| A type is chosen the first time this session | `GET /rest/api/3/issue/createmeta/{key}/issuetypes/{typeId}?startAt=0&maxResults=200` | The create screen's fields in order, with `required`, `schema`, `allowedValues`, `hasDefaultValue` and `defaultValue`. The app pages until `total`. |
+| The dialog opens, and each time a type is chosen, a return to a type read before included | `GET /rest/api/3/issue/createmeta/{key}/issuetypes/{typeId}?startAt=0&maxResults=200` | The create screen's fields in order, with `required`, `schema`, `allowedValues`, `hasDefaultValue` and `defaultValue`. The app pages until `total` and keeps no earlier answer, so every choice reads again (book decision `a-create-screen-is-read-on-every-choice`). |
 | A user, label, select or epic field opens | The same reads as the detail pane, with `project={key}` in place of `issueKey` for the assignee | The picker's options. |
 | Create | `POST /rest/api/3/issue` with `fields: {project: {key}, issuetype: {id}, summary, description (ADF), <each filled field>}` | Answers 201 with `id` and `key`. A 400 maps `errors` to fields and `errorMessages` to the dialog. |
 | After 201 | `GET /rest/api/3/issue/{key}?fields=<row fields>` | The new row, inserted into the open view. |
