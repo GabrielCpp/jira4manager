@@ -275,7 +275,7 @@ impl AppModel {
             return false;
         }
         if let Some(refresh) = listing.refresh.as_mut() {
-            refresh.list.insert_created(row.clone());
+            refresh.created.push(row.clone());
         }
         let type_id = row
             .fields

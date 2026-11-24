@@ -286,10 +286,11 @@ impl AppModel {
             return Vec::new();
         };
         let refreshed = if let Some(refresh) = listing.refresh.take() {
-            memory.statuses = refresh.statuses;
-            memory.epics = refresh.epics;
-            memory.types = refresh.types;
-            memory.open = refresh.list;
+            let (list, statuses, epics, types) = refresh.finish();
+            memory.statuses = statuses;
+            memory.epics = epics;
+            memory.types = types;
+            memory.open = list;
             true
         } else {
             false

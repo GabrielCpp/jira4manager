@@ -158,6 +158,7 @@ pub struct Refresh {
     pub statuses: StatusBook,
     pub epics: HashMap<String, String>,
     pub types: Option<Vec<IssueType>>,
+    pub created: Vec<IssueRow>,
 }
 
 impl Refresh {
@@ -168,7 +169,23 @@ impl Refresh {
             statuses: memory.statuses.clone(),
             epics: memory.epics.clone(),
             types: memory.types.clone(),
+            created: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn finish(
+        mut self,
+    ) -> (
+        IssueList,
+        StatusBook,
+        HashMap<String, String>,
+        Option<Vec<IssueType>>,
+    ) {
+        for row in self.created {
+            self.list.insert_created(row);
+        }
+        (self.list, self.statuses, self.epics, self.types)
     }
 }
 

@@ -1,7 +1,10 @@
 use jira_api::{Board, CreateField, Created, FieldError, IssueType, JiraError, TypeStatuses};
 use serde_json::json;
 
-use super::{Shown, flow, groups, keys, kind, listed, main, request, row, settled, shown};
+use super::{
+    Shown, answer, answered, detail, flow, groups, keys, kind, listed, main, model, page, pane_key,
+    request, retried_refresh, row, settled, shown,
+};
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
 use crate::copy;
 use crate::snapshot::{CreateView, Intent, Screen};
@@ -318,7 +321,7 @@ fn a_type_with_no_level_is_offered_only_when_it_is_not_a_sub_task_and_not_epic()
 #[test]
 fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
     let mut model = settled(&["A-1"]);
-    ready(&mut model);
+    let generation = ready(&mut model);
     typed(&mut model, "Fix login", "**now**");
 
     let cmds = press(
@@ -333,6 +336,17 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
     let shown = view(&model);
     assert_eq!(shown.line, "A · Story");
     assert!(shown.loading && !shown.can_create());
+    answer_fields(&mut model, generation, read_of(&cmds).1, true);
+    let sent = submit(&mut model);
+    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
+        panic!("expected one create");
+    };
+    assert_eq!(issue.type_id, "2");
+    assert_eq!(issue.summary, "Fix login");
+    assert_eq!(
+        issue.description.as_ref().unwrap()["content"][0]["content"][0]["marks"][0]["type"],
+        "strong"
+    );
     assert!(
         press(
             &mut model,
@@ -717,14 +731,53 @@ fn the_new_row_shows_the_summary_that_was_sent_not_the_text_edited_in_flight() {
 #[test]
 fn a_later_page_listing_the_new_key_keeps_one_row() {
     let mut model = settled(&["A-1"]);
+    let refresh = retried_refresh(&mut model);
     let generation = ready(&mut model);
     typed(&mut model, "Fix login", "");
     submit(&mut model);
     created(&mut model, generation, "A-9");
-    let paging = press(&mut model, Intent::RetryIssues);
-    let _ = paging;
 
-    assert_eq!(keys(&model).iter().filter(|key| *key == "A-9").count(), 1);
+    answered(&mut model, "A", refresh, page(&["A-1", "A-9"]));
+
+    assert_eq!(keys(&model), ["A-1", "A-9"]);
+}
+
+#[test]
+fn a_refresh_in_flight_keeps_the_new_row_when_its_page_was_read_before_the_create() {
+    let mut model = settled(&["A-1"]);
+    let refresh = retried_refresh(&mut model);
+    let generation = ready(&mut model);
+    typed(&mut model, "Fix login", "");
+    submit(&mut model);
+    created(&mut model, generation, "A-9");
+
+    answered(&mut model, "A", refresh, page(&["A-1"]));
+
+    assert_eq!(keys(&model), ["A-1", "A-9"]);
+}
+
+#[test]
+fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
+    let mut model = model();
+    answer(
+        &mut model,
+        "A",
+        1,
+        IssuesPage {
+            rows: vec![row("A-1", "In Progress")],
+            next: None,
+        },
+    );
+    let generation = ready(&mut model);
+    typed(&mut model, "Fix login", "");
+    submit(&mut model);
+
+    created(&mut model, generation, "A-9");
+
+    let names: Vec<String> = groups(&model).iter().map(|g| g.name.clone()).collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"To Do".to_string()));
+    assert_eq!(keys(&model).len(), 2);
 }
 
 #[test]
@@ -823,7 +876,7 @@ fn a_type_with_no_statuses_entry_is_not_placed_and_the_toast_is_plain() {
 }
 
 #[test]
-fn the_toast_open_opens_the_pane_of_a_shown_a_hidden_and_an_unplaced_issue() {
+fn the_toast_open_opens_the_pane_of_an_issue_the_filters_hide() {
     let mut model = settled(&["A-1"]);
     press(
         &mut model,
@@ -849,6 +902,47 @@ fn the_toast_open_opens_the_pane_of_a_shown_a_hidden_and_an_unplaced_issue() {
         [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }] if key == "A-9"
     ));
     assert_eq!(main(&model).pane.unwrap().key, "A-9");
+}
+
+#[test]
+fn the_toast_open_opens_the_pane_of_an_issue_that_was_never_placed_in_the_list() {
+    let mut model = settled(&["A-1"]);
+    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let (_, read) = read_of(&answer_types(&mut model, generation, types()));
+    answer_fields(&mut model, generation, read, true);
+    answer_landing(
+        &mut model,
+        generation,
+        Ok(board("scrum")),
+        Err(JiraError::Unreachable),
+    );
+    typed(&mut model, "Fix login", "");
+    submit(&mut model);
+    created(&mut model, generation, "A-9");
+    assert_eq!(keys(&model), ["A-1"]);
+
+    let cmds = press(
+        &mut model,
+        Intent::OpenCreated {
+            key: "A-9".to_string(),
+        },
+    );
+
+    assert!(toast(&model).is_none());
+    assert!(matches!(
+        cmds.as_slice(),
+        [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }] if key == "A-9"
+    ));
+    assert_eq!(pane_key(&model).as_deref(), Some("A-9"));
+    let read = model.pane.as_ref().unwrap().generation;
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: read,
+        result: Ok(detail("A-9", "Fix login")),
+    });
+    let pane = main(&model).pane.unwrap();
+    assert_eq!(pane.title.as_deref(), Some("Fix login"));
+    assert_eq!(pane.status, "To Do");
 }
 
 #[test]
