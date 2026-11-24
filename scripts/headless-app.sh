@@ -64,6 +64,8 @@ shot() {
   timeout 20 import -window root "$out/$1.png"
 }
 
+J4M_FAKE_ARGS="${J4M_FAKE_ARGS---scenario epic=CASE --scenario create-people}"
+
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/headless-build}"
 lib_dir=/usr/lib/x86_64-linux-gnu
 if [ ! -e "$lib_dir/libxkbcommon-x11.so" ] && [ -e "$lib_dir/libxkbcommon-x11.so.0" ]; then
@@ -224,8 +226,51 @@ sleep 1
 timeout 20 "${xdo[@]}" key Down key Return
 sleep 1
 shot 08e-priority-chosen
-timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 2
+shot 08e1-assignee-list
+timeout 20 "${xdo[@]}" type --delay 20 "Ana"
+sleep 2
+timeout 20 "${xdo[@]}" key Return
+sleep 1
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 1
+timeout 20 "${xdo[@]}" type --delay 20 "Dana"
+sleep 2
+shot 08e2-reviewer-two-danas
+timeout 20 "${xdo[@]}" key Return
+sleep 1
+timeout 20 "${xdo[@]}" key Tab key Tab key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "8"
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 2
+timeout 20 "${xdo[@]}" key Down key Return
+sleep 1
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 2
+timeout 20 "${xdo[@]}" key Down key Down
+shot 08e3-sprint-list
+timeout 20 "${xdo[@]}" key Return
+sleep 1
+shot 08e4-sprint-footer
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 2
+timeout 20 "${xdo[@]}" type --delay 20 "j4m-smoke-new"
+sleep 2
+timeout 20 "${xdo[@]}" key Return
+shot 08e5-label-ticked
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 1
+timeout 20 "${xdo[@]}" key Down key Down key Return
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
+timeout 20 "${xdo[@]}" key Tab key Return
+sleep 1
+timeout 20 "${xdo[@]}" key Return
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
 timeout 20 "${xdo[@]}" key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "2026-12-01"
 sleep 1
@@ -235,15 +280,13 @@ timeout 20 "${xdo[@]}" key ctrl+Return
 sleep 3
 shot 08c-created
 
-if [ -z "${J4M_FAKE_ARGS:-}" ]; then
-  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-9?fields=summary,priority,duedate,customfield_10001")"
-  for expected in "Smoke created issue" '"name":"High"' '"duedate":"2026-12-01"' ":8"; do
-    if ! printf '%s' "$created" | grep -q -- "$expected"; then
-      echo "the smoke issue lacks $expected: $created" >&2
-      exit 1
-    fi
-  done
-fi
+created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10")"
+for expected in "Smoke created issue" '"name":"High"' '"duedate":"2026-12-01"' "Ana Ruiz" "Dana Lee" "j4m-smoke-new" "Intake" "2026.12" '"key":"CASE-9"' "Sprint 15"; do
+  if ! printf '%s' "$created" | grep -q -- "$expected"; then
+    echo "the smoke issue lacks $expected: $created" >&2
+    exit 1
+  fi
+done
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
