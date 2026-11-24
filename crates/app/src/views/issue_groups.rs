@@ -166,6 +166,7 @@ fn avatar(item: &RowView, cx: &App) -> gpui::Stateful<Div> {
             let circle = note(&id, Role::Label, &initial)
                 .w(px(22.))
                 .h(px(22.))
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -176,8 +177,13 @@ fn avatar(item: &RowView, cx: &App) -> gpui::Stateful<Div> {
             tip(&id, circle, name)
         }
         None => region(&id, copy::UNASSIGNED, Role::Label)
+            .debug_selector({
+                let selector = id.clone();
+                move || selector
+            })
             .w(px(22.))
             .h(px(22.))
+            .flex_none()
             .rounded_full()
             .border_1()
             .border_color(theme.muted_foreground)

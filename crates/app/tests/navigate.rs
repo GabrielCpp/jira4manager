@@ -426,6 +426,9 @@ fn a_long_summary_stays_on_the_rows_one_line(cx: &mut TestAppContext) {
         assert_eq!(row.size.height, short);
         assert!(age.right() <= row.right(), "{age:?} past {row:?}");
     }
+    ui.resize(1100., 720.);
+    let avatar = ui.bounds("issue-CASE-3-assignee");
+    assert_eq!(avatar.size.width, avatar.size.height, "{avatar:?}");
 }
 
 #[gpui::test]
