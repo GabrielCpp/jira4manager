@@ -179,10 +179,6 @@ fn value_text(model: &AppModel, which: Pill) -> Option<String> {
     pill(model, which).value_text
 }
 
-fn cue(name: &str, account_id: &str) -> String {
-    copy::same_name_cue(name, account_id)
-}
-
 #[test]
 fn five_pills_follow_the_type_controls_with_bare_names() {
     let model = mix();
@@ -240,8 +236,8 @@ fn each_list_offers_the_values_of_the_issues_in_scope() {
         texts(&model, Pill::Assignee),
         [
             "Unassigned".to_string(),
-            cue("Dana Lee", PEOPLE[0].0),
-            cue("Dana Lee", PEOPLE[1].0),
+            "Dana Lee (…111111)".to_string(),
+            "Dana Lee (…222222)".to_string(),
             "Omar Haddad".to_string(),
         ]
     );
@@ -265,9 +261,9 @@ fn an_account_id_shorter_than_six_characters_shows_whole_in_the_cue() {
         texts(&model, Pill::Assignee),
         [
             "Unassigned".to_string(),
-            cue("Sam Ng", "ab12"),
+            "Sam Ng (…ab12)".to_string(),
             "sam ng".to_string(),
-            cue("Sam Ng", "acc-sam-999999"),
+            "Sam Ng (…999999)".to_string(),
         ]
     );
 }
@@ -441,11 +437,14 @@ fn a_pill_with_no_value_in_scope_says_so_and_a_status_list_follows_the_scope() {
     open_list(&mut model, Pill::Status);
     let list = pill(&model, Pill::Status).list.unwrap();
     assert_eq!(list.values, vec![]);
-    assert_eq!(list.empty.as_deref(), Some(copy::pill_empty(Pill::Status)));
+    assert_eq!(
+        list.empty.as_deref(),
+        Some("No statuses in the loaded issues")
+    );
     open_list(&mut model, Pill::Priority);
     assert_eq!(
         pill(&model, Pill::Priority).list.unwrap().empty.as_deref(),
-        Some(copy::pill_empty(Pill::Priority))
+        Some("No priorities in the loaded issues")
     );
     send(
         &mut model,
@@ -455,7 +454,10 @@ fn a_pill_with_no_value_in_scope_says_so_and_a_status_list_follows_the_scope() {
     );
     open_list(&mut model, Pill::Label);
     let list = pill(&model, Pill::Label).list.unwrap();
-    assert_eq!(list.empty.as_deref(), Some(copy::pill_empty(Pill::Label)));
+    assert_eq!(
+        list.empty.as_deref(),
+        Some("No labels in the loaded issues")
+    );
 }
 
 #[test]
@@ -485,7 +487,7 @@ fn several_values_of_one_pill_widen_and_assignee_matches_by_account_id() {
         },
     );
 
-    tick(&mut model, Pill::Assignee, &cue("Dana Lee", PEOPLE[1].0));
+    tick(&mut model, Pill::Assignee, "Dana Lee (…222222)");
     assert_eq!(keys(&model), ["A-2"]);
     tick(&mut model, Pill::Assignee, "Unassigned");
     assert_eq!(sorted(&model), ["A-2", "A-3"]);
@@ -946,8 +948,8 @@ fn each_pill_reads_its_one_value_and_its_plural_count() {
     };
 
     assert_eq!(
-        one(&mut model, Pill::Assignee, &cue("Dana Lee", PEOPLE[0].0)).as_deref(),
-        Some(cue("Dana Lee", PEOPLE[0].0).as_str())
+        one(&mut model, Pill::Assignee, "Dana Lee (…111111)").as_deref(),
+        Some("Dana Lee (…111111)")
     );
     assert_eq!(
         one(&mut model, Pill::Assignee, "Omar Haddad").as_deref(),
