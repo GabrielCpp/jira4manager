@@ -186,6 +186,44 @@ fn an_item_starts_with_one_marker_whatever_its_first_blocks_are() {
 }
 
 #[test]
+fn every_node_that_holds_inline_content_gives_its_text_on_its_own_lines() {
+    let parts = [
+        text("by "),
+        json!({ "type": "mention", "attrs": { "id": "1", "text": "@Ana" } }),
+        json!({ "type": "hardBreak" }),
+        text("end"),
+    ];
+    let holder = |kind: &str| json!({ "type": kind, "content": parts });
+    let media = json!({ "type": "media", "attrs": { "id": "x" } });
+    let figure = json!({ "type": "mediaSingle", "content": [media.clone(), holder("caption")] });
+    for kind in ["paragraph", "heading", "codeBlock"] {
+        let content = json!([holder(kind), holder(kind)]);
+        assert_eq!(
+            plain_lines(&doc(&content)),
+            ["by @Ana", "end", "by @Ana", "end"],
+            "{kind}"
+        );
+    }
+    for kind in ["taskItem", "decisionItem"] {
+        let content = json!([list("taskList", &[holder(kind), holder(kind)])]);
+        assert_eq!(
+            plain_lines(&doc(&content)),
+            ["- by @Ana", "end", "- by @Ana", "end"],
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        plain_lines(&doc(&json!([figure.clone()]))),
+        ["by @Ana", "end"]
+    );
+    let listed = json!([list("bulletList", &[item(&[figure])])]);
+    assert_eq!(plain_lines(&doc(&listed)), ["- by @Ana", "end"]);
+    let blank = json!({ "type": "caption", "content": [text("  ")] });
+    let silent = json!({ "type": "mediaSingle", "content": [media, blank] });
+    assert_eq!(plain_lines(&doc(&json!([silent]))), Vec::<String>::new());
+}
+
+#[test]
 fn a_panel_a_quote_and_table_cells_give_the_text_inside() {
     let panel = json!({ "type": "panel", "content": [paragraph(&[text("note")])] });
     let quote = json!({ "type": "blockquote", "content": [paragraph(&[text("said")])] });

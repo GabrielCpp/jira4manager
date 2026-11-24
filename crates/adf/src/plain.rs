@@ -99,14 +99,7 @@ fn item(node: &Value, out: &mut Vec<Line>) {
 
 fn blocks(node: &Value, out: &mut Vec<Line>) {
     match kind(node) {
-        "paragraph" | "heading" => inline_lines(node, out),
-        "codeBlock" => {
-            let mut text = String::new();
-            for child in children(node) {
-                inline_text(child, &mut text);
-            }
-            push_text(&text, out);
-        }
+        "paragraph" | "heading" | "codeBlock" | "caption" => inline_lines(node, out),
         "listItem" | "taskItem" | "blockTaskItem" | "decisionItem" => item(node, out),
         _ => {
             for child in children(node) {
