@@ -313,7 +313,6 @@ fn open_list(
     if let Some(empty) = &list.empty {
         return panel
             .child(note(&format!("{id}-empty"), Role::Status, empty))
-            .child(footer(pill, list, handle, controls.pending, cx))
             .into_any_element();
     }
     if let Some(nothing) = &list.nothing {

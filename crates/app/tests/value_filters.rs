@@ -1150,3 +1150,31 @@ fn value_filters_the_open_list_has_unique_ids_roles_and_a_multiselectable_active
         );
     }
 }
+
+#[gpui::test]
+fn value_filters_a_list_with_no_values_shows_its_note_under_the_box_and_no_footer_or_hint(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 0);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    for slug in ["status", "priority", "label"] {
+        open(&mut ui, slug);
+        if slug == "label" {
+            ui.click("issues-pill-label-mode-all");
+        }
+        assert!(ui.has(&search_id(slug)));
+        assert_eq!(
+            ui.node(&format!("issues-pill-{slug}-empty")).role,
+            Role::Status
+        );
+        assert!(!ui.has(&list_id(slug)));
+        for part in ["footer", "hint", "clear"] {
+            assert!(
+                !ui.has(&format!("issues-pill-{slug}-{part}")),
+                "{slug} shows its {part} beside the no-values note"
+            );
+        }
+        open(&mut ui, slug);
+    }
+}
