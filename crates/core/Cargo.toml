@@ -16,6 +16,7 @@ live = ["test-support"]
 adf.workspace = true
 async-channel.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
 directories.workspace = true
 futures.workspace = true
 jira-api.workspace = true

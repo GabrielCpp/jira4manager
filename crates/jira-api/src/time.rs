@@ -43,15 +43,21 @@ fn digits(text: &str) -> Option<i64> {
 }
 
 #[must_use]
-pub fn parse_jira_time(text: &str) -> Option<i64> {
-    let (date, rest) = text.split_once('T')?;
-    let mut parts = date.split('-');
+pub fn parse_jira_day(text: &str) -> Option<(i64, i64, i64)> {
+    let mut parts = text.split('-');
     let year = digits(parts.next()?)?;
     let month = digits(parts.next()?)?;
     let day = digits(parts.next()?)?;
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
+    Some((year, month, day))
+}
+
+#[must_use]
+pub fn parse_jira_time(text: &str) -> Option<i64> {
+    let (date, rest) = text.split_once('T')?;
+    let (year, month, day) = parse_jira_day(date)?;
     let sign_at = rest.rfind(['+', '-'])?;
     let (clock, zone) = rest.split_at(sign_at);
     let sign = if zone.starts_with('-') { -1 } else { 1 };

@@ -2,7 +2,7 @@ use jira_api::FieldSchema;
 
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
 const STORY_POINTS_KEY: &str = "com.pyxis.greenhopper.jira:jsw-story-points";
-const SPRINT_KEY: &str = "com.pyxis.greenhopper.jira:gh-sprint";
+pub const SPRINT_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-sprint";
 pub const RANK_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-lexo-rank";
 
 const SELECT_KEY: &str = "select";
@@ -104,7 +104,7 @@ fn custom_is(schema: &FieldSchema, suffix: &str) -> bool {
         == Some(suffix)
 }
 
-fn system_is(schema: &FieldSchema, system: &str) -> bool {
+pub(crate) fn system_is(schema: &FieldSchema, system: &str) -> bool {
     schema.system.as_deref() == Some(system)
 }
 
@@ -145,7 +145,7 @@ pub fn kind_of(schema: &FieldSchema) -> FieldKind {
         ),
         (system_is(schema, "parent"), FieldKind::Parent),
         (
-            schema.custom.as_deref() == Some(SPRINT_KEY),
+            schema.custom.as_deref() == Some(SPRINT_SCHEMA),
             FieldKind::Sprint,
         ),
         (schema.kind.as_deref() == Some("user"), FieldKind::Person),
@@ -188,7 +188,7 @@ mod tests {
             ..FieldSchema::default()
         };
         let sprint = FieldSchema {
-            custom: Some(SPRINT_KEY.to_owned()),
+            custom: Some(SPRINT_SCHEMA.to_owned()),
             kind: Some("array".to_owned()),
             ..FieldSchema::default()
         };

@@ -1,5 +1,7 @@
 use adf::DescriptionView;
 
+pub use crate::state::properties::Reading;
+
 pub use crate::state::groups::Category;
 pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 
@@ -401,7 +403,37 @@ pub enum PaneBody {
     Shown {
         description: DescriptionView,
         picker: PickerView,
+        properties: PropertiesView,
+        paragraphs: Vec<ParagraphView>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertiesView {
+    pub rows: Vec<PropertyRow>,
+    pub line: Option<EmptyLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertyRow {
+    pub id: String,
+    pub name: String,
+    pub value: Reading,
+    pub leading: bool,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmptyLine {
+    pub text: String,
+    pub revealed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphView {
+    pub id: String,
+    pub name: String,
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +515,7 @@ pub enum Intent {
     OpenHighlighted,
     ClosePane,
     RetryIssue,
+    ToggleEmptyFields,
     RetryTransitions,
     PickStatus {
         key: String,

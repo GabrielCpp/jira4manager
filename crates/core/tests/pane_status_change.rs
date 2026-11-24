@@ -49,6 +49,7 @@ fn shown(harness: &CoreHarness) -> (DescriptionView, PickerView) {
         PaneBody::Shown {
             description,
             picker,
+            ..
         } => (description, picker),
         other => panic!("expected the loaded pane, got {other:?}"),
     }

@@ -17,15 +17,17 @@ use crate::snapshot::{
     PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
 };
 use crate::state::create::CreateDialog;
-use crate::state::detail::{Pane, ReadState};
+use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::filters::Filters;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
+use crate::state::properties::Screen as EditScreen;
 use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::{Change, Changes};
+use crate::state::when::Zone;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -384,6 +386,7 @@ pub struct AppModel {
     issues: Option<IssuesLoad>,
     memories: HashMap<String, ProjectMemory>,
     now: i64,
+    zone: Zone,
     pane: Option<Pane>,
     create: Option<CreateDialog>,
     last_created: Option<IssueRow>,
@@ -418,6 +421,7 @@ impl AppModel {
             issues: None,
             memories: HashMap::new(),
             now: 0,
+            zone: Zone::default(),
             pane: None,
             create: None,
             last_created: None,
@@ -430,6 +434,10 @@ impl AppModel {
 
     pub fn set_now(&mut self, now: i64) {
         self.now = now;
+    }
+
+    pub fn set_zone(&mut self, zone: Zone) {
+        self.zone = zone;
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
@@ -907,6 +915,10 @@ impl AppModel {
             Intent::OpenHighlighted => self.open_highlighted(),
             Intent::ClosePane => self.close_pane().into_iter().collect(),
             Intent::RetryIssue => self.retry_issue(),
+            Intent::ToggleEmptyFields => {
+                self.toggle_empty_fields();
+                Vec::new()
+            }
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
@@ -1074,10 +1086,11 @@ impl AppModel {
         match result {
             Ok(detail) => {
                 pane.title = Some(detail.fields.summary.clone());
-                if pane.status.name.is_empty() {
-                    pane.status = detail.fields.status.clone();
-                }
-                pane.read = ReadState::Done(to_view(detail.fields.description.as_ref()));
+                pane.status = detail.fields.status.clone();
+                pane.read = ReadState::Done(Box::new(Loaded {
+                    description: to_view(detail.fields.description.as_ref()),
+                    screen: EditScreen::read(&detail),
+                }));
             }
             Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
         }
@@ -1092,11 +1105,24 @@ impl AppModel {
             return Vec::new();
         }
         pane.read = ReadState::Loading;
+        pane.reveal = false;
         vec![Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
             generation: pane.generation,
         }]
+    }
+
+    fn toggle_empty_fields(&mut self) {
+        let Some(pane) = self.pane.as_mut() else {
+            return;
+        };
+        let ReadState::Done(loaded) = &pane.read else {
+            return;
+        };
+        if loaded.screen.empties(self.now, &self.zone) > 0 {
+            pane.reveal = !pane.reveal;
+        }
     }
 
     fn retry_transitions(&mut self) -> Vec<Cmd> {
@@ -1383,8 +1409,10 @@ impl AppModel {
         let body = match &pane.read {
             ReadState::Loading => PaneBody::Loading,
             ReadState::Failed(text) => PaneBody::Failed(text.clone()),
-            ReadState::Done(description) => PaneBody::Shown {
-                description: description.clone(),
+            ReadState::Done(loaded) => PaneBody::Shown {
+                description: loaded.description.clone(),
+                properties: self.properties_view(pane, &loaded.screen),
+                paragraphs: properties::paragraph_views(pane, &loaded.screen),
                 picker: match &pane.picker {
                     PickerState::Loading => PickerView::Loading,
                     PickerState::Failed(text) => PickerView::Failed(text.clone()),
@@ -1427,6 +1455,7 @@ mod create;
 mod create_fields;
 mod issues;
 mod pills;
+mod properties;
 
 #[cfg(test)]
 mod tests;

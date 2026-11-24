@@ -2,12 +2,19 @@ use adf::DescriptionView;
 use jira_api::Status;
 
 use super::picker::PickerState;
+use super::properties::Screen;
 
 #[derive(Debug, Clone)]
 pub enum ReadState {
     Loading,
     Failed(String),
-    Done(DescriptionView),
+    Done(Box<Loaded>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub description: DescriptionView,
+    pub screen: Screen,
 }
 
 #[derive(Debug, Clone)]
@@ -24,5 +31,6 @@ pub struct Pane {
     pub status: Status,
     pub generation: u64,
     pub read: ReadState,
+    pub reveal: bool,
     pub picker: PickerState,
 }

@@ -21,6 +21,7 @@ use crate::state::filters::is_standard;
 use crate::state::pick_list::{
     PickAnswer, PickWhat, epic_picks, label_picks, people_picks, sprint_picks,
 };
+use crate::state::when::Zone;
 
 #[derive(Clone)]
 pub struct Ports {
@@ -114,6 +115,7 @@ impl Core {
         let (snapshot_tx, snapshots) = async_channel::unbounded();
         let (event_tx, events) = async_channel::unbounded();
         let mut model = AppModel::new(ports.overrides.session.clone());
+        model.set_zone(Zone::of(Arc::clone(&ports.clock)));
         let latest = Arc::new(Mutex::new(model.snapshot()));
         let revision = Arc::new(AtomicU64::new(0));
         let pending = Arc::new(AtomicU64::new(0));

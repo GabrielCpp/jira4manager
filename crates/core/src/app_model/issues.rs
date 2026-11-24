@@ -690,6 +690,7 @@ impl AppModel {
             status: row.fields.status.clone(),
             generation,
             read: ReadState::Loading,
+            reveal: false,
             picker: PickerState::Loading,
         });
         vec![

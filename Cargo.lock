@@ -3724,6 +3724,7 @@ dependencies = [
  "adf",
  "async-channel",
  "async-trait",
+ "chrono",
  "directories",
  "futures",
  "jira-api",

@@ -217,6 +217,7 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         PaneBody::Shown {
             description: view,
             picker,
+            ..
         } => {
             column = column
                 .child(description(view, cx))

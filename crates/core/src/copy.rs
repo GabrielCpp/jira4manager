@@ -55,7 +55,14 @@ pub const DONE_EPICS: &str = "Done epics";
 pub const PILL_KEY_HINT: &str = "↑ ↓ Enter toggles";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
+pub const STATUS_LABEL: &str = "Status";
 pub const NO_DESCRIPTION: &str = "No description";
+pub const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+pub const SEE_IN_JIRA: &str = "See in Jira";
+pub const HIDE_EMPTY_FIELDS: &str = "Hide empty fields";
+pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
@@ -447,6 +454,25 @@ pub fn answer_text(error: &JiraError) -> String {
         JiraError::Unreachable | JiraError::NoSuchHost => "Jira could not be reached.".to_string(),
         JiraError::Decode(_) => "Jira answered something this app cannot read.".to_string(),
     }
+}
+
+#[must_use]
+pub fn empty_field_count(count: usize) -> String {
+    if count == 1 {
+        "1 empty field".to_owned()
+    } else {
+        format!("{count} empty fields")
+    }
+}
+
+#[must_use]
+pub fn property_label(name: &str, value: &str) -> String {
+    format!("{name}: {value}")
+}
+
+#[must_use]
+pub fn locked_label(name: &str, value: &str) -> String {
+    format!("{name}: {value}, locked. Opens the issue in the browser")
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ struct Sleeper {
 struct State {
     now: Duration,
     base: Option<i64>,
+    offsets: Vec<(i64, i64)>,
     registered: Vec<Duration>,
     sleepers: Vec<Sleeper>,
 }
@@ -51,6 +52,12 @@ impl ManualClock {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let advanced = i64::try_from(state.now.as_secs()).unwrap_or(0);
         state.base = Some(unix - advanced);
+    }
+
+    pub fn set_offsets(&self, offsets: &[(i64, i64)]) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.offsets = offsets.to_vec();
+        state.offsets.sort_unstable();
     }
 
     #[must_use]
@@ -103,6 +110,16 @@ impl Clock for ManualClock {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let advanced = i64::try_from(state.now.as_secs()).unwrap_or(0);
         state.base.unwrap_or(FAKE_EPOCH) + advanced
+    }
+
+    fn offset_at(&self, unix: i64) -> i64 {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .offsets
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= unix)
+            .map_or(0, |(_, offset)| *offset)
     }
 }
 
@@ -169,5 +186,9 @@ impl Clock for GatedClock {
         gate.held -= 1;
         drop(gate);
         self.inner.now_unix()
+    }
+
+    fn offset_at(&self, unix: i64) -> i64 {
+        self.inner.offset_at(unix)
     }
 }

@@ -22,6 +22,7 @@ mod create_screen;
 mod create_values;
 mod filters;
 mod pills;
+mod properties;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
     row_with(key, &format!("Summary of {key}"), status_name)

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use j4m_core::adapters::ConfigFile;
-use j4m_core::{Config, ConfigError, ConfigStore, DebugOverrides, View};
+use j4m_core::{Clock as _, Config, ConfigError, ConfigStore, DebugOverrides, View};
 
 fn sample() -> Config {
     Config {
@@ -198,4 +198,25 @@ fn config_file_ignores_unknown_keys_and_reads_a_full_url_with_a_port() {
     );
     let loaded = file.load().unwrap().unwrap();
     assert_eq!(loaded.site, "https://acme.atlassian.net:8443");
+}
+
+#[test]
+fn the_manual_clock_answers_the_offset_in_force_at_each_instant() {
+    use j4m_core::test_support::ManualClock;
+
+    let clock = ManualClock::new();
+    assert_eq!(clock.offset_at(5), 0);
+
+    clock.set_offsets(&[(1_000, 7_200), (0, 3_600)]);
+
+    assert_eq!(clock.offset_at(-1), 0);
+    assert_eq!(clock.offset_at(999), 3_600);
+    assert_eq!(clock.offset_at(1_000), 7_200);
+}
+
+#[test]
+fn the_system_clock_answers_an_offset_within_a_day_of_utc() {
+    let offset = j4m_core::adapters::TokioClock.offset_at(1_790_000_000);
+
+    assert!(offset.abs() <= 86_400);
 }

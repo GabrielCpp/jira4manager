@@ -11,6 +11,7 @@ The licence comes from the crate manifest in the cargo registry.
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | Makes the port traits async and object safe. |
 | axum | 0.8.9 | MIT | Serves FakeJira over HTTP behind the `fake` feature. |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | Encodes the basic auth header for Jira. |
+| chrono | 0.4.45 | MIT OR Apache-2.0 | Reads the manager's local UTC offset for dates and times in the properties column. |
 | clap | 4.6.9 | MIT OR Apache-2.0 | Parses the xtask command line. |
 | directories | 6.0.0 | MIT OR Apache-2.0 | Finds the per-user config directory. |
 | futures | 0.3.34 | MIT OR Apache-2.0 | Combinators for the runner and its tasks. |
