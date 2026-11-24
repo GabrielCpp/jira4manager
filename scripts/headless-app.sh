@@ -164,7 +164,7 @@ timeout 20 "${xdo[@]}" type --delay 20 "zzz"
 sleep 1
 shot 02i-filter-no-match
 
-timeout 20 "${xdo[@]}" mousemove 895 110 click 1
+timeout 20 "${xdo[@]}" mousemove 301 150 click 1
 sleep 1
 shot 02j-filters-cleared
 
@@ -177,6 +177,18 @@ shot 03-group-collapsed
 timeout 20 "${xdo[@]}" mousemove 320 70 click 1
 sleep 3
 shot 04-show-done
+
+timeout 20 "${xdo[@]}" mousemove 852 110 click 1
+sleep 1
+shot 05-priority-open
+
+timeout 20 "${xdo[@]}" mousemove 880 186 click 1
+sleep 1
+shot 06-priority-high-ticked
+
+timeout 20 "${xdo[@]}" mousemove 1049 488 click 1
+sleep 1
+shot 07-row-label-ticks
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
   echo "fake-jira reported an unserved route" >&2
