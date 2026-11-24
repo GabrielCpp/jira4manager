@@ -1612,6 +1612,7 @@ impl World {
                 return Err(off_screen(key));
             }
         }
+        refuse_unreadable(&screen, fields)?;
         for (label, required) in &screen {
             let supplied = label_for(&field_id(label)).is_some()
                 && fields.get(&field_id(label)).is_some_and(|v| !v.is_null());
@@ -1623,7 +1624,6 @@ impl World {
                 ));
             }
         }
-        refuse_unreadable(&screen, fields)?;
         let at = self.tick();
         let counter = self.counters.get(&def.key).copied().unwrap_or(0) + 1;
         let mut issue = IssueRec {

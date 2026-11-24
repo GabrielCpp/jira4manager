@@ -2118,6 +2118,39 @@ fn a_summary_or_a_screen_refusal_comes_before_the_value_refusals() {
 }
 
 #[test]
+fn a_paragraph_or_date_refusal_comes_before_a_missing_required_field() {
+    let mut world = World::mockup();
+    let before = world.issues.len();
+
+    let paragraph = create(
+        &mut world,
+        "CASE",
+        "Bug",
+        "A summary",
+        &[("environment", json!("plain"))],
+    )
+    .unwrap_err();
+    let date = create(
+        &mut world,
+        "OPS",
+        "Epic",
+        "A summary",
+        &[("duedate", json!("2023-02-29"))],
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        paragraph.fields(),
+        [(
+            "environment".to_owned(),
+            "Operation value must be an Atlassian Document".to_owned()
+        )]
+    );
+    assert_eq!(date.fields()[0].0, "duedate");
+    assert_eq!(world.issues.len(), before);
+}
+
+#[test]
 fn regions_sent_on_a_bug_is_refused_as_off_screen_and_makes_nothing() {
     let mut world = World::mockup();
     let regions = id_of(&world, "CASE", "Task", "Regions");
