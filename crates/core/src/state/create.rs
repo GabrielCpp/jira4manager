@@ -157,20 +157,31 @@ impl CreateDialog {
             .then(|| copy::requires_summary(&self.project_key, &kind.name))
     }
 
+    fn chosen_statuses(&self) -> Option<&[jira_api::Status]> {
+        let id = self.chosen.as_deref()?;
+        let entry = self.statuses.iter().find(|entry| entry.id == id)?;
+        Some(&entry.statuses)
+    }
+
+    fn is_new(status: &jira_api::Status) -> bool {
+        status
+            .status_category
+            .as_ref()
+            .is_some_and(|category| category.key == "new")
+    }
+
     #[must_use]
     pub fn landing_status(&self) -> Option<&jira_api::Status> {
-        let id = self.chosen.as_deref()?;
-        self.statuses
+        self.chosen_statuses()?
+            .first()
+            .filter(|status| Self::is_new(status))
+    }
+
+    #[must_use]
+    pub fn start_status(&self) -> Option<&jira_api::Status> {
+        self.chosen_statuses()?
             .iter()
-            .find(|entry| entry.id == id)?
-            .statuses
-            .iter()
-            .find(|status| {
-                status
-                    .status_category
-                    .as_ref()
-                    .is_some_and(|category| category.key == "new")
-            })
+            .find(|status| Self::is_new(status))
     }
 
     #[must_use]

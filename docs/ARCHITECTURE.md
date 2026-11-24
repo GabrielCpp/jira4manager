@@ -45,8 +45,10 @@ Fakes for the ports live behind the feature `test-support` of core.
 The create dialog lives in core as `CreateView`, and the app only draws it.
 A create is sent once and never retried, so a 429 or a timeout shows an error and the next press sends one new request.
 The answer holds only the new key, so core adds one row from that key and does not search again.
-The row goes last in the group of the landing status, which is the first status of the chosen type whose category is `new`.
-When no status has that category, the footer line is left out and no row is added, and the toast Open still works.
+The kanban footer line names the first status of the chosen type in the order the read returns, never sorted, and only when that status has category `new`.
+When the first status has another category, the footer line is left out for that project and Create stays available.
+The row goes last in the group of the first status of the chosen type whose category is `new`.
+When no status has that category, no row is added, and the toast Open still works.
 A 401 on the create ends the session, as the service decision `a-revoked-session-ends-in-the-app` says.
 The description is Markdown typed by the manager, and `adf::from_markdown` turns it into ADF.
 A table, an HTML block or an image goes out as its literal source text.
@@ -57,7 +59,7 @@ Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed)
 
 - `createmeta` issue types carry `hierarchyLevel`: Epic 1, Task 0, Story 0 and Subtask -1.
 - The statuses read does not list statuses in workflow order. For the Task type it listed En cours, Revue en cours, Terminé(e), À faire, and a new Task landed in À faire.
-  The build therefore picks the first status of category `new` and does not trust the first status listed.
+  The footer therefore names the first status listed only when its category is `new`, and the row goes to the first status of category `new`.
 - The agile board of a team-managed project reports the type `simple`, so the footer has no landing line there.
 - The create-screen read answers an unknown numeric type id with 404 and no body, a non-numeric or space id with 400 and an `errorMessages` line naming the id, and a blank id with 200 and the list of types, because the path then names the list route. The sandbox text is French, so the English wording the fake uses for the 400 is unconfirmed.
 - A create with an ADF description answered 201 with the key, and the status read of that key answered the landing status.

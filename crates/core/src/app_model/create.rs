@@ -230,7 +230,7 @@ impl AppModel {
             return Vec::new();
         };
         let key = created.key;
-        let known = dialog.landing_status().cloned();
+        let known = dialog.start_status().cloned();
         let row = created_row(&dialog, sent, &key, known.clone(), self.now);
         let placed = known.is_some()
             && row

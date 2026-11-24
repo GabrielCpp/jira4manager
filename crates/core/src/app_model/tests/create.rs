@@ -410,7 +410,7 @@ fn a_screen_with_no_description_hides_the_field_and_the_request_leaves_it_out() 
 }
 
 #[test]
-fn the_landing_line_follows_the_first_board_and_the_first_new_status_in_any_order() {
+fn the_landing_line_follows_the_first_board_and_the_first_status_as_returned() {
     let mut model = settled(&["A-1"]);
     let generation = generation(&press(&mut model, Intent::OpenCreate));
     assert!(view(&model).landing.is_none(), "reading shows no line");
@@ -432,9 +432,8 @@ fn the_landing_line_follows_the_first_board_and_the_first_new_status_in_any_orde
         name: "Task".to_string(),
         subtask: false,
         statuses: vec![
-            listed("Working", "indeterminate"),
-            listed("Finished", "done"),
             listed("Zeta", "new"),
+            listed("Finished", "done"),
             listed("Alpha", "new"),
         ],
     }];
@@ -470,6 +469,15 @@ fn the_landing_line_is_left_out_when_it_cannot_name_a_place_and_create_stays_ava
                 name: "Task".to_string(),
                 subtask: false,
                 statuses: vec![listed("Working", "indeterminate"), listed("Done", "done")],
+            }]),
+        ),
+        (
+            Ok(board("kanban")),
+            Ok(vec![TypeStatuses {
+                id: "1".to_string(),
+                name: "Task".to_string(),
+                subtask: false,
+                statuses: vec![listed("Working", "indeterminate"), listed("Zeta", "new")],
             }]),
         ),
     ];
@@ -873,6 +881,32 @@ fn a_type_with_no_statuses_entry_is_not_placed_and_the_toast_is_plain() {
         toast(&model).map(|(text, _, _)| text),
         Some("Created A-9.".to_string())
     );
+}
+
+#[test]
+fn a_first_status_that_is_not_new_leaves_the_footer_out_and_the_row_goes_to_the_first_new_status() {
+    let mut model = settled(&["A-1"]);
+    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let (_, read) = read_of(&answer_types(&mut model, generation, types()));
+    answer_fields(&mut model, generation, read, true);
+    let flow = vec![TypeStatuses {
+        id: "1".to_string(),
+        name: "Task".to_string(),
+        subtask: false,
+        statuses: vec![
+            listed("En cours", "indeterminate"),
+            listed("A faire", "new"),
+        ],
+    }];
+    answer_landing(&mut model, generation, Ok(board("kanban")), Ok(flow));
+    assert!(view(&model).landing.is_none());
+    assert!(view(&model).can_create());
+    typed(&mut model, "Fix login", "");
+    submit(&mut model);
+
+    created(&mut model, generation, "A-9");
+
+    assert_eq!(keys(&model), ["A-1", "A-9"]);
 }
 
 #[test]
