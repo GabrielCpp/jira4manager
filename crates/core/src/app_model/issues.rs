@@ -101,7 +101,7 @@ impl AppModel {
         let project = load.project.clone();
         if matches!(load.state, IssuesState::Failed(_)) {
             load.state = IssuesState::Skeleton;
-            self.filters.values.open = None;
+            self.filters.values.close_list();
             let stop = self.close_pane();
             self.highlight = None;
             let generation = self.restamp();
@@ -277,7 +277,7 @@ impl AppModel {
             }
         }
         if matches!(load.state, IssuesState::Failed(_)) {
-            self.filters.values.open = None;
+            self.filters.values.close_list();
         }
     }
 
@@ -620,6 +620,7 @@ impl AppModel {
     }
 
     pub(super) fn retain_highlight(&mut self) {
+        self.settle_pill();
         let Some(key) = self.highlight.as_ref() else {
             return;
         };
@@ -854,7 +855,7 @@ impl AppModel {
                 .then_some(ClearView { enabled: false }),
             enabled: false,
             jql: None,
-            pills: idle_pills(&self.filters.values),
+            pills: idle_pills(&self.filters),
         }
     }
 
@@ -900,7 +901,7 @@ impl AppModel {
                 &self.filters.text,
                 memory.show_done != ShowDone::Off,
             )),
-            pills: pills_view(memory, &self.filters.values),
+            pills: pills_view(memory, &self.filters),
         }
     }
 

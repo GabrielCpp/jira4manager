@@ -1,7 +1,8 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::Write;
 
-use jira_api::IssueRow;
+use jira_api::{IssueRow, ParentRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Pill {
@@ -48,6 +49,28 @@ pub enum LabelMode {
     #[default]
     Any,
     All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EpicGroup {
+    Open,
+    Done,
+}
+
+impl EpicGroup {
+    #[must_use]
+    pub fn read(parent: &ParentRef) -> Option<EpicGroup> {
+        let status = parent.fields.as_ref()?.status.as_ref()?;
+        let done = status
+            .status_category
+            .as_ref()
+            .is_some_and(|category| category.key == "done");
+        Some(if done {
+            EpicGroup::Done
+        } else {
+            EpicGroup::Open
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +188,10 @@ pub struct ValueFilters {
     ticks: [Vec<ValueKey>; 5],
     label_mode: LabelMode,
     pub open: Option<Pill>,
+    pub search: String,
+    pub search_revision: u64,
+    pub highlight: Option<String>,
+    pub epic_groups: HashMap<String, EpicGroup>,
 }
 
 impl ValueFilters {
@@ -195,7 +222,35 @@ impl ValueFilters {
     }
 
     pub fn reset(&mut self) {
-        *self = ValueFilters::default();
+        let revision = self.search_revision + 1;
+        *self = ValueFilters {
+            search_revision: revision,
+            ..ValueFilters::default()
+        };
+    }
+
+    pub fn open_list(&mut self, pill: Pill) {
+        self.open = Some(pill);
+        self.end_search();
+    }
+
+    pub fn close_list(&mut self) {
+        if self.open.is_none() && self.search.is_empty() && self.highlight.is_none() {
+            return;
+        }
+        self.open = None;
+        self.end_search();
+    }
+
+    fn end_search(&mut self) {
+        self.search.clear();
+        self.search_revision += 1;
+        self.highlight = None;
+    }
+
+    pub fn set_search(&mut self, text: &str) {
+        self.search = text.replace(['\r', '\n'], " ");
+        self.highlight = None;
     }
 
     pub fn toggle(&mut self, pill: Pill, key: ValueKey) {
@@ -206,7 +261,9 @@ impl ValueFilters {
         let ticked = &mut self.ticks[pill.index()];
         match ticked.iter().position(|own| own.token() == token) {
             Some(at) => {
-                ticked.remove(at);
+                if let ValueKey::Epic { key, .. } = ticked.remove(at) {
+                    self.epic_groups.remove(&key);
+                }
             }
             None => ticked.push(key),
         }
@@ -228,16 +285,24 @@ impl ValueFilters {
 
     pub fn clear_pill(&mut self, pill: Pill) {
         self.ticks[pill.index()].clear();
-        if pill == Pill::Label {
-            self.label_mode = LabelMode::Any;
+        match pill {
+            Pill::Label => self.label_mode = LabelMode::Any,
+            Pill::Epic => self.epic_groups.clear(),
+            _ => {}
         }
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn passes(&self, row: &IssueRow) -> bool {
-        Pill::ALL
-            .iter()
-            .all(|&pill| self.ticked(pill).is_empty() || self.pill_passes(pill, row))
+        self.passes_except(row, None)
+    }
+
+    #[must_use]
+    pub fn passes_except(&self, row: &IssueRow, except: Option<Pill>) -> bool {
+        Pill::ALL.iter().all(|&pill| {
+            Some(pill) == except || self.ticked(pill).is_empty() || self.pill_passes(pill, row)
+        })
     }
 
     fn pill_passes(&self, pill: Pill, row: &IssueRow) -> bool {
@@ -383,7 +448,7 @@ impl ValueFilters {
 
 #[cfg(test)]
 mod tests {
-    use jira_api::{Myself, ParentRef, Priority};
+    use jira_api::{Myself, ParentFields, ParentRef, Priority, Status, StatusCategory};
 
     use super::*;
     use crate::test_rows::row_with;
@@ -603,11 +668,15 @@ mod tests {
         let mut values = ValueFilters::default();
         values.set_mode(LabelMode::All);
         values.toggle(Pill::Epic, ValueKey::None);
-        values.open = Some(Pill::Status);
+        values.open_list(Pill::Status);
+        values.set_search("x");
 
         values.reset();
 
-        assert_eq!(values, ValueFilters::default());
+        assert!(!values.active());
+        assert_eq!(values.label_mode(), LabelMode::Any);
+        assert_eq!(values.open, None);
+        assert_eq!(values.search, "");
     }
 
     #[test]
@@ -762,5 +831,103 @@ mod tests {
             values.jql_clauses(),
             vec!["labels = \"ui\"", "labels = \"urgent\""]
         );
+    }
+
+    fn parent_with(category: Option<&str>) -> ParentRef {
+        ParentRef {
+            key: "A-9".to_string(),
+            fields: Some(ParentFields {
+                summary: "Nine".to_string(),
+                status: Some(Status {
+                    id: "1".to_string(),
+                    name: "s".to_string(),
+                    status_category: category.map(|key| StatusCategory {
+                        key: key.to_string(),
+                    }),
+                }),
+            }),
+        }
+    }
+
+    #[test]
+    fn an_epic_group_is_done_only_for_the_done_category_and_unknown_without_a_status() {
+        assert_eq!(
+            EpicGroup::read(&parent_with(Some("done"))),
+            Some(EpicGroup::Done)
+        );
+        for category in [Some("new"), Some("indeterminate"), Some("mystery"), None] {
+            assert_eq!(
+                EpicGroup::read(&parent_with(category)),
+                Some(EpicGroup::Open)
+            );
+        }
+        let bare = ParentRef {
+            key: "A-9".to_string(),
+            fields: None,
+        };
+        assert_eq!(EpicGroup::read(&bare), None);
+        assert!(EpicGroup::Open < EpicGroup::Done);
+    }
+
+    #[test]
+    fn passes_except_skips_only_the_named_pill() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        values.tick_label("ui");
+        let row = labelled("A-1", &["ui"]);
+
+        assert!(!values.passes_except(&row, None));
+        assert!(values.passes_except(&row, Some(Pill::Epic)));
+        assert!(!values.passes_except(&row, Some(Pill::Label)));
+        assert!(values.passes_except(&under("A-2", "A-9"), Some(Pill::Label)));
+        assert!(!values.passes_except(&under("A-3", "A-8"), Some(Pill::Label)));
+    }
+
+    #[test]
+    fn set_search_keeps_blanks_flattens_line_breaks_and_drops_the_highlight() {
+        let mut values = ValueFilters {
+            highlight: Some("none".to_string()),
+            ..ValueFilters::default()
+        };
+
+        values.set_search(" a\r\nb ");
+
+        assert_eq!(values.search, " a  b ");
+        assert_eq!(values.highlight, None);
+    }
+
+    #[test]
+    fn opening_or_closing_a_list_ends_the_search_and_moves_its_revision() {
+        let mut values = ValueFilters::default();
+        values.open_list(Pill::Label);
+        values.set_search("x");
+        let opened = values.search_revision;
+
+        values.close_list();
+
+        assert_eq!(values.open, None);
+        assert_eq!(values.search, "");
+        assert!(values.search_revision > opened);
+        let closed = values.search_revision;
+        values.close_list();
+        assert_eq!(values.search_revision, closed);
+    }
+
+    #[test]
+    fn a_ticked_epics_group_is_forgotten_when_it_is_unticked_or_its_pill_is_cleared() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        values.toggle(Pill::Epic, epic("A-8", "Eight"));
+        values
+            .epic_groups
+            .insert("A-9".to_string(), EpicGroup::Done);
+        values
+            .epic_groups
+            .insert("A-8".to_string(), EpicGroup::Done);
+
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        assert_eq!(values.epic_groups.len(), 1);
+        values.clear_pill(Pill::Epic);
+        assert!(values.epic_groups.is_empty());
     }
 }

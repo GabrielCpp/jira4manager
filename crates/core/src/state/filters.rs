@@ -1,6 +1,6 @@
 use jira_api::{IssueRow, IssueType};
 
-use super::value_filters::{ValueFilters, quote};
+use super::value_filters::{Pill, ValueFilters, quote};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const DONE_OFF: &str = "statusCategory != Done";
@@ -12,6 +12,17 @@ pub struct Filters {
     pub text: String,
     pub values: ValueFilters,
     pub revision: u64,
+}
+
+#[must_use]
+pub(crate) fn needle_of(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
+}
+
+#[must_use]
+pub(crate) fn contains_needle(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(needle)
 }
 
 #[must_use]
@@ -34,8 +45,7 @@ impl Filters {
 
     #[must_use]
     pub fn needle(&self) -> Option<String> {
-        let trimmed = self.text.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
+        needle_of(&self.text)
     }
 
     #[cfg(test)]
@@ -46,19 +56,28 @@ impl Filters {
 
     #[must_use]
     pub fn matches_with(&self, row: &IssueRow, needle: Option<&str>) -> bool {
+        self.matches_except(row, needle, None)
+    }
+
+    #[must_use]
+    pub fn matches_except(
+        &self,
+        row: &IssueRow,
+        needle: Option<&str>,
+        except: Option<Pill>,
+    ) -> bool {
         if let Some(id) = &self.type_id {
             let own = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
             if own != Some(id.as_str()) {
                 return false;
             }
         }
-        if !self.values.passes(row) {
+        if !self.values.passes_except(row, except) {
             return false;
         }
         match needle {
             Some(needle) => {
-                row.key.to_lowercase().contains(needle)
-                    || row.fields.summary.to_lowercase().contains(needle)
+                contains_needle(&row.key, needle) || contains_needle(&row.fields.summary, needle)
             }
             None => true,
         }
@@ -226,19 +245,17 @@ mod tests {
         filters
             .values
             .toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
-        filters.values.open = Some(Pill::Status);
+        filters.values.open_list(Pill::Status);
+        let search_revision = filters.values.search_revision;
 
         filters.reset();
 
-        assert_eq!(
-            filters,
-            Filters {
-                type_id: None,
-                text: String::new(),
-                values: ValueFilters::default(),
-                revision: 5
-            }
-        );
+        assert_eq!(filters.type_id, None);
+        assert_eq!(filters.text, "");
+        assert_eq!(filters.revision, 5);
+        assert!(!filters.values.active());
+        assert_eq!(filters.values.open, None);
+        assert!(filters.values.search_revision > search_revision);
     }
 
     fn done_clause(on: bool) -> &'static str {

@@ -49,6 +49,9 @@ pub const NO_EPIC: &str = "No epic";
 pub const NO_LABEL: &str = "No label";
 pub const PICK_ONE_OR_MORE: &str = "Pick one or more";
 pub const CLEAR_PILL: &str = "Clear";
+pub const OPEN_EPICS: &str = "Open epics";
+pub const DONE_EPICS: &str = "Done epics";
+pub const PILL_KEY_HINT: &str = "↑ ↓ Enter toggles";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
 pub const NO_DESCRIPTION: &str = "No description";
@@ -257,6 +260,27 @@ pub fn pill_empty(pill: Pill) -> &'static str {
         Pill::Priority => "No priorities in the loaded issues",
         Pill::Status => "No statuses in the loaded issues",
     }
+}
+
+#[must_use]
+pub fn pill_search(pill: Pill) -> &'static str {
+    match pill {
+        Pill::Epic => "Find an epic by key or name",
+        Pill::Label => "Find a label",
+        Pill::Assignee => "Find a person",
+        Pill::Priority => "Find a priority",
+        Pill::Status => "Find a status",
+    }
+}
+
+#[must_use]
+pub fn nothing_matches(trimmed: &str) -> String {
+    format!("Nothing matches \"{trimmed}\"")
+}
+
+#[must_use]
+pub fn value_label(text: &str, count: usize) -> String {
+    format!("{text}, {}", issue_count(count))
 }
 
 #[must_use]

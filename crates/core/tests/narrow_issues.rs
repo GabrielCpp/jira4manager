@@ -10,7 +10,9 @@ use j4m_core::snapshot::{IssuesState, LabelMode, Pill};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
-use support::{issues_view, row_keys, shown_rows, signed_in, signed_in_to, toolbar_view};
+use support::{
+    issues_view, row_keys, select_project, shown_rows, signed_in, signed_in_to, toolbar_view,
+};
 
 fn counts(fake: &FakeJira) -> Vec<usize> {
     let all: Vec<Recorded> = fake.requests();
@@ -279,14 +281,17 @@ fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
     let mut slowest = Duration::ZERO;
 
     for pill in [Pill::Status, Pill::Priority, Pill::Assignee, Pill::Epic] {
-        harness.send(Intent::TogglePill { pill });
-        let view = toolbar_view(&harness)
+        harness.send_without_settling(Intent::TogglePill { pill });
+        while !toolbar_view(&harness)
             .filters
             .pills
-            .into_iter()
-            .find(|view| view.pill == pill)
-            .unwrap();
-        let token = view.list.unwrap().values[0].token.clone();
+            .iter()
+            .any(|view| view.pill == pill && view.list.is_some())
+        {
+            std::thread::yield_now();
+        }
+        harness.settle();
+        let token = list_of(&harness, pill).values[0].token.clone();
         let started = Instant::now();
         harness.send_without_settling(Intent::ToggleValue { pill, token });
         while !toolbar_view(&harness)
@@ -302,6 +307,138 @@ fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
         harness.send(Intent::ClearFilters);
     }
 
+    let budget = if cfg!(debug_assertions) {
+        Duration::from_millis(400)
+    } else {
+        Duration::from_millis(100)
+    };
+    assert!(slowest < budget, "{slowest:?}");
+}
+
+fn list_of(harness: &CoreHarness, pill: Pill) -> j4m_core::snapshot::PillList {
+    toolbar_view(harness)
+        .filters
+        .pills
+        .into_iter()
+        .find(|view| view.pill == pill)
+        .and_then(|view| view.list)
+        .unwrap_or_else(|| panic!("the {pill:?} list is not open"))
+}
+
+#[test]
+fn every_search_step_tick_and_close_leaves_the_request_log_alone() {
+    let (fake, harness) = mixed();
+    let before = counts(&fake);
+
+    harness.send(Intent::TogglePill { pill: Pill::Epic });
+    harness.send(Intent::SetPillSearch {
+        text: "no".to_string(),
+    });
+    harness.send(Intent::MoveValueHighlight { down: true });
+    harness.send(Intent::MoveValueHighlight { down: false });
+    harness.send(Intent::ToggleHighlightedValue);
+    let token = list_of(&harness, Pill::Epic).values[0].token.clone();
+    harness.send(Intent::HighlightValue { token });
+    harness.send(Intent::SetPillSearch {
+        text: String::new(),
+    });
+    harness.send(Intent::ClearPill { pill: Pill::Epic });
+    harness.send(Intent::ClosePill);
+
+    assert_eq!(counts(&fake), before);
+}
+
+fn assert_each_count_is_the_rows_it_shows(harness: &CoreHarness) {
+    for pill in [
+        Pill::Epic,
+        Pill::Label,
+        Pill::Assignee,
+        Pill::Priority,
+        Pill::Status,
+    ] {
+        harness.send(Intent::TogglePill { pill });
+        let values = list_of(harness, pill).values;
+        assert!(!values.is_empty(), "{pill:?} lists no value");
+        for value in values {
+            harness.send(Intent::ToggleValue {
+                pill,
+                token: value.token.clone(),
+            });
+            assert_eq!(
+                row_keys(harness).len(),
+                value.count,
+                "{pill:?} {}",
+                value.text
+            );
+            harness.send(Intent::ToggleValue {
+                pill,
+                token: value.token,
+            });
+        }
+        harness.send(Intent::ClosePill);
+    }
+}
+
+#[test]
+fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() {
+    let (_fake, harness) = mixed();
+    assert_each_count_is_the_rows_it_shows(&harness);
+
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    fake.with_world(|world| {
+        world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
+    });
+    let harness = signed_in_to(&fake);
+    select_project(&harness, "CASE1");
+    harness.settle();
+    assert_each_count_is_the_rows_it_shows(&harness);
+}
+
+#[test]
+fn a_search_keystroke_on_a_thousand_issues_lands_within_the_core_budget() {
+    let fake = jira_with_open_issues("CASE", 1000);
+    let harness = signed_in_to(&fake);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_rows(&harness) < 1000 && Instant::now() < deadline {
+        harness.settle();
+    }
+    assert_eq!(row_keys(&harness).len(), 1000);
+    harness.send_without_settling(Intent::TogglePill { pill: Pill::Epic });
+    while !toolbar_view(&harness)
+        .filters
+        .pills
+        .iter()
+        .any(|view| view.pill == Pill::Epic && view.list.is_some())
+    {
+        std::thread::yield_now();
+    }
+    harness.settle();
+    let mut slowest = Duration::ZERO;
+    let mut typed = String::new();
+
+    for character in "no ep".chars() {
+        typed.push(character);
+        let started = Instant::now();
+        harness.send_without_settling(Intent::SetPillSearch {
+            text: typed.clone(),
+        });
+        while list_of(&harness, Pill::Epic).search.text != typed {
+            std::thread::yield_now();
+        }
+        slowest = slowest.max(started.elapsed());
+        harness.settle();
+    }
+
+    assert_eq!(
+        list_of(&harness, Pill::Epic)
+            .values
+            .iter()
+            .map(|value| value.text.as_str())
+            .collect::<Vec<_>>(),
+        ["No epic"]
+    );
+    assert_eq!(row_keys(&harness).len(), 1000);
     let budget = if cfg!(debug_assertions) {
         Duration::from_millis(400)
     } else {

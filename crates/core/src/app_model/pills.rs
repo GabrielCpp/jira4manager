@@ -1,29 +1,35 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, ParentRef};
 
 use super::issues::scoped_rows;
 use super::{AppModel, Cmd, Place};
 use crate::copy;
-use crate::snapshot::{PillFooter, PillList, PillView, ValueView};
+use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
+use crate::state::filters::{Filters, contains_needle, needle_of};
 use crate::state::issues::ProjectMemory;
-use crate::state::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
+use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 
 pub(super) struct ValueOption {
     pub key: ValueKey,
     pub text: String,
     pub short: String,
+    pub group: Option<EpicGroup>,
 }
 
 #[derive(Default)]
 struct Collected {
     keys: Vec<ValueKey>,
     at: HashMap<String, usize>,
+    groups: HashMap<String, EpicGroup>,
 }
 
 impl Collected {
-    fn add(&mut self, key: ValueKey) {
+    fn add(&mut self, key: ValueKey, group: Option<EpicGroup>) {
         let token = key.token();
+        if let Some(group) = group {
+            self.groups.insert(token.clone(), group);
+        }
         if let Some(&at) = self.at.get(&token) {
             if let (
                 ValueKey::Epic { summary, .. },
@@ -52,6 +58,41 @@ pub(super) fn epic_summary(parent: &ParentRef, epics: &HashMap<String, String>) 
         .unwrap_or_default()
 }
 
+pub(super) fn row_values(
+    row: &IssueRow,
+    pill: Pill,
+    epics: &HashMap<String, String>,
+) -> Vec<ValueKey> {
+    let fields = &row.fields;
+    match pill {
+        Pill::Epic => vec![match &fields.parent {
+            Some(parent) => ValueKey::Epic {
+                key: parent.key.clone(),
+                summary: epic_summary(parent, epics),
+            },
+            None => ValueKey::None,
+        }],
+        Pill::Label if fields.labels.is_empty() => vec![ValueKey::None],
+        Pill::Label => fields.labels.iter().cloned().map(ValueKey::Label).collect(),
+        Pill::Assignee => vec![match &fields.assignee {
+            Some(person) => ValueKey::Person {
+                account_id: person.account_id.clone(),
+                name: person.display_name.clone(),
+            },
+            None => ValueKey::None,
+        }],
+        Pill::Priority => fields
+            .priority
+            .iter()
+            .map(|priority| ValueKey::Priority {
+                id: priority.id.clone(),
+                name: priority.name.clone(),
+            })
+            .collect(),
+        Pill::Status => vec![ValueKey::Status(fields.status.name.clone())],
+    }
+}
+
 pub(super) fn options<'a>(
     rows: impl Iterator<Item = &'a IssueRow>,
     epics: &HashMap<String, String>,
@@ -65,55 +106,35 @@ pub(super) fn options<'a>(
         Pill::Priority | Pill::Status => false,
     };
     if with_none {
-        found.add(ValueKey::None);
+        found.add(ValueKey::None, None);
     }
     for row in rows {
-        let fields = &row.fields;
-        match pill {
-            Pill::Epic => {
-                if let Some(parent) = &fields.parent {
-                    found.add(ValueKey::Epic {
-                        key: parent.key.clone(),
-                        summary: epic_summary(parent, epics),
-                    });
-                }
+        let group = row
+            .fields
+            .parent
+            .as_ref()
+            .filter(|_| pill == Pill::Epic)
+            .and_then(EpicGroup::read);
+        for key in row_values(row, pill, epics) {
+            if key == ValueKey::None && !with_none {
+                continue;
             }
-            Pill::Label => {
-                for label in &fields.labels {
-                    found.add(ValueKey::Label(label.clone()));
-                }
-            }
-            Pill::Assignee => {
-                if let Some(person) = &fields.assignee {
-                    found.add(ValueKey::Person {
-                        account_id: person.account_id.clone(),
-                        name: person.display_name.clone(),
-                    });
-                }
-            }
-            Pill::Priority => {
-                if let Some(priority) = &fields.priority {
-                    found.add(ValueKey::Priority {
-                        id: priority.id.clone(),
-                        name: priority.name.clone(),
-                    });
-                }
-            }
-            Pill::Status => found.add(ValueKey::Status(fields.status.name.clone())),
+            found.add(key, group);
         }
     }
     for key in values.ticked(pill) {
-        found.add(key.clone());
+        found.add(key.clone(), None);
     }
-    let mut keys = found.keys;
-    keys.sort_by(ValueKey::order);
     let mut names: HashMap<String, usize> = HashMap::new();
-    for key in &keys {
+    for key in &found.keys {
         if let ValueKey::Person { name, .. } = key {
             *names.entry(name.clone()).or_default() += 1;
         }
     }
-    keys.into_iter()
+    let groups = found.groups;
+    let mut listed: Vec<ValueOption> = found
+        .keys
+        .into_iter()
         .map(|key| {
             let (text, short) = match &key {
                 ValueKey::None => {
@@ -137,22 +158,78 @@ pub(super) fn options<'a>(
                     (text.clone(), text)
                 }
             };
-            ValueOption { key, text, short }
+            let group = match &key {
+                ValueKey::Epic { key: epic, .. } => Some(
+                    groups
+                        .get(&key.token())
+                        .or_else(|| values.epic_groups.get(epic))
+                        .copied()
+                        .unwrap_or(EpicGroup::Open),
+                ),
+                _ => None,
+            };
+            ValueOption {
+                key,
+                text,
+                short,
+                group,
+            }
         })
-        .collect()
+        .collect();
+    listed.sort_by(|left, right| {
+        left.group
+            .cmp(&right.group)
+            .then_with(|| left.key.order(&right.key))
+    });
+    listed
 }
 
-fn pill_view<'a>(
-    pill: Pill,
-    values: &ValueFilters,
+pub(super) fn counts<'a>(
     rows: impl Iterator<Item = &'a IssueRow>,
+    epics: &HashMap<String, String>,
+    filters: &Filters,
+    pill: Pill,
+) -> HashMap<String, usize> {
+    let needle = filters.needle();
+    let needle = needle.as_deref();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for row in rows {
+        if !filters.matches_except(row, needle, Some(pill)) {
+            continue;
+        }
+        let tokens: HashSet<String> = row_values(row, pill, epics)
+            .iter()
+            .map(ValueKey::token)
+            .collect();
+        for token in tokens {
+            *counts.entry(token).or_default() += 1;
+        }
+    }
+    counts
+}
+
+pub(super) fn shown<'a>(listed: &'a [ValueOption], search: &str) -> Vec<&'a ValueOption> {
+    match needle_of(search) {
+        Some(needle) => listed
+            .iter()
+            .filter(|option| contains_needle(&option.text, &needle))
+            .collect(),
+        None => listed.iter().collect(),
+    }
+}
+
+fn pill_view(
+    pill: Pill,
+    filters: &Filters,
+    rows: &[&IssueRow],
     epics: &HashMap<String, String>,
     enabled: bool,
 ) -> PillView {
+    let values = &filters.values;
     let ticks = values.count(pill);
     let open = enabled && values.open == Some(pill);
     let listed = if open || ticks == 1 {
-        options(rows, epics, values, pill)
+        options(rows.iter().copied(), epics, values, pill)
     } else {
         Vec::new()
     };
@@ -172,24 +249,43 @@ fn pill_view<'a>(
         Some(text) => format!("{name}: {text}"),
         None => name.clone(),
     };
-    let list = open.then(|| PillList {
-        mode: (pill == Pill::Label).then(|| values.label_mode()),
-        footer: if ticks == 0 {
-            PillFooter::Pick
-        } else {
-            PillFooter::Selected(ticks)
-        },
-        empty: listed
-            .is_empty()
-            .then(|| copy::pill_empty(pill).to_string()),
-        values: listed
-            .iter()
-            .map(|option| ValueView {
-                token: option.key.token(),
-                text: option.text.clone(),
-                ticked: values.is_ticked(pill, &option.key),
-            })
-            .collect(),
+    let list = open.then(|| {
+        let tally = counts(rows.iter().copied(), epics, filters, pill);
+        let visible = shown(&listed, &values.search);
+        let trimmed = values.search.trim();
+        PillList {
+            mode: (pill == Pill::Label).then(|| values.label_mode()),
+            footer: if ticks == 0 {
+                PillFooter::Pick
+            } else {
+                PillFooter::Selected(ticks)
+            },
+            empty: listed
+                .is_empty()
+                .then(|| copy::pill_empty(pill).to_string()),
+            nothing: (!listed.is_empty() && visible.is_empty())
+                .then(|| copy::nothing_matches(trimmed)),
+            search: PillSearch {
+                label: copy::pill_search(pill).to_string(),
+                text: values.search.clone(),
+                revision: values.search_revision,
+            },
+            highlight: values.highlight.clone(),
+            values: visible
+                .iter()
+                .map(|option| {
+                    let count = tally.get(&option.key.token()).copied().unwrap_or(0);
+                    ValueView {
+                        token: option.key.token(),
+                        text: option.text.clone(),
+                        ticked: values.is_ticked(pill, &option.key),
+                        count,
+                        label: copy::value_label(&option.text, count),
+                        group: option.group,
+                    }
+                })
+                .collect(),
+        }
     });
     PillView {
         pill,
@@ -203,24 +299,29 @@ fn pill_view<'a>(
     }
 }
 
-pub(super) fn pills_view(memory: &ProjectMemory, values: &ValueFilters) -> Vec<PillView> {
+pub(super) fn pills_view(memory: &ProjectMemory, filters: &Filters) -> Vec<PillView> {
+    let rows: Vec<&IssueRow> = scoped_rows(memory).collect();
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, values, scoped_rows(memory), &memory.epics, true))
+        .map(|&pill| pill_view(pill, filters, &rows, &memory.epics, true))
         .collect()
 }
 
-pub(super) fn idle_pills(values: &ValueFilters) -> Vec<PillView> {
+pub(super) fn idle_pills(filters: &Filters) -> Vec<PillView> {
     let epics = HashMap::new();
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, values, std::iter::empty(), &epics, false))
+        .map(|&pill| pill_view(pill, filters, &[], &epics, false))
         .collect()
 }
 
 impl AppModel {
     fn pills_ready(&self) -> bool {
         self.place == Place::Main && self.shown_memory().is_some()
+    }
+
+    fn list_ready(&self) -> bool {
+        self.pills_ready() && self.filters.values.open.is_some()
     }
 
     fn pill_key(&self, pill: Pill, token: &str) -> Option<ValueKey> {
@@ -236,16 +337,82 @@ impl AppModel {
         .map(|option| option.key)
     }
 
+    fn shown_tokens(&self) -> Vec<String> {
+        let (Some(pill), Some((_, memory))) = (self.filters.values.open, self.shown_memory())
+        else {
+            return Vec::new();
+        };
+        let listed = options(
+            scoped_rows(memory),
+            &memory.epics,
+            &self.filters.values,
+            pill,
+        );
+        shown(&listed, &self.filters.values.search)
+            .iter()
+            .map(|option| option.key.token())
+            .collect()
+    }
+
+    pub(super) fn settle_pill(&mut self) {
+        let remembered = self.remembered_epic_groups();
+        let values = &mut self.filters.values;
+        values.epic_groups.extend(remembered);
+        if self.filters.values.open.is_none() {
+            self.filters.values.highlight = None;
+            return;
+        }
+        let tokens = self.shown_tokens();
+        let values = &mut self.filters.values;
+        let kept = values
+            .highlight
+            .as_ref()
+            .filter(|token| tokens.contains(token))
+            .cloned();
+        values.highlight = kept.or_else(|| tokens.first().cloned());
+    }
+
+    fn remembered_epic_groups(&self) -> Vec<(String, EpicGroup)> {
+        let ticked: Vec<&str> = self
+            .filters
+            .values
+            .ticked(Pill::Epic)
+            .iter()
+            .filter_map(|key| match key {
+                ValueKey::Epic { key, .. } => Some(key.as_str()),
+                _ => None,
+            })
+            .collect();
+        let Some((_, memory)) = self.shown_memory().filter(|_| !ticked.is_empty()) else {
+            return Vec::new();
+        };
+        let read = |rows: &mut dyn Iterator<Item = &IssueRow>| {
+            let mut found: HashMap<String, EpicGroup> = HashMap::new();
+            for row in rows {
+                if let Some(parent) = &row.fields.parent
+                    && ticked.contains(&parent.key.as_str())
+                    && let Some(group) = EpicGroup::read(parent)
+                {
+                    found.insert(parent.key.clone(), group);
+                }
+            }
+            found
+        };
+        let mut found = read(&mut memory.open.rows().iter().chain(memory.done.rows()));
+        found.extend(read(&mut scoped_rows(memory)));
+        found.into_iter().collect()
+    }
+
     pub(super) fn toggle_pill(&mut self, pill: Pill) -> Vec<Cmd> {
         if !self.pills_ready() {
             return Vec::new();
         }
         let values = &mut self.filters.values;
-        values.open = if values.open == Some(pill) {
-            None
+        if values.open == Some(pill) {
+            values.close_list();
         } else {
-            Some(pill)
-        };
+            values.open_list(pill);
+        }
         Vec::new()
     }
 
@@ -255,7 +422,64 @@ impl AppModel {
         }
         if let Some(key) = self.pill_key(pill, token) {
             self.filters.values.toggle(pill, key);
-            self.retain_highlight();
+            if self.filters.values.open == Some(pill) {
+                self.filters.values.highlight = Some(token.to_string());
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn set_pill_search(&mut self, text: &str) -> Vec<Cmd> {
+        if !self.list_ready() {
+            return Vec::new();
+        }
+        self.filters.values.set_search(text);
+        self.settle_pill();
+        Vec::new()
+    }
+
+    pub(super) fn move_value_highlight(&mut self, down: bool) -> Vec<Cmd> {
+        if !self.list_ready() {
+            return Vec::new();
+        }
+        let tokens = self.shown_tokens();
+        let at = self
+            .filters
+            .values
+            .highlight
+            .as_ref()
+            .and_then(|token| tokens.iter().position(|own| own == token));
+        let next = match (at, down) {
+            (Some(at), true) => (at + 1).min(tokens.len() - 1),
+            (Some(at), false) => at.saturating_sub(1),
+            (None, _) => 0,
+        };
+        if let Some(token) = tokens.get(next) {
+            self.filters.values.highlight = Some(token.clone());
+        }
+        Vec::new()
+    }
+
+    pub(super) fn toggle_highlighted_value(&mut self) -> Vec<Cmd> {
+        let (Some(pill), Some(token)) = (
+            self.filters.values.open.filter(|_| self.list_ready()),
+            self.filters.values.highlight.clone(),
+        ) else {
+            return Vec::new();
+        };
+        self.toggle_value(pill, &token)
+    }
+
+    pub(super) fn highlight_value(&mut self, token: &str) -> Vec<Cmd> {
+        if self.list_ready() && self.shown_tokens().iter().any(|own| own == token) {
+            self.filters.values.highlight = Some(token.to_string());
+        }
+        Vec::new()
+    }
+
+    pub(super) fn close_pill(&mut self) -> Vec<Cmd> {
+        if self.list_ready() {
+            self.filters.values.close_list();
         }
         Vec::new()
     }
@@ -265,7 +489,6 @@ impl AppModel {
             return Vec::new();
         }
         self.filters.values.set_mode(mode);
-        self.retain_highlight();
         Vec::new()
     }
 
@@ -274,7 +497,6 @@ impl AppModel {
             return Vec::new();
         }
         self.filters.values.clear_pill(pill);
-        self.retain_highlight();
         Vec::new()
     }
 
@@ -283,8 +505,7 @@ impl AppModel {
             return Vec::new();
         }
         self.filters.values.clear_pill(pill);
-        self.filters.values.open = None;
-        self.retain_highlight();
+        self.filters.values.close_list();
         Vec::new()
     }
 
@@ -293,7 +514,6 @@ impl AppModel {
             return Vec::new();
         }
         self.filters.values.tick_label(label);
-        self.retain_highlight();
         Vec::new()
     }
 }

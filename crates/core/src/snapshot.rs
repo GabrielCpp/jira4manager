@@ -1,7 +1,7 @@
 use adf::DescriptionView;
 
 pub use crate::state::groups::Category;
-pub use crate::state::value_filters::{LabelMode, Pill};
+pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -117,6 +117,16 @@ pub struct PillList {
     pub values: Vec<ValueView>,
     pub footer: PillFooter,
     pub empty: Option<String>,
+    pub search: PillSearch,
+    pub nothing: Option<String>,
+    pub highlight: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillSearch {
+    pub label: String,
+    pub text: String,
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +134,9 @@ pub struct ValueView {
     pub token: String,
     pub text: String,
     pub ticked: bool,
+    pub count: usize,
+    pub label: String,
+    pub group: Option<EpicGroup>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +293,17 @@ pub enum Intent {
     TogglePill {
         pill: Pill,
     },
+    SetPillSearch {
+        text: String,
+    },
+    MoveValueHighlight {
+        down: bool,
+    },
+    ToggleHighlightedValue,
+    HighlightValue {
+        token: String,
+    },
+    ClosePill,
     ToggleValue {
         pill: Pill,
         token: String,

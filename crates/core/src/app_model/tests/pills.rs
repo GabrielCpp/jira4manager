@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use jira_api::{IssueRow, Myself, ParentFields, ParentRef, Priority};
+use jira_api::{IssueRow, Myself, ParentFields, ParentRef, Priority, Status, StatusCategory};
 
 use super::{
     Shown, banner, done_cmd, flow, groups, keys, kind, later, model, refuse, request, row, select,
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, Opened};
 use crate::copy;
-use crate::snapshot::{Intent, LabelMode, Pill, PillFooter, PillView};
+use crate::snapshot::{EpicGroup, Intent, LabelMode, Pill, PillFooter, PillList, PillView};
 
 const PEOPLE: [(&str, &str); 3] = [
     ("acc-dana-111111", "Dana Lee"),
@@ -42,6 +42,7 @@ fn under(mut row: IssueRow, key: &str, summary: Option<&str>) -> IssueRow {
         key: key.to_string(),
         fields: summary.map(|summary| ParentFields {
             summary: summary.to_string(),
+            status: None,
         }),
     });
     row
@@ -1032,4 +1033,571 @@ fn refuse_later(model: &mut AppModel) {
     select(model, "B");
     select(model, "A");
     refuse(model, "A", 3);
+}
+
+fn epic_of(mut row: IssueRow, key: &str, summary: &str, category: Option<&str>) -> IssueRow {
+    row.fields.parent = Some(ParentRef {
+        key: key.to_string(),
+        fields: Some(ParentFields {
+            summary: summary.to_string(),
+            status: category.map(|key| Status {
+                id: "1".to_string(),
+                name: key.to_string(),
+                status_category: Some(StatusCategory {
+                    key: key.to_string(),
+                }),
+            }),
+        }),
+    });
+    row
+}
+
+fn search(model: &mut AppModel, text: &str) -> Vec<Cmd> {
+    send(
+        model,
+        Intent::SetPillSearch {
+            text: text.to_string(),
+        },
+    )
+}
+
+fn list(model: &AppModel, which: Pill) -> PillList {
+    pill(model, which).list.unwrap()
+}
+
+fn highlighted(model: &AppModel, which: Pill) -> Option<String> {
+    let list = list(model, which);
+    let token = list.highlight?;
+    list.values
+        .into_iter()
+        .find(|value| value.token == token)
+        .map(|value| value.text)
+}
+
+fn counted(model: &AppModel, which: Pill) -> Vec<(String, usize)> {
+    list(model, which)
+        .values
+        .into_iter()
+        .map(|value| (value.text, value.count))
+        .collect()
+}
+
+fn step(model: &mut AppModel, down: bool) {
+    send(model, Intent::MoveValueHighlight { down });
+}
+
+#[test]
+fn typing_narrows_the_values_by_trimmed_case_folded_contains_on_the_shown_text() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Epic);
+
+    search(&mut model, "  a-100 ALPHA ");
+    assert_eq!(texts(&model, Pill::Epic), ["A-100 Alpha launch"]);
+    search(&mut model, "no epic");
+    assert_eq!(texts(&model, Pill::Epic), ["No epic"]);
+
+    open_list(&mut model, Pill::Assignee);
+    search(&mut model, "222222");
+    assert_eq!(texts(&model, Pill::Assignee), ["Dana Lee (…222222)"]);
+    search(&mut model, "unassigned");
+    assert_eq!(texts(&model, Pill::Assignee), ["Unassigned"]);
+
+    open_list(&mut model, Pill::Label);
+    search(&mut model, "No Label");
+    assert_eq!(texts(&model, Pill::Label), ["No label"]);
+}
+
+#[test]
+fn blank_only_text_lists_every_value_and_the_box_keeps_the_blanks() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+
+    search(&mut model, "   ");
+
+    let view = list(&model, Pill::Label);
+    assert_eq!(view.search.text, "   ");
+    assert_eq!(view.nothing, None);
+    assert_eq!(
+        texts(&model, Pill::Label),
+        ["No label", "backend", "urgent"]
+    );
+    search(&mut model, "");
+    assert_eq!(list(&model, Pill::Label).search.text, "");
+    assert_eq!(texts(&model, Pill::Label).len(), 3);
+}
+
+#[test]
+fn a_search_hides_a_ticked_value_without_unticking_or_uncounting_it() {
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "backend");
+    tick(&mut model, Pill::Label, "urgent");
+
+    search(&mut model, "back");
+
+    assert_eq!(texts(&model, Pill::Label), ["backend"]);
+    assert_eq!(list(&model, Pill::Label).footer, PillFooter::Selected(2));
+    assert_eq!(
+        value_text(&model, Pill::Label).as_deref(),
+        Some("2 labels, any")
+    );
+    search(&mut model, "");
+    assert_eq!(ticked(&model, Pill::Label), ["backend", "urgent"]);
+}
+
+#[test]
+fn nothing_matching_says_so_and_keeps_the_footer_and_the_mode_choice() {
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "backend");
+
+    search(&mut model, " zzz ");
+
+    let view = list(&model, Pill::Label);
+    assert_eq!(view.values, vec![]);
+    assert_eq!(view.nothing, Some("Nothing matches \"zzz\"".to_string()));
+    assert_eq!(view.empty, None);
+    assert_eq!(view.footer, PillFooter::Selected(1));
+    assert_eq!(view.mode, Some(LabelMode::Any));
+    assert_eq!(view.highlight, None);
+}
+
+#[test]
+fn a_list_with_no_values_keeps_the_search_box_and_the_no_values_message() {
+    let mut model = open(vec![]);
+    open_list(&mut model, Pill::Status);
+
+    search(&mut model, "x");
+
+    let view = list(&model, Pill::Status);
+    assert_eq!(view.search.text, "x");
+    assert_eq!(
+        view.empty.as_deref(),
+        Some("No statuses in the loaded issues")
+    );
+    assert_eq!(view.nothing, None);
+}
+
+#[test]
+fn the_text_survives_ticks_and_clear_and_goes_when_the_list_closes_or_the_project_changes() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+    search(&mut model, "e");
+    tick(&mut model, Pill::Label, "backend");
+    assert_eq!(list(&model, Pill::Label).search.text, "e");
+    tick(&mut model, Pill::Label, "backend");
+    assert_eq!(list(&model, Pill::Label).search.text, "e");
+    send(&mut model, Intent::ClearPill { pill: Pill::Label });
+    assert_eq!(list(&model, Pill::Label).search.text, "e");
+    let revision = list(&model, Pill::Label).search.revision;
+
+    send(&mut model, Intent::TogglePill { pill: Pill::Label });
+    send(&mut model, Intent::TogglePill { pill: Pill::Label });
+
+    let view = list(&model, Pill::Label);
+    assert_eq!(view.search.text, "");
+    assert!(view.search.revision > revision);
+    assert_eq!(view.values.len(), 3);
+
+    search(&mut model, "u");
+    select(&mut model, "B");
+    select(&mut model, "A");
+    open_list(&mut model, Pill::Label);
+    assert_eq!(list(&model, Pill::Label).search.text, "");
+}
+
+#[test]
+fn a_search_a_step_a_tick_and_a_close_send_nothing() {
+    let mut model = mix();
+    let mut sent = Vec::new();
+    for intent in [
+        Intent::TogglePill { pill: Pill::Epic },
+        Intent::SetPillSearch {
+            text: "alpha".to_string(),
+        },
+        Intent::MoveValueHighlight { down: true },
+        Intent::ToggleHighlightedValue,
+        Intent::ToggleHighlightedValue,
+        Intent::ClearPill { pill: Pill::Epic },
+        Intent::ClosePill,
+        Intent::ClosePill,
+    ] {
+        sent.extend(send(&mut model, intent));
+    }
+    assert!(sent.is_empty());
+}
+
+#[test]
+fn each_count_is_the_issues_passing_the_rest_with_that_value_alone() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [
+            ("No label".to_string(), 1),
+            ("backend".to_string(), 2),
+            ("urgent".to_string(), 2),
+        ]
+    );
+    open_list(&mut model, Pill::Epic);
+    assert_eq!(
+        counted(&model, Pill::Epic),
+        [
+            ("No epic".to_string(), 2),
+            ("A-101".to_string(), 1),
+            ("A-100 Alpha launch".to_string(), 1),
+        ]
+    );
+
+    tick(&mut model, Pill::Priority, "High");
+    open_list(&mut model, Pill::Assignee);
+    let before = counted(&model, Pill::Assignee);
+    assert_eq!(
+        before,
+        [
+            ("Unassigned".to_string(), 0),
+            ("Dana Lee (…111111)".to_string(), 1),
+            ("Dana Lee (…222222)".to_string(), 0),
+            ("Omar Haddad".to_string(), 0),
+        ]
+    );
+    tick(&mut model, Pill::Assignee, "Omar Haddad");
+    assert_eq!(counted(&model, Pill::Assignee), before);
+}
+
+#[test]
+fn the_counts_follow_the_text_the_type_and_the_label_mode() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+    let any = counted(&model, Pill::Label);
+    set_mode(&mut model, LabelMode::All);
+    let all = counted(&model, Pill::Label);
+    assert_eq!(
+        all,
+        any.into_iter()
+            .filter(|(text, _)| text != "No label")
+            .collect::<Vec<_>>()
+    );
+
+    model.update(Msg::Intent(Intent::SetFilterText {
+        text: "A-4".to_string(),
+    }));
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [("backend".to_string(), 0), ("urgent".to_string(), 1)]
+    );
+}
+
+#[test]
+fn a_value_with_no_issue_in_scope_stays_listed_ticked_with_a_zero_count() {
+    let mut model = mix();
+    tick(&mut model, Pill::Status, "To Do");
+
+    model.update(Msg::Intent(Intent::SetFilterText {
+        text: "zzz".to_string(),
+    }));
+
+    let status = list(&model, Pill::Status);
+    let to_do = status
+        .values
+        .iter()
+        .find(|value| value.text == "To Do")
+        .unwrap();
+    assert!(to_do.ticked);
+    assert_eq!(to_do.count, 0);
+    assert_eq!(to_do.label, "To Do, 0 issues");
+    let backend = {
+        open_list(&mut model, Pill::Label);
+        list(&model, Pill::Label)
+            .values
+            .into_iter()
+            .find(|value| value.text == "backend")
+            .unwrap()
+    };
+    assert_eq!(backend.label, "backend, 0 issues");
+    assert_eq!(copy::value_label("x", 1), "x, 1 issue");
+}
+
+#[test]
+fn the_first_shown_value_is_highlighted_at_open_and_after_each_text_change() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Epic);
+    assert_eq!(highlighted(&model, Pill::Epic).as_deref(), Some("No epic"));
+
+    search(&mut model, "alpha");
+    assert_eq!(
+        highlighted(&model, Pill::Epic).as_deref(),
+        Some("A-100 Alpha launch")
+    );
+    search(&mut model, "A-10");
+    assert_eq!(highlighted(&model, Pill::Epic).as_deref(), Some("A-101"));
+    search(&mut model, "zzz");
+    assert_eq!(list(&model, Pill::Epic).highlight, None);
+    search(&mut model, "");
+    assert_eq!(highlighted(&model, Pill::Epic).as_deref(), Some("No epic"));
+}
+
+#[test]
+fn the_highlight_stays_on_its_value_and_falls_back_when_that_value_leaves() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+    step(&mut model, true);
+    step(&mut model, true);
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
+
+    tick(&mut model, Pill::Label, "backend");
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+    step(&mut model, true);
+    set_mode(&mut model, LabelMode::All);
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
+    send(&mut model, Intent::ClearPill { pill: Pill::Label });
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
+
+    search(&mut model, "back");
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+    search(&mut model, "zzz");
+    assert_eq!(list(&model, Pill::Label).highlight, None);
+    search(&mut model, "");
+    assert_eq!(
+        highlighted(&model, Pill::Label).as_deref(),
+        Some("No label")
+    );
+}
+
+#[test]
+fn down_and_up_step_without_wrapping_and_enter_toggles_the_highlighted_value() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Label);
+
+    step(&mut model, false);
+    assert_eq!(
+        highlighted(&model, Pill::Label).as_deref(),
+        Some("No label")
+    );
+    for _ in 0..5 {
+        step(&mut model, true);
+    }
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
+    step(&mut model, false);
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+
+    send(&mut model, Intent::ToggleHighlightedValue);
+    assert_eq!(ticked(&model, Pill::Label), ["backend"]);
+    assert_eq!(sorted(&model), ["A-1", "A-2"]);
+    assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
+    send(&mut model, Intent::ToggleHighlightedValue);
+    assert_eq!(ticked(&model, Pill::Label), Vec::<String>::new());
+    assert!(pill(&model, Pill::Label).open);
+
+    search(&mut model, "zzz");
+    send(&mut model, Intent::ToggleHighlightedValue);
+    assert_eq!(ticked(&model, Pill::Label), Vec::<String>::new());
+}
+
+#[test]
+fn a_value_intent_with_no_list_open_does_nothing() {
+    let mut model = mix();
+
+    for intent in [
+        Intent::ToggleHighlightedValue,
+        Intent::MoveValueHighlight { down: true },
+        Intent::SetPillSearch {
+            text: "x".to_string(),
+        },
+        Intent::HighlightValue {
+            token: "nope".to_string(),
+        },
+        Intent::ClosePill,
+    ] {
+        assert!(send(&mut model, intent).is_empty());
+    }
+    assert!(toolbar(&model).filters.clear.is_none());
+    assert!(toolbar(&model).filters.pills.iter().all(|view| !view.open));
+}
+
+#[test]
+fn highlighting_a_value_and_ticking_one_move_the_highlight_to_it() {
+    let mut model = mix();
+    open_list(&mut model, Pill::Assignee);
+    let third = list(&model, Pill::Assignee).values[2].token.clone();
+
+    send(
+        &mut model,
+        Intent::HighlightValue {
+            token: third.clone(),
+        },
+    );
+    assert_eq!(list(&model, Pill::Assignee).highlight, Some(third.clone()));
+    send(
+        &mut model,
+        Intent::HighlightValue {
+            token: "missing".to_string(),
+        },
+    );
+    assert_eq!(list(&model, Pill::Assignee).highlight, Some(third));
+
+    let fourth = list(&model, Pill::Assignee).values[3].token.clone();
+    send(
+        &mut model,
+        Intent::ToggleValue {
+            pill: Pill::Assignee,
+            token: fourth.clone(),
+        },
+    );
+    assert_eq!(list(&model, Pill::Assignee).highlight, Some(fourth));
+}
+
+#[test]
+fn clear_keeps_the_list_and_the_text_and_leaves_no_highlight_when_nothing_matches() {
+    let mut model = mix();
+    tick(&mut model, Pill::Label, "backend");
+    tick(&mut model, Pill::Label, "urgent");
+    search(&mut model, "zzz");
+
+    send(&mut model, Intent::ClearPill { pill: Pill::Label });
+
+    let view = list(&model, Pill::Label);
+    assert_eq!(view.search.text, "zzz");
+    assert_eq!(view.footer, PillFooter::Pick);
+    assert_eq!(view.highlight, None);
+    assert!(!pill(&model, Pill::Label).applied);
+}
+
+#[test]
+fn closing_the_list_keeps_every_filter_and_clears_the_text() {
+    let mut model = mix();
+    tick(&mut model, Pill::Epic, "A-100 Alpha launch");
+    model.update(Msg::Intent(Intent::SetFilterText {
+        text: "A-1".to_string(),
+    }));
+    search(&mut model, "alpha");
+
+    send(&mut model, Intent::ClosePill);
+
+    assert!(!pill(&model, Pill::Epic).open);
+    assert_eq!(keys(&model), ["A-1"]);
+    assert_eq!(
+        value_text(&model, Pill::Epic).as_deref(),
+        Some("Alpha launch")
+    );
+    open_list(&mut model, Pill::Epic);
+    assert_eq!(list(&model, Pill::Epic).search.text, "");
+}
+
+fn grouped_rows() -> Vec<IssueRow> {
+    vec![
+        epic_of(row("A-1", "To Do"), "A-10", "Beta", Some("indeterminate")),
+        epic_of(row("A-2", "To Do"), "A-11", "Zed", Some("done")),
+        epic_of(row("A-3", "To Do"), "A-12", "Alpha", Some("new")),
+        epic_of(row("A-4", "To Do"), "A-13", "No category", None),
+        epic_of(row("A-5", "To Do"), "A-14", "Odd", Some("mystery")),
+        row("A-6", "To Do"),
+    ]
+}
+
+fn groups_of(model: &AppModel) -> Vec<(String, Option<EpicGroup>)> {
+    list(model, Pill::Epic)
+        .values
+        .into_iter()
+        .map(|value| (value.text, value.group))
+        .collect()
+}
+
+#[test]
+fn epics_list_as_no_epic_then_open_then_done_and_an_unknown_category_is_open() {
+    let mut model = open(grouped_rows());
+
+    open_list(&mut model, Pill::Epic);
+
+    assert_eq!(
+        groups_of(&model),
+        [
+            ("No epic".to_string(), None),
+            ("A-12 Alpha".to_string(), Some(EpicGroup::Open)),
+            ("A-10 Beta".to_string(), Some(EpicGroup::Open)),
+            ("A-13 No category".to_string(), Some(EpicGroup::Open)),
+            ("A-14 Odd".to_string(), Some(EpicGroup::Open)),
+            ("A-11 Zed".to_string(), Some(EpicGroup::Done)),
+        ]
+    );
+    for which in [Pill::Label, Pill::Assignee, Pill::Priority, Pill::Status] {
+        open_list(&mut model, which);
+        assert!(
+            list(&model, which)
+                .values
+                .iter()
+                .all(|value| value.group.is_none())
+        );
+    }
+}
+
+#[test]
+fn issues_that_disagree_on_an_epics_category_let_the_last_loaded_decide() {
+    let mut model = open(vec![
+        epic_of(row("A-1", "To Do"), "A-10", "Same", Some("new")),
+        epic_of(row("A-2", "To Do"), "A-10", "Same", Some("done")),
+    ]);
+
+    open_list(&mut model, Pill::Epic);
+
+    assert_eq!(
+        groups_of(&model),
+        [
+            ("No epic".to_string(), None),
+            ("A-10 Same".to_string(), Some(EpicGroup::Done)),
+        ]
+    );
+}
+
+#[test]
+fn a_ticked_epic_no_issue_names_keeps_its_last_group_and_unticking_forgets_it() {
+    let mut model = open(grouped_rows());
+    select(&mut model, "B");
+    select(&mut model, "A");
+    tick(&mut model, Pill::Epic, "A-11 Zed");
+
+    answer_rows(&mut model, 3, vec![row("A-6", "To Do")]);
+
+    open_list(&mut model, Pill::Epic);
+    assert_eq!(
+        groups_of(&model),
+        [
+            ("No epic".to_string(), None),
+            ("A-11 Zed".to_string(), Some(EpicGroup::Done)),
+        ]
+    );
+    tick(&mut model, Pill::Epic, "A-11 Zed");
+    answer_rows(&mut model, 3, vec![row("A-6", "To Do")]);
+    assert_eq!(texts(&model, Pill::Epic), ["No epic"]);
+}
+
+#[test]
+fn a_search_that_matches_only_open_epics_leaves_no_done_entry() {
+    let mut model = open(grouped_rows());
+    open_list(&mut model, Pill::Epic);
+
+    search(&mut model, "alpha");
+
+    assert_eq!(
+        groups_of(&model),
+        [("A-12 Alpha".to_string(), Some(EpicGroup::Open))]
+    );
+}
+
+#[test]
+fn a_parent_with_no_summary_in_the_page_still_reads_its_epic_category() {
+    let mut row_a = row("A-1", "To Do");
+    row_a.fields.parent = Some(ParentRef {
+        key: "A-10".to_string(),
+        fields: None,
+    });
+    let mut model = open(vec![row_a]);
+
+    open_list(&mut model, Pill::Epic);
+
+    assert_eq!(
+        groups_of(&model),
+        [
+            ("No epic".to_string(), None),
+            ("A-10".to_string(), Some(EpicGroup::Open)),
+        ]
+    );
 }

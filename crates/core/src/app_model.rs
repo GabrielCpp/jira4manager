@@ -333,6 +333,7 @@ impl AppModel {
         let mut cmds = self.apply(msg);
         self.retain_highlight();
         if was_main && self.place != Place::Main {
+            self.filters.values.close_list();
             cmds.push(Cmd::StopIssues);
         }
         cmds
@@ -756,6 +757,11 @@ impl AppModel {
             Intent::ClearFilters => self.clear_filters(),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
+            Intent::SetPillSearch { text } => self.set_pill_search(&text),
+            Intent::MoveValueHighlight { down } => self.move_value_highlight(down),
+            Intent::ToggleHighlightedValue => self.toggle_highlighted_value(),
+            Intent::HighlightValue { token } => self.highlight_value(&token),
+            Intent::ClosePill => self.close_pill(),
             Intent::SetLabelMode { mode } => self.set_label_mode(mode),
             Intent::ClearPill { pill } => self.clear_pill(pill),
             Intent::RemovePill { pill } => self.remove_pill(pill),
