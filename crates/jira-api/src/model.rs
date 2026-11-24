@@ -45,10 +45,11 @@ pub struct IssueType {
     pub subtask: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreatableTypes {
-    pub issue_types: Vec<IssueType>,
+pub struct Paged<T> {
+    #[serde(default = "Vec::new", alias = "issueTypes", alias = "fields")]
+    pub items: Vec<T>,
     #[serde(default)]
     pub start_at: u32,
     #[serde(default)]
@@ -243,4 +244,59 @@ fn available() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Transitions {
     pub transitions: Vec<Transition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateField {
+    pub field_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub has_default_value: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Board {
+    pub id: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BoardsPage {
+    #[serde(default)]
+    pub values: Vec<Board>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIssue {
+    pub project_key: String,
+    pub type_id: String,
+    pub summary: String,
+    pub description: Option<Value>,
+}
+
+impl NewIssue {
+    #[must_use]
+    pub fn body(&self) -> Value {
+        let mut fields = serde_json::json!({
+            "project": { "key": self.project_key },
+            "issuetype": { "id": self.type_id },
+            "summary": self.summary,
+        });
+        if let Some(description) = &self.description {
+            fields["description"] = description.clone();
+        }
+        serde_json::json!({ "fields": fields })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Created {
+    pub key: String,
 }

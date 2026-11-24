@@ -1,0 +1,12 @@
+{
+  "fields": [
+    {"required": true, "schema": {"type": "string", "system": "summary"}, "name": "Summary", "fieldId": "summary", "hasDefaultValue": false, "operations": ["set"]},
+    {"required": true, "schema": {"type": "issuetype", "system": "issuetype"}, "name": "Issue Type", "fieldId": "issuetype", "hasDefaultValue": false, "operations": [], "allowedValues": [{"id": "10004", "name": "Task"}]},
+    {"required": true, "schema": {"type": "project", "system": "project"}, "name": "Project", "fieldId": "project", "hasDefaultValue": false, "operations": ["set"]},
+    {"required": false, "schema": {"type": "string", "system": "description"}, "name": "Description", "fieldId": "description", "hasDefaultValue": false, "operations": ["set"]},
+    {"required": true, "schema": {"type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select", "customId": 10050}, "name": "Severity", "fieldId": "customfield_10050", "hasDefaultValue": false, "operations": ["set"]}
+  ],
+  "startAt": 0,
+  "maxResults": 200,
+  "total": 5
+}

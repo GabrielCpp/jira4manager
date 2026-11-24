@@ -1171,3 +1171,74 @@ async fn the_value_mix_seeds_two_people_with_one_name_epics_and_a_priorityless_i
     assert!(summaries.contains(&"Alpha launch".to_string()));
     assert!(summaries.contains(&String::new()));
 }
+
+fn creating(summary: &str) -> jira_api::NewIssue {
+    jira_api::NewIssue {
+        project_key: "CASE".to_owned(),
+        type_id: String::new(),
+        summary: summary.to_owned(),
+        description: None,
+    }
+}
+
+async fn task_id(fake: &FakeJira, project: &str) -> String {
+    fake.creatable_types(project)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|kind| kind.name == "Task")
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn the_port_reads_a_create_screen_in_order_and_the_first_board() {
+    let fake = FakeJira::new(World::mockup());
+    let id = task_id(&fake, "CASE").await;
+
+    let fields = fake.create_fields("CASE", &id).await.unwrap();
+    let boards = fake.project_boards("CASE1").await.unwrap();
+
+    assert_eq!(fields[0].field_id, "summary");
+    assert!(fields.iter().any(|f| f.field_id == "description"));
+    assert_eq!(boards[0].kind, "kanban");
+    assert_eq!(fake.project_boards("CASE").await.unwrap()[0].kind, "scrum");
+    let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
+    assert!(calls.contains(&Call::CreateFields) && calls.contains(&Call::Boards));
+}
+
+#[tokio::test]
+async fn the_port_creates_one_issue_in_the_first_status_and_logs_the_call() {
+    let fake = FakeJira::new(World::mockup());
+    let mut issue = creating("Fix login");
+    issue.type_id = task_id(&fake, "CASE").await;
+
+    let created = fake.create_issue(&issue).await.unwrap();
+
+    let read = fake.read_issue(&created.key).await.unwrap();
+    assert_eq!(read.fields.summary, "Fix login");
+    assert_eq!(read.fields.status.name, "To Do");
+    let logged = fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.call == Call::CreateIssue)
+        .count();
+    assert_eq!(logged, 1);
+}
+
+#[tokio::test]
+async fn the_port_refuses_a_blank_summary_under_its_field_id_and_makes_nothing() {
+    let fake = FakeJira::new(World::mockup());
+    let mut issue = creating("   ");
+    issue.type_id = task_id(&fake, "CASE").await;
+
+    let error = fake.create_issue(&issue).await.unwrap_err();
+
+    let JiraError::Status {
+        code: 400, fields, ..
+    } = error
+    else {
+        panic!("expected a 400");
+    };
+    assert_eq!(fields[0].id, "summary");
+}

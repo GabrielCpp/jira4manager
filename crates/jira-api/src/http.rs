@@ -15,14 +15,16 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    CreatableTypes, IssueDetail, IssueStatus, IssueType, Myself, ProjectPage, SearchPage,
-    Transition, Transitions, TypeStatuses,
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, Myself, NewIssue,
+    Paged, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
 const TYPE_PAGES: u32 = 20;
+const FIELD_PAGE_SIZE: u32 = 200;
+const LINE_LIMIT: usize = 200;
 const LONGEST_WAIT: u64 = 30;
 
 #[derive(Clone)]
@@ -156,6 +158,36 @@ impl HttpJira {
             .await?;
         decode(response).await
     }
+
+    async fn paged<P: DeserializeOwned, T>(
+        &self,
+        path: &str,
+        size: u32,
+        split: impl Fn(P) -> (Vec<T>, u32, Option<u32>),
+    ) -> Result<Vec<T>, JiraError> {
+        let mut all = Vec::new();
+        let mut start: u32 = 0;
+        for _ in 0..TYPE_PAGES {
+            let page: P = self
+                .read(
+                    path,
+                    &[
+                        ("startAt", start.to_string()),
+                        ("maxResults", size.to_string()),
+                    ],
+                )
+                .await?;
+            let (items, max_results, total) = split(page);
+            let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+            let asked = if max_results == 0 { size } else { max_results };
+            all.extend(items);
+            start = start.saturating_add(count);
+            if count == 0 || total.map_or(count < asked, |total| start >= total) {
+                break;
+            }
+        }
+        Ok(all)
+    }
 }
 
 fn retry_after(response: &Response) -> Option<u64> {
@@ -185,9 +217,15 @@ async fn refusal(status: StatusCode, response: Response) -> JiraError {
             retry_after: retry_after(&response),
         };
     }
-    let body = match response.bytes().await {
-        Ok(bytes) => serde_json::from_slice::<ErrorBody>(&bytes).unwrap_or_default(),
-        Err(_) => ErrorBody::default(),
+    let bytes = response.bytes().await.unwrap_or_default();
+    let Ok(body) = serde_json::from_slice::<ErrorBody>(&bytes) else {
+        return match first_line(&bytes) {
+            Some(line) => JiraError::Plain {
+                code: status.as_u16(),
+                line,
+            },
+            None => JiraError::status(status.as_u16(), Vec::new()),
+        };
     };
     JiraError::Status {
         code: status.as_u16(),
@@ -198,6 +236,14 @@ async fn refusal(status: StatusCode, response: Response) -> JiraError {
             .map(|(id, text)| FieldError { id, text })
             .collect(),
     }
+}
+
+fn first_line(bytes: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(LINE_LIMIT).collect())
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, JiraError> {
@@ -230,33 +276,53 @@ impl JiraApi for HttpJira {
     }
 
     async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError> {
-        let path = format!("/rest/api/3/issue/createmeta/{project_key}/issuetypes");
-        let mut all = Vec::new();
-        let mut start: u32 = 0;
-        for _ in 0..TYPE_PAGES {
-            let page: CreatableTypes = self
-                .read(
-                    &path,
-                    &[
-                        ("startAt", start.to_string()),
-                        ("maxResults", TYPE_PAGE_SIZE.to_string()),
-                    ],
-                )
-                .await?;
-            let count = u32::try_from(page.issue_types.len()).unwrap_or(u32::MAX);
-            let asked = if page.max_results == 0 {
-                TYPE_PAGE_SIZE
-            } else {
-                page.max_results
-            };
-            all.extend(page.issue_types);
-            start = start.saturating_add(count);
-            let finished = count == 0 || page.total.map_or(count < asked, |total| start >= total);
-            if finished {
-                break;
-            }
-        }
-        Ok(all)
+        self.paged(
+            &format!("/rest/api/3/issue/createmeta/{project_key}/issuetypes"),
+            TYPE_PAGE_SIZE,
+            |page: Paged<IssueType>| (page.items, page.max_results, page.total),
+        )
+        .await
+    }
+
+    async fn create_fields(
+        &self,
+        project_key: &str,
+        type_id: &str,
+    ) -> Result<Vec<CreateField>, JiraError> {
+        self.paged(
+            &format!("/rest/api/3/issue/createmeta/{project_key}/issuetypes/{type_id}"),
+            FIELD_PAGE_SIZE,
+            |page: Paged<CreateField>| (page.items, page.max_results, page.total),
+        )
+        .await
+    }
+
+    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
+        let page: BoardsPage = self
+            .read(
+                "/rest/agile/1.0/board",
+                &[("projectKeyOrId", project_key.to_owned())],
+            )
+            .await?;
+        Ok(page.values)
+    }
+
+    async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
+        let response = self
+            .send(
+                Method::POST,
+                "/rest/api/3/issue",
+                &[],
+                Some(&issue.body()),
+                Retry::Never,
+            )
+            .await?;
+        let code = response.status().as_u16();
+        let bytes = response.bytes().await.map_err(|_| JiraError::Unreachable)?;
+        serde_json::from_slice(&bytes).map_err(|_| JiraError::Plain {
+            code,
+            line: first_line(&bytes).unwrap_or_default(),
+        })
     }
 
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {

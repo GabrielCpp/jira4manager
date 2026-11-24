@@ -6,6 +6,8 @@ pub enum JiraError {
         messages: Vec<String>,
         fields: Vec<FieldError>,
     },
+    #[error("Jira answered {code}: {line}")]
+    Plain { code: u16, line: String },
     #[error("Jira answered 429")]
     RateLimited { retry_after: Option<u64> },
     #[error("Jira could not be reached")]
@@ -41,7 +43,7 @@ impl JiraError {
     #[must_use]
     pub fn status_code(&self) -> Option<u16> {
         match self {
-            Self::Status { code, .. } => Some(*code),
+            Self::Status { code, .. } | Self::Plain { code, .. } => Some(*code),
             Self::RateLimited { .. } => Some(429),
             Self::Unreachable | Self::NoSuchHost | Self::Decode(_) => None,
         }

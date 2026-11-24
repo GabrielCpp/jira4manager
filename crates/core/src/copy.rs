@@ -100,7 +100,7 @@ pub fn signed_in(host: &str, display_name: &str) -> String {
 #[must_use]
 pub fn failure_detail(error: &JiraError) -> String {
     match error {
-        JiraError::Status { code, .. } => format!("HTTP {code}"),
+        JiraError::Status { code, .. } | JiraError::Plain { code, .. } => format!("HTTP {code}"),
         JiraError::RateLimited { .. } => "HTTP 429".to_string(),
         JiraError::Unreachable | JiraError::NoSuchHost => COULD_NOT_REACH.to_string(),
         JiraError::Decode(_) => "HTTP 200, Jira's answer could not be read".to_string(),
@@ -138,6 +138,7 @@ pub fn issue_failure_line(error: &JiraError) -> String {
                 .unwrap_or(ISSUE_NOT_LOADED);
             format!("{code} {text}")
         }
+        JiraError::Plain { code, .. } => format!("{code} {ISSUE_NOT_LOADED}"),
         JiraError::RateLimited { .. } => format!("429 {ISSUE_NOT_LOADED}"),
         JiraError::Decode(_) => ISSUE_NOT_LOADED.to_string(),
     }

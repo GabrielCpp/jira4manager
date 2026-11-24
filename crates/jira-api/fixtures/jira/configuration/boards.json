@@ -1,0 +1,10 @@
+{
+  "maxResults": 50,
+  "startAt": 0,
+  "total": 2,
+  "isLast": true,
+  "values": [
+    {"id": 1, "self": "https://acme.atlassian.net/rest/agile/1.0/board/1", "name": "CASE board", "type": "scrum", "location": {"projectId": 10000, "projectKey": "CASE", "displayName": "Case Platform (CASE)"}},
+    {"id": 7, "self": "https://acme.atlassian.net/rest/agile/1.0/board/7", "name": "CASE simple", "type": "kanban"}
+  ]
+}

@@ -1146,3 +1146,285 @@ async fn every_call_sends_the_site_in_the_authority_only() {
     assert_eq!(seen.len(), 1);
     assert!(seen[0].url.query().is_none());
 }
+
+#[tokio::test]
+async fn create_fields_pages_the_type_screen_and_keeps_the_screen_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .and(query_param("startAt", "0"))
+        .and(query_param("maxResults", "200"))
+        .respond_with(json_answer("configuration/createmeta-type-fields.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fields = client_for(&server)
+        .create_fields("CASE", "10004")
+        .await
+        .unwrap();
+
+    let ids: Vec<_> = fields.iter().map(|f| f.field_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "summary",
+            "issuetype",
+            "project",
+            "description",
+            "customfield_10050"
+        ]
+    );
+    assert!(fields[0].required);
+    assert!(!fields[3].required);
+}
+
+#[tokio::test]
+async fn create_fields_reads_a_second_page_until_the_total() {
+    let server = MockServer::start().await;
+    let page = |start: u32, ids: &[&str], total: u32| {
+        json!({
+            "fields": ids.iter().map(|id| json!({"fieldId": id, "name": id, "required": false})).collect::<Vec<_>>(),
+            "startAt": start, "maxResults": 2, "total": total
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .and(query_param("startAt", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(0, &["summary", "project"], 3)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/CASE/issuetypes/10004"))
+        .and(query_param("startAt", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, &["description"], 3)))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fields = client_for(&server)
+        .create_fields("CASE", "10004")
+        .await
+        .unwrap();
+
+    assert_eq!(fields.len(), 3);
+}
+
+#[tokio::test]
+async fn create_fields_a_failing_later_page_fails_the_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(query_param("startAt", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "fields": [{"fieldId": "summary"}, {"fieldId": "project"}],
+            "startAt": 0, "maxResults": 2, "total": 3
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(query_param("startAt", "2"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_fields("CASE", "10004")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.status_code(), Some(500));
+}
+
+#[tokio::test]
+async fn project_boards_asks_for_the_project_and_keeps_jiras_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board"))
+        .and(query_param("projectKeyOrId", "CASE"))
+        .respond_with(json_answer("configuration/boards.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let boards = client_for(&server).project_boards("CASE").await.unwrap();
+
+    let kinds: Vec<_> = boards.iter().map(|b| (b.id, b.kind.as_str())).collect();
+    assert_eq!(kinds, [(1, "scrum"), (7, "kanban")]);
+}
+
+fn new_issue() -> jira_api::NewIssue {
+    jira_api::NewIssue {
+        project_key: "CASE".to_owned(),
+        type_id: "10004".to_owned(),
+        summary: "Fix login".to_owned(),
+        description: None,
+    }
+}
+
+#[tokio::test]
+async fn create_issue_posts_the_project_type_and_summary_and_no_description() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .and(body_json(json!({"fields": {
+            "project": {"key": "CASE"},
+            "issuetype": {"id": "10004"},
+            "summary": "Fix login"
+        }})))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(fixture("issues/create-created.json")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let created = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap();
+
+    assert_eq!(created.key, "CASE-12");
+}
+
+#[tokio::test]
+async fn create_issue_sends_the_description_document_when_there_is_one() {
+    let server = MockServer::start().await;
+    let doc = json!({"type": "doc", "version": 1, "content": []});
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .and(body_json(json!({"fields": {
+            "project": {"key": "CASE"},
+            "issuetype": {"id": "10004"},
+            "summary": "Fix login",
+            "description": doc
+        }})))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(fixture("issues/create-created.json")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut issue = new_issue();
+    issue.description = Some(doc);
+
+    client_for(&server).create_issue(&issue).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn create_issue_is_never_retried_after_a_429() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::RateLimited {
+            retry_after: Some(1)
+        }
+    );
+}
+
+#[tokio::test]
+async fn create_issue_a_400_keeps_the_messages_and_field_ids_in_body_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(raw_answer(400, "errors/create-refused.json"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    let JiraError::Status {
+        code: 400,
+        messages,
+        fields,
+    } = error
+    else {
+        panic!("expected a 400 status");
+    };
+    assert_eq!(messages, ["The request could not be completed."]);
+    let ids: Vec<_> = fields.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["customfield_10050", "summary"]);
+}
+
+#[tokio::test]
+async fn create_issue_a_plain_line_body_is_kept_as_the_line() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(
+            ResponseTemplate::new(502).set_body_string("Bad gateway\nsecond line is dropped"),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Plain {
+            code: 502,
+            line: "Bad gateway".to_owned()
+        }
+    );
+    assert!(!format!("{error:?}").contains(TOKEN));
+}
+
+#[tokio::test]
+async fn create_issue_a_201_with_no_key_is_a_plain_answer_and_no_issue() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(ResponseTemplate::new(201).set_body_string("ok"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Plain {
+            code: 201,
+            line: "ok".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn create_issue_with_no_answer_is_unreachable() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let site = Site::parse(&format!("http://127.0.0.1:{port}"), LoopbackHttp::Allowed).unwrap();
+    let jira = HttpJira::new(
+        Credentials::new(site, EMAIL, Token::new(TOKEN)),
+        default_client(),
+    );
+
+    let error = jira.create_issue(&new_issue()).await.unwrap_err();
+
+    assert_eq!(error, JiraError::Unreachable);
+}

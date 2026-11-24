@@ -11,13 +11,16 @@ pub(crate) enum CheckFailure {
 impl CheckFailure {
     pub(crate) fn of(error: &JiraError) -> Self {
         match error {
-            JiraError::Status { code: 401, .. } => Self::Rejected,
-            JiraError::Status { code: 404, .. } | JiraError::NoSuchHost | JiraError::Decode(_) => {
-                Self::UnknownSite
-            }
             JiraError::Unreachable => Self::Unreachable,
-            JiraError::Status { code, .. } => Self::Unverified(*code),
-            JiraError::RateLimited { .. } => Self::Unverified(429),
+            JiraError::NoSuchHost | JiraError::Decode(_) => Self::UnknownSite,
+            JiraError::Status { .. } | JiraError::Plain { .. } | JiraError::RateLimited { .. } => {
+                match error.status_code() {
+                    Some(401) => Self::Rejected,
+                    Some(404) => Self::UnknownSite,
+                    Some(code) => Self::Unverified(code),
+                    None => Self::Unreachable,
+                }
+            }
         }
     }
 }

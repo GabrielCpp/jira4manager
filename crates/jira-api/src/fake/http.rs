@@ -223,7 +223,7 @@ async fn route(
                 type_id,
             ],
         ) => {
-            fake.run(None, key, raw_query, false, |w| {
+            fake.run(Some(Call::CreateFields), key, type_id, false, |w| {
                 w.create_fields(
                     key,
                     type_id,
@@ -259,8 +259,20 @@ async fn route(
                 Ok(payload) => payload,
                 Err(refusal) => return Some(Err(refusal)),
             };
-            fake.run(None, "", "", true, |w| w.create_issue(&payload))
-                .await
+            let project = payload
+                .pointer("/fields/project/key")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let summary = payload
+                .pointer("/fields/summary")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            fake.run(Some(Call::CreateIssue), &project, &summary, true, |w| {
+                w.create_issue(&payload)
+            })
+            .await
         }
         ("GET", ["rest", "api", "3", "issue", key]) => {
             let fields = param(query, "fields");
@@ -299,7 +311,8 @@ async fn route(
             .await
         }
         ("GET", ["rest", "agile", "1.0", "board"]) => {
-            fake.run(None, "", raw_query, false, |w| {
+            let project = param(query, "projectKeyOrId").unwrap_or_default();
+            fake.run(Some(Call::Boards), project, "", false, |w| {
                 w.boards(param(query, "projectKeyOrId"))
             })
             .await

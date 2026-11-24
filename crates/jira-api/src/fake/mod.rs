@@ -7,7 +7,9 @@ use serde::de::DeserializeOwned;
 use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
-use crate::model::{CreatableTypes, IssueDetail, IssueStatus, IssueType};
+use crate::model::{
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, NewIssue, Paged,
+};
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
@@ -32,10 +34,13 @@ pub enum Call {
     ReadStatus,
     Transitions,
     RunTransition,
+    CreateFields,
+    Boards,
+    CreateIssue,
 }
 
 impl Call {
-    pub const ALL: [Call; 10] = [
+    pub const ALL: [Call; 13] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -46,6 +51,9 @@ impl Call {
         Call::ReadStatus,
         Call::Transitions,
         Call::RunTransition,
+        Call::CreateFields,
+        Call::Boards,
+        Call::CreateIssue,
     ];
 }
 
@@ -165,11 +173,11 @@ impl FakeJira {
         let Ok(answer) = self.with_world(|world| world.creatable_types(project, None, None)) else {
             return;
         };
-        let Ok(page) = serde_json::from_value::<CreatableTypes>(answer.body) else {
+        let Ok(page) = serde_json::from_value::<Paged<IssueType>>(answer.body) else {
             return;
         };
         let kept = page
-            .issue_types
+            .items
             .into_iter()
             .filter(|kind| names.contains(&kind.name.as_str()))
             .collect();
@@ -452,13 +460,13 @@ impl JiraApi for FakeJira {
     }
 
     async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError> {
-        let page: CreatableTypes = self
+        let page: Paged<IssueType> = self
             .typed(Call::CreatableTypes, project_key, "", |w| {
                 w.creatable_types(project_key, None, None)
             })
             .await?;
         let offered = self.lock().offered.get(project_key).cloned();
-        Ok(offered.unwrap_or(page.issue_types))
+        Ok(offered.unwrap_or(page.items))
     }
 
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
@@ -466,6 +474,43 @@ impl JiraApi for FakeJira {
             w.project_statuses(project_key)
         })
         .await
+    }
+
+    async fn create_fields(
+        &self,
+        project_key: &str,
+        type_id: &str,
+    ) -> Result<Vec<CreateField>, JiraError> {
+        let page: Paged<CreateField> = self
+            .typed(Call::CreateFields, project_key, type_id, |w| {
+                w.create_fields(project_key, type_id, None, None)
+            })
+            .await?;
+        Ok(page.items)
+    }
+
+    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
+        let page: BoardsPage = self
+            .typed(Call::Boards, project_key, "", |w| {
+                w.boards(Some(project_key))
+            })
+            .await?;
+        Ok(page.values)
+    }
+
+    async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
+        let payload = issue.body();
+        let answer = self
+            .run(
+                Some(Call::CreateIssue),
+                &issue.project_key,
+                &issue.summary,
+                true,
+                |w| w.create_issue(&payload),
+            )
+            .await
+            .map_err(|refusal| into_error(&refusal))?;
+        serde_json::from_value(answer.body).map_err(|error| JiraError::Decode(error.to_string()))
     }
 
     async fn search_page(
