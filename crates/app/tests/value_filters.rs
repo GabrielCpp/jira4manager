@@ -1178,3 +1178,52 @@ fn value_filters_a_list_with_no_values_shows_its_note_under_the_box_and_no_foote
         open(&mut ui, slug);
     }
 }
+
+fn crowded(cx: &mut TestAppContext) -> Ui<'_> {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 0);
+    fake.with_world(|world| {
+        let initial = world.initial_status("CASE");
+        let epics: Vec<String> = (1..=12)
+            .map(|at| {
+                let status = if at % 2 == 0 { "Done" } else { initial };
+                world.add_issue("CASE", "Epic", &format!("Epic {at:02}"), status, "Low")
+            })
+            .collect();
+        for at in 1..=24 {
+            let key = world.add_issue("CASE", "Task", &format!("Task {at:02}"), initial, "Low");
+            if let Some(issue) = world.issue_mut(&key) {
+                issue.labels = vec![format!("tag-{at:02}")];
+                issue.parent = Some(epics[(at - 1) % epics.len()].clone());
+            }
+        }
+    });
+    Ui::signed_in_with(cx, &fake)
+}
+
+#[gpui::test]
+fn value_filters_the_highlighted_value_scrolls_into_view_in_a_long_list_with_group_headers(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = crowded(cx);
+    for slug in ["label", "epic"] {
+        open(&mut ui, slug);
+        let first = highlight_id(&mut ui, slug).unwrap();
+        let list = ui.bounds(&list_id(slug));
+        for _ in 0..16 {
+            ui.press("down");
+            let at = highlight_id(&mut ui, slug).unwrap();
+            let row = ui.bounds(&at);
+            assert!(
+                row.top() >= list.top() - gpui::px(1.0)
+                    && row.bottom() <= list.bottom() + gpui::px(1.0),
+                "{slug}: {at} at {row:?} is outside the list at {list:?}"
+            );
+        }
+        assert!(
+            ui.bounds(&first).top() < list.top(),
+            "{slug}: the list never scrolled"
+        );
+        open(&mut ui, slug);
+    }
+}

@@ -546,6 +546,13 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn bounds(&mut self, id: &str) -> gpui::Bounds<gpui::Pixels> {
+        let selector: &'static str = Box::leak(id.to_owned().into_boxed_str());
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{id} has no recorded bounds"))
+    }
+
     pub fn pointer_click_id(&mut self, id: &str) {
         self.pointer_click(Box::leak(id.to_owned().into_boxed_str()));
     }

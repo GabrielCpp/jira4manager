@@ -256,6 +256,10 @@ fn values_region(
     let mut body = region(&list_id, &view.name, Role::List)
         .flex()
         .flex_col()
+        .debug_selector({
+            let list_id = list_id.clone();
+            move || list_id
+        })
         .max_h(px(240.))
         .overflow_y_scroll()
         .track_scroll(controls.scroll);
