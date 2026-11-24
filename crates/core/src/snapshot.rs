@@ -1,6 +1,7 @@
 use adf::DescriptionView;
 
 pub use crate::state::groups::Category;
+pub use crate::state::value_filters::{LabelMode, Pill};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -95,6 +96,40 @@ pub struct FilterBarView {
     pub clear: Option<ClearView>,
     pub enabled: bool,
     pub jql: Option<String>,
+    pub pills: Vec<PillView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillView {
+    pub pill: Pill,
+    pub name: String,
+    pub value_text: Option<String>,
+    pub label: String,
+    pub applied: bool,
+    pub open: bool,
+    pub enabled: bool,
+    pub list: Option<PillList>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillList {
+    pub mode: Option<LabelMode>,
+    pub values: Vec<ValueView>,
+    pub footer: PillFooter,
+    pub empty: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueView {
+    pub token: String,
+    pub text: String,
+    pub ticked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillFooter {
+    Pick,
+    Selected(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +277,25 @@ pub enum Intent {
         text: String,
     },
     ClearFilters,
+    TogglePill {
+        pill: Pill,
+    },
+    ToggleValue {
+        pill: Pill,
+        token: String,
+    },
+    SetLabelMode {
+        mode: LabelMode,
+    },
+    ClearPill {
+        pill: Pill,
+    },
+    RemovePill {
+        pill: Pill,
+    },
+    TickLabel {
+        label: String,
+    },
     ToggleGroup {
         id: String,
     },

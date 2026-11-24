@@ -1,5 +1,7 @@
 use jira_api::{IssueRow, IssueType};
 
+use super::value_filters::ValueFilters;
+
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
@@ -8,6 +10,7 @@ const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND upd
 pub struct Filters {
     pub type_id: Option<String>,
     pub text: String,
+    pub values: ValueFilters,
     pub revision: u64,
 }
 
@@ -19,12 +22,13 @@ pub fn is_standard(kind: &IssueType) -> bool {
 impl Filters {
     #[must_use]
     pub fn active(&self) -> bool {
-        self.type_id.is_some() || !self.text.trim().is_empty()
+        self.type_id.is_some() || !self.text.trim().is_empty() || self.values.active()
     }
 
     pub fn reset(&mut self) {
         self.type_id = None;
         self.text.clear();
+        self.values.reset();
         self.revision += 1;
     }
 
@@ -48,6 +52,9 @@ impl Filters {
                 return false;
             }
         }
+        if !self.values.passes(row) {
+            return false;
+        }
         match needle {
             Some(needle) => {
                 row.key.to_lowercase().contains(needle)
@@ -58,7 +65,13 @@ impl Filters {
     }
 
     #[must_use]
-    pub fn jql(project: &str, type_name: Option<&str>, text: &str, show_done: bool) -> String {
+    pub fn jql(
+        project: &str,
+        type_name: Option<&str>,
+        values: &ValueFilters,
+        text: &str,
+        show_done: bool,
+    ) -> String {
         let mut clauses = vec![format!("project = {project}")];
         clauses.push(match type_name {
             None => "issuetype in standardIssueTypes()".to_string(),
@@ -67,6 +80,7 @@ impl Filters {
             }
             Some(name) => format!("issuetype = {name}"),
         });
+        clauses.extend(values.jql_clauses());
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
@@ -80,6 +94,7 @@ impl Filters {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::value_filters::{Pill, ValueKey};
     use crate::test_rows::row_with;
 
     fn kind(subtask: bool, level: Option<i32>) -> IssueType {
@@ -185,6 +200,7 @@ mod tests {
             type_id: Some("10".to_string()),
             text: "login".to_string(),
             revision: 0,
+            values: ValueFilters::default(),
         };
 
         assert_eq!(shown(&both, &rows), ["CASE-1"]);
@@ -205,8 +221,13 @@ mod tests {
         let mut filters = Filters {
             type_id: Some("1".to_string()),
             text: "x".to_string(),
+            values: ValueFilters::default(),
             revision: 4,
         };
+        filters
+            .values
+            .toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
+        filters.values.open = Some(Pill::Status);
 
         filters.reset();
 
@@ -215,6 +236,7 @@ mod tests {
             Filters {
                 type_id: None,
                 text: String::new(),
+                values: ValueFilters::default(),
                 revision: 5
             }
         );
@@ -280,7 +302,7 @@ mod tests {
 
         for (name, text, show_done, head) in cases {
             assert_eq!(
-                Filters::jql("CASE", name, text, show_done),
+                Filters::jql("CASE", name, &ValueFilters::default(), text, show_done),
                 format!("{head}{tail}")
             );
             assert!(head.contains(done_clause(show_done)));
@@ -288,9 +310,35 @@ mod tests {
     }
 
     #[test]
+    fn a_ticked_value_makes_the_filters_active_and_narrows_the_rows() {
+        let mut filters = Filters::default();
+        filters.values.tick_label("ui");
+        let mut labelled = row_with("CASE-1", "a", "To Do");
+        labelled.fields.labels = vec!["ui".to_string()];
+        let rows = vec![labelled, row_with("CASE-2", "b", "To Do")];
+
+        assert!(filters.active());
+        assert_eq!(shown(&filters, &rows), ["CASE-1"]);
+    }
+
+    #[test]
+    fn the_value_clauses_follow_the_type_and_come_before_the_text() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
+        values.set_mode(crate::state::value_filters::LabelMode::All);
+        values.tick_label("ui");
+        values.tick_label("urgent");
+
+        assert_eq!(
+            Filters::jql("CASE", Some("Bug"), &values, "x", false),
+            "project = CASE AND issuetype = Bug AND labels = \"ui\" AND labels = \"urgent\" AND status in (\"In Progress\") AND text ~ \"x\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
     fn the_echo_writes_each_backslash_twice_before_escaping_quotes() {
         assert_eq!(
-            Filters::jql("CASE", None, "a\\b", false),
+            Filters::jql("CASE", None, &ValueFilters::default(), "a\\b", false),
             "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
         );
     }

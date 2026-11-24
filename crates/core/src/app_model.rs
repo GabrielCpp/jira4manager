@@ -754,6 +754,12 @@ impl AppModel {
             Intent::ChooseType { id } => self.choose_type(id),
             Intent::SetFilterText { text } => self.set_filter_text(&text),
             Intent::ClearFilters => self.clear_filters(),
+            Intent::TogglePill { pill } => self.toggle_pill(pill),
+            Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
+            Intent::SetLabelMode { mode } => self.set_label_mode(mode),
+            Intent::ClearPill { pill } => self.clear_pill(pill),
+            Intent::RemovePill { pill } => self.remove_pill(pill),
+            Intent::TickLabel { label } => self.tick_label(&label),
             Intent::ToggleGroup { id } => self.toggle_group(&id),
             Intent::SelectIssue { key } => self.select_issue(&key),
             Intent::HighlightNext => self.move_highlight(true),
@@ -1233,6 +1239,7 @@ impl AppModel {
 }
 
 mod issues;
+mod pills;
 
 #[cfg(test)]
 mod tests;

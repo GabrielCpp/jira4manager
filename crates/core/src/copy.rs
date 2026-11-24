@@ -3,6 +3,7 @@ use std::time::Duration;
 use jira_api::JiraError;
 
 use crate::state::groups::Category;
+use crate::state::value_filters::{LabelMode, Pill};
 
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
 pub const CONFIRMATION_TIME: Duration = Duration::from_millis(2600);
@@ -41,9 +42,15 @@ pub const NO_MATCH: &str = "No issue matches these filters.";
 pub const NO_MATCH_YET: &str = "No loaded issue matches these filters yet.";
 pub const NO_MATCH_INCOMPLETE: &str = "No loaded issue matches these filters.";
 pub const NO_MATCH_CAPPED: &str = "None of the first 1,000 issues matches these filters.";
-pub const NO_MATCH_HINT: &str = "Clear the type or text filter to see every issue.";
+pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
 pub const NEW_ISSUE: &str = "New issue";
 pub const UNASSIGNED: &str = "Unassigned";
+pub const NO_EPIC: &str = "No epic";
+pub const NO_LABEL: &str = "No label";
+pub const PICK_ONE_OR_MORE: &str = "Pick one or more";
+pub const CLEAR_PILL: &str = "Clear";
+pub const HAS_ANY_OF: &str = "Has any of";
+pub const HAS_ALL_OF: &str = "Has all of";
 pub const NO_DESCRIPTION: &str = "No description";
 pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
@@ -223,6 +230,56 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
         "The change to {key} could not be confirmed ({}).",
         failure_detail(error)
     )
+}
+
+#[must_use]
+pub fn pill_name(pill: Pill) -> &'static str {
+    match pill {
+        Pill::Epic => "Epic",
+        Pill::Label => "Label",
+        Pill::Assignee => "Assignee",
+        Pill::Priority => "Priority",
+        Pill::Status => "Status",
+    }
+}
+
+#[must_use]
+pub fn selected_count(count: usize) -> String {
+    format!("{count} selected")
+}
+
+#[must_use]
+pub fn pill_empty(pill: Pill) -> &'static str {
+    match pill {
+        Pill::Epic => "No epics in the loaded issues",
+        Pill::Label => "No labels in the loaded issues",
+        Pill::Assignee => "No people in the loaded issues",
+        Pill::Priority => "No priorities in the loaded issues",
+        Pill::Status => "No statuses in the loaded issues",
+    }
+}
+
+#[must_use]
+pub fn pill_count(pill: Pill, count: usize, mode: LabelMode) -> String {
+    let noun = match pill {
+        Pill::Epic => "epics",
+        Pill::Label => "labels",
+        Pill::Assignee => "people",
+        Pill::Priority => "priorities",
+        Pill::Status => "statuses",
+    };
+    match (pill, mode) {
+        (Pill::Label, LabelMode::Any) => format!("{count} {noun}, any"),
+        (Pill::Label, LabelMode::All) => format!("{count} {noun}, all"),
+        _ => format!("{count} {noun}"),
+    }
+}
+
+#[must_use]
+pub fn same_name_cue(name: &str, account_id: &str) -> String {
+    let tail: Vec<char> = account_id.chars().rev().take(6).collect();
+    let tail: String = tail.into_iter().rev().collect();
+    format!("{name} (…{tail})")
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use crate::snapshot::{
 use crate::test_rows::{row_with, status};
 
 mod filters;
+mod pills;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
     row_with(key, &format!("Summary of {key}"), status_name)

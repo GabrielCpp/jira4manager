@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
+use super::pills::{idle_pills, pills_view};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
@@ -100,6 +101,7 @@ impl AppModel {
         let project = load.project.clone();
         if matches!(load.state, IssuesState::Failed(_)) {
             load.state = IssuesState::Skeleton;
+            self.filters.values.open = None;
             let stop = self.close_pane();
             self.highlight = None;
             let generation = self.restamp();
@@ -273,6 +275,9 @@ impl AppModel {
                     self.memories.remove(&project);
                 }
             }
+        }
+        if matches!(load.state, IssuesState::Failed(_)) {
+            self.filters.values.open = None;
         }
     }
 
@@ -634,7 +639,7 @@ impl AppModel {
             .cloned()
     }
 
-    fn shown_memory(&self) -> Option<(&Listing, &ProjectMemory)> {
+    pub(super) fn shown_memory(&self) -> Option<(&Listing, &ProjectMemory)> {
         let load = self.issues.as_ref()?;
         let memory = self.memories.get(&load.project)?;
         match &load.state {
@@ -849,6 +854,7 @@ impl AppModel {
                 .then_some(ClearView { enabled: false }),
             enabled: false,
             jql: None,
+            pills: idle_pills(&self.filters.values),
         }
     }
 
@@ -890,9 +896,11 @@ impl AppModel {
             jql: Some(Filters::jql(
                 project,
                 type_name,
+                &self.filters.values,
                 &self.filters.text,
                 memory.show_done != ShowDone::Off,
             )),
+            pills: pills_view(memory, &self.filters.values),
         }
     }
 
@@ -912,10 +920,12 @@ impl AppModel {
             labels: row.fields.labels.iter().take(2).cloned().collect(),
             epic: row.fields.parent.as_ref().map(|parent| EpicChip {
                 key: parent.key.clone(),
-                summary: memory
-                    .epics
-                    .get(&parent.key)
-                    .cloned()
+                summary: parent
+                    .fields
+                    .as_ref()
+                    .map(|fields| fields.summary.clone())
+                    .filter(|summary| !summary.is_empty())
+                    .or_else(|| memory.epics.get(&parent.key).cloned())
                     .unwrap_or_else(|| parent.key.clone()),
             }),
             assignee: row
@@ -968,21 +978,28 @@ fn visible_groups<'a>(memory: &'a ProjectMemory, filters: &Filters) -> Vec<Group
     group(open, done, &memory.statuses)
 }
 
-fn in_scope(memory: &ProjectMemory) -> usize {
-    if memory.show_done != ShowDone::On {
-        return memory.open.len();
-    }
-    let open_keys: HashSet<&str> = memory
-        .open
-        .rows()
-        .iter()
-        .map(|row| row.key.as_str())
-        .collect();
-    memory.open.len()
-        + memory
-            .done
+pub(super) fn scoped_rows(memory: &ProjectMemory) -> impl Iterator<Item = &IssueRow> {
+    let open_keys: HashSet<&str> = if memory.show_done == ShowDone::On {
+        memory
+            .open
             .rows()
             .iter()
-            .filter(|row| !open_keys.contains(row.key.as_str()))
-            .count()
+            .map(|row| row.key.as_str())
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let done: &[IssueRow] = if memory.show_done == ShowDone::On {
+        memory.done.rows()
+    } else {
+        &[]
+    };
+    memory.open.rows().iter().chain(
+        done.iter()
+            .filter(move |row| !open_keys.contains(row.key.as_str())),
+    )
+}
+
+fn in_scope(memory: &ProjectMemory) -> usize {
+    scoped_rows(memory).count()
 }
