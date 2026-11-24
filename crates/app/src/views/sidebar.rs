@@ -10,6 +10,8 @@ use crate::views::send;
 use crate::widgets::{button, note, region, row, select};
 use crate::{a11y, strings};
 
+pub const WIDTH: f32 = 240.;
+
 pub fn render(
     projects: &ProjectsView,
     signing_out: bool,
@@ -66,7 +68,7 @@ pub fn render(
         }
     }
     v_flex()
-        .w(gpui::px(240.))
+        .w(gpui::px(WIDTH))
         .flex_none()
         .h_full()
         .p_3()

@@ -18,7 +18,7 @@ use crate::{a11y, strings};
 const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
 const PROPERTIES_MIN_WIDTH: f32 = 240.;
-const PANE_WIDTH: f32 = 660.;
+pub const PANE_WIDTH: f32 = 660.;
 const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
 struct Line {

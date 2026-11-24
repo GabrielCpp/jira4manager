@@ -115,6 +115,7 @@ fn render_entry(
     entry: &Entry,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
+    compact: bool,
     cx: &App,
 ) -> AnyElement {
     match entry {
@@ -125,7 +126,7 @@ fn render_entry(
             .pb_1()
             .child(banner_line(message, handle, cx))
             .into_any_element(),
-        Entry::Group(entry) => issue_groups::render(entry, handle, press, cx),
+        Entry::Group(entry) => issue_groups::render(entry, handle, press, compact, cx),
         Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
             .pt_1()
             .text_color(cx.theme().muted_foreground)
@@ -139,6 +140,7 @@ pub struct Controls<'a> {
     pub list_focus: &'a FocusHandle,
     pub pills: PillControls<'a>,
     pub list_focused: bool,
+    pub compact_rows: bool,
     pub count: CountControls<'a>,
 }
 
@@ -183,10 +185,11 @@ pub fn render(
             let shown = Rc::new(entries(&issues.state));
             let handle = Rc::clone(handle);
             let press = Rc::clone(controls.pills.label_press);
+            let compact = controls.compact_rows;
             list = list.child(
                 gpui::list(controls.rows.clone(), move |at, _, cx| {
                     let _scope = a11y::enter("issues");
-                    render_entry(&shown[at], &handle, &press, cx)
+                    render_entry(&shown[at], &handle, &press, compact, cx)
                 })
                 .size_full(),
             );

@@ -40,13 +40,19 @@ pub fn entries(groups: &[GroupView]) -> Vec<Entry> {
     out
 }
 
-pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, press: &LabelPress, cx: &App) -> AnyElement {
+pub fn render(
+    entry: &Entry,
+    handle: &Rc<CoreHandle>,
+    press: &LabelPress,
+    compact: bool,
+    cx: &App,
+) -> AnyElement {
     match entry {
         Entry::Header { group, spaced } => div()
             .when(*spaced, gpui::Styled::pt_2)
             .child(render_header(group, handle, cx))
             .into_any_element(),
-        Entry::Row(item) => render_row(item, handle, press, cx).into_any_element(),
+        Entry::Row(item) => render_row(item, handle, press, compact, cx).into_any_element(),
     }
 }
 
@@ -205,6 +211,7 @@ fn render_row(
     item: &RowView,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
+    compact: bool,
     cx: &App,
 ) -> impl IntoElement {
     let quiet = quiet_text(item.selected, cx);
@@ -240,15 +247,23 @@ fn render_row(
                     quiet,
                 ))
                 .child(div().w(px(90.)).child(item.key.clone()))
-                .child(div().text_color(quiet).child(item.status.clone()))
-                .child(attribute(
-                    &format!("{id}-type"),
-                    item.issue_type.as_deref(),
-                    70.,
-                    quiet,
-                ))
+                .when(!compact, |cells| {
+                    cells.child(div().text_color(quiet).child(item.status.clone()))
+                })
+                .when(!compact, |cells| {
+                    cells.child(attribute(
+                        &format!("{id}-type"),
+                        item.issue_type.as_deref(),
+                        70.,
+                        quiet,
+                    ))
+                })
                 .child(
                     div()
+                        .debug_selector({
+                            let selector = format!("{id}-summary");
+                            move || selector
+                        })
                         .flex_1()
                         .min_w_0()
                         .truncate()

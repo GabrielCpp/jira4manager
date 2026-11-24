@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::Focusable as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ListAlignment, ListState, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
@@ -28,6 +29,8 @@ use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
 
 const LIST_MIN_WIDTH: f32 = 360.;
+const OPEN_LIST_WIDTH: f32 = 560.;
+const FULL_ROWS_WIDTH: f32 = 620.;
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -656,7 +659,10 @@ impl Shell {
             }
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
+                    let beside_pane = sidebar::WIDTH + FULL_ROWS_WIDTH + detail_pane::PANE_WIDTH;
                     let controls = issues_list::Controls {
+                        compact_rows: main.pane.is_some()
+                            && window.viewport_size().width < px(beside_pane),
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
@@ -696,6 +702,9 @@ impl Shell {
                 v_flex()
                     .flex_1()
                     .min_w(px(LIST_MIN_WIDTH))
+                    .when(main.pane.is_some(), |list| {
+                        list.flex_basis(px(OPEN_LIST_WIDTH))
+                    })
                     .h_full()
                     .min_h_0()
                     .child(header::render(main.header.as_ref()))

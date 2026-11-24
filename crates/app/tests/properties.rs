@@ -389,18 +389,56 @@ fn a_narrow_window_keeps_the_close_button_and_the_whole_column_in_view(cx: &mut 
 }
 
 #[gpui::test]
-fn the_pane_keeps_its_width_and_the_whole_locked_value_when_room_allows(cx: &mut TestAppContext) {
+fn the_pane_keeps_the_whole_locked_value_at_1280(cx: &mut TestAppContext) {
     let (mut ui, bug) = open_bug(cx, Some(backend_database()));
     let lock = format!("prop-{}-lock", bug.cause);
     let whole = ui.bounds(&lock).size.width;
     ui.resize(1280., 800.);
     let pane = ui.bounds("issue-pane");
-    assert_eq!(pane.size.width, px(660.));
     assert_eq!(pane.right(), px(1280.));
     let column = ui.bounds("pane-properties");
     let value = ui.bounds(&lock);
     assert_eq!(value.size.width, whole);
     assert!(value.right() <= column.right(), "{value:?} past {column:?}");
+}
+
+#[gpui::test]
+fn the_open_pane_leaves_every_title_in_the_list_readable(cx: &mut TestAppContext) {
+    let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
+    for (width, height, readable) in [(1100., 720., 50.), (1280., 800., 130.)] {
+        ui.resize(width, height);
+        let rows = ui.rows();
+        let mut measured = 0;
+        for key in rows {
+            let selector: &'static str = Box::leak(format!("issue-{key}-summary").into_boxed_str());
+            let Some(title) = ui.cx.debug_bounds(selector) else {
+                continue;
+            };
+            let age = ui.bounds(&format!("issue-{key}-age"));
+            assert!(
+                title.size.width >= px(readable),
+                "{key} at {width}: title {title:?}"
+            );
+            assert!(
+                age.right() <= ui.bounds("issue-pane").left(),
+                "{key} at {width}: age {age:?}"
+            );
+            measured += 1;
+        }
+        assert!(measured > 3, "{measured} rows measured at {width}");
+    }
+}
+
+#[gpui::test]
+fn a_wide_window_keeps_status_and_type_beside_the_open_pane(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    ui.resize(1920., 1080.);
+    assert!(ui.has(&format!("issue-{}-type", bug.key)));
+    assert_eq!(ui.bounds("issue-pane").size.width, px(660.));
+    ui.resize(1280., 800.);
+    assert!(!ui.has(&format!("issue-{}-type", bug.key)));
+    ui.press("escape");
+    assert!(ui.has(&format!("issue-{}-type", bug.key)));
 }
 
 fn long(word: &str) -> String {
