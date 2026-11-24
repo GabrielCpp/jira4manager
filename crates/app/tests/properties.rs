@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Role, TestAppContext, px};
+use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_core::copy;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
@@ -348,12 +348,19 @@ fn assert_inside_the_column(ui: &mut Ui<'_>) {
         .collect();
     some(&found);
     for id in &found {
-        let inner = ui.bounds(id);
-        assert!(
-            inner.left() >= column.left() && inner.right() <= column.right(),
-            "{id} at {inner:?} leaves {column:?}"
-        );
+        assert_between(id, ui.bounds(id), column);
+        let value: &'static str = Box::leak(format!("{id}-value").into_boxed_str());
+        if let Some(value_bounds) = ui.cx.debug_bounds(value) {
+            assert_between(value, value_bounds, column);
+        }
     }
+}
+
+fn assert_between(id: &str, inner: Bounds<Pixels>, outer: Bounds<Pixels>) {
+    assert!(
+        inner.left() >= outer.left() && inner.right() <= outer.right(),
+        "{id} at {inner:?} leaves {outer:?}"
+    );
 }
 
 #[gpui::test]
@@ -365,6 +372,104 @@ fn a_long_value_of_every_shape_stays_inside_the_column(cx: &mut TestAppContext) 
         ui.open_issue(&key);
         assert_inside_the_column(&mut ui);
     }
+}
+
+const PARAGRAPH_LINES: usize = 1_000;
+
+fn lines(count: usize) -> Value {
+    let content: Vec<Value> = (0..count)
+        .map(|at| {
+            json!({"type": "paragraph", "content": [{"type": "text", "text": format!("Line {at}")}]})
+        })
+        .collect();
+    json!({"type": "doc", "version": 1, "content": content})
+}
+
+fn full_screens(ticket: &str) -> (FakeJira, [String; 2]) {
+    let fake = FakeJira::mockup_world();
+    let manager = json!({"accountId": MANAGER_ID, "displayName": "Ana Ruiz"});
+    let named = json!([{"name": "Intake"}]);
+    let sprint = json!([{"id": 1, "name": "Sprint 15", "state": "active"}]);
+    let task = stored(
+        &fake,
+        "Task",
+        &[
+            ("cf[Reviewer]", manager.clone()),
+            ("cf[Sprint]", sprint.clone()),
+            ("components", named.clone()),
+            ("duedate", json!("2026-12-01")),
+            ("cf[Regions]", json!([{"value": "EMEA"}])),
+            ("cf[Go-live]", json!("2026-12-31")),
+            ("cf[Ticket ref]", json!(ticket)),
+            ("cf[Runbook]", json!("https://wiki.example.com/runbooks")),
+        ],
+    );
+    let story = stored(
+        &fake,
+        "Story",
+        &[
+            ("cf[Reviewer]", manager.clone()),
+            ("cf[QA engineer]", manager.clone()),
+            ("cf[Approvers]", json!([manager])),
+            ("cf[Story Points]", json!(5)),
+            ("cf[Sprint]", sprint),
+            ("components", named.clone()),
+            ("fixVersions", named),
+            ("duedate", json!("2026-12-01")),
+            ("cf[Acceptance criteria]", lines(PARAGRAPH_LINES)),
+        ],
+    );
+    fake.with_world(|world| {
+        let epic = world.add_issue("CASE", "Epic", "Intake", "To Do", "Medium");
+        for key in [&task, &story] {
+            let issue = world.issue_mut(key).unwrap();
+            issue.assignee = Some(MANAGER_ID.to_owned());
+            issue.parent = Some(epic.clone());
+            issue.labels = vec!["j4m-full".into()];
+        }
+    });
+    (fake, [task, story])
+}
+
+fn assert_j_moves_from(ui: &mut Ui<'_>, key: &str) {
+    ui.press("j");
+    let moved = ui.selected_rows();
+    assert_eq!(moved.len(), 1);
+    assert_ne!(moved[0], key);
+    assert_eq!(ui.pane_key().as_ref(), moved.first());
+}
+
+#[gpui::test]
+fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppContext) {
+    let ticket = "OPS-4412 ".repeat(222) + "OP";
+    assert_eq!(ticket.len(), 2_000);
+    let (fake, [task, story]) = full_screens(&ticket);
+    let ticket_id = screen_field(&fake, &task, "Ticket ref");
+    let criteria_id = screen_field(&fake, &story, "Acceptance criteria");
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.resize(1280., 800.);
+
+    ui.open_issue(&task);
+    assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
+    assert_eq!(property_labels(&mut ui).len(), 13);
+    assert_eq!(
+        ui.label(&format!("prop-{ticket_id}")),
+        copy::property_label("Ticket ref", &ticket)
+    );
+    assert_inside_the_column(&mut ui);
+    let value = ui.bounds(&format!("prop-{ticket_id}-value"));
+    assert_between("Ticket ref", value, ui.bounds("pane-properties"));
+    assert_j_moves_from(&mut ui, &task);
+
+    ui.open_issue(&story);
+    assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
+    assert_eq!(property_labels(&mut ui).len(), 13);
+    for at in 0..PARAGRAPH_LINES {
+        let line = format!("paragraph-{criteria_id}-line-{at}");
+        assert_eq!(ui.label(&line), format!("Line {at}"));
+    }
+    assert_inside_the_column(&mut ui);
+    assert_j_moves_from(&mut ui, &story);
 }
 
 #[gpui::test]

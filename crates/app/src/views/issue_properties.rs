@@ -26,8 +26,10 @@ fn row_id(row: &PropertyRow) -> String {
     format!("prop-{}", row.id)
 }
 
-fn text_value(text: &str) -> Div {
+fn text_value(id: &str, text: &str) -> Div {
+    let selector = format!("{id}-value");
     div()
+        .debug_selector(move || selector)
         .flex_1()
         .min_w_0()
         .overflow_hidden()
@@ -64,7 +66,7 @@ fn value_of(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> 
             .min_w_0()
             .truncate()
             .into_any_element(),
-        Reading::Text(text) => text_value(text).into_any_element(),
+        Reading::Text(text) => text_value(&id, text).into_any_element(),
         Reading::Chips(chips) => {
             let mut wrap = h_flex().flex_1().min_w_0().flex_wrap().gap_1();
             for (at, text) in chips.iter().enumerate() {
