@@ -228,7 +228,8 @@ fn value_filters_a_row_label_ticks_it_and_leaves_the_highlight_and_the_pane_alon
     assert!(summaries(&mut ui).len() < before.len());
     assert!(ui.has("issues-clear-filters"));
     assert_eq!(ui.pane_key(), pane);
-    assert_eq!(ui.selected_rows().len(), selected.len());
+    assert_eq!(ui.selected_rows(), selected);
+    assert_eq!(selected, vec![other.clone()]);
     assert!(!listed(&mut ui, "label"));
 }
 
