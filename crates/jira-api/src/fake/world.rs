@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::jql::{self, Field, JqlError, Order, OrderField, Query};
-use crate::time::{civil_from_days, days_from_civil};
+use crate::time::days_from_civil;
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
 pub const MANAGER_NAME: &str = "Ana Ruiz";
@@ -275,15 +275,7 @@ fn schema_of(k: &Kind) -> Value {
 
 #[must_use]
 pub fn format_time(offset: i64) -> String {
-    let stamp = FAKE_EPOCH + offset;
-    let (year, month, day) = civil_from_days(stamp.div_euclid(86_400));
-    let secs = stamp.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000+0000",
-        secs / 3_600,
-        secs % 3_600 / 60,
-        secs % 60
-    )
+    crate::time::format_jira_time(FAKE_EPOCH + offset)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
