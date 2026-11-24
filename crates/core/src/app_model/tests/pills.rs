@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use jira_api::{IssueRow, Myself, ParentFields, ParentRef, Priority, Status, StatusCategory};
+use jira_api::{
+    IssueRow, IssueType, Myself, ParentFields, ParentRef, Priority, Status, StatusCategory,
+};
 
 use super::{
     Shown, banner, done_cmd, flow, groups, keys, kind, later, model, refuse, request, row, select,
@@ -18,6 +20,16 @@ const PEOPLE: [(&str, &str); 3] = [
 
 fn labelled(mut row: IssueRow, labels: &[&str]) -> IssueRow {
     row.fields.labels = labels.iter().map(|label| (*label).to_string()).collect();
+    row
+}
+
+fn bugged(mut row: IssueRow) -> IssueRow {
+    row.fields.issuetype = Some(IssueType {
+        id: "2".to_string(),
+        name: "Bug".to_string(),
+        hierarchy_level: Some(0),
+        subtask: false,
+    });
     row
 }
 
@@ -1598,6 +1610,50 @@ fn a_parent_with_no_summary_in_the_page_still_reads_its_epic_category() {
         [
             ("No epic".to_string(), None),
             ("A-10".to_string(), Some(EpicGroup::Open)),
+        ]
+    );
+}
+
+#[test]
+fn the_counts_cover_only_the_issues_of_the_chosen_type_and_of_every_other_pill() {
+    let mut model = open(vec![
+        labelled(row("A-1", "To Do"), &["backend", "urgent"]),
+        bugged(labelled(row("A-2", "To Do"), &["backend"])),
+        labelled(row("A-3", "In Progress"), &["backend"]),
+    ]);
+    open_list(&mut model, Pill::Label);
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [
+            ("No label".to_string(), 0),
+            ("backend".to_string(), 3),
+            ("urgent".to_string(), 1)
+        ]
+    );
+
+    send(
+        &mut model,
+        Intent::ChooseType {
+            id: Some("1".to_string()),
+        },
+    );
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [
+            ("No label".to_string(), 0),
+            ("backend".to_string(), 2),
+            ("urgent".to_string(), 1)
+        ]
+    );
+
+    tick(&mut model, Pill::Status, "To Do");
+    open_list(&mut model, Pill::Label);
+    assert_eq!(
+        counted(&model, Pill::Label),
+        [
+            ("No label".to_string(), 0),
+            ("backend".to_string(), 1),
+            ("urgent".to_string(), 1)
         ]
     );
 }
