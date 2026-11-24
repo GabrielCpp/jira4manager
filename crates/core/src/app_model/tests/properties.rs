@@ -1,4 +1,4 @@
-use jira_api::{IssueDetail, JiraError};
+use jira_api::{IssueDetail, IssueStatus, JiraError, StatusFields};
 use serde_json::{Value, json};
 
 use super::{detail, main, settled};
@@ -7,6 +7,7 @@ use crate::copy;
 use crate::snapshot::{
     Intent, PaneBody, PaneView, ParagraphView, PropertiesView, PropertyRow, Reading,
 };
+use crate::test_rows::status;
 
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
 
@@ -288,4 +289,41 @@ fn the_status_row_takes_the_status_the_read_holds() {
     answer(&mut model, Ok(read));
 
     assert_eq!(shown(&model).0.rows[0].value, text("In Review"));
+}
+
+fn confirm_status(model: &mut AppModel, name: &str) {
+    model.update(Msg::StatusRead {
+        epoch: model.epoch,
+        key: "A-1".to_owned(),
+        result: Ok(IssueStatus {
+            key: "A-1".to_owned(),
+            fields: StatusFields {
+                status: status(name),
+                updated: String::new(),
+            },
+        }),
+    });
+}
+
+#[test]
+fn a_status_confirmed_while_the_read_is_pending_is_not_undone_by_that_read() {
+    let mut model = open("A-1");
+    confirm_status(&mut model, "Done");
+
+    answer(&mut model, Ok(read_of(&partly_filled())));
+
+    assert_eq!(shown(&model).0.rows[0].value, text("Done"));
+    assert_eq!(model.pane.as_ref().unwrap().status.name, "Done");
+}
+
+#[test]
+fn a_read_issued_after_the_confirmation_sets_the_status_again() {
+    let mut model = open("A-1");
+    confirm_status(&mut model, "Done");
+    answer(&mut model, Err(JiraError::status(503, Vec::new())));
+    model.update(Msg::Intent(Intent::RetryIssue));
+
+    answer(&mut model, Ok(read_of(&partly_filled())));
+
+    assert_eq!(shown(&model).0.rows[0].value, text("To Do"));
 }

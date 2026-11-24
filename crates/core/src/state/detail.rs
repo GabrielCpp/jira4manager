@@ -29,6 +29,7 @@ pub struct Pane {
     pub crumb: Crumb,
     pub title: Option<String>,
     pub status: Status,
+    pub status_confirmed: bool,
     pub generation: u64,
     pub read: ReadState,
     pub reveal: bool,

@@ -1086,7 +1086,9 @@ impl AppModel {
         match result {
             Ok(detail) => {
                 pane.title = Some(detail.fields.summary.clone());
-                pane.status = detail.fields.status.clone();
+                if !pane.status_confirmed {
+                    pane.status = detail.fields.status.clone();
+                }
                 pane.read = ReadState::Done(Box::new(Loaded {
                     description: to_view(detail.fields.description.as_ref()),
                     screen: EditScreen::read(&detail),
@@ -1106,6 +1108,7 @@ impl AppModel {
         }
         pane.read = ReadState::Loading;
         pane.reveal = false;
+        pane.status_confirmed = false;
         vec![Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
@@ -1308,6 +1311,7 @@ impl AppModel {
                 }
                 if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
                     pane.status = status;
+                    pane.status_confirmed = true;
                 }
                 self.reload_offer(key)
             }

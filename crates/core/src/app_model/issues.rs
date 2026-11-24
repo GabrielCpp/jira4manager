@@ -691,6 +691,7 @@ impl AppModel {
             generation,
             read: ReadState::Loading,
             reveal: false,
+            status_confirmed: false,
             picker: PickerState::Loading,
         });
         vec![
