@@ -175,6 +175,13 @@ pub(super) fn refused(model: &mut AppModel, generation: u64, error: JiraError) {
     });
 }
 
+pub(super) fn sent_create(cmds: &[Cmd]) -> &jira_api::NewIssue {
+    let [Cmd::CreateIssue { issue, .. }] = cmds else {
+        panic!("expected one create");
+    };
+    issue
+}
+
 pub(super) fn creates(cmds: &[Cmd]) -> usize {
     cmds.iter()
         .filter(|cmd| matches!(cmd, Cmd::CreateIssue { .. }))
@@ -346,9 +353,7 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
     assert!(shown.loading && !shown.can_create());
     answer_fields(&mut model, generation, read_of(&cmds).1, true);
     let sent = submit(&mut model);
-    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&sent);
     assert_eq!(issue.type_id, "2");
     assert_eq!(issue.summary, "Fix login");
     assert_eq!(
@@ -411,9 +416,7 @@ fn a_screen_with_no_description_hides_the_field_and_the_request_leaves_it_out() 
 
     let cmds = submit(&mut model);
 
-    let [Cmd::CreateIssue { issue, .. }] = cmds.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&cmds);
     assert_eq!(issue.description, None);
 }
 
@@ -613,9 +616,7 @@ fn a_blank_description_is_left_out_of_the_request() {
 
     let cmds = submit(&mut model);
 
-    let [Cmd::CreateIssue { issue, .. }] = cmds.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&cmds);
     assert_eq!(issue.description, None);
 }
 
@@ -627,9 +628,7 @@ fn a_construct_outside_the_subset_is_sent_as_the_literal_text_typed() {
 
     let cmds = submit(&mut model);
 
-    let [Cmd::CreateIssue { issue, .. }] = cmds.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&cmds);
     assert_eq!(
         issue.description.as_ref().unwrap()["content"][0]["content"][0],
         json!({ "type": "text", "text": "| a | b |" })

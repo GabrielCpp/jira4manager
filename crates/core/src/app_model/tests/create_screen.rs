@@ -2,7 +2,7 @@ use jira_api::{CreateField, FieldError, JiraError, TypeStatuses};
 
 use super::create::{
     answer_landing, answer_screen, answer_types, board, creates, fail_with, generation, press,
-    read_of, ready, refused, submit, typed, types, view,
+    read_of, ready, refused, sent_create, submit, typed, types, view,
 };
 use super::{flow, listed, main, settled};
 use crate::app_model::{AppModel, Cmd};
@@ -163,9 +163,7 @@ fn a_switch_keeps_summary_and_description_and_clears_the_notices() {
     let (_, read) = read_of(&choose(&mut model, "1"));
     answer_screen(&mut model, generation, read, plain_screen());
     let sent = submit(&mut model);
-    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&sent);
     assert_eq!(issue.summary, "Fix login");
     assert!(issue.description.is_some());
 }
@@ -229,9 +227,7 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
 
     assert!(view(&model).description_visible);
     let sent = submit(&mut model);
-    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&sent);
     assert!(issue.description.is_some(), "the held text returned");
 }
 
@@ -273,9 +269,7 @@ fn a_hidden_description_sends_no_description_though_text_is_held() {
 
     let sent = submit(&mut model);
 
-    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&sent);
     assert_eq!(issue.type_id, "2");
     assert_eq!(issue.description, None);
     assert_eq!(
@@ -531,9 +525,7 @@ fn a_create_after_a_switch_holds_only_the_chosen_type_and_the_text_typed() {
 
     let sent = submit(&mut model);
 
-    let [Cmd::CreateIssue { issue, .. }] = sent.as_slice() else {
-        panic!("expected one create");
-    };
+    let issue = sent_create(&sent);
     let body = issue.body();
     let mut names: Vec<&String> = body["fields"].as_object().unwrap().keys().collect();
     names.sort();
