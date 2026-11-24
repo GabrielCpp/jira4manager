@@ -915,3 +915,44 @@ fn a_filter_hiding_a_create_into_a_sprint_adds_the_hidden_sentence_after_the_spr
         copy::created_in_sprint_hidden("A-9", "Sprint 15")
     );
 }
+
+#[test]
+fn typing_into_a_failed_parent_or_sprint_list_drops_the_error_and_reads_again() {
+    for (field, other) in [("parent", "CASE-3"), (SPRINT, "Sprint 15")] {
+        let (mut model, _) = open(story());
+        let read = open_list(&mut model, field).unwrap();
+        answer(&mut model, read.serial, Err(JiraError::Unreachable));
+        assert!(list_of(&model).error.is_some());
+        let again = search(&mut model, other).unwrap();
+        assert!(again.serial > read.serial);
+        let list = list_of(&model);
+        assert!(list.loading && list.error.is_none());
+        let answer_with = if field == "parent" {
+            epics()
+        } else {
+            sprints()
+        };
+        answered(&mut model, &again, answer_with);
+        assert_eq!(search(&mut model, "zzz"), None);
+        assert_eq!(list_of(&model).nothing.as_deref(), Some(copy::NO_MATCHES));
+    }
+}
+
+#[test]
+fn a_new_label_ticked_from_its_create_row_keeps_the_highlight_on_its_own_row() {
+    let (mut model, _) = open(story());
+    let read = open_list(&mut model, "labels").unwrap();
+    answered(&mut model, &read, labels(&["bug"]));
+    let read = search(&mut model, "Bug").unwrap();
+    answered(&mut model, &read, labels(&["bug"]));
+    choose_row(&mut model, NEW_LABEL_TOKEN);
+    let highlighted: Vec<String> = list_of(&model)
+        .rows
+        .into_iter()
+        .filter(|row| row.highlighted)
+        .map(|row| row.label)
+        .collect();
+    assert_eq!(highlighted, ["Bug"]);
+    press(&mut model, Intent::ChooseCreateListHighlight);
+    assert_eq!(picked(&model, "labels"), "");
+}

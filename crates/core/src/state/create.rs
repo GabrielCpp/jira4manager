@@ -740,7 +740,7 @@ impl CreateDialog {
         let list = self.list.as_mut()?;
         text.clone_into(&mut list.search);
         list.moved = false;
-        if source.reads_by_text() {
+        if source.reads_by_text() || matches!(list.rows, Rows::Failed(_)) {
             return self.restart_read(text);
         }
         self.settle_highlight(false);
@@ -873,10 +873,14 @@ impl CreateDialog {
             self.choose_pick(&id, row.pick.clone());
             self.list = None;
         } else if kind.is_many() {
+            let follow = row
+                .pick
+                .as_ref()
+                .map_or_else(|| token.to_owned(), |pick| pick.token.clone());
             if let Some(pick) = row.pick.clone() {
                 self.toggle_pick(&id, pick);
             }
-            self.keep_highlight(token);
+            self.keep_highlight(&follow);
         } else if kind.multi_list() {
             self.toggle(&id, token);
             self.keep_highlight(token);
