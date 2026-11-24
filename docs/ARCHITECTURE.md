@@ -83,6 +83,22 @@ When the Epic filter holds exactly one epic and not No epic, the dialog opens wi
 A Parent the manager changed or cleared keeps that choice across a switch between screens that hold Parent, and a screen without Parent forgets it.
 Only the Assignee key (`schema.system` `assignee`) reads the assignable people. Any other person field waits for typed text and reads the site's people.
 
+## Properties
+
+The pane's properties column and paragraph fields come from the one issue read, which asks `*all` with `names,schema,editmeta`.
+The edit screen is `editmeta.fields`, and the pane draws only what it lists.
+`serde_json` keeps the object's key order (`preserve_order`) and `ordered::entries` decodes the screen in Jira's order, so the column follows the order the site gives.
+Core owns all of it as pure code: `state::properties` classifies each screen field as leading, other, paragraph or dropped when the read arrives, and the snapshot reads each value as text at draw time.
+Status leads the column, then Priority, Assignee, Epic (the `parent` field), Sprint (schema `com.pyxis.greenhopper.jira:gh-sprint`) and Labels, each found by its schema and never by its name.
+The leading rows show their empty text ("Unassigned", "None", "Backlog") and are never counted as empty.
+The other fields follow in screen order under their Jira `names` entry, and a paragraph field sits under the description.
+A field with no value counts into the line "N empty fields", and the pane's reveal flag, kept per open, lists them with "None" or "Empty".
+A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue, and every row is display only.
+A date-time reads in the manager's UTC offset at that instant, which the `Clock` port gives through `offset_at`, and a date reads in the zone its own day names.
+Rank, `issuetype`, `project` and `status` are dropped by id or by `schema.custom`, never by name.
+The sandbox read is captured, with the site redacted, in `crates/jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json`, and the decoding tests use it.
+The app draws rows, chips, the lock and the line in `views/issue_properties.rs`, and the lock icon comes from a small `AssetSource` in `assets.rs` because the default bundle has none.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
