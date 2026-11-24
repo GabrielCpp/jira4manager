@@ -168,6 +168,48 @@ async fn createmeta_lists_types_and_fields() {
 }
 
 #[tokio::test]
+async fn the_create_screen_route_answers_each_kind_of_bad_type_id_as_the_sandbox_does() {
+    let (_, app) = app();
+    for unknown in ["99999", "0", "10000"] {
+        let (status, text) = send_with(
+            &app,
+            Some(basic("fake-jira-token")),
+            "GET",
+            &format!("/rest/api/3/issue/createmeta/CASE/issuetypes/{unknown}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert_eq!(
+            text, "",
+            "an unknown id answers 404 with no body: {unknown}"
+        );
+    }
+    for malformed in ["abc", "Task", "%20", "1a", "-1"] {
+        let (status, body) = send(
+            &app,
+            "GET",
+            &format!("/rest/api/3/issue/createmeta/CASE/issuetypes/{malformed}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+        assert!(body.get("fields").is_none(), "{malformed}");
+        assert_eq!(body["errors"], json!({}), "{malformed}");
+        assert_eq!(body["errorMessages"].as_array().unwrap().len(), 1);
+    }
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/createmeta/CASE/issuetypes/",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("issueTypes").is_some() && body.get("fields").is_none());
+}
+
+#[tokio::test]
 async fn blank_unknown_and_forged_searches_answer_400() {
     let (_, app) = app();
     for (payload, message) in [

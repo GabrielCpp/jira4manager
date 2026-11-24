@@ -572,6 +572,13 @@ impl ProjectDef {
         Some((10_100 + self.ordinal * stride + u32::try_from(at).ok()?).to_string())
     }
 
+    fn type_with_id(&self, id: &str) -> Option<&'static str> {
+        TYPES
+            .iter()
+            .find(|(name, _)| self.type_id(name).as_deref() == Some(id))
+            .map(|(name, _)| *name)
+    }
+
     fn type_named(&self, text: &str) -> Option<&'static str> {
         TYPES
             .iter()
@@ -1166,9 +1173,15 @@ impl World {
             ));
         }
         let def = self.project(key).ok_or_else(|| missing_project(key))?;
-        let type_name = def.type_named(type_id).ok_or_else(|| {
-            Refusal::new(404, &format!("Issue type with id '{type_id}' not found."))
-        })?;
+        if type_id.is_empty() || !type_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Refusal::new(
+                400,
+                &format!("'{type_id}' is not a valid ID."),
+            ));
+        }
+        let type_name = def
+            .type_with_id(type_id)
+            .ok_or_else(|| Refusal::empty(404))?;
         let entries: Vec<Value> = Self::screen(def, type_name)
             .into_iter()
             .filter_map(|(label, required)| {
