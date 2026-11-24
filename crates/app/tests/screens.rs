@@ -391,3 +391,79 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
         }
     }
 }
+
+#[test]
+fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        let (text, ring) = cx.update(|app| {
+            Theme::change(mode, None, app);
+            let theme = app.theme();
+            let text = vec![
+                (
+                    "applied pill text on its fill",
+                    theme.button_foreground,
+                    theme.button_active,
+                ),
+                (
+                    "pill text on the filter bar",
+                    theme.foreground,
+                    theme.background,
+                ),
+                (
+                    "value text on the open list",
+                    theme.popover_foreground,
+                    theme.popover,
+                ),
+                (
+                    "ticked value text on the selected tint",
+                    theme.popover_foreground,
+                    selected_tint(app),
+                ),
+                (
+                    "footer text on the open list",
+                    quiet_text(false, app),
+                    theme.popover,
+                ),
+                (
+                    "row label chip text on the row",
+                    theme.foreground,
+                    theme.background,
+                ),
+                (
+                    "row label chip text on the selected row",
+                    theme.foreground,
+                    selected_tint(app),
+                ),
+            ];
+            let ring = vec![
+                ("ring on the open list", ring_color(app), theme.popover),
+                ("ring on the filter bar", ring_color(app), theme.background),
+                (
+                    "ring on a ticked value",
+                    ring_color(app),
+                    selected_tint(app),
+                ),
+            ];
+            (text, ring)
+        });
+        for (label, color, ground) in text {
+            let ratio = contrast(color, ground);
+            assert!(
+                ratio >= 4.5,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
+        for (label, color, ground) in ring {
+            let ratio = contrast(color, ground);
+            assert!(
+                ratio >= 3.0,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
+    }
+}

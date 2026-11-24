@@ -63,3 +63,31 @@ fn typing_case_12_on_a_thousand_issues_redraws_the_list_within_the_budget_each_k
     let slowest = redraws.iter().max().unwrap();
     assert!(*slowest < REDRAW_BUDGET, "{redraws:?}");
 }
+
+#[gpui::test]
+fn typing_a_tick_and_an_untick_on_a_thousand_issues_redraw_within_the_budget(
+    cx: &mut TestAppContext,
+) {
+    let fake = jira_with_open_issues("CASE", 1000);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.await_rows(1000);
+    ui.click("issues-pill-priority");
+    let value = ui
+        .by_role("issues-filters", gpui::Role::CheckBox)
+        .into_iter()
+        .find(|node| node.id.starts_with("issues-pill-priority-value-"))
+        .unwrap()
+        .id;
+    let mut redraws = Vec::new();
+
+    for ticked in [true, false] {
+        let started = Instant::now();
+        ui.click(&value);
+        ui.redraw();
+        redraws.push(started.elapsed());
+        assert_eq!(ui.node(&value).selected, ticked);
+    }
+
+    let slowest = redraws.iter().max().unwrap();
+    assert!(*slowest < REDRAW_BUDGET, "{redraws:?}");
+}
