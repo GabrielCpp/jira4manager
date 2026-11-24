@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::{Role, TestAppContext};
-use j4m_app::a11y::Node;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, open_pill as open, pill_id as pill, tick_value as tick, value_id};
+use support::{
+    Ui, epic_value, open_pill as open, pill_id as pill, tick_value as tick, value_id, value_nodes,
+};
 
 mod support;
 
@@ -498,14 +499,6 @@ fn list_id(slug: &str) -> String {
     format!("{}-list", pill(slug))
 }
 
-fn value_nodes(ui: &mut Ui<'_>, slug: &str) -> Vec<Node> {
-    let prefix = format!("issues-pill-{slug}-value-");
-    ui.by_role("issues-filters", Role::CheckBox)
-        .into_iter()
-        .filter(|node| node.id.starts_with(&prefix))
-        .collect()
-}
-
 fn names(ui: &mut Ui<'_>, slug: &str) -> Vec<String> {
     value_nodes(ui, slug)
         .into_iter()
@@ -520,13 +513,6 @@ fn highlighted(ui: &mut Ui<'_>, slug: &str) -> Option<String> {
 
 fn highlight_id(ui: &mut Ui<'_>, slug: &str) -> Option<String> {
     ui.find(&list_id(slug))?.active_descendant
-}
-
-fn epic_value(ui: &mut Ui<'_>, text: &str) -> Node {
-    value_nodes(ui, "epic")
-        .into_iter()
-        .find(|node| node.label.contains(text))
-        .unwrap_or_else(|| panic!("no epic value shows {text}"))
 }
 
 fn position(ui: &mut Ui<'_>, id: &str) -> usize {

@@ -4,8 +4,8 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use support::{
-    THEMES, Ui, choose, click_option, created_key, creates, open_list, picker, pill_id,
-    stored_issue, theme, tick_value,
+    THEMES, Ui, choose, click_option, created_key, creates, epic_value, open_as, open_list, picker,
+    pill_id, stored_issue, theme, tick_value,
 };
 
 mod support;
@@ -21,12 +21,7 @@ fn world() -> FakeJira {
 
 fn tick_epic(ui: &mut Ui<'_>, summary: &str) {
     ui.click(&pill_id("epic"));
-    let id = ui
-        .by_role("issues-filters", Role::CheckBox)
-        .into_iter()
-        .find(|node| node.id.starts_with("issues-pill-epic-value-") && node.label.contains(summary))
-        .unwrap_or_else(|| panic!("no epic value named {summary}"))
-        .id;
+    let id = epic_value(ui, summary).id;
     ui.click(&id);
     ui.press("escape");
 }
@@ -65,11 +60,7 @@ fn c_and_the_button_open_the_dialog_with_the_ticked_epic_in_both_themes(cx: &mut
     tick_epic(&mut ui, ALPHA);
     for mode in THEMES {
         theme(&mut ui, mode);
-        ui.press("c");
-        ui.await_has("create-submit");
-        choose(&mut ui, "Task");
-        ui.await_has("create-fields");
-        ui.settle();
+        open_as(&mut ui, "Task");
         let shown = parent(&mut ui);
         assert!(shown.starts_with("Parent: CASE-"), "{shown}");
         assert!(shown.ends_with(ALPHA), "{shown}");
@@ -77,11 +68,7 @@ fn c_and_the_button_open_the_dialog_with_the_ticked_epic_in_both_themes(cx: &mut
         assert_eq!(ui.node(&id).role, Role::ComboBox);
         ui.press("escape");
         assert!(!ui.has("create-dialog"));
-        ui.click("issues-new-issue");
-        ui.await_has("create-submit");
-        choose(&mut ui, "Task");
-        ui.await_has("create-fields");
-        ui.settle();
+        open_dialog(&mut ui, "Task");
         assert_eq!(parent(&mut ui), shown);
         ui.press("escape");
     }

@@ -1086,3 +1086,18 @@ pub fn tick_value(ui: &mut Ui<'_>, slug: &str, text: &str) {
     let id = value_id(ui, slug, text);
     ui.click(&id);
 }
+
+pub fn value_nodes(ui: &mut Ui<'_>, slug: &str) -> Vec<Node> {
+    let prefix = format!("issues-pill-{slug}-value-");
+    ui.by_role("issues-filters", Role::CheckBox)
+        .into_iter()
+        .filter(|node| node.id.starts_with(&prefix))
+        .collect()
+}
+
+pub fn epic_value(ui: &mut Ui<'_>, text: &str) -> Node {
+    value_nodes(ui, "epic")
+        .into_iter()
+        .find(|node| node.label.contains(text))
+        .unwrap_or_else(|| panic!("no epic value shows {text}"))
+}
