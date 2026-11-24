@@ -8,6 +8,7 @@ use super::{
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
 use crate::copy;
 use crate::snapshot::{CreateView, Intent, Screen};
+use crate::test_rows::create_field;
 
 fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
     IssueType {
@@ -18,7 +19,7 @@ fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
     }
 }
 
-fn types() -> Vec<IssueType> {
+pub(super) fn types() -> Vec<IssueType> {
     vec![
         kind("1", "Task"),
         kind("2", "Story"),
@@ -28,19 +29,9 @@ fn types() -> Vec<IssueType> {
 }
 
 fn screen(description: bool) -> Vec<CreateField> {
-    let mut fields = vec![CreateField {
-        field_id: "summary".to_string(),
-        name: "Summary".to_string(),
-        required: true,
-        has_default_value: false,
-    }];
+    let mut fields = vec![create_field("summary", "Summary", true)];
     if description {
-        fields.push(CreateField {
-            field_id: "description".to_string(),
-            name: "Description".to_string(),
-            required: false,
-            has_default_value: false,
-        });
+        fields.push(create_field("description", "Description", false));
     }
     fields
 }
@@ -50,7 +41,7 @@ type Landing = (
     Result<Vec<TypeStatuses>, JiraError>,
 );
 
-fn board(kind: &str) -> Vec<Board> {
+pub(super) fn board(kind: &str) -> Vec<Board> {
     vec![Board {
         id: 1,
         name: "board".to_string(),
@@ -58,15 +49,15 @@ fn board(kind: &str) -> Vec<Board> {
     }]
 }
 
-fn press(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
+pub(super) fn press(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
     model.update(Msg::Intent(intent))
 }
 
-fn view(model: &AppModel) -> CreateView {
+pub(super) fn view(model: &AppModel) -> CreateView {
     main(model).create.unwrap()
 }
 
-fn generation(cmds: &[Cmd]) -> u64 {
+pub(super) fn generation(cmds: &[Cmd]) -> u64 {
     cmds.iter()
         .find_map(|cmd| match cmd {
             Cmd::LoadCreateTypes { generation, .. } => Some(*generation),
@@ -75,7 +66,7 @@ fn generation(cmds: &[Cmd]) -> u64 {
         .unwrap()
 }
 
-fn read_of(cmds: &[Cmd]) -> (String, u64) {
+pub(super) fn read_of(cmds: &[Cmd]) -> (String, u64) {
     cmds.iter()
         .find_map(|cmd| match cmd {
             Cmd::LoadCreateFields { type_id, read, .. } => Some((type_id.clone(), *read)),
@@ -84,7 +75,11 @@ fn read_of(cmds: &[Cmd]) -> (String, u64) {
         .unwrap()
 }
 
-fn answer_types(model: &mut AppModel, generation: u64, types: Vec<IssueType>) -> Vec<Cmd> {
+pub(super) fn answer_types(
+    model: &mut AppModel,
+    generation: u64,
+    types: Vec<IssueType>,
+) -> Vec<Cmd> {
     model.update(Msg::CreateTypesLoaded {
         epoch: model.epoch,
         generation,
@@ -101,7 +96,7 @@ fn answer_fields(model: &mut AppModel, generation: u64, read: u64, description: 
     });
 }
 
-fn answer_landing(
+pub(super) fn answer_landing(
     model: &mut AppModel,
     generation: u64,
     boards: Result<Vec<Board>, JiraError>,
@@ -115,7 +110,7 @@ fn answer_landing(
     });
 }
 
-fn ready(model: &mut AppModel) -> u64 {
+pub(super) fn ready(model: &mut AppModel) -> u64 {
     let cmds = press(model, Intent::OpenCreate);
     let generation = generation(&cmds);
     let cmds = answer_types(model, generation, types());
@@ -125,7 +120,7 @@ fn ready(model: &mut AppModel) -> u64 {
     generation
 }
 
-fn typed(model: &mut AppModel, summary: &str, description: &str) {
+pub(super) fn typed(model: &mut AppModel, summary: &str, description: &str) {
     press(
         model,
         Intent::SetCreateSummary {
@@ -140,11 +135,11 @@ fn typed(model: &mut AppModel, summary: &str, description: &str) {
     );
 }
 
-fn submit(model: &mut AppModel) -> Vec<Cmd> {
+pub(super) fn submit(model: &mut AppModel) -> Vec<Cmd> {
     press(model, Intent::SubmitCreate)
 }
 
-fn created(model: &mut AppModel, generation: u64, key: &str) -> Vec<Cmd> {
+pub(super) fn created(model: &mut AppModel, generation: u64, key: &str) -> Vec<Cmd> {
     model.update(Msg::IssueCreated {
         epoch: model.epoch,
         generation,
@@ -154,7 +149,7 @@ fn created(model: &mut AppModel, generation: u64, key: &str) -> Vec<Cmd> {
     })
 }
 
-fn refused(model: &mut AppModel, generation: u64, error: JiraError) {
+pub(super) fn refused(model: &mut AppModel, generation: u64, error: JiraError) {
     model.update(Msg::IssueCreated {
         epoch: model.epoch,
         generation,
@@ -162,7 +157,7 @@ fn refused(model: &mut AppModel, generation: u64, error: JiraError) {
     });
 }
 
-fn creates(cmds: &[Cmd]) -> usize {
+pub(super) fn creates(cmds: &[Cmd]) -> usize {
     cmds.iter()
         .filter(|cmd| matches!(cmd, Cmd::CreateIssue { .. }))
         .count()
@@ -653,7 +648,7 @@ fn while_sending_a_second_press_sends_nothing_and_close_does_nothing() {
 #[test]
 fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
     let mut model = settled(&["A-1"]);
-    ready(&mut model);
+    let generation = ready(&mut model);
     typed(&mut model, "   ", "text");
 
     assert!(submit(&mut model).is_empty());
@@ -671,12 +666,19 @@ fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
         view(&model).mark.is_some(),
         "typing in Description keeps the mark"
     );
-    press(
+    let cmds = press(
         &mut model,
         Intent::ChooseCreateType {
             id: "2".to_string(),
         },
     );
+    assert!(
+        view(&model).mark.is_none(),
+        "a switch clears the mark and its message"
+    );
+    let (_, read) = read_of(&cmds);
+    answer_fields(&mut model, generation, read, true);
+    assert!(submit(&mut model).is_empty());
     assert_eq!(
         view(&model).mark.as_deref(),
         Some("A requires Summary on a Story")

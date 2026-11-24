@@ -5,7 +5,7 @@ use jira_api::{
 
 use super::{AppModel, Cmd, Place};
 use crate::copy;
-use crate::snapshot::{CreateView, Submit, TypeOption};
+use crate::snapshot::{CreateView, FieldList, FieldRow, Submit, TypeOption};
 use crate::state::create::{CreateDialog, Load, Phase, board_kind};
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
@@ -157,6 +157,7 @@ impl AppModel {
             return Vec::new();
         }
         dialog.chosen = Some(id.to_owned());
+        dialog.clear_notices();
         let read = dialog.start_fields_read();
         vec![Cmd::LoadCreateFields {
             epoch,
@@ -310,6 +311,20 @@ impl AppModel {
                 .then(|| copy::offers_no_standard_type(&dialog.project_key)),
             loading: dialog.loading(),
             load_error: dialog.load_error().map(str::to_owned),
+            fields: dialog
+                .header()
+                .zip(dialog.rows())
+                .map(|(header, rows)| FieldList {
+                    header,
+                    rows: rows
+                        .into_iter()
+                        .map(|field| FieldRow {
+                            id: field.field_id.clone(),
+                            name: field.name.clone(),
+                            required: field.required,
+                        })
+                        .collect(),
+                }),
             description_visible: dialog.description_visible(),
             mark: dialog.mark_text(),
             landing: dialog.landing(),

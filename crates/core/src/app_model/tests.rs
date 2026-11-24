@@ -15,6 +15,7 @@ use crate::snapshot::{
 use crate::test_rows::{row_with, status};
 
 mod create;
+mod create_screen;
 mod filters;
 mod pills;
 

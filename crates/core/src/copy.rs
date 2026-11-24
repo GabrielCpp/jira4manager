@@ -313,6 +313,23 @@ pub fn offers_no_standard_type(key: &str) -> String {
     format!("{key} offers no standard issue type to create.")
 }
 
+pub const REQUIRED_MARK: &str = "*";
+
+#[must_use]
+pub fn create_fields_header(key: &str, type_name: &str, required: bool) -> String {
+    let head = format!("Fields on the {key} create screen for a {type_name}");
+    if required {
+        format!("{head} · {REQUIRED_MARK} required")
+    } else {
+        head
+    }
+}
+
+#[must_use]
+pub fn required_field_label(name: &str) -> String {
+    format!("{name}, required")
+}
+
 #[must_use]
 pub fn requires_summary(key: &str, issue_type: &str) -> String {
     format!("{key} requires Summary on a {issue_type}")

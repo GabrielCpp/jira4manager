@@ -70,11 +70,25 @@ pub struct CreateView {
     pub none: Option<String>,
     pub loading: bool,
     pub load_error: Option<String>,
+    pub fields: Option<FieldList>,
     pub description_visible: bool,
     pub mark: Option<String>,
     pub landing: Option<String>,
     pub error: Option<String>,
     pub submit: Submit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldList {
+    pub header: String,
+    pub rows: Vec<FieldRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldRow {
+    pub id: String,
+    pub name: String,
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +107,18 @@ impl CreateView {
     #[must_use]
     pub fn busy(&self) -> bool {
         self.submit == Submit::Busy
+    }
+
+    #[must_use]
+    pub fn neighbour(&self, id: &str, forward: bool) -> Option<String> {
+        let at = self.types.iter().position(|kind| kind.id == id)?;
+        let count = self.types.len();
+        let next = if forward {
+            (at + 1) % count
+        } else {
+            (at + count - 1) % count
+        };
+        (next != at).then(|| self.types[next].id.clone())
     }
 }
 
@@ -410,4 +436,50 @@ pub enum Intent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     OpenUrl(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view_of(ids: &[&str]) -> CreateView {
+        CreateView {
+            revision: 1,
+            project_key: "A".to_owned(),
+            project_name: "A".to_owned(),
+            line: "A".to_owned(),
+            types: ids
+                .iter()
+                .map(|id| TypeOption {
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                    selected: false,
+                })
+                .collect(),
+            none: None,
+            loading: false,
+            load_error: None,
+            fields: None,
+            description_visible: true,
+            mark: None,
+            landing: None,
+            error: None,
+            submit: Submit::Available,
+        }
+    }
+
+    #[test]
+    fn a_neighbour_wraps_at_both_ends() {
+        let view = view_of(&["1", "2", "3"]);
+        assert_eq!(view.neighbour("1", true).as_deref(), Some("2"));
+        assert_eq!(view.neighbour("3", true).as_deref(), Some("1"));
+        assert_eq!(view.neighbour("1", false).as_deref(), Some("3"));
+        assert_eq!(view.neighbour("2", false).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_lone_type_or_an_unknown_id_has_no_neighbour() {
+        assert_eq!(view_of(&["1"]).neighbour("1", true), None);
+        assert_eq!(view_of(&["1", "2"]).neighbour("9", true), None);
+    }
 }
