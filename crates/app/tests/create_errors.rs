@@ -451,6 +451,89 @@ fn a_400_keyed_to_a_row_marks_it_with_jiras_text_keeps_values_and_focuses_it(
     assert!(!ui.has("create-error"));
 }
 
+fn input_node(field: &str) -> String {
+    format!("create-field-{field}-input")
+}
+
+fn option_nodes_of(ui: &mut Ui<'_>, field: &str) -> Vec<String> {
+    let prefix = format!("create-field-{field}-option-");
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with(&prefix))
+        .map(|node| node.id)
+        .collect()
+}
+
+fn refuse_and_press(ui: &mut Ui<'_>, fake: &FakeJira, field: &str) {
+    ui.focus_node("create-cancel");
+    fake.fail_next(
+        Call::CreateIssue,
+        status_400(&[], &[(field, "Jira refused this value.")]),
+    );
+    ui.click("create-submit");
+    assert_eq!(ui.node(&mark_id(field)).label, "Jira refused this value.");
+}
+
+#[gpui::test]
+fn a_refusal_on_each_control_kind_marks_its_node_and_focuses_the_control(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    ui.type_text("Plan the audit");
+
+    let points = field_id(&mut ui, "Story Points");
+    refuse_and_press(&mut ui, &fake, &points);
+    assert!(ui.node(&input_node(&points)).invalid);
+    assert_eq!(ui.focused_id(), Some(input_node(&points)));
+
+    let criteria = field_id(&mut ui, "Acceptance criteria");
+    refuse_and_press(&mut ui, &fake, &criteria);
+    assert!(ui.node(&input_node(&criteria)).invalid);
+    assert_eq!(ui.focused_id(), Some(input_node(&criteria)));
+
+    ui.focus_node("create-cancel");
+    fake.fail_next(
+        Call::CreateIssue,
+        status_400(&[], &[("description", "Jira refused this value.")]),
+    );
+    ui.click("create-submit");
+    assert!(ui.node("create-description").invalid);
+    assert_eq!(ui.focused_id().as_deref(), Some("create-description"));
+
+    let priority = field_id(&mut ui, "Priority");
+    refuse_and_press(&mut ui, &fake, &priority);
+    let picker_node = format!("create-field-{priority}-picker");
+    assert!(ui.node(&picker_node).invalid);
+    assert_eq!(ui.focused_id(), Some(picker_node));
+
+    ui.press("escape");
+
+    ui.click("project-OPS");
+    open_as(&mut ui, "Story");
+    ui.type_text("Plan the audit");
+    let escalation = field_id(&mut ui, "Escalation");
+    refuse_and_press(&mut ui, &fake, &escalation);
+    let radios = option_nodes_of(&mut ui, &escalation);
+    assert!(radios.len() > 1);
+    for id in &radios {
+        assert!(ui.node(id).invalid, "{id}");
+    }
+    assert_eq!(ui.focused_id(), Some(radios[0].clone()));
+    ui.press("escape");
+
+    ui.click("project-CASE1");
+    open_as(&mut ui, "Bug");
+    ui.type_text("Login fails on Safari");
+    let browsers = field_id(&mut ui, "Browsers");
+    refuse_and_press(&mut ui, &fake, &browsers);
+    let boxes = option_nodes_of(&mut ui, &browsers);
+    assert!(boxes.len() > 1);
+    for id in &boxes {
+        assert!(ui.node(id).invalid, "{id}");
+    }
+    assert_eq!(ui.focused_id(), Some(boxes[0].clone()));
+}
+
 #[gpui::test]
 fn the_fakes_summary_limit_lands_under_summary_with_the_typed_text_kept(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());

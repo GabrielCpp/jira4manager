@@ -93,6 +93,7 @@ fn choice_group(
         let id = option_id(&field.id, &option.token);
         let mut choice = button(&id, &option.label)
             .role(role)
+            .invalid(field.mark.is_some())
             .selected(option.chosen)
             .on_click(if role == Role::RadioButton {
                 send(
@@ -147,6 +148,7 @@ fn picker(
     let button = button(&picker_id(&field.id), &label)
         .text(shown)
         .role(Role::ComboBox)
+        .invalid(field.mark.is_some())
         .expanded(open)
         .on_click(send(
             handle,

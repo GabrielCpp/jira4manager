@@ -190,6 +190,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn invalid(self, invalid: bool) -> Self {
+        a11y::update(&self.id, |node| node.invalid = invalid);
+        self
+    }
+
+    #[must_use]
     pub fn expanded(self, expanded: bool) -> Self {
         a11y::update(&self.id, |node| node.expanded = Some(expanded));
         self
