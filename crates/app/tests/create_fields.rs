@@ -3,35 +3,13 @@
 use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
-use gpui_component::theme::{Theme, ThemeMode};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira};
-use support::{Ui, choose, creates, stored_issue};
+use support::{
+    THEMES, Ui, choose, created_key, creates, field_id, open_as, picker, stored_issue, theme,
+};
 
 mod support;
-
-const THEMES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
-
-fn open_as(ui: &mut Ui<'_>, kind: &str) {
-    ui.press("c");
-    ui.await_has("create-submit");
-    choose(ui, kind);
-    ui.await_has("create-fields");
-    ui.settle();
-}
-
-fn field_id(ui: &mut Ui<'_>, name: &str) -> String {
-    ui.nodes()
-        .into_iter()
-        .filter(|node| node.role == Role::ListItem)
-        .find(|node| node.label == name || node.label == format!("{name}, required"))
-        .and_then(|node| node.id.strip_prefix("create-field-").map(str::to_owned))
-        .unwrap_or_else(|| panic!("{name} has no row"))
-}
-
-fn picker(ui: &mut Ui<'_>, name: &str) -> String {
-    format!("create-field-{}-picker", field_id(ui, name))
-}
 
 fn input(ui: &mut Ui<'_>, name: &str) -> String {
     format!("create-field-{}-input", field_id(ui, name))
@@ -59,21 +37,6 @@ fn option_labels(ui: &mut Ui<'_>) -> Vec<String> {
         .collect()
 }
 
-fn created_key(ui: &mut Ui<'_>) -> String {
-    ui.message()
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .trim_end_matches('.')
-        .to_owned()
-}
-
-fn theme(ui: &mut Ui<'_>, mode: ThemeMode) {
-    ui.cx.update(|_, app| Theme::change(mode, None, app));
-    ui.settle();
-}
-
 fn tab_to(ui: &mut Ui<'_>, id: &str) {
     for _ in 0..40 {
         if ui.focused_id().as_deref() == Some(id) {
@@ -85,7 +48,9 @@ fn tab_to(ui: &mut Ui<'_>, id: &str) {
 }
 
 #[gpui::test]
-fn a_story_draws_a_control_per_kind_and_keeps_the_sibling_rows_bare(cx: &mut TestAppContext) {
+fn a_story_draws_a_control_per_kind_and_a_picker_for_each_person_and_reference_row(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Story");
     let priority = picker(&mut ui, "Priority");
@@ -96,13 +61,20 @@ fn a_story_draws_a_control_per_kind_and_keeps_the_sibling_rows_bare(cx: &mut Tes
         assert_eq!(ui.node(&id).role, Role::TextInput, "{name}");
         assert_eq!(ui.label(&id), name);
     }
-    let assignee = field_id(&mut ui, "Assignee");
-    assert!(
-        ui.nodes()
-            .iter()
-            .all(|node| !node.id.starts_with(&format!("create-field-{assignee}-"))),
-        "a sibling row holds no control, lock or text"
-    );
+    for (name, shown) in [
+        ("Assignee", copy::UNASSIGNED),
+        ("Reviewer", copy::NONE),
+        ("Parent", copy::NO_EPIC),
+        ("Sprint", copy::BACKLOG),
+    ] {
+        let id = picker(&mut ui, name);
+        assert_eq!(ui.node(&id).role, Role::ComboBox, "{name}");
+        assert_eq!(
+            ui.label(&id),
+            copy::field_value_label(name, shown),
+            "{name}"
+        );
+    }
     assert!(
         !ui.nodes()
             .iter()

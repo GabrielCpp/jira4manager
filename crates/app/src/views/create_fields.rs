@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
-use gpui_component::{ActiveTheme as _, h_flex};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{FieldControl, FieldRow, ListView, OptionView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -102,18 +102,28 @@ fn choice_group(
     group.into_any_element()
 }
 
-fn picker(field: &FieldRow, text: &str, open: bool, handle: &Rc<CoreHandle>) -> AnyElement {
+fn picker(
+    field: &FieldRow,
+    text: &str,
+    detail: Option<&str>,
+    open: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
     let shown = if text.is_empty() {
         strings::CHOOSE
     } else {
         text
     };
-    let label = if text.is_empty() {
+    let mut label = if text.is_empty() {
         field.name.clone()
     } else {
         copy::field_value_label(&field.name, text)
     };
-    button(&picker_id(&field.id), &label)
+    if let Some(detail) = detail {
+        label = format!("{label}, {detail}");
+    }
+    let button = button(&picker_id(&field.id), &label)
         .text(shown)
         .role(Role::ComboBox)
         .expanded(open)
@@ -122,7 +132,22 @@ fn picker(field: &FieldRow, text: &str, open: bool, handle: &Rc<CoreHandle>) -> 
             Intent::OpenCreateList {
                 id: field.id.clone(),
             },
-        ))
+        ));
+    let Some(detail) = detail else {
+        return button.into_any_element();
+    };
+    v_flex()
+        .child(button)
+        .child(
+            note(
+                &format!("create-field-{}-detail", field.id),
+                Role::Label,
+                detail,
+            )
+            .px_3()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground),
+        )
         .into_any_element()
 }
 
@@ -145,7 +170,9 @@ fn control(
             .child(format!("🔒 {}", copy::SET_IN_BROWSER))
             .into_any_element(),
         ),
-        FieldControl::Picker { text, open, .. } => Some(picker(field, text, *open, handle)),
+        FieldControl::Picker {
+            text, detail, open, ..
+        } => Some(picker(field, text, detail.as_deref(), *open, handle, cx)),
         FieldControl::Radio(options) => {
             Some(choice_group(field, options, Role::RadioButton, handle))
         }
@@ -238,22 +265,37 @@ fn option_row(
     } else {
         Role::ListBoxOption
     };
-    let choice = select_option(
-        &format!("create-list-option-{}", option.token),
-        &option.label,
-    )
-    .role(role)
-    .text(&text)
-    .selected(option.chosen)
-    .tab_stop(false)
-    .on_click(send(
-        handle,
-        Intent::ChooseCreateListRow {
-            token: option.token.clone(),
-        },
-    ));
+    let id = format!("create-list-option-{}", option.token);
+    let label = match &option.detail {
+        Some(detail) => format!("{}, {detail}", option.label),
+        None => option.label.clone(),
+    };
+    let choose = Intent::ChooseCreateListRow {
+        token: option.token.clone(),
+    };
+    let choice = select_option(&id, &label)
+        .role(role)
+        .text(&text)
+        .selected(option.chosen)
+        .tab_stop(false)
+        .on_click(send(handle, choose.clone()));
+    let mut body = v_flex().child(choice);
+    if let Some(detail) = &option.detail {
+        let click = Rc::clone(handle);
+        body = body.child(
+            div()
+                .id(format!("{id}-detail"))
+                .px_3()
+                .pb_1()
+                .text_xs()
+                .cursor_pointer()
+                .text_color(cx.theme().muted_foreground)
+                .on_click(move |_, _, _| click.send(choose.clone()))
+                .child(detail.clone()),
+        );
+    }
     highlight_frame(div(), option.highlighted, cx)
-        .child(choice)
+        .child(body)
         .into_any_element()
 }
 
@@ -268,9 +310,18 @@ fn list_panel(
         &list.search_label,
         controls.search,
     ));
-    if let Some(nothing) = &list.nothing {
-        panel = panel.child(note("create-list-nothing", Role::Status, nothing));
-    } else {
+    if list.loading {
+        panel = panel.child(note("create-list-loading", Role::Status, copy::LOADING));
+    }
+    if let Some(error) = &list.error {
+        panel = panel
+            .child(note("create-list-error", Role::Alert, error).text_color(cx.theme().danger))
+            .child(
+                button("create-list-retry", strings::TRY_AGAIN)
+                    .on_click(send(handle, Intent::RetryCreateList)),
+            );
+    }
+    if !list.rows.is_empty() {
         let mut options = region("create-list-options", &list.name, Role::ListBox)
             .flex()
             .flex_col()
@@ -290,6 +341,30 @@ fn list_panel(
         }
         panel = panel.child(options);
     }
+    if let Some(nothing) = &list.nothing {
+        panel = panel.child(note("create-list-nothing", Role::Status, nothing));
+    }
+    if let Some(spaces) = &list.spaces {
+        panel = panel.child(note("create-list-spaces", Role::Note, spaces));
+    }
+    if let Some(footer) = &list.footer {
+        let mut line =
+            h_flex()
+                .gap_2()
+                .child(note("create-list-footer", Role::Status, &footer.text));
+        if footer.clear {
+            line = line.child(
+                button("create-list-clear", copy::CLEAR_LIST)
+                    .on_click(send(handle, Intent::ClearCreateList)),
+            );
+        }
+        panel = panel.child(line);
+    }
+    panel = panel.child(
+        note("create-list-hint", Role::Note, &list.hint)
+            .text_xs()
+            .text_color(cx.theme().muted_foreground),
+    );
     let step_handle = Rc::clone(handle);
     let step: Rc<dyn Fn(bool)> = Rc::new(move |down| {
         step_handle.send(Intent::MoveCreateListHighlight { down });

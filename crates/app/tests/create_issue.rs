@@ -385,7 +385,7 @@ fn tab_and_shift_tab_stay_inside_the_dialog(cx: &mut TestAppContext) {
     ui.await_has("create-submit");
     for key in ["tab", "shift-tab"] {
         let mut wrapped = false;
-        for _ in 0..12 {
+        for _ in 0..40 {
             ui.press(key);
             if let Some(id) = ui.focused_id() {
                 assert!(id.starts_with("create-"), "{key} reached {id}");

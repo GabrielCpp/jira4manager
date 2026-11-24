@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
+use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::a11y::{Node, query};
 use j4m_app::opener::{OpenFailed, Opener};
 use j4m_app::strings;
@@ -984,4 +985,42 @@ pub fn choose(ui: &mut Ui<'_>, name: &str) {
         .unwrap()
         .id;
     ui.click(&id);
+}
+
+pub const THEMES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+
+pub fn open_as(ui: &mut Ui<'_>, kind: &str) {
+    ui.press("c");
+    ui.await_has("create-submit");
+    choose(ui, kind);
+    ui.await_has("create-fields");
+    ui.settle();
+}
+
+pub fn field_id(ui: &mut Ui<'_>, name: &str) -> String {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::ListItem)
+        .find(|node| node.label == name || node.label == format!("{name}, required"))
+        .and_then(|node| node.id.strip_prefix("create-field-").map(str::to_owned))
+        .unwrap_or_else(|| panic!("{name} has no row"))
+}
+
+pub fn picker(ui: &mut Ui<'_>, name: &str) -> String {
+    format!("create-field-{}-picker", field_id(ui, name))
+}
+
+pub fn created_key(ui: &mut Ui<'_>) -> String {
+    ui.message()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+pub fn theme(ui: &mut Ui<'_>, mode: ThemeMode) {
+    ui.cx.update(|_, app| Theme::change(mode, None, app));
+    ui.settle();
 }
