@@ -616,7 +616,7 @@ async fn the_assignable_route_takes_an_issue_key_with_or_without_a_project() {
     .await;
 
     assert_eq!(by_issue, StatusCode::OK);
-    assert!(!people.as_array().unwrap().is_empty());
+    assert_ne!(people.as_array().unwrap().len(), 0);
     assert_eq!(unknown, StatusCode::NOT_FOUND);
     assert!(
         refusal
