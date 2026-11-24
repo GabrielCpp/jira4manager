@@ -16,6 +16,7 @@ const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission 
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
 const UNBOUNDED: &str =
     "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
+const SUMMARY_LIMIT: usize = 255;
 const NOT_A_DOCUMENT: &str = "Operation value must be an Atlassian Document";
 const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
 const BAD_PAYLOAD: &str =
@@ -1706,6 +1707,12 @@ impl World {
             return Err(field_error(
                 "summary",
                 "You must specify a summary of the issue.",
+            ));
+        }
+        if summary.chars().count() > SUMMARY_LIMIT {
+            return Err(field_error(
+                "summary",
+                &format!("Summary must be less than {SUMMARY_LIMIT} characters."),
             ));
         }
         let screen = Self::screen(&def, type_name);

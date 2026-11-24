@@ -382,6 +382,57 @@ fn reading_an_issue_returns_the_screen_and_the_book_fields() {
 }
 
 #[test]
+fn the_refusals_the_create_dialog_prevents_are_still_jiras_and_make_nothing() {
+    let mut world = World::mockup();
+    let refuse = |world: &mut World, project: &str, kind: &str, fields: serde_json::Value| {
+        let mut all = json!({"project": {"key": project}, "issuetype": {"name": kind}});
+        all.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        world.create_issue(&json!({ "fields": all })).unwrap_err()
+    };
+    let blanks = refuse(&mut world, "CASE", "Task", json!({"summary": "   "}));
+    assert_eq!(
+        blanks.body["errors"]["summary"],
+        json!("You must specify a summary of the issue.")
+    );
+    let plain = refuse(
+        &mut world,
+        "CASE",
+        "Task",
+        json!({"summary": "x", "description": "Typed without a document"}),
+    );
+    assert_eq!(
+        plain.body["errors"]["description"],
+        json!("Operation value must be an Atlassian Document")
+    );
+    let service = refuse(&mut world, "OPS", "Bug", json!({"summary": "x"}));
+    let errors = service.body["errors"].as_object().unwrap();
+    assert!(
+        errors
+            .values()
+            .any(|text| text == "Affected service is required.")
+    );
+}
+
+#[test]
+fn a_summary_past_255_characters_is_refused_under_summary_and_255_is_made() {
+    let mut world = World::mockup();
+    let create = |world: &mut World, count: usize| {
+        world.create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": "s".repeat(count)}}))
+    };
+    assert!(create(&mut world, 255).is_ok());
+    for count in [256, 300] {
+        let refused = create(&mut world, count).unwrap_err();
+        assert_eq!(refused.status, 400);
+        assert_eq!(
+            refused.body["errors"]["summary"],
+            json!("Summary must be less than 255 characters.")
+        );
+    }
+}
+
+#[test]
 fn create_checks_summary_then_screen_then_required() {
     let mut world = World::mockup();
     let blank = world
