@@ -153,6 +153,18 @@ fn a_table_travels_as_the_literal_lines_of_one_paragraph_between_its_neighbours(
 }
 
 #[test]
+fn an_image_keeps_its_title_its_marks_and_its_reference_form_as_typed() {
+    for source in [
+        "![a *b*](u \"title\")",
+        "![x](<a b.png>)",
+        "![x][r]\n\n[r]: u",
+    ] {
+        let first = source.lines().next().unwrap();
+        assert_eq!(doc(source)[0]["content"], json!([text(first)]), "{source}");
+    }
+}
+
+#[test]
 fn an_image_travels_as_its_literal_text_inside_its_paragraph() {
     assert_eq!(
         doc("see ![logo](a.png) here")[0]["content"],

@@ -40,11 +40,11 @@ impl Writer<'_> {
     fn block<'n>(&mut self, node: &'n AstNode<'n>) -> Option<Value> {
         let value = node.data.borrow().value.clone();
         match value {
-            NodeValue::Paragraph => Some(with_content("paragraph", &inlines(node))),
+            NodeValue::Paragraph => Some(with_content("paragraph", &inlines(node, &self.lines))),
             NodeValue::Heading(heading) => Some(json!({
                 "type": "heading",
                 "attrs": { "level": heading.level },
-                "content": inlines(node),
+                "content": inlines(node, &self.lines),
             })),
             NodeValue::List(list) => Some(self.list(node, &list)),
             NodeValue::BlockQuote => Some(json!({
@@ -83,7 +83,7 @@ impl Writer<'_> {
         for child in item.children() {
             let is_paragraph = matches!(child.data.borrow().value, NodeValue::Paragraph);
             let part = if is_paragraph {
-                inlines(child)
+                inlines(child, &self.lines)
             } else {
                 self.literal_inlines(child)
             };
@@ -150,13 +150,13 @@ fn code_block(info: &str, literal: &str) -> Value {
     block
 }
 
-fn inlines<'n>(node: &'n AstNode<'n>) -> Vec<Value> {
+fn inlines<'n>(node: &'n AstNode<'n>, lines: &[&str]) -> Vec<Value> {
     let mut out = Vec::new();
-    walk(node, &mut Vec::new(), &mut out);
+    walk(node, lines, &mut Vec::new(), &mut out);
     out
 }
 
-fn walk<'n>(parent: &'n AstNode<'n>, marks: &mut Vec<Value>, out: &mut Vec<Value>) {
+fn walk<'n>(parent: &'n AstNode<'n>, lines: &[&str], marks: &mut Vec<Value>, out: &mut Vec<Value>) {
     for node in parent.children() {
         let value = node.data.borrow().value.clone();
         match value {
@@ -170,21 +170,19 @@ fn walk<'n>(parent: &'n AstNode<'n>, marks: &mut Vec<Value>, out: &mut Vec<Value
                 marks.pop();
             }
             NodeValue::HtmlInline(html) => push_text(out, &html, marks),
-            NodeValue::Image(link) => {
-                let alt = plain_text(node);
-                push_text(out, &format!("![{alt}]({})", link.url), marks);
-            }
-            NodeValue::Emph(_) => marked(node, "em", None, marks, out),
-            NodeValue::Strong(_) => marked(node, "strong", None, marks, out),
-            NodeValue::Strikethrough(_) => marked(node, "strike", None, marks, out),
-            NodeValue::Link(link) => marked(node, "link", Some(&link.url), marks, out),
-            _ => walk(node, marks, out),
+            NodeValue::Image(_) => push_source(out, node, lines, marks),
+            NodeValue::Emph(_) => marked(node, lines, "em", None, marks, out),
+            NodeValue::Strong(_) => marked(node, lines, "strong", None, marks, out),
+            NodeValue::Strikethrough(_) => marked(node, lines, "strike", None, marks, out),
+            NodeValue::Link(link) => marked(node, lines, "link", Some(&link.url), marks, out),
+            _ => walk(node, lines, marks, out),
         }
     }
 }
 
 fn marked<'n>(
     node: &'n AstNode<'n>,
+    lines: &[&str],
     kind: &str,
     href: Option<&str>,
     marks: &mut Vec<Value>,
@@ -194,18 +192,31 @@ fn marked<'n>(
         Some(href) => json!({ "type": kind, "attrs": { "href": href } }),
         None => json!({ "type": kind }),
     });
-    walk(node, marks, out);
+    walk(node, lines, marks, out);
     marks.pop();
 }
 
-fn plain_text<'n>(node: &'n AstNode<'n>) -> String {
-    node.descendants()
-        .filter_map(|child| match &child.data.borrow().value {
-            NodeValue::Text(text) => Some(text.to_string()),
-            NodeValue::Code(code) => Some(code.literal.clone()),
-            _ => None,
-        })
-        .collect()
+fn push_source<'n>(out: &mut Vec<Value>, node: &'n AstNode<'n>, lines: &[&str], marks: &[Value]) {
+    let span = node.data.borrow().sourcepos;
+    for number in span.start.line..=span.end.line {
+        let Some(line) = lines.get(number.saturating_sub(1)) else {
+            continue;
+        };
+        let from = if number == span.start.line {
+            span.start.column.saturating_sub(1)
+        } else {
+            0
+        };
+        let to = if number == span.end.line {
+            span.end.column
+        } else {
+            line.len()
+        };
+        if number > span.start.line {
+            out.push(json!({ "type": "hardBreak" }));
+        }
+        push_text(out, line.get(from..to).unwrap_or(line), marks);
+    }
 }
 
 fn push_text(out: &mut Vec<Value>, text: &str, marks: &[Value]) {
