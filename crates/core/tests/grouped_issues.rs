@@ -8,7 +8,7 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
     group_names, group_views, issues_view, requests_to, row_keys, select_project, shown_rows,
-    signed_in_to, sorted_row_keys, toolbar_view,
+    signed_in_to, signed_in_to_case1_with_a_triage_task, sorted_row_keys, toolbar_view,
 };
 
 mod support;
@@ -217,12 +217,7 @@ fn a_blocked_status_the_read_hides_groups_between_to_do_and_done() {
 #[test]
 fn team_managed_backlog_and_to_do_are_two_groups_of_one_category() {
     let fake = FakeJira::mockup_world();
-    fake.with_world(|world| {
-        world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
-    });
-    let harness = signed_in_to(&fake);
-    select_project(&harness, "CASE1");
-    harness.settle();
+    let harness = signed_in_to_case1_with_a_triage_task(&fake);
     let groups = group_views(&harness);
     let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
     let backlog = names.iter().position(|name| *name == "Backlog").unwrap();

@@ -236,6 +236,16 @@ pub fn signed_in_to(fake: &FakeJira) -> CoreHarness {
     harness
 }
 
+pub fn signed_in_to_case1_with_a_triage_task(fake: &FakeJira) -> CoreHarness {
+    fake.with_world(|world| {
+        world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
+    });
+    let harness = signed_in_to(fake);
+    select_project(&harness, "CASE1");
+    harness.settle();
+    harness
+}
+
 pub fn requests_to(fake: &FakeJira, call: Call) -> Vec<Recorded> {
     fake.requests()
         .into_iter()

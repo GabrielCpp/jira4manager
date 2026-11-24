@@ -11,7 +11,8 @@ use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{
-    issues_view, row_keys, select_project, shown_rows, signed_in, signed_in_to, toolbar_view,
+    issues_view, row_keys, shown_rows, signed_in, signed_in_to,
+    signed_in_to_case1_with_a_triage_task, toolbar_view,
 };
 
 fn counts(fake: &FakeJira) -> Vec<usize> {
@@ -386,12 +387,7 @@ fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() 
 
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "value-mix=CASE").unwrap();
-    fake.with_world(|world| {
-        world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
-    });
-    let harness = signed_in_to(&fake);
-    select_project(&harness, "CASE1");
-    harness.settle();
+    let harness = signed_in_to_case1_with_a_triage_task(&fake);
     assert_each_count_is_the_rows_it_shows(&harness);
 }
 
