@@ -104,6 +104,87 @@ fn a_task_list_marks_each_task() {
     assert_eq!(plain_lines(&doc(&json!([tasks]))), ["- write", "- ship"]);
 }
 
+fn list(kind: &str, items: &[Value]) -> Value {
+    json!({ "type": kind, "content": items })
+}
+
+fn task(kind: &str, content: &[Value]) -> Value {
+    json!({ "type": kind, "attrs": { "state": "TODO" }, "content": content })
+}
+
+#[test]
+fn an_item_starts_with_one_marker_whatever_its_first_blocks_are() {
+    let deep = list("bulletList", &[item(&[paragraph(&[text("deep")])])]);
+    let tasks = list("taskList", &[task("taskItem", &[text("deep")])]);
+    let code = json!({ "type": "codeBlock", "content": [text("a\nb")] });
+    let hard_break = json!({ "type": "hardBreak" });
+    let empty = paragraph(&[]);
+    let blank = paragraph(&[text("  ")]);
+    let after = paragraph(&[text("after")]);
+    let image = json!({ "type": "mediaSingle", "content": [{ "type": "media" }] });
+    let bullets: Vec<(Vec<Value>, Vec<&str>)> = vec![
+        (vec![], vec![]),
+        (vec![empty.clone()], vec![]),
+        (vec![empty.clone(), deep.clone()], vec!["- deep"]),
+        (vec![blank.clone(), deep.clone()], vec!["- deep"]),
+        (
+            vec![empty.clone(), blank.clone(), deep.clone()],
+            vec!["- deep"],
+        ),
+        (
+            vec![
+                empty.clone(),
+                list("bulletList", &[item(&[empty.clone(), deep.clone()])]),
+            ],
+            vec!["- deep"],
+        ),
+        (vec![empty.clone(), tasks], vec!["- deep"]),
+        (vec![image, deep.clone()], vec!["- deep"]),
+        (vec![deep.clone()], vec!["- deep"]),
+        (vec![deep.clone(), after.clone()], vec!["- deep", "after"]),
+        (
+            vec![empty.clone(), deep.clone(), after.clone()],
+            vec!["- deep", "after"],
+        ),
+        (vec![empty.clone(), blank, after], vec!["- after"]),
+        (vec![code.clone()], vec!["- a", "b"]),
+        (vec![empty.clone(), code], vec!["- a", "b"]),
+        (
+            vec![json!({ "type": "codeBlock" }), deep.clone()],
+            vec!["- deep"],
+        ),
+        (vec![paragraph(&[text("- typed")])], vec!["- - typed"]),
+    ];
+    for (blocks, lines) in bullets {
+        for kind in ["bulletList", "orderedList"] {
+            let content = json!([list(kind, &[item(&blocks)])]);
+            assert_eq!(plain_lines(&doc(&content)), lines, "{content}");
+        }
+    }
+
+    let tasks: Vec<(Value, Vec<&str>)> = vec![
+        (task("taskItem", &[]), vec![]),
+        (task("taskItem", &[text("  ")]), vec![]),
+        (
+            task("taskItem", &[hard_break.clone(), text("a")]),
+            vec!["- a"],
+        ),
+        (
+            task("taskItem", &[text("a"), hard_break, text("b")]),
+            vec!["- a", "b"],
+        ),
+        (task("decisionItem", &[text("a")]), vec!["- a"]),
+        (
+            task("blockTaskItem", &[empty, paragraph(&[text("a")])]),
+            vec!["- a"],
+        ),
+    ];
+    for (node, lines) in tasks {
+        let content = json!([list("taskList", &[node])]);
+        assert_eq!(plain_lines(&doc(&content)), lines, "{content}");
+    }
+}
+
 #[test]
 fn a_panel_a_quote_and_table_cells_give_the_text_inside() {
     let panel = json!({ "type": "panel", "content": [paragraph(&[text("note")])] });
