@@ -193,6 +193,56 @@ fn the_list_marks_the_current_value_and_none_clears_an_optional_field(cx: &mut T
     assert_eq!(ui.node(&id).role, Role::ComboBox);
 }
 
+fn group_options(ui: &mut Ui<'_>, name: &str) -> Vec<(String, String, bool)> {
+    let prefix = format!("create-field-{}-option-", field_id(ui, name));
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with(&prefix))
+        .map(|node| {
+            let chosen = node.selected || node.toggled == Some(true);
+            (node.id, node.label, chosen)
+        })
+        .collect()
+}
+
+fn chosen_labels(ui: &mut Ui<'_>, name: &str) -> Vec<String> {
+    group_options(ui, name)
+        .into_iter()
+        .filter(|(_, _, chosen)| *chosen)
+        .map(|(_, label, _)| label)
+        .collect()
+}
+
+fn click_option(ui: &mut Ui<'_>, name: &str, label: &str) {
+    let id = group_options(ui, name)
+        .into_iter()
+        .find(|(_, option, _)| option == label)
+        .unwrap()
+        .0;
+    ui.click(&id);
+}
+
+#[gpui::test]
+fn a_radio_chooses_one_value_and_a_checkbox_ticks_only_its_own_box(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.click("project-OPS");
+    open_as(&mut ui, "Story");
+    assert_eq!(chosen_labels(&mut ui, "Escalation"), ["Routine"]);
+    click_option(&mut ui, "Escalation", "Urgent");
+    assert_eq!(chosen_labels(&mut ui, "Escalation"), ["Urgent"]);
+    ui.press("escape");
+
+    ui.click("project-CASE1");
+    open_as(&mut ui, "Bug");
+    assert_eq!(chosen_labels(&mut ui, "Browsers"), Vec::<String>::new());
+    click_option(&mut ui, "Browsers", "Chrome");
+    assert_eq!(chosen_labels(&mut ui, "Browsers"), ["Chrome"]);
+    click_option(&mut ui, "Browsers", "Firefox");
+    assert_eq!(chosen_labels(&mut ui, "Browsers"), ["Chrome", "Firefox"]);
+    click_option(&mut ui, "Browsers", "Chrome");
+    assert_eq!(chosen_labels(&mut ui, "Browsers"), ["Firefox"]);
+}
+
 #[gpui::test]
 fn a_multi_list_ticks_under_the_highlight_stays_open_and_shows_every_tick(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
