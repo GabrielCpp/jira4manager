@@ -696,12 +696,44 @@ fn marks_and_the_browser_action_are_accessible_in_both_themes(cx: &mut TestAppCo
         ui.click("create-submit");
         let mark = ui.node(&mark_id(&severity));
         assert_eq!(mark.role, Role::Alert);
-        assert_ne!(mark.label, "");
+        assert_eq!(mark.label, SEVERITY_LINE);
         assert!(mark.scope.contains(&format!("create-field-{severity}")));
         let summary = ui.node("create-mark");
+        assert_eq!(summary.role, Role::Alert);
         assert!(summary.scope.contains(&"create-summary-field".to_owned()));
         assert!(ui.node("create-summary").invalid);
+        assert!(ui.node(&format!("create-field-{severity}-picker")).invalid);
         assert_eq!(ui.node("create-error").role, Role::Alert);
+        ui.assert_unique_ids();
+
+        ui.focus_node("create-summary");
+        ui.type_text("Login fails on Safari");
+        choose_severity(&mut ui);
+        fake.fail_next(
+            Call::CreateIssue,
+            status_400(
+                &[],
+                &[
+                    (&severity, "Option id '10' is not valid."),
+                    ("description", "Description is not valid."),
+                ],
+            ),
+        );
+        ui.click("create-submit");
+        let refused = ui.node(&mark_id(&severity));
+        assert_eq!(refused.role, Role::Alert);
+        assert_eq!(refused.label, "Option id '10' is not valid.");
+        assert!(refused.scope.contains(&format!("create-field-{severity}")));
+        assert!(ui.node(&format!("create-field-{severity}-picker")).invalid);
+        let description = ui.node("create-description-mark");
+        assert_eq!(description.role, Role::Alert);
+        assert_eq!(description.label, "Description is not valid.");
+        assert!(
+            description
+                .scope
+                .contains(&"create-description-field".to_owned())
+        );
+        assert!(ui.node("create-description").invalid);
         ui.assert_unique_ids();
         ui.press("escape");
     }
@@ -709,12 +741,64 @@ fn marks_and_the_browser_action_are_accessible_in_both_themes(cx: &mut TestAppCo
     for mode in THEMES {
         theme(&mut ui, mode);
         open_as(&mut ui, "Bug");
+        let service = field_id(&mut ui, "Affected service");
         let submit = ui.node("create-submit");
         assert_eq!(submit.role, Role::Button);
         assert_eq!(submit.label, strings::CREATE_IN_BROWSER);
+        let stop = ui.node(&format!("create-field-{service}-stop"));
+        assert_eq!(stop.role, Role::Status);
+        assert_eq!(
+            stop.label,
+            "Affected service is required on a Bug in OPS, and this app cannot fill it"
+        );
+        assert!(stop.scope.contains(&format!("create-field-{service}")));
+
+        ui.type_text("Backups stop at night");
+        ui.rig.opener.refuse(true);
+        ui.click("create-submit");
+        ui.settle();
+        let error = ui.node("create-error");
+        assert_eq!(error.role, Role::Alert);
+        assert_eq!(error.label, copy::BROWSER_NOT_OPENED);
+        ui.rig.opener.refuse(false);
         ui.assert_unique_ids();
         ui.press("escape");
     }
+}
+
+#[gpui::test]
+fn a_refusal_is_recovered_from_the_keyboard_alone(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Bug");
+    let severity = field_id(&mut ui, "Severity");
+    let picker_id = format!("create-field-{severity}-picker");
+    ui.focus_node("create-summary");
+    ui.type_text("Login fails on Safari");
+    ui.press("ctrl-enter");
+    assert_eq!(ui.focused_id().as_deref(), Some(picker_id.as_str()));
+    ui.press("down");
+    ui.press("enter");
+    fake.fail_next(
+        Call::CreateIssue,
+        status_400(&[], &[(&severity, "Option id '10' is not valid.")]),
+    );
+
+    ui.press("ctrl-enter");
+
+    assert_eq!(creates(&ui), 1);
+    assert_eq!(
+        ui.node(&mark_id(&severity)).label,
+        "Option id '10' is not valid."
+    );
+    assert!(ui.node(&picker_id).invalid);
+    assert_eq!(ui.focused_id().as_deref(), Some(picker_id.as_str()));
+
+    ui.press("ctrl-enter");
+
+    assert_eq!(creates(&ui), 2);
+    assert!(!ui.has("create-dialog"));
+    assert!(created_key(&mut ui).starts_with("CASE-"));
 }
 
 #[gpui::test]
