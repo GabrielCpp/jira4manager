@@ -8,7 +8,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{EmptyLine, ParagraphView, PropertiesView, PropertyRow, Reading};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::assets::LOCK_ICON;
+use crate::assets::lock_icon;
 use crate::views::send;
 use crate::widgets::{button, chip, note, region};
 use crate::{a11y, strings};
@@ -48,7 +48,7 @@ fn value_of(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> 
                 button(&format!("{id}-lock"), &label)
                     .text(&shown(&row.value))
                     .ghost()
-                    .mark(LOCK_ICON)
+                    .mark(&lock_icon())
                     .on_click(send(
                         handle,
                         Intent::OpenInBrowser {

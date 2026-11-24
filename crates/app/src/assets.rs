@@ -1,22 +1,30 @@
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
+use gpui_kit_assets::IconName;
 
-pub const LOCK_ICON: &str = "icons/lock.svg";
+gpui_kit_assets::icon_assets!(ExtraIcons, [Lock]);
 
-const LOCK_SVG: &[u8] = include_bytes!("../assets/lock.svg");
+#[must_use]
+pub fn lock_icon() -> SharedString {
+    IconName::Lock.path()
+}
 
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == LOCK_ICON {
-            return Ok(Some(Cow::Borrowed(LOCK_SVG)));
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
         }
         gpui_kit_assets::Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        gpui_kit_assets::Assets.list(path)
+        let mut paths = gpui_kit_assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
     }
 }
