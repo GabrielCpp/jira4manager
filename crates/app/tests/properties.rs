@@ -9,7 +9,7 @@ use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
 use jira_api::parse_jira_time;
 use serde_json::{Value, json};
-use support::dated::with_date_times;
+use support::screen_fields::{with_date_times, with_texts};
 use support::{
     Setup, TOKEN, Ui, assert_no_token, created, none, property_labels, screen_field, some,
 };
@@ -625,6 +625,37 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
         let line = format!("paragraph-{criteria_id}-line-{at}");
         assert_eq!(ui.label(&line), format!("Line {at}"));
     }
+    assert_inside_the_column(&mut ui);
+    assert_j_moves_from(&mut ui, &story);
+}
+
+#[gpui::test]
+fn eighty_fields_a_long_value_and_a_long_paragraph_stay_inside_the_pane(cx: &mut TestAppContext) {
+    let long_text = "OPS-4412 ".repeat(222) + "OP";
+    let texts: Vec<(String, String)> = (0..80)
+        .map(|at| {
+            let text = if at == 40 {
+                long_text.clone()
+            } else {
+                format!("Value {at}")
+            };
+            (format!("customfield_9{at:04}"), text)
+        })
+        .collect();
+    let (fake, [_, story]) = full_screens("OPS-1");
+    let criteria_id = screen_field(&fake, &story, "Acceptance criteria");
+    let rig = Setup::new().jira(&fake).start();
+    let mut ui = with_texts(rig, &texts).open(cx);
+    ui.sign_in();
+    ui.resize(1280., 800.);
+    ui.open_issue(&story);
+    assert_eq!(property_labels(&mut ui).len(), 13 + 80);
+    assert_eq!(
+        ui.label("prop-customfield_90040"),
+        copy::property_label("customfield_90040", &long_text)
+    );
+    let last = format!("paragraph-{criteria_id}-line-{}", PARAGRAPH_LINES - 1);
+    assert_eq!(ui.label(&last), format!("Line {}", PARAGRAPH_LINES - 1));
     assert_inside_the_column(&mut ui);
     assert_j_moves_from(&mut ui, &story);
 }

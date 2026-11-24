@@ -9,30 +9,58 @@ use jira_api::{
     IssueStatus, IssueType, JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage,
     Sprint, Transition, TypeStatuses,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::Rig;
 
+const FIELD_TYPE: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
+
 #[derive(Clone)]
-struct DatedJira {
+struct ExtendedJira {
     inner: FakeJira,
-    date_times: Vec<(String, String)>,
+    added: Vec<(EditField, Value)>,
 }
 
-impl JiraConnector for DatedJira {
+impl JiraConnector for ExtendedJira {
     fn connect(&self, _: &Credentials) -> Arc<dyn JiraApi> {
         Arc::new(self.clone())
     }
 }
 
+fn custom_field(id: &str, kind: &str, custom: &str) -> EditField {
+    EditField {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        schema: FieldSchema {
+            custom: Some(format!("{FIELD_TYPE}{custom}")),
+            kind: Some(kind.to_owned()),
+            ..FieldSchema::default()
+        },
+    }
+}
+
 #[must_use]
-pub fn with_date_times(mut rig: Rig, date_times: &[(&str, &str)]) -> Rig {
-    let jira = DatedJira {
+pub fn with_date_times(rig: Rig, date_times: &[(&str, &str)]) -> Rig {
+    let added = date_times
+        .iter()
+        .map(|(id, at)| (custom_field(id, "datetime", "datetime"), json!(at)))
+        .collect();
+    with_added(rig, added)
+}
+
+#[must_use]
+pub fn with_texts(rig: Rig, texts: &[(String, String)]) -> Rig {
+    let added = texts
+        .iter()
+        .map(|(id, text)| (custom_field(id, "string", "textfield"), json!(text)))
+        .collect();
+    with_added(rig, added)
+}
+
+fn with_added(mut rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
+    let jira = ExtendedJira {
         inner: rig.jira.clone(),
-        date_times: date_times
-            .iter()
-            .map(|(id, at)| ((*id).to_owned(), (*at).to_owned()))
-            .collect(),
+        added,
     };
     rig.handle = Rc::new(Core::start(Ports {
         connector: Arc::new(jira),
@@ -46,22 +74,12 @@ pub fn with_date_times(mut rig: Rig, date_times: &[(&str, &str)]) -> Rig {
 }
 
 #[async_trait]
-impl JiraApi for DatedJira {
+impl JiraApi for ExtendedJira {
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
         let mut detail = self.inner.read_issue(key).await?;
-        for (id, at) in &self.date_times {
-            detail.editmeta.fields.push(EditField {
-                id: id.clone(),
-                name: id.clone(),
-                schema: FieldSchema {
-                    custom: Some(
-                        "com.atlassian.jira.plugin.system.customfieldtypes:datetime".to_owned(),
-                    ),
-                    kind: Some("datetime".to_owned()),
-                    ..FieldSchema::default()
-                },
-            });
-            detail.fields.values.insert(id.clone(), json!(at));
+        for (field, value) in &self.added {
+            detail.editmeta.fields.push(field.clone());
+            detail.fields.values.insert(field.id.clone(), value.clone());
         }
         Ok(detail)
     }
