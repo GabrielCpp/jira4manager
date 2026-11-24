@@ -650,6 +650,27 @@ fn a_supported_row_takes_no_focus_and_adds_no_request(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_click_on_a_supported_field_opens_nothing_and_sends_nothing(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    ui.rig.opener.refuse(true);
+    let before = ui.rig.jira.requests().len();
+    let message = ui.message();
+    for target in [
+        "prop-priority".to_owned(),
+        "prop-labels-chip-0".to_owned(),
+        format!("paragraph-{}-line-0", story.criteria),
+    ] {
+        ui.pointer_click_id(&target);
+        assert_eq!(ui.rig.opener.attempts(), Vec::<String>::new(), "{target}");
+        assert_eq!(ui.message(), message, "{target}");
+        assert!(!ui.has("message-dismiss"), "{target}");
+        assert_eq!(ui.rig.jira.requests().len(), before, "{target}");
+    }
+}
+
+#[gpui::test]
 fn fields_outside_the_edit_screen_never_show(cx: &mut TestAppContext) {
     let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
     ui.click("empty-fields");
