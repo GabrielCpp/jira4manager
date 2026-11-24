@@ -3,8 +3,8 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira};
-use jira_api::{FieldError, JiraError};
+use jira_api::JiraError;
+use jira_api::fake::{Call, FakeJira, status_400};
 use support::{
     THEMES, Ui, assert_no_token, choose, click_option, created_key, creates, field_id, open_as,
     open_list, theme,
@@ -16,20 +16,6 @@ const SEVERITY_LINE: &str = "CASE requires Severity on a Bug";
 
 fn mark_id(field: &str) -> String {
     format!("create-field-{field}-mark")
-}
-
-fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
-    JiraError::Status {
-        code: 400,
-        messages: messages.iter().map(|text| (*text).to_owned()).collect(),
-        fields: fields
-            .iter()
-            .map(|(id, text)| FieldError {
-                id: (*id).to_owned(),
-                text: (*text).to_owned(),
-            })
-            .collect(),
-    }
 }
 
 fn bug_with_summary(ui: &mut Ui<'_>) {

@@ -1,5 +1,5 @@
-use jira_api::fake::World;
-use jira_api::{CreateField, FieldError, IssueType, JiraError};
+use jira_api::fake::{World, status_400};
+use jira_api::{CreateField, IssueType, JiraError};
 use serde_json::{Value, json};
 
 use super::create::{
@@ -110,20 +110,6 @@ fn describe(model: &mut AppModel, text: &str) {
 
 fn target(view: &CreateView) -> Option<&str> {
     view.focus.as_ref().map(|(_, target)| target.as_str())
-}
-
-fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
-    JiraError::Status {
-        code: 400,
-        messages: messages.iter().map(|text| (*text).to_owned()).collect(),
-        fields: fields
-            .iter()
-            .map(|(id, text)| FieldError {
-                id: (*id).to_owned(),
-                text: (*text).to_owned(),
-            })
-            .collect(),
-    }
 }
 
 fn marked(model: &AppModel, id: &str) -> Option<String> {

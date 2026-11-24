@@ -21,6 +21,21 @@ pub mod world;
 
 pub use world::{Answer, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, World};
 
+#[must_use]
+pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
+    JiraError::Status {
+        code: 400,
+        messages: messages.iter().map(|text| (*text).to_owned()).collect(),
+        fields: fields
+            .iter()
+            .map(|(id, text)| FieldError {
+                id: (*id).to_owned(),
+                text: (*text).to_owned(),
+            })
+            .collect(),
+    }
+}
+
 const NEVER: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
