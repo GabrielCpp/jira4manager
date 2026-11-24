@@ -85,8 +85,8 @@ fn grouped_row_shows_labels_epic_chip_avatar_and_age(cx: &mut TestAppContext) {
         ui.row_label("CASE-4"),
         "CASE-4 Route cases to the review queue In Review"
     );
-    assert_eq!(ui.label("issue-CASE-4-label-0"), "alpha");
-    assert_eq!(ui.label("issue-CASE-4-label-1"), "beta");
+    assert_eq!(ui.label("issue-CASE-4-label-0"), "Filter by label alpha");
+    assert_eq!(ui.label("issue-CASE-4-label-1"), "Filter by label beta");
     assert!(!ui.has("issue-CASE-4-label-2"));
     let chip = ui.node("issue-CASE-4-epic");
     assert_eq!(chip.label, "Case intake overhaul");

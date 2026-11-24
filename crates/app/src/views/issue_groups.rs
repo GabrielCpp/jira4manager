@@ -11,7 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
-use crate::widgets::{header, note, quiet_text, region, row, tip};
+use crate::widgets::{button, header, note, quiet_text, region, row, tip};
 
 #[derive(Clone)]
 pub enum Entry {
@@ -134,6 +134,25 @@ fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
         .text_xs()
 }
 
+fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>) -> impl IntoElement {
+    let name = format!("{} {text}", strings::FILTER_BY_LABEL);
+    let intent = Intent::TickLabel {
+        label: text.to_owned(),
+    };
+    let tick = send(handle, intent);
+    div()
+        .debug_selector(|| id.to_owned())
+        .child(
+            button(id, &name)
+                .text(text)
+                .ghost()
+                .on_click(move |window, app| {
+                    app.stop_propagation();
+                    tick(window, app);
+                }),
+        )
+}
+
 fn avatar(item: &RowView, cx: &App) -> gpui::Stateful<Div> {
     let id = format!("issue-{}-assignee", item.key);
     let theme = cx.theme();
@@ -182,7 +201,7 @@ fn render_row(item: &RowView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEle
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();
     for (at, text) in item.labels.iter().enumerate() {
-        meta = meta.child(chip(&format!("{id}-label-{at}"), text, cx));
+        meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle));
     }
     if let Some(epic) = &item.epic {
         let epic_id = format!("{id}-epic");

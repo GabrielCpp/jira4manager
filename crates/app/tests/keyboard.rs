@@ -26,6 +26,11 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
             "issues-type-10100",
             "issues-type-10101",
             "issues-type-10102",
+            "issues-pill-epic",
+            "issues-pill-label",
+            "issues-pill-assignee",
+            "issues-pill-priority",
+            "issues-pill-status",
             "issues-filter-text",
             "issue-list",
         ]

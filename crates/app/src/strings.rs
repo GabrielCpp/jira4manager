@@ -34,3 +34,5 @@ pub const EXPANDED: &str = "expanded";
 pub const COLLAPSED: &str = "collapsed";
 pub const FILTERS: &str = "Filters";
 pub const FILTER_KEY_HINT: &str = "/";
+pub const LABEL_MODE: &str = "Label match";
+pub const FILTER_BY_LABEL: &str = "Filter by label";

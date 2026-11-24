@@ -78,13 +78,16 @@ fn one_row_is_selected_and_the_next_key_moves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_row_click_highlights_and_opens_and_a_chip_click_does_nothing(cx: &mut TestAppContext) {
+fn a_row_click_highlights_and_opens_and_a_chip_click_leaves_the_highlight_and_the_pane(
+    cx: &mut TestAppContext,
+) {
     let fake = FakeJira::mockup_world();
     fake.with_world(|world| {
         let epic = world.add_issue("CASE", "Epic", "Case intake overhaul", "To Do", "Medium");
         let issue = world.issue_mut("CASE-5").unwrap();
         issue.labels = vec!["alpha".into()];
         issue.parent = Some(epic);
+        world.issue_mut("CASE-3").unwrap().labels = vec!["alpha".into()];
     });
     let mut ui = Ui::signed_in_with(cx, &fake);
     clear_log(&ui);

@@ -35,6 +35,7 @@ pub struct Btn {
     selected: bool,
     disabled: bool,
     pending: bool,
+    text: Option<SharedString>,
     handler: Option<Handler>,
     target: Option<SharedString>,
     tab_index: Option<isize>,
@@ -51,6 +52,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         selected: false,
         disabled: false,
         pending: false,
+        text: None,
         handler: None,
         target: None,
         tab_index: None,
@@ -169,6 +171,18 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn expanded(self, expanded: bool) -> Self {
+        a11y::update(&self.id, |node| node.expanded = Some(expanded));
+        self
+    }
+
+    #[must_use]
+    pub fn text(mut self, text: &str) -> Self {
+        self.text = Some(SharedString::from(text.to_owned()));
+        self
+    }
+
+    #[must_use]
     pub fn label(mut self, label: &str) -> Self {
         self.label = SharedString::from(label.to_owned());
         a11y::update(&self.id, |node| label.clone_into(&mut node.label));
@@ -199,7 +213,7 @@ impl RenderOnce for Btn {
         );
         let mut button = Button::new(self.id.clone())
             .track_focus(&focus)
-            .label(self.label.clone())
+            .label(self.text.clone().unwrap_or_else(|| self.label.clone()))
             .accessibility_id(self.id.clone())
             .accessibility_label(self.label.clone())
             .disabled(self.disabled)

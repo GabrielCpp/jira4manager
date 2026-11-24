@@ -9,6 +9,7 @@ pub mod shell;
 pub mod sidebar;
 pub mod sign_in;
 pub mod status_picker;
+pub mod value_pills;
 
 use std::rc::Rc;
 

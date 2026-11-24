@@ -16,6 +16,7 @@ use crate::opener::Opener;
 use crate::views::count_tip::CountTip;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
+use crate::views::value_pills::{self, Pending};
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
@@ -31,6 +32,7 @@ pub struct Shell {
     filter_revision: Option<u64>,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    pending_focus: Pending,
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
@@ -79,6 +81,7 @@ impl Shell {
             filter_revision: None,
             focus,
             list_focus,
+            pending_focus: Pending::default(),
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
@@ -196,6 +199,17 @@ impl Shell {
         }
     }
 
+    fn resolve_pending_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.pending_focus.take() else {
+            return;
+        };
+        let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
+        let id = value_pills::target_id(target, pills);
+        if !a11y::focus(&id, window, cx) {
+            window.focus(&self.list_focus, cx);
+        }
+    }
+
     fn filters(&self) -> Option<&FilterBarView> {
         match &self.snapshot.screen {
             Screen::Main(main) => main.issues.as_ref().map(|issues| &issues.toolbar.filters),
@@ -233,6 +247,7 @@ impl Shell {
         }
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
+        self.resolve_pending_focus(window, cx);
         self.sync_rows();
         self.follow_highlight();
         cx.notify();
@@ -340,6 +355,7 @@ impl Shell {
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
+                        pending: &self.pending_focus,
                         list_focused: self.list_focus.is_focused(window),
                         count: CountControls {
                             focus: &self.count_focus,

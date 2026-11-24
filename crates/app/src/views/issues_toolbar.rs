@@ -11,6 +11,7 @@ use j4m_core::snapshot::{Indicator, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::views::value_pills::Pending;
 use crate::views::{issue_filters, send};
 use crate::widgets::{button, focus_ring, region, ring_color};
 
@@ -26,7 +27,7 @@ pub struct CountControls<'a> {
 pub fn render(
     toolbar: &ToolbarView,
     input: &Entity<InputState>,
-    list: &FocusHandle,
+    pending: &Pending,
     count: &CountControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -51,7 +52,7 @@ pub fn render(
     v_flex().gap_2().child(bar).child(issue_filters::render(
         &toolbar.filters,
         input,
-        list,
+        pending,
         handle,
         cx,
     ))

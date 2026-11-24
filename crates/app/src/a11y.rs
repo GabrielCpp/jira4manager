@@ -16,6 +16,7 @@ pub struct Node {
     pub selected: bool,
     pub invalid: bool,
     pub pending: bool,
+    pub expanded: Option<bool>,
     pub target: Option<String>,
     pub tooltip: Option<String>,
     pub scope: Vec<String>,
@@ -34,6 +35,7 @@ impl Node {
             selected: false,
             invalid: false,
             pending: false,
+            expanded: None,
             target: None,
             tooltip: None,
             scope: Vec::new(),
@@ -92,6 +94,21 @@ pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
             change(node);
         }
     });
+}
+
+pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
+    let window_id = window.window_handle().window_id();
+    let handle = STATE.with_borrow(|state| {
+        state
+            .nodes
+            .get(&window_id)
+            .and_then(|nodes| nodes.iter().find(|node| node.id == id))
+            .and_then(|node| node.focus.clone())
+    });
+    handle.is_some_and(|handle| {
+        window.focus(&handle, cx);
+        true
+    })
 }
 
 #[must_use]

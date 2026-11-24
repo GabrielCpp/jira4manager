@@ -65,7 +65,12 @@ fn filters_bar_offers_the_standard_types_in_jira_order_with_all_types_selected(
     );
     assert_eq!(ui.node("issues-type-all").role, Role::Button);
     for absent in ["Epic", "Sub-task"] {
-        assert!(ui.ids_labelled(absent).is_empty(), "{absent} is offered");
+        assert!(
+            ui.ids_labelled(absent)
+                .iter()
+                .all(|id| !id.starts_with("issues-type-")),
+            "{absent} is offered as a type"
+        );
     }
 }
 
@@ -291,7 +296,9 @@ fn filters_clear_shows_only_while_a_filter_is_active(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn filters_clear_restores_everything_but_show_done_and_focuses_the_list(cx: &mut TestAppContext) {
+fn filters_clear_restores_everything_but_show_done_and_focuses_the_epic_pill(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::signed_in(cx);
     ui.click("issues-show-done");
     choose(&mut ui, "Bug");
@@ -303,11 +310,11 @@ fn filters_clear_restores_everything_but_show_done_and_focuses_the_list(cx: &mut
     assert!(ui.node("issues-show-done").selected);
     assert!(!ui.has("issues-clear-filters"));
     assert_eq!(ui.rows().len(), 8);
-    assert_eq!(ui.focused_id().as_deref(), Some("issue-list"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-pill-epic"));
 }
 
 #[gpui::test]
-fn filters_the_filtered_empty_button_clears_and_focuses_the_list(cx: &mut TestAppContext) {
+fn filters_the_filtered_empty_button_clears_and_focuses_the_epic_pill(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.filter_typing("zzzz");
     assert_eq!(ui.label("issues-no-match"), copy::NO_MATCH);
@@ -316,7 +323,7 @@ fn filters_the_filtered_empty_button_clears_and_focuses_the_list(cx: &mut TestAp
     assert_eq!(sorted(ui.rows()), all_case_rows());
     assert_eq!(ui.filter_value(), "");
     assert!(!ui.has("issues-no-match"));
-    assert_eq!(ui.focused_id().as_deref(), Some("issue-list"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-pill-epic"));
 }
 
 #[gpui::test]
