@@ -93,6 +93,8 @@ pub struct Priority {
 pub struct ParentFields {
     #[serde(default)]
     pub summary: String,
+    #[serde(default)]
+    pub status: Option<Status>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

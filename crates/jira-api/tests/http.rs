@@ -267,7 +267,7 @@ async fn search_page_posts_the_open_issues_jql() {
 }
 
 #[tokio::test]
-async fn search_page_reads_the_parents_summary_when_jira_sends_it() {
+async fn search_page_reads_the_parents_summary_and_status_category_when_jira_sends_them() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/rest/api/3/search/jql"))
@@ -285,6 +285,21 @@ async fn search_page_reads_the_parents_summary_when_jira_sends_it() {
     let parent = page.issues[0].fields.parent.as_ref().unwrap();
     assert_eq!(parent.key, "CASE-1");
     assert_eq!(parent.fields.as_ref().unwrap().summary, "Case intake");
+    assert_eq!(category_of(parent), Some("indeterminate"));
+    let retired = page.issues[1].fields.parent.as_ref().unwrap();
+    assert_eq!(retired.key, "CASE-2");
+    assert_eq!(category_of(retired), Some("done"));
+}
+
+fn category_of(parent: &jira_api::ParentRef) -> Option<&str> {
+    parent
+        .fields
+        .as_ref()?
+        .status
+        .as_ref()?
+        .status_category
+        .as_ref()
+        .map(|category| category.key.as_str())
 }
 
 #[tokio::test]
