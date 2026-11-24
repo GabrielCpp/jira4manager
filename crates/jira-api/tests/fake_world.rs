@@ -2509,3 +2509,18 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
     );
     assert_eq!(fake.labels(None).await.unwrap(), Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn open_epics_come_by_project_then_number_not_by_text() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_epic(&fake, "CASE");
+    scenarios::with_epic(&fake, "CASE");
+    let types = fake.creatable_types("CASE").await.unwrap();
+    let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), Scope::OpenEpics);
+
+    let page = fake.search_page(&query, None).await.unwrap();
+
+    let keys: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["CASE-9", "CASE-10"]);
+}

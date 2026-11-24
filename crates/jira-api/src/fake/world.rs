@@ -1450,7 +1450,7 @@ impl World {
             OrderField::Updated => a.updated.cmp(&b.updated),
             OrderField::Created => a.id.cmp(&b.id),
             OrderField::Status => position(a).cmp(&position(b)).then(a.id.cmp(&b.id)),
-            OrderField::Key => a.key.cmp(&b.key),
+            OrderField::Key => key_order(&a.key).cmp(&key_order(&b.key)),
         };
         if order.descending { ord.reverse() } else { ord }
     }
@@ -2114,6 +2114,12 @@ impl World {
             "isLast": true,
         }))
     }
+}
+
+fn key_order(key: &str) -> (&str, u64) {
+    key.rsplit_once('-').map_or((key, 0), |(project, number)| {
+        (project, number.parse().unwrap_or(0))
+    })
 }
 
 const SPRINTS: [(u32, &str, &str, Option<&str>); 3] = [
