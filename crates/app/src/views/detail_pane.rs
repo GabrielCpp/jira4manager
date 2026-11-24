@@ -15,8 +15,8 @@ use crate::views::{issue_properties, send, status_picker};
 use crate::widgets::{button, note, region, region_of};
 use crate::{a11y, strings};
 
-const PROPERTIES_WIDTH: f32 = 220.;
-const PANE_WIDTH: f32 = 580.;
+const PROPERTIES_WIDTH: f32 = 300.;
+const PANE_WIDTH: f32 = 660.;
 
 struct Line {
     text: String,

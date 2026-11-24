@@ -40,16 +40,22 @@ fn value_of(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> 
     let id = row_id(row);
     if row.locked {
         let label = copy::locked_label(&row.name, &shown(&row.value));
-        return button(&format!("{id}-lock"), &label)
-            .text(&shown(&row.value))
-            .ghost()
-            .mark(LOCK_ICON)
-            .on_click(send(
-                handle,
-                Intent::OpenInBrowser {
-                    key: key.to_owned(),
-                },
-            ))
+        return div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                button(&format!("{id}-lock"), &label)
+                    .text(&shown(&row.value))
+                    .ghost()
+                    .mark(LOCK_ICON)
+                    .on_click(send(
+                        handle,
+                        Intent::OpenInBrowser {
+                            key: key.to_owned(),
+                        },
+                    )),
+            )
             .into_any_element();
     }
     match &row.value {
