@@ -1446,7 +1446,7 @@ fn create(
     for (name, value) in fields {
         let id = if matches!(
             *name,
-            "duedate" | "priority" | "description" | "environment"
+            "duedate" | "priority" | "description" | "environment" | "parent"
         ) || name.starts_with("customfield_")
         {
             (*name).to_owned()
@@ -2633,13 +2633,8 @@ fn assignable_people_resolve_the_project_from_an_issue_and_refuse_one_nobody_hol
     assert_eq!(neither.status, 404);
 }
 
-fn create_under(world: &mut World, project: &str, kind: &str, epic: &str) -> Value {
-    body(world.create_issue(&json!({"fields": {
-        "project": {"key": project},
-        "issuetype": {"name": kind},
-        "summary": format!("A {kind} under {epic}"),
-        "parent": {"key": epic},
-    }})))
+fn under(epic: &str) -> [(&str, Value); 1] {
+    [("parent", json!({"key": epic}))]
 }
 
 #[test]
@@ -2652,10 +2647,9 @@ fn a_child_of_every_standard_type_names_its_epic_in_both_project_styles() {
         ("CASE1", &portal, &["Story", "Task", "Bug"][..]),
     ] {
         for kind in kinds {
-            let created = create_under(&mut world, project, kind, epic);
-            let key = created["key"].as_str().unwrap();
-            let read = body(world.read_issue(key, Some("parent"), None));
-            assert_eq!(read["fields"]["parent"]["key"], json!(epic), "{kind}");
+            let key = created_key(&mut world, project, kind, &under(epic));
+            let fields = read_fields(&world, &key);
+            assert_eq!(fields["parent"]["key"], json!(epic), "{kind}");
         }
         let page = body(world.search(
             &format!("project = {project} AND parent = {epic}"),
@@ -2672,11 +2666,9 @@ fn a_child_of_a_done_epic_is_stored_with_that_parent_and_listed_under_it() {
     let mut world = World::mockup();
     let epic = world.add_issue("CASE", "Epic", "Retire the fax intake", "Done", "Low");
 
-    let created = create_under(&mut world, "CASE", "Story", &epic);
+    let key = created_key(&mut world, "CASE", "Story", &under(&epic));
 
-    let key = created["key"].as_str().unwrap();
-    let read = body(world.read_issue(key, Some("parent"), None));
-    let parent = &read["fields"]["parent"];
+    let parent = &read_fields(&world, &key)["parent"];
     assert_eq!(parent["key"], json!(epic));
     assert_eq!(
         parent["fields"]["status"]["statusCategory"]["key"],
@@ -2696,23 +2688,14 @@ fn an_epic_naming_a_parent_is_refused_under_parent_and_makes_nothing() {
     let mut world = World::mockup();
     let case = world.add_issue("CASE", "Epic", "Intake form v3", "To Do", "Medium");
     let portal = world.add_issue("CASE1", "Epic", "Portal sign-in", "To Do", "Medium");
-    let before = world.issues.len();
     for (project, epic) in [("CASE", &case), ("CASE1", &portal)] {
-        let refused = world
-            .create_issue(&json!({"fields": {
-                "project": {"key": project},
-                "issuetype": {"name": "Epic"},
-                "summary": "An epic under an epic",
-                "parent": {"key": epic},
-            }}))
-            .unwrap_err();
-
-        assert_eq!(refused.status, 400, "{project}");
-        assert_eq!(
-            refused.body["errors"]["parent"],
-            json!("Field 'parent' cannot be set. It is not on the appropriate screen, or unknown."),
-            "{project}"
+        refused_with(
+            &mut world,
+            project,
+            "Epic",
+            &under(epic),
+            "parent",
+            "Field 'parent' cannot be set. It is not on the appropriate screen, or unknown.",
         );
     }
-    assert_eq!(world.issues.len(), before);
 }
