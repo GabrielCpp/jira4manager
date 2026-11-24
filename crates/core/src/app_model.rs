@@ -895,6 +895,17 @@ impl AppModel {
             Intent::ChooseCreateType { id } => self.choose_create_type(&id),
             Intent::SetCreateSummary { text } => self.set_create_summary(text),
             Intent::SetCreateDescription { text } => self.set_create_description(text),
+            Intent::SetCreateFieldText { id, text } => self.set_create_field_text(&id, text),
+            Intent::ChooseCreateOption { id, option } => {
+                self.choose_create_option(&id, option.as_deref())
+            }
+            Intent::ToggleCreateOption { id, option } => self.toggle_create_option(&id, &option),
+            Intent::OpenCreateList { id } => self.open_create_list(&id),
+            Intent::CloseCreateList => self.close_create_list(),
+            Intent::SetCreateListSearch { text } => self.set_create_list_search(text),
+            Intent::MoveCreateListHighlight { down } => self.move_create_list_highlight(down),
+            Intent::ChooseCreateListHighlight => self.choose_create_list_highlight(),
+            Intent::ChooseCreateListRow { token } => self.choose_create_list_row(&token),
             Intent::SubmitCreate => self.submit_create(),
             Intent::RetryCreateRead => self.retry_create_read(),
             Intent::OpenCreated { key } => self.open_created(&key),
@@ -1366,6 +1377,7 @@ impl AppModel {
 }
 
 mod create;
+mod create_fields;
 mod issues;
 mod pills;
 

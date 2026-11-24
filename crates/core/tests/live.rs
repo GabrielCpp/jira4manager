@@ -88,6 +88,7 @@ fn the_sandbox_answers_the_create_questions() {
             type_id: task.id.clone(),
             summary: "j4m live create check".to_owned(),
             description: adf::from_markdown("Created by the live check"),
+            values: Vec::new(),
         }))
         .unwrap();
     let landed = runtime.block_on(api.read_status(&created.key)).unwrap();

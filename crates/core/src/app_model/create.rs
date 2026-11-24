@@ -3,10 +3,10 @@ use jira_api::{
     TypeStatuses, format_jira_time,
 };
 
-use super::{AppModel, Cmd, Place};
+use super::{AppModel, Cmd, Place, create_fields};
 use crate::copy;
-use crate::snapshot::{CreateView, FieldList, FieldRow, Submit, TypeOption};
-use crate::state::create::{CreateDialog, Load, Phase, board_kind};
+use crate::snapshot::{CreateView, Submit, TypeOption};
+use crate::state::create::{CreateDialog, Load, Phase, SUMMARY_TARGET, board_kind};
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
 
@@ -168,8 +168,75 @@ impl AppModel {
         }]
     }
 
-    pub(super) fn set_create_summary(&mut self, text: String) -> Vec<Cmd> {
+    fn editing_create(&mut self) -> Option<&mut CreateDialog> {
+        self.create.as_mut().filter(|dialog| !dialog.sending())
+    }
+
+    pub(super) fn set_create_field_text(&mut self, id: &str, text: String) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.set_text(id, text);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn choose_create_option(&mut self, id: &str, option: Option<&str>) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.choose(id, option);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn toggle_create_option(&mut self, id: &str, option: &str) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.toggle(id, option);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn open_create_list(&mut self, id: &str) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.open_list(id);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn close_create_list(&mut self) -> Vec<Cmd> {
         if let Some(dialog) = self.create.as_mut() {
+            dialog.close_list();
+        }
+        Vec::new()
+    }
+
+    pub(super) fn set_create_list_search(&mut self, text: String) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.set_list_search(text);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn move_create_list_highlight(&mut self, down: bool) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.move_list_highlight(down);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn choose_create_list_highlight(&mut self) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.choose_highlighted();
+        }
+        Vec::new()
+    }
+
+    pub(super) fn choose_create_list_row(&mut self, token: &str) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
+            dialog.choose_row(token);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn set_create_summary(&mut self, text: String) -> Vec<Cmd> {
+        if let Some(dialog) = self.editing_create() {
             dialog.summary = text;
             dialog.marked = false;
         }
@@ -177,7 +244,7 @@ impl AppModel {
     }
 
     pub(super) fn set_create_description(&mut self, text: String) -> Vec<Cmd> {
-        if let Some(dialog) = self.create.as_mut() {
+        if let Some(dialog) = self.editing_create() {
             dialog.description = text;
         }
         Vec::new()
@@ -191,15 +258,26 @@ impl AppModel {
         if !dialog.can_create() {
             return Vec::new();
         }
-        if dialog.summary.trim().is_empty() {
-            dialog.marked = true;
+        dialog.close_list();
+        let blank = dialog.summary.trim().is_empty();
+        let marks = dialog.check();
+        if blank || !marks.is_empty() {
+            let target = if blank {
+                SUMMARY_TARGET.to_owned()
+            } else {
+                marks.first().map(|(id, _)| id.clone()).unwrap_or_default()
+            };
+            dialog.marked = blank;
+            dialog.marks = marks.into_iter().collect();
             dialog.phase = Phase::Idle;
+            dialog.ask_focus(&target);
             return Vec::new();
         }
         let Some(issue) = dialog.request() else {
             return Vec::new();
         };
         dialog.marked = false;
+        dialog.marks.clear();
         dialog.phase = Phase::Sending(Box::new(issue.clone()));
         vec![Cmd::CreateIssue {
             epoch,
@@ -311,20 +389,10 @@ impl AppModel {
                 .then(|| copy::offers_no_standard_type(&dialog.project_key)),
             loading: dialog.loading(),
             load_error: dialog.load_error().map(str::to_owned),
-            fields: dialog
-                .header()
-                .zip(dialog.rows())
-                .map(|(header, rows)| FieldList {
-                    header,
-                    rows: rows
-                        .into_iter()
-                        .map(|field| FieldRow {
-                            id: field.field_id.clone(),
-                            name: field.name.clone(),
-                            required: field.required,
-                        })
-                        .collect(),
-                }),
+            fields: create_fields::field_list(dialog),
+            list: create_fields::list_view(dialog),
+            values_revision: dialog.values_revision,
+            focus: dialog.focus.clone(),
             description_visible: dialog.description_visible(),
             mark: dialog.mark_text(),
             landing: dialog.landing(),
@@ -365,7 +433,7 @@ fn created_row(
                 status_category: None,
             }),
             issuetype: Some(kind),
-            priority: None,
+            priority: dialog.sent_priority(sent),
             assignee: None,
             parent: None,
             labels: Vec::new(),

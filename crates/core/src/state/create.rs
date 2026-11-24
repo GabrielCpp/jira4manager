@@ -1,7 +1,28 @@
-use jira_api::{CreateField, IssueType, NewIssue, TypeStatuses};
+use std::collections::BTreeMap;
+
+use jira_api::{CreateField, IssueType, NewIssue, Priority, TypeStatuses};
 
 use crate::copy;
+use crate::state::field_kind::{FieldKind, RANK_SCHEMA, kind_of};
+use crate::state::field_value::{Entry, Held, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
+use crate::state::highlight;
+
+pub const NONE_TOKEN: &str = "none";
+pub const SUMMARY_TARGET: &str = "summary";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionList {
+    pub field: String,
+    pub search: String,
+    pub highlight: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRow {
+    pub token: String,
+    pub label: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Load<T> {
@@ -46,6 +67,12 @@ pub struct CreateDialog {
     pub description: String,
     pub marked: bool,
     pub phase: Phase,
+    pub values: BTreeMap<String, Held>,
+    pub marks: BTreeMap<String, String>,
+    pub list: Option<OptionList>,
+    pub values_revision: u64,
+    pub focus: Option<(u64, String)>,
+    focus_serial: u64,
 }
 
 impl CreateDialog {
@@ -66,6 +93,12 @@ impl CreateDialog {
             description: String::new(),
             marked: false,
             phase: Phase::Idle,
+            values: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            list: None,
+            values_revision: 0,
+            focus: None,
+            focus_serial: 0,
         }
     }
 
@@ -84,6 +117,18 @@ impl CreateDialog {
     pub fn hold_fields(&mut self, read: u64, fields: &[CreateField]) {
         if read == self.fields_read {
             self.description_shown = fields.iter().any(|field| field.field_id == "description");
+            let mut next = BTreeMap::new();
+            for field in fields.iter().filter(|field| listed(field)) {
+                let kind = kind_of(&field.schema);
+                if kind.supported() {
+                    let held = reconcile(self.values.get(&field.field_id), field, kind);
+                    next.insert(field.field_id.clone(), held);
+                }
+            }
+            self.values = next;
+            self.values_revision += 1;
+            self.marks.clear();
+            self.list = None;
             self.fields = Load::Ready(fields.to_vec());
         }
     }
@@ -155,6 +200,8 @@ impl CreateDialog {
 
     pub fn clear_notices(&mut self) {
         self.marked = false;
+        self.marks.clear();
+        self.list = None;
         if matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Idle;
         }
@@ -243,17 +290,295 @@ impl CreateDialog {
         } else {
             None
         };
+        let values = self
+            .screen()
+            .iter()
+            .filter(|field| listed(field))
+            .filter_map(|field| {
+                let json = self.values.get(&field.field_id)?.json(field)?;
+                Some((field.field_id.clone(), json))
+            })
+            .collect();
         Some(NewIssue {
             project_key: self.project_key.clone(),
             type_id: kind.id.clone(),
             summary: self.summary.trim().to_owned(),
             description,
+            values,
         })
+    }
+
+    #[must_use]
+    pub fn sent_priority(&self, sent: &NewIssue) -> Option<Priority> {
+        let (_, value) = sent.values.iter().find(|(id, _)| id == "priority")?;
+        let id = value.get("id")?.as_str()?;
+        let field = self
+            .screen()
+            .iter()
+            .find(|field| field.field_id == "priority")?;
+        let allowed = field
+            .allowed_values
+            .iter()
+            .find(|allowed| allowed.id == id)?;
+        Some(Priority {
+            id: allowed.id.clone(),
+            name: allowed.label().to_owned(),
+        })
+    }
+
+    fn screen(&self) -> &[CreateField] {
+        match &self.fields {
+            Load::Ready(fields) => fields,
+            Load::Reading | Load::Failed(_) => &[],
+        }
+    }
+
+    #[must_use]
+    pub fn field(&self, id: &str) -> Option<(&CreateField, FieldKind)> {
+        self.chosen_type()?;
+        let field = self
+            .screen()
+            .iter()
+            .find(|field| field.field_id == id && listed(field))?;
+        let kind = kind_of(&field.schema);
+        kind.supported().then_some((field, kind))
+    }
+
+    #[must_use]
+    pub fn held(&self, id: &str) -> Option<&Held> {
+        self.values.get(id)
+    }
+
+    fn editable(&self, id: &str) -> Option<(&CreateField, FieldKind)> {
+        if self.sending() {
+            return None;
+        }
+        self.field(id)
+    }
+
+    pub fn set_text(&mut self, id: &str, text: String) {
+        let Some(kind) = self
+            .editable(id)
+            .map(|(_, kind)| kind)
+            .filter(|kind| kind.is_text())
+        else {
+            return;
+        };
+        self.values.insert(
+            id.to_owned(),
+            Held {
+                kind,
+                entry: Entry::Text(text),
+                touched: true,
+            },
+        );
+        self.marks.remove(id);
+    }
+
+    pub fn choose(&mut self, id: &str, option: Option<&str>) {
+        let option = option.filter(|token| *token != NONE_TOKEN);
+        let Some((field, kind)) = self.editable(id) else {
+            return;
+        };
+        let allowed = match option {
+            Some(token) => field.allowed_values.iter().any(|value| value.id == token),
+            None => !field.required,
+        };
+        if !kind.is_single() || !allowed {
+            return;
+        }
+        let entry = Entry::Choice(option.map(str::to_owned));
+        self.values.insert(
+            id.to_owned(),
+            Held {
+                kind,
+                entry,
+                touched: true,
+            },
+        );
+        self.marks.remove(id);
+    }
+
+    pub fn toggle(&mut self, id: &str, option: &str) {
+        let Some((field, kind)) = self.editable(id) else {
+            return;
+        };
+        if !kind.is_set() || !field.allowed_values.iter().any(|value| value.id == option) {
+            return;
+        }
+        let mut ids = self
+            .values
+            .get(id)
+            .map(|held| held.ticked().to_vec())
+            .unwrap_or_default();
+        if let Some(at) = ids.iter().position(|own| own == option) {
+            ids.remove(at);
+        } else {
+            ids.push(option.to_owned());
+        }
+        self.values.insert(
+            id.to_owned(),
+            Held {
+                kind,
+                entry: Entry::Set(ids),
+                touched: true,
+            },
+        );
+        self.marks.remove(id);
+    }
+
+    #[must_use]
+    pub fn list_rows(&self) -> Vec<ListRow> {
+        let Some(list) = &self.list else {
+            return Vec::new();
+        };
+        let Some((field, kind)) = self.field(&list.field) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if kind.is_single() && !field.required {
+            rows.push(ListRow {
+                token: NONE_TOKEN.to_owned(),
+                label: copy::NONE.to_owned(),
+            });
+        }
+        rows.extend(field.allowed_values.iter().map(|value| ListRow {
+            token: value.id.clone(),
+            label: value.label().to_owned(),
+        }));
+        let needle = list.search.to_lowercase();
+        rows.retain(|row| {
+            if row.token == NONE_TOKEN {
+                needle.is_empty()
+            } else {
+                row.label.to_lowercase().contains(&needle)
+            }
+        });
+        rows
+    }
+
+    fn list_tokens(&self) -> Vec<String> {
+        self.list_rows().into_iter().map(|row| row.token).collect()
+    }
+
+    fn current_token(&self, id: &str) -> Option<String> {
+        let (field, _) = self.field(id)?;
+        let held = self.held(id)?;
+        match &held.entry {
+            Entry::Choice(Some(token)) => Some(token.clone()),
+            Entry::Set(ids) => field
+                .allowed_values
+                .iter()
+                .find(|value| ids.contains(&value.id))
+                .map(|value| value.id.clone()),
+            Entry::Choice(None) | Entry::Text(_) => None,
+        }
+    }
+
+    pub fn open_list(&mut self, id: &str) {
+        if self.list.as_ref().is_some_and(|list| list.field == id) {
+            return;
+        }
+        let Some(kind) = self.editable(id).map(|(_, kind)| kind) else {
+            return;
+        };
+        if !kind.has_list() {
+            return;
+        }
+        self.list = Some(OptionList {
+            field: id.to_owned(),
+            search: String::new(),
+            highlight: None,
+        });
+        let current = self.current_token(id);
+        let highlighted = highlight::settle(&self.list_tokens(), current.as_deref());
+        if let Some(list) = self.list.as_mut() {
+            list.highlight = highlighted;
+        }
+    }
+
+    pub fn close_list(&mut self) {
+        self.list = None;
+    }
+
+    pub fn set_list_search(&mut self, text: String) {
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        list.search = text;
+        let current = list.highlight.clone();
+        let highlighted = highlight::settle(&self.list_tokens(), current.as_deref());
+        if let Some(list) = self.list.as_mut() {
+            list.highlight = highlighted;
+        }
+    }
+
+    pub fn move_list_highlight(&mut self, down: bool) {
+        let tokens = self.list_tokens();
+        let Some(list) = self.list.as_mut() else {
+            return;
+        };
+        if let Some(token) = highlight::moved(&tokens, list.highlight.as_deref(), down) {
+            list.highlight = Some(token);
+        }
+    }
+
+    pub fn choose_highlighted(&mut self) {
+        let Some(token) = self.list.as_ref().and_then(|list| list.highlight.clone()) else {
+            return;
+        };
+        self.choose_row(&token);
+    }
+
+    pub fn choose_row(&mut self, token: &str) {
+        let Some(field) = self.list.as_ref().map(|list| list.field.clone()) else {
+            return;
+        };
+        if !self.list_tokens().iter().any(|own| own == token) {
+            return;
+        }
+        let multi = self
+            .field(&field)
+            .is_some_and(|(_, kind)| kind == FieldKind::MultiSelect);
+        if multi {
+            self.toggle(&field, token);
+            if let Some(list) = self.list.as_mut() {
+                list.highlight = Some(token.to_owned());
+            }
+        } else {
+            self.choose(&field, Some(token));
+            self.list = None;
+        }
+    }
+
+    #[must_use]
+    pub fn check(&self) -> Vec<(String, String)> {
+        self.screen()
+            .iter()
+            .filter(|field| listed(field))
+            .filter_map(|field| {
+                let held = self.values.get(&field.field_id)?;
+                let text = held.text();
+                if text.trim().is_empty() {
+                    return None;
+                }
+                let message = match held.kind {
+                    FieldKind::Number if !valid_number(text) => copy::must_be_number(&field.name),
+                    FieldKind::Date if !valid_date(text) => copy::must_be_date(&field.name),
+                    _ => return None,
+                };
+                Some((field.field_id.clone(), message))
+            })
+            .collect()
+    }
+
+    pub fn ask_focus(&mut self, target: &str) {
+        self.focus_serial += 1;
+        self.focus = Some((self.focus_serial, target.to_owned()));
     }
 }
 
 const OWNED_FIELD_IDS: [&str; 4] = ["summary", "description", "issuetype", "project"];
-const RANK_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-lexo-rank";
 
 #[must_use]
 pub fn listed(field: &CreateField) -> bool {

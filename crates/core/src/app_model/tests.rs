@@ -16,6 +16,7 @@ use crate::test_rows::{row_with, status};
 
 mod create;
 mod create_screen;
+mod create_values;
 mod filters;
 mod pills;
 

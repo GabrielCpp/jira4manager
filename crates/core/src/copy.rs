@@ -315,6 +315,30 @@ pub fn offers_no_standard_type(key: &str) -> String {
 
 pub const REQUIRED_MARK: &str = "*";
 
+pub const SET_IN_BROWSER: &str = "Set in the browser";
+pub const NO_MATCHES: &str = "No matches";
+pub const NONE: &str = "None";
+
+#[must_use]
+pub fn must_be_number(name: &str) -> String {
+    format!("{name} must be a number")
+}
+
+#[must_use]
+pub fn must_be_date(name: &str) -> String {
+    format!("{name} must be a date as YYYY-MM-DD")
+}
+
+#[must_use]
+pub fn list_search_label(name: &str) -> String {
+    format!("Search {name}")
+}
+
+#[must_use]
+pub fn field_value_label(name: &str, value: &str) -> String {
+    format!("{name}: {value}")
+}
+
 #[must_use]
 pub fn create_fields_header(key: &str, type_name: &str, required: bool) -> String {
     let head = format!("Fields on the {key} create screen for a {type_name}");

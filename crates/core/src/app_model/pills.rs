@@ -7,6 +7,7 @@ use super::{AppModel, Cmd, Place};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
 use crate::state::filters::{Filters, contains_needle, needle_of};
+use crate::state::highlight;
 use crate::state::issues::ProjectMemory;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 
@@ -364,12 +365,7 @@ impl AppModel {
         }
         let tokens = self.shown_tokens();
         let values = &mut self.filters.values;
-        let kept = values
-            .highlight
-            .as_ref()
-            .filter(|token| tokens.contains(token))
-            .cloned();
-        values.highlight = kept.or_else(|| tokens.first().cloned());
+        values.highlight = highlight::settle(&tokens, values.highlight.as_deref());
     }
 
     fn remembered_epic_groups(&self) -> Vec<(String, EpicGroup)> {
@@ -443,19 +439,9 @@ impl AppModel {
             return Vec::new();
         }
         let tokens = self.shown_tokens();
-        let at = self
-            .filters
-            .values
-            .highlight
-            .as_ref()
-            .and_then(|token| tokens.iter().position(|own| own == token));
-        let next = match (at, down) {
-            (Some(at), true) => (at + 1).min(tokens.len() - 1),
-            (Some(at), false) => at.saturating_sub(1),
-            (None, _) => 0,
-        };
-        if let Some(token) = tokens.get(next) {
-            self.filters.values.highlight = Some(token.clone());
+        let current = self.filters.values.highlight.as_deref();
+        if let Some(token) = highlight::moved(&tokens, current, down) {
+            self.filters.values.highlight = Some(token);
         }
         Vec::new()
     }

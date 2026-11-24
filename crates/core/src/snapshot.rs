@@ -71,6 +71,9 @@ pub struct CreateView {
     pub loading: bool,
     pub load_error: Option<String>,
     pub fields: Option<FieldList>,
+    pub list: Option<ListView>,
+    pub values_revision: u64,
+    pub focus: Option<(u64, String)>,
     pub description_visible: bool,
     pub mark: Option<String>,
     pub landing: Option<String>,
@@ -89,6 +92,61 @@ pub struct FieldRow {
     pub id: String,
     pub name: String,
     pub required: bool,
+    pub control: FieldControl,
+    pub mark: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Number,
+    Date,
+    Text,
+    Url,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionView {
+    pub token: String,
+    pub label: String,
+    pub chosen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldControl {
+    Bare,
+    Locked,
+    Picker {
+        multi: bool,
+        text: String,
+        open: bool,
+    },
+    Radio(Vec<OptionView>),
+    Checkbox(Vec<OptionView>),
+    Line {
+        kind: LineKind,
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRowView {
+    pub token: String,
+    pub label: String,
+    pub chosen: bool,
+    pub highlighted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    pub field: String,
+    pub name: String,
+    pub multi: bool,
+    pub search_label: String,
+    pub rows: Vec<ListRowView>,
+    pub nothing: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,6 +483,32 @@ pub enum Intent {
     SetCreateDescription {
         text: String,
     },
+    SetCreateFieldText {
+        id: String,
+        text: String,
+    },
+    ChooseCreateOption {
+        id: String,
+        option: Option<String>,
+    },
+    ToggleCreateOption {
+        id: String,
+        option: String,
+    },
+    OpenCreateList {
+        id: String,
+    },
+    CloseCreateList,
+    SetCreateListSearch {
+        text: String,
+    },
+    MoveCreateListHighlight {
+        down: bool,
+    },
+    ChooseCreateListHighlight,
+    ChooseCreateListRow {
+        token: String,
+    },
     SubmitCreate,
     RetryCreateRead,
     OpenCreated {
@@ -460,6 +544,9 @@ mod tests {
             loading: false,
             load_error: None,
             fields: None,
+            list: None,
+            values_revision: 0,
+            focus: None,
             description_visible: true,
             mark: None,
             landing: None,

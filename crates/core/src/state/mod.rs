@@ -1,7 +1,10 @@
 pub mod create;
 pub mod detail;
+pub mod field_kind;
+pub mod field_value;
 pub mod filters;
 pub mod groups;
+pub mod highlight;
 pub mod issues;
 pub mod messages;
 pub mod picker;
