@@ -59,7 +59,23 @@ A table, an HTML block or an image goes out as its literal source text.
 The kind of a field comes from its schema by the first matching rule, never from its name.
 A field of a kind the dialog does not fill shows "Set in the browser" and sends nothing.
 Core holds one value per Jira field id and reconciles it only when a screen answers, so a read in flight or a failed read removes nothing.
-The number and date check runs on Create only, and a mark clears on edit, on a type switch and on close.
+One press of Create or Ctrl+Enter clears every mark and the dialog error, then checks the required fields and the number and date fields together.
+A required field is empty when it holds no value the create would send: blank text, no choice, no person, no item in a set.
+A default from Jira counts as a value until the manager clears it, and a locked field is never checked.
+Every mark carries a kind (required, invalid or refused) and is keyed by `summary`, `description` or a field id.
+Screen order is Summary, Description when the answered screen holds it, then the rows in Jira's order.
+It orders the names in the dialog error, which core builds from the required marks, and it picks the first marked field for focus.
+A mark clears when its field changes, and a required name leaves the dialog error with it.
+A type switch, a new press and a close clear every mark, refusal and browser error.
+A 400 puts each `errors` entry whose key is a shown row, `summary` or a shown `description` under that field as Jira wrote it.
+The other entries and every `errorMessages` line stay in the dialog error, which `copy::answer_text` writes as before.
+After a refusal focus goes to the first marked field, or back to Create when none is marked.
+The dialog error of a refusal does not change when a field changes, because it reports Jira's answer to the press.
+A 401 still ends the session, so the story's dialog line for a 401 is not built.
+When the chosen type's screen holds a required field of a locked kind, the action reads Create in the browser and each such row explains the lock.
+That action and Ctrl+Enter run no check and send no request. They hand the browser `/secure/CreateIssueDetails!init.jspa?pid=<project id>&issuetype=<type id>` on the site, with the type the manager chose now.
+A failed open comes back through `Intent::BrowserFailed` and shows as the dialog error "Jira could not be opened in the browser." only for an address the dialog handed and has not left.
+While a screen loads or has failed the action reads Create and is unavailable.
 The people, label, epic and sprint lists read from Jira each time they open and each time their text changes, and an answer for changed text, a closed list or a reopened list is dropped by its serial.
 The component and version lists show what the create screen offers and send nothing.
 A person goes as `{accountId}`, an empty optional single person as `null`, labels as strings, components and versions as `[{id}]`, the parent as `{key}` and the Sprint as a bare number.
@@ -95,6 +111,10 @@ Confirmed on 2026-11-24 against the sandbox site, project `SCRUM`, by `the_sandb
 - A create with no assignee key and a create with `"assignee": null` both stored no assignee.
 
 ## Unconfirmed
+
+The address of Create in the browser, `/secure/CreateIssueDetails!init.jspa?pid=<project id>&issuetype=<type id>`, is the direct link Atlassian documents for Jira Cloud.
+No browser login for the sandbox is stored, so the preselection of both the project and the type on Jira's form was not opened on 2026-11-24.
+If the form opens with the project only, drop `issuetype` in `create_path` and show "Choose <Type> in Jira's create screen." beside the action while the chosen type requires a locked field.
 
 No create screen of `SCRUM` holds a radio button field on 2026-11-24, so `RADIO_KEY` in `crates/core/src/state/field_kind.rs` is the research key `radiobuttons` and is not observed.
 The fixture `createmeta-choice-fields.json` is the fake's own answer for a Story. It holds a `float` Story Points and a paragraph field that the sandbox Story screen does not hold.

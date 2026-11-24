@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use jira_api::{
-    CreateField, IssueType, Myself, NewIssue, ParentFields, ParentRef, Priority, TypeStatuses,
+    CreateField, FieldError, IssueType, JiraError, Myself, NewIssue, ParentFields, ParentRef,
+    Priority, TypeStatuses,
 };
 
 use crate::copy;
@@ -14,6 +15,34 @@ use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, Rows, Source, labe
 pub const NONE_TOKEN: &str = "none";
 pub const NEW_LABEL_TOKEN: &str = " new label";
 pub const SUMMARY_TARGET: &str = "summary";
+pub const DESCRIPTION_TARGET: &str = "description";
+pub const SUBMIT_TARGET: &str = "submit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkKind {
+    Required,
+    Invalid,
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub kind: MarkKind,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Unavailable,
+    Create,
+    Browser,
+    Busy,
+}
+
+#[must_use]
+pub fn create_path(project_id: &str, type_id: &str) -> String {
+    format!("/secure/CreateIssueDetails!init.jspa?pid={project_id}&issuetype={type_id}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptionList {
@@ -83,6 +112,7 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateDialog {
     pub project_key: String,
+    pub project_id: String,
     pub project_name: String,
     pub generation: u64,
     pub types: Load<Vec<IssueType>>,
@@ -94,10 +124,12 @@ pub struct CreateDialog {
     pub statuses: Vec<TypeStatuses>,
     pub summary: String,
     pub description: String,
-    pub marked: bool,
     pub phase: Phase,
     pub values: BTreeMap<String, Held>,
-    pub marks: BTreeMap<String, String>,
+    pub marks: BTreeMap<String, Mark>,
+    pub browser_failed: bool,
+    pub handed: Vec<String>,
+    pub last_address: Option<String>,
     pub list: Option<OptionList>,
     pub values_revision: u64,
     pub focus: Option<(u64, String)>,
@@ -108,9 +140,10 @@ pub struct CreateDialog {
 
 impl CreateDialog {
     #[must_use]
-    pub fn open(project_key: &str, project_name: &str, generation: u64) -> Self {
+    pub fn open(project_key: &str, project_id: &str, project_name: &str, generation: u64) -> Self {
         Self {
             project_key: project_key.to_owned(),
+            project_id: project_id.to_owned(),
             project_name: project_name.to_owned(),
             generation,
             types: Load::Reading,
@@ -122,10 +155,12 @@ impl CreateDialog {
             statuses: Vec::new(),
             summary: String::new(),
             description: String::new(),
-            marked: false,
             phase: Phase::Idle,
             values: BTreeMap::new(),
             marks: BTreeMap::new(),
+            browser_failed: false,
+            handed: Vec::new(),
+            last_address: None,
             list: None,
             values_revision: 0,
             focus: None,
@@ -237,8 +272,9 @@ impl CreateDialog {
     }
 
     pub fn clear_notices(&mut self) {
-        self.marked = false;
         self.marks.clear();
+        self.browser_failed = false;
+        self.last_address = None;
         self.list = None;
         if matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Idle;
@@ -267,10 +303,125 @@ impl CreateDialog {
     }
 
     #[must_use]
-    pub fn mark_text(&self) -> Option<String> {
+    pub fn mark_of(&self, target: &str) -> Option<String> {
+        self.marks.get(target).map(|mark| mark.text.clone())
+    }
+
+    #[must_use]
+    pub fn stops(&self) -> Vec<&CreateField> {
+        self.rows()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|field| field.required && kind_of(&field.schema) == FieldKind::Locked)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn route(&self) -> Route {
+        if self.sending() {
+            Route::Busy
+        } else if !self.can_create() {
+            Route::Unavailable
+        } else if self.stops().is_empty() {
+            Route::Create
+        } else {
+            Route::Browser
+        }
+    }
+
+    fn description_field(&self) -> Option<&CreateField> {
+        if !self.description_shown {
+            return None;
+        }
+        self.screen()
+            .iter()
+            .find(|field| field.field_id == "description")
+    }
+
+    #[must_use]
+    pub fn screen_order(&self) -> Vec<String> {
+        let mut order = vec![SUMMARY_TARGET.to_owned()];
+        if self.description_field().is_some() {
+            order.push(DESCRIPTION_TARGET.to_owned());
+        }
+        if let Some(rows) = self.rows() {
+            order.extend(rows.into_iter().map(|field| field.field_id.clone()));
+        }
+        order
+    }
+
+    fn name_of(&self, target: &str) -> Option<String> {
+        match target {
+            SUMMARY_TARGET => Some("Summary".to_owned()),
+            DESCRIPTION_TARGET => Some("Description".to_owned()),
+            id => self.field(id).map(|(field, _)| field.name.clone()),
+        }
+    }
+
+    #[must_use]
+    pub fn required_line(&self) -> Option<String> {
         let kind = self.chosen_type()?;
-        self.marked
-            .then(|| copy::requires_summary(&self.project_key, &kind.name))
+        let names: Vec<String> = self
+            .screen_order()
+            .iter()
+            .filter(|target| {
+                self.marks
+                    .get(*target)
+                    .is_some_and(|mark| mark.kind == MarkKind::Required)
+            })
+            .filter_map(|target| self.name_of(target))
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        Some(copy::requires_fields(&self.project_key, &names, &kind.name))
+    }
+
+    #[must_use]
+    pub fn error_line(&self) -> Option<String> {
+        self.required_line()
+            .or_else(|| match &self.phase {
+                Phase::Failed(text) => Some(text.clone()),
+                Phase::Idle | Phase::Sending(_) => None,
+            })
+            .or_else(|| {
+                self.browser_failed
+                    .then(|| copy::BROWSER_NOT_OPENED.to_owned())
+            })
+    }
+
+    #[must_use]
+    pub fn explanation(&self, field: &CreateField) -> Option<String> {
+        let kind = self.chosen_type()?;
+        (field.required && kind_of(&field.schema) == FieldKind::Locked)
+            .then(|| copy::cannot_fill(&field.name, &kind.name, &self.project_key))
+    }
+
+    pub fn refuse(&mut self, messages: Vec<String>, fields: Vec<FieldError>) -> Option<String> {
+        let order = self.screen_order();
+        let mut unplaced = Vec::new();
+        for field in fields {
+            if order.contains(&field.id) {
+                self.marks.insert(
+                    field.id,
+                    Mark {
+                        kind: MarkKind::Refused,
+                        text: field.text,
+                    },
+                );
+            } else {
+                unplaced.push(field);
+            }
+        }
+        self.phase = Phase::Failed(copy::answer_text(&JiraError::Status {
+            code: 400,
+            messages,
+            fields: unplaced,
+        }));
+        order
+            .into_iter()
+            .find(|target| self.marks.contains_key(target))
     }
 
     fn chosen_statuses(&self) -> Option<&[jira_api::Status]> {
@@ -952,24 +1103,50 @@ impl CreateDialog {
     }
 
     #[must_use]
-    pub fn check(&self) -> Vec<(String, String)> {
-        self.screen()
-            .iter()
-            .filter(|field| listed(field))
-            .filter_map(|field| {
-                let held = self.values.get(&field.field_id)?;
-                let text = held.text();
-                if text.trim().is_empty() {
-                    return None;
+    pub fn press_marks(&self) -> Vec<(String, Mark)> {
+        let Some(kind) = self.chosen_type() else {
+            return Vec::new();
+        };
+        let required = |name: &str| Mark {
+            kind: MarkKind::Required,
+            text: copy::requires_fields(&self.project_key, &[name], &kind.name),
+        };
+        let mut marks = Vec::new();
+        if self.summary.trim().is_empty() {
+            marks.push((SUMMARY_TARGET.to_owned(), required("Summary")));
+        }
+        if self.description_field().is_some_and(|field| field.required)
+            && self.description.trim().is_empty()
+        {
+            marks.push((DESCRIPTION_TARGET.to_owned(), required("Description")));
+        }
+        for field in self.screen().iter().filter(|field| listed(field)) {
+            let Some(held) = self.values.get(&field.field_id) else {
+                continue;
+            };
+            if field.required && held.is_empty() {
+                marks.push((field.field_id.clone(), required(&field.name)));
+                continue;
+            }
+            if held.text().trim().is_empty() {
+                continue;
+            }
+            let message = match held.kind {
+                FieldKind::Number if !valid_number(held.text()) => {
+                    copy::must_be_number(&field.name)
                 }
-                let message = match held.kind {
-                    FieldKind::Number if !valid_number(text) => copy::must_be_number(&field.name),
-                    FieldKind::Date if !valid_date(text) => copy::must_be_date(&field.name),
-                    _ => return None,
-                };
-                Some((field.field_id.clone(), message))
-            })
-            .collect()
+                FieldKind::Date if !valid_date(held.text()) => copy::must_be_date(&field.name),
+                _ => continue,
+            };
+            marks.push((
+                field.field_id.clone(),
+                Mark {
+                    kind: MarkKind::Invalid,
+                    text: message,
+                },
+            ));
+        }
+        marks
     }
 
     pub fn ask_focus(&mut self, target: &str) {
@@ -1007,7 +1184,7 @@ mod tests {
     }
 
     fn dialog_with(fields: &[CreateField]) -> CreateDialog {
-        let mut dialog = CreateDialog::open("CASE", "Case", 1);
+        let mut dialog = CreateDialog::open("CASE", "10000", "Case", 1);
         dialog.offer(vec![IssueType {
             id: "1".to_owned(),
             name: "Bug".to_owned(),
@@ -1100,7 +1277,7 @@ mod tests {
 
     #[test]
     fn description_follows_the_last_answered_screen_not_the_read_in_flight() {
-        let mut dialog = CreateDialog::open("CASE", "Case", 1);
+        let mut dialog = CreateDialog::open("CASE", "10000", "Case", 1);
         assert!(dialog.description_visible());
         let with = vec![create_field("description", "Description", false)];
         let without = vec![create_field("priority", "Priority", false)];

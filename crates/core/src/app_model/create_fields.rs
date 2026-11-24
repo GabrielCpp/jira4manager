@@ -31,7 +31,8 @@ fn row_of(dialog: &CreateDialog, field: &CreateField) -> FieldRow {
         name: field.name.clone(),
         required: field.required,
         control,
-        mark: dialog.marks.get(&field.field_id).cloned(),
+        mark: dialog.mark_of(&field.field_id),
+        stop: dialog.explanation(field),
     }
 }
 

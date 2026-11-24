@@ -32,12 +32,20 @@ pub const TOKEN: &str = TEST_TOKEN;
 #[derive(Default)]
 pub struct RecordingOpener {
     opened: Mutex<Vec<String>>,
+    attempts: Mutex<Vec<String>>,
     refusing: AtomicBool,
 }
 
 impl RecordingOpener {
     pub fn opened(&self) -> Vec<String> {
         self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn attempts(&self) -> Vec<String> {
+        self.attempts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -50,6 +58,10 @@ impl RecordingOpener {
 
 impl Opener for RecordingOpener {
     fn open(&self, url: &str) -> Result<(), OpenFailed> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(url.to_owned());
         if self.refusing.load(Ordering::SeqCst) {
             return Err(OpenFailed);
         }

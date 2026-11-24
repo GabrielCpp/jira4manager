@@ -21,6 +21,16 @@ fn bug_screen() -> Vec<CreateField> {
     ]
 }
 
+fn sendable_bug_screen() -> Vec<CreateField> {
+    bug_screen()
+        .into_iter()
+        .map(|mut field| {
+            field.required = field.required && field.field_id != "customfield_10005";
+            field
+        })
+        .collect()
+}
+
 fn plain_screen() -> Vec<CreateField> {
     vec![
         create_field("summary", "Summary", true),
@@ -202,7 +212,7 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
     assert!(view(&model).description_visible);
-    answer_screen(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, sendable_bug_screen());
     typed(&mut model, "Fix login", "Steps");
 
     let (_, story) = read_of(&choose(&mut model, "2"));
@@ -223,7 +233,7 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
     fail(&mut model, generation, back, 500);
     assert!(!view(&model).description_visible, "kept hidden on failure");
     let (_, retry) = read_of(&press(&mut model, Intent::RetryCreateRead));
-    answer_screen(&mut model, generation, retry, bug_screen());
+    answer_screen(&mut model, generation, retry, sendable_bug_screen());
 
     assert!(view(&model).description_visible);
     let sent = submit(&mut model);
@@ -500,7 +510,7 @@ fn the_scrum_footer_is_the_same_for_every_type_even_when_the_statuses_read_faile
 fn a_choice_while_a_create_is_in_flight_does_nothing() {
     let mut model = settled(&["A-1"]);
     let (generation, first) = opened(&mut model);
-    answer_screen(&mut model, generation, first, bug_screen());
+    answer_screen(&mut model, generation, first, sendable_bug_screen());
     typed(&mut model, "Fix login", "Steps");
     assert_eq!(creates(&submit(&mut model)), 1);
 

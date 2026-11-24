@@ -3,6 +3,8 @@ use adf::DescriptionView;
 pub use crate::state::groups::Category;
 pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 
+pub use crate::state::create::{DESCRIPTION_TARGET, SUBMIT_TARGET, SUMMARY_TARGET};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub screen: Screen,
@@ -76,6 +78,7 @@ pub struct CreateView {
     pub focus: Option<(u64, String)>,
     pub description_visible: bool,
     pub mark: Option<String>,
+    pub description_mark: Option<String>,
     pub landing: Option<String>,
     pub error: Option<String>,
     pub submit: Submit,
@@ -94,6 +97,7 @@ pub struct FieldRow {
     pub required: bool,
     pub control: FieldControl,
     pub mark: Option<String>,
+    pub stop: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,13 +170,19 @@ pub struct ListFooter {
 pub enum Submit {
     Unavailable,
     Available,
+    Browser,
     Busy,
 }
 
 impl CreateView {
     #[must_use]
     pub fn can_create(&self) -> bool {
-        self.submit == Submit::Available
+        matches!(self.submit, Submit::Available | Submit::Browser)
+    }
+
+    #[must_use]
+    pub fn browser(&self) -> bool {
+        self.submit == Submit::Browser
     }
 
     #[must_use]
@@ -564,6 +574,7 @@ mod tests {
             focus: None,
             description_visible: true,
             mark: None,
+            description_mark: None,
             landing: None,
             error: None,
             submit: Submit::Available,

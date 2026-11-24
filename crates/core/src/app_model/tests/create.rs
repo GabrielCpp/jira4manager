@@ -233,7 +233,7 @@ pub(super) fn creates(cmds: &[Cmd]) -> usize {
         .count()
 }
 
-fn toast(model: &AppModel) -> Option<(String, Option<String>, bool)> {
+pub(super) fn toast(model: &AppModel) -> Option<(String, Option<String>, bool)> {
     model
         .snapshot()
         .message
@@ -1177,7 +1177,8 @@ fn a_blank_summary_after_a_refusal_clears_the_error_and_marks_the_field() {
     assert!(submit(&mut model).is_empty());
 
     let shown = view(&model);
-    assert!(shown.error.is_none() && shown.mark.is_some());
+    assert_eq!(shown.error.as_deref(), Some("A requires Summary on a Task"));
+    assert!(shown.mark.is_some());
 }
 
 #[test]

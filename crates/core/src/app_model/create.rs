@@ -6,7 +6,10 @@ use jira_api::{
 use super::{AppModel, Cmd, Place, create_fields};
 use crate::copy;
 use crate::snapshot::{CreateView, Submit, TypeOption};
-use crate::state::create::{CreateDialog, Load, Phase, SUMMARY_TARGET, Sent, board_kind};
+use crate::state::create::{
+    CreateDialog, DESCRIPTION_TARGET, Load, Phase, Route, SUBMIT_TARGET, SUMMARY_TARGET, Sent,
+    board_kind, create_path,
+};
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
 use crate::state::pick_list::{PickAnswer, PickRead};
@@ -20,8 +23,11 @@ impl AppModel {
             return Vec::new();
         };
         let generation = self.next_generation();
+        let Some(id) = self.project_id(&project) else {
+            return Vec::new();
+        };
         let name = self.project_name(&project);
-        self.create = Some(CreateDialog::open(&project, &name, generation));
+        self.create = Some(CreateDialog::open(&project, &id, &name, generation));
         vec![
             Cmd::LoadCreateTypes {
                 epoch: self.epoch,
@@ -277,7 +283,7 @@ impl AppModel {
     pub(super) fn set_create_summary(&mut self, text: String) -> Vec<Cmd> {
         if let Some(dialog) = self.editing_create() {
             dialog.summary = text;
-            dialog.marked = false;
+            dialog.marks.remove(SUMMARY_TARGET);
         }
         Vec::new()
     }
@@ -285,44 +291,51 @@ impl AppModel {
     pub(super) fn set_create_description(&mut self, text: String) -> Vec<Cmd> {
         if let Some(dialog) = self.editing_create() {
             dialog.description = text;
+            dialog.marks.remove(DESCRIPTION_TARGET);
         }
         Vec::new()
     }
 
     pub(super) fn submit_create(&mut self) -> Vec<Cmd> {
         let epoch = self.epoch;
+        let site = self.session.as_ref().map(|session| session.site.clone());
         let Some(dialog) = self.create.as_mut() else {
             return Vec::new();
         };
-        if !dialog.can_create() {
-            return Vec::new();
+        match dialog.route() {
+            Route::Unavailable | Route::Busy => Vec::new(),
+            Route::Browser => {
+                let (Some(site), Some(type_id)) = (site, dialog.chosen.clone()) else {
+                    return Vec::new();
+                };
+                dialog.close_list();
+                dialog.clear_notices();
+                let url = site.url(&create_path(&dialog.project_id, &type_id));
+                dialog.handed.push(url.clone());
+                dialog.last_address = Some(url.clone());
+                vec![Cmd::OpenUrl(url)]
+            }
+            Route::Create => {
+                dialog.close_list();
+                dialog.clear_notices();
+                let marks = dialog.press_marks();
+                if let Some((target, _)) = marks.first() {
+                    let target = target.clone();
+                    dialog.marks = marks.into_iter().collect();
+                    dialog.ask_focus(&target);
+                    return Vec::new();
+                }
+                let Some(issue) = dialog.request() else {
+                    return Vec::new();
+                };
+                dialog.phase = Phase::Sending(Box::new(issue.clone()));
+                vec![Cmd::CreateIssue {
+                    epoch,
+                    generation: dialog.generation,
+                    issue,
+                }]
+            }
         }
-        dialog.close_list();
-        let blank = dialog.summary.trim().is_empty();
-        let marks = dialog.check();
-        if blank || !marks.is_empty() {
-            let target = if blank {
-                SUMMARY_TARGET.to_owned()
-            } else {
-                marks.first().map(|(id, _)| id.clone()).unwrap_or_default()
-            };
-            dialog.marked = blank;
-            dialog.marks = marks.into_iter().collect();
-            dialog.phase = Phase::Idle;
-            dialog.ask_focus(&target);
-            return Vec::new();
-        }
-        let Some(issue) = dialog.request() else {
-            return Vec::new();
-        };
-        dialog.marked = false;
-        dialog.marks.clear();
-        dialog.phase = Phase::Sending(Box::new(issue.clone()));
-        vec![Cmd::CreateIssue {
-            epoch,
-            generation: dialog.generation,
-            issue,
-        }]
     }
 
     pub(super) fn issue_created(
@@ -336,6 +349,15 @@ impl AppModel {
         };
         let created = match result {
             Ok(created) => created,
+            Err(JiraError::Status {
+                code: 400,
+                messages,
+                fields,
+            }) => {
+                let target = dialog.refuse(messages, fields);
+                dialog.ask_focus(target.as_deref().unwrap_or(SUBMIT_TARGET));
+                return Vec::new();
+            }
             Err(error) => {
                 dialog.phase = Phase::Failed(copy::answer_text(&error));
                 return Vec::new();
@@ -435,18 +457,15 @@ impl AppModel {
             values_revision: dialog.values_revision,
             focus: dialog.focus.clone(),
             description_visible: dialog.description_visible(),
-            mark: dialog.mark_text(),
+            mark: dialog.mark_of(SUMMARY_TARGET),
+            description_mark: dialog.mark_of(DESCRIPTION_TARGET),
             landing: dialog.landing(),
-            error: match &dialog.phase {
-                Phase::Failed(text) => Some(text.clone()),
-                Phase::Idle | Phase::Sending(_) => None,
-            },
-            submit: if dialog.sending() {
-                Submit::Busy
-            } else if dialog.can_create() {
-                Submit::Available
-            } else {
-                Submit::Unavailable
+            error: dialog.error_line(),
+            submit: match dialog.route() {
+                Route::Busy => Submit::Busy,
+                Route::Create => Submit::Available,
+                Route::Browser => Submit::Browser,
+                Route::Unavailable => Submit::Unavailable,
             },
         }
     }

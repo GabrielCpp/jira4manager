@@ -7,7 +7,10 @@ use gpui::{
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{FieldControl, FieldRow, ListView, OptionView};
+use j4m_core::snapshot::{
+    CreateView, DESCRIPTION_TARGET, FieldControl, FieldRow, ListView, OptionView, SUBMIT_TARGET,
+    SUMMARY_TARGET,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -41,12 +44,30 @@ pub fn input_id(field: &str) -> String {
 }
 
 #[must_use]
-pub fn focus_id(target: &str) -> String {
-    if target == "summary" {
-        "create-summary".to_owned()
-    } else {
-        input_id(target)
+pub fn focus_id(view: &CreateView, target: &str) -> String {
+    match target {
+        SUMMARY_TARGET => "create-summary".to_owned(),
+        DESCRIPTION_TARGET => "create-description".to_owned(),
+        SUBMIT_TARGET => "create-submit".to_owned(),
+        id => {
+            let control = view
+                .fields
+                .as_ref()
+                .and_then(|list| list.rows.iter().find(|row| row.id == id))
+                .map(|row| &row.control);
+            match control {
+                Some(FieldControl::Picker { .. }) => picker_id(id),
+                Some(FieldControl::Radio(options) | FieldControl::Checkbox(options)) => options
+                    .first()
+                    .map_or_else(|| input_id(id), |option| option_id(id, &option.token)),
+                _ => input_id(id),
+            }
+        }
     }
+}
+
+fn option_id(field: &str, token: &str) -> String {
+    format!("create-field-{field}-option-{token}")
 }
 
 fn choice_group(
@@ -69,7 +90,7 @@ fn choice_group(
     .flex_col()
     .gap_1();
     for option in options {
-        let id = format!("create-field-{}-option-{}", field.id, option.token);
+        let id = option_id(&field.id, &option.token);
         let mut choice = button(&id, &option.label)
             .role(role)
             .selected(option.chosen)
@@ -206,6 +227,7 @@ pub fn row(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
+    let _scope = a11y::enter(&format!("create-field-{}", field.id));
     let label = if field.required {
         copy::required_field_label(&field.name)
     } else {
@@ -233,6 +255,16 @@ pub fn row(
     }
     if let Some(open) = list.filter(|list| list.field == field.id) {
         row = row.child(list_panel(open, controls, handle, cx));
+    }
+    if let Some(stop) = &field.stop {
+        row = row.child(
+            note(
+                &format!("create-field-{}-stop", field.id),
+                Role::Status,
+                stop,
+            )
+            .text_color(cx.theme().muted_foreground),
+        );
     }
     if let Some(mark) = &field.mark {
         row = row.child(

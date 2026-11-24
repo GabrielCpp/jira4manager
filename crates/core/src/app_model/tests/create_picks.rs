@@ -2,8 +2,8 @@ use jira_api::{CreateField, FieldError, JiraError, Person};
 use serde_json::{Value, json};
 
 use super::create::{
-    created, field_row, open, open_in, press, read_of, refused, screen_of, sent_create, submit,
-    switch, typed, view,
+    created, creates, field_row, open, open_in, press, read_of, refused, screen_of, sent_create,
+    submit, switch, typed, view,
 };
 use super::settled;
 use crate::app_model::{AppModel, Cmd, Msg};
@@ -633,9 +633,26 @@ fn a_person_chosen_then_cleared_goes_as_null_and_a_required_empty_person_is_left
     );
     open_list(&mut model, REVIEWER);
     choose_row(&mut model, NONE_TOKEN);
+    typed(&mut model, "Fix login", "");
+    assert_eq!(
+        creates(&submit(&mut model)),
+        0,
+        "a required person left empty blocks the create"
+    );
+    assert!(field_row(&model, "customfield_10103").mark.is_some());
+    pick(
+        &mut model,
+        "customfield_10103",
+        "Da",
+        people(&[person("acc-dana-1", "Dana Lee", None)]),
+        "acc-dana-1",
+    );
     let values = body(&mut model);
     assert_eq!(value(&values, REVIEWER), Some(&Value::Null));
-    assert_eq!(value(&values, "customfield_10103"), None);
+    assert_eq!(
+        value(&values, "customfield_10103"),
+        Some(&json!({"accountId": "acc-dana-1"}))
+    );
 }
 
 #[test]

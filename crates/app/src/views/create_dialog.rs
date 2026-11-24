@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_flex};
 use j4m_core::snapshot::CreateView;
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::a11y;
 use crate::strings;
 use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
@@ -109,23 +110,47 @@ fn body(
     if !view.types.is_empty() {
         column = column.child(type_choice(view, handle));
     }
-    column = column.child(
-        text_input("create-summary", strings::SUMMARY, controls.summary)
-            .invalid(view.mark.is_some())
-            .readonly(view.busy()),
-    );
+    let scope = a11y::enter("create-summary-field");
+    let mut summary = region("create-summary-field", strings::SUMMARY, Role::Group)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            text_input("create-summary", strings::SUMMARY, controls.summary)
+                .invalid(view.mark.is_some())
+                .readonly(view.busy()),
+        );
     if let Some(mark) = &view.mark {
-        column = column.child(note("create-mark", Role::Alert, mark).text_color(cx.theme().danger));
+        summary =
+            summary.child(note("create-mark", Role::Alert, mark).text_color(cx.theme().danger));
     }
+    drop(scope);
+    column = column.child(summary);
     if view.description_visible {
-        column = column.child(
+        let _scope = a11y::enter("create-description-field");
+        let mut description = region(
+            "create-description-field",
+            strings::DESCRIPTION,
+            Role::Group,
+        )
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
             text_area(
                 "create-description",
                 strings::DESCRIPTION,
                 controls.description,
             )
+            .invalid(view.description_mark.is_some())
             .readonly(view.busy()),
         );
+        if let Some(mark) = &view.description_mark {
+            description = description.child(
+                note("create-description-mark", Role::Alert, mark).text_color(cx.theme().danger),
+            );
+        }
+        column = column.child(description);
     }
     column = column.child(
         note("create-line", Role::Status, &view.line).text_color(cx.theme().muted_foreground),
@@ -175,8 +200,13 @@ fn footer(view: &CreateView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElem
             .on_click(send(handle, Intent::CloseCreate)),
     );
     if view.none.is_none() {
+        let action = if view.browser() {
+            button("create-submit", strings::CREATE_IN_BROWSER)
+        } else {
+            button("create-submit", strings::CREATE).shortcut(strings::CTRL_ENTER)
+        };
         row = row.child(
-            button("create-submit", strings::CREATE)
+            action
                 .primary()
                 .pending(view.busy())
                 .disabled(!view.can_create())

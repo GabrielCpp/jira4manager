@@ -18,7 +18,7 @@ use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use support::{EMAIL, SITE, Setup, TOKEN};
 
-const STATES: [&str; 10] = [
+const STATES: [&str; 12] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -29,6 +29,8 @@ const STATES: [&str; 10] = [
     "filter-no-match",
     "filter-tooltip",
     "list-focused",
+    "create-required",
+    "create-browser",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -137,6 +139,42 @@ fn focus_list(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
     panic!("tab never reached the issue list");
 }
 
+fn type_named(snapshot: &Snapshot, name: &str) -> String {
+    let Screen::Main(main) = &snapshot.screen else {
+        panic!("not signed in");
+    };
+    main.create
+        .as_ref()
+        .unwrap()
+        .types
+        .iter()
+        .find(|kind| kind.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn create_dialog(rig: &support::Rig, state: &str) {
+    if state == "create-browser" {
+        rig.handle.send(Intent::SelectProject {
+            key: "OPS".to_owned(),
+        });
+        rig.quiet();
+    }
+    rig.handle.send(Intent::OpenCreate);
+    rig.quiet();
+    let id = type_named(&rig.handle.latest(), "Bug");
+    rig.handle.send(Intent::ChooseCreateType { id });
+    rig.quiet();
+    rig.handle.send(Intent::SetCreateSummary {
+        text: "Login fails on Safari".to_owned(),
+    });
+    if state == "create-required" {
+        rig.handle.send(Intent::SubmitCreate);
+    }
+    rig.quiet();
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -156,6 +194,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("filter-") {
         narrow(rig, state);
+        return None;
+    }
+    if state.starts_with("create-") {
+        create_dialog(rig, state);
         return None;
     }
     let key = first_row(&rig.handle.latest());

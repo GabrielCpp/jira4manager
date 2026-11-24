@@ -202,6 +202,13 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn shortcut(mut self, hint: &str) -> Self {
+        self.text = Some(SharedString::from(format!("{}  {hint}", self.label)));
+        a11y::update(&self.id, |node| node.shortcut = Some(hint.to_owned()));
+        self
+    }
+
+    #[must_use]
     pub fn label(mut self, label: &str) -> Self {
         self.label = SharedString::from(label.to_owned());
         a11y::update(&self.id, |node| label.clone_into(&mut node.label));

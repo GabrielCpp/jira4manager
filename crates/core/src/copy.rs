@@ -389,9 +389,16 @@ pub fn required_field_label(name: &str) -> String {
 }
 
 #[must_use]
-pub fn requires_summary(key: &str, issue_type: &str) -> String {
-    format!("{key} requires Summary on a {issue_type}")
+pub fn requires_fields(key: &str, names: &[&str], issue_type: &str) -> String {
+    format!("{key} requires {} on a {issue_type}", and_list(names))
 }
+
+#[must_use]
+pub fn cannot_fill(name: &str, issue_type: &str, key: &str) -> String {
+    format!("{name} is required on a {issue_type} in {key}, and this app cannot fill it")
+}
+
+pub const BROWSER_NOT_OPENED: &str = "Jira could not be opened in the browser.";
 
 #[must_use]
 pub fn landing_backlog(key: &str) -> String {
@@ -447,8 +454,9 @@ mod tests {
     use jira_api::JiraError;
 
     use super::{
-        ISSUES_NOT_REACHED, age, and_list, browser_failed, done_banner, incomplete_banner,
-        issue_count, issue_failure_line, issues_failure_line, refresh_banner,
+        ISSUES_NOT_REACHED, age, and_list, browser_failed, cannot_fill, done_banner,
+        incomplete_banner, issue_count, issue_failure_line, issues_failure_line, refresh_banner,
+        requires_fields,
     };
 
     #[test]
@@ -592,6 +600,30 @@ mod tests {
         assert_eq!(
             issue_failure_line(&JiraError::NoSuchHost),
             ISSUES_NOT_REACHED
+        );
+    }
+
+    #[test]
+    fn the_required_line_joins_the_names_and_names_the_project_and_type() {
+        assert_eq!(
+            requires_fields("CASE", &["Severity"], "Bug"),
+            "CASE requires Severity on a Bug"
+        );
+        assert_eq!(
+            requires_fields("CASE", &["Summary", "Severity"], "Bug"),
+            "CASE requires Summary and Severity on a Bug"
+        );
+        assert_eq!(
+            requires_fields("CASE", &["Summary", "Description", "Severity"], "Bug"),
+            "CASE requires Summary, Description and Severity on a Bug"
+        );
+    }
+
+    #[test]
+    fn the_lock_explanation_names_the_field_type_and_project() {
+        assert_eq!(
+            cannot_fill("Affected service", "Bug", "OPS"),
+            "Affected service is required on a Bug in OPS, and this app cannot fill it"
         );
     }
 

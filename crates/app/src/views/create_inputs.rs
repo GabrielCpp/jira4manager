@@ -262,7 +262,7 @@ impl CreateInputs {
             && *serial != self.focus_serial
         {
             self.focus_serial = *serial;
-            self.ask(focus_id(target));
+            self.ask(focus_id(view, target));
         }
     }
 

@@ -296,7 +296,18 @@ fn defaults_start_chosen_and_are_sent_while_a_screen_without_one_starts_empty() 
         panic!("not a radio");
     };
     assert!(options.iter().all(|option| !option.chosen), "{options:?}");
-    assert_eq!(sent(&mut bare), vec![]);
+    typed(&mut bare, "Fix login", "");
+    assert_eq!(
+        creates(&submit(&mut bare)),
+        0,
+        "a required radio with no default blocks the create"
+    );
+    assert!(field_row(&bare, "customfield_10012").mark.is_some());
+    choose(&mut bare, "customfield_10012", Some("32"));
+    assert_eq!(
+        sent(&mut bare),
+        vec![("customfield_10012".to_owned(), json!({"value": "Urgent"}))]
+    );
 }
 
 #[test]

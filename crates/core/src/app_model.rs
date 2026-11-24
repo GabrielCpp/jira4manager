@@ -1233,6 +1233,16 @@ impl AppModel {
     }
 
     fn browser_failed(&mut self, url: &str) -> Vec<Cmd> {
+        if let Some(dialog) = self
+            .create
+            .as_mut()
+            .filter(|dialog| dialog.handed.iter().any(|handed| handed == url))
+        {
+            if dialog.last_address.as_deref() == Some(url) {
+                dialog.browser_failed = true;
+            }
+            return Vec::new();
+        }
         let (generation, duration) = self
             .messages
             .show_dismissable(copy::browser_failed(url), copy::BROWSER_FAILURE_TIME);
@@ -1303,6 +1313,16 @@ impl AppModel {
         Snapshot {
             screen,
             message: self.messages.view(),
+        }
+    }
+
+    fn project_id(&self, key: &str) -> Option<String> {
+        match &self.projects {
+            ProjectsState::Loaded(list) => list
+                .iter()
+                .find(|project| project.key == key)
+                .map(|project| project.id.clone()),
+            _ => None,
         }
     }
 

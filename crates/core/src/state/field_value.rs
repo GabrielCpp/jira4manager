@@ -74,6 +74,17 @@ pub struct Held {
 
 impl Held {
     #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match &self.entry {
+            Entry::Text(text) => text.trim().is_empty(),
+            Entry::Choice(choice) => choice.is_none(),
+            Entry::One(pick) => pick.is_none(),
+            Entry::Set(ids) => ids.is_empty(),
+            Entry::Many(picks) => picks.is_empty(),
+        }
+    }
+
+    #[must_use]
     pub fn text(&self) -> &str {
         match &self.entry {
             Entry::Text(text) => text,
