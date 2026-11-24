@@ -38,9 +38,14 @@ pub fn render(
         .disabled(!toolbar.show_done.enabled)
         .pending(toolbar.show_done.pending)
         .on_click(send(handle, Intent::ToggleShowDone));
-    let mut bar = h_flex().gap_3().items_center().child(switch).child(
-        button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
-    );
+    let mut bar = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(switch)
+        .child(
+            button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
+        );
     if let Some(text) = &toolbar.count {
         let mut anchor = div().relative().child(count_stop(text, count, cx));
         if let (true, Some(jql)) = (count.shown, &toolbar.filters.jql) {
@@ -128,6 +133,7 @@ fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
         Glyph::Updated => div().child("✓").into_any_element(),
     };
     region("issues-indicator", text, Role::Status)
+        .debug_selector(|| "issues-indicator".to_owned())
         .flex()
         .items_center()
         .gap_1()

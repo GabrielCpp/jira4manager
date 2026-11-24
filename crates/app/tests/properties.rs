@@ -379,8 +379,13 @@ fn a_narrow_window_keeps_the_close_button_and_the_whole_column_in_view(cx: &mut 
             "{selector} at {found:?}"
         );
     }
-    let list = ui.bounds("issue-pane").left() - px(SIDEBAR);
+    let pane = ui.bounds("issue-pane").left();
+    let list = pane - px(SIDEBAR);
     assert!(list >= px(360.), "the issue list is {list:?} wide");
+    for selector in ["issues-indicator", "issues-filters"] {
+        let found = ui.bounds(selector);
+        assert!(found.right() <= pane, "{selector} at {found:?}");
+    }
 }
 
 #[gpui::test]
