@@ -120,7 +120,6 @@ fn keyboard_enter_and_space_open_a_row_that_arrived_on_a_later_page(cx: &mut Tes
     assert_eq!(ui.selected_rows(), [rows[100].clone()]);
     assert!(ui.has("issue-pane"));
     let space = format!("issue-{}", rows[101]);
-    ui.scroll_to_end();
     ui.tab_to(&space);
     ui.activate("space");
     assert_eq!(ui.selected_rows(), [rows[101].clone()]);

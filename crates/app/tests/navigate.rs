@@ -14,6 +14,14 @@ fn clear_log(ui: &Ui<'_>) {
     ui.rig.jira.clear_requests();
 }
 
+fn assert_highlight_in_view(ui: &mut Ui<'_>) {
+    let (list, row) = ui.list_probe().unwrap();
+    assert!(
+        row.top() >= list.top() - gpui::px(1.0) && row.bottom() <= list.bottom() + gpui::px(1.0),
+        "{row:?} outside {list:?}"
+    );
+}
+
 #[gpui::test]
 fn the_first_key_highlights_the_first_visible_row_with_no_read(cx: &mut TestAppContext) {
     for key in ["j", "k", "down", "up"] {
@@ -178,13 +186,10 @@ fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut Test
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
     assert_eq!(ui.read_count(), 1);
-    let after = ui.rows();
-    let shared = after.len().min(rows.len());
-    assert!(after.len().abs_diff(rows.len()) <= 1);
-    assert_eq!(after[..shared], rows[..shared]);
+    assert_eq!(ui.rows(), rows);
     assert_eq!(ui.groups(), in_view);
     assert_eq!(ui.group_labels(), labels);
-    assert!(ui.selected_rows().iter().all(|row| row == &key));
+    assert_eq!(ui.selected_rows(), std::slice::from_ref(&key));
     assert_eq!(ui.scroll_top(), top);
     ui.press("j");
     let next = ui.selected_rows()[0].clone();
@@ -338,21 +343,13 @@ fn the_list_scrolls_the_highlighted_row_into_view(cx: &mut TestAppContext) {
     ui.press("j");
     for _ in 0..25 {
         ui.press("j");
-        let (list, row) = ui.list_probe().unwrap();
-        assert!(
-            row.top() >= list.top() - gpui::px(1.0)
-                && row.bottom() <= list.bottom() + gpui::px(1.0),
-            "{row:?} outside {list:?}"
-        );
+        assert_highlight_in_view(&mut ui);
     }
     assert!(ui.scroll_offset().y < gpui::px(-100.0));
     for _ in 0..26 {
         ui.press("k");
     }
-    let (list, row) = ui.list_probe().unwrap();
-    assert!(
-        row.top() >= list.top() - gpui::px(1.0) && row.bottom() <= list.bottom() + gpui::px(1.0)
-    );
+    assert_highlight_in_view(&mut ui);
 }
 
 #[gpui::test]
@@ -409,4 +406,37 @@ fn the_keys_work_right_after_signing_in_from_the_token_field(cx: &mut TestAppCon
     assert_eq!(ui.selected_rows(), [rows[0].clone()]);
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some(rows[0].as_str()));
+}
+
+#[gpui::test]
+fn a_long_summary_stays_on_the_rows_one_line(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    fake.with_world(|world| {
+        let issue = world.issue_mut("CASE-3").unwrap();
+        issue.summary = "Archive every closed case of the intake queue ".repeat(6);
+    });
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    let short = ui.bounds("issue-CASE-4").size.height;
+    for open in [false, true] {
+        if open {
+            ui.open_issue("CASE-3");
+        }
+        let row = ui.bounds("issue-CASE-3");
+        let age = ui.bounds("issue-CASE-3-age");
+        assert_eq!(row.size.height, short);
+        assert!(age.right() <= row.right(), "{age:?} past {row:?}");
+    }
+}
+
+#[gpui::test]
+fn the_highlighted_row_stays_in_view_when_the_pane_opens(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "CASE", 40);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.resize(1280., 800.);
+    for _ in 0..30 {
+        ui.press("j");
+    }
+    ui.press("enter");
+    assert_highlight_in_view(&mut ui);
 }

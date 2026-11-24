@@ -58,6 +58,7 @@ pub struct Shell {
     count_hover: HoverFn,
     rows: ListState,
     highlighted: Option<String>,
+    reveal_due: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -142,6 +143,7 @@ impl Shell {
             count_hover,
             rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
             highlighted: None,
+            reveal_due: false,
             _subscriptions: subscriptions,
         };
         shell.sync_form(window, cx);
@@ -512,7 +514,9 @@ impl Shell {
     fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let entering_main = matches!(snapshot.screen, Screen::Main(_))
             && !matches!(self.snapshot.screen, Screen::Main(_));
+        let pane_was_open = self.pane_open();
         self.snapshot = snapshot;
+        self.reveal_due |= !pane_was_open && self.pane_open();
         if entering_main {
             window.focus(&self.focus, cx);
         }
@@ -557,6 +561,25 @@ impl Shell {
                 self.rows.scroll_to_reveal_item(at);
             }
             self.highlighted = key;
+        }
+    }
+
+    fn reveal_cut_off_highlight(&mut self, cx: &mut Context<Self>) {
+        self.reveal_due = false;
+        let Screen::Main(main) = &self.snapshot.screen else {
+            return;
+        };
+        let Some(at) = main.issues.as_ref().and_then(issues_list::row_index) else {
+            return;
+        };
+        let view = self.rows.viewport_bounds();
+        let whole = self
+            .rows
+            .bounds_for_item(at)
+            .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom());
+        if !whole {
+            self.rows.scroll_to_reveal_item(at);
+            cx.notify();
         }
     }
 
@@ -706,14 +729,15 @@ fn dismiss_tip(shell: &gpui::WeakEntity<Shell>, cx: &mut gpui::App) {
         .ok();
 }
 
-fn focus_after_prepaint(shell: &WeakEntity<Shell>) -> Canvas<()> {
+fn after_prepaint(
+    shell: &WeakEntity<Shell>,
+    run: fn(&mut Shell, &mut Window, &mut Context<Shell>),
+) -> Canvas<()> {
     let shell = shell.clone();
     canvas(
         move |_, window, app| {
             window.defer(app, move |window, app| {
-                shell
-                    .update(app, |shell, cx| shell.settle_focus(window, cx))
-                    .ok();
+                shell.update(app, |shell, cx| run(shell, window, cx)).ok();
             });
         },
         |_, (), _, _| {},
@@ -910,7 +934,10 @@ impl Render for Shell {
             || self.open_list().is_some()
             || self.create().is_some_and(|view| view.fields.is_some())
             || self.create_inputs.has_pending())
-        .then(|| focus_after_prepaint(&shell));
+        .then(|| after_prepaint(&shell, |shell, window, cx| shell.settle_focus(window, cx)));
+        let reveal_after_frame = self
+            .reveal_due
+            .then(|| after_prepaint(&shell, |shell, _, cx| shell.reveal_cut_off_highlight(cx)));
         v_flex()
             .id("shell")
             .relative()
@@ -936,5 +963,6 @@ impl Render for Shell {
             .child(message)
             .child(body)
             .children(focus_after_frame)
+            .children(reveal_after_frame)
     }
 }

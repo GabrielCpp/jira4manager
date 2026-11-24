@@ -241,7 +241,13 @@ fn render_row(
                     70.,
                     quiet,
                 ))
-                .child(div().flex_1().child(item.summary.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(item.summary.clone()),
+                )
                 .child(meta)
                 .child(avatar(item, cx))
                 .child(

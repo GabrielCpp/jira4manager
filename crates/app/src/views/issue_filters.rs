@@ -14,6 +14,9 @@ use crate::views::send;
 use crate::views::value_pills::{self, FocusTarget, Pending, PillControls};
 use crate::widgets::{button, note, region, text_input};
 
+const TEXT_FILTER_WIDTH: f32 = 232.;
+const TEXT_FILTER_MIN_WIDTH: f32 = 172.;
+
 pub fn clear_and_focus(
     handle: &Rc<CoreHandle>,
     pending: &Pending,
@@ -94,10 +97,13 @@ pub fn render(
     }
     bar = bar.child(
         h_flex()
+            .flex_1()
+            .min_w(px(TEXT_FILTER_MIN_WIDTH))
+            .max_w(px(TEXT_FILTER_WIDTH))
             .gap_1()
             .items_center()
             .child(
-                div().w(px(220.)).child(
+                div().flex_1().min_w_0().child(
                     text_input("issues-filter-text", copy::FILTER_PLACEHOLDER, input)
                         .disabled(!filters.enabled),
                 ),
