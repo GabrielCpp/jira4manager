@@ -33,3 +33,71 @@ fn the_real_jira_answers_myself_and_lists_projects() {
     assert_ne!(keys, Vec::<&str>::new());
     assert!(!keys.contains(&""));
 }
+
+fn connect() -> std::sync::Arc<dyn jira_api::JiraApi> {
+    let site = Site::parse(&variable("JIRA4MANAGER_SITE"), LoopbackHttp::Refused).unwrap();
+    let credentials = Credentials::new(
+        site,
+        variable("JIRA4MANAGER_EMAIL"),
+        Token::new(variable("JIRA4MANAGER_TOKEN")),
+    );
+    HttpConnector::new().connect(&credentials)
+}
+
+#[test]
+#[ignore = "creates one issue on the sandbox site named by JIRA4MANAGER_SITE"]
+fn the_sandbox_answers_the_create_questions() {
+    use std::io::Write as _;
+
+    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    for kind in &types {
+        writeln!(
+            report,
+            "{project} type {} id={} hierarchyLevel={:?} subtask={}",
+            kind.name, kind.id, kind.hierarchy_level, kind.subtask
+        )
+        .unwrap();
+    }
+    let task = types
+        .iter()
+        .find(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
+        .unwrap();
+    let boards = runtime.block_on(api.project_boards(&project)).unwrap();
+    writeln!(report, "{project} boards {boards:?}").unwrap();
+    let statuses = runtime.block_on(api.project_statuses(&project)).unwrap();
+    let first = statuses
+        .iter()
+        .find(|entry| entry.id == task.id)
+        .and_then(|entry| entry.statuses.first())
+        .unwrap();
+    writeln!(
+        report,
+        "{project} {} first status {}",
+        task.name, first.name
+    )
+    .unwrap();
+
+    let created = runtime
+        .block_on(api.create_issue(&jira_api::NewIssue {
+            project_key: project.clone(),
+            type_id: task.id.clone(),
+            summary: "j4m live create check".to_owned(),
+            description: adf::from_markdown("Created by the live check"),
+        }))
+        .unwrap();
+    let landed = runtime.block_on(api.read_status(&created.key)).unwrap();
+    writeln!(
+        report,
+        "created {} landed in {}",
+        created.key, landed.fields.status.name
+    )
+    .unwrap();
+    if boards.first().is_some_and(|board| board.kind == "kanban") {
+        assert_eq!(landed.fields.status.name, first.name);
+    }
+}
