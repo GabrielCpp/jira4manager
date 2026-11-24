@@ -6,7 +6,7 @@ use super::field_value::pick_of;
 use super::when::{Zone, date_text, date_time_text, number_text};
 use crate::copy;
 
-const DROPPED: [&str; 5] = ["summary", "description", "issuetype", "project", "status"];
+const DROPPED: [&str; 3] = ["summary", "description", "status"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lead {
@@ -448,7 +448,6 @@ mod tests {
             json!({
                 "summary": field("Summary", &json!({"type": "string", "system": "summary"})),
                 "description": field("Description", &json!({"type": "string", "system": "description"})),
-                "issuetype": field("Issue Type", &json!({"type": "issuetype", "system": "issuetype"})),
                 "customfield_10019": field("Rank", &rank),
             }),
         ];
@@ -461,6 +460,39 @@ mod tests {
 
             assert_eq!(screen, Screen::default());
         }
+    }
+
+    #[test]
+    fn a_type_or_project_the_screen_lists_is_a_locked_row_under_its_jira_name() {
+        let editmeta = json!({
+            "issuetype": field("Issue Type", &json!({"type": "issuetype", "system": "issuetype"})),
+            "project": field("Project", &json!({"type": "project", "system": "project"})),
+        });
+        let values = json!({
+            "issuetype": {"id": "1", "name": "Bug"},
+            "project": {"id": "2", "key": "CASE", "name": "Case Platform"},
+        });
+
+        let screen = Screen::read(&detail(&editmeta, &values, &json!({})));
+
+        let rows: Vec<(&str, bool, Option<Reading>)> = screen
+            .others
+            .iter()
+            .map(|entry| {
+                (
+                    entry.name.as_str(),
+                    entry.locked(),
+                    entry.reading(NOW, &Zone::default()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Issue Type", true, text("Bug")),
+                ("Project", true, text("Case Platform")),
+            ]
+        );
     }
 
     #[test]

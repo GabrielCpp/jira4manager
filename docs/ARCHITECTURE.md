@@ -95,7 +95,8 @@ The other fields follow in screen order under their Jira `names` entry, and a pa
 A field with no value counts into the line "N empty fields", and the pane's reveal flag, kept per open, lists them with "None" or "Empty".
 A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue, and every row is display only.
 A date-time reads in the manager's UTC offset at that instant, which the `Clock` port gives through `offset_at`, and a date reads in the zone its own day names.
-Rank, `issuetype`, `project` and `status` are dropped by id or by `schema.custom`, never by name.
+Rank is dropped by `schema.custom`, and summary, description and status by id, never by name.
+Jira Cloud lists `issuetype` on a real edit screen, so a type or project field the screen lists shows as a locked row.
 The sandbox read is captured, with the site redacted, in `crates/jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json`, and the decoding tests use it.
 The app draws rows, chips, the lock and the line in `views/issue_properties.rs`, and the lock icon comes from a small `AssetSource` in `assets.rs` because the default bundle has none.
 
