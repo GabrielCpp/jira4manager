@@ -475,11 +475,35 @@ fn controls_refuse_changes_while_a_create_is_in_flight_and_take_them_again_after
     let points = input(&mut ui, "Story Points");
     type_in(&mut ui, &points, "8");
     let priority = picker(&mut ui, "Priority");
+    ui.focus_node("create-description");
+    ui.type_text("Why");
+    let criteria = input(&mut ui, "Acceptance criteria");
+    type_in(&mut ui, &criteria, "Done when");
+    let chosen_type = |ui: &mut Ui<'_>| {
+        ui.nodes()
+            .into_iter()
+            .find(|node| node.id.starts_with("create-type-") && node.selected)
+            .map(|node| node.label)
+    };
+    assert_eq!(chosen_type(&mut ui).as_deref(), Some("Story"));
     ui.focus_node("create-summary");
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 1);
     ui.type_text("more");
     assert_eq!(ui.create_summary_value(), "Fix login");
+    ui.focus_node("create-description");
+    ui.type_text("more");
+    assert_eq!(ui.create_description_value(), "Why");
+    ui.focus_node(&criteria);
+    ui.type_text("more");
+    assert_eq!(ui.field_text(&criteria), "Done when");
+    let task = ui
+        .nodes()
+        .into_iter()
+        .find(|node| node.id.starts_with("create-type-") && node.label == "Task")
+        .unwrap();
+    assert!(task.disabled);
+    assert_eq!(chosen_type(&mut ui).as_deref(), Some("Story"));
     ui.focus_node(&points);
     ui.type_text("9");
     assert_eq!(ui.field_text(&points), "8");
@@ -496,6 +520,27 @@ fn controls_refuse_changes_while_a_create_is_in_flight_and_take_them_again_after
     ui.focus_node(&points);
     ui.type_text("9");
     assert_eq!(ui.field_text(&points), "89");
+}
+
+#[gpui::test]
+fn a_radio_and_a_checkbox_refuse_a_click_while_a_create_is_in_flight(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold(Call::CreateIssue);
+    fake.refuse_next(Call::CreateIssue, 400);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-OPS");
+    open_as(&mut ui, "Story");
+    ui.focus_node("create-summary");
+    ui.type_text("Page the on-call");
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+
+    click_option(&mut ui, "Escalation", "Urgent");
+    assert_eq!(chosen_labels(&mut ui, "Escalation"), ["Routine"]);
+    held.release();
+    ui.settle();
+    click_option(&mut ui, "Escalation", "Urgent");
+    assert_eq!(chosen_labels(&mut ui, "Escalation"), ["Urgent"]);
 }
 
 #[gpui::test]
