@@ -696,20 +696,51 @@ fn a_reopened_pane_reads_again_and_starts_collapsed(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-3");
+    for (close, reads) in [("escape", 2), ("pane-close", 3)] {
+        ui.click("empty-fields");
+        assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+        if close == "escape" {
+            ui.press(close);
+        } else {
+            ui.click(close);
+        }
+        assert!(!ui.has("issue-pane"));
+        ui.open_issue("CASE-3");
+        assert_eq!(ui.read_keys(), vec!["CASE-3"; reads]);
+        assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
+    }
+}
+
+#[gpui::test]
+fn a_move_while_the_next_read_is_held_shows_no_properties_then_collapsed_rows(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-1");
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
     ui.click("empty-fields");
-    assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
-    ui.press("escape");
-    assert!(!ui.has("issue-pane"));
-    ui.open_issue("CASE-3");
-    assert_eq!(
-        ui.read_keys().iter().filter(|key| *key == "CASE-3").count(),
-        2
+    assert_eq!(property_labels(&mut ui).len(), 13);
+    let held = fake.hold(Call::ReadIssue);
+    ui.press("j");
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-5"));
+    for gone in ["properties", "empty-fields"] {
+        assert!(!ui.has(gone), "{gone}");
+    }
+    none(
+        ui.nodes()
+            .into_iter()
+            .filter(|node| node.id.starts_with("prop-") || node.id.starts_with("paragraph-")),
     );
-    assert_ne!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
-    ui.click("empty-fields");
-    ui.click("pane-close");
-    ui.open_issue("CASE-4");
-    assert_ne!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    held.release();
+    ui.settle();
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
+    assert_eq!(property_labels(&mut ui).len(), 6);
+    none(
+        ui.nodes()
+            .into_iter()
+            .filter(|node| node.id.starts_with("paragraph-")),
+    );
 }
 
 #[gpui::test]
