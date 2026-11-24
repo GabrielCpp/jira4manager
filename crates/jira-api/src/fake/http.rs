@@ -240,7 +240,11 @@ async fn route(
             };
             let target = project_of(&args.jql);
             let call = if args.jql.contains("statusCategory") {
-                Call::Search
+                if args.jql.ends_with("ORDER BY key ASC") {
+                    Call::SearchOpenEpics
+                } else {
+                    Call::Search
+                }
             } else {
                 Call::SearchEpics
             };
@@ -317,12 +321,35 @@ async fn route(
             })
             .await
         }
+        ("GET", ["rest", "api", "3", "user", "assignable", "search"]) => {
+            let project = param(query, "project").unwrap_or_default();
+            fake.run(
+                Some(Call::AssignablePeople),
+                project,
+                raw_query,
+                false,
+                |w| w.assignable_people(project, param(query, "query")),
+            )
+            .await
+        }
+        ("GET", ["rest", "api", "3", "user", "search"]) => {
+            fake.run(Some(Call::People), "", raw_query, false, |w| {
+                w.find_people(param(query, "query"))
+            })
+            .await
+        }
+        ("GET", ["rest", "api", "3", "label"]) => {
+            fake.run(Some(Call::Labels), "", raw_query, false, |w| {
+                w.labels(param(query, "query"))
+            })
+            .await
+        }
         ("GET", ["rest", "agile", "1.0", "board", id, "configuration"]) => {
             fake.run(None, id, "", false, |w| w.board_configuration(id))
                 .await
         }
         ("GET", ["rest", "agile", "1.0", "board", id, "sprint"]) => {
-            fake.run(None, id, raw_query, false, |w| {
+            fake.run(Some(Call::Sprints), id, raw_query, false, |w| {
                 w.board_sprints(id, param(query, "state"))
             })
             .await

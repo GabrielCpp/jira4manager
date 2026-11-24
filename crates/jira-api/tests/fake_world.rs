@@ -1579,10 +1579,14 @@ fn the_ops_epic_requires_escalation_and_no_other_new_field_is_required() {
 }
 
 #[test]
-fn the_case_bug_screen_is_unchanged_and_the_portal_epic_keeps_its_four_fields() {
+fn the_case_bug_screen_gains_only_affects_versions_and_the_portal_epic_keeps_its_four_fields() {
     let world = World::mockup();
 
-    assert_eq!(screen(&world, "CASE", "Bug").len(), 16);
+    assert_eq!(screen(&world, "CASE", "Bug").len(), 17);
+    assert_eq!(
+        names_after(&world, "CASE", "Bug", "Fix versions")[0],
+        "Affects versions"
+    );
     assert_eq!(
         names_after(&world, "CASE1", "Epic", "Description"),
         ["Priority", "Assignee", "Labels", "Due date"]
@@ -2247,4 +2251,261 @@ fn the_read_names_and_schema_of_a_new_field_come_with_the_expand() {
 
     assert_eq!(read["names"]["customfield_10014"], json!("Ticket ref"));
     assert_eq!(read["schema"]["customfield_10014"]["type"], json!("string"));
+}
+
+fn ids_of(page: &Value) -> Vec<String> {
+    page.as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["accountId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_people_and_reference_fields_sit_where_the_book_puts_them() {
+    let world = World::mockup();
+    let cft = "com.atlassian.jira.plugin.system.customfieldtypes:";
+
+    let approvers = field_named(&world, "CASE", "Story", "Approvers");
+    assert_eq!(approvers["schema"]["type"], json!("array"));
+    assert_eq!(approvers["schema"]["items"], json!("user"));
+    assert_eq!(
+        approvers["schema"]["custom"],
+        json!(format!("{cft}multiuserpicker"))
+    );
+    assert_eq!(
+        names_after(&world, "CASE", "Story", "QA engineer")[0],
+        "Approvers"
+    );
+    let affects = field_named(&world, "CASE", "Bug", "Affects versions");
+    assert_eq!(affects["schema"]["system"], json!("versions"));
+    assert_eq!(
+        values_of(&affects),
+        pairs(&[("10400", "2026.12"), ("10401", "2027.01")])
+    );
+    for name in ["Components", "Fix versions", "Affects versions"] {
+        let field = field_named(&world, "CASE1", "Story", name);
+        assert_eq!(field["allowedValues"], json!([]), "{name}");
+    }
+    assert!(
+        screen_fields(&world, "CASE", "Task")
+            .iter()
+            .all(|field| field["name"] != json!("Fix versions"))
+    );
+}
+
+#[test]
+fn a_create_keeps_every_person_label_reference_and_sprint_it_was_sent() {
+    let mut world = World::mockup();
+    let epic = created_key(&mut world, "CASE", "Epic", &[]);
+    let manager = jira_api::fake::world::MANAGER_ID;
+
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[
+            ("Assignee", json!({"accountId": manager})),
+            ("Reviewer", json!({"accountId": manager})),
+            ("Approvers", json!([{"accountId": manager}])),
+            ("Labels", json!(["bug", "j4m-new"])),
+            ("Components", json!([{"id": "10300"}, {"id": "10302"}])),
+            ("Fix versions", json!([{"id": "10400"}])),
+            ("Parent", json!({"key": epic})),
+            ("Sprint", json!(15)),
+        ],
+    );
+    let fields = read_fields(&world, &key);
+
+    assert_eq!(fields["assignee"]["accountId"], json!(manager));
+    assert_eq!(
+        fields["assignee"]["emailAddress"],
+        json!(jira_api::fake::world::MANAGER_EMAIL)
+    );
+    let reviewer = &fields[id_of(&world, "CASE", "Story", "Reviewer")];
+    assert_eq!(reviewer["displayName"], json!("Ana Ruiz"));
+    let approvers = &fields[id_of(&world, "CASE", "Story", "Approvers")];
+    assert_eq!(approvers[0]["accountId"], json!(manager));
+    assert_eq!(fields["labels"], json!(["bug", "j4m-new"]));
+    assert_eq!(fields["components"][1]["name"], json!("Audit"));
+    assert_eq!(fields["fixVersions"][0]["name"], json!("2026.12"));
+    assert_eq!(fields["parent"]["key"], json!(epic));
+    let sprint = &fields[id_of(&world, "CASE", "Story", "Sprint")];
+    assert_eq!(sprint[0]["name"], json!("Sprint 15"));
+}
+
+#[test]
+fn a_null_person_and_an_empty_set_store_nobody() {
+    let mut world = World::mockup();
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[
+            ("Assignee", Value::Null),
+            ("Reviewer", Value::Null),
+            ("Approvers", json!([])),
+        ],
+    );
+    let fields = read_fields(&world, &key);
+
+    assert_eq!(fields["assignee"], Value::Null);
+    assert_eq!(
+        fields[id_of(&world, "CASE", "Story", "Reviewer")],
+        Value::Null
+    );
+    assert_eq!(
+        fields[id_of(&world, "CASE", "Story", "Approvers")],
+        json!([])
+    );
+    let bare = created_key(&mut world, "CASE", "Story", &[]);
+    assert_eq!(read_fields(&world, &bare)["assignee"], Value::Null);
+}
+
+#[test]
+fn a_sprint_a_component_or_a_version_the_screen_lacks_is_refused_under_its_id() {
+    let mut world = World::mockup();
+    let sprint_id = id_of(&world, "CASE", "Story", "Sprint");
+    let before = world.issues.len();
+    for _ in 0..2 {
+        let refusal = create(
+            &mut world,
+            "CASE",
+            "Epic",
+            "A summary",
+            &[(sprint_id.as_str(), json!(15))],
+        );
+        let refusal = refusal.unwrap_err();
+        assert_eq!(refusal.status, 400);
+        assert_eq!(refusal.fields()[0].0, sprint_id);
+    }
+    let refusal = world
+        .create_issue(&json!({"fields": {
+            "project": {"key": "CASE1"},
+            "issuetype": {"id": type_id(&world, "CASE1", "Task")},
+            "summary": "A summary",
+            "components": [{"id": "10300"}],
+        }}))
+        .unwrap_err();
+    assert_eq!(refusal.status, 400);
+    assert_eq!(
+        refusal.fields(),
+        [(
+            "components".to_owned(),
+            "Field 'components' cannot be set. It is not on the appropriate screen, or unknown."
+                .to_owned()
+        )]
+    );
+    assert_eq!(world.issues.len(), before);
+}
+
+#[test]
+fn the_label_read_matches_a_prefix_without_case_and_lists_a_label_once_a_create_carries_it() {
+    let mut world = World::mockup();
+    let none = body(world.labels(Some("j4m-fresh")));
+    assert_eq!(none["values"], json!([]));
+
+    created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("Labels", json!(["j4m-fresh", "Bug"]))],
+    );
+    created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("Labels", json!(["j4m-fresh"]))],
+    );
+
+    let made = body(world.labels(Some("j4m-fresh")));
+    assert_eq!(made["values"], json!(["j4m-fresh"]));
+    assert_eq!(body(world.labels(Some("bug")))["values"], json!(["Bug"]));
+    assert_eq!(body(world.labels(Some("BUG")))["values"], json!(["Bug"]));
+}
+
+#[test]
+fn the_people_reads_narrow_by_text_and_the_site_read_needs_text() {
+    let world = World::mockup();
+    let everyone = body(world.assignable_people("CASE", None));
+    assert_eq!(ids_of(&everyone), [jira_api::fake::world::MANAGER_ID]);
+    assert_eq!(
+        ids_of(&body(world.assignable_people("CASE", Some("ruiz")))),
+        [jira_api::fake::world::MANAGER_ID]
+    );
+    assert_eq!(
+        ids_of(&body(
+            world.assignable_people("CASE", Some("zzz-nobody-has-this-name"))
+        )),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        world.assignable_people("NOPE", None).unwrap_err().status,
+        404
+    );
+    let refusal = world.find_people(None).unwrap_err();
+    assert_eq!(refusal.status, 400);
+    assert_eq!(
+        refusal.messages(),
+        ["One of the following query parameters must be provided: query, accountId, property."]
+    );
+    assert_eq!(
+        ids_of(&body(world.find_people(Some("ana")))),
+        [jira_api::fake::world::MANAGER_ID]
+    );
+}
+
+#[tokio::test]
+async fn the_create_people_scenario_lists_two_people_of_one_name_apart() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_create_people(&fake);
+
+    let found = fake.find_people("dana").await.unwrap();
+
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].second_line(), "dana.lee@example.com");
+    assert_eq!(found[1].second_line(), "acc-dana");
+    assert_eq!(found[0].display_name, found[1].display_name);
+}
+
+#[tokio::test]
+async fn the_port_reads_labels_sprints_and_open_epics() {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_epic(&fake, "CASE");
+    scenarios::with_done_issue(&fake, "CASE");
+
+    let sprints = fake.board_sprints(1).await.unwrap();
+    let names: Vec<(&str, &str)> = sprints
+        .iter()
+        .map(|sprint| (sprint.name.as_str(), sprint.state.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Sprint 14", "active"),
+            ("Sprint 15", "future"),
+            ("Sprint 16", "future")
+        ]
+    );
+    let refusal = fake.board_sprints(2).await.unwrap_err();
+    assert!(matches!(refusal, JiraError::Status { code: 400, .. }));
+    let types = fake.creatable_types("CASE").await.unwrap();
+    let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), Scope::OpenEpics);
+    let page = fake.search_page(&query, None).await.unwrap();
+    assert!(
+        page.issues
+            .iter()
+            .all(|row| row.fields.status.name != "Done")
+    );
+    let keys: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+    let mut sorted = keys.clone();
+    sorted.sort_by_key(|key| key.rsplit('-').next().unwrap().parse::<u32>().unwrap());
+    assert_eq!(keys, sorted);
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|call| call.call == Call::SearchOpenEpics)
+    );
+    assert_eq!(fake.labels(None).await.unwrap(), Vec::<String>::new());
 }

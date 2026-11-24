@@ -2,8 +2,8 @@ use async_trait::async_trait;
 
 use crate::error::JiraError;
 use crate::model::{
-    Board, CreateField, Created, IssueDetail, IssueStatus, IssueType, Myself, NewIssue,
-    ProjectPage, SearchPage, Transition, TypeStatuses,
+    Board, CreateField, Created, IssueDetail, IssueStatus, IssueType, Myself, NewIssue, Person,
+    ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
@@ -26,6 +26,7 @@ pub enum Scope {
     Open,
     DoneRecent,
     Epics,
+    OpenEpics,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ impl IssueQuery {
                 "{head} AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
             ),
             Scope::Epics => format!("{head} ORDER BY updated DESC"),
+            Scope::OpenEpics => format!("{head} AND statusCategory != Done ORDER BY key ASC"),
         }
     }
 
@@ -71,7 +73,7 @@ impl IssueQuery {
     pub fn fields(&self) -> &'static [&'static str] {
         match self.scope {
             Scope::Open | Scope::DoneRecent => &ROW_FIELDS,
-            Scope::Epics => &EPIC_FIELDS,
+            Scope::Epics | Scope::OpenEpics => &EPIC_FIELDS,
         }
     }
 }
@@ -88,6 +90,14 @@ pub trait JiraApi: Send + Sync {
         type_id: &str,
     ) -> Result<Vec<CreateField>, JiraError>;
     async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError>;
+    async fn assignable_people(
+        &self,
+        project_key: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<Person>, JiraError>;
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
+    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError>;
+    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError>;
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError>;
     async fn search_page(
         &self,
@@ -122,6 +132,15 @@ mod tests {
             query(Scope::DoneRecent).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
         );
+    }
+
+    #[test]
+    fn the_open_epics_search_leaves_out_done_and_orders_by_key() {
+        assert_eq!(
+            query(Scope::OpenEpics).jql(),
+            "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY key ASC"
+        );
+        assert_eq!(query(Scope::OpenEpics).fields(), &EPIC_FIELDS);
     }
 
     #[test]

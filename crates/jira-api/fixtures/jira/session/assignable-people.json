@@ -1,0 +1,21 @@
+[
+  {
+    "self": "https://example.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5",
+    "accountId": "5b10ac8d82e05b22cc7d4ef5",
+    "accountType": "atlassian",
+    "emailAddress": "ana.ruiz@acme-labs.test",
+    "displayName": "Ana Ruiz",
+    "active": true,
+    "timeZone": "America/Toronto",
+    "locale": "en_US"
+  },
+  {
+    "self": "https://example.atlassian.net/rest/api/3/user?accountId=712020:8c1f0f6a-0000-4000-8000-000000000002",
+    "accountId": "712020:8c1f0f6a-0000-4000-8000-000000000002",
+    "accountType": "atlassian",
+    "displayName": "Dana Lee",
+    "active": true,
+    "timeZone": "America/Toronto",
+    "locale": "en_US"
+  }
+]

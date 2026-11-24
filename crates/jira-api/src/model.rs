@@ -10,6 +10,59 @@ pub struct Myself {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub account_id: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub email_address: Option<String>,
+}
+
+impl Person {
+    #[must_use]
+    pub fn second_line(&self) -> String {
+        match self
+            .email_address
+            .as_deref()
+            .filter(|email| !email.is_empty())
+        {
+            Some(email) => email.to_owned(),
+            None => self.account_id.chars().take(8).collect(),
+        }
+    }
+
+    #[must_use]
+    pub fn as_assignee(&self) -> Myself {
+        Myself {
+            account_id: self.account_id.clone(),
+            display_name: self.display_name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Sprint {
+    pub id: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SprintPage {
+    #[serde(default)]
+    pub values: Vec<Sprint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LabelPage {
+    #[serde(default)]
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,
     pub key: String,

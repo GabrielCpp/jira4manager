@@ -8,7 +8,8 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, NewIssue, Paged,
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, LabelPage,
+    NewIssue, Paged, Person, Sprint, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
@@ -37,10 +38,15 @@ pub enum Call {
     CreateFields,
     Boards,
     CreateIssue,
+    AssignablePeople,
+    People,
+    Labels,
+    Sprints,
+    SearchOpenEpics,
 }
 
 impl Call {
-    pub const ALL: [Call; 13] = [
+    pub const ALL: [Call; 18] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -54,6 +60,11 @@ impl Call {
         Call::CreateFields,
         Call::Boards,
         Call::CreateIssue,
+        Call::AssignablePeople,
+        Call::People,
+        Call::Labels,
+        Call::Sprints,
+        Call::SearchOpenEpics,
     ];
 }
 
@@ -498,6 +509,44 @@ impl JiraApi for FakeJira {
         Ok(page.values)
     }
 
+    async fn assignable_people(
+        &self,
+        project_key: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<Person>, JiraError> {
+        self.typed(
+            Call::AssignablePeople,
+            project_key,
+            query.unwrap_or_default(),
+            |w| w.assignable_people(project_key, query),
+        )
+        .await
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {
+        self.typed(Call::People, "", query, |w| w.find_people(Some(query)))
+            .await
+    }
+
+    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError> {
+        let page: LabelPage = self
+            .typed(Call::Labels, "", prefix.unwrap_or_default(), |w| {
+                w.labels(prefix)
+            })
+            .await?;
+        Ok(page.values)
+    }
+
+    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
+        let id = board_id.to_string();
+        let page: SprintPage = self
+            .typed(Call::Sprints, &id, "", |w| {
+                w.board_sprints(&id, Some("active,future"))
+            })
+            .await?;
+        Ok(page.values)
+    }
+
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
         let payload = issue.body();
         let answer = match self
@@ -527,11 +576,11 @@ impl JiraApi for FakeJira {
         let jql = query.jql();
         let fields: Vec<String> = query.fields().iter().map(|f| (*f).to_owned()).collect();
         let scripted = Arc::clone(&self.scripted);
-        let epics = query.scope == Scope::Epics;
-        let call = if epics {
-            Call::SearchEpics
-        } else {
-            Call::Search
+        let epics = matches!(query.scope, Scope::Epics | Scope::OpenEpics);
+        let call = match query.scope {
+            Scope::Epics => Call::SearchEpics,
+            Scope::OpenEpics => Call::SearchOpenEpics,
+            Scope::Open | Scope::DoneRecent => Call::Search,
         };
         self.typed_with_token(call, &query.project_key, &jql, next_page_token, |w| {
             let next = if epics {

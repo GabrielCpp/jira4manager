@@ -16,9 +16,9 @@ pub use error::{FieldError, JiraError, NoSuchHost};
 pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
     AllowedValue, Board, BoardsPage, CreateField, Created, DetailFields, FieldSchema, IssueDetail,
-    IssueRow, IssueStatus, IssueType, Myself, NewIssue, ParentFields, ParentRef, Priority, Project,
-    ProjectPage, RowFields, ScreenField, SearchPage, Status, StatusCategory, StatusFields,
-    Transition, Transitions, TypeStatuses,
+    IssueRow, IssueStatus, IssueType, LabelPage, Myself, NewIssue, ParentFields, ParentRef, Person,
+    Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage, Status,
+    StatusCategory, StatusFields, Transition, Transitions, TypeStatuses,
 };
 pub use port::{EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
 pub use time::{civil_from_days, days_from_civil, format_jira_time, parse_jira_time};

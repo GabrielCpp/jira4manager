@@ -99,12 +99,12 @@ async fn an_unserved_route_answers_404_naming_it() {
         &app,
         Some(basic("fake-jira-token")),
         "GET",
-        "/rest/api/3/label",
+        "/rest/api/3/filter",
         None,
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(text, "fake-jira does not serve GET /rest/api/3/label");
+    assert_eq!(text, "fake-jira does not serve GET /rest/api/3/filter");
 }
 
 #[tokio::test]

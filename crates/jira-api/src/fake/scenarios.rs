@@ -8,7 +8,7 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-value-mix=<project>, alpha-to-zulu, omega";
+value-mix=<project>, create-people, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -327,6 +327,14 @@ pub fn with_value_mix(fake: &FakeJira, project: &str) {
     });
 }
 
+pub fn with_create_people(fake: &FakeJira) {
+    fake.with_world(|world| {
+        world.add_person_with_email("acc-dana-1", "Dana Lee", Some("dana.lee@example.com"));
+        world.add_person("acc-dana-2", "Dana Lee");
+        world.add_person_with_email("acc-omar", "Omar Haddad", Some("omar@example.com"));
+    });
+}
+
 pub fn with_done_issue(fake: &FakeJira, project: &str) {
     fake.with_world(|world| {
         world.add_issue(project, "Task", "Retire the old intake form", "Done", "Low");
@@ -488,6 +496,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "browses-nothing" => {
             bare(name, arg)?;
             browses_nothing(fake);
+        }
+        "create-people" => {
+            bare(name, arg)?;
+            with_create_people(fake);
         }
         "alpha-to-zulu" => {
             bare(name, arg)?;

@@ -15,8 +15,9 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, Myself, NewIssue,
-    Paged, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses,
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, LabelPage,
+    Myself, NewIssue, Paged, Person, ProjectPage, SearchPage, Sprint, SprintPage, Transition,
+    Transitions, TypeStatuses,
 };
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
@@ -24,6 +25,8 @@ const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
 const TYPE_PAGES: u32 = 20;
 const FIELD_PAGE_SIZE: u32 = 200;
+const PEOPLE_PAGE_SIZE: u32 = 50;
+const LABEL_PAGE_SIZE: u32 = 1000;
 const LINE_LIMIT: usize = 200;
 const LONGEST_WAIT: u64 = 30;
 
@@ -302,6 +305,55 @@ impl JiraApi for HttpJira {
             .read(
                 "/rest/agile/1.0/board",
                 &[("projectKeyOrId", project_key.to_owned())],
+            )
+            .await?;
+        Ok(page.values)
+    }
+
+    async fn assignable_people(
+        &self,
+        project_key: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<Person>, JiraError> {
+        let mut params = vec![
+            ("project", project_key.to_owned()),
+            ("maxResults", PEOPLE_PAGE_SIZE.to_string()),
+        ];
+        if let Some(text) = query {
+            params.push(("query", text.to_owned()));
+        }
+        self.read("/rest/api/3/user/assignable/search", &params)
+            .await
+    }
+
+    async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {
+        self.read(
+            "/rest/api/3/user/search",
+            &[
+                ("query", query.to_owned()),
+                ("maxResults", PEOPLE_PAGE_SIZE.to_string()),
+            ],
+        )
+        .await
+    }
+
+    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError> {
+        let params = match prefix {
+            Some(text) => vec![
+                ("query", text.to_owned()),
+                ("maxResults", PEOPLE_PAGE_SIZE.to_string()),
+            ],
+            None => vec![("maxResults", LABEL_PAGE_SIZE.to_string())],
+        };
+        let page: LabelPage = self.read("/rest/api/3/label", &params).await?;
+        Ok(page.values)
+    }
+
+    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
+        let page: SprintPage = self
+            .read(
+                &format!("/rest/agile/1.0/board/{board_id}/sprint"),
+                &[("state", "active,future".to_owned())],
             )
             .await?;
         Ok(page.values)

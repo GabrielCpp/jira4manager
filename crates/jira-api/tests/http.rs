@@ -1383,6 +1383,162 @@ async fn project_boards_asks_for_the_project_and_keeps_jiras_order() {
     assert_eq!(kinds, [(1, "scrum"), (7, "kanban")]);
 }
 
+#[tokio::test]
+async fn assignable_people_ask_for_the_project_and_leave_out_text_when_none_is_typed() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/assignable/search"))
+        .and(query_param("project", "CASE"))
+        .and(query_param("maxResults", "50"))
+        .respond_with(json_answer("session/assignable-people.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let people = client_for(&server)
+        .assignable_people("CASE", None)
+        .await
+        .unwrap();
+
+    assert_eq!(people.len(), 2);
+    assert_eq!(people[0].second_line(), "ana.ruiz@acme-labs.test");
+    assert_eq!(people[1].second_line(), "712020:8");
+    let sent = server.received_requests().await.unwrap();
+    assert!(!sent[0].url.query().unwrap().contains("query="));
+}
+
+#[tokio::test]
+async fn assignable_people_and_the_site_search_carry_the_typed_text() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/assignable/search"))
+        .and(query_param("project", "CASE"))
+        .and(query_param("query", "da na"))
+        .respond_with(json_answer("session/assignable-people.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/search"))
+        .and(query_param("query", "Dana"))
+        .and(query_param("maxResults", "50"))
+        .respond_with(json_answer("session/user-search.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    assert_eq!(
+        jira.assignable_people("CASE", Some("da na"))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        jira.find_people("Dana").await.unwrap()[1].display_name,
+        "Dana Lee"
+    );
+}
+
+#[tokio::test]
+async fn labels_ask_for_a_thousand_with_no_prefix_and_fifty_with_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/label"))
+        .and(query_param("maxResults", "1000"))
+        .respond_with(json_answer("session/labels-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/label"))
+        .and(query_param("query", "ba"))
+        .and(query_param("maxResults", "50"))
+        .respond_with(json_answer("session/labels-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let all = jira.labels(None).await.unwrap();
+    let some = jira.labels(Some("ba")).await.unwrap();
+
+    assert_eq!(all, ["backend", "bug", "j4m-smoke"]);
+    assert_eq!(some, all);
+}
+
+#[tokio::test]
+async fn board_sprints_ask_for_active_and_future_and_keep_jiras_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/1/sprint"))
+        .and(query_param("state", "active,future"))
+        .respond_with(json_answer("configuration/board-sprints.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let sprints = client_for(&server).board_sprints(1).await.unwrap();
+
+    let named: Vec<_> = sprints
+        .iter()
+        .map(|s| (s.id, s.name.as_str(), s.state.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [(14, "Sprint 14", "active"), (15, "Sprint 15", "future")]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_list_read_keeps_its_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/label"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/2/sprint"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(
+            json!({"errorMessages": ["The board does not support sprints"], "errors": {}}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    assert_eq!(
+        jira.labels(Some("x")).await.unwrap_err().status_code(),
+        Some(403)
+    );
+    assert_eq!(
+        jira.board_sprints(2).await.unwrap_err().status_code(),
+        Some(400)
+    );
+}
+
+#[tokio::test]
+async fn the_open_epics_search_posts_the_key_ordered_query_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(json!({
+            "jql": "project = CASE AND issuetype in (10100) AND statusCategory != Done ORDER BY key ASC",
+            "maxResults": 100,
+            "fields": ["summary", "status"],
+        })))
+        .respond_with(json_answer("issues/search-epic-parent.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let query = IssueQuery::new("CASE", &["10100".to_owned()], Scope::OpenEpics);
+
+    client_for(&server).search_page(&query, None).await.unwrap();
+}
+
 fn new_issue() -> jira_api::NewIssue {
     jira_api::NewIssue {
         project_key: "CASE".to_owned(),

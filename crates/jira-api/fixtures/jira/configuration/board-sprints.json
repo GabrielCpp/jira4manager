@@ -1,0 +1,25 @@
+{
+  "maxResults": 50,
+  "startAt": 0,
+  "isLast": true,
+  "values": [
+    {
+      "id": 14,
+      "self": "https://example.atlassian.net/rest/agile/1.0/sprint/14",
+      "state": "active",
+      "name": "Sprint 14",
+      "startDate": "2026-11-09T13:00:00.000Z",
+      "endDate": "2026-11-23T13:00:00.000Z",
+      "originBoardId": 1,
+      "goal": "Intake v2 on staging"
+    },
+    {
+      "id": 15,
+      "self": "https://example.atlassian.net/rest/agile/1.0/sprint/15",
+      "state": "future",
+      "name": "Sprint 15",
+      "originBoardId": 1,
+      "goal": "Audit trail, first slice"
+    }
+  ]
+}

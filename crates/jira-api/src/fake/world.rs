@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::jql::{self, Field, JqlError, Order, OrderField, Query};
+use crate::model::Person;
 use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
@@ -116,7 +117,7 @@ const NONE: &[&str] = &[];
 const ADD_SET_REMOVE: &[&str] = &["add", "set", "remove"];
 const SET_ADD_REMOVE: &[&str] = &["set", "add", "remove"];
 
-const KINDS: [Kind; 28] = [
+const KINDS: [Kind; 30] = [
     system("summary", "Summary", "string", None, SET),
     system("issuetype", "Issue Type", "issuetype", None, NONE),
     system("project", "Project", "project", None, SET),
@@ -268,6 +269,21 @@ const KINDS: [Kind; 28] = [
         None,
         "com.atlassian.jira.plugin.system.customfieldtypes:url",
         SET,
+    ),
+    system(
+        "versions",
+        "Affects versions",
+        "array",
+        Some("version"),
+        SET_ADD_REMOVE,
+    ),
+    custom(
+        "cf[Approvers]",
+        "Approvers",
+        "array",
+        Some("user"),
+        "com.atlassian.jira.plugin.system.customfieldtypes:multiuserpicker",
+        ADD_SET_REMOVE,
     ),
 ];
 
@@ -467,6 +483,7 @@ impl Profile {
                 "labels",
                 "components",
                 "fixVersions",
+                "versions",
                 "environment",
                 "cf[Root cause]",
             ],
@@ -475,6 +492,7 @@ impl Profile {
                 "assignee",
                 "cf[Reviewer]",
                 "cf[QA engineer]",
+                "cf[Approvers]",
                 "cf[Story Points]",
                 "parent",
                 "cf[Sprint]",
@@ -522,6 +540,9 @@ impl Profile {
                 "cf[Story point estimate]",
                 "parent",
                 "labels",
+                "components",
+                "fixVersions",
+                "versions",
                 "duedate",
             ],
             (Self::Portal, "Task") => &[
@@ -744,7 +765,7 @@ pub struct World {
     pub transition_screen: Option<Screen>,
     pub offers: BTreeMap<String, Vec<Offer>>,
     pub subtasks: bool,
-    pub people: BTreeMap<String, String>,
+    pub people: BTreeMap<String, Person>,
     counters: BTreeMap<String, u32>,
     next_id: u64,
     clock: i64,
@@ -768,6 +789,18 @@ fn user_value(account_id: &str) -> Value {
         "active": true,
         "accountType": "atlassian",
     })
+}
+
+fn person_value(person: &Person) -> Value {
+    let mut map = Map::new();
+    map.insert("accountId".to_owned(), json!(person.account_id));
+    map.insert("displayName".to_owned(), json!(person.display_name));
+    if let Some(email) = &person.email_address {
+        map.insert("emailAddress".to_owned(), json!(email));
+    }
+    map.insert("active".to_owned(), json!(true));
+    map.insert("accountType".to_owned(), json!("atlassian"));
+    Value::Object(map)
 }
 
 fn priority_value(name: &str) -> Value {
@@ -824,6 +857,7 @@ impl World {
             ProjectDef::new("OPS", "Operations", 2, Profile::Ops),
         ];
         world.seed();
+        world.add_person_with_email(MANAGER_ID, MANAGER_NAME, Some(MANAGER_EMAIL));
         world
     }
 
@@ -949,19 +983,76 @@ impl World {
     }
 
     pub fn add_person(&mut self, account_id: &str, name: &str) {
-        self.people.insert(account_id.to_owned(), name.to_owned());
+        self.add_person_with_email(account_id, name, None);
+    }
+
+    pub fn add_person_with_email(&mut self, account_id: &str, name: &str, email: Option<&str>) {
+        self.people.insert(
+            account_id.to_owned(),
+            Person {
+                account_id: account_id.to_owned(),
+                display_name: name.to_owned(),
+                email_address: email.map(str::to_owned),
+            },
+        );
     }
 
     fn person(&self, account_id: &str) -> Value {
         match self.people.get(account_id) {
-            Some(name) => json!({
-                "accountId": account_id,
-                "displayName": name,
-                "active": true,
-                "accountType": "atlassian",
-            }),
+            Some(person) => person_value(person),
             None => user_value(account_id),
         }
+    }
+
+    fn matching_people(&self, query: Option<&str>) -> Vec<Value> {
+        let needle = query.unwrap_or_default().to_lowercase();
+        self.people
+            .values()
+            .filter(|person| {
+                needle.is_empty()
+                    || person.display_name.to_lowercase().contains(&needle)
+                    || person
+                        .email_address
+                        .as_deref()
+                        .is_some_and(|email| email.to_lowercase().contains(&needle))
+            })
+            .map(person_value)
+            .collect()
+    }
+
+    pub fn assignable_people(&self, project: &str, query: Option<&str>) -> Outcome {
+        self.project(project)
+            .ok_or_else(|| missing_project(project))?;
+        ok(Value::Array(self.matching_people(query)))
+    }
+
+    pub fn find_people(&self, query: Option<&str>) -> Outcome {
+        if query.is_none() {
+            return Err(Refusal::new(
+                400,
+                "One of the following query parameters must be provided: query, accountId, property.",
+            ));
+        }
+        ok(Value::Array(self.matching_people(query)))
+    }
+
+    pub fn labels(&self, prefix: Option<&str>) -> Outcome {
+        let needle = prefix.unwrap_or_default().to_lowercase();
+        let mut found: Vec<&str> = self
+            .issues
+            .iter()
+            .flat_map(|issue| issue.labels.iter().map(String::as_str))
+            .filter(|label| label.to_lowercase().starts_with(&needle))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        ok(json!({
+            "values": found,
+            "startAt": 0,
+            "maxResults": 1000,
+            "total": found.len(),
+            "isLast": true,
+        }))
     }
 
     pub fn issue_mut(&mut self, key: &str) -> Option<&mut IssueRec> {
@@ -1051,7 +1142,7 @@ impl World {
                 })
             }
             "labels" => json!(issue.labels),
-            "components" | "fixVersions" => {
+            "components" | "fixVersions" | "versions" => {
                 issue.extra.get(label).cloned().unwrap_or_else(|| json!([]))
             }
             _ => issue.extra.get(label).cloned().unwrap_or(Value::Null),
@@ -1226,7 +1317,7 @@ impl World {
                     .collect(),
             ),
             "components" => Some(named(components_of(def.profile), 10_300)),
-            "fixVersions" => Some(named(versions_of(def.profile), 10_400)),
+            "fixVersions" | "versions" => Some(named(versions_of(def.profile), 10_400)),
             "cf[Severity]" => Some(options(&SEVERITIES, 10_500)),
             "cf[Browsers]" => Some(options(&BROWSERS, 10_600)),
             "cf[Regions]" => Some(options(&REGIONS, 10_700)),
@@ -1731,7 +1822,7 @@ impl World {
         let id = field_id(label);
         match label {
             "labels" => item.as_str().map(|s| json!(s)).ok_or_else(bad_payload),
-            "components" | "fixVersions" => {
+            "components" | "fixVersions" | "versions" => {
                 let list = Self::allowed_values(def, label).unwrap_or_default();
                 let name = item.get("name").and_then(text_of);
                 let wanted = item.get("id").and_then(text_of);
@@ -1772,7 +1863,12 @@ impl World {
             }
             if !matches!(
                 label,
-                "labels" | "components" | "fixVersions" | "cf[Browsers]" | "cf[Regions]"
+                "labels"
+                    | "components"
+                    | "fixVersions"
+                    | "versions"
+                    | "cf[Browsers]"
+                    | "cf[Regions]"
             ) {
                 if let Some(value) = op.get("set") {
                     self.set_field(issue, label, value)?;
@@ -1850,7 +1946,8 @@ impl World {
                     _ => return Err(bad_payload()),
                 };
             }
-            "labels" | "components" | "fixVersions" | "cf[Browsers]" | "cf[Regions]" => {
+            "labels" | "components" | "fixVersions" | "versions" | "cf[Browsers]"
+            | "cf[Regions]" => {
                 let list = if value.is_null() {
                     Vec::new()
                 } else {
@@ -1879,7 +1976,24 @@ impl World {
                         .get("accountId")
                         .and_then(text_of)
                         .ok_or_else(bad_payload)?;
-                    issue.extra.insert(label.to_owned(), user_value(account));
+                    issue.extra.insert(label.to_owned(), self.person(account));
+                }
+                _ => return Err(bad_payload()),
+            },
+            "cf[Approvers]" => match value {
+                Value::Null => {
+                    issue.extra.remove(label);
+                }
+                Value::Array(list) => {
+                    let mut people = Vec::new();
+                    for entry in list {
+                        let account = entry
+                            .get("accountId")
+                            .and_then(text_of)
+                            .ok_or_else(bad_payload)?;
+                        people.push(self.person(account));
+                    }
+                    issue.extra.insert(label.to_owned(), Value::Array(people));
                 }
                 _ => return Err(bad_payload()),
             },
