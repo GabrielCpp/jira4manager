@@ -3,16 +3,20 @@ use std::rc::Rc;
 
 use adf::{Block, DescriptionView, Inline, Marks, Style};
 use gpui::{
-    App, FontStyle, FontWeight, HighlightStyle, IntoElement, ParentElement as _, Role,
-    SharedString, StrikethroughStyle, Styled as _, StyledText, UnderlineStyle,
+    App, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
+    Styled as _, StyledText, UnderlineStyle, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, PaneBody, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::{send, status_picker};
-use crate::widgets::{button, note, region};
+use crate::views::{issue_properties, send, status_picker};
+use crate::widgets::{button, note, region, region_of};
 use crate::{a11y, strings};
+
+const PROPERTIES_WIDTH: f32 = 220.;
+const PANE_WIDTH: f32 = 580.;
 
 struct Line {
     text: String,
@@ -175,39 +179,32 @@ fn title(pane: &PaneView, cx: &App) -> gpui::AnyElement {
 
 pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let _scope = a11y::enter("pane");
-    let mut column = v_flex()
-        .gap_3()
+    let header = h_flex()
+        .gap_2()
+        .p_3()
         .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    note("pane-crumb", Role::Label, &crumb_text(&pane.crumb))
-                        .flex_1()
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
-                        handle,
-                        Intent::OpenInBrowser {
-                            key: pane.key.clone(),
-                        },
-                    )),
-                )
-                .child(
-                    button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)),
-                ),
+            note("pane-crumb", Role::Label, &crumb_text(&pane.crumb))
+                .flex_1()
+                .text_color(cx.theme().muted_foreground),
         )
-        .child(title(pane, cx))
         .child(
-            note("pane-status", Role::Label, &pane.status).text_color(cx.theme().muted_foreground),
-        );
+            button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
+                handle,
+                Intent::OpenInBrowser {
+                    key: pane.key.clone(),
+                },
+            )),
+        )
+        .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)));
+    let mut main = v_flex().gap_3().child(title(pane, cx));
+    let mut side = None;
     if pane.saving {
-        column = column.child(note("pane-saving", Role::Status, strings::SAVING));
+        main = main.child(note("pane-saving", Role::Status, strings::SAVING));
     }
     match &pane.body {
         PaneBody::Loading => {}
         PaneBody::Failed(message) => {
-            column = column
+            main = main
                 .child(note("pane-error", Role::Alert, message).text_color(cx.theme().danger))
                 .child(
                     button("pane-retry", strings::TRY_AGAIN)
@@ -217,22 +214,53 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         PaneBody::Shown {
             description: view,
             picker,
-            ..
+            properties,
+            paragraphs,
         } => {
-            column = column
-                .child(description(view, cx))
-                .child(status_picker::render(&pane.key, picker, handle, cx));
+            main = main.child(description(view, cx));
+            if !paragraphs.is_empty() {
+                main = main.child(issue_properties::paragraphs(paragraphs, cx));
+            }
+            main = main.child(status_picker::render(&pane.key, picker, handle, cx));
+            side = Some(issue_properties::properties(
+                properties, &pane.key, handle, cx,
+            ));
         }
+    }
+    let mut body = h_flex().flex_1().min_h_0().items_start().child(
+        region_of(
+            main.flex_1().min_w_0().h_full().p_3(),
+            "pane-main",
+            strings::PANE_MAIN,
+            Role::Group,
+        )
+        .overflow_y_scroll(),
+    );
+    if let Some(side) = side {
+        body = body.child(
+            div()
+                .id("pane-properties-scroll")
+                .w(px(PROPERTIES_WIDTH))
+                .flex_none()
+                .h_full()
+                .p_3()
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .overflow_y_scroll()
+                .child(side),
+        );
     }
     region(
         "issue-pane",
         &format!("{} {}", strings::ISSUE_PANE, pane.key),
         Role::Complementary,
     )
-    .w(gpui::px(420.))
+    .w(px(PANE_WIDTH))
     .h_full()
-    .p_3()
+    .flex()
+    .flex_col()
     .border_l_1()
     .border_color(cx.theme().border)
-    .child(column)
+    .child(header)
+    .child(body)
 }

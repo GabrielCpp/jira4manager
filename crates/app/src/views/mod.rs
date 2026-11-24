@@ -6,6 +6,7 @@ pub mod detail_pane;
 pub mod header;
 pub mod issue_filters;
 pub mod issue_groups;
+pub mod issue_properties;
 pub mod issues_list;
 pub mod issues_toolbar;
 pub mod shell;

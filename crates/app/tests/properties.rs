@@ -1,0 +1,450 @@
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use gpui::{Role, TestAppContext};
+use j4m_core::copy;
+use jira_api::fake::world::MANAGER_ID;
+use jira_api::fake::{Call, FakeJira};
+use serde_json::{Value, json};
+use support::{TOKEN, Ui, assert_no_token, created, none, property_labels, screen_field, some};
+
+mod support;
+
+const BROWSE: &str = "https://acme-labs.atlassian.net/browse/";
+
+fn criteria() -> Value {
+    json!({
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Goal"}]},
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "Show the "},
+                {"type": "text", "text": "audit trail", "marks": [{"type": "strong"}]}
+            ]},
+            {"type": "bulletList", "content": [
+                {"type": "listItem", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "first"}]}
+                ]},
+                {"type": "listItem", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "second"}]}
+                ]}
+            ]}
+        ]
+    })
+}
+
+fn rule_only() -> Value {
+    json!({"type": "doc", "version": 1, "content": [{"type": "rule"}]})
+}
+
+struct Story {
+    fake: FakeJira,
+    key: String,
+    criteria: String,
+}
+
+fn story_with(criteria_value: Option<Value>) -> Story {
+    let fake = FakeJira::mockup_world();
+    let like = "CASE-4";
+    let criteria_id = screen_field(&fake, like, "Acceptance criteria");
+    let reviewer = screen_field(&fake, like, "Reviewer");
+    let points = screen_field(&fake, like, "Story Points");
+    let epic = created(&fake, "CASE", "Epic", "Checkout revamp", &json!({}));
+    let mut extra = json!({
+        "parent": {"key": epic},
+        "labels": ["j4m-edit-screen", "j4m-urgent"],
+        reviewer: {"accountId": MANAGER_ID},
+        points: 5,
+    });
+    if let Some(value) = criteria_value {
+        extra[criteria_id.as_str()] = value;
+    }
+    let key = created(&fake, "CASE", "Story", "Show the trail", &extra);
+    Story {
+        fake,
+        key,
+        criteria: criteria_id,
+    }
+}
+
+struct Bug {
+    fake: FakeJira,
+    key: String,
+    cause: String,
+}
+
+fn bug_with(cause: Option<Value>) -> Bug {
+    let fake = FakeJira::mockup_world();
+    let id = screen_field(&fake, "CASE-5", "Root cause");
+    let severity = screen_field(&fake, "CASE-5", "Severity");
+    let mut extra = json!({ severity: {"value": "S2 Major"} });
+    if let Some(value) = cause {
+        extra[id.as_str()] = value;
+    }
+    let key = created(&fake, "CASE", "Bug", "Upload fails", &extra);
+    Bug {
+        fake,
+        key,
+        cause: id,
+    }
+}
+
+fn backend_database() -> Value {
+    json!({"value": "Backend", "child": {"value": "Database"}})
+}
+
+fn open_bug(cx: &mut TestAppContext, cause: Option<Value>) -> (Ui<'_>, Bug) {
+    let bug = bug_with(cause);
+    let mut ui = Ui::signed_in_with(cx, &bug.fake);
+    ui.open_issue(&bug.key);
+    (ui, bug)
+}
+
+#[gpui::test]
+fn the_column_lists_status_then_the_leading_rows_then_the_filled_fields(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let labels = property_labels(&mut ui);
+    assert_eq!(
+        labels,
+        [
+            "Status: To Do",
+            "Priority: Medium",
+            "Assignee: Unassigned",
+            "Epic: CASE-9 Checkout revamp",
+            "Sprint: Backlog",
+            "Labels: j4m-edit-screen, j4m-urgent",
+            "Reviewer: Ana Ruiz",
+            "Story Points: 5",
+        ]
+    );
+    assert_eq!(ui.label("pane-status"), "To Do");
+    assert_eq!(ui.label("prop-labels-chip-0"), "j4m-edit-screen");
+    assert_eq!(ui.label("prop-labels-chip-1"), "j4m-urgent");
+    assert!(!labels.iter().any(|label| label.contains("customfield")));
+    ui.assert_unique_ids();
+}
+
+#[gpui::test]
+fn the_leading_rows_show_their_empty_texts_and_are_not_counted(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let key = created(&fake, "CASE", "Story", "Bare story", &json!({}));
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue(&key);
+    let labels = property_labels(&mut ui);
+    assert_eq!(
+        labels[..6],
+        [
+            "Status: To Do",
+            "Priority: Medium",
+            "Assignee: Unassigned",
+            "Epic: None",
+            "Sprint: Backlog",
+            "Labels: None",
+        ]
+    );
+    assert_eq!(labels.len(), 6);
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
+}
+
+#[gpui::test]
+fn the_line_counts_reveals_and_hides_the_empty_fields_without_a_request(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let before = ui.rig.jira.requests().len();
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(5));
+    ui.click("empty-fields");
+    assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    let labels = property_labels(&mut ui);
+    assert_eq!(
+        labels[8..],
+        [
+            "QA engineer: None",
+            "Approvers: None",
+            "Components: None",
+            "Fix versions: None",
+            "Due date: None",
+        ]
+    );
+    ui.click("empty-fields");
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(5));
+    assert_eq!(property_labels(&mut ui).len(), 8);
+    assert_eq!(ui.rig.jira.requests().len(), before);
+}
+
+#[gpui::test]
+fn one_empty_field_reads_in_the_singular(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let points = screen_field(&fake, "CASE-4", "Story Points");
+    let reviewer = screen_field(&fake, "CASE-4", "Reviewer");
+    let qa = screen_field(&fake, "CASE-4", "QA engineer");
+    let approvers = screen_field(&fake, "CASE-4", "Approvers");
+    let criteria_id = screen_field(&fake, "CASE-4", "Acceptance criteria");
+    let key = created(
+        &fake,
+        "CASE",
+        "Story",
+        "Nearly full",
+        &json!({
+            points: 3,
+            reviewer: {"accountId": MANAGER_ID},
+            qa: {"accountId": MANAGER_ID},
+            approvers: [{"accountId": MANAGER_ID}],
+            "components": [{"id": "10300"}],
+            "fixVersions": [{"id": "10400"}],
+            "duedate": "2026-12-01",
+            criteria_id: criteria(),
+        }),
+    );
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue(&key);
+    assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
+}
+
+#[gpui::test]
+fn a_paragraph_field_sits_under_the_description_and_never_in_the_column(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let id = format!("paragraph-{}", story.criteria);
+    assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
+    assert_eq!(ui.label(&format!("{id}-line-0")), "Goal");
+    assert_eq!(ui.label(&format!("{id}-line-1")), "Show the audit trail");
+    assert_eq!(ui.label(&format!("{id}-line-2")), "- first");
+    assert_eq!(ui.label(&format!("{id}-line-3")), "- second");
+    assert!(
+        !property_labels(&mut ui)
+            .iter()
+            .any(|label| label.starts_with("Acceptance criteria"))
+    );
+    none(ui.by_role(&id, Role::Button));
+}
+
+#[gpui::test]
+fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mut TestAppContext) {
+    let story = story_with(Some(rule_only()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let id = format!("paragraph-{}", story.criteria);
+    assert!(!ui.has(&format!("{id}-heading")));
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(6));
+    ui.click("empty-fields");
+    assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
+    assert_eq!(ui.label(&format!("{id}-empty")), copy::EMPTY_PARAGRAPH);
+    none(ui.by_role(&id, Role::Button));
+    ui.click("empty-fields");
+    assert!(!ui.has(&format!("{id}-heading")));
+}
+
+#[gpui::test]
+fn the_locked_field_carries_the_lock_and_a_supported_row_does_not(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    let lock = format!("prop-{}-lock", bug.cause);
+    assert_eq!(
+        ui.label(&lock),
+        copy::locked_label("Root cause", "Backend > Database")
+    );
+    let buttons = ui.ids_of("properties", Role::Button);
+    assert_eq!(buttons, [lock, "empty-fields".to_owned()]);
+    ui.assert_unique_ids();
+}
+
+#[gpui::test]
+fn the_lock_opens_the_issue_in_the_browser_and_keeps_the_pane(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    let lock = format!("prop-{}-lock", bug.cause);
+    let url = format!("{BROWSE}{}", bug.key);
+    ui.click("empty-fields");
+    ui.click(&lock);
+    assert_eq!(ui.opened_urls(), std::slice::from_ref(&url));
+    assert_eq!(ui.pane_key().as_deref(), Some(bug.key.as_str()));
+    assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    ui.tab_to(&lock);
+    ui.activate("enter");
+    ui.activate("space");
+    assert_eq!(ui.opened_urls(), [url.clone(), url.clone(), url]);
+    assert!(!ui.has("message-dismiss"));
+}
+
+#[gpui::test]
+fn an_empty_locked_field_is_revealed_with_none_and_its_lock(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, None);
+    let lock = format!("prop-{}-lock", bug.cause);
+    assert!(!ui.has(&lock));
+    ui.click("empty-fields");
+    assert_eq!(ui.label(&lock), copy::locked_label("Root cause", "None"));
+    ui.click(&lock);
+    assert_eq!(ui.opened_urls(), [format!("{BROWSE}{}", bug.key)]);
+}
+
+#[gpui::test]
+fn a_browser_that_cannot_open_shows_the_toast_from_the_lock(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    ui.rig.opener.refuse(true);
+    ui.tab_to(&format!("prop-{}-lock", bug.cause));
+    ui.activate("enter");
+    let url = format!("{BROWSE}{}", bug.key);
+    ui.settle();
+    assert_eq!(ui.label("message"), copy::browser_failed(&url));
+    assert!(ui.has("message-dismiss"));
+    ui.advance(Duration::from_millis(3900));
+    assert!(ui.has("message-dismiss"));
+    ui.advance(Duration::from_millis(100));
+    assert!(!ui.has("message-dismiss"));
+    assert!(ui.has("issue-pane"));
+}
+
+#[gpui::test]
+fn a_supported_row_takes_no_focus_and_adds_no_request(cx: &mut TestAppContext) {
+    let story = story_with(Some(criteria()));
+    let mut ui = Ui::signed_in_with(cx, &story.fake);
+    ui.open_issue(&story.key);
+    let before = ui.rig.jira.requests().len();
+    let stops = ui.tab_stops(80);
+    assert!(stops.contains(&Some("empty-fields".to_owned())));
+    assert!(
+        stops
+            .iter()
+            .flatten()
+            .all(|id| !id.starts_with("prop-") && !id.starts_with("paragraph-")),
+        "{stops:?}"
+    );
+    assert_eq!(ui.opened_urls(), Vec::<String>::new());
+    assert_eq!(ui.rig.jira.requests().len(), before);
+}
+
+#[gpui::test]
+fn fields_outside_the_edit_screen_never_show(cx: &mut TestAppContext) {
+    let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
+    ui.click("empty-fields");
+    for label in property_labels(&mut ui) {
+        for hidden in ["Reporter", "Creator", "Created", "Updated"] {
+            assert!(!label.starts_with(hidden), "{label}");
+        }
+    }
+}
+
+#[gpui::test]
+fn nothing_shows_while_the_read_is_pending_or_failed(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::ReadIssue, 404);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-3");
+    assert!(ui.has("pane-error"));
+    none(property_labels(&mut ui));
+    assert!(!ui.has("empty-fields"));
+    let held = fake.hold(Call::ReadIssue);
+    ui.click("pane-retry");
+    assert!(!ui.has("properties"));
+    assert!(!ui.has("empty-fields"));
+    held.release();
+    ui.settle();
+    some(property_labels(&mut ui));
+    assert_eq!(
+        ui.label("empty-fields"),
+        copy::empty_field_count(count_in(&mut ui))
+    );
+}
+
+fn count_in(ui: &mut Ui<'_>) -> usize {
+    ui.label("empty-fields")
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[gpui::test]
+fn a_reopened_pane_reads_again_and_starts_collapsed(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-3");
+    ui.click("empty-fields");
+    assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    ui.press("escape");
+    assert!(!ui.has("issue-pane"));
+    ui.open_issue("CASE-3");
+    assert_eq!(
+        ui.read_keys().iter().filter(|key| *key == "CASE-3").count(),
+        2
+    );
+    assert_ne!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    ui.click("empty-fields");
+    ui.click("pane-close");
+    ui.open_issue("CASE-4");
+    assert_ne!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+}
+
+#[gpui::test]
+fn each_issue_draws_its_own_rows_after_its_own_read(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    let first = fake.hold(Call::ReadIssue);
+    ui.open_issue("CASE-3");
+    assert!(!ui.has("properties"));
+    first.release();
+    ui.settle();
+    let labels = property_labels(&mut ui);
+    assert_eq!(labels[0], "Status: To Do");
+    ui.open_issue("CASE-4");
+    assert_eq!(property_labels(&mut ui)[0], "Status: In Review");
+}
+
+#[gpui::test]
+fn the_walk_from_the_row_to_the_lock_reads_once_and_writes_nothing(cx: &mut TestAppContext) {
+    let bug = bug_with(Some(backend_database()));
+    let mut ui = Ui::signed_in_with(cx, &bug.fake);
+    bug.fake.clear_requests();
+    ui.open_issue(&bug.key);
+    ui.tab_to("empty-fields");
+    ui.activate("enter");
+    assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
+    ui.tab_to(&format!("prop-{}-lock", bug.cause));
+    ui.activate("enter");
+    assert_eq!(ui.opened_urls(), [format!("{BROWSE}{}", bug.key)]);
+    assert_eq!(ui.rig.requests_of(Call::ReadIssue).len(), 1);
+    for request in ui.rig.jira.requests() {
+        assert!(
+            matches!(request.call, Call::ReadIssue | Call::Transitions),
+            "{:?}",
+            request.call
+        );
+    }
+}
+
+#[gpui::test]
+fn every_row_the_line_and_the_headings_are_reachable_by_role(cx: &mut TestAppContext) {
+    let bug = bug_with(Some(backend_database()));
+    let id = screen_field(&bug.fake, "CASE-5", "Environment");
+    let mut ui = Ui::signed_in_with(cx, &bug.fake);
+    ui.open_issue(&bug.key);
+    ui.click("empty-fields");
+    let rows = ui.ids_of("properties", Role::ListItem);
+    some(rows.iter().filter(|row| row.starts_with("prop-")));
+    assert!(rows.iter().all(|row| row.starts_with("prop-")));
+    assert!(ui.has(&format!("paragraph-{id}-heading")));
+    ui.assert_unique_ids();
+    let tabs = ui.tab_stops(80);
+    assert!(tabs.contains(&Some("empty-fields".to_owned())));
+    assert!(tabs.contains(&Some(format!("prop-{}-lock", bug.cause))));
+}
+
+#[gpui::test]
+fn the_token_appears_nowhere_in_the_properties(cx: &mut TestAppContext) {
+    let (mut ui, bug) = open_bug(cx, Some(backend_database()));
+    ui.click("empty-fields");
+    ui.rig.opener.refuse(true);
+    ui.click(&format!("prop-{}-lock", bug.cause));
+    assert_no_token(&mut ui);
+    assert!(
+        ui.opened_urls()
+            .iter()
+            .chain(ui.rig.opener.attempts().iter())
+            .all(|url| !url.contains(TOKEN))
+    );
+}

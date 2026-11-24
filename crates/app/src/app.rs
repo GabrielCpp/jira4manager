@@ -11,7 +11,7 @@ use crate::views::shell::Shell;
 pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
     let handle = Rc::new(Core::start(ports));
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(crate::assets::AppAssets)
         .run(move |cx| {
             gpui_component::init(cx);
             cx.spawn(async move |cx| {

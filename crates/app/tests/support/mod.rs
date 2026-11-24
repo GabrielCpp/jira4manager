@@ -24,6 +24,7 @@ use j4m_core::test_support::{
 use j4m_core::{Config, CoreHandle, View};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded};
+use serde_json::{Value, json};
 
 pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
@@ -1100,4 +1101,44 @@ pub fn epic_value(ui: &mut Ui<'_>, text: &str) -> Node {
         .into_iter()
         .find(|node| node.label.contains(text))
         .unwrap_or_else(|| panic!("no epic value shows {text}"))
+}
+
+pub fn created(fake: &FakeJira, project: &str, kind: &str, summary: &str, extra: &Value) -> String {
+    let mut fields = json!({
+        "project": {"key": project},
+        "issuetype": {"name": kind},
+        "summary": summary,
+    });
+    for (id, value) in extra.as_object().unwrap() {
+        fields[id.as_str()] = value.clone();
+    }
+    let answer = fake
+        .with_world(|world| world.create_issue(&json!({ "fields": fields })))
+        .unwrap_or_else(|refusal| panic!("{summary} was refused: {refusal:?}"));
+    answer.body["key"].as_str().unwrap().to_owned()
+}
+
+pub fn screen_field(fake: &FakeJira, like: &str, name: &str) -> String {
+    let read = stored_edit_screen(fake, like);
+    let (id, _) = read
+        .iter()
+        .find(|(_, field)| field["name"] == name)
+        .unwrap_or_else(|| panic!("{like}'s edit screen has no {name}"));
+    id.clone()
+}
+
+fn stored_edit_screen(fake: &FakeJira, key: &str) -> Vec<(String, Value)> {
+    let answer = fake
+        .with_world(|world| world.read_issue(key, Some("*all"), Some("names,schema,editmeta")))
+        .unwrap_or_else(|refusal| panic!("{key} is not stored: {refusal:?}"));
+    answer.body["editmeta"]["fields"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(id, field)| (id.clone(), field.clone()))
+        .collect()
+}
+
+pub fn property_labels(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.labels_of("properties", Role::ListItem)
 }

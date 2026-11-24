@@ -12,7 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
-use crate::widgets::{button, header, note, quiet_text, region, row, tip};
+use crate::widgets::{self, button, header, note, quiet_text, region, row, tip};
 
 #[derive(Clone)]
 pub enum Entry {
@@ -125,14 +125,7 @@ fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
 }
 
 fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
-    note(id, Role::Label, text)
-        .debug_selector(|| id.to_owned())
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .px_2()
-        .rounded_full()
-        .bg(cx.theme().muted)
-        .text_color(cx.theme().foreground)
-        .text_xs()
+    widgets::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
 }
 
 fn label_chip(

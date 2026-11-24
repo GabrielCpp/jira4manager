@@ -6,6 +6,7 @@ use gpui::{
     IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
 };
+use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{
     Escape, Input, InputContentType, InputState, MoveDown, MoveUp, Textarea, TextareaState,
@@ -44,6 +45,7 @@ pub struct Btn {
     target: Option<SharedString>,
     tab_index: Option<isize>,
     tab_stop: bool,
+    mark: Option<SharedString>,
 }
 
 fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
@@ -63,6 +65,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         target: None,
         tab_index: None,
         tab_stop: true,
+        mark: None,
     }
 }
 
@@ -228,6 +231,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn mark(mut self, icon: &str) -> Self {
+        self.mark = Some(SharedString::from(icon.to_owned()));
+        self
+    }
+
+    #[must_use]
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
         self
@@ -275,6 +284,8 @@ impl RenderOnce for Btn {
         }
         if self.pending {
             button = button.icon(Spinner::new().with_size(Size::XSmall));
+        } else if let Some(path) = &self.mark {
+            button = button.icon(Icon::empty().path(path.clone()));
         }
         if let Some(role) = self.role {
             button = button.role(role);
@@ -614,6 +625,20 @@ pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     region(id, text, role)
         .debug_selector(move || selector)
         .child(SharedString::from(text.to_owned()))
+}
+
+#[must_use]
+pub fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
+    note(id, Role::Label, text)
+        .debug_selector({
+            let selector = id.to_owned();
+            move || selector
+        })
+        .px_2()
+        .rounded_full()
+        .bg(cx.theme().muted)
+        .text_color(cx.theme().foreground)
+        .text_xs()
 }
 
 #[must_use]
