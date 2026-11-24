@@ -192,6 +192,9 @@ shot 07-row-label-ticks
 
 timeout 20 "${xdo[@]}" key Escape
 sleep 1
+timeout 20 "${xdo[@]}" mousemove 961 110 click 1
+sleep 1
+shot 07a-priority-filter-cleared
 timeout 20 "${xdo[@]}" key c
 sleep 3
 shot 08-create-dialog
@@ -213,16 +216,33 @@ timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
 sleep 1
 shot 08b-create-typed
 
+timeout 20 "${xdo[@]}" key Tab key Tab key Return
+sleep 1
+shot 08d-priority-list
+timeout 20 "${xdo[@]}" type --delay 20 "High"
+sleep 1
+timeout 20 "${xdo[@]}" key Down key Return
+sleep 1
+shot 08e-priority-chosen
+timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" type --delay 20 "8"
+timeout 20 "${xdo[@]}" key Tab
+timeout 20 "${xdo[@]}" type --delay 20 "2026-12-01"
+sleep 1
+shot 08f-fields-filled
+
 timeout 20 "${xdo[@]}" key ctrl+Return
 sleep 3
 shot 08c-created
 
 if [ -z "${J4M_FAKE_ARGS:-}" ]; then
-  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-9?fields=summary")"
-  if ! printf '%s' "$created" | grep -q "Smoke created issue"; then
-    echo "the smoke issue was not created: $created" >&2
-    exit 1
-  fi
+  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-9?fields=summary,priority,duedate,customfield_10001")"
+  for expected in "Smoke created issue" '"name":"High"' '"duedate":"2026-12-01"' ":8"; do
+    if ! printf '%s' "$created" | grep -q -- "$expected"; then
+      echo "the smoke issue lacks $expected: $created" >&2
+      exit 1
+    fi
+  done
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
