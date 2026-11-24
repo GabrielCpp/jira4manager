@@ -59,6 +59,7 @@ Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed)
 - The statuses read does not list statuses in workflow order. For the Task type it listed En cours, Revue en cours, Terminé(e), À faire, and a new Task landed in À faire.
   The build therefore picks the first status of category `new` and does not trust the first status listed.
 - The agile board of a team-managed project reports the type `simple`, so the footer has no landing line there.
+- The create-screen read answers an unknown numeric type id with 404 and no body, a non-numeric or space id with 400 and an `errorMessages` line naming the id, and a blank id with 200 and the list of types, because the path then names the list route. The sandbox text is French, so the English wording the fake uses for the 400 is unconfirmed.
 - A create with an ADF description answered 201 with the key, and the status read of that key answered the landing status.
 
 ## Unconfirmed
