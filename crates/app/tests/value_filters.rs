@@ -432,11 +432,7 @@ fn value_filters_each_control_exposes_role_name_id_and_state(cx: &mut TestAppCon
     assert_eq!(ui.label("issues-pill-label-remove"), "Remove Label filter");
     assert_eq!(ui.label("issues-pill-label-clear"), copy::CLEAR_PILL);
     assert_eq!(ui.node("issues-pill-label-clear").role, Role::Link);
-    let mut ids: Vec<String> = ui.nodes().into_iter().map(|node| node.id).collect();
-    let total = ids.len();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), total);
+    ui.assert_unique_ids();
 }
 
 #[gpui::test]

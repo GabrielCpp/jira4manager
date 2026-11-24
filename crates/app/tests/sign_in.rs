@@ -42,11 +42,7 @@ fn sign_in_controls_carry_ids(cx: &mut TestAppContext) {
     let link = ui.node("token-link");
     assert_eq!(link.role, Role::Link);
     assert_eq!(link.target.as_deref(), Some(copy::TOKEN_URL));
-    let mut ids: Vec<String> = ui.nodes().into_iter().map(|node| node.id).collect();
-    let total = ids.len();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), total);
+    ui.assert_unique_ids();
 }
 
 #[gpui::test]

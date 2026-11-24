@@ -336,6 +336,14 @@ impl Ui<'_> {
         query::all(window)
     }
 
+    pub fn assert_unique_ids(&mut self) {
+        let mut ids: Vec<String> = self.nodes().into_iter().map(|node| node.id).collect();
+        let total = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), total);
+    }
+
     pub fn find(&mut self, id: &str) -> Option<Node> {
         let window = query::window_id(self.cx);
         query::find(window, id)
