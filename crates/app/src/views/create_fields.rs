@@ -144,7 +144,7 @@ fn picker(
                 Role::Label,
                 detail,
             )
-            .px_3()
+            .text_center()
             .text_xs()
             .text_color(cx.theme().muted_foreground),
         )
@@ -285,7 +285,7 @@ fn option_row(
         body = body.child(
             div()
                 .id(format!("{id}-detail"))
-                .px_3()
+                .text_center()
                 .pb_1()
                 .text_xs()
                 .cursor_pointer()
