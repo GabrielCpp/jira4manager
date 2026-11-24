@@ -500,16 +500,22 @@ impl JiraApi for FakeJira {
 
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
         let payload = issue.body();
-        let answer = self
-            .run(
+        let answer = match self
+            .admit(
                 Some(Call::CreateIssue),
                 &issue.project_key,
                 &issue.summary,
+                None,
                 true,
-                |w| w.create_issue(&payload),
+                true,
             )
             .await
-            .map_err(|refusal| into_error(&refusal))?;
+        {
+            Admission::Fail(error) => return Err(error),
+            Admission::Refuse(status) => Err(refusal_for(status)),
+            Admission::Go => self.lock().world.create_issue(&payload),
+        }
+        .map_err(|refusal| into_error(&refusal))?;
         serde_json::from_value(answer.body).map_err(|error| JiraError::Decode(error.to_string()))
     }
 

@@ -344,6 +344,7 @@ fn the_signed_in_confirmation_shows_for_2_6_seconds() {
         kind: MessageKind::Confirmation,
         browse: None,
         dismiss: false,
+        open: None,
     });
     assert_eq!(message(&harness), shown);
     harness.advance(Duration::from_millis(2500));

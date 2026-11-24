@@ -27,7 +27,11 @@ pub(crate) fn contains_needle(haystack: &str, needle: &str) -> bool {
 
 #[must_use]
 pub fn is_standard(kind: &IssueType) -> bool {
-    !kind.subtask && matches!(kind.hierarchy_level, Some(0) | None)
+    !kind.subtask
+        && match kind.hierarchy_level {
+            Some(level) => level == 0,
+            None => kind.name != "Epic",
+        }
 }
 
 impl Filters {

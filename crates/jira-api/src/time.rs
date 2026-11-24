@@ -9,7 +9,6 @@ pub const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[cfg(any(test, feature = "fake"))]
 #[must_use]
 pub const fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
@@ -22,6 +21,18 @@ pub const fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[must_use]
+pub fn format_jira_time(unix: i64) -> String {
+    let (year, month, day) = civil_from_days(unix.div_euclid(86_400));
+    let rest = unix.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000+0000",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
 }
 
 fn digits(text: &str) -> Option<i64> {
@@ -112,6 +123,18 @@ mod tests {
             "2026-13-19T09:00:00.000+0000",
         ] {
             assert_eq!(parse_jira_time(text), None, "{text:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::{format_jira_time, parse_jira_time};
+
+    #[test]
+    fn a_formatted_time_parses_back_to_the_same_second() {
+        for unix in [0, 86_399, 1_795_000_000, 1_795_012_345] {
+            assert_eq!(parse_jira_time(&format_jira_time(unix)), Some(unix));
         }
     }
 }

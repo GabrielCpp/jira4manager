@@ -392,6 +392,81 @@ impl Executor {
                 };
                 self.send(Msg::StatusRead { epoch, key, result });
             }
+            other => self.execute_create(other).await,
+        }
+    }
+
+    async fn execute_create(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::LoadCreateTypes {
+                epoch,
+                project,
+                generation,
+            } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.creatable_types(&project)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::CreateTypesLoaded {
+                    epoch,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::LoadCreateFields {
+                epoch,
+                project,
+                type_id,
+                generation,
+                read,
+            } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.create_fields(&project, &type_id)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::CreateFieldsLoaded {
+                    epoch,
+                    generation,
+                    read,
+                    result,
+                });
+            }
+            Cmd::LoadLanding {
+                epoch,
+                project,
+                generation,
+            } => {
+                let (boards, statuses) = match self.api() {
+                    Ok(api) => {
+                        futures::join!(
+                            self.race(api.project_boards(&project)),
+                            self.race(api.project_statuses(&project)),
+                        )
+                    }
+                    Err(error) => (Err(error.clone()), Err(error)),
+                };
+                self.send(Msg::LandingLoaded {
+                    epoch,
+                    generation,
+                    boards,
+                    statuses,
+                });
+            }
+            Cmd::CreateIssue {
+                epoch,
+                generation,
+                issue,
+            } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.create_issue(&issue)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::IssueCreated {
+                    epoch,
+                    generation,
+                    result,
+                });
+            }
             _ => {}
         }
     }

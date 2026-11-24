@@ -21,4 +21,4 @@ pub use model::{
     Transitions, TypeStatuses,
 };
 pub use port::{EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
-pub use time::parse_jira_time;
+pub use time::{format_jira_time, parse_jira_time};

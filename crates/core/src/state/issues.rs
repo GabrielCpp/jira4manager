@@ -57,6 +57,14 @@ impl IssueList {
         self.rows.is_empty()
     }
 
+    pub fn insert_created(&mut self, row: IssueRow) -> bool {
+        if !self.keys.insert(row.key.clone()) {
+            return false;
+        }
+        self.rows.push(row);
+        true
+    }
+
     pub fn set_status(&mut self, issue_key: &str, status: &Status) {
         for row in self.rows.iter_mut().filter(|row| row.key == issue_key) {
             row.fields.status = status.clone();

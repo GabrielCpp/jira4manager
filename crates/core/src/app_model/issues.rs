@@ -651,7 +651,7 @@ impl AppModel {
         }
     }
 
-    fn visible_keys(&self) -> Vec<String> {
+    pub(super) fn visible_keys(&self) -> Vec<String> {
         let Some((_, memory)) = self.shown_memory() else {
             return Vec::new();
         };
@@ -662,11 +662,15 @@ impl AppModel {
             .collect()
     }
 
-    fn open_issue(&mut self, key: &str) -> Vec<Cmd> {
+    pub(super) fn open_issue(&mut self, key: &str) -> Vec<Cmd> {
         if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
             return Vec::new();
         }
-        let Some(row) = self.listed_row(key) else {
+        let Some(row) = self.listed_row(key).or_else(|| {
+            self.last_created
+                .clone()
+                .filter(|created| created.key == key)
+        }) else {
             return Vec::new();
         };
         let project = self

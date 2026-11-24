@@ -40,6 +40,7 @@ pub struct MessageView {
     pub kind: MessageKind,
     pub browse: Option<String>,
     pub dismiss: bool,
+    pub open: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +49,51 @@ pub struct MainView {
     pub header: Option<HeaderView>,
     pub issues: Option<IssuesView>,
     pub pane: Option<PaneView>,
+    pub create: Option<CreateView>,
     pub signing_out: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeOption {
+    pub id: String,
+    pub name: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateView {
+    pub revision: u64,
+    pub project_key: String,
+    pub project_name: String,
+    pub line: String,
+    pub types: Vec<TypeOption>,
+    pub none: Option<String>,
+    pub loading: bool,
+    pub load_error: Option<String>,
+    pub description_visible: bool,
+    pub mark: Option<String>,
+    pub landing: Option<String>,
+    pub error: Option<String>,
+    pub submit: Submit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Submit {
+    Unavailable,
+    Available,
+    Busy,
+}
+
+impl CreateView {
+    #[must_use]
+    pub fn can_create(&self) -> bool {
+        self.submit == Submit::Available
+    }
+
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.submit == Submit::Busy
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +388,22 @@ pub enum Intent {
         url: String,
     },
     DismissMessage,
+    OpenCreate,
+    CloseCreate,
+    ChooseCreateType {
+        id: String,
+    },
+    SetCreateSummary {
+        text: String,
+    },
+    SetCreateDescription {
+        text: String,
+    },
+    SubmitCreate,
+    RetryCreateRead,
+    OpenCreated {
+        key: String,
+    },
     SignOut,
 }
 

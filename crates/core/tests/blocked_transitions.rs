@@ -38,6 +38,7 @@ fn screen_message(key: &str, status: &str, names: &[&str]) -> MessageView {
         kind: MessageKind::Failure,
         browse: Some(key.to_string()),
         dismiss: true,
+        open: None,
     }
 }
 

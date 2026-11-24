@@ -35,6 +35,7 @@ fn shown(text: &str, kind: MessageKind) -> MessageView {
         kind,
         browse: None,
         dismiss: false,
+        open: None,
     }
 }
 

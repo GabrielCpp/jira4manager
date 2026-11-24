@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use adf::to_view;
 use jira_api::{
-    Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus, IssueType, JiraError,
-    LoopbackHttp, Myself, Project, Site, SiteError, Token, Transition, TypeStatuses,
+    Board, CreateField, Created, Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus,
+    IssueType, JiraError, LoopbackHttp, Myself, NewIssue, Project, Site, SiteError, Token,
+    Transition, TypeStatuses,
 };
 
 use crate::check::CheckFailure;
@@ -15,6 +16,7 @@ use crate::snapshot::{
     CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption,
     PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
 };
+use crate::state::create::CreateDialog;
 use crate::state::detail::{Pane, ReadState};
 use crate::state::filters::Filters;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
@@ -112,6 +114,28 @@ pub enum Msg {
     Timer {
         generation: u64,
     },
+    CreateTypesLoaded {
+        epoch: u64,
+        generation: u64,
+        result: Result<Vec<IssueType>, JiraError>,
+    },
+    CreateFieldsLoaded {
+        epoch: u64,
+        generation: u64,
+        read: u64,
+        result: Result<Vec<CreateField>, JiraError>,
+    },
+    LandingLoaded {
+        epoch: u64,
+        generation: u64,
+        boards: Result<Vec<Board>, JiraError>,
+        statuses: Result<Vec<TypeStatuses>, JiraError>,
+    },
+    IssueCreated {
+        epoch: u64,
+        generation: u64,
+        result: Result<Created, JiraError>,
+    },
 }
 
 impl Msg {
@@ -150,7 +174,34 @@ impl Msg {
                 epoch,
                 result: Err(error),
                 ..
+            }
+            | Self::CreateTypesLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::CreateFieldsLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::IssueCreated {
+                epoch,
+                result: Err(error),
+                ..
             } if error.status_code() == Some(401) => Some(*epoch),
+            Self::LandingLoaded {
+                epoch,
+                boards,
+                statuses,
+                ..
+            } if [boards.as_ref().err(), statuses.as_ref().err()]
+                .into_iter()
+                .flatten()
+                .any(|error| error.status_code() == Some(401)) =>
+            {
+                Some(*epoch)
+            }
             Self::Boot
             | Self::Intent(_)
             | Self::ConfigLoaded(_)
@@ -165,6 +216,10 @@ impl Msg {
             | Self::TransitionsLoaded { .. }
             | Self::TransitionRan { .. }
             | Self::StatusRead { .. }
+            | Self::CreateTypesLoaded { .. }
+            | Self::CreateFieldsLoaded { .. }
+            | Self::LandingLoaded { .. }
+            | Self::IssueCreated { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -227,6 +282,28 @@ pub enum Cmd {
         duration: Duration,
     },
     OpenUrl(String),
+    LoadCreateTypes {
+        epoch: u64,
+        project: String,
+        generation: u64,
+    },
+    LoadCreateFields {
+        epoch: u64,
+        project: String,
+        type_id: String,
+        generation: u64,
+        read: u64,
+    },
+    LoadLanding {
+        epoch: u64,
+        project: String,
+        generation: u64,
+    },
+    CreateIssue {
+        epoch: u64,
+        generation: u64,
+        issue: NewIssue,
+    },
 }
 
 impl Cmd {
@@ -240,7 +317,11 @@ impl Cmd {
             | Self::ReadIssue { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
-            | Self::ReadStatus { .. } => true,
+            | Self::ReadStatus { .. }
+            | Self::LoadCreateTypes { .. }
+            | Self::LoadCreateFields { .. }
+            | Self::LoadLanding { .. }
+            | Self::CreateIssue { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -285,6 +366,8 @@ pub struct AppModel {
     memories: HashMap<String, ProjectMemory>,
     now: i64,
     pane: Option<Pane>,
+    create: Option<CreateDialog>,
+    last_created: Option<IssueRow>,
     highlight: Option<String>,
     filters: Filters,
     changes: Changes,
@@ -317,6 +400,8 @@ impl AppModel {
             memories: HashMap::new(),
             now: 0,
             pane: None,
+            create: None,
+            last_created: None,
             highlight: None,
             filters: Filters::default(),
             changes: Changes::default(),
@@ -393,6 +478,28 @@ impl AppModel {
             } => self.transitions_loaded(epoch, generation, result),
             Msg::TransitionRan { epoch, key, result } => self.transition_ran(epoch, key, result),
             Msg::StatusRead { epoch, key, result } => self.status_read(epoch, &key, result),
+            Msg::CreateTypesLoaded {
+                epoch,
+                generation,
+                result,
+            } => self.create_types_loaded(epoch, generation, result),
+            Msg::CreateFieldsLoaded {
+                epoch,
+                generation,
+                read,
+                result,
+            } => self.create_fields_loaded(epoch, generation, read, result),
+            Msg::LandingLoaded {
+                epoch,
+                generation,
+                boards,
+                statuses,
+            } => self.landing_loaded(epoch, generation, &boards, statuses),
+            Msg::IssueCreated {
+                epoch,
+                generation,
+                result,
+            } => self.issue_created(epoch, generation, result),
         }
     }
 
@@ -479,6 +586,8 @@ impl AppModel {
         self.memories.clear();
         self.filters.reset();
         self.pane = None;
+        self.create = None;
+        self.last_created = None;
         self.highlight = None;
     }
 
@@ -781,6 +890,14 @@ impl AppModel {
                 self.messages.clear();
                 Vec::new()
             }
+            Intent::OpenCreate => self.open_create(),
+            Intent::CloseCreate => self.close_create(),
+            Intent::ChooseCreateType { id } => self.choose_create_type(&id),
+            Intent::SetCreateSummary { text } => self.set_create_summary(text),
+            Intent::SetCreateDescription { text } => self.set_create_description(text),
+            Intent::SubmitCreate => self.submit_create(),
+            Intent::RetryCreateRead => self.retry_create_read(),
+            Intent::OpenCreated { key } => self.open_created(&key),
             Intent::SignOut => self.sign_out(),
         }
     }
@@ -919,6 +1036,9 @@ impl AppModel {
         match result {
             Ok(detail) => {
                 pane.title = Some(detail.fields.summary.clone());
+                if pane.status.name.is_empty() {
+                    pane.status = detail.fields.status.clone();
+                }
                 pane.read = ReadState::Done(to_view(detail.fields.description.as_ref()));
             }
             Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
@@ -1195,6 +1315,7 @@ impl AppModel {
             header,
             issues,
             pane,
+            create: self.create.as_ref().map(Self::create_view),
             signing_out: self.signing_out,
         }
     }
@@ -1244,6 +1365,7 @@ impl AppModel {
     }
 }
 
+mod create;
 mod issues;
 mod pills;
 

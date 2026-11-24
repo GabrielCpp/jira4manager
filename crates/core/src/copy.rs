@@ -9,6 +9,7 @@ pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/ap
 pub const CONFIRMATION_TIME: Duration = Duration::from_millis(2600);
 pub const FAILURE_TIME: Duration = Duration::from_millis(4200);
 pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
+pub const CREATE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
@@ -305,6 +306,65 @@ pub fn same_name_cue(name: &str, account_id: &str) -> String {
     let tail: Vec<char> = account_id.chars().rev().take(6).collect();
     let tail: String = tail.into_iter().rev().collect();
     format!("{name} (…{tail})")
+}
+
+#[must_use]
+pub fn offers_no_standard_type(key: &str) -> String {
+    format!("{key} offers no standard issue type to create.")
+}
+
+#[must_use]
+pub fn requires_summary(key: &str, issue_type: &str) -> String {
+    format!("{key} requires Summary on a {issue_type}")
+}
+
+#[must_use]
+pub fn landing_backlog(key: &str) -> String {
+    format!("Created in {key}. It lands in the backlog.")
+}
+
+#[must_use]
+pub fn landing_starts(key: &str, status: &str) -> String {
+    format!("Created in {key}. It starts in {status}.")
+}
+
+#[must_use]
+pub fn created_toast(key: &str) -> String {
+    format!("Created {key}.")
+}
+
+#[must_use]
+pub fn created_hidden(key: &str) -> String {
+    format!("Created {key}. Hidden by the current filters.")
+}
+
+#[must_use]
+pub fn answer_text(error: &JiraError) -> String {
+    match error {
+        JiraError::Status {
+            code,
+            messages,
+            fields,
+        } => {
+            let mut parts = vec![format!("Jira answered {code}.")];
+            parts.extend(
+                messages
+                    .iter()
+                    .map(|message| message.trim().to_owned())
+                    .filter(|message| !message.is_empty()),
+            );
+            parts.extend(
+                fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.id, field.text)),
+            );
+            parts.join(" ")
+        }
+        JiraError::RateLimited { .. } => "Jira answered 429.".to_string(),
+        JiraError::Plain { code, line } => format!("Jira answered {code}: {line}"),
+        JiraError::Unreachable | JiraError::NoSuchHost => "Jira could not be reached.".to_string(),
+        JiraError::Decode(_) => "Jira answered something this app cannot read.".to_string(),
+    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ impl Messages {
             kind,
             browse: None,
             dismiss: false,
+            open: None,
         });
         let duration = match kind {
             MessageKind::Confirmation => CONFIRMATION_TIME,
@@ -32,6 +33,14 @@ impl Messages {
             message.dismiss = true;
         }
         shown
+    }
+
+    pub fn show_created(&mut self, text: impl Into<String>, key: &str) -> (u64, Duration) {
+        let (generation, _) = self.show(text, MessageKind::Confirmation);
+        if let Some(message) = self.current.as_mut() {
+            message.open = Some(key.to_owned());
+        }
+        (generation, crate::copy::CREATE_TOAST_TIME)
     }
 
     pub fn show_dismissable(
@@ -92,6 +101,21 @@ mod tests {
         messages.expire(old);
         assert!(messages.view().is_some());
         messages.expire(new);
+        assert!(messages.view().is_none());
+    }
+
+    #[test]
+    fn a_created_toast_offers_open_and_no_dismiss_and_lasts_four_seconds() {
+        let mut messages = Messages::default();
+        let (generation, duration) = messages.show_created("Created CASE-12.", "CASE-12");
+        let shown = messages.view().unwrap();
+        assert_eq!(shown.open.as_deref(), Some("CASE-12"));
+        assert!(!shown.dismiss);
+        assert_eq!(duration, Duration::from_secs(4));
+        let (second, _) = messages.show_created("Created CASE-13.", "CASE-13");
+        messages.expire(generation);
+        assert_eq!(messages.view().unwrap().open.as_deref(), Some("CASE-13"));
+        messages.expire(second);
         assert!(messages.view().is_none());
     }
 

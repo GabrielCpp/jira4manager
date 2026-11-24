@@ -1,0 +1,352 @@
+use jira_api::{
+    Board, CreateField, Created, IssueRow, IssueType, JiraError, RowFields, Status, TypeStatuses,
+    format_jira_time,
+};
+
+use super::{AppModel, Cmd, Place};
+use crate::copy;
+use crate::snapshot::{CreateView, Submit, TypeOption};
+use crate::state::create::{CreateDialog, Load, Phase, board_kind};
+use crate::state::groups::group_id;
+use crate::state::issues::IssuesState;
+
+impl AppModel {
+    pub(super) fn open_create(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main || self.create.is_some() {
+            return Vec::new();
+        }
+        let Some(project) = self.current.clone() else {
+            return Vec::new();
+        };
+        let generation = self.next_generation();
+        let name = self.project_name(&project);
+        self.create = Some(CreateDialog::open(&project, &name, generation));
+        vec![
+            Cmd::LoadCreateTypes {
+                epoch: self.epoch,
+                project: project.clone(),
+                generation,
+            },
+            Cmd::LoadLanding {
+                epoch: self.epoch,
+                project,
+                generation,
+            },
+        ]
+    }
+
+    pub(super) fn close_create(&mut self) -> Vec<Cmd> {
+        if self.create.as_ref().is_some_and(|dialog| !dialog.sending()) {
+            self.create = None;
+        }
+        Vec::new()
+    }
+
+    fn live_create(&mut self, epoch: u64, generation: u64) -> Option<&mut CreateDialog> {
+        if !self.in_main(epoch) {
+            return None;
+        }
+        self.create
+            .as_mut()
+            .filter(|dialog| dialog.generation == generation)
+    }
+
+    pub(super) fn create_types_loaded(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        result: Result<Vec<IssueType>, JiraError>,
+    ) -> Vec<Cmd> {
+        let Some(dialog) = self.live_create(epoch, generation) else {
+            return Vec::new();
+        };
+        match result {
+            Ok(types) => {
+                dialog.offer(types);
+                let Some(type_id) = dialog.chosen.clone() else {
+                    return Vec::new();
+                };
+                let read = dialog.start_fields_read();
+                let project = dialog.project_key.clone();
+                vec![Cmd::LoadCreateFields {
+                    epoch,
+                    project,
+                    type_id,
+                    generation,
+                    read,
+                }]
+            }
+            Err(error) => {
+                dialog.types = Load::Failed(copy::answer_text(&error));
+                Vec::new()
+            }
+        }
+    }
+
+    pub(super) fn create_fields_loaded(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        read: u64,
+        result: Result<Vec<CreateField>, JiraError>,
+    ) -> Vec<Cmd> {
+        let Some(dialog) = self.live_create(epoch, generation) else {
+            return Vec::new();
+        };
+        match result {
+            Ok(fields) => dialog.hold_fields(read, &fields),
+            Err(error) if read == dialog.fields_read => {
+                dialog.fields = Load::Failed(copy::answer_text(&error));
+            }
+            Err(_) => {}
+        }
+        Vec::new()
+    }
+
+    pub(super) fn landing_loaded(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        boards: &Result<Vec<Board>, JiraError>,
+        statuses: Result<Vec<TypeStatuses>, JiraError>,
+    ) -> Vec<Cmd> {
+        if let Some(dialog) = self.live_create(epoch, generation) {
+            let kind = boards.as_ref().ok().and_then(|boards| board_kind(boards));
+            dialog.hold_landing(kind, statuses.unwrap_or_default());
+        }
+        Vec::new()
+    }
+
+    pub(super) fn retry_create_read(&mut self) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some(dialog) = self.create.as_mut() else {
+            return Vec::new();
+        };
+        let project = dialog.project_key.clone();
+        let generation = dialog.generation;
+        if matches!(dialog.types, Load::Failed(_)) {
+            dialog.types = Load::Reading;
+            return vec![Cmd::LoadCreateTypes {
+                epoch,
+                project,
+                generation,
+            }];
+        }
+        if matches!(dialog.fields, Load::Failed(_))
+            && let Some(type_id) = dialog.chosen.clone()
+        {
+            let read = dialog.start_fields_read();
+            return vec![Cmd::LoadCreateFields {
+                epoch,
+                project,
+                type_id,
+                generation,
+                read,
+            }];
+        }
+        Vec::new()
+    }
+
+    pub(super) fn choose_create_type(&mut self, id: &str) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some(dialog) = self.create.as_mut() else {
+            return Vec::new();
+        };
+        let offered = dialog.offered().iter().any(|kind| kind.id == id);
+        if !offered || dialog.sending() || dialog.chosen.as_deref() == Some(id) {
+            return Vec::new();
+        }
+        dialog.chosen = Some(id.to_owned());
+        let read = dialog.start_fields_read();
+        vec![Cmd::LoadCreateFields {
+            epoch,
+            project: dialog.project_key.clone(),
+            type_id: id.to_owned(),
+            generation: dialog.generation,
+            read,
+        }]
+    }
+
+    pub(super) fn set_create_summary(&mut self, text: String) -> Vec<Cmd> {
+        if let Some(dialog) = self.create.as_mut() {
+            dialog.summary = text;
+            dialog.marked = false;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn set_create_description(&mut self, text: String) -> Vec<Cmd> {
+        if let Some(dialog) = self.create.as_mut() {
+            dialog.description = text;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn submit_create(&mut self) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some(dialog) = self.create.as_mut() else {
+            return Vec::new();
+        };
+        if !dialog.can_create() {
+            return Vec::new();
+        }
+        if dialog.summary.trim().is_empty() {
+            dialog.marked = true;
+            dialog.phase = Phase::Idle;
+            return Vec::new();
+        }
+        let Some(issue) = dialog.request() else {
+            return Vec::new();
+        };
+        dialog.marked = false;
+        dialog.phase = Phase::Sending;
+        vec![Cmd::CreateIssue {
+            epoch,
+            generation: dialog.generation,
+            issue,
+        }]
+    }
+
+    pub(super) fn issue_created(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        result: Result<Created, JiraError>,
+    ) -> Vec<Cmd> {
+        let Some(dialog) = self.live_create(epoch, generation) else {
+            return Vec::new();
+        };
+        let created = match result {
+            Ok(created) => created,
+            Err(error) => {
+                dialog.phase = Phase::Failed(copy::answer_text(&error));
+                return Vec::new();
+            }
+        };
+        let Some(dialog) = self.create.take() else {
+            return Vec::new();
+        };
+        let key = created.key;
+        let known = dialog.first_status().cloned();
+        let row = created_row(&dialog, &key, known.clone(), self.now);
+        let placed = known.is_some()
+            && row
+                .clone()
+                .is_some_and(|row| self.insert_created(&dialog.project_key, row));
+        self.last_created = row;
+        let hidden = placed && !self.visible_keys().contains(&key);
+        let text = if hidden {
+            copy::created_hidden(&key)
+        } else {
+            copy::created_toast(&key)
+        };
+        let (generation, duration) = self.messages.show_created(text, &key);
+        vec![Cmd::StartTimer {
+            generation,
+            duration,
+        }]
+    }
+
+    pub(super) fn open_created(&mut self, key: &str) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        self.messages.clear();
+        self.open_issue(key)
+    }
+
+    fn insert_created(&mut self, project: &str, row: IssueRow) -> bool {
+        let Some(load) = self.issues.as_mut() else {
+            return false;
+        };
+        if load.project != project {
+            return false;
+        }
+        let IssuesState::Listing(listing) = &mut load.state else {
+            return false;
+        };
+        let Some(memory) = self.memories.get_mut(project) else {
+            return false;
+        };
+        if listing.is_skeleton(memory) {
+            return false;
+        }
+        if let Some(refresh) = listing.refresh.as_mut() {
+            refresh.list.insert_created(row.clone());
+        }
+        let type_id = row
+            .fields
+            .issuetype
+            .as_ref()
+            .map(|kind| kind.id.clone())
+            .unwrap_or_default();
+        let category = memory.statuses.category(&type_id, &row.fields.status.name);
+        memory
+            .collapsed
+            .remove(&group_id(category, &row.fields.status.name));
+        memory.open.insert_created(row)
+    }
+
+    pub(super) fn create_view(dialog: &CreateDialog) -> CreateView {
+        CreateView {
+            revision: dialog.generation,
+            project_key: dialog.project_key.clone(),
+            project_name: dialog.project_name.clone(),
+            line: dialog.line(),
+            types: dialog
+                .offered()
+                .iter()
+                .map(|kind| TypeOption {
+                    id: kind.id.clone(),
+                    name: kind.name.clone(),
+                    selected: dialog.chosen.as_deref() == Some(kind.id.as_str()),
+                })
+                .collect(),
+            none: dialog
+                .none_offered()
+                .then(|| copy::offers_no_standard_type(&dialog.project_key)),
+            loading: dialog.loading(),
+            load_error: dialog.load_error().map(str::to_owned),
+            description_visible: dialog.description_visible(),
+            mark: dialog.mark_text(),
+            landing: dialog.landing(),
+            error: match &dialog.phase {
+                Phase::Failed(text) => Some(text.clone()),
+                Phase::Idle | Phase::Sending => None,
+            },
+            submit: if dialog.sending() {
+                Submit::Busy
+            } else if dialog.can_create() {
+                Submit::Available
+            } else {
+                Submit::Unavailable
+            },
+        }
+    }
+}
+
+fn created_row(
+    dialog: &CreateDialog,
+    key: &str,
+    status: Option<Status>,
+    now: i64,
+) -> Option<IssueRow> {
+    let kind = dialog.chosen_type()?.clone();
+    Some(IssueRow {
+        key: key.to_owned(),
+        fields: RowFields {
+            summary: dialog.summary.trim().to_owned(),
+            status: status.unwrap_or(Status {
+                id: String::new(),
+                name: String::new(),
+                status_category: None,
+            }),
+            issuetype: Some(kind),
+            priority: None,
+            assignee: None,
+            parent: None,
+            labels: Vec::new(),
+            updated: format_jira_time(now),
+        },
+    })
+}
