@@ -1,1 +1,1 @@
-{"Blocks":[{"Paragraph":[{"Text":"bold"},{"Text":" and "},{"Text":"a link"}]}]}
+{"Blocks":[{"Paragraph":[{"Text":"bold","marks":{"strong":true,"em":false,"code":false,"strike":false,"link":null}},{"Text":" and "},{"Text":"a link","marks":{"strong":false,"em":false,"code":false,"strike":false,"link":"https://example.test"}}]}]}

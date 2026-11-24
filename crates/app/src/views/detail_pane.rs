@@ -1,7 +1,11 @@
+use std::ops::Range;
 use std::rc::Rc;
 
-use adf::{Block, DescriptionView, Inline};
-use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _};
+use adf::{Block, DescriptionView, Inline, Marks, Style};
+use gpui::{
+    App, FontStyle, FontWeight, HighlightStyle, IntoElement, ParentElement as _, Role,
+    SharedString, StrikethroughStyle, Styled as _, StyledText, UnderlineStyle,
+};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, PaneBody, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
@@ -10,22 +14,82 @@ use crate::views::{send, status_picker};
 use crate::widgets::{button, note, region};
 use crate::{a11y, strings};
 
-fn inline_text(inlines: &[Inline]) -> String {
-    let mut text = String::new();
-    for inline in inlines {
-        match inline {
-            Inline::Text(value) => text.push_str(value),
-            Inline::HardBreak => text.push('\n'),
-            Inline::Unsupported => text.push_str(copy::UNSUPPORTED),
-        }
-    }
-    text
+struct Line {
+    text: String,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
 }
 
-fn block_lines(block: &Block, depth: usize, out: &mut Vec<String>) {
+impl Line {
+    fn plain(text: String) -> Self {
+        Self {
+            text,
+            styles: Vec::new(),
+        }
+    }
+
+    fn prefixed(mut self, prefix: &str) -> Self {
+        let shift = prefix.len();
+        self.text.insert_str(0, prefix);
+        for (range, _) in &mut self.styles {
+            *range = range.start + shift..range.end + shift;
+        }
+        self
+    }
+}
+
+fn mark_style(marks: &Marks, cx: &App) -> Option<HighlightStyle> {
+    if marks.is_plain() {
+        return None;
+    }
+    let mut style = HighlightStyle::default();
+    if marks.has(Style::Strong) {
+        style.font_weight = Some(FontWeight::BOLD);
+    }
+    if marks.has(Style::Em) {
+        style.font_style = Some(FontStyle::Italic);
+    }
+    if marks.has(Style::Strike) {
+        style.strikethrough = Some(StrikethroughStyle {
+            thickness: gpui::px(1.),
+            color: None,
+        });
+    }
+    if marks.has(Style::Code) {
+        style.background_color = Some(cx.theme().muted);
+    }
+    if marks.link.is_some() {
+        style.color = Some(cx.theme().link);
+        style.underline = Some(UnderlineStyle {
+            thickness: gpui::px(1.),
+            color: None,
+            wavy: false,
+        });
+    }
+    Some(style)
+}
+
+fn inline_line(inlines: &[Inline], cx: &App) -> Line {
+    let mut line = Line::plain(String::new());
+    for inline in inlines {
+        match inline {
+            Inline::Text { text, marks } => {
+                let from = line.text.len();
+                line.text.push_str(text);
+                if let Some(style) = mark_style(marks, cx) {
+                    line.styles.push((from..line.text.len(), style));
+                }
+            }
+            Inline::HardBreak => line.text.push('\n'),
+            Inline::Unsupported => line.text.push_str(copy::UNSUPPORTED),
+        }
+    }
+    line
+}
+
+fn block_lines(block: &Block, depth: usize, out: &mut Vec<Line>, cx: &App) {
     match block {
         Block::Paragraph(inlines) | Block::Heading { inlines, .. } => {
-            out.push(inline_text(inlines));
+            out.push(inline_line(inlines, cx));
         }
         Block::List { ordered, items } => {
             for (index, item) in items.iter().enumerate() {
@@ -36,21 +100,29 @@ fn block_lines(block: &Block, depth: usize, out: &mut Vec<String>) {
                 };
                 let mut inner = Vec::new();
                 for child in item {
-                    block_lines(child, depth + 1, &mut inner);
+                    block_lines(child, depth + 1, &mut inner, cx);
                 }
                 let indent = " ".repeat(depth * 2);
                 for (line_index, line) in inner.into_iter().enumerate() {
                     if line_index == 0 {
-                        out.push(format!("{indent}{marker} {line}"));
+                        out.push(line.prefixed(&format!("{indent}{marker} ")));
                     } else {
-                        out.push(format!("{indent}  {line}"));
+                        out.push(line.prefixed(&format!("{indent}  ")));
                     }
                 }
             }
         }
-        Block::CodeBlock(code) => out.push(code.clone()),
-        Block::Unsupported => out.push(copy::UNSUPPORTED.to_owned()),
+        Block::CodeBlock(code) => out.push(Line::plain(code.clone())),
+        Block::Unsupported => out.push(Line::plain(copy::UNSUPPORTED.to_owned())),
     }
+}
+
+fn line_note(id: &str, line: Line) -> impl IntoElement {
+    if line.styles.is_empty() {
+        return note(id, Role::Paragraph, &line.text);
+    }
+    region(id, &line.text, Role::Paragraph)
+        .child(StyledText::new(SharedString::from(line.text.clone())).with_highlights(line.styles))
 }
 
 fn description(view: &DescriptionView, cx: &App) -> impl IntoElement {
@@ -66,14 +138,10 @@ fn description(view: &DescriptionView, cx: &App) -> impl IntoElement {
         DescriptionView::Blocks(blocks) => {
             let mut lines = Vec::new();
             for block in blocks {
-                block_lines(block, 0, &mut lines);
+                block_lines(block, 0, &mut lines, cx);
             }
-            for (index, line) in lines.iter().enumerate() {
-                column = column.child(note(
-                    &format!("description-line-{index}"),
-                    Role::Paragraph,
-                    line,
-                ));
+            for (index, line) in lines.into_iter().enumerate() {
+                column = column.child(line_note(&format!("description-line-{index}"), line));
             }
         }
     }

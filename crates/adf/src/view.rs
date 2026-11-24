@@ -21,9 +21,45 @@ pub enum Block {
     Unsupported,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Strong,
+    Em,
+    Code,
+    Strike,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub styles: Vec<Style>,
+    pub link: Option<String>,
+}
+
+impl Marks {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    #[must_use]
+    pub fn has(&self, style: Style) -> bool {
+        self.styles.contains(&style)
+    }
+}
+
+impl Inline {
+    #[must_use]
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marks: Marks::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
-    Text(String),
+    Text { text: String, marks: Marks },
     HardBreak,
     Unsupported,
 }
@@ -90,13 +126,40 @@ fn inlines(node: &Value) -> Vec<Inline> {
 
 fn inline(node: &Value) -> Inline {
     match node.get("type").and_then(Value::as_str) {
-        Some("text") => Inline::Text(
-            node.get("text")
+        Some("text") => Inline::Text {
+            text: node
+                .get("text")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-        ),
+            marks: marks(node),
+        },
         Some("hardBreak") => Inline::HardBreak,
         _ => Inline::Unsupported,
     }
+}
+
+fn marks(node: &Value) -> Marks {
+    let mut found = Marks::default();
+    let listed: &[Value] = node
+        .get("marks")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    for mark in listed {
+        match mark.get("type").and_then(Value::as_str) {
+            Some("strong") => found.styles.push(Style::Strong),
+            Some("em") => found.styles.push(Style::Em),
+            Some("code") => found.styles.push(Style::Code),
+            Some("strike") => found.styles.push(Style::Strike),
+            Some("link") => {
+                found.link = mark
+                    .get("attrs")
+                    .and_then(|attrs| attrs.get("href"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+            _ => {}
+        }
+    }
+    found
 }

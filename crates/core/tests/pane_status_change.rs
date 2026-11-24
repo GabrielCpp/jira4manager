@@ -4,7 +4,7 @@ mod support;
 
 use std::time::Duration;
 
-use adf::{Block, DescriptionView, Inline};
+use adf::{Block, DescriptionView, Inline, Marks, Style};
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
@@ -111,7 +111,7 @@ fn document(blocks: &[Value]) -> Value {
 }
 
 fn plain(value: &str) -> Block {
-    Block::Paragraph(vec![Inline::Text(value.to_string())])
+    Block::Paragraph(vec![Inline::plain(value.to_string())])
 }
 
 #[test]
@@ -231,7 +231,13 @@ fn rich_descriptions_reach_the_snapshot_as_the_converter_reads_them() {
     let expected = DescriptionView::Blocks(vec![
         Block::Heading {
             level: 2,
-            inlines: vec![Inline::Text("Plan".to_string())],
+            inlines: vec![Inline::Text {
+                text: "Plan".to_string(),
+                marks: Marks {
+                    styles: vec![Style::Strong],
+                    link: None,
+                },
+            }],
         },
         Block::List {
             ordered: false,
@@ -245,8 +251,14 @@ fn rich_descriptions_reach_the_snapshot_as_the_converter_reads_them() {
         },
         Block::CodeBlock("let a = 1;".to_string()),
         Block::Paragraph(vec![
-            Inline::Text("see ".to_string()),
-            Inline::Text("the docs".to_string()),
+            Inline::plain("see ".to_string()),
+            Inline::Text {
+                text: "the docs".to_string(),
+                marks: Marks {
+                    styles: Vec::new(),
+                    link: Some("https://example.test".to_string()),
+                },
+            },
             Inline::HardBreak,
             Inline::Unsupported,
         ]),
@@ -275,7 +287,7 @@ fn unsupported_nodes_show_in_place_and_empty_descriptions_are_empty() {
     select(&harness, "CASE-3");
     let mut expected = vec![Block::Unsupported; 5];
     expected.push(Block::Paragraph(vec![
-        Inline::Text("hi ".to_string()),
+        Inline::plain("hi ".to_string()),
         Inline::Unsupported,
     ]));
     assert_eq!(description(&harness), DescriptionView::Blocks(expected));

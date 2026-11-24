@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use adf::{Block, DescriptionView, Inline, to_view};
+use adf::{Block, DescriptionView, Inline, Style, to_view};
 use serde_json::{Value, json};
 
 fn dir() -> PathBuf {
@@ -24,7 +24,12 @@ fn encode(view: &DescriptionView) -> Value {
 
 fn encode_inline(value: &Inline) -> Value {
     match value {
-        Inline::Text(text) => json!({ "Text": text }),
+        Inline::Text { text, marks } if marks.is_plain() => json!({ "Text": text }),
+        Inline::Text { text, marks } => json!({ "Text": text, "marks": {
+            "strong": marks.has(Style::Strong), "em": marks.has(Style::Em),
+            "code": marks.has(Style::Code), "strike": marks.has(Style::Strike),
+            "link": marks.link,
+        } }),
         Inline::HardBreak => json!("HardBreak"),
         Inline::Unsupported => json!("Unsupported"),
     }
@@ -79,7 +84,7 @@ fn hard_break_matches_its_golden() {
 }
 
 #[test]
-fn marks_are_dropped_and_a_link_shows_its_text() {
+fn marks_and_a_link_href_are_kept_on_their_text() {
     golden("marks-and-link");
 }
 
