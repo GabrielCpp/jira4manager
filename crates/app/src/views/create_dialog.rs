@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _,
-    deferred, div, px,
+    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Styled as _, deferred, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_flex};
 use j4m_core::snapshot::CreateView;
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -14,6 +14,7 @@ use crate::views::send;
 use crate::widgets::{button, note, region, text_area, text_input};
 
 pub struct DialogControls<'a> {
+    pub focus: &'a FocusHandle,
     pub summary: &'a Entity<InputState>,
     pub description: &'a Entity<TextareaState>,
 }
@@ -148,7 +149,8 @@ pub fn render(
         .shadow_lg()
         .child(note("create-title", Role::Heading, &title).text_lg())
         .child(body(view, controls, handle, cx))
-        .child(footer(view, handle, cx));
+        .child(footer(view, handle, cx))
+        .focus_trap("create-trap", controls.focus);
     deferred(
         div()
             .id("create-backdrop")

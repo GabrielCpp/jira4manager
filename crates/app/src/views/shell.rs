@@ -39,6 +39,8 @@ pub struct Shell {
     create_summary: Entity<InputState>,
     create_description: Entity<TextareaState>,
     create_revision: Option<u64>,
+    create_none: bool,
+    create_focus: FocusHandle,
     pill_scroll: ScrollHandle,
     scrolled_to: Option<String>,
     label_press: LabelPress,
@@ -119,6 +121,8 @@ impl Shell {
             create_summary,
             create_description,
             create_revision: None,
+            create_none: false,
+            create_focus: cx.focus_handle(),
             pill_scroll: ScrollHandle::new(),
             scrolled_to: None,
             label_press: LabelPress::default(),
@@ -406,7 +410,12 @@ impl Shell {
 
     fn sync_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.create().map(|create| create.revision);
+        let none = self.create().is_some_and(|create| create.none.is_some());
+        let was_none = std::mem::replace(&mut self.create_none, none);
         if revision == self.create_revision {
+            if none && !was_none {
+                window.focus(&self.create_focus, cx);
+            }
             return;
         }
         let closed = revision.is_none();
@@ -624,6 +633,7 @@ impl Shell {
             let controls = DialogControls {
                 summary: &self.create_summary,
                 description: &self.create_description,
+                focus: &self.create_focus,
             };
             layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
         }

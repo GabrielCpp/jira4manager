@@ -377,3 +377,32 @@ fn the_pane_shows_bold_words_without_their_markers(cx: &mut TestAppContext) {
     ui.click("message-open");
     assert_eq!(ui.label("description-line-0"), "Ship now");
 }
+
+#[gpui::test]
+fn escape_closes_the_dialog_in_the_none_state(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    fake.offer_only("CASE", &["Epic"]);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press("c");
+    assert!(ui.has("create-none"));
+    ui.press("escape");
+    assert!(!ui.has("create-dialog"));
+}
+
+#[gpui::test]
+fn tab_and_shift_tab_stay_inside_the_dialog(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-submit");
+    for key in ["tab", "shift-tab"] {
+        let mut wrapped = false;
+        for _ in 0..12 {
+            ui.press(key);
+            if let Some(id) = ui.focused_id() {
+                assert!(id.starts_with("create-"), "{key} reached {id}");
+                wrapped |= id.starts_with("create-type-");
+            }
+        }
+        assert!(wrapped, "{key} never wrapped to the type choice");
+    }
+}
