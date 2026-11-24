@@ -57,6 +57,30 @@ pub fn with_texts(rig: Rig, texts: &[(String, String)]) -> Rig {
     with_added(rig, added)
 }
 
+#[must_use]
+pub fn with_app_people(rig: Rig, one: (&str, Value), many: (&str, Value)) -> Rig {
+    let (one_id, person) = one;
+    let (many_id, people) = many;
+    let added = vec![
+        (app_field(one_id, "user", None), person),
+        (app_field(many_id, "array", Some("user")), people),
+    ];
+    with_added(rig, added)
+}
+
+fn app_field(id: &str, kind: &str, items: Option<&str>) -> EditField {
+    EditField {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        schema: FieldSchema {
+            custom: Some(format!("com.example.app:{id}")),
+            kind: Some(kind.to_owned()),
+            items: items.map(str::to_owned),
+            ..FieldSchema::default()
+        },
+    }
+}
+
 fn with_added(mut rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
     let jira = ExtendedJira {
         inner: rig.jira.clone(),

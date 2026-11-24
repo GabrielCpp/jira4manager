@@ -113,10 +113,21 @@ pub fn is_assignee(schema: &FieldSchema) -> bool {
     system_is(schema, "assignee")
 }
 
+fn jiras_own(schema: &FieldSchema) -> bool {
+    schema
+        .custom
+        .as_deref()
+        .is_none_or(|custom| custom.starts_with(CFT))
+}
+
 #[must_use]
 pub fn kind_of(schema: &FieldSchema) -> FieldKind {
     let number = schema.kind.as_deref() == Some("number")
         && (custom_is(schema, NUMBER_KEY) || schema.custom.as_deref() == Some(STORY_POINTS_KEY));
+    let person = jiras_own(schema) && schema.kind.as_deref() == Some("user");
+    let people = jiras_own(schema)
+        && schema.kind.as_deref() == Some("array")
+        && schema.items.as_deref() == Some("user");
     let table: [(bool, FieldKind); 17] = [
         (system_is(schema, "priority"), FieldKind::Priority),
         (custom_is(schema, SELECT_KEY), FieldKind::Select),
@@ -148,11 +159,8 @@ pub fn kind_of(schema: &FieldSchema) -> FieldKind {
             schema.custom.as_deref() == Some(SPRINT_SCHEMA),
             FieldKind::Sprint,
         ),
-        (schema.kind.as_deref() == Some("user"), FieldKind::Person),
-        (
-            schema.kind.as_deref() == Some("array") && schema.items.as_deref() == Some("user"),
-            FieldKind::People,
-        ),
+        (person, FieldKind::Person),
+        (people, FieldKind::People),
     ];
     table
         .into_iter()
@@ -251,6 +259,54 @@ mod tests {
         for schema in cases {
             assert_eq!(kind_of(&schema), FieldKind::Locked, "{schema:?}");
         }
+    }
+
+    #[test]
+    fn a_field_an_app_made_is_locked_whatever_type_it_holds() {
+        let shapes = [
+            ("user", None),
+            ("array", Some("user")),
+            ("option", None),
+            ("array", Some("option")),
+            ("number", None),
+            ("date", None),
+            ("string", None),
+            ("array", Some("string")),
+            ("priority", None),
+            ("array", Some("component")),
+            ("array", Some("version")),
+            ("issuelink", None),
+        ];
+        let keys = [
+            "com.example.app:picker",
+            "com.atlassian.servicedesk:sd-request-participants",
+        ];
+        for key in keys {
+            for (kind, items) in shapes {
+                let schema = FieldSchema {
+                    custom: Some(key.to_owned()),
+                    kind: Some(kind.to_owned()),
+                    items: items.map(str::to_owned),
+                    ..FieldSchema::default()
+                };
+                assert_eq!(kind_of(&schema), FieldKind::Locked, "{schema:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn jiras_own_user_pickers_are_people_to_pick() {
+        let team_managed = FieldSchema {
+            items: Some("user".to_owned()),
+            ..custom("people", "array")
+        };
+        let multiple = FieldSchema {
+            items: Some("user".to_owned()),
+            ..custom("multiuserpicker", "array")
+        };
+        assert_eq!(kind_of(&team_managed), FieldKind::People);
+        assert_eq!(kind_of(&multiple), FieldKind::People);
+        assert_eq!(kind_of(&custom("userpicker", "user")), FieldKind::Person);
     }
 
     #[test]

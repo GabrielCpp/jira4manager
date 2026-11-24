@@ -7,7 +7,7 @@ use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
 use jira_api::parse_jira_time;
 use serde_json::{Value, json};
-use support::screen_fields::{with_date_times, with_texts};
+use support::screen_fields::{with_app_people, with_date_times, with_texts};
 use support::{
     Setup, TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds, created, none,
     open_case_3_with_its_read_refused, property_labels, screen_field, some,
@@ -684,6 +684,31 @@ fn the_lock_opens_the_issue_in_the_browser_and_keeps_the_pane(cx: &mut TestAppCo
     ui.activate("space");
     assert_eq!(ui.opened_urls(), [url.clone(), url.clone(), url]);
     assert!(!ui.has("message-dismiss"));
+}
+
+#[gpui::test]
+fn the_people_fields_of_an_app_are_locked_and_open_the_browser(cx: &mut TestAppContext) {
+    let bug = bug_with(Some(backend_database()));
+    let rig = Setup::new().jira(&bug.fake).start();
+    let person = |name: &str| json!({"accountId": name, "displayName": name});
+    let mut ui = with_app_people(
+        rig,
+        ("approver", person("Ana Ruiz")),
+        ("participants", json!([person("Ben Ito"), person("Cy Roy")])),
+    )
+    .open(cx);
+    ui.sign_in();
+    ui.open_issue(&bug.key);
+    for (id, value) in [
+        ("approver", "Ana Ruiz"),
+        ("participants", "Ben Ito, Cy Roy"),
+    ] {
+        let lock = format!("prop-{id}-lock");
+        assert_eq!(ui.label(&lock), copy::locked_label(id, value));
+        ui.click(&lock);
+    }
+    let url = format!("{BROWSE}{}", bug.key);
+    assert_eq!(ui.opened_urls(), [url.clone(), url]);
 }
 
 #[gpui::test]

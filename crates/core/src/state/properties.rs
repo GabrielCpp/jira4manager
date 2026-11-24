@@ -827,6 +827,8 @@ mod tests {
             json!({"type": "array", "items": "attachment", "system": "attachment"}),
             json!({"type": "timetracking", "system": "timetracking"}),
             json!({"type": "any", "custom": "com.example:app-field"}),
+            json!({"type": "user", "custom": "com.example:app-user"}),
+            json!({"type": "array", "items": "user", "custom": "com.atlassian.servicedesk:sd-request-participants"}),
         ];
         for schema in supported {
             assert!(!entry(&schema, &Value::Null).locked(), "{schema}");
