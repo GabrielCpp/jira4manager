@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{FieldControl, FieldRow, ListView, OptionView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -14,7 +14,8 @@ use crate::a11y;
 use crate::strings;
 use crate::views::send;
 use crate::widgets::{
-    button, highlight_ring, list_moves, note, region, select_option, text_area, text_input,
+    button, highlight_frame, list_moves, note, popover_panel, region, select_option, text_area,
+    text_input, tick_glyph,
 };
 
 #[derive(Clone)]
@@ -46,10 +47,6 @@ pub fn focus_id(target: &str) -> String {
     } else {
         input_id(target)
     }
-}
-
-fn tick_glyph(ticked: bool) -> &'static str {
-    if ticked { "☑" } else { "☐" }
 }
 
 fn choice_group(
@@ -229,7 +226,6 @@ fn option_row(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
     let text = if list.multi {
         format!("{} {}", tick_glyph(option.chosen), option.label)
     } else if option.chosen {
@@ -256,19 +252,9 @@ fn option_row(
             token: option.token.clone(),
         },
     ));
-    let mut row = div()
-        .rounded_md()
-        .border_2()
-        .border_color(if option.highlighted {
-            highlight_ring(cx)
-        } else {
-            theme.transparent
-        })
-        .child(choice);
-    if option.highlighted {
-        row = row.bg(theme.accent);
-    }
-    row.into_any_element()
+    highlight_frame(div(), option.highlighted, cx)
+        .child(choice)
+        .into_any_element()
 }
 
 fn list_panel(
@@ -277,21 +263,11 @@ fn list_panel(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let mut panel = v_flex()
-        .id("create-list")
-        .gap_1()
-        .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .text_color(theme.popover_foreground)
-        .child(text_input(
-            "create-list-search",
-            &list.search_label,
-            controls.search,
-        ));
+    let mut panel = popover_panel(cx).id("create-list").child(text_input(
+        "create-list-search",
+        &list.search_label,
+        controls.search,
+    ));
     if let Some(nothing) = &list.nothing {
         panel = panel.child(note("create-list-nothing", Role::Status, nothing));
     } else {

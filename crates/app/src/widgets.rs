@@ -532,6 +532,39 @@ pub fn highlight_ring(cx: &App) -> Hsla {
     ring_color(cx)
 }
 
+#[must_use]
+pub fn tick_glyph(ticked: bool) -> &'static str {
+    if ticked { "☑" } else { "☐" }
+}
+
+#[must_use]
+pub fn popover_panel(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_1()
+        .p_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+}
+
+#[must_use]
+pub fn highlight_frame(row: Div, highlighted: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let row = row.rounded_md().border_2().border_color(if highlighted {
+        highlight_ring(cx)
+    } else {
+        theme.transparent
+    });
+    if highlighted {
+        row.bg(theme.accent)
+    } else {
+        row
+    }
+}
+
 pub fn focus_ring(color: Hsla) -> Div {
     div()
         .absolute()

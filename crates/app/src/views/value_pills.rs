@@ -6,7 +6,7 @@ use gpui::{
     Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use j4m_core::snapshot::{EpicGroup, LabelMode, Pill, PillFooter, PillList, PillView, ValueView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -14,7 +14,8 @@ use crate::a11y;
 use crate::strings;
 use crate::views::send;
 use crate::widgets::{
-    button, highlight_ring, list_moves, note, quiet_text, region, select_option, text_input,
+    button, highlight_frame, list_moves, note, popover_panel, quiet_text, region, select_option,
+    text_input, tick_glyph,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,10 +128,6 @@ fn remove_name(view: &PillView) -> String {
     format!("Remove {} filter", view.name)
 }
 
-fn tick_glyph(ticked: bool) -> &'static str {
-    if ticked { "☑" } else { "☐" }
-}
-
 fn group_header(pill: Pill, group: EpicGroup, cx: &App) -> AnyElement {
     let (slug, text) = match group {
         EpicGroup::Open => ("open", copy::OPEN_EPICS),
@@ -155,7 +152,6 @@ fn value_row(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
     let id = value_id(pill, &value.token);
     let text = format!("{} {}", tick_glyph(value.ticked), value.text);
     let zero = value.count == 0;
@@ -182,22 +178,10 @@ fn value_row(
     if zero {
         count = count.text_color(quiet_text(highlighted, cx));
     }
-    let mut row = h_flex()
-        .items_center()
-        .justify_between()
-        .rounded_md()
-        .border_2()
-        .border_color(if highlighted {
-            highlight_ring(cx)
-        } else {
-            theme.transparent
-        })
+    highlight_frame(h_flex().items_center().justify_between(), highlighted, cx)
         .child(gpui::div().flex_1().child(option))
-        .child(count);
-    if highlighted {
-        row = row.bg(theme.accent);
-    }
-    row.into_any_element()
+        .child(count)
+        .into_any_element()
 }
 
 fn mode_choice(mode: LabelMode, current: LabelMode, handle: &Rc<CoreHandle>) -> AnyElement {
@@ -293,20 +277,11 @@ fn open_list(
 ) -> AnyElement {
     let pill = view.pill;
     let id = pill_id(pill);
-    let theme = cx.theme();
-    let mut panel = v_flex()
-        .gap_1()
-        .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .text_color(theme.popover_foreground)
-        .child(text_input(
-            &search_id(pill),
-            &list.search.label,
-            controls.search,
-        ));
+    let mut panel = popover_panel(cx).child(text_input(
+        &search_id(pill),
+        &list.search.label,
+        controls.search,
+    ));
     if let Some(current) = list.mode {
         panel = panel.child(
             region(&format!("{id}-mode"), strings::LABEL_MODE, Role::RadioGroup)
