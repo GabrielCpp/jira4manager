@@ -1238,6 +1238,40 @@ async fn create_fields_decodes_the_values_the_default_and_the_schema_parts_of_a_
 }
 
 #[tokio::test]
+async fn create_fields_decodes_the_default_and_the_keys_of_the_captured_sandbox_story_screen() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/createmeta/SCRUM/issuetypes/10005"))
+        .respond_with(json_answer("configuration/createmeta-sandbox-story.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fields = client_for(&server)
+        .create_fields("SCRUM", "10005")
+        .await
+        .unwrap();
+
+    let field = |id: &str| fields.iter().find(|field| field.field_id == id).unwrap();
+    let priority = field("priority");
+    assert_eq!(priority.allowed_values.len(), 5);
+    assert_eq!(priority.default_value.as_ref().unwrap()["id"], json!("3"));
+    assert_eq!(field("duedate").schema.system.as_deref(), Some("duedate"));
+    assert_eq!(
+        field("customfield_10015").schema.kind.as_deref(),
+        Some("date")
+    );
+    assert!(
+        field("customfield_10021")
+            .schema
+            .custom
+            .as_deref()
+            .is_some_and(|key| key.ends_with(":multicheckboxes"))
+    );
+    assert_eq!(field("customfield_10021").allowed_values.len(), 1);
+}
+
+#[tokio::test]
 async fn create_fields_lists_201_fields_once_in_order_across_two_pages() {
     let server = MockServer::start().await;
     let page = |start: u32, count: u32| {

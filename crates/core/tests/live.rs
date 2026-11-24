@@ -140,3 +140,109 @@ fn the_sandbox_create_screens_show_the_rank_key() {
     }
     writeln!(report, "{project} rank fields seen: {seen}").unwrap();
 }
+
+#[test]
+#[ignore = "reads the create screens of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+fn the_sandbox_create_screens_show_the_choice_and_date_keys() {
+    use std::io::Write as _;
+
+    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    let mut seen = 0;
+    for kind in &types {
+        let fields = runtime
+            .block_on(api.create_fields(&project, &kind.id))
+            .unwrap();
+        for field in &fields {
+            let custom = field
+                .schema
+                .custom
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase();
+            let wanted = field.field_id == "priority"
+                || ["radio", "checkbox", "datepicker", "select"]
+                    .iter()
+                    .any(|part| custom.contains(part));
+            if wanted {
+                seen += 1;
+                writeln!(
+                    report,
+                    "{project} {} field={} name={} schema={:?} allowed={:?} default={:?}",
+                    kind.name,
+                    field.field_id,
+                    field.name,
+                    field.schema,
+                    field.allowed_values,
+                    field.default_value
+                )
+                .unwrap();
+            }
+        }
+    }
+    writeln!(report, "{project} choice and date fields seen: {seen}").unwrap();
+}
+
+#[test]
+#[ignore = "creates one issue on the sandbox site named by JIRA4MANAGER_SITE"]
+fn the_sandbox_keeps_each_value_shape() {
+    use std::io::Write as _;
+
+    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    let story = types.iter().find(|kind| kind.name == "Story").unwrap();
+    let screen = runtime
+        .block_on(api.create_fields(&project, &story.id))
+        .unwrap();
+    let kind_of = |id: &str| screen.iter().find(|field| field.field_id == id);
+
+    let mut values = Vec::new();
+    if let Some(priority) = kind_of("priority") {
+        let high = priority
+            .allowed_values
+            .iter()
+            .find(|value| value.label() == "High")
+            .unwrap();
+        values.push(("priority".to_owned(), serde_json::json!({"id": high.id})));
+    }
+    if let Some(due) = kind_of("duedate") {
+        values.push((due.field_id.clone(), serde_json::json!("2026-12-01")));
+    }
+    for field in &screen {
+        let custom = field.schema.custom.as_deref().unwrap_or_default();
+        if custom.ends_with(":multicheckboxes") {
+            let first = field.allowed_values.first().unwrap();
+            values.push((
+                field.field_id.clone(),
+                serde_json::json!([{"value": first.label()}]),
+            ));
+        }
+        if custom.ends_with(":datepicker") {
+            values.push((field.field_id.clone(), serde_json::json!("2026-11-30")));
+        }
+        if custom.ends_with("jsw-story-points") {
+            values.push((field.field_id.clone(), serde_json::json!(8)));
+        }
+    }
+    let sent: Vec<&str> = values.iter().map(|(id, _)| id.as_str()).collect();
+    writeln!(report, "{project} Story sends {sent:?}").unwrap();
+
+    let created = runtime
+        .block_on(api.create_issue(&jira_api::NewIssue {
+            project_key: project.clone(),
+            type_id: story.id.clone(),
+            summary: "j4m live value shapes".to_owned(),
+            description: adf::from_markdown("# Heading\n\n- one\n- two"),
+            values,
+        }))
+        .unwrap();
+    let read = runtime.block_on(api.read_issue(&created.key)).unwrap();
+    writeln!(report, "created {} and read it back", read.key).unwrap();
+    assert!(read.fields.description.is_some());
+}

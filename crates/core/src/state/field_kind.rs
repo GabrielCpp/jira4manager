@@ -222,4 +222,28 @@ mod tests {
         };
         assert_eq!(kind_of(&both), FieldKind::Priority);
     }
+
+    #[test]
+    fn the_sandbox_story_screen_gives_each_field_its_kind() {
+        let page: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../jira-api/fixtures/jira/configuration/createmeta-sandbox-story.json"
+        ))
+        .unwrap();
+        let fields: Vec<jira_api::CreateField> =
+            serde_json::from_value(page["fields"].clone()).unwrap();
+
+        let kind_at = |id: &str| {
+            let field = fields.iter().find(|field| field.field_id == id).unwrap();
+            kind_of(&field.schema)
+        };
+
+        assert_eq!(kind_at("priority"), FieldKind::Priority);
+        assert_eq!(kind_at("customfield_10016"), FieldKind::Number);
+        assert_eq!(kind_at("duedate"), FieldKind::Date);
+        assert_eq!(kind_at("customfield_10015"), FieldKind::Date);
+        assert_eq!(kind_at("customfield_10021"), FieldKind::Checkbox);
+        assert_eq!(kind_at("labels"), FieldKind::Sibling);
+        assert_eq!(kind_at("parent"), FieldKind::Sibling);
+        assert_eq!(kind_at("customfield_10020"), FieldKind::Sibling);
+    }
 }

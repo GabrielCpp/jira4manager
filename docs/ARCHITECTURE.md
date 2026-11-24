@@ -56,6 +56,10 @@ Description follows the last answered screen and keeps its text while it is hidd
 A 401 on the create ends the session, as the service decision `a-revoked-session-ends-in-the-app` says.
 The description is Markdown typed by the manager, and `adf::from_markdown` turns it into ADF.
 A table, an HTML block or an image goes out as its literal source text.
+The kind of a field comes from its schema by the first matching rule, never from its name.
+A field of a kind the dialog does not fill shows "Set in the browser" and sends nothing.
+Core holds one value per Jira field id and reconciles it only when a screen answers, so a read in flight or a failed read removes nothing.
+The number and date check runs on Create only, and a mark clears on edit, on a type switch and on close.
 
 ## Confirmed on the sandbox
 
@@ -72,7 +76,19 @@ The create screens of `SCRUM` hold a Rank field on every type (read on 2026-11-2
 Its `schema.custom` is `com.pyxis.greenhopper.jira:gh-lexo-rank`, as the app assumed, and its name is `Classement`.
 The entry is captured in `crates/jira-api/fixtures/jira/configuration/createmeta-rank-field.json`, and the filter is tested against it.
 
+The sandbox keys of the choice and date fields, read on 2026-11-24 from the create screens of `SCRUM`:
+
+- A date field has `schema.custom` `com.atlassian.jira.plugin.system.customfieldtypes:datepicker` with type `date`, and Due date has `schema.system` `duedate`.
+- A checkbox field has `com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes` with type `array` and items `option`, and its allowed values are `{id, value}`.
+- Priority has an `allowedValues` list of `{id, name}` and a `defaultValue` object holding `id`, `name`, `iconUrl` and `self`.
+- A create that sent priority, Due date, a date, a number and a checkbox value in the shapes core builds answered 201, and the read of the new issue answered with its description.
+- The Story screen is captured, with the site redacted, in `crates/jira-api/fixtures/jira/configuration/createmeta-sandbox-story.json`, and core's field kind rule is tested against it.
+
 ## Unconfirmed
+
+No create screen of `SCRUM` holds a radio button field on 2026-11-24, so `RADIO_KEY` in `crates/core/src/state/field_kind.rs` is the research key `radiobuttons` and is not observed.
+The fixture `createmeta-choice-fields.json` is the fake's own answer for a Story. It holds a `float` Story Points and a paragraph field that the sandbox Story screen does not hold.
+The port reads no custom field back, so the sandbox check of each stored value is the QA step of opening the issue in Jira's web view.
 
 The sandbox holds only `SCRUM`, so the projects `CASE`, `CASE1` and `OPS` of the mockup world do not exist there.
 Two answers stay open until `cargo xtask seed-sandbox` has built them:
