@@ -155,10 +155,11 @@ fn all_digits(text: &str) -> bool {
 pub fn valid_number(text: &str) -> bool {
     let trimmed = text.trim();
     let unsigned = trimmed.strip_prefix('-').unwrap_or(trimmed);
-    match unsigned.split_once('.') {
+    let shaped = match unsigned.split_once('.') {
         Some((whole, fraction)) => all_digits(whole) && all_digits(fraction),
         None => all_digits(unsigned),
-    }
+    };
+    shaped && number_json(trimmed).is_some()
 }
 
 #[must_use]
@@ -290,6 +291,14 @@ mod tests {
         ] {
             assert!(!valid_number(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_number_too_large_to_send_is_refused_and_never_dropped_in_silence() {
+        let huge = "9".repeat(400);
+        assert!(!valid_number(&huge));
+        assert!(valid_number(&"9".repeat(15)));
+        assert_eq!(number_json(&huge), None);
     }
 
     #[test]
