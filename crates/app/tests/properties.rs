@@ -284,6 +284,89 @@ fn the_pane_keeps_its_width_and_the_whole_locked_value_when_room_allows(cx: &mut
     assert!(value.right() <= column.right(), "{value:?} past {column:?}");
 }
 
+fn long(word: &str) -> String {
+    format!("{}{}", word.repeat(30), format!(" {word}").repeat(30))
+}
+
+fn unbroken(word: &str) -> String {
+    word.repeat(40)
+}
+
+fn stored(fake: &FakeJira, kind: &str, values: &[(&str, Value)]) -> String {
+    fake.with_world(|world| {
+        let key = world.add_issue("CASE", kind, "Long values", "To Do", "Medium");
+        let issue = world.issue_mut(&key).unwrap();
+        for (label, value) in values {
+            issue.extra.insert((*label).to_owned(), value.clone());
+        }
+        key
+    })
+}
+
+fn long_values() -> (FakeJira, [String; 3]) {
+    let fake = FakeJira::mockup_world();
+    let status = unbroken("Waiting");
+    let person = |word: &str| json!({"accountId": word, "displayName": long(word)});
+    let named = |word: &str| json!([{"name": unbroken(word)}, {"name": long(word)}]);
+    let options = |word: &str| json!([{"value": unbroken(word)}, {"value": long(word)}]);
+    let bug = stored(
+        &fake,
+        "Bug",
+        &[
+            ("components", named("Intake")),
+            ("fixVersions", named("2026")),
+            ("versions", named("2027")),
+            ("cf[Severity]", json!({"value": unbroken("Severe")})),
+            ("cf[Reviewer]", person("Reviewer")),
+            ("cf[Root cause]", json!({"value": long("Backend")})),
+        ],
+    );
+    let story = stored(
+        &fake,
+        "Story",
+        &[("cf[Approvers]", json!([person("Ana"), person("Dana")]))],
+    );
+    let task = stored(&fake, "Task", &[("cf[Regions]", options("Nordics"))]);
+    fake.with_world(|world| {
+        world.add_status("CASE", &status, "new");
+        world.add_person("long-person", &long("Assignee"));
+        let issue = world.issue_mut(&bug).unwrap();
+        issue.status = status;
+        issue.assignee = Some("long-person".to_owned());
+        issue.labels = vec![unbroken("label"), long("label")];
+    });
+    (fake, [bug, story, task])
+}
+
+fn assert_inside_the_column(ui: &mut Ui<'_>) {
+    let column = ui.bounds("pane-properties");
+    let found: Vec<String> = ui
+        .within("properties")
+        .into_iter()
+        .map(|node| node.id)
+        .filter(|id| id != "properties")
+        .collect();
+    some(&found);
+    for id in &found {
+        let inner = ui.bounds(id);
+        assert!(
+            inner.left() >= column.left() && inner.right() <= column.right(),
+            "{id} at {inner:?} leaves {column:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_long_value_of_every_shape_stays_inside_the_column(cx: &mut TestAppContext) {
+    let (fake, keys) = long_values();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.resize(1100., 4000.);
+    for key in keys {
+        ui.open_issue(&key);
+        assert_inside_the_column(&mut ui);
+    }
+}
+
 #[gpui::test]
 fn the_lock_opens_the_issue_in_the_browser_and_keeps_the_pane(cx: &mut TestAppContext) {
     let (mut ui, bug) = open_bug(cx, Some(backend_database()));

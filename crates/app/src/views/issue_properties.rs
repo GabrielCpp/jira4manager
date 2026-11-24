@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, IntoElement, ParentElement as _, Role, SharedString,
-    Styled as _, div, px,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{EmptyLine, ParagraphView, PropertiesView, PropertyRow, Reading};
@@ -59,14 +59,21 @@ fn value_of(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> 
             .into_any_element();
     }
     match &row.value {
-        Reading::Text(text) if row.id == "status" => {
-            note("pane-status", Role::Label, text).into_any_element()
-        }
+        Reading::Text(text) if row.id == "status" => note("pane-status", Role::Label, text)
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .into_any_element(),
         Reading::Text(text) => text_value(text).into_any_element(),
         Reading::Chips(chips) => {
             let mut wrap = h_flex().flex_1().min_w_0().flex_wrap().gap_1();
             for (at, text) in chips.iter().enumerate() {
-                wrap = wrap.child(chip(&format!("{id}-chip-{at}"), text, cx));
+                wrap = wrap.child(
+                    chip(&format!("{id}-chip-{at}"), text, cx)
+                        .min_w_0()
+                        .max_w_full()
+                        .truncate(),
+                );
             }
             wrap.into_any_element()
         }
@@ -75,7 +82,9 @@ fn value_of(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> 
 
 fn property(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let label = copy::property_label(&row.name, &shown(&row.value));
+    let selector = row_id(row);
     region(&row_id(row), &label, Role::ListItem)
+        .debug_selector(move || selector)
         .flex()
         .flex_row()
         .items_center()
