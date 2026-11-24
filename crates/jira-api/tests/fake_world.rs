@@ -2700,57 +2700,96 @@ fn an_epic_naming_a_parent_is_refused_under_parent_and_makes_nothing() {
     }
 }
 
-fn edit_screen(world: &World, key: &str) -> Vec<String> {
-    let read = body(world.read_issue(key, Some("*all"), Some("names,schema,editmeta")));
-    read["editmeta"]["fields"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect()
+fn edit_meta(world: &World, key: &str, fields: &str) -> Value {
+    body(world.read_issue(key, Some(fields), Some("names,schema,editmeta")))["editmeta"].clone()
 }
+
+const EDIT_SCREENS: [(&str, &str, &str); 11] = [
+    (
+        "CASE",
+        "Bug",
+        "Severity,Priority,Assignee,Reviewer,QA engineer,Parent,Sprint,Labels,Components,\
+         Fix versions,Affects versions,Environment,Root cause",
+    ),
+    (
+        "CASE",
+        "Story",
+        "Priority,Assignee,Reviewer,QA engineer,Approvers,Story Points,Parent,Sprint,Labels,\
+         Components,Fix versions,Due date,Acceptance criteria",
+    ),
+    (
+        "CASE",
+        "Task",
+        "Priority,Assignee,Reviewer,Parent,Sprint,Labels,Components,Due date,Regions,Go-live,\
+         Ticket ref,Runbook",
+    ),
+    (
+        "CASE",
+        "Epic",
+        "Priority,Assignee,Labels,Components,Fix versions,Due date",
+    ),
+    (
+        "CASE1",
+        "Bug",
+        "Priority,Assignee,Browsers,Parent,Labels,Due date,Environment",
+    ),
+    (
+        "CASE1",
+        "Story",
+        "Priority,Assignee,Designer,Story point estimate,Parent,Labels,Components,Fix versions,\
+         Affects versions,Due date",
+    ),
+    (
+        "CASE1",
+        "Task",
+        "Priority,Assignee,Story point estimate,Parent,Labels,Due date",
+    ),
+    ("CASE1", "Epic", "Priority,Assignee,Labels,Due date"),
+    (
+        "OPS",
+        "Story",
+        "Priority,Assignee,Parent,Labels,Components,Due date,Escalation,Regions",
+    ),
+    (
+        "OPS",
+        "Task",
+        "Priority,Assignee,Parent,Labels,Components,Due date",
+    ),
+    (
+        "OPS",
+        "Epic",
+        "Priority,Assignee,Labels,Due date,Escalation",
+    ),
+];
 
 #[test]
 fn the_edit_screen_of_each_type_lists_summary_description_and_its_own_fields() {
     let mut world = World::mockup();
-    let sprint = id_of(&world, "CASE", "Story", "Sprint");
-    let key = created_key(&mut world, "CASE", "Story", &[]);
-    let ids = edit_screen(&world, &key);
-    assert_eq!(ids.len(), 15, "{ids:?}");
-    assert_eq!(ids[..4], ["summary", "description", "priority", "assignee"]);
-    assert_eq!(
-        ids.last().unwrap(),
-        &id_of(&world, "CASE", "Story", "Acceptance criteria")
-    );
-    for forbidden in ["status", "issuetype", "project"] {
-        assert!(!ids.contains(&forbidden.to_owned()), "{forbidden}");
-    }
-    assert!(ids.contains(&sprint));
-    let portal = created_key(&mut world, "CASE1", "Story", &[]);
-    let portal_ids = edit_screen(&world, &portal);
-    assert!(!portal_ids.contains(&sprint));
-    assert!(portal_ids.contains(&"components".to_owned()));
-    for (project, kind) in [
-        ("CASE", "Bug"),
-        ("CASE", "Task"),
-        ("CASE", "Epic"),
-        ("CASE1", "Bug"),
-        ("CASE1", "Task"),
-        ("CASE1", "Epic"),
-        ("OPS", "Story"),
-        ("OPS", "Task"),
-        ("OPS", "Epic"),
-    ] {
+    for (project, kind, names) in EDIT_SCREENS {
         let required = match (project, kind) {
             ("OPS", "Epic") => vec![("Escalation", json!({"value": "Critical"}))],
             ("CASE", "Bug") => vec![("Severity", json!({"value": "S2 Major"}))],
             _ => vec![],
         };
         let key = created_key(&mut world, project, kind, &required);
-        let ids = edit_screen(&world, &key);
-        assert_eq!(ids[..2], ["summary", "description"], "{project} {kind}");
-        assert!(ids.len() > 2, "{project} {kind}");
-        assert!(!ids.contains(&"issuetype".to_owned()), "{project} {kind}");
+        let mut expected = vec!["summary".to_owned(), "description".to_owned()];
+        expected.extend(
+            names
+                .split(',')
+                .map(|name| id_of(&world, project, kind, name)),
+        );
+        let whole = edit_meta(&world, &key, "*all");
+        let fields = whole["fields"].as_object().unwrap();
+        let ids: Vec<&String> = fields.keys().collect();
+        assert_eq!(ids, expected.iter().collect::<Vec<_>>(), "{project} {kind}");
+        for forbidden in ["status", "issuetype", "project"] {
+            assert!(!fields.contains_key(forbidden), "{project} {kind}");
+        }
+        for (id, entry) in fields {
+            assert_eq!(entry["key"], json!(id), "{project} {kind}");
+        }
+        let listed = edit_meta(&world, &key, "summary,status");
+        assert_eq!(listed.to_string(), whole.to_string(), "{project} {kind}");
     }
 }
 
@@ -2760,7 +2799,13 @@ fn the_edit_screen_fields_carry_name_schema_requirement_and_allowed_values() {
     let read = body(world.read_issue("CASE-1", None, Some("editmeta")));
     let fields = &read["editmeta"]["fields"];
     let priority = &fields["priority"];
+    assert_eq!(priority["key"], json!("priority"));
     assert_eq!(priority["name"], json!("Priority"));
+    assert_eq!(priority["operations"], json!(["set"]));
+    assert_eq!(
+        fields["labels"]["operations"],
+        json!(["add", "set", "remove"])
+    );
     assert_eq!(priority["schema"]["system"], json!("priority"));
     assert_eq!(priority["required"], json!(false));
     assert_eq!(priority["allowedValues"][1]["name"], json!("High"));
