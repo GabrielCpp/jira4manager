@@ -34,12 +34,20 @@ pub struct CoreHandle {
     events: Receiver<CoreEvent>,
     latest: Arc<Mutex<Snapshot>>,
     revision: Arc<AtomicU64>,
+    pending: Arc<AtomicU64>,
     runtime: Option<Runtime>,
+}
+
+fn post(messages: &Sender<Msg>, pending: &AtomicU64, msg: Msg) {
+    pending.fetch_add(1, Ordering::SeqCst);
+    if messages.try_send(msg).is_err() {
+        pending.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl CoreHandle {
     pub fn send(&self, intent: Intent) {
-        let _ = self.messages.try_send(Msg::Intent(intent));
+        post(&self.messages, &self.pending, Msg::Intent(intent));
     }
 
     #[must_use]
@@ -64,6 +72,11 @@ impl CoreHandle {
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::SeqCst)
     }
+
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) == 0
+    }
 }
 
 impl Drop for CoreHandle {
@@ -85,6 +98,7 @@ struct Executor {
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     messages: Sender<Msg>,
+    pending: Arc<AtomicU64>,
     events: Sender<CoreEvent>,
 }
 
@@ -99,6 +113,7 @@ impl Core {
         let mut model = AppModel::new(ports.overrides.session.clone());
         let latest = Arc::new(Mutex::new(model.snapshot()));
         let revision = Arc::new(AtomicU64::new(0));
+        let pending = Arc::new(AtomicU64::new(0));
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -111,10 +126,12 @@ impl Core {
             reading: Mutex::new(None),
             session: Mutex::new(Vec::new()),
             messages: messages.clone(),
+            pending: Arc::clone(&pending),
             events: event_tx,
         });
         let published = Arc::clone(&latest);
         let counter = Arc::clone(&revision);
+        let outstanding = Arc::clone(&pending);
         let body = async move {
             let mut last = published
                 .lock()
@@ -133,18 +150,20 @@ impl Core {
                 for cmd in cmds {
                     executor.dispatch(cmd);
                 }
+                outstanding.fetch_sub(1, Ordering::SeqCst);
             }
         };
         if let Some(runtime) = runtime.as_ref() {
             runtime.spawn(body);
         }
-        let _ = messages.try_send(Msg::Boot);
+        post(&messages, &pending, Msg::Boot);
         CoreHandle {
             messages,
             snapshots,
             events,
             latest,
             revision,
+            pending,
             runtime,
         }
     }
@@ -239,7 +258,7 @@ impl Executor {
     }
 
     fn send(&self, msg: Msg) {
-        let _ = self.messages.try_send(msg);
+        post(&self.messages, &self.pending, msg);
     }
 
     fn api(&self) -> Result<Arc<dyn JiraApi>, JiraError> {

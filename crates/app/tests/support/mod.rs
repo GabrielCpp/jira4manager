@@ -205,7 +205,11 @@ impl Rig {
         while still < 20 && Instant::now() < deadline {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
-            still = if now == seen { still + 1 } else { 0 };
+            still = if now == seen && self.handle.is_idle() {
+                still + 1
+            } else {
+                0
+            };
             seen = now;
         }
     }

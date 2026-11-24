@@ -3,7 +3,7 @@ mod harness;
 mod issues;
 mod stores;
 
-pub use clock::ManualClock;
+pub use clock::{GatedClock, ManualClock};
 pub use harness::{CoreHarness, FakeConnector, HarnessBuilder, start_core};
 pub use issues::{jira_with_open_issues, open_issue_order, requests_of, searches};
 pub use stores::{

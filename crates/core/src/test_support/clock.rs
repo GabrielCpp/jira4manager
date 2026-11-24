@@ -1,4 +1,4 @@
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::channel::oneshot;
@@ -103,5 +103,71 @@ impl Clock for ManualClock {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let advanced = i64::try_from(state.now.as_secs()).unwrap_or(0);
         state.base.unwrap_or(FAKE_EPOCH) + advanced
+    }
+}
+
+#[derive(Default)]
+struct Gate {
+    shut: bool,
+    held: usize,
+}
+
+pub struct GatedClock {
+    inner: Arc<ManualClock>,
+    gate: Mutex<Gate>,
+    opened: Condvar,
+}
+
+impl GatedClock {
+    #[must_use]
+    pub fn new(inner: Arc<ManualClock>) -> Self {
+        Self {
+            inner,
+            gate: Mutex::new(Gate::default()),
+            opened: Condvar::new(),
+        }
+    }
+
+    pub fn shut(&self) {
+        self.gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shut = true;
+    }
+
+    pub fn open(&self) {
+        self.gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shut = false;
+        self.opened.notify_all();
+    }
+
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+    }
+}
+
+impl Clock for GatedClock {
+    fn sleep(&self, duration: Duration) -> BoxFuture<'static, ()> {
+        self.inner.sleep(duration)
+    }
+
+    fn now_unix(&self) -> i64 {
+        let mut gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        gate.held += 1;
+        while gate.shut {
+            gate = self
+                .opened
+                .wait(gate)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        gate.held -= 1;
+        drop(gate);
+        self.inner.now_unix()
     }
 }
