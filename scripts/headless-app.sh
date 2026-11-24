@@ -46,8 +46,9 @@ fi
 
 out="$root/target/headless"
 mkdir -p "$out"
-rm -f "$out"/*.png "$out/fake.err"
+rm -f "$out"/*.png "$out/fake.err" "$out/opened.txt"
 config_dir="$(mktemp -d)"
+bin_dir="$(mktemp -d)"
 pids=()
 
 cleanup() {
@@ -57,7 +58,7 @@ cleanup() {
   for pid in "${pids[@]}"; do
     wait "$pid" 2>/dev/null
   done
-  rm -rf "$config_dir"
+  rm -rf "$config_dir" "$bin_dir"
 }
 trap cleanup EXIT INT TERM
 
@@ -96,9 +97,22 @@ for _ in $(seq 1 100); do
   sleep 0.3
 done
 
+if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
+  seeded="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token -H 'Content-Type: application/json' \
+    -d '{"fields":{"project":{"key":"CASE"},"issuetype":{"name":"Bug"},"summary":"Smoke root cause walk","customfield_10005":{"value":"S2 Major"},"customfield_10007":{"value":"Backend","child":{"value":"Database"}},"environment":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Staging"}]}]}}}' \
+    "http://127.0.0.1:18788/rest/api/3/issue")"
+  if ! printf '%s' "$seeded" | grep -q '"key":"CASE-10"'; then
+    echo "the fake did not create the properties bug: $seeded" >&2
+    exit 1
+  fi
+fi
+
+printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$out" >"$bin_dir/xdg-open"
+chmod +x "$bin_dir/xdg-open"
+
 timeout 900 cargo build -p app --features x11 || exit 1
 
-DISPLAY=:99 JIRA4MANAGER_CONFIG_DIR="$config_dir" cargo run -p app --features x11 >"$out/app.log" 2>&1 &
+PATH="$bin_dir:$PATH" DISPLAY=:99 JIRA4MANAGER_CONFIG_DIR="$config_dir" cargo run -p app --features x11 >"$out/app.log" 2>&1 &
 pids+=("$!")
 
 window=""
@@ -171,6 +185,37 @@ shot 02i-filter-no-match
 timeout 20 "${xdo[@]}" mousemove 301 150 click 1
 sleep 1
 shot 02j-filters-cleared
+
+timeout 20 "${xdo[@]}" key slash
+timeout 20 "${xdo[@]}" type --delay 20 "Smoke root cause"
+sleep 1
+timeout 20 "${xdo[@]}" key Escape
+timeout 20 "${xdo[@]}" key j
+sleep 1
+timeout 20 "${xdo[@]}" key Return
+sleep 3
+shot 02k-properties
+
+timeout 20 "${xdo[@]}" mousemove 1150 357 click 1
+sleep 1
+shot 02l-empty-revealed
+
+timeout 20 "${xdo[@]}" mousemove 1170 325 click 1
+sleep 2
+shot 02m-lock-opened
+opened="$(cat "$out/opened.txt" 2>/dev/null)"
+if [ "$opened" != "http://127.0.0.1:18788/browse/CASE-10" ]; then
+  echo "the Root cause lock opened '$opened'" >&2
+  exit 1
+fi
+
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
+timeout 20 "${xdo[@]}" key slash
+timeout 20 "${xdo[@]}" key ctrl+a
+timeout 20 "${xdo[@]}" key BackSpace
+timeout 20 "${xdo[@]}" key Escape
+sleep 1
 
 timeout 20 "${xdo[@]}" mousemove 316 110 click 1
 sleep 1
@@ -284,7 +329,7 @@ shot 08c-created
 
 if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   fields="summary,priority,duedate,assignee,labels,components,fixVersions,parent,customfield_10000,customfield_10001,customfield_10002"
-  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10?fields=$fields")"
+  created="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-11?fields=$fields")"
   if ! printf '%s' "$created" | python3 -I -c '
 import json, sys
 
