@@ -186,36 +186,38 @@ timeout 20 "${xdo[@]}" mousemove 301 150 click 1
 sleep 1
 shot 02j-filters-cleared
 
-timeout 20 "${xdo[@]}" key slash
-timeout 20 "${xdo[@]}" type --delay 20 "Smoke root cause"
-sleep 1
-timeout 20 "${xdo[@]}" key Escape
-timeout 20 "${xdo[@]}" key j
-sleep 1
-timeout 20 "${xdo[@]}" key Return
-sleep 3
-shot 02k-properties
+if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
+  timeout 20 "${xdo[@]}" key slash
+  timeout 20 "${xdo[@]}" type --delay 20 "Smoke root cause"
+  sleep 1
+  timeout 20 "${xdo[@]}" key Escape
+  timeout 20 "${xdo[@]}" key j
+  sleep 1
+  timeout 20 "${xdo[@]}" key Return
+  sleep 3
+  shot 02k-properties
 
-timeout 20 "${xdo[@]}" mousemove 1150 357 click 1
-sleep 1
-shot 02l-empty-revealed
+  timeout 20 "${xdo[@]}" mousemove 1150 357 click 1
+  sleep 1
+  shot 02l-empty-revealed
 
-timeout 20 "${xdo[@]}" mousemove 1170 325 click 1
-sleep 2
-shot 02m-lock-opened
-opened="$(cat "$out/opened.txt" 2>/dev/null)"
-if [ "$opened" != "http://127.0.0.1:18788/browse/CASE-10" ]; then
-  echo "the Root cause lock opened '$opened'" >&2
-  exit 1
+  timeout 20 "${xdo[@]}" mousemove 1170 325 click 1
+  sleep 2
+  shot 02m-lock-opened
+  opened="$(cat "$out/opened.txt" 2>/dev/null)"
+  if [ "$opened" != "http://127.0.0.1:18788/browse/CASE-10" ]; then
+    echo "the Root cause lock opened '$opened'" >&2
+    exit 1
+  fi
+
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
+  timeout 20 "${xdo[@]}" key slash
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" key BackSpace
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
 fi
-
-timeout 20 "${xdo[@]}" key Escape
-sleep 1
-timeout 20 "${xdo[@]}" key slash
-timeout 20 "${xdo[@]}" key ctrl+a
-timeout 20 "${xdo[@]}" key BackSpace
-timeout 20 "${xdo[@]}" key Escape
-sleep 1
 
 timeout 20 "${xdo[@]}" mousemove 316 110 click 1
 sleep 1
