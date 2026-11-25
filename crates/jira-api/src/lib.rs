@@ -16,10 +16,10 @@ pub use error::{FieldError, JiraError, NoSuchHost};
 pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
     AllowedValue, Board, BoardsPage, CreateField, Created, DetailFields, EditField, EditMeta,
-    FieldSchema, IssueDetail, IssueRow, IssueStatus, IssueType, LabelPage, Myself, NewIssue,
-    ParentFields, ParentRef, Person, Priority, Project, ProjectPage, RowFields, ScreenField,
-    SearchPage, Sprint, SprintPage, Status, StatusCategory, StatusFields, Transition, Transitions,
-    TypeStatuses,
+    FieldSchema, IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage,
+    Myself, NewIssue, ParentFields, ParentRef, Person, Priority, Project, ProjectPage, RowFields,
+    ScreenField, SearchPage, Sprint, SprintPage, Status, StatusCategory, StatusFields,
+    SummaryFields, Transition, Transitions, TypeStatuses,
 };
 pub use port::{EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
 pub use time::{

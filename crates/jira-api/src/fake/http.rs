@@ -280,10 +280,10 @@ async fn route(
         }
         ("GET", ["rest", "api", "3", "issue", key]) => {
             let fields = param(query, "fields");
-            let call = if fields.is_none_or(|f| f.trim() == "*all") {
-                Call::ReadIssue
-            } else {
-                Call::ReadStatus
+            let call = match fields.map(str::trim) {
+                None | Some("*all") => Call::ReadIssue,
+                Some("summary,updated") => Call::ReadSummary,
+                Some(_) => Call::ReadStatus,
             };
             fake.run(Some(call), key, fields.unwrap_or_default(), false, |w| {
                 w.read_issue(key, fields, param(query, "expand"))
@@ -295,8 +295,11 @@ async fn route(
                 Ok(payload) => payload,
                 Err(refusal) => return Some(Err(refusal)),
             };
-            fake.run(None, key, "", true, |w| w.edit_issue(key, &payload))
-                .await
+            let body = payload.to_string();
+            fake.run(Some(Call::EditIssue), key, &body, true, |w| {
+                w.edit_issue(key, &payload)
+            })
+            .await
         }
         ("GET", ["rest", "api", "3", "issue", key, "transitions"]) => {
             fake.run(Some(Call::Transitions), key, raw_query, false, |w| {

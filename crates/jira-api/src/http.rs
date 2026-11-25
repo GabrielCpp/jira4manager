@@ -15,9 +15,9 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, LabelPage,
-    Myself, NewIssue, Paged, Person, ProjectPage, SearchPage, Sprint, SprintPage, Transition,
-    Transitions, TypeStatuses,
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueEdit, IssueStatus, IssueSummary,
+    IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage, Sprint,
+    SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
@@ -452,5 +452,34 @@ impl JiraApi for HttpJira {
         )
         .await?;
         Ok(())
+    }
+
+    async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {
+        let response = self
+            .send(
+                Method::PUT,
+                &format!("/rest/api/3/issue/{key}"),
+                &[],
+                Some(&edit.body()),
+                Retry::Never,
+            )
+            .await?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(JiraError::status(response.status().as_u16(), Vec::new()));
+        }
+        Ok(())
+    }
+
+    async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {
+        let response = self
+            .send(
+                Method::GET,
+                &format!("/rest/api/3/issue/{key}"),
+                &[("fields", "summary,updated".to_owned())],
+                None,
+                Retry::Never,
+            )
+            .await?;
+        decode(response).await
     }
 }

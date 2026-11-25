@@ -2,8 +2,8 @@ use async_trait::async_trait;
 
 use crate::error::JiraError;
 use crate::model::{
-    Board, CreateField, Created, IssueDetail, IssueStatus, IssueType, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
+    Board, CreateField, Created, IssueDetail, IssueEdit, IssueStatus, IssueSummary, IssueType,
+    Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
@@ -108,6 +108,8 @@ pub trait JiraApi: Send + Sync {
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError>;
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError>;
+    async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError>;
+    async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError>;
 }
 
 #[cfg(test)]

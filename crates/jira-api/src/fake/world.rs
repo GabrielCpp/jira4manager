@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
@@ -426,6 +426,21 @@ fn field_error(field: &str, text: &str) -> Refusal {
     }
 }
 
+fn summary_refusal(text: &str) -> Option<Refusal> {
+    if text.trim().is_empty() {
+        return Some(field_error(
+            "summary",
+            "You must specify a summary of the issue.",
+        ));
+    }
+    (text.chars().count() > SUMMARY_LIMIT).then(|| {
+        field_error(
+            "summary",
+            &format!("Summary must be less than {SUMMARY_LIMIT} characters."),
+        )
+    })
+}
+
 fn bad_payload() -> Refusal {
     Refusal::new(400, BAD_PAYLOAD)
 }
@@ -773,6 +788,7 @@ pub struct World {
     clock: i64,
     next_token: u64,
     tokens: BTreeMap<String, (String, usize)>,
+    without_summary: BTreeSet<String>,
 }
 
 fn text_of(value: &Value) -> Option<&str> {
@@ -848,6 +864,14 @@ impl World {
     #[must_use]
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    pub fn screen_without_summary(&mut self, key: &str) {
+        self.without_summary.insert(key.to_owned());
+    }
+
+    fn lacks_summary(&self, key: &str, label: &str) -> bool {
+        label == "summary" && self.without_summary.contains(key)
     }
 
     #[must_use]
@@ -1359,7 +1383,8 @@ impl World {
         let mut fields = Map::new();
         if let Some(def) = self.project(&issue.project) {
             for (label, required) in Self::screen(def, &issue.issue_type) {
-                if matches!(label, "issuetype" | "project") {
+                if matches!(label, "issuetype" | "project") || self.lacks_summary(&issue.key, label)
+                {
                     continue;
                 }
                 if let Some(meta) = Self::field_meta(def, label, required) {
@@ -1727,17 +1752,8 @@ impl World {
             .type_named(type_ref)
             .ok_or_else(|| field_error("issuetype", "Specify an issue type"))?;
         let summary = fields.get("summary").and_then(text_of).unwrap_or_default();
-        if summary.trim().is_empty() {
-            return Err(field_error(
-                "summary",
-                "You must specify a summary of the issue.",
-            ));
-        }
-        if summary.chars().count() > SUMMARY_LIMIT {
-            return Err(field_error(
-                "summary",
-                &format!("Summary must be less than {SUMMARY_LIMIT} characters."),
-            ));
+        if let Some(refusal) = summary_refusal(summary) {
+            return Err(refusal);
         }
         let screen = Self::screen(&def, type_name);
         for key in fields.keys() {
@@ -1809,7 +1825,9 @@ impl World {
         };
         let screen = Self::screen(&def, &current.issue_type);
         for name in fields.keys().chain(update.keys()) {
-            let allowed = label_for(name).is_some_and(|l| screen.iter().any(|(s, _)| *s == l));
+            let allowed = label_for(name).is_some_and(|l| {
+                !self.lacks_summary(key, l) && screen.iter().any(|(s, _)| *s == l)
+            });
             if !allowed {
                 return Err(off_screen(name));
             }
@@ -1948,11 +1966,8 @@ impl World {
             "issuetype" | "project" => {}
             "summary" => {
                 let text = value.as_str().unwrap_or_default();
-                if text.trim().is_empty() {
-                    return Err(field_error(
-                        "summary",
-                        "You must specify a summary of the issue.",
-                    ));
+                if let Some(refusal) = summary_refusal(text) {
+                    return Err(refusal);
                 }
                 text.clone_into(&mut issue.summary);
             }

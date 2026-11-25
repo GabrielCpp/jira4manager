@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    Credentials, HttpJira, IssueQuery, JiraApi, JiraError, LoopbackHttp, NoSuchHost, Scope, Site,
-    Token, client_resolving_with, default_client,
+    Credentials, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
+    NoSuchHost, Scope, Site, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -480,6 +480,151 @@ async fn read_status_asks_only_for_status_and_updated() {
 
     assert_eq!(status.fields.status.name, "In Progress");
     assert_eq!(status.fields.updated, "2026-11-22T10:05:00.000+0000");
+}
+
+#[tokio::test]
+async fn edit_issue_sends_the_summary_alone_with_no_query() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .and(header("authorization", basic().as_str()))
+        .and(header("accept", "application/json"))
+        .and(header("content-type", "application/json"))
+        .and(body_json(json!({"fields": {"summary": "Fix login page"}})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let edited = client_for(&server)
+        .edit_issue("CASE-3", &IssueEdit::summary("Fix login page"))
+        .await;
+
+    assert_eq!(edited, Ok(()));
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(seen[0].url.query(), None);
+}
+
+async fn edit_answered(answer: ResponseTemplate) -> (JiraError, usize) {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .edit_issue("CASE-3", &IssueEdit::summary("Fix login page"))
+        .await
+        .unwrap_err();
+
+    (error, count(&server).await)
+}
+
+#[tokio::test]
+async fn edit_issue_confirms_only_a_204_and_sends_each_answer_once() {
+    let too_long = "Summary must be less than 255 characters.";
+    let gone = "Issue does not exist or you do not have permission to see it.";
+    let cases = [
+        (
+            ResponseTemplate::new(200).set_body_json(json!({})),
+            JiraError::status(200, Vec::new()),
+        ),
+        (
+            ResponseTemplate::new(302).insert_header("location", "/elsewhere"),
+            JiraError::status(302, Vec::new()),
+        ),
+        (
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"errorMessages": [], "errors": {"summary": too_long}})),
+            JiraError::Status {
+                code: 400,
+                messages: Vec::new(),
+                fields: vec![FieldError {
+                    id: "summary".to_owned(),
+                    text: too_long.to_owned(),
+                }],
+            },
+        ),
+        (
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"errorMessages": [gone], "errors": {}})),
+            JiraError::status(404, vec![gone.to_owned()]),
+        ),
+        (
+            ResponseTemplate::new(500).set_body_string("<html>broken</html>"),
+            JiraError::Plain {
+                code: 500,
+                line: "<html>broken</html>".to_owned(),
+            },
+        ),
+        (
+            ResponseTemplate::new(400).set_body_json(json!({})),
+            JiraError::status(400, Vec::new()),
+        ),
+        (
+            ResponseTemplate::new(429).insert_header("Retry-After", "3"),
+            JiraError::RateLimited {
+                retry_after: Some(3),
+            },
+        ),
+    ];
+
+    for (answer, expected) in cases {
+        assert_eq!(edit_answered(answer).await, (expected, 1));
+    }
+}
+
+#[tokio::test]
+async fn read_summary_asks_for_summary_and_updated_and_reads_a_missing_summary_as_none() {
+    let server = MockServer::start().await;
+    let updated = "2026-11-24T10:00:00.000+0000";
+    for body in [
+        json!({"key": "CASE-3", "fields": {"summary": "Fix login page", "updated": updated}}),
+        json!({"key": "CASE-3", "fields": {"updated": updated}}),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issue/CASE-3"))
+            .and(query_param("fields", "summary,updated"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let jira = client_for(&server);
+
+    let full = jira.read_summary("CASE-3").await.unwrap();
+    let bare = jira.read_summary("CASE-3").await.unwrap();
+
+    assert_eq!(full.fields.summary.as_deref(), Some("Fix login page"));
+    assert_eq!(full.fields.updated, updated);
+    assert_eq!(bare.fields.summary, None);
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(seen[0].url.query(), Some("fields=summary%2Cupdated"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_summary_a_429_is_sent_once_and_returned_with_its_wait() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .read_summary("CASE-3")
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::RateLimited {
+            retry_after: Some(2)
+        }
+    );
+    assert_eq!(count(&server).await, 1);
 }
 
 #[tokio::test]
@@ -1178,10 +1323,26 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;
+    Mock::given(method("PUT"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
     let jira = client_for(&server);
+    let nowhere = HttpJira::new(
+        Credentials::new(
+            Site::parse("http://127.0.0.1:1", LoopbackHttp::Allowed).unwrap(),
+            EMAIL,
+            Token::new(TOKEN),
+        ),
+        default_client(),
+    );
 
     let unauthorised = jira.myself().await.unwrap_err();
     let failed = jira.run_transition("CASE-3", "21").await.unwrap_err();
+    let edit = IssueEdit::summary("Fix login page");
+    let refused = jira.edit_issue("CASE-3", &edit).await.unwrap_err();
+    let unreached = nowhere.edit_issue("CASE-3", &edit).await.unwrap_err();
 
     let shown = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     let credentials = Credentials::new(
@@ -1192,6 +1353,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
     let everything = [
         shown,
         format!("{unauthorised} {unauthorised:?} {failed} {failed:?}"),
+        format!("{refused} {refused:?} {unreached} {unreached:?}"),
         format!("{credentials:?} {jira:?}"),
     ]
     .join("\n");

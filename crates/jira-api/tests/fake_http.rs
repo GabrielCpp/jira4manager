@@ -421,6 +421,50 @@ async fn creating_and_editing_over_http() {
 }
 
 #[tokio::test]
+async fn the_edit_and_the_summary_read_over_http_are_recorded_as_their_own_calls() {
+    let (fake, app) = app();
+    let payload = json!({"fields": {"summary": "Over http"}});
+
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/rest/api/3/issue/CASE-3",
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, read) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-3?fields=summary,updated",
+        None,
+    )
+    .await;
+    send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-3?fields=status,updated",
+        None,
+    )
+    .await;
+
+    assert_eq!(read["fields"]["summary"], json!("Over http"));
+    let calls: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Call::EditIssue, payload.to_string()),
+            (Call::ReadSummary, "summary,updated".to_owned()),
+            (Call::ReadStatus, "status,updated".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn refused_writes_over_http() {
     let (fake, app) = app();
     fake.refuse_writes(503);

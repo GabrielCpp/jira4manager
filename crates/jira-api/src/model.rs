@@ -432,6 +432,39 @@ impl NewIssue {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssueEdit {
+    pub fields: serde_json::Map<String, Value>,
+}
+
+impl IssueEdit {
+    #[must_use]
+    pub fn summary(text: &str) -> Self {
+        let mut fields = serde_json::Map::new();
+        fields.insert("summary".to_owned(), Value::String(text.to_owned()));
+        Self { fields }
+    }
+
+    #[must_use]
+    pub fn body(&self) -> Value {
+        serde_json::json!({ "fields": self.fields })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SummaryFields {
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub updated: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct IssueSummary {
+    pub key: String,
+    pub fields: SummaryFields,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Created {
     pub key: String,

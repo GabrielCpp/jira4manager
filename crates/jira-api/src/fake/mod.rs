@@ -8,8 +8,8 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueStatus, IssueType, LabelPage,
-    NewIssue, Paged, Person, Sprint, SprintPage,
+    Board, BoardsPage, CreateField, Created, IssueDetail, IssueEdit, IssueStatus, IssueSummary,
+    IssueType, LabelPage, NewIssue, Paged, Person, Sprint, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
@@ -58,10 +58,12 @@ pub enum Call {
     Labels,
     Sprints,
     SearchOpenEpics,
+    EditIssue,
+    ReadSummary,
 }
 
 impl Call {
-    pub const ALL: [Call; 18] = [
+    pub const ALL: [Call; 20] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -80,6 +82,8 @@ impl Call {
         Call::Labels,
         Call::Sprints,
         Call::SearchOpenEpics,
+        Call::EditIssue,
+        Call::ReadSummary,
     ];
 }
 
@@ -438,16 +442,30 @@ impl FakeJira {
         token: Option<&str>,
         op: impl FnOnce(&mut World) -> Outcome,
     ) -> Result<T, JiraError> {
-        let answer = match self
-            .admit(Some(call), target, detail, token, false, true)
+        let answer = self
+            .answered(call, target, detail, token, false, op)
+            .await?;
+        serde_json::from_value(answer.body).map_err(|e| JiraError::Decode(e.to_string()))
+    }
+
+    async fn answered(
+        &self,
+        call: Call,
+        target: &str,
+        detail: &str,
+        token: Option<&str>,
+        write: bool,
+        op: impl FnOnce(&mut World) -> Outcome,
+    ) -> Result<Answer, JiraError> {
+        match self
+            .admit(Some(call), target, detail, token, write, true)
             .await
         {
             Admission::Fail(error) => return Err(error),
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Go => op(&mut self.lock().world),
         }
-        .map_err(|refusal| into_error(&refusal))?;
-        serde_json::from_value(answer.body).map_err(|e| JiraError::Decode(e.to_string()))
+        .map_err(|refusal| into_error(&refusal))
     }
 }
 
@@ -564,22 +582,12 @@ impl JiraApi for FakeJira {
 
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
         let payload = issue.body();
-        let answer = match self
-            .admit(
-                Some(Call::CreateIssue),
-                &issue.project_key,
-                &issue.summary,
-                None,
-                true,
-                true,
-            )
-            .await
-        {
-            Admission::Fail(error) => return Err(error),
-            Admission::Refuse(status) => Err(refusal_for(status)),
-            Admission::Go => self.lock().world.create_issue(&payload),
-        }
-        .map_err(|refusal| into_error(&refusal))?;
+        let (key, summary) = (&issue.project_key, &issue.summary);
+        let answer = self
+            .answered(Call::CreateIssue, key, summary, None, true, |w| {
+                w.create_issue(&payload)
+            })
+            .await?;
         serde_json::from_value(answer.body).map_err(|error| JiraError::Decode(error.to_string()))
     }
 
@@ -642,5 +650,22 @@ impl JiraApi for FakeJira {
         .await
         .map(|_| ())
         .map_err(|refusal| into_error(&refusal))
+    }
+
+    async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {
+        let payload = edit.body();
+        let detail = payload.to_string();
+        self.answered(Call::EditIssue, key, &detail, None, true, |w| {
+            w.edit_issue(key, &payload)
+        })
+        .await
+        .map(|_| ())
+    }
+
+    async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {
+        self.typed(Call::ReadSummary, key, "", |w| {
+            w.read_issue(key, Some("summary,updated"), None)
+        })
+        .await
     }
 }

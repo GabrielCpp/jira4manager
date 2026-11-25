@@ -432,6 +432,97 @@ fn a_summary_past_255_characters_is_refused_under_summary_and_255_is_made() {
     }
 }
 
+fn kept(world: &World, key: &str) -> Value {
+    body(world.read_issue(key, Some("summary,updated"), None))["fields"].clone()
+}
+
+#[test]
+fn an_edit_keeps_a_summary_of_one_to_255_characters_as_sent() {
+    let mut world = World::mockup();
+    let titles = [
+        "t".repeat(255),
+        "\u{e9}".repeat(255),
+        "x".to_owned(),
+        "fix login".to_owned(),
+        "Fix \"login\" & <sign-up>: caf\u{e9} \u{2713}".to_owned(),
+    ];
+    for title in titles {
+        let answer = world
+            .edit_issue("CASE-2", &json!({"fields": {"summary": title}}))
+            .unwrap();
+        assert_eq!(answer.status, 204);
+        assert_eq!(kept(&world, "CASE-2")["summary"], json!(title));
+    }
+}
+
+#[test]
+fn an_edit_refuses_a_blank_or_too_long_summary_under_summary_and_changes_nothing() {
+    let mut world = World::mockup();
+    let before = kept(&world, "CASE-2");
+    let cases = [
+        ("t".repeat(256), "Summary must be less than 255 characters."),
+        (String::new(), "You must specify a summary of the issue."),
+        ("   ".to_owned(), "You must specify a summary of the issue."),
+    ];
+    for (title, message) in cases {
+        let refused = world
+            .edit_issue("CASE-2", &json!({"fields": {"summary": title}}))
+            .unwrap_err();
+        assert_eq!(refused.status, 400);
+        assert_eq!(refused.body["errors"]["summary"], json!(message));
+        assert_eq!(kept(&world, "CASE-2"), before);
+    }
+}
+
+#[test]
+fn an_issue_marked_without_summary_leaves_it_off_the_edit_screen_and_refuses_its_edit() {
+    let mut world = World::mockup();
+    world.screen_without_summary("CASE-3");
+    let screen = body(world.read_issue("CASE-3", Some("*all"), Some("editmeta")));
+    assert!(screen["editmeta"]["fields"]["summary"].is_null());
+    assert!(screen["editmeta"]["fields"]["description"].is_object());
+    let untouched = body(world.read_issue("CASE-2", Some("*all"), Some("editmeta")));
+    assert!(untouched["editmeta"]["fields"]["summary"].is_object());
+
+    let refused = world
+        .edit_issue("CASE-3", &json!({"fields": {"summary": "New"}}))
+        .unwrap_err();
+
+    assert_eq!(
+        refused.body["errors"]["summary"],
+        json!("Field 'summary' cannot be set. It is not on the appropriate screen, or unknown.")
+    );
+}
+
+#[tokio::test]
+async fn the_edit_and_the_summary_read_are_recorded_apart_from_the_status_read() {
+    let fake = FakeJira::mockup_world();
+    let edit = jira_api::IssueEdit::summary("Recorded");
+
+    fake.edit_issue("CASE-3", &edit).await.unwrap();
+    let read = fake.read_summary("CASE-3").await.unwrap();
+    fake.read_status("CASE-3").await.unwrap();
+
+    assert_eq!(read.fields.summary.as_deref(), Some("Recorded"));
+    let calls: Vec<(Call, String, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.target, seen.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (
+                Call::EditIssue,
+                "CASE-3".to_owned(),
+                r#"{"fields":{"summary":"Recorded"}}"#.to_owned()
+            ),
+            (Call::ReadSummary, "CASE-3".to_owned(), String::new()),
+            (Call::ReadStatus, "CASE-3".to_owned(), String::new()),
+        ]
+    );
+}
+
 #[test]
 fn create_checks_summary_then_screen_then_required() {
     let mut world = World::mockup();
