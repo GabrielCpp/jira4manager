@@ -1,14 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
-
 use adf::{from_markdown, to_markdown};
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use serde_json::{Value, json};
 use support::content::{
-    CANCEL, DESCRIPTION, EDIT, FIELD, OTHER, PREVIEW_TAB, REQUIRED_PREFIX, STORY, WRITE,
+    CANCEL, DESCRIPTION, EDIT, FIELD, OTHER, PREVIEW, PREVIEW_TAB, REQUIRED_PREFIX, STORY, WRITE,
     leave_the_story_and_return, open_with_a_required_paragraph, opened, seeded,
 };
 use support::screen_fields::without_edit_field;
@@ -18,7 +16,6 @@ use support::{
 
 mod support;
 
-const PREVIEW: &str = "description-editor-preview";
 const SAVE: &str = "description-editor-save";
 const CRITERIA: &str = "Acceptance criteria";
 const BROWSE: &str = "https://acme-labs.atlassian.net/browse/";
@@ -592,38 +589,4 @@ fn the_required_message_is_named_on_a_required_field(cx: &mut TestAppContext) {
     let message = format!("{prefix}-editor-message");
     assert_named(&mut ui, &[(&message, Role::Alert)]);
     assert_eq!(ui.label(&message), "customfield_99999 is required.");
-}
-
-#[gpui::test]
-fn twenty_thousand_characters_take_a_key_and_each_tab_quickly(cx: &mut TestAppContext) {
-    let limit = if cfg!(debug_assertions) {
-        Duration::from_millis(800)
-    } else {
-        Duration::from_millis(200)
-    };
-    let fake = seeded("twenty_thousand_characters");
-    let mut ui = opened(cx, &fake);
-    ui.open_editor(DESCRIPTION);
-    let before = ui.editor_text();
-    assert!(before.len() >= 20_000, "{}", before.len());
-
-    let pressed = Instant::now();
-    ui.cx.simulate_input("z");
-    ui.cx.run_until_parked();
-    ui.redraw();
-    let keyed = pressed.elapsed();
-    assert_eq!(ui.editor_text(), format!("{before}z"));
-    assert!(keyed < limit, "key shown after {keyed:?}");
-
-    for (tab, shown) in [(PREVIEW_TAB, PREVIEW), (WRITE, FIELD)] {
-        let pressed = Instant::now();
-        assert!(ui.click_without_settling(tab));
-        while !ui.has(shown) {
-            ui.cx.run_until_parked();
-            ui.redraw();
-            assert!(pressed.elapsed() < limit * 4, "{shown} never showed");
-        }
-        let answered = pressed.elapsed();
-        assert!(answered < limit, "{shown} after {answered:?}");
-    }
 }

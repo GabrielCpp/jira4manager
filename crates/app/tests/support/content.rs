@@ -10,6 +10,7 @@ pub const DESCRIPTION: &str = "description";
 pub const EDIT: &str = "description-edit";
 pub const FIELD: &str = "description-editor-field";
 pub const WRITE: &str = "description-editor-write";
+pub const PREVIEW: &str = "description-editor-preview";
 pub const PREVIEW_TAB: &str = "description-editor-preview-tab";
 pub const CANCEL: &str = "description-editor-cancel";
 pub const REQUIRED_PREFIX: &str = "paragraph-customfield_99999";

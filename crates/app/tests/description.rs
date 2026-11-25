@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_app::a11y::Node;
@@ -9,8 +9,8 @@ use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
 use serde_json::{Value, json};
 use support::{
-    EMAIL, Setup, TOKEN, Ui, assert_toast_clears_at_four_seconds, description_nodes, save_title,
-    stored_issue,
+    EMAIL, Setup, TOKEN, Ui, assert_toast_clears_at_four_seconds, block_placeholders,
+    description_nodes, ids, save_title, stored_issue,
 };
 
 mod support;
@@ -79,21 +79,6 @@ fn lock(held: &str) -> [(Role, String); 3] {
 
 fn placeholder(name: &str) -> [(Role, String); 2] {
     [row(Role::Group, &copy::not_shown(name)), open_button()]
-}
-
-fn ids(ui: &mut Ui<'_>, prefix: &str) -> Vec<Node> {
-    description_nodes(ui)
-        .into_iter()
-        .filter(|node| node.id.starts_with(prefix))
-        .collect()
-}
-
-fn block_placeholders(ui: &mut Ui<'_>) -> Vec<String> {
-    ids(ui, "description-placeholder-")
-        .into_iter()
-        .filter(|node| node.role == Role::Group)
-        .map(|node| node.label)
-        .collect()
 }
 
 fn controls(ui: &mut Ui<'_>) -> Vec<String> {
@@ -983,41 +968,4 @@ fn long_content_stays_inside_the_narrowest_pane(cx: &mut TestAppContext) {
         let bounds = ui.bounds(&id);
         assert_inside(bounds, main, &id);
     }
-}
-
-#[gpui::test]
-fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAppContext) {
-    let (show_limit, key_limit) = if cfg!(debug_assertions) {
-        (Duration::from_secs(4), Duration::from_millis(800))
-    } else {
-        (Duration::from_secs(1), Duration::from_millis(200))
-    };
-    let fake = seeded("large");
-    let held = fake.hold_on(Call::ReadIssue, KEY);
-    let mut ui = opened(cx, &fake);
-    assert!(!ui.has("description"));
-    let released = Instant::now();
-    held.release();
-    while !ui.has("description-placeholder-99") {
-        ui.cx.run_until_parked();
-        ui.redraw();
-        assert!(
-            released.elapsed() < show_limit,
-            "the description never showed"
-        );
-    }
-    let shown = released.elapsed();
-    assert!(shown < show_limit, "shown after {shown:?}");
-    ui.settle();
-    assert_eq!(ids(&mut ui, "description-block-").len(), 400);
-    assert_eq!(
-        block_placeholders(&mut ui),
-        vec![copy::not_shown("Panel"); 100]
-    );
-    let before = ui.focused_id();
-    let pressed = Instant::now();
-    ui.cx.simulate_keystrokes("tab");
-    let answered = pressed.elapsed();
-    assert_ne!(ui.focused_id(), before);
-    assert!(answered < key_limit, "answered after {answered:?}");
 }

@@ -1127,6 +1127,21 @@ pub fn description_nodes(ui: &mut Ui<'_>) -> Vec<Node> {
         .collect()
 }
 
+pub fn ids(ui: &mut Ui<'_>, prefix: &str) -> Vec<Node> {
+    description_nodes(ui)
+        .into_iter()
+        .filter(|node| node.id.starts_with(prefix))
+        .collect()
+}
+
+pub fn block_placeholders(ui: &mut Ui<'_>) -> Vec<String> {
+    ids(ui, "description-placeholder-")
+        .into_iter()
+        .filter(|node| node.role == Role::Group)
+        .map(|node| node.label)
+        .collect()
+}
+
 pub fn retype_title(ui: &mut Ui<'_>, text: &str) {
     ui.press("ctrl-a backspace");
     if !text.is_empty() {
