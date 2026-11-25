@@ -209,11 +209,11 @@ fn a_429_with_no_wait_refuses_the_edit_at_once() {
 #[test]
 fn a_429_on_the_read_back_keeps_the_mark_and_confirms_on_the_third_read() {
     let harness = ready();
-    fail_times(&harness, Call::ReadSummary, 2, &rate_limited(Some(2)));
+    fail_times(&harness, Call::ReadSummary, 2, &rate_limited(Some(1)));
 
     save(&harness, KEY, NEW);
 
-    assert_waits(&harness, Call::ReadSummary, 2, 1);
+    assert_waits(&harness, Call::ReadSummary, 1, 1);
     assert_waits_then_saved(&harness, Call::ReadSummary, 2, 2);
     assert_eq!(pane_view(&harness).note, None);
     assert_eq!(count(&harness, Call::EditIssue), 1);
