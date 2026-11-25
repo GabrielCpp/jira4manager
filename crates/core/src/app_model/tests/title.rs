@@ -437,6 +437,21 @@ fn a_list_read_asked_before_a_refusal_shows_what_it_answered() {
 }
 
 #[test]
+fn a_refused_second_save_keeps_the_confirmed_title_over_an_older_list_read() {
+    let mut model = saving();
+
+    refresh(&mut model, "Older", |model| {
+        confirm(model, "A-1", "Kept");
+        open(model, "A-1", "Kept");
+        save(model, "A-1", "Second title");
+        sent(model, "A-1", Err(server_error()));
+    });
+
+    assert_eq!(row(&model, "A-1").summary, "Kept");
+    assert_eq!(row(&model, "A-1").age, "now");
+}
+
+#[test]
 fn a_refusal_restores_the_title_shown_at_enter_even_after_a_read_saw_another() {
     let mut model = saving();
     refresh(&mut model, "Seen during the save", |_| {});

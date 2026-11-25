@@ -135,7 +135,6 @@ impl AppModel {
         let Some(save) = self.title_saves.end(key) else {
             return Vec::new();
         };
-        self.kept.remove(key);
         self.write_title(key, &save.prior, None);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(save.prior);
