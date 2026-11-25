@@ -17,7 +17,7 @@ pub(super) struct Parsed {
 
 #[derive(Default)]
 pub(super) struct Opened {
-    mentions: HashMap<String, Value>,
+    mentions: HashMap<String, Vec<Value>>,
     ids: HashSet<String>,
 }
 
@@ -39,7 +39,8 @@ impl Opened {
         {
             self.mentions
                 .entry(id.to_owned())
-                .or_insert_with(|| node.clone());
+                .or_default()
+                .push(node.clone());
         }
         for child in children(node) {
             self.collect(child);
@@ -492,7 +493,12 @@ impl Reader<'_> {
         marks: &[Value],
         out: &mut Vec<Value>,
     ) {
-        let (Some(label), Some(held)) = (plain_label(node), self.opened.mentions.get(id)) else {
+        let held = plain_label(node).and_then(|label| {
+            let held = self.opened.mentions.get(id)?;
+            let named = held.iter().find(|mention| mention_name(mention) == label);
+            Some((named.or_else(|| held.first())?, label))
+        });
+        let Some((held, label)) = held else {
             push_source(out, node, &self.lines, marks);
             return;
         };
@@ -500,7 +506,8 @@ impl Reader<'_> {
         if label != mention_name(held) {
             mention["attrs"]["text"] = Value::String(format!("@{label}"));
         }
-        if !self.used.insert(id.to_owned())
+        if let Some(local) = text_attribute(held, "localId")
+            && !self.used.insert(local.to_owned())
             && let Some(attrs) = mention.get_mut("attrs").and_then(Value::as_object_mut)
         {
             attrs.remove("localId");

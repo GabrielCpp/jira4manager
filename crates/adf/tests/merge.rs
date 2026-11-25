@@ -278,3 +278,24 @@ fn changing_one_of_two_equal_paragraphs_keeps_the_rest() {
 
     assert_eq!(sent, doc(&content(["first", "same", "last"])));
 }
+
+#[test]
+fn mentions_of_one_account_each_keep_their_own_attributes() {
+    let named =
+        json!({ "type": "mention", "attrs": { "id": "a", "text": "@Ada", "localId": "one" } });
+    let other =
+        json!({ "type": "mention", "attrs": { "id": "a", "text": "@Ada King", "localId": "two" } });
+    let unnamed = json!({ "type": "mention", "attrs": { "id": "a", "localId": "three" } });
+    let opened = doc(&json!([paragraph(&json!([
+        named,
+        text(" "),
+        other,
+        text(" "),
+        unnamed,
+        text(" end")
+    ]))]));
+
+    let sent = edited(&opened, "end", "finish");
+
+    assert_eq!(sent, replaced(&opened, "end", "finish"));
+}
