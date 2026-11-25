@@ -92,7 +92,9 @@ Core owns all of it as pure code: `state::properties` classifies each screen fie
 Status leads the column, then Priority, Assignee, Epic (the `parent` field), Sprint (schema `com.pyxis.greenhopper.jira:gh-sprint`) and Labels, each found by its schema and never by its name.
 The leading rows show their empty text ("Unassigned", "None", "Backlog") and are never counted as empty.
 The other fields follow in screen order under their Jira `names` entry, and a paragraph field sits under the description.
-A field with no value counts into the line "N empty fields", and the pane's reveal flag, kept per open, lists them with "None" or "Empty".
+A field with no value counts into the line "N empty fields".
+The pane's reveal flag, kept per open, lists them with "None" or "Empty".
+A content save that ends confirmed or unconfirmed with no line shown drops the flag.
 A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue, and every row is display only.
 A date-time reads in the manager's UTC offset at that instant, which the `Clock` port gives through `offset_at`, and a date reads in the zone its own day names.
 Rank is dropped by `schema.custom`, and summary, description and status by id, never by name.
@@ -106,7 +108,7 @@ The app draws rows, chips, the lock and the line in `views/issue_properties.rs`,
 A node or a mark the app cannot show becomes a placeholder at its position, or counts as held formatting.
 Core words the note from the held kinds, and the app draws it with its own Open in browser.
 The app draws the description and each paragraph field with the same block drawing.
-A block Markdown can write offers Edit or Add, and any other block is read-only.
+A block the edit screen holds and Markdown can write offers Edit or Add, and any other block is read-only.
 A paragraph, heading or task item with a link or an inline placeholder draws as a wrapping row of words, and any other draws as one styled text.
 A link opens only an `http` or `https` address, and core checks the scheme again before it opens one.
 A focused link or Open in browser control that sits outside the pane scrolls into view.
