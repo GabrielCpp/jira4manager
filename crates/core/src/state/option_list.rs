@@ -189,7 +189,16 @@ impl ListField<'_> {
     }
 }
 
-fn pick_row(pick: &Pick) -> ListRow {
+pub(crate) fn clearing_row(label: &str) -> ListRow {
+    ListRow {
+        token: NONE_TOKEN.to_owned(),
+        label: label.to_owned(),
+        detail: None,
+        pick: None,
+    }
+}
+
+pub(crate) fn pick_row(pick: &Pick) -> ListRow {
     ListRow {
         token: pick.token.clone(),
         label: pick.label.clone(),
@@ -266,12 +275,7 @@ impl OptionList {
         if self.search.is_empty()
             && let Some(label) = clearing_label(field)
         {
-            rows.push(ListRow {
-                token: NONE_TOKEN.to_owned(),
-                label: label.to_owned(),
-                detail: None,
-                pick: None,
-            });
+            rows.push(clearing_row(label));
         }
         rows.extend(self.body_rows(field));
         rows

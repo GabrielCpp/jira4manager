@@ -3,7 +3,7 @@ use jira_api::Sprint;
 use crate::copy;
 use crate::state::field_value::Pick;
 use crate::state::highlight;
-use crate::state::option_list::{ListRow, ListState, NONE_TOKEN};
+use crate::state::option_list::{ListRow, ListState, NONE_TOKEN, clearing_row, pick_row};
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, narrow};
 use crate::state::when::{Zone, sprint_dates};
 
@@ -86,27 +86,13 @@ impl SprintPicker {
     pub fn rows(&self, context: &PickerContext<'_>) -> Vec<ListRow> {
         let mut rows = Vec::new();
         if context.backlog && self.search.is_empty() {
-            rows.push(ListRow {
-                token: NONE_TOKEN.to_owned(),
-                label: copy::BACKLOG.to_owned(),
-                detail: None,
-                pick: None,
-            });
+            rows.push(clearing_row(copy::BACKLOG));
         }
         let picks: Vec<Pick> = offered(&self.read)
             .into_iter()
             .map(|sprint| pick_of_sprint(sprint, context))
             .collect();
-        rows.extend(
-            narrow(&picks, &self.search)
-                .into_iter()
-                .map(|pick| ListRow {
-                    token: pick.token.clone(),
-                    label: pick.label.clone(),
-                    detail: pick.detail.clone(),
-                    pick: Some(pick),
-                }),
-        );
+        rows.extend(narrow(&picks, &self.search).iter().map(pick_row));
         rows
     }
 
