@@ -187,6 +187,20 @@ fn transition_id(value: &Value) -> Result<String, Refusal> {
         .ok_or_else(bad_payload)
 }
 
+async fn moved(fake: &FakeJira, bytes: &Bytes, sprint: Option<&str>) -> Outcome {
+    let payload = json_body(bytes)?;
+    let target = moved_target(&payload);
+    let (call, detail) = match sprint {
+        Some(id) => (Call::MoveToSprint, format!("{id} {payload}")),
+        None => (Call::MoveToBacklog, payload.to_string()),
+    };
+    fake.run(Some(call), &target, &detail, true, |w| match sprint {
+        Some(id) => w.move_to_sprint(id, &payload),
+        None => w.move_to_backlog(&payload),
+    })
+    .await
+}
+
 #[allow(clippy::too_many_lines)]
 async fn route(
     fake: &FakeJira,
@@ -394,29 +408,9 @@ async fn route(
             .await
         }
         ("POST", ["rest", "agile", "1.0", "sprint", id, "issue"]) => {
-            let payload = match json_body(bytes) {
-                Ok(payload) => payload,
-                Err(refusal) => return Some(Err(refusal)),
-            };
-            let target = moved_target(&payload);
-            let detail = format!("{id} {payload}");
-            fake.run(Some(Call::MoveToSprint), &target, &detail, true, |w| {
-                w.move_to_sprint(id, &payload)
-            })
-            .await
+            moved(fake, bytes, Some(id)).await
         }
-        ("POST", ["rest", "agile", "1.0", "backlog", "issue"]) => {
-            let payload = match json_body(bytes) {
-                Ok(payload) => payload,
-                Err(refusal) => return Some(Err(refusal)),
-            };
-            let target = moved_target(&payload);
-            let detail = payload.to_string();
-            fake.run(Some(Call::MoveToBacklog), &target, &detail, true, |w| {
-                w.move_to_backlog(&payload)
-            })
-            .await
-        }
+        ("POST", ["rest", "agile", "1.0", "backlog", "issue"]) => moved(fake, bytes, None).await,
         _ => return None,
     };
     Some(outcome)
