@@ -195,7 +195,7 @@ fn listed_model() -> AppModel {
     let mut model = super::model();
     model.set_now(NOW);
     let mut first = opened(listing());
-    first.epic_types = vec!["10000".to_owned()];
+    first.epic_types = Some(vec!["10000".to_owned()]);
     model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_owned(),
@@ -711,7 +711,7 @@ fn the_epic_and_labels_lists_read_once_on_open_and_another_user_waits_for_text()
         epics.what,
         PickWhat::Epics {
             project: "A".to_owned(),
-            types: vec!["10000".to_owned()],
+            types: Some(vec!["10000".to_owned()]),
         }
     );
     assert!(search(&mut model, "au").is_empty());

@@ -87,8 +87,7 @@ impl AppModel {
         let epic_types = self
             .memories
             .get(&project)
-            .map(|memory| memory.epic_types.clone())
-            .unwrap_or_default();
+            .and_then(|memory| memory.epic_types.clone());
         ReadScope {
             project,
             issue: Some(key.to_owned()),

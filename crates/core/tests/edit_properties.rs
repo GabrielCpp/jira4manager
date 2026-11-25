@@ -1129,3 +1129,66 @@ fn the_window_answers_during_a_held_search_and_the_older_answer_is_dropped() {
     saved.release();
     done(&harness, "Priority");
 }
+
+fn epic_world() -> FakeJira {
+    let jira = world();
+    jira.with_world(|world| world.add_issue("CASE", "Epic", "Audit", "To Do", "Medium"));
+    jira
+}
+
+fn epic_rows() -> Vec<String> {
+    let harness = open(epic_world(), KEY);
+    open_field(&harness, "Epic");
+    let rows = list_labels(&harness);
+    assert!(rows.len() > 1, "{rows:?}");
+    rows
+}
+
+fn with_a_failed_types_read(failures: usize) -> CoreHarness {
+    let jira = epic_world();
+    for _ in 0..failures {
+        jira.refuse_next(Call::CreatableTypes, 500);
+    }
+    open(jira, KEY)
+}
+
+#[test]
+fn the_epic_picker_reads_the_types_the_project_open_could_not() {
+    let harness = with_a_failed_types_read(1);
+
+    open_field(&harness, "Epic");
+
+    assert_eq!(list_labels(&harness), epic_rows());
+    assert_eq!(count(&harness, Call::CreatableTypes), 1);
+}
+
+#[test]
+fn a_types_read_that_fails_in_the_epic_picker_offers_try_again() {
+    let harness = with_a_failed_types_read(1);
+    harness.jira.refuse_next(Call::CreatableTypes, 500);
+
+    open_field(&harness, "Epic");
+    let failed = list(&harness);
+    harness.send(Intent::RetryPropertyList);
+
+    assert!(failed.error.is_some(), "{failed:?}");
+    assert_eq!(failed.nothing, None);
+    assert_eq!(list_labels(&harness), epic_rows());
+}
+
+#[test]
+fn a_refresh_with_a_failed_types_read_keeps_the_known_epic_types() {
+    let harness = open(epic_world(), KEY);
+    select_project(&harness, "CASE1");
+    harness.jira.refuse_next(Call::CreatableTypes, 500);
+    select_project(&harness, "CASE");
+    harness.advance(Duration::from_secs(3));
+    select(&harness, KEY);
+    harness.send(Intent::ToggleEmptyFields);
+    harness.jira.clear_requests();
+
+    open_field(&harness, "Epic");
+
+    assert_eq!(list_labels(&harness), epic_rows());
+    assert_eq!(count(&harness, Call::CreatableTypes), 0);
+}

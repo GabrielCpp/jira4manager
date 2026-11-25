@@ -110,7 +110,7 @@ fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<C
             statuses: flow(),
             types: Some(vec![kind("1", "Task")]),
             epics: HashMap::new(),
-            epic_types: Vec::new(),
+            epic_types: Some(Vec::new()),
             page,
         }),
     })

@@ -62,7 +62,7 @@ pub struct Opened {
     pub statuses: Vec<TypeStatuses>,
     pub types: Option<Vec<IssueType>>,
     pub epics: HashMap<String, String>,
-    pub epic_types: Vec<String>,
+    pub epic_types: Option<Vec<String>>,
     pub page: IssuesPage,
 }
 

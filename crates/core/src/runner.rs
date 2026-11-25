@@ -22,7 +22,7 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
-use crate::state::filters::is_standard;
+use crate::state::filters::{epic_type_ids, is_standard};
 use crate::state::pick_list::{
     PickAnswer, PickWhat, epic_picks, label_picks, people_picks, sprint_picks,
 };
@@ -704,12 +704,7 @@ impl Executor {
             Err(error) if error.status_code() == Some(401) => return Err(error),
             Err(_) => None,
         };
-        let epic_types: Vec<String> = types
-            .iter()
-            .flatten()
-            .filter(|kind| kind.hierarchy_level == Some(1))
-            .map(|kind| kind.id.clone())
-            .collect();
+        let epic_types = types.as_deref().map(epic_type_ids);
         let standard: Option<Vec<IssueType>> = types.map(|types| {
             types
                 .into_iter()
@@ -735,7 +730,7 @@ impl Executor {
         }
         let query = IssueQuery::new(project, &standard_ids, Scope::Open);
         let (epics, page) = futures::try_join!(
-            self.read_epics(&api, project, &epic_types),
+            self.read_epics(&api, project, epic_types.as_deref().unwrap_or_default()),
             self.search_with_wait(&api, &query, None),
         )?;
         Ok(Opened {
@@ -812,8 +807,7 @@ impl Executor {
                 label_picks(&self.with_wait(Backoff::Growing, read).await?)
             }
             PickWhat::Epics { project, types } => {
-                let query = IssueQuery::new(&project, &types, Scope::OpenEpics);
-                epic_picks(&self.search_all(api, &query, Backoff::Growing).await?)
+                epic_picks(&self.open_epics(api, &project, types).await?)
             }
             PickWhat::Sprints { project } => {
                 let read = || api.project_boards(&project);
@@ -850,6 +844,25 @@ impl Executor {
     ) -> Result<SearchPage, JiraError> {
         self.with_wait(Backoff::AsAsked, || api.search_page(query, token))
             .await
+    }
+
+    async fn open_epics(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+        known: Option<Vec<String>>,
+    ) -> Result<Vec<IssueRow>, JiraError> {
+        let types = if let Some(types) = known {
+            types
+        } else {
+            let read = || api.creatable_types(project);
+            epic_type_ids(&self.with_wait(Backoff::Growing, read).await?)
+        };
+        if types.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = IssueQuery::new(project, &types, Scope::OpenEpics);
+        self.search_all(api, &query, Backoff::Growing).await
     }
 
     async fn read_back(&self, key: &str, field: &str) -> Result<IssueContent, JiraError> {

@@ -19,7 +19,7 @@ pub enum PickWhat {
     },
     Epics {
         project: String,
-        types: Vec<String>,
+        types: Option<Vec<String>>,
     },
     Sprints {
         project: String,

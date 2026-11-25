@@ -630,7 +630,7 @@ impl CreateDialog {
         ReadScope {
             project: self.project_key.clone(),
             issue: None,
-            epic_types: self.epic_types.clone(),
+            epic_types: Some(self.epic_types.clone()),
         }
     }
 

@@ -189,7 +189,7 @@ pub struct ProjectMemory {
     pub collapsed: HashSet<String>,
     pub show_done: ShowDone,
     pub done_loaded: bool,
-    pub epic_types: Vec<String>,
+    pub epic_types: Option<Vec<String>>,
 }
 
 impl ProjectMemory {
@@ -209,7 +209,7 @@ impl ProjectMemory {
             done_capped: false,
             collapsed: HashSet::new(),
             show_done: ShowDone::Off,
-            epic_types: Vec::new(),
+            epic_types: None,
             done_loaded: false,
         }
     }

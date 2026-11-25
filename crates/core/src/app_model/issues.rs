@@ -245,7 +245,7 @@ impl AppModel {
                 let Some((listing, memory)) = self.listing() else {
                     return Vec::new();
                 };
-                memory.epic_types = epic_types;
+                memory.epic_types = epic_types.or_else(|| memory.epic_types.take());
                 let Some(refresh) = listing.refresh.as_mut() else {
                     return Vec::new();
                 };

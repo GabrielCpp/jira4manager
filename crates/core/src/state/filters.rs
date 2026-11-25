@@ -36,6 +36,15 @@ pub(crate) fn contains_needle(haystack: &str, needle: &str) -> bool {
 }
 
 #[must_use]
+pub fn epic_type_ids(types: &[IssueType]) -> Vec<String> {
+    types
+        .iter()
+        .filter(|kind| kind.hierarchy_level == Some(1))
+        .map(|kind| kind.id.clone())
+        .collect()
+}
+
+#[must_use]
 pub fn is_standard(kind: &IssueType) -> bool {
     !kind.subtask
         && match kind.hierarchy_level {

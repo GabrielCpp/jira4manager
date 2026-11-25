@@ -423,7 +423,7 @@ fn the_parent_list_reads_open_epics_and_narrows_locally() {
         read.what,
         PickWhat::Epics {
             project,
-            types: vec!["3".to_owned()]
+            types: Some(vec!["3".to_owned()])
         }
     );
     answered(&mut model, &read, epics());

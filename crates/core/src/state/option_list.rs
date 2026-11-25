@@ -19,7 +19,7 @@ pub enum Clearing {
 pub struct ReadScope {
     pub project: String,
     pub issue: Option<String>,
-    pub epic_types: Vec<String>,
+    pub epic_types: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -172,7 +172,9 @@ impl ListField<'_> {
                     prefix: (!text.is_empty()).then(|| text.to_owned()),
                 }),
             ),
-            Source::Epics if scope.epic_types.is_empty() => (Rows::Ready(Vec::new()), None),
+            Source::Epics if scope.epic_types.as_ref().is_some_and(Vec::is_empty) => {
+                (Rows::Ready(Vec::new()), None)
+            }
             Source::Epics => (
                 Rows::Loading,
                 Some(PickWhat::Epics {
@@ -454,7 +456,7 @@ mod tests {
         ReadScope {
             project: "CASE".to_owned(),
             issue: Some("CASE-2".to_owned()),
-            epic_types: vec!["10000".to_owned()],
+            epic_types: Some(vec!["10000".to_owned()]),
         }
     }
 
@@ -644,7 +646,7 @@ mod tests {
                 field(FieldKind::Parent, &no_epic, &[], false),
                 PickWhat::Epics {
                     project: "CASE".to_owned(),
-                    types: vec!["10000".to_owned()],
+                    types: Some(vec!["10000".to_owned()]),
                 },
             ),
         ];
