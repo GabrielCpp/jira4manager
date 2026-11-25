@@ -163,6 +163,7 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("pane");
+    let header = header(pane, handle, cx);
     let mut main = v_flex().gap_3().child(title(pane, field, handle, cx));
     if let Some(text) = &pane.note {
         main = main.child(
@@ -248,6 +249,6 @@ pub fn render(
     .flex_col()
     .border_l_1()
     .border_color(cx.theme().border)
-    .child(header(pane, handle, cx))
+    .child(header)
     .child(body)
 }

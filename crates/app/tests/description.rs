@@ -114,6 +114,19 @@ fn opened_with<'c>(cx: &'c mut TestAppContext, blocks: &Value) -> Ui<'c> {
     opened(cx, &fake)
 }
 
+fn assert_read_only_pane(ui: &mut Ui<'_>, name: &str) {
+    support::none(ui.by_role("pane", Role::TextInput));
+    support::none(ui.by_role("pane", Role::PasswordInput));
+    let others: Vec<String> = ui
+        .labels_of("pane", Role::Button)
+        .into_iter()
+        .filter(|label| label != strings::OPEN_IN_BROWSER)
+        .collect();
+    assert_eq!(others.len(), 2, "{name}: {others:?}");
+    assert_eq!(others[0], strings::CLOSE, "{name}");
+    assert!(others[1].ends_with("empty fields"), "{name}: {others:?}");
+}
+
 fn requests(ui: &Ui<'_>) -> usize {
     ui.rig.jira.requests().len()
 }
@@ -383,6 +396,7 @@ fn a_missing_empty_or_contentless_description_reads_no_description(cx: &mut Test
             "{key}"
         );
         assert!(ui.has("description-empty"));
+        assert_read_only_pane(&mut ui, key);
     }
 }
 
@@ -472,6 +486,7 @@ fn a_panel_a_table_and_an_image_show_in_order_between_the_paragraphs(cx: &mut Te
         assert!(ui.has(&format!("description-placeholder-{at}")));
         assert!(ui.has(&format!("description-placeholder-{at}-open")));
     }
+    assert_read_only_pane(&mut ui, "panel_table_image");
     ui.assert_unique_ids();
 }
 
