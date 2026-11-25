@@ -173,11 +173,12 @@ impl AppModel {
         }]
     }
 
-    pub(super) fn close_done_sprint_picker(&mut self) {
-        let done = self.pane.as_ref().is_some_and(|pane| {
-            matches!(pane.control, Some(PaneControl::Sprint(_))) && self.shown_done(pane)
-        });
-        if done {
+    pub(super) fn close_unoffered_sprint_picker(&mut self) {
+        let stored = self
+            .pane
+            .as_ref()
+            .is_some_and(|pane| matches!(pane.control, Some(PaneControl::Sprint(_))));
+        if stored && !self.sprint_picker_open() {
             self.close_property_control();
         }
     }

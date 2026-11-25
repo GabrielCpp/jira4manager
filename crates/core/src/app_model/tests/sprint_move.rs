@@ -557,6 +557,41 @@ fn a_status_that_stays_open_keeps_the_picker_and_a_confirmed_done_closes_it() {
 }
 
 #[test]
+fn a_change_out_of_done_that_fails_closes_the_picker_for_good() {
+    let refused = |epoch| Msg::TransitionRan {
+        epoch,
+        key: KEY.to_owned(),
+        result: Err(server_error()),
+    };
+    let unconfirmed = |epoch| Msg::StatusRead {
+        epoch,
+        key: KEY.to_owned(),
+        result: Err(server_error()),
+    };
+    for failure in [
+        &refused as &dyn Fn(u64) -> Msg,
+        &unconfirmed as &dyn Fn(u64) -> Msg,
+    ] {
+        let mut model = detail_in(&values(), |read| read.fields.status = done_status());
+        offer_done(&mut model);
+        pick_status(&mut model, "2");
+        let read = sprint_read(&open_field(&mut model, SPRINT));
+
+        let epoch = model.epoch;
+        model.update(failure(epoch));
+
+        assert_eq!(control(&model, SPRINT), PropertyControl::None);
+        hold(&mut model, &read, sprints());
+        offer_done(&mut model);
+        pick_status(&mut model, "2");
+        assert_eq!(list(&model), None);
+        assert_eq!(control(&model, SPRINT), PropertyControl::Pick);
+        open_sprints(&mut model);
+        assert!(list(&model).is_some());
+    }
+}
+
+#[test]
 fn a_confirmation_is_dropped_under_a_refusal_and_replaced_by_one() {
     let two_moves = || {
         let mut model = backlog();

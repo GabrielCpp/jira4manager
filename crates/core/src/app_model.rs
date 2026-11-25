@@ -607,6 +607,7 @@ impl AppModel {
             self.filters.pinned.clear();
         }
         self.retain_highlight();
+        self.close_unoffered_sprint_picker();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
             cmds.push(Cmd::StopIssues);
@@ -1465,7 +1466,6 @@ impl AppModel {
         if !self.changes.begin(key, change) {
             return Vec::new();
         }
-        self.close_done_sprint_picker();
         vec![Cmd::RunTransition {
             epoch: self.epoch,
             key: key.to_string(),
@@ -1586,7 +1586,6 @@ impl AppModel {
                     pane.status = status;
                     pane.status_confirmed = true;
                 }
-                self.close_done_sprint_picker();
                 self.reload_offer(key)
             }
         }
