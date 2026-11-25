@@ -3,6 +3,7 @@ use jira_api::Status;
 
 use super::picker::PickerState;
 use super::properties::Screen;
+use super::title_save::PaneTitle;
 
 #[derive(Debug, Clone)]
 pub enum ReadState {
@@ -15,6 +16,7 @@ pub enum ReadState {
 pub struct Loaded {
     pub description: DescriptionView,
     pub screen: Screen,
+    pub title_editable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -34,4 +36,5 @@ pub struct Pane {
     pub read: ReadState,
     pub reveal: bool,
     pub picker: PickerState,
+    pub retitle: PaneTitle,
 }

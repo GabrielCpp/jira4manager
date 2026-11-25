@@ -1,0 +1,211 @@
+use jira_api::{IssueEdit, IssueSummary, JiraError, format_jira_time};
+
+use super::{AppModel, Cmd, Place};
+use crate::copy;
+use crate::snapshot::TitleControl;
+use crate::state::detail::{Pane, ReadState};
+use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
+
+const SUMMARY_ID: &str = "summary";
+
+pub(super) fn control(pane: &Pane, saving: bool, title: Option<&str>) -> TitleControl {
+    if saving {
+        return TitleControl::Saving;
+    }
+    if let Some(edit) = &pane.retitle.edit {
+        return TitleControl::Open {
+            revision: edit.revision,
+            text: title.unwrap_or_default().to_string(),
+            required: edit.required.then(|| copy::TITLE_REQUIRED.to_string()),
+        };
+    }
+    match &pane.read {
+        ReadState::Done(loaded) if loaded.title_editable => TitleControl::Editable,
+        ReadState::Done(_) => TitleControl::Plain,
+        ReadState::Loading | ReadState::Failed(_) if title.is_some() => TitleControl::Held,
+        ReadState::Loading | ReadState::Failed(_) => TitleControl::Absent,
+    }
+}
+
+impl AppModel {
+    fn pane_on(&mut self, key: &str) -> Option<&mut Pane> {
+        if self.place != Place::Main {
+            return None;
+        }
+        self.pane.as_mut().filter(|pane| pane.key == key)
+    }
+
+    pub(super) fn start_title_edit(&mut self, key: &str) {
+        if self.title_saves.contains(key) {
+            return;
+        }
+        let revision = self.title_revision + 1;
+        let Some(pane) = self.pane_on(key) else {
+            return;
+        };
+        let editable = matches!(&pane.read, ReadState::Done(loaded) if loaded.title_editable);
+        if !editable || pane.retitle.edit.is_some() {
+            return;
+        }
+        pane.retitle.edit = Some(TitleEdit {
+            revision,
+            required: false,
+        });
+        pane.retitle.reread = false;
+        self.title_revision = revision;
+    }
+
+    pub(super) fn set_title_text(&mut self, key: &str) {
+        if let Some(edit) = self
+            .pane_on(key)
+            .and_then(|pane| pane.retitle.edit.as_mut())
+        {
+            edit.required = false;
+        }
+    }
+
+    pub(super) fn cancel_title_edit(&mut self, key: &str) {
+        if let Some(pane) = self.pane_on(key) {
+            pane.retitle.edit = None;
+        }
+    }
+
+    pub(super) fn submit_title(&mut self, key: &str, text: &str) -> Vec<Cmd> {
+        if self.title_saves.contains(key) {
+            return Vec::new();
+        }
+        let Some(pane) = self.pane_on(key) else {
+            return Vec::new();
+        };
+        let (Some(edit), Some(shown)) = (pane.retitle.edit.as_mut(), pane.title.as_ref()) else {
+            return Vec::new();
+        };
+        let pending = match judge(text, shown) {
+            Enter::Required => {
+                edit.required = true;
+                return Vec::new();
+            }
+            Enter::Unchanged => {
+                pane.retitle.edit = None;
+                return Vec::new();
+            }
+            Enter::Changed(pending) => pending,
+        };
+        let prior = shown.clone();
+        pane.retitle.edit = None;
+        let edit = IssueEdit::summary(&pending);
+        self.title_saves.begin(
+            key,
+            TitleSave {
+                prior,
+                pending,
+                confirmed_at: None,
+            },
+        );
+        vec![Cmd::SaveTitle {
+            epoch: self.epoch,
+            key: key.to_string(),
+            edit,
+        }]
+    }
+
+    pub(super) fn title_sent(
+        &mut self,
+        epoch: u64,
+        key: &str,
+        result: Result<(), JiraError>,
+    ) -> Vec<Cmd> {
+        if !self.in_main(epoch) {
+            return Vec::new();
+        }
+        let now = self.now;
+        let error = match result {
+            Ok(()) => {
+                let Some(save) = self.title_saves.get_mut(key) else {
+                    return Vec::new();
+                };
+                save.confirmed_at = Some(now);
+                return vec![Cmd::ReadTitle {
+                    epoch,
+                    key: key.to_string(),
+                }];
+            }
+            Err(error) => error,
+        };
+        let Some(save) = self.title_saves.end(key) else {
+            return Vec::new();
+        };
+        self.kept.remove(key);
+        self.write_title(key, &save.prior, None);
+        if let Some(pane) = self.pane_on(key) {
+            pane.title = Some(save.prior);
+            pane.retitle.kept = false;
+        }
+        let Some(text) = copy::not_saved(key, SUMMARY_ID, copy::SUMMARY, &error) else {
+            return Vec::new();
+        };
+        let (generation, duration) = self
+            .messages
+            .show_dismissable(text, copy::SAVE_FAILURE_TIME);
+        vec![Cmd::StartTimer {
+            generation,
+            duration,
+        }]
+    }
+
+    pub(super) fn title_read(
+        &mut self,
+        epoch: u64,
+        key: &str,
+        result: Result<IssueSummary, JiraError>,
+    ) -> Vec<Cmd> {
+        if !self.in_main(epoch) {
+            return Vec::new();
+        }
+        let Some(save) = self.title_saves.end(key) else {
+            return Vec::new();
+        };
+        let read = result.ok().and_then(|read| read.fields.summary);
+        let confirmed = read.is_some();
+        let title = read.unwrap_or(save.pending);
+        let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
+        self.write_title(key, &title, Some(&updated));
+        self.kept.insert(
+            key.to_string(),
+            Kept {
+                title: title.clone(),
+                updated,
+                after: self.generation,
+            },
+        );
+        if let Some(pane) = self.pane_on(key) {
+            pane.title = Some(title);
+            pane.retitle.kept = true;
+            pane.retitle.reread = !confirmed;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn settle_kept(&mut self, answered: u64) {
+        self.kept.retain(|_, kept| kept.after >= answered);
+        for (key, kept) in std::mem::take(&mut self.kept) {
+            self.write_title(&key, &kept.title, Some(&kept.updated));
+            self.kept.insert(key, kept);
+        }
+    }
+
+    pub(super) fn shown_summary(&self, key: &str, real: &str) -> String {
+        self.title_saves
+            .get(key)
+            .map_or_else(|| real.to_string(), |save| save.pending.clone())
+    }
+
+    fn write_title(&mut self, key: &str, title: &str, updated: Option<&str>) {
+        for memory in self.memories.values_mut() {
+            memory.set_title(key, title, updated);
+        }
+        if let Some(load) = self.issues.as_mut() {
+            load.state.set_title(key, title, updated);
+        }
+    }
+}

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use jira_api::JiraError;
+use jira_api::{FieldError, JiraError};
 
 use crate::state::groups::Category;
 use crate::state::value_filters::{LabelMode, Pill};
@@ -11,6 +11,10 @@ pub const FAILURE_TIME: Duration = Duration::from_millis(4200);
 pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
 pub const CREATE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
+pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
+pub const SUMMARY: &str = "Summary";
+pub const TITLE_REQUIRED: &str = "A title is required.";
+pub const TITLE_REREAD: &str = "Saved, but could not be re-read from Jira";
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
 pub const NO_SITE_AT_THAT_ADDRESS: &str =
@@ -242,6 +246,44 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
         "The change to {key} could not be confirmed ({}).",
         failure_detail(error)
     )
+}
+
+#[must_use]
+pub fn not_saved(key: &str, field_id: &str, field_name: &str, error: &JiraError) -> Option<String> {
+    if error.status_code() == Some(401) {
+        return None;
+    }
+    let reason = match error {
+        JiraError::Status {
+            code,
+            messages,
+            fields,
+        } => keyed_message(field_id, messages, fields).map_or_else(
+            || format!("Jira answered {code}."),
+            |message| format!("{message} (HTTP {code})"),
+        ),
+        JiraError::Plain { code, .. } => format!("Jira answered {code}."),
+        JiraError::RateLimited { .. } => "Jira answered 429.".to_string(),
+        JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
+            "no response from Jira.".to_string()
+        }
+    };
+    Some(format!("{key} {field_name} not saved: {reason}"))
+}
+
+fn keyed_message(field_id: &str, messages: &[String], fields: &[FieldError]) -> Option<String> {
+    let filled = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
+    fields
+        .iter()
+        .filter(|field| field.id == field_id)
+        .find_map(|field| filled(&field.text))
+        .or_else(|| messages.iter().find_map(|message| filled(message)))
+        .or_else(|| {
+            fields
+                .iter()
+                .filter(|field| field.id != field_id)
+                .find_map(|field| filled(&field.text).map(|text| format!("{}: {text}", field.id)))
+        })
 }
 
 #[must_use]
@@ -481,9 +523,91 @@ mod tests {
 
     use super::{
         ISSUES_NOT_REACHED, age, and_list, browser_failed, cannot_fill, done_banner,
-        incomplete_banner, issue_count, issue_failure_line, issues_failure_line, refresh_banner,
-        requires_fields,
+        incomplete_banner, issue_count, issue_failure_line, issues_failure_line, not_saved,
+        refresh_banner, requires_fields,
     };
+    use jira_api::FieldError;
+
+    fn refused(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
+        JiraError::Status {
+            code,
+            messages: messages.iter().map(ToString::to_string).collect(),
+            fields: fields
+                .iter()
+                .map(|(id, text)| FieldError {
+                    id: (*id).to_string(),
+                    text: (*text).to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_failed_save_quotes_the_keyed_message_then_the_general_one_then_names_the_status() {
+        let long = "Summary must be less than 255 characters.";
+        let gone = "Issue does not exist or you do not have permission to see it.";
+        let cases = [
+            (
+                refused(400, &["general"], &[("summary", long)]),
+                format!("{long} (HTTP 400)"),
+            ),
+            (
+                refused(400, &["First general", "Second general"], &[]),
+                "First general (HTTP 400)".to_string(),
+            ),
+            (
+                refused(
+                    400,
+                    &[" "],
+                    &[("customfield_10030", "Severity is required.")],
+                ),
+                "customfield_10030: Severity is required. (HTTP 400)".to_string(),
+            ),
+            (refused(400, &[], &[]), "Jira answered 400.".to_string()),
+            (
+                JiraError::Plain {
+                    code: 400,
+                    line: "<html>".to_string(),
+                },
+                "Jira answered 400.".to_string(),
+            ),
+            (refused(404, &[gone], &[]), format!("{gone} (HTTP 404)")),
+            (
+                JiraError::Plain {
+                    code: 503,
+                    line: "Service unavailable".to_string(),
+                },
+                "Jira answered 503.".to_string(),
+            ),
+            (refused(200, &[], &[]), "Jira answered 200.".to_string()),
+            (
+                JiraError::RateLimited { retry_after: None },
+                "Jira answered 429.".to_string(),
+            ),
+            (JiraError::Unreachable, "no response from Jira.".to_string()),
+            (JiraError::NoSuchHost, "no response from Jira.".to_string()),
+        ];
+        for (error, reason) in cases {
+            assert_eq!(
+                not_saved("CASE-3", "summary", "Summary", &error),
+                Some(format!("CASE-3 Summary not saved: {reason}")),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_401_on_a_save_shows_no_toast() {
+        for error in [
+            refused(401, &[], &[]),
+            JiraError::Plain {
+                code: 401,
+                line: "x".to_string(),
+            },
+        ] {
+            assert_eq!(not_saved("CASE-3", "summary", "Summary", &error), None);
+        }
+    }
 
     #[test]
     fn and_list_joins_names_the_way_the_messages_read() {

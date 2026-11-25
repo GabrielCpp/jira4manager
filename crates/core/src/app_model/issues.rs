@@ -17,6 +17,7 @@ use crate::state::issues::{
     ProjectMemory, Refresh, ShowDone,
 };
 use crate::state::picker::PickerState;
+use crate::state::title_save::PaneTitle;
 
 impl AppModel {
     pub(super) fn close_pane(&mut self) -> Option<Cmd> {
@@ -693,6 +694,7 @@ impl AppModel {
             reveal: false,
             status_confirmed: false,
             picker: PickerState::Loading,
+            retitle: PaneTitle::default(),
         });
         vec![
             Cmd::ReadIssue {
@@ -915,10 +917,10 @@ impl AppModel {
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {
         RowView {
             key: row.key.clone(),
-            summary: row.fields.summary.clone(),
+            summary: self.shown_summary(&row.key, &row.fields.summary),
             status: self.shown_status(&row.key, &row.fields.status),
             selected: selected == Some(row.key.as_str()),
-            saving: self.changes.get(&row.key).is_some(),
+            saving: self.changes.contains(&row.key) || self.title_saves.contains(&row.key),
             priority: row
                 .fields
                 .priority

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
 use std::future::Future;
+use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -93,7 +95,32 @@ impl Drop for CoreHandle {
 }
 
 const WAIT_ATTEMPTS: u32 = 4;
+const JITTER_MILLIS: u64 = 1000;
 const EPIC_PAGES: usize = 10;
+
+#[derive(Debug, Clone, Copy)]
+enum Backoff {
+    AsAsked,
+    Growing,
+}
+
+impl Backoff {
+    fn wait(self, attempt: u32, retry_after: u64) -> Duration {
+        match self {
+            Self::AsAsked => Duration::from_secs(retry_after),
+            Self::Growing => growing_wait(attempt, retry_after, jitter()),
+        }
+    }
+}
+
+fn growing_wait(attempt: u32, retry_after: u64, jitter: Duration) -> Duration {
+    let doubled = 1_u64 << (attempt - 1);
+    Duration::from_secs(retry_after.max(doubled)) + jitter
+}
+
+fn jitter() -> Duration {
+    Duration::from_millis(RandomState::new().hash_one(()) % JITTER_MILLIS)
+}
 
 struct Executor {
     ports: Ports,
@@ -355,7 +382,10 @@ impl Executor {
                 generation,
             } => {
                 let result = match self.api() {
-                    Ok(api) => self.with_wait(|| api.read_issue(&key)).await,
+                    Ok(api) => {
+                        self.with_wait(Backoff::AsAsked, || api.read_issue(&key))
+                            .await
+                    }
                     Err(error) => Err(error),
                 };
                 self.send(Msg::IssueRead {
@@ -396,6 +426,26 @@ impl Executor {
                     Err(error) => Err(error),
                 };
                 self.send(Msg::StatusRead { epoch, key, result });
+            }
+            Cmd::SaveTitle { epoch, key, edit } => {
+                let result = match self.api() {
+                    Ok(api) => {
+                        self.with_wait(Backoff::Growing, || api.edit_issue(&key, &edit))
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::TitleSent { epoch, key, result });
+            }
+            Cmd::ReadTitle { epoch, key } => {
+                let result = match self.api() {
+                    Ok(api) => {
+                        self.with_wait(Backoff::Growing, || api.read_summary(&key))
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::TitleRead { epoch, key, result });
             }
             other => self.execute_create(other).await,
         }
@@ -732,10 +782,11 @@ impl Executor {
         query: &IssueQuery,
         token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.with_wait(|| api.search_page(query, token)).await
+        self.with_wait(Backoff::AsAsked, || api.search_page(query, token))
+            .await
     }
 
-    async fn with_wait<T, F, Fut>(&self, mut op: F) -> Result<T, JiraError>
+    async fn with_wait<T, F, Fut>(&self, backoff: Backoff, mut op: F) -> Result<T, JiraError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, JiraError>> + Send,
@@ -746,7 +797,7 @@ impl Executor {
                 Err(JiraError::RateLimited {
                     retry_after: Some(seconds),
                 }) if attempt < WAIT_ATTEMPTS => {
-                    self.ports.clock.sleep(Duration::from_secs(seconds)).await;
+                    self.ports.clock.sleep(backoff.wait(attempt, seconds)).await;
                     attempt += 1;
                 }
                 other => return other,
@@ -769,4 +820,45 @@ fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
         rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
     }
     IssuesPage { rows, next }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{Backoff, growing_wait, jitter};
+
+    #[test]
+    fn a_growing_wait_is_at_least_retry_after_and_doubles_each_attempt() {
+        for jitter in [Duration::ZERO, Duration::from_millis(999)] {
+            for (attempt, retry_after, base) in [
+                (1, 0, 1),
+                (2, 0, 2),
+                (3, 0, 4),
+                (1, 3, 3),
+                (2, 3, 3),
+                (3, 3, 4),
+                (1, 30, 30),
+                (3, 30, 30),
+            ] {
+                assert_eq!(
+                    growing_wait(attempt, retry_after, jitter),
+                    Duration::from_secs(base) + jitter,
+                    "attempt {attempt} after {retry_after}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_jitter_stays_under_a_second() {
+        for _ in 0..200 {
+            assert!(jitter() < Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn a_wait_as_asked_is_exactly_retry_after() {
+        assert_eq!(Backoff::AsAsked.wait(3, 2), Duration::from_secs(2));
+    }
 }

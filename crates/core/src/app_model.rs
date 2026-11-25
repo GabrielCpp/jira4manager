@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use adf::to_view;
 use jira_api::{
-    Board, CreateField, Created, Credentials, IssueDetail, IssueQuery, IssueRow, IssueStatus,
-    IssueType, JiraError, LoopbackHttp, Myself, NewIssue, Project, Site, SiteError, Token,
-    Transition, TypeStatuses,
+    Board, CreateField, Created, Credentials, IssueDetail, IssueEdit, IssueQuery, IssueRow,
+    IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself, NewIssue, Project, Site,
+    SiteError, Token, Transition, TypeStatuses,
 };
 
 use crate::check::CheckFailure;
@@ -19,6 +19,7 @@ use crate::snapshot::{
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::filters::Filters;
+use crate::state::in_flight::InFlight;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
 use crate::state::pick_list::{PickAnswer, PickRead};
@@ -26,7 +27,8 @@ use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
 use crate::state::properties::Screen as EditScreen;
 use crate::state::session::{Form, Mark, Session};
-use crate::state::status_change::{Change, Changes};
+use crate::state::status_change::Change;
+use crate::state::title_save::{Kept, TitleSave};
 use crate::state::when::Zone;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +116,16 @@ pub enum Msg {
         key: String,
         result: Result<IssueStatus, JiraError>,
     },
+    TitleSent {
+        epoch: u64,
+        key: String,
+        result: Result<(), JiraError>,
+    },
+    TitleRead {
+        epoch: u64,
+        key: String,
+        result: Result<IssueSummary, JiraError>,
+    },
     Timer {
         generation: u64,
     },
@@ -184,6 +196,16 @@ impl Msg {
                 result: Err(error),
                 ..
             }
+            | Self::TitleSent {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::TitleRead {
+                epoch,
+                result: Err(error),
+                ..
+            }
             | Self::CreateTypesLoaded {
                 epoch,
                 result: Err(error),
@@ -230,6 +252,8 @@ impl Msg {
             | Self::TransitionsLoaded { .. }
             | Self::TransitionRan { .. }
             | Self::StatusRead { .. }
+            | Self::TitleSent { .. }
+            | Self::TitleRead { .. }
             | Self::CreateTypesLoaded { .. }
             | Self::CreateFieldsLoaded { .. }
             | Self::PicksLoaded { .. }
@@ -292,6 +316,15 @@ pub enum Cmd {
         epoch: u64,
         key: String,
     },
+    SaveTitle {
+        epoch: u64,
+        key: String,
+        edit: IssueEdit,
+    },
+    ReadTitle {
+        epoch: u64,
+        key: String,
+    },
     StartTimer {
         generation: u64,
         duration: Duration,
@@ -338,6 +371,8 @@ impl Cmd {
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
             | Self::ReadStatus { .. }
+            | Self::SaveTitle { .. }
+            | Self::ReadTitle { .. }
             | Self::LoadCreateTypes { .. }
             | Self::LoadCreateFields { .. }
             | Self::LoadLanding { .. }
@@ -392,7 +427,10 @@ pub struct AppModel {
     last_created: Option<IssueRow>,
     highlight: Option<String>,
     filters: Filters,
-    changes: Changes,
+    changes: InFlight<Change>,
+    title_saves: InFlight<TitleSave>,
+    kept: HashMap<String, Kept>,
+    title_revision: u64,
     messages: Messages,
 }
 
@@ -427,7 +465,10 @@ impl AppModel {
             last_created: None,
             highlight: None,
             filters: Filters::default(),
-            changes: Changes::default(),
+            changes: InFlight::default(),
+            title_saves: InFlight::default(),
+            kept: HashMap::new(),
+            title_revision: 0,
             messages: Messages::default(),
         }
     }
@@ -485,14 +526,22 @@ impl AppModel {
                 project,
                 generation,
                 result,
-            } => self.issues_opened(epoch, &project, generation, result),
+            } => {
+                let cmds = self.issues_opened(epoch, &project, generation, result);
+                self.settle_kept(generation);
+                cmds
+            }
             Msg::PageLoaded {
                 epoch,
                 project,
                 generation,
                 request,
                 result,
-            } => self.page_loaded(epoch, &project, generation, request, result),
+            } => {
+                let cmds = self.page_loaded(epoch, &project, generation, request, result);
+                self.settle_kept(generation);
+                cmds
+            }
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -505,6 +554,8 @@ impl AppModel {
             } => self.transitions_loaded(epoch, generation, result),
             Msg::TransitionRan { epoch, key, result } => self.transition_ran(epoch, key, result),
             Msg::StatusRead { epoch, key, result } => self.status_read(epoch, &key, result),
+            Msg::TitleSent { epoch, key, result } => self.title_sent(epoch, &key, result),
+            Msg::TitleRead { epoch, key, result } => self.title_read(epoch, &key, result),
             Msg::CreateTypesLoaded {
                 epoch,
                 generation,
@@ -632,11 +683,17 @@ impl AppModel {
         self.forget_project_state();
         self.pending = None;
         self.restore_project = None;
-        self.changes.clear();
+        self.forget_saves();
         self.messages.clear();
         self.form.error = error;
         self.form.mark = mark;
         self.form.checking = false;
+    }
+
+    fn forget_saves(&mut self) {
+        self.changes.clear();
+        self.title_saves.clear();
+        self.kept.clear();
     }
 
     fn refuse_site(&mut self, error: SiteError, typed: &str) {
@@ -682,7 +739,7 @@ impl AppModel {
             token,
         });
         self.forget_project_state();
-        self.changes.clear();
+        self.forget_saves();
         self.form.error = None;
         self.form.mark = Mark::None;
         self.form.checking = false;
@@ -919,6 +976,19 @@ impl AppModel {
                 self.toggle_empty_fields();
                 Vec::new()
             }
+            Intent::StartTitleEdit { key } => {
+                self.start_title_edit(&key);
+                Vec::new()
+            }
+            Intent::SetTitleText { key } => {
+                self.set_title_text(&key);
+                Vec::new()
+            }
+            Intent::SubmitTitle { key, text } => self.submit_title(&key, &text),
+            Intent::CancelTitleEdit { key } => {
+                self.cancel_title_edit(&key);
+                Vec::new()
+            }
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
@@ -1085,13 +1155,20 @@ impl AppModel {
         };
         match result {
             Ok(detail) => {
-                pane.title = Some(detail.fields.summary.clone());
+                if !pane.retitle.kept {
+                    pane.title = Some(detail.fields.summary.clone());
+                }
                 if !pane.status_confirmed {
                     pane.status = detail.fields.status.clone();
                 }
                 pane.read = ReadState::Done(Box::new(Loaded {
                     description: to_view(detail.fields.description.as_ref()),
                     screen: EditScreen::read(&detail),
+                    title_editable: detail
+                        .editmeta
+                        .fields
+                        .iter()
+                        .any(|field| field.id == "summary"),
                 }));
             }
             Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
@@ -1109,6 +1186,7 @@ impl AppModel {
         pane.read = ReadState::Loading;
         pane.reveal = false;
         pane.status_confirmed = false;
+        pane.retitle.kept = false;
         vec![Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
@@ -1440,6 +1518,11 @@ impl AppModel {
                 },
             },
         };
+        let pending = self.title_saves.get(&pane.key);
+        let title = pending
+            .map(|save| save.pending.clone())
+            .or_else(|| pane.title.clone());
+        let title_control = title::control(pane, pending.is_some(), title.as_deref());
         PaneView {
             key: pane.key.clone(),
             crumb: CrumbView {
@@ -1447,7 +1530,9 @@ impl AppModel {
                 issue_type: pane.crumb.issue_type.clone(),
                 key: pane.key.clone(),
             },
-            title: pane.title.clone(),
+            title,
+            title_control,
+            note: pane.retitle.reread.then(|| copy::TITLE_REREAD.to_string()),
             status: self.shown_status(&pane.key, &pane.status),
             saving,
             body,
@@ -1460,6 +1545,7 @@ mod create_fields;
 mod issues;
 mod pills;
 mod properties;
+mod title;
 
 #[cfg(test)]
 mod tests;

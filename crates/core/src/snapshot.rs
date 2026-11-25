@@ -391,9 +391,25 @@ pub struct PaneView {
     pub key: String,
     pub crumb: CrumbView,
     pub title: Option<String>,
+    pub title_control: TitleControl,
+    pub note: Option<String>,
     pub status: String,
     pub saving: bool,
     pub body: PaneBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TitleControl {
+    Absent,
+    Held,
+    Plain,
+    Editable,
+    Open {
+        revision: u64,
+        text: String,
+        required: Option<String>,
+    },
+    Saving,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -516,6 +532,19 @@ pub enum Intent {
     ClosePane,
     RetryIssue,
     ToggleEmptyFields,
+    StartTitleEdit {
+        key: String,
+    },
+    SetTitleText {
+        key: String,
+    },
+    SubmitTitle {
+        key: String,
+        text: String,
+    },
+    CancelTitleEdit {
+        key: String,
+    },
     RetryTransitions,
     PickStatus {
         key: String,

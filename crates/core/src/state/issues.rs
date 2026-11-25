@@ -66,9 +66,26 @@ impl IssueList {
     }
 
     pub fn set_status(&mut self, issue_key: &str, status: &Status) {
-        for row in self.rows.iter_mut().filter(|row| row.key == issue_key) {
+        for row in self.rows_of(issue_key) {
             row.fields.status = status.clone();
         }
+    }
+
+    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+        for row in self.rows_of(issue_key) {
+            retitle(row, title, updated);
+        }
+    }
+
+    fn rows_of<'a>(&'a mut self, issue_key: &'a str) -> impl Iterator<Item = &'a mut IssueRow> {
+        self.rows.iter_mut().filter(move |row| row.key == issue_key)
+    }
+}
+
+fn retitle(row: &mut IssueRow, title: &str, updated: Option<&str>) {
+    title.clone_into(&mut row.fields.summary);
+    if let Some(updated) = updated {
+        updated.clone_into(&mut row.fields.updated);
     }
 }
 
@@ -150,6 +167,11 @@ impl ProjectMemory {
         self.open.set_status(issue_key, status);
         self.done.set_status(issue_key, status);
     }
+
+    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+        self.open.set_title(issue_key, title, updated);
+        self.done.set_title(issue_key, title, updated);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +192,13 @@ impl Refresh {
             epics: memory.epics.clone(),
             types: memory.types.clone(),
             created: Vec::new(),
+        }
+    }
+
+    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+        self.list.set_title(issue_key, title, updated);
+        for row in self.created.iter_mut().filter(|row| row.key == issue_key) {
+            retitle(row, title, updated);
         }
     }
 
@@ -263,6 +292,21 @@ pub enum IssuesState {
     Skeleton,
     Failed(String),
     Listing(Box<Listing>),
+}
+
+impl IssuesState {
+    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+        let listing = match self {
+            Self::Skeleton | Self::Failed(_) => return,
+            Self::Listing(listing) => listing,
+        };
+        if let Some(refresh) = listing.refresh.as_mut() {
+            refresh.set_title(issue_key, title, updated);
+        }
+        if let Some(list) = listing.done_refresh.as_mut() {
+            list.set_title(issue_key, title, updated);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
