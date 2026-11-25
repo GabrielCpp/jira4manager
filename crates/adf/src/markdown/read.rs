@@ -454,6 +454,8 @@ impl Reader<'_> {
                         .filter(|_| follows_at_sign(node))
                     {
                         self.mention(node, id, marks, out);
+                    } else if is_unlabelled(node) {
+                        push_source(out, node, &self.lines, marks);
                     } else {
                         let title = (!link.title.is_empty()).then(|| link.title.clone());
                         self.marked(node, "link", Some((&link.url, title)), marks, out);
@@ -512,6 +514,16 @@ fn follows_at_sign<'n>(node: &'n AstNode<'n>) -> bool {
     node.previous_sibling().is_some_and(|before| {
         matches!(&before.data.borrow().value, NodeValue::Text(text) if text.ends_with('@'))
     })
+}
+
+fn is_unlabelled<'n>(link: &'n AstNode<'n>) -> bool {
+    link.descendants()
+        .skip(1)
+        .all(|node| match &node.data.borrow().value {
+            NodeValue::Text(text) => text.trim().is_empty(),
+            NodeValue::SoftBreak | NodeValue::LineBreak => true,
+            _ => false,
+        })
 }
 
 fn plain_label<'n>(link: &'n AstNode<'n>) -> Option<String> {
@@ -579,10 +591,12 @@ fn push_source<'n>(out: &mut Vec<Value>, node: &'n AstNode<'n>, lines: &[&str], 
         } else {
             line.len()
         };
+        let mut kept = line.get(from..to).unwrap_or(line);
         if number > span.start.line {
             out.push(json!({ "type": "hardBreak" }));
+            kept = kept.trim_start_matches(|c: char| c == '>' || c.is_ascii_whitespace());
         }
-        push_text(out, line.get(from..to).unwrap_or(line), marks);
+        push_text(out, kept, marks);
     }
 }
 

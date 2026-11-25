@@ -206,3 +206,58 @@ fn a_description_in_the_subset_is_drawn_as_that_heading_phrase_and_list() {
     assert!(marks.has(Style::Strong));
     assert!(matches!(&blocks[2], Block::BulletList(items) if items.len() == 2));
 }
+
+fn typed_text(blocks: &[Value]) -> String {
+    fn walk(node: &Value, out: &mut String) {
+        out.push_str(node["text"].as_str().unwrap_or_default());
+        if node["type"] == "hardBreak" {
+            out.push('\n');
+        }
+        for child in node["content"].as_array().into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = String::new();
+    for block in blocks {
+        walk(block, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_link_with_no_label_keeps_its_source_text() {
+    assert_eq!(
+        doc("see [](https://example.com/x) now")[0]["content"],
+        json!([text("see [](https://example.com/x) now")])
+    );
+    for (typed, kept) in [
+        ("[](https://example.com/x)", "[](https://example.com/x)"),
+        (
+            "é [](<https://example.com/a b> \"t\") é",
+            "é [](<https://example.com/a b> \"t\") é",
+        ),
+        ("# see [](u)", "see [](u)"),
+        ("- see [](u) now", "see [](u) now"),
+        ("- [ ] see [](u) now", "see [](u) now"),
+        ("> [](u)", "[](u)"),
+        ("- a\n\n  > b [](u)", "ab [](u)"),
+        ("[ ](u)", "[ ](u)"),
+        ("see [\n](u) now", "see [\n](u) now"),
+        ("> see [\n> ](u) now", "see [\n](u) now"),
+        ("> ![a\n> b](u)", "![a\nb](u)"),
+        ("[](accountId:x)", "[](accountId:x)"),
+        ("@[](accountId:x)", "@[](accountId:x)"),
+        ("[]()", "[]()"),
+        ("see [][r]\n\n[r]: u", "see [][r][r]: u"),
+    ] {
+        assert_eq!(typed_text(&doc(typed)), kept, "{typed:?}");
+    }
+}
+
+#[test]
+fn a_link_with_no_label_keeps_the_marks_around_it() {
+    assert_eq!(
+        doc("**a [](u) b**")[0]["content"],
+        json!([marked("a [](u) b", &json!({ "type": "strong" }))])
+    );
+}
