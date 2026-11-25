@@ -738,6 +738,34 @@ fn a_read_back_that_arrives_over_another_issue_changes_nothing_in_its_pane() {
 }
 
 #[test]
+fn the_re_read_line_stays_through_cancel_and_clears_when_the_issue_is_opened_again() {
+    let leaves: [fn(&mut AppModel); 2] = [
+        |model| {
+            send(model, Intent::ClosePane);
+        },
+        |model| open_with(model, "A-2", &values()),
+    ];
+    for leave in leaves {
+        let mut model = ready();
+        save(&mut model, DESCRIPTION, "New words");
+        end_save(&mut model, DESCRIPTION, false, Value::Null);
+        start(&mut model, DESCRIPTION);
+
+        cancel(&mut model, DESCRIPTION);
+
+        assert_eq!(
+            block(&model, DESCRIPTION).reread.as_deref(),
+            Some(copy::REREAD)
+        );
+
+        leave(&mut model);
+        open_with(&mut model, KEY, &values());
+
+        assert_eq!(block(&model, DESCRIPTION).reread, None);
+    }
+}
+
+#[test]
 fn a_refusal_restores_the_content_toasts_and_reopens_the_editor_on_the_refused_text() {
     let mut model = ready();
     let age = row_age(&model);
