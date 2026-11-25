@@ -169,6 +169,7 @@ A property has a control when the edit screen holds it, the app supports its kin
 Status, Reporter, Sprint, paragraph fields and locked fields get none, and status moves only through a transition.
 Number, date, text and URL fields open a single-line input, and every other kind opens the list the create dialog uses.
 The edit screen's `allowedValues` supply the choices of a list, and people, epics and labels come from their own reads, as on a create.
+When the project open could not read the issue types, the Epic list reads them first, so a failure offers Try again.
 The Assignee read names the issue with `issueKey`, so it lists only the people assignable to that issue.
 A pick, a tick or Enter on a changed value sends one `PUT /rest/api/3/issue/{key}` that holds that property alone.
 A cleared single value goes out as `null`, an emptied set as `[]`, a label as one `update.labels` add or remove, and No epic as `fields.parent` null.
@@ -182,12 +183,14 @@ Retries, the 30 s rule and the 401 follow the title edit.
 A picker read retries a 429 by the same rule, four requests at most, in the pane and in the create dialog.
 While a save runs, the property shows the pending value and takes no press, and the issue's row and pane carry the saving mark.
 A custom field moves in or out of the empty-fields group only when Jira confirms, and an open or saving one stays in sight.
-A row edited since the last filter change or list refresh stays in the list even when it stops matching.
+A row that a title or property edit changes stays in the list, even when it stops matching, until the manager changes a filter or the list refreshes.
+A row keeps its place after a priority edit, because grouping orders it by whether the list read it with a priority.
 `A`, `P`, `E` and `L` open the Assignee, Priority, Epic and Labels pickers of the open issue, and `S` focuses the status picker.
 No shortcut runs while a text field holds focus.
 The app closes a picker or cancels an input on Esc, or when a press that started outside it is released.
 The wait for the release lets the pressed control act on the same click.
 An input also cancels when it loses the keyboard focus, as the title field does.
+An open picker holds the keyboard: a press on its plain parts leaves focus in it, and Tab to a control outside it closes it.
 Focus returns to the value when a picker or an input closes while it holds the focus, and when a press on nothing closes a picker.
 When a typed space is removed from the label search, the `Create <text>` row shows at once beside `Loading…`.
 
