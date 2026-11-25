@@ -425,7 +425,7 @@ fn each_cleared_value_is_sent_empty_and_reads_back_empty() {
             json!({"fields": {reviewer.as_str(): null}}),
             json!({"fields": {points.as_str(): null}}),
             json!({"fields": {"duedate": null}}),
-            json!({"update": {"parent": [{"set": {"none": true}}]}}),
+            json!({"fields": {"parent": null}}),
         ]
     );
     assert_one_property_each(&harness);

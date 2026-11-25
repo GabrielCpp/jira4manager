@@ -1052,7 +1052,7 @@ fn every_edit_request_carries_the_changed_property_alone(cx: &mut TestAppContext
             json!({"fields": {"assignee": null}}),
             json!({"fields": {reviewer.as_str(): null}}),
             json!({"fields": {points.as_str(): null}}),
-            json!({"update": {"parent": [{"set": {"none": true}}]}}),
+            json!({"fields": {"parent": null}}),
         ]
     );
     assert_eq!(count(&ui, Call::RunTransition), 0);

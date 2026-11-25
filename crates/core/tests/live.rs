@@ -328,3 +328,81 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
         writeln!(report, "{key} assignee {:?}", read.fields.assignee).unwrap();
     }
 }
+
+#[test]
+#[ignore = "creates two issues per project style on the sandbox site named by JIRA4MANAGER_SITE"]
+fn the_sandbox_clears_a_parent_with_a_null_parent_field() {
+    use std::io::Write as _;
+
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let mut projects = Vec::new();
+    loop {
+        let start = u32::try_from(projects.len()).unwrap();
+        let page = runtime.block_on(api.projects_page(start)).unwrap();
+        let last = page.is_last == Some(true) || page.values.is_empty();
+        projects.extend(page.values);
+        if last {
+            break;
+        }
+    }
+
+    let mut checked: Vec<Option<String>> = Vec::new();
+    for project in &projects {
+        if checked.contains(&project.style) {
+            continue;
+        }
+        let types = runtime.block_on(api.creatable_types(&project.key)).unwrap();
+        let at = |level: i32| {
+            types
+                .iter()
+                .find(|kind| kind.hierarchy_level == Some(level) && !kind.subtask)
+        };
+        let (Some(epic), Some(task)) = (at(1), at(0)) else {
+            continue;
+        };
+        let make = |type_id: &str, summary: &str, values| {
+            runtime
+                .block_on(api.create_issue(&jira_api::NewIssue {
+                    project_key: project.key.clone(),
+                    type_id: type_id.to_owned(),
+                    summary: summary.to_owned(),
+                    description: None,
+                    values,
+                }))
+                .unwrap()
+                .key
+        };
+        let parent = make(&epic.id, "j4m live parent", Vec::new());
+        let child = make(
+            &task.id,
+            "j4m live child",
+            vec![("parent".to_owned(), serde_json::json!({"key": parent}))],
+        );
+        let parent_of = || {
+            let read = runtime
+                .block_on(api.read_content(&child, "parent"))
+                .unwrap();
+            read.fields
+                .get("parent")
+                .and_then(|held| held.get("key"))
+                .and_then(|key| key.as_str().map(str::to_owned))
+        };
+        assert_eq!(parent_of(), Some(parent.clone()));
+        let clear = jira_api::IssueEdit::field("parent", serde_json::Value::Null);
+        let answer = runtime.block_on(api.edit_issue(&child, &clear));
+        let after = parent_of();
+        writeln!(
+            report,
+            "{} style {:?}: {child} clearing {parent} answered {answer:?}, parent now {after:?}",
+            project.key, project.style
+        )
+        .unwrap();
+        assert!(answer.is_ok());
+        assert_eq!(after, None);
+        checked.push(project.style.clone());
+    }
+    writeln!(report, "styles checked: {checked:?}").unwrap();
+    assert_ne!(checked, Vec::<Option<String>>::new());
+}

@@ -480,11 +480,6 @@ impl IssueEdit {
         Self::operation("labels", serde_json::json!({ "remove": label }))
     }
 
-    #[must_use]
-    pub fn clear_parent() -> Self {
-        Self::operation("parent", serde_json::json!({ "set": { "none": true } }))
-    }
-
     fn operation(field_id: &str, operation: Value) -> Self {
         Self {
             fields: serde_json::Map::new(),

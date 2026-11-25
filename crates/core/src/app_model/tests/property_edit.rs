@@ -1191,10 +1191,7 @@ fn unassigned_none_and_no_epic_show_their_empty_values_at_once_and_after_the_con
     assert_eq!(body(&assignee), json!({"fields": {"assignee": null}}));
     assert_eq!(body(&reviewer), json!({"fields": {REVIEWER: null}}));
     assert_eq!(body(&severity), json!({"fields": {SEVERITY: null}}));
-    assert_eq!(
-        body(&parent),
-        json!({"update": {"parent": [{"set": {"none": true}}]}})
-    );
+    assert_eq!(body(&parent), json!({"fields": {"parent": null}}));
     for confirmed in [false, true] {
         if confirmed {
             for field in ["assignee", REVIEWER, SEVERITY] {

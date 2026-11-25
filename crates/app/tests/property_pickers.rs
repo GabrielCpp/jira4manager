@@ -545,10 +545,7 @@ fn no_epic_removes_the_chip_at_once_and_sends_a_parent_none_update(cx: &mut Test
     assert_list_closed(&mut ui);
     assert_no_epic_chips(&mut ui);
     assert_eq!(shown(&mut ui, "parent"), "Epic: None, saving");
-    assert_eq!(
-        ui.edit_bodies(),
-        [json!({"update": {"parent": [{"set": {"none": true}}]}})]
-    );
+    assert_eq!(ui.edit_bodies(), [json!({"fields": {"parent": null}})]);
     held.release();
     ui.settle();
 

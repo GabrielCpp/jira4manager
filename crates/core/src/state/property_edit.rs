@@ -224,7 +224,6 @@ fn only(value: &Value, key: &str) -> Value {
 #[must_use]
 pub fn edit_of(kind: FieldKind, field: &str, pending: &Value) -> IssueEdit {
     let sent = match kind {
-        FieldKind::Parent if pending.is_null() => return IssueEdit::clear_parent(),
         FieldKind::Parent => only(pending, "key"),
         FieldKind::Priority | FieldKind::Components | FieldKind::Versions => only(pending, "id"),
         FieldKind::Person | FieldKind::People => only(pending, "accountId"),
@@ -804,7 +803,7 @@ mod tests {
         );
         assert_eq!(
             body(FieldKind::Parent, "parent", &held, &listed_row(NONE_TOKEN)),
-            json!({"update": {"parent": [{"set": {"none": true}}]}})
+            json!({"fields": {"parent": null}})
         );
     }
 

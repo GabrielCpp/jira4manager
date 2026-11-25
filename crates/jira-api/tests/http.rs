@@ -464,8 +464,8 @@ async fn each_property_edit_is_one_field_or_one_operation() {
             json!({"update": {"labels": [{"remove": "triaged"}]}}),
         ),
         (
-            IssueEdit::clear_parent(),
-            json!({"update": {"parent": [{"set": {"none": true}}]}}),
+            IssueEdit::field("parent", Value::Null),
+            json!({"fields": {"parent": null}}),
         ),
     ];
     for (edit, body) in cases {
