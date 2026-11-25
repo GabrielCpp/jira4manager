@@ -255,6 +255,25 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     exit 1
   fi
 
+  timeout 20 "${xdo[@]}" key p
+  sleep 1
+  shot 02o1-priority-open
+  timeout 20 "${xdo[@]}" key Up Up Return
+  prioritised=""
+  for _ in $(seq 1 50); do
+    prioritised="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10?fields=priority")"
+    if printf '%s' "$prioritised" | grep -q '"name":"Highest"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02o2-priority-saved
+  if ! printf '%s' "$prioritised" | grep -q '"name":"Highest"'; then
+    echo "the fake does not hold the new priority of CASE-10: $prioritised" >&2
+    exit 1
+  fi
+
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   timeout 20 "${xdo[@]}" key slash
