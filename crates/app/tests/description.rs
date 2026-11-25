@@ -107,6 +107,13 @@ fn link_labelled(ui: &mut Ui<'_>, label: &str) -> Node {
         .unwrap_or_else(|| panic!("expected a link labelled {label}"))
 }
 
+fn opened_with<'c>(cx: &'c mut TestAppContext, blocks: &Value) -> Ui<'c> {
+    let fake = FakeJira::mockup_world();
+    let document = json!({"type": "doc", "version": 1, "content": blocks});
+    scenarios::with_rich_description(&fake, KEY, document);
+    opened(cx, &fake)
+}
+
 fn requests(ui: &Ui<'_>) -> usize {
     ui.rig.jira.requests().len()
 }
@@ -202,6 +209,34 @@ fn an_https_link_opens_once_per_activation_and_leaves_the_pane(cx: &mut TestAppC
     assert_eq!(ui.opened_urls(), [RUNBOOK; 3]);
     assert_eq!(requests(&ui), before);
     assert_pane_unmoved(&mut ui);
+}
+
+#[gpui::test]
+fn a_link_takes_the_text_size_of_the_block_around_it(cx: &mut TestAppContext) {
+    let plain = json!({"type": "text", "text": "runbook"});
+    let linked = json!({"type": "text", "text": "runbook", "marks": [
+        {"type": "link", "attrs": {"href": RUNBOOK}}
+    ]});
+    let mut blocks = Vec::new();
+    for level in [1, 3, 6] {
+        for text in [&plain, &linked] {
+            blocks.push(json!({"type": "heading", "attrs": {"level": level}, "content": [text]}));
+        }
+    }
+    for text in [&plain, &linked] {
+        blocks.push(json!({"type": "paragraph", "content": [text]}));
+    }
+    let mut ui = opened_with(cx, &Value::Array(blocks));
+    for (at, name) in ["level 1", "level 3", "level 6", "paragraph"]
+        .into_iter()
+        .enumerate()
+    {
+        let plain = ui.bounds(&format!("description-block-{}", at * 2));
+        let linked = ui.bounds(&format!("description-block-{}", at * 2 + 1));
+        assert_eq!(linked.size.height, plain.size.height, "{name}");
+        let link = ui.bounds(&format!("description-link-{at}"));
+        assert_eq!(link.size.height, plain.size.height, "{name}");
+    }
 }
 
 #[gpui::test]

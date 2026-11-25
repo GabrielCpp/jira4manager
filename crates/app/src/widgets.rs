@@ -294,7 +294,7 @@ impl RenderOnce for Btn {
             Variant::Primary => button.label(shown).primary(),
             Variant::Ghost => button.label(shown).ghost(),
             Variant::Link => button.label(shown).link(),
-            Variant::InlineLink => as_inline_link(button, shown, self.highlights, cx),
+            Variant::InlineLink => as_inline_link(button, shown, self.highlights, window, cx),
             Variant::Title => as_title(button, shown, cx),
         };
         if self.muted {
@@ -343,14 +343,17 @@ fn as_inline_link(
     button: Button,
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
+    window: &Window,
     cx: &App,
 ) -> Button {
+    let around = window.text_style();
     button.link().h_auto().p_0().max_w_full().child(
         div()
             .min_w_0()
             .max_w_full()
             .whitespace_normal()
-            .text_base()
+            .text_size(around.font_size)
+            .line_height(around.line_height)
             .text_color(link_text(cx))
             .underline()
             .child(StyledText::new(text).with_highlights(highlights)),
