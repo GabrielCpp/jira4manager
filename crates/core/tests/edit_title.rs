@@ -12,8 +12,8 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 use serde_json::{Map, Value, json};
 use support::{
-    group_names, pane_view, rate_limited, ready_with, requests_of, row_keys, row_view, select,
-    signed_in,
+    group_names, message_text, pane_view, rate_limited, ready_with, requests_of, row_keys,
+    row_view, select, signed_in,
 };
 
 const KEY: &str = "CASE-3";
@@ -87,10 +87,6 @@ fn row(harness: &CoreHarness) -> RowView {
     row_view(harness, KEY)
 }
 
-fn toast(harness: &CoreHarness) -> Option<String> {
-    harness.snapshot().message.map(|message| message.text)
-}
-
 fn assert_saving(harness: &CoreHarness) {
     assert!(row(harness).saving);
     assert_eq!(pane_view(harness).title_control, TitleControl::Saving);
@@ -101,7 +97,7 @@ fn assert_saved(harness: &CoreHarness, title: &str) {
     assert_eq!(pane_view(harness).title_control, TitleControl::Editable);
     assert_eq!(row(harness).summary, title);
     assert!(!row(harness).saving);
-    assert_eq!(toast(harness), None);
+    assert_eq!(message_text(harness), None);
 }
 
 fn assert_restored(harness: &CoreHarness, before: &RowView, answer: &str) {
@@ -111,7 +107,7 @@ fn assert_restored(harness: &CoreHarness, before: &RowView, answer: &str) {
         Some(before.summary.as_str())
     );
     assert_eq!(pane_view(harness).title_control, TitleControl::Editable);
-    let text = toast(harness).unwrap();
+    let text = message_text(harness).unwrap();
     assert_eq!(text, format!("{KEY} Summary not saved: {answer}"));
     assert!(!text.contains(TEST_TOKEN));
     assert_eq!(count(harness, Call::ReadSummary), 0);
@@ -385,16 +381,16 @@ fn the_failure_toast_clears_after_4_seconds_or_on_dismiss() {
     assert!(harness.snapshot().message.unwrap().dismiss);
 
     harness.advance(Duration::from_millis(3900));
-    assert!(toast(&harness).is_some());
+    assert!(message_text(&harness).is_some());
     harness.advance(Duration::from_millis(100));
-    assert_eq!(toast(&harness), None);
+    assert_eq!(message_text(&harness), None);
 
     harness
         .jira
         .fail_next(Call::EditIssue, JiraError::Unreachable);
     save(&harness, KEY, NEW);
     harness.send(Intent::DismissMessage);
-    assert_eq!(toast(&harness), None);
+    assert_eq!(message_text(&harness), None);
 }
 
 #[test]
@@ -406,7 +402,7 @@ fn a_revoked_token_on_the_edit_returns_to_sign_in_without_a_toast() {
     save(&harness, KEY, NEW);
 
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
-    assert_eq!(toast(&harness), None);
+    assert_eq!(message_text(&harness), None);
     assert_eq!(count(&harness, Call::ReadSummary), 0);
     harness.jira.restore();
     harness.sign_in();
@@ -425,7 +421,7 @@ fn a_revoked_token_on_the_read_back_returns_to_sign_in_and_jira_holds_the_new_ti
     harness.settle();
 
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
-    assert_eq!(toast(&harness), None);
+    assert_eq!(message_text(&harness), None);
     harness.sign_in();
     harness.advance(Duration::from_secs(3));
     assert_eq!(row(&harness).summary, NEW);
@@ -449,7 +445,7 @@ fn a_refusal_names_its_issue_while_the_pane_shows_another() {
     assert_eq!(row_view(&harness, "CASE-4"), other);
     assert_eq!(pane_view(&harness).title, title);
     assert!(
-        toast(&harness)
+        message_text(&harness)
             .unwrap()
             .starts_with("CASE-3 Summary not saved: ")
     );

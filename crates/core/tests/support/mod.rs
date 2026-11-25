@@ -83,6 +83,10 @@ pub fn project_keys(harness: &CoreHarness) -> Vec<String> {
     }
 }
 
+pub fn message_text(harness: &CoreHarness) -> Option<String> {
+    harness.snapshot().message.map(|message| message.text)
+}
+
 pub fn signed_in() -> CoreHarness {
     let harness = CoreHarness::builder().start();
     harness.sign_in();

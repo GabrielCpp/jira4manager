@@ -12,8 +12,8 @@ use j4m_core::test_support::CoreHarness;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
 use support::{
-    issues_view, main_view, option_names, pane_view, pick_status, picker, picker_disabled,
-    ready_with, requests_of, row_keys, select, signed_in,
+    issues_view, main_view, message_text, option_names, pane_view, pick_status, picker,
+    picker_disabled, ready_with, requests_of, row_keys, select, signed_in,
 };
 
 const IN_PROGRESS: &str = "20001";
@@ -71,10 +71,6 @@ fn assert_reading_again(harness: &CoreHarness) {
 
 fn assert_loading_statuses(harness: &CoreHarness) {
     assert_eq!(picker(harness), PickerView::Loading);
-}
-
-fn message_text(harness: &CoreHarness) -> Option<String> {
-    harness.snapshot().message.map(|message| message.text)
 }
 
 fn assert_restored_to_do(harness: &CoreHarness, key: &str) {
