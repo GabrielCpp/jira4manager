@@ -280,7 +280,7 @@ impl AppModel {
                 Some(PaneControl::List(list)) if field.kind.multiple() => {
                     list.highlight = Some(follow);
                 }
-                _ => pane.control = None,
+                Some(PaneControl::List(_) | PaneControl::Input(_)) | None => pane.control = None,
             }
         }
         self.begin_property_save(&key, field, change)
@@ -312,7 +312,7 @@ impl AppModel {
     fn input_of(&mut self, key: &str, id: &str) -> Option<&mut PropertyInput> {
         match &mut self.pane_on(key)?.control {
             Some(PaneControl::Input(input)) if input.field == id => Some(input),
-            _ => None,
+            Some(PaneControl::List(_) | PaneControl::Input(_)) | None => None,
         }
     }
 
@@ -497,9 +497,30 @@ impl AppModel {
         let empty = reading.is_none();
         let style = match entry.kind {
             FieldKind::Person => ValueStyle::Person { empty },
-            _ if empty => ValueStyle::Muted,
-            FieldKind::Parent => ValueStyle::Chip,
-            _ => ValueStyle::Plain,
+            FieldKind::Parent if !empty => ValueStyle::Chip,
+            FieldKind::Priority
+            | FieldKind::Select
+            | FieldKind::MultiSelect
+            | FieldKind::Radio
+            | FieldKind::Checkbox
+            | FieldKind::Number
+            | FieldKind::Date
+            | FieldKind::Text
+            | FieldKind::Url
+            | FieldKind::Paragraph
+            | FieldKind::People
+            | FieldKind::Labels
+            | FieldKind::Components
+            | FieldKind::Versions
+            | FieldKind::Parent
+            | FieldKind::Sprint
+            | FieldKind::Locked => {
+                if empty {
+                    ValueStyle::Muted
+                } else {
+                    ValueStyle::Plain
+                }
+            }
         };
         let empty_text = lead.map_or(copy::NONE, Lead::empty_text);
         crate::snapshot::PropertyRow {

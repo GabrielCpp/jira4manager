@@ -176,7 +176,23 @@ fn choice_value(kind: FieldKind, choice: &AllowedValue) -> Value {
         FieldKind::Priority | FieldKind::Components | FieldKind::Versions => {
             json!({ "id": choice.id, "name": choice.label() })
         }
-        _ => json!({ "id": choice.id, "value": choice.label() }),
+        FieldKind::Select
+        | FieldKind::MultiSelect
+        | FieldKind::Radio
+        | FieldKind::Checkbox
+        | FieldKind::Number
+        | FieldKind::Date
+        | FieldKind::Text
+        | FieldKind::Url
+        | FieldKind::Paragraph
+        | FieldKind::Person
+        | FieldKind::People
+        | FieldKind::Labels
+        | FieldKind::Parent
+        | FieldKind::Sprint
+        | FieldKind::Locked => {
+            json!({ "id": choice.id, "value": choice.label() })
+        }
     }
 }
 
@@ -206,7 +222,21 @@ pub fn value_of(held: &Held, choices: &[AllowedValue]) -> Value {
         field_value::Entry::Text(text) => match kind {
             FieldKind::Number => number_json(text).unwrap_or(Value::Null),
             FieldKind::Date | FieldKind::Url => json!(text.trim()),
-            _ => json!(text),
+            FieldKind::Priority
+            | FieldKind::Select
+            | FieldKind::MultiSelect
+            | FieldKind::Radio
+            | FieldKind::Checkbox
+            | FieldKind::Text
+            | FieldKind::Paragraph
+            | FieldKind::Person
+            | FieldKind::People
+            | FieldKind::Labels
+            | FieldKind::Components
+            | FieldKind::Versions
+            | FieldKind::Parent
+            | FieldKind::Sprint
+            | FieldKind::Locked => json!(text),
         },
     }
 }
@@ -298,7 +328,21 @@ pub fn judge_input(
         FieldKind::Number => same_number(trimmed, held),
         FieldKind::Date => trimmed == held_text,
         FieldKind::Url => trimmed == held_text.trim(),
-        _ => line == held_text,
+        FieldKind::Priority
+        | FieldKind::Select
+        | FieldKind::MultiSelect
+        | FieldKind::Radio
+        | FieldKind::Checkbox
+        | FieldKind::Text
+        | FieldKind::Paragraph
+        | FieldKind::Person
+        | FieldKind::People
+        | FieldKind::Labels
+        | FieldKind::Components
+        | FieldKind::Versions
+        | FieldKind::Parent
+        | FieldKind::Sprint
+        | FieldKind::Locked => line == held_text,
     };
     if unchanged || (trimmed.is_empty() && held_empty) {
         return Typed::Unchanged;
@@ -312,7 +356,24 @@ pub fn judge_input(
         FieldKind::Url if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) => {
             Some(copy::ENTER_A_WEB_ADDRESS)
         }
-        _ => None,
+        FieldKind::Priority
+        | FieldKind::Select
+        | FieldKind::MultiSelect
+        | FieldKind::Radio
+        | FieldKind::Checkbox
+        | FieldKind::Number
+        | FieldKind::Date
+        | FieldKind::Text
+        | FieldKind::Url
+        | FieldKind::Paragraph
+        | FieldKind::Person
+        | FieldKind::People
+        | FieldKind::Labels
+        | FieldKind::Components
+        | FieldKind::Versions
+        | FieldKind::Parent
+        | FieldKind::Sprint
+        | FieldKind::Locked => None,
     };
     if let Some(refusal) = refusal.filter(|_| !trimmed.is_empty()) {
         return Typed::Invalid(refusal.to_owned());

@@ -139,7 +139,7 @@ fn pressable(
     match row.control {
         PropertyControl::Pick => value.role(Role::ComboBox).expanded(expanded).on_click(open),
         PropertyControl::Input => value.on_click(open),
-        _ => value,
+        PropertyControl::None | PropertyControl::Open { .. } | PropertyControl::Saving => value,
     }
 }
 
@@ -213,7 +213,7 @@ fn value_of(
                 .min_w_0()
                 .truncate()
                 .into_any_element(),
-            _ => {
+            Reading::Text(_) | Reading::Chips(_) => {
                 let selector = value_id(&row.id);
                 div()
                     .debug_selector(move || selector)

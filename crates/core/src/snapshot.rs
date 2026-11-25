@@ -119,7 +119,21 @@ impl LineKind {
             FieldKind::Number => Self::Number,
             FieldKind::Date => Self::Date,
             FieldKind::Url => Self::Url,
-            _ => Self::Text,
+            FieldKind::Priority
+            | FieldKind::Select
+            | FieldKind::MultiSelect
+            | FieldKind::Radio
+            | FieldKind::Checkbox
+            | FieldKind::Text
+            | FieldKind::Paragraph
+            | FieldKind::Person
+            | FieldKind::People
+            | FieldKind::Labels
+            | FieldKind::Components
+            | FieldKind::Versions
+            | FieldKind::Parent
+            | FieldKind::Sprint
+            | FieldKind::Locked => Self::Text,
         }
     }
 }
