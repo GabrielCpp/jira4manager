@@ -110,24 +110,28 @@ fn rebuilt(new: Parsed, old: &Value, written: Option<&Written>, texts: &Texts<'_
 
 fn common(new: usize, old: usize, same: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
     let width = old + 1;
-    let mut length = vec![0_u32; (new + 1) * width];
+    let mut best = vec![(0_u32, 0_u32); (new + 1) * width];
     for n in (0..new).rev() {
         for o in (0..old).rev() {
-            length[n * width + o] = if same(n, o) {
-                length[(n + 1) * width + o + 1] + 1
-            } else {
-                length[(n + 1) * width + o].max(length[n * width + o + 1])
-            };
+            let at = n * width + o;
+            let (matched, paired) = best[at + width + 1];
+            let taken = (matched + u32::from(same(n, o)), paired + 1);
+            best[at] = taken.max(best[at + width]).max(best[at + 1]);
         }
     }
     let mut found = Vec::new();
     let (mut n, mut o) = (0, 0);
     while n < new && o < old {
-        if same(n, o) && length[n * width + o] == length[(n + 1) * width + o + 1] + 1 {
-            found.push((n, o));
+        let at = n * width + o;
+        let (matched, paired) = best[at + width + 1];
+        let kept = same(n, o);
+        if best[at] == (matched + u32::from(kept), paired + 1) {
+            if kept {
+                found.push((n, o));
+            }
             n += 1;
             o += 1;
-        } else if length[(n + 1) * width + o] >= length[n * width + o + 1] {
+        } else if best[at + width] >= best[at + 1] {
             n += 1;
         } else {
             o += 1;

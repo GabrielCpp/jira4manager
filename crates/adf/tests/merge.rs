@@ -259,3 +259,22 @@ fn an_emptied_container_holds_one_empty_paragraph() {
         doc(&json!([bullets(&json!([item(&json!([blank()]))]))]))
     );
 }
+
+#[test]
+fn changing_one_of_two_equal_paragraphs_keeps_the_rest() {
+    let content = |words: [&str; 3]| spaced(&words.map(word));
+    for changed in 0..3 {
+        let mut words = ["same"; 3];
+        let opened = doc(&content(words));
+        words[changed] = "changed";
+
+        let sent = from_markdown_over(&words.join("\n\n"), Some(&opened)).unwrap();
+
+        assert_eq!(sent, doc(&content(words)), "{changed}");
+    }
+    let opened = doc(&content(["same"; 3]));
+
+    let sent = from_markdown_over("first\n\nsame\n\nlast", Some(&opened)).unwrap();
+
+    assert_eq!(sent, doc(&content(["first", "same", "last"])));
+}
