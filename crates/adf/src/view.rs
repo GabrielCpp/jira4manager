@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::names::kind_name;
+use crate::node::{children, kind, own_text};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DescriptionView {
@@ -118,22 +119,8 @@ pub fn to_view(doc: Option<&Value>) -> DescriptionView {
     })
 }
 
-fn children(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or_default()
-}
-
 fn attribute<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
     node.get("attrs").and_then(|attrs| attrs.get(name))
-}
-
-fn own_text(node: &Value) -> &str {
-    node.get("text").and_then(Value::as_str).unwrap_or_default()
 }
 
 fn marks_of(node: &Value) -> &[Value] {

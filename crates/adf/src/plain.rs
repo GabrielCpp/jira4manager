@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::node::{children, kind, own_text};
+
 const ITEM_MARKER: &str = "- ";
 
 struct Line {
@@ -24,16 +26,6 @@ pub fn plain_lines(doc: &Value) -> Vec<String> {
     lines.into_iter().map(Line::into_text).collect()
 }
 
-fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or_default()
-}
-
-fn children(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
 fn push_text(text: &str, out: &mut Vec<Line>) {
     for line in text.split('\n') {
         if !line.trim().is_empty() {
@@ -47,7 +39,7 @@ fn push_text(text: &str, out: &mut Vec<Line>) {
 
 fn inline_text(node: &Value, out: &mut String) {
     match kind(node) {
-        "text" => out.push_str(node.get("text").and_then(Value::as_str).unwrap_or_default()),
+        "text" => out.push_str(own_text(node)),
         "hardBreak" => out.push('\n'),
         _ => {
             let attrs = node.get("attrs");

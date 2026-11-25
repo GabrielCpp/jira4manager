@@ -1,5 +1,6 @@
 mod markdown;
 mod names;
+mod node;
 mod plain;
 mod view;
 
