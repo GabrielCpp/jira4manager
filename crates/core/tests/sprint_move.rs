@@ -363,6 +363,14 @@ fn a_refused_move_restores_the_row_quotes_jira_and_is_never_sent_again() {
         assert_eq!(moves(&harness), 1, "{reason}");
         assert_eq!(count(&harness, Call::ReadContent), 0);
         assert_eq!(stored_sprints(&harness), ["Sprint 14"]);
+
+        pick(&harness, SPRINT, "Sprint 15");
+        ended(&harness);
+
+        assert_eq!(moves(&harness), 2, "{reason}");
+        assert_eq!(value(&harness, SPRINT), text("Sprint 15"));
+        assert_eq!(stored_sprints(&harness), ["Sprint 15"]);
+        assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
     }
 }
 
