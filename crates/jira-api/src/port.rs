@@ -21,6 +21,12 @@ pub const ROW_FIELDS: [&str; 8] = [
 
 pub const EPIC_FIELDS: [&str; 2] = ["summary", "status"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignableIn<'a> {
+    Project(&'a str),
+    Issue(&'a str),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
     Open,
@@ -92,7 +98,7 @@ pub trait JiraApi: Send + Sync {
     async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError>;
     async fn assignable_people(
         &self,
-        project_key: &str,
+        scope: AssignableIn<'_>,
         query: Option<&str>,
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;

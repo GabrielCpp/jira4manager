@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage};
+use jira_api::{
+    AssignableIn, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage,
+};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
@@ -771,8 +773,15 @@ impl Executor {
         what: PickWhat,
     ) -> Result<PickAnswer, JiraError> {
         let picks = match what {
-            PickWhat::Assignable { project, text } => {
-                people_picks(&api.assignable_people(&project, text.as_deref()).await?)
+            PickWhat::Assignable {
+                project,
+                issue,
+                text,
+            } => {
+                let scope = issue
+                    .as_deref()
+                    .map_or(AssignableIn::Project(&project), AssignableIn::Issue);
+                people_picks(&api.assignable_people(scope, text.as_deref()).await?)
             }
             PickWhat::People { text } => people_picks(&api.find_people(&text).await?),
             PickWhat::Labels { prefix } => label_picks(&api.labels(prefix.as_deref()).await?),

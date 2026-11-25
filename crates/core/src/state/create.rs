@@ -821,6 +821,7 @@ impl CreateDialog {
                 Rows::Loading,
                 Some(PickWhat::Assignable {
                     project,
+                    issue: None,
                     text: (!text.is_empty()).then(|| text.to_owned()),
                 }),
             ),

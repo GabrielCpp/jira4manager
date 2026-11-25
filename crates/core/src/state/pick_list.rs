@@ -8,6 +8,7 @@ use crate::state::field_value::Pick;
 pub enum PickWhat {
     Assignable {
         project: String,
+        issue: Option<String>,
         text: Option<String>,
     },
     People {

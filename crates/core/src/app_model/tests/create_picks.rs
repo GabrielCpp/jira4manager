@@ -234,6 +234,7 @@ fn the_assignee_reads_the_assignable_people_and_lists_them_in_the_order_answered
     assert_eq!(
         read.what,
         PickWhat::Assignable {
+            issue: None,
             project,
             text: None
         }

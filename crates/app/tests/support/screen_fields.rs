@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    Board, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail,
-    IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself,
-    NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
+    AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent,
+    IssueDetail, IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError,
+    Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +38,7 @@ fn custom_field(id: &str, kind: &str, custom: &str) -> EditField {
             kind: Some(kind.to_owned()),
             ..FieldSchema::default()
         },
+        ..EditField::default()
     }
 }
 
@@ -99,6 +100,7 @@ fn app_field(id: &str, kind: &str, items: Option<&str>) -> EditField {
             items: items.map(str::to_owned),
             ..FieldSchema::default()
         },
+        ..EditField::default()
     }
 }
 
@@ -168,10 +170,10 @@ impl JiraApi for ExtendedJira {
 
     async fn assignable_people(
         &self,
-        project_key: &str,
+        scope: AssignableIn<'_>,
         query: Option<&str>,
     ) -> Result<Vec<Person>, JiraError> {
-        self.inner.assignable_people(project_key, query).await
+        self.inner.assignable_people(scope, query).await
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {

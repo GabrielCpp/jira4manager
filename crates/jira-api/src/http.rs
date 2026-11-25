@@ -19,7 +19,7 @@ use crate::model::{
     IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage,
     Sprint, SprintPage, Transition, Transitions, TypeStatuses,
 };
-use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
+use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
@@ -329,11 +329,15 @@ impl JiraApi for HttpJira {
 
     async fn assignable_people(
         &self,
-        project_key: &str,
+        scope: AssignableIn<'_>,
         query: Option<&str>,
     ) -> Result<Vec<Person>, JiraError> {
+        let (name, key) = match scope {
+            AssignableIn::Project(key) => ("project", key),
+            AssignableIn::Issue(key) => ("issueKey", key),
+        };
         let mut params = vec![
-            ("project", project_key.to_owned()),
+            (name, key.to_owned()),
             ("maxResults", PEOPLE_PAGE_SIZE.to_string()),
         ];
         if let Some(text) = query {

@@ -218,12 +218,14 @@ pub struct DetailFields {
     pub values: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct EditField {
     pub id: String,
     pub name: String,
     pub required: bool,
     pub schema: FieldSchema,
+    pub allowed_values: Vec<AllowedValue>,
+    pub operations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -233,6 +235,7 @@ pub struct EditMeta {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct EditFieldBody {
     #[serde(default)]
     name: String,
@@ -240,6 +243,10 @@ struct EditFieldBody {
     required: bool,
     #[serde(default)]
     schema: FieldSchema,
+    #[serde(default)]
+    allowed_values: Vec<AllowedValue>,
+    #[serde(default)]
+    operations: Vec<String>,
 }
 
 fn edit_fields<'de, D: serde::Deserializer<'de>>(
@@ -253,6 +260,8 @@ fn edit_fields<'de, D: serde::Deserializer<'de>>(
             name: body.name,
             required: body.required,
             schema: body.schema,
+            allowed_values: body.allowed_values,
+            operations: body.operations,
         })
         .collect())
 }
@@ -439,26 +448,62 @@ impl NewIssue {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IssueEdit {
     pub fields: serde_json::Map<String, Value>,
+    pub update: serde_json::Map<String, Value>,
 }
 
 impl IssueEdit {
     #[must_use]
     pub fn summary(text: &str) -> Self {
-        let mut fields = serde_json::Map::new();
-        fields.insert("summary".to_owned(), Value::String(text.to_owned()));
-        Self { fields }
+        Self::field("summary", Value::String(text.to_owned()))
     }
 
     #[must_use]
     pub fn content(field_id: &str, doc: Option<Value>) -> Self {
-        let mut fields = serde_json::Map::new();
-        fields.insert(field_id.to_owned(), doc.unwrap_or(Value::Null));
-        Self { fields }
+        Self::field(field_id, doc.unwrap_or(Value::Null))
+    }
+
+    #[must_use]
+    pub fn field(field_id: &str, value: Value) -> Self {
+        Self {
+            fields: serde_json::Map::from_iter([(field_id.to_owned(), value)]),
+            update: serde_json::Map::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn add_label(label: &str) -> Self {
+        Self::operation("labels", serde_json::json!({ "add": label }))
+    }
+
+    #[must_use]
+    pub fn remove_label(label: &str) -> Self {
+        Self::operation("labels", serde_json::json!({ "remove": label }))
+    }
+
+    #[must_use]
+    pub fn clear_parent() -> Self {
+        Self::operation("parent", serde_json::json!({ "set": { "none": true } }))
+    }
+
+    fn operation(field_id: &str, operation: Value) -> Self {
+        Self {
+            fields: serde_json::Map::new(),
+            update: serde_json::Map::from_iter([(
+                field_id.to_owned(),
+                Value::Array(vec![operation]),
+            )]),
+        }
     }
 
     #[must_use]
     pub fn body(&self) -> Value {
-        serde_json::json!({ "fields": self.fields })
+        let mut body = serde_json::Map::new();
+        for (name, members) in [("fields", &self.fields), ("update", &self.update)] {
+            if !members.is_empty() {
+                body.insert(name.to_owned(), Value::Object(members.clone()));
+            }
+        }
+        Value::Object(body)
     }
 }
 

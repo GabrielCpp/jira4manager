@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    Credentials, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
-    NoSuchHost, Scope, Site, Token, client_resolving_with, default_client,
+    AllowedValue, AssignableIn, Credentials, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi,
+    JiraError, LoopbackHttp, NoSuchHost, Scope, Site, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -408,6 +408,82 @@ async fn read_issue_decodes_the_edit_screen_in_the_order_jira_keyed_it() {
     assert_eq!(issue.fields.values["duedate"], json!("2026-12-03"));
     assert_eq!(issue.fields.values["labels"], json!([]));
     assert!(issue.fields.values.contains_key("customfield_10020"));
+}
+
+#[tokio::test]
+async fn read_issue_keeps_the_choices_and_the_operations_of_each_edit_field() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/SCRUM-2"))
+        .respond_with(json_answer("issues/read-issue-editmeta-sandbox.json"))
+        .mount(&server)
+        .await;
+
+    let issue = client_for(&server).read_issue("SCRUM-2").await.unwrap();
+
+    let field = |id: &str| {
+        issue
+            .editmeta
+            .fields
+            .iter()
+            .find(|field| field.id == id)
+            .unwrap()
+    };
+    let labels: Vec<&str> = field("priority")
+        .allowed_values
+        .iter()
+        .map(AllowedValue::label)
+        .collect();
+    assert_eq!(labels.len(), 5);
+    assert_eq!(
+        field("customfield_10021").operations,
+        ["add", "set", "remove"]
+    );
+    assert_eq!(field("assignee").allowed_values, vec![]);
+    assert_eq!(field("assignee").operations, ["set"]);
+    assert_eq!(field("issuetype").operations, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn each_property_edit_is_one_field_or_one_operation() {
+    let cases = [
+        (
+            IssueEdit::field("priority", json!({"id": "2"})),
+            json!({"fields": {"priority": {"id": "2"}}}),
+        ),
+        (
+            IssueEdit::field("assignee", Value::Null),
+            json!({"fields": {"assignee": null}}),
+        ),
+        (
+            IssueEdit::add_label("bug"),
+            json!({"update": {"labels": [{"add": "bug"}]}}),
+        ),
+        (
+            IssueEdit::remove_label("triaged"),
+            json!({"update": {"labels": [{"remove": "triaged"}]}}),
+        ),
+        (
+            IssueEdit::clear_parent(),
+            json!({"update": {"parent": [{"set": {"none": true}}]}}),
+        ),
+    ];
+    for (edit, body) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/rest/api/3/issue/CASE-3"))
+            .and(body_json(body.clone()))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let edited = client_for(&server).edit_issue("CASE-3", &edit).await;
+
+        assert_eq!(edited, Ok(()), "{body}");
+        let seen = server.received_requests().await.unwrap();
+        assert_eq!(seen[0].url.query(), None);
+    }
 }
 
 #[tokio::test]
@@ -1634,7 +1710,7 @@ async fn assignable_people_ask_for_the_project_and_leave_out_text_when_none_is_t
         .await;
 
     let people = client_for(&server)
-        .assignable_people("CASE", None)
+        .assignable_people(AssignableIn::Project("CASE"), None)
         .await
         .unwrap();
 
@@ -1667,7 +1743,7 @@ async fn assignable_people_and_the_site_search_carry_the_typed_text() {
     let jira = client_for(&server);
 
     assert_eq!(
-        jira.assignable_people("CASE", Some("da na"))
+        jira.assignable_people(AssignableIn::Project("CASE"), Some("da na"))
             .await
             .unwrap()
             .len(),
@@ -1677,6 +1753,28 @@ async fn assignable_people_and_the_site_search_carry_the_typed_text() {
         jira.find_people("Dana").await.unwrap()[1].display_name,
         "Dana Lee"
     );
+}
+
+#[tokio::test]
+async fn assignable_people_of_an_issue_name_the_issue_and_no_project() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/assignable/search"))
+        .and(query_param("issueKey", "CASE-3"))
+        .and(query_param("query", "an"))
+        .respond_with(json_answer("session/assignable-people.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let people = client_for(&server)
+        .assignable_people(AssignableIn::Issue("CASE-3"), Some("an"))
+        .await
+        .unwrap();
+
+    assert_eq!(people.len(), 2);
+    let sent = server.received_requests().await.unwrap();
+    assert!(!sent[0].url.query().unwrap().contains("project="));
 }
 
 #[tokio::test]

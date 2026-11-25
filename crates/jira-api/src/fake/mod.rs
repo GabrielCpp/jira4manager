@@ -12,7 +12,7 @@ use crate::model::{
     IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, Sprint, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
-use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
+use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
 pub mod descriptions;
 pub mod http;
@@ -547,14 +547,18 @@ impl JiraApi for FakeJira {
 
     async fn assignable_people(
         &self,
-        project_key: &str,
+        scope: AssignableIn<'_>,
         query: Option<&str>,
     ) -> Result<Vec<Person>, JiraError> {
+        let (project, issue, target) = match scope {
+            AssignableIn::Project(key) => (Some(key), None, key),
+            AssignableIn::Issue(key) => (None, Some(key), key),
+        };
         self.typed(
             Call::AssignablePeople,
-            project_key,
+            target,
             query.unwrap_or_default(),
-            |w| w.assignable_people(project_key, query),
+            |w| w.assignable_for(project, issue, query),
         )
         .await
     }
