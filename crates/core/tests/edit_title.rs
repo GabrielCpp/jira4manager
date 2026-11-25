@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{RowView, Screen, TitleControl};
+use j4m_core::snapshot::{PaneBody, PropertiesView, RowView, Screen, TitleControl};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::Call;
-use serde_json::json;
-use support::{pane_view, rate_limited, requests_of, row_view, select, signed_in};
+use jira_api::fake::{Call, FakeJira};
+use serde_json::{Map, Value, json};
+use support::{
+    group_names, pane_view, rate_limited, ready_with, requests_of, row_keys, row_view, select,
+    signed_in,
+};
 
 const KEY: &str = "CASE-3";
 const NEW: &str = "Fix login page";
@@ -22,6 +25,44 @@ fn ready() -> CoreHarness {
     harness.advance(Duration::from_secs(3));
     select(&harness, KEY);
     harness
+}
+
+fn ready_with_every_property() -> CoreHarness {
+    let jira = FakeJira::mockup_world();
+    jira.with_world(|world| {
+        let epic = world.add_issue("CASE", "Epic", "Intake", "To Do", "Medium");
+        world.add_person("ada-1", "Ada Probe");
+        let story = world.issue_mut(KEY).unwrap();
+        story.issue_type = "Story".to_owned();
+        story.assignee = Some("ada-1".to_owned());
+        story.parent = Some(epic);
+        story.labels = vec!["audit".to_owned(), "intake".to_owned()];
+        story.extra.insert(
+            "cf[Sprint]".to_owned(),
+            json!([{"id": 14, "name": "Sprint 14", "state": "active", "boardId": 1}]),
+        );
+    });
+    let harness = ready_with(jira);
+    select(&harness, KEY);
+    harness
+}
+
+fn properties(harness: &CoreHarness) -> PropertiesView {
+    match pane_view(harness).body {
+        PaneBody::Shown { properties, .. } => properties,
+        other => panic!("expected the loaded pane, got {other:?}"),
+    }
+}
+
+fn fields_but_title_and_time(harness: &CoreHarness) -> Map<String, Value> {
+    let answer = harness
+        .jira
+        .with_world(|world| world.read_issue(KEY, Some("*all"), None))
+        .unwrap();
+    let mut fields = answer.body["fields"].as_object().unwrap().clone();
+    fields.remove("summary");
+    fields.remove("updated");
+    fields
 }
 
 fn save(harness: &CoreHarness, key: &str, text: &str) {
@@ -93,8 +134,14 @@ fn fail_times(harness: &CoreHarness, call: Call, times: usize, error: &JiraError
 
 #[test]
 fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
-    let harness = ready();
+    let harness = ready_with_every_property();
     let before = row(&harness);
+    let groups = group_names(&harness);
+    let keys = row_keys(&harness);
+    let shown = properties(&harness);
+    let held_in_jira = fields_but_title_and_time(&harness);
+    assert!(before.assignee.is_some() && before.epic.is_some());
+    assert_eq!(before.labels.len(), 2);
     let searches = count(&harness, Call::Search);
 
     save(&harness, KEY, &format!("  {NEW}  "));
@@ -109,10 +156,14 @@ fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
             ..before
         }
     );
+    assert_eq!(group_names(&harness), groups);
+    assert_eq!(row_keys(&harness), keys);
+    assert_eq!(properties(&harness), shown);
+    assert_eq!(fields_but_title_and_time(&harness), held_in_jira);
     let edits = requests_of(&harness, Call::EditIssue);
     assert_eq!(edits.len(), 1);
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&edits[0].detail).unwrap(),
+        serde_json::from_str::<Value>(&edits[0].detail).unwrap(),
         json!({"fields": {"summary": NEW}})
     );
     assert_eq!(count(&harness, Call::ReadSummary), 1);
