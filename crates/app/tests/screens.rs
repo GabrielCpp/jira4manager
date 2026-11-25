@@ -566,6 +566,11 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                     theme.muted_foreground,
                 ),
                 (
+                    "detail line under a highlighted picker row",
+                    quiet_text(true, app),
+                    theme.accent,
+                ),
+                (
                     "foreground on the selected row",
                     theme.foreground,
                     selected_tint(app),

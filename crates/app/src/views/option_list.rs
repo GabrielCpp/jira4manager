@@ -15,8 +15,8 @@ use crate::strings;
 use crate::views::send;
 use crate::views::shell::Shell;
 use crate::widgets::{
-    button, highlight_frame, list_moves, note, popover_panel, region, select_option, text_input,
-    tick_glyph,
+    button, highlight_frame, list_moves, note, popover_panel, quiet_text, region, select_option,
+    text_input, tick_glyph,
 };
 
 pub struct ListActions {
@@ -155,7 +155,7 @@ fn option_row(
                 .pb_1()
                 .text_xs()
                 .cursor_pointer()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(quiet_text(option.highlighted, cx))
                 .on_click(move |_, _, _| click.send(choose.clone()))
                 .child(detail.clone()),
         );
