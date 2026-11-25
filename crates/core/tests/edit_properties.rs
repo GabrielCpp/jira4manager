@@ -12,7 +12,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, labelled_world};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios, status_400};
+use jira_api::fake::{Call, FakeJira, descriptions, scenarios, status_400};
 use serde_json::{Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, just_under, message_text,
@@ -1191,4 +1191,26 @@ fn a_refresh_with_a_failed_types_read_keeps_the_known_epic_types() {
 
     assert_eq!(list_labels(&harness), epic_rows());
     assert_eq!(count(&harness, Call::CreatableTypes), 0);
+}
+
+#[test]
+fn an_unsupported_description_is_neither_sent_nor_altered_by_a_property_edit() {
+    let jira = world();
+    scenarios::with_rich_description(
+        &jira,
+        KEY,
+        descriptions::document("panel_table_image").unwrap(),
+    );
+    let harness = open(jira, KEY);
+    let description = stored(&harness, KEY, "description");
+
+    pick(&harness, "Priority", "Low");
+    done(&harness, "Priority");
+    open_field(&harness, "Labels");
+    choose(&harness, "bug");
+    done(&harness, "Labels");
+
+    assert_eq!(bodies(&harness).len(), 2);
+    assert_one_property_each(&harness);
+    assert_eq!(stored(&harness, KEY, "description"), description);
 }
