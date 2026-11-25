@@ -75,7 +75,10 @@ fn ended(harness: &CoreHarness) {
 
 fn signed_out_quietly(harness: &CoreHarness) {
     harness.settle_until(|_| matches!(harness.snapshot().screen, Screen::SignIn(_)));
-    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+    let Screen::SignIn(sign_in) = harness.snapshot().screen else {
+        panic!("the session did not end");
+    };
+    assert_eq!(sign_in.error.as_deref(), Some(copy::TOKEN_STOPPED));
     assert_eq!(message_text(harness), None);
     assert_no_token(harness);
 }
