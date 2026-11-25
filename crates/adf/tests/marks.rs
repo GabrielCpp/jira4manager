@@ -4,7 +4,7 @@ mod support;
 
 use adf::{from_markdown, to_markdown};
 use serde_json::{Value, json};
-use support::{marked, parts_doc, text};
+use support::{hard_break, marked, parts_doc, text};
 
 fn normalised(document: &Value) -> Vec<(String, Vec<String>)> {
     let mut found: Vec<(String, Vec<String>)> = Vec::new();
@@ -31,17 +31,34 @@ fn normalised(document: &Value) -> Vec<(String, Vec<String>)> {
     found
 }
 
+fn assert_marks_read_back_over_blanks(paragraphs: Vec<Vec<Value>>) {
+    assert_marks_read_back_as(paragraphs.into_iter().map(|parts| {
+        let expected = parts
+            .iter()
+            .map(|part| match part["text"].as_str() {
+                Some(value) if value.trim().is_empty() => text(value),
+                _ => part.clone(),
+            })
+            .collect();
+        (parts, expected)
+    }));
+}
+
 fn assert_marks_read_back(paragraphs: impl IntoIterator<Item = Vec<Value>>) {
+    assert_marks_read_back_as(paragraphs.into_iter().map(|parts| (parts.clone(), parts)));
+}
+
+fn assert_marks_read_back_as(pairs: impl IntoIterator<Item = (Vec<Value>, Vec<Value>)>) {
     let mut count = 0;
     let mut changed = Vec::new();
-    for parts in paragraphs {
+    for (parts, expected) in pairs {
         let document = parts_doc(parts);
         let written = to_markdown(Some(&document)).unwrap();
         let read = from_markdown(&written).unwrap();
         count += 1;
         if read["content"].as_array().unwrap().len() != 1
             || read["content"][0]["type"] != "paragraph"
-            || normalised(&read) != normalised(&document)
+            || normalised(&read) != normalised(&parts_doc(expected))
         {
             changed.push(format!("{written:?} from {document}"));
         }
@@ -159,4 +176,26 @@ fn marks_beside_letters_of_every_class_read_back() {
     ];
     let sets: [&[&str]; 4] = [&[], &["strong"], &["strike", "em"], &["link"]];
     assert_marks_read_back(between(runs(&sets, &bodies, 2)));
+}
+
+#[test]
+fn a_mark_closes_at_a_hard_break_that_blank_text_follows() {
+    let blank = ["\n", " ", "\u{a0}"];
+    let mut paragraphs = Vec::new();
+    for marks in [&["strong"][..], &["em"], &["strike"], &["strong", "em"]] {
+        for blank in blank {
+            paragraphs.push(vec![
+                marked("(a)", marks),
+                hard_break(),
+                marked(blank, marks),
+            ]);
+            paragraphs.push(vec![
+                marked("a", marks),
+                hard_break(),
+                marked(blank, marks),
+                text("b"),
+            ]);
+        }
+    }
+    assert_marks_read_back_over_blanks(paragraphs);
 }

@@ -286,7 +286,9 @@ impl Writer {
 
     fn hard_break(&mut self, plain: bool, after: Option<&Piece<'_>>) {
         match after {
-            Some(Piece::Text { marks, .. }) => self.close_until(marks),
+            Some(Piece::Text { text, marks, .. }) if !text.trim().is_empty() => {
+                self.close_until(marks);
+            }
             _ => self.close_until(&[]),
         }
         self.encode_trailing_space();
