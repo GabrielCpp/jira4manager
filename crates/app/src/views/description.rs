@@ -61,7 +61,11 @@ impl Reveal {
             return false;
         };
         let view = self.scroll.bounds();
-        let shift = if control.top() < view.top() {
+        let tall = control.size.height > view.size.height;
+        if tall && control.intersects(&view) {
+            return false;
+        }
+        let shift = if tall || control.top() < view.top() {
             view.top() - control.top()
         } else if control.bottom() > view.bottom() {
             view.bottom() - control.bottom()

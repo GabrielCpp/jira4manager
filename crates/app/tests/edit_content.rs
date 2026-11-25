@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use adf::{from_markdown, to_markdown};
-use gpui::{Role, TestAppContext};
+use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use serde_json::{Value, json};
@@ -322,6 +322,97 @@ fn a_keyboard_press_on_the_preview_tab_keeps_focus_on_the_tab(cx: &mut TestAppCo
 
     assert!(ui.node(PREVIEW_TAB).selected);
     assert_eq!(ui.focused_id().as_deref(), Some(PREVIEW_TAB));
+}
+
+fn assert_the_long_preview_starts_in_view(ui: &mut Ui<'_>) {
+    let main = ui.bounds("pane-main");
+    let preview = ui.bounds(PREVIEW);
+    assert!(preview.size.height > main.size.height, "{preview:?}");
+    for id in [PREVIEW_TAB, "description-preview-block-0"] {
+        let found = ui.bounds(id);
+        assert!(
+            found.top() >= main.top() && found.top() < main.bottom(),
+            "{id} left the view: {found:?} in {main:?}"
+        );
+    }
+}
+
+fn scroll_the_pane(ui: &mut Ui<'_>, by: f32) {
+    let position = ui.bounds("pane-main").center();
+    ui.cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..ScrollEvent::default()
+    });
+    ui.settle();
+}
+
+#[gpui::test]
+fn a_pointer_press_on_preview_keeps_the_start_of_a_long_text_in_view(cx: &mut TestAppContext) {
+    let fake = seeded("twenty_thousand_characters");
+    let mut ui = opened(cx, &fake);
+    ui.open_editor(DESCRIPTION);
+
+    ui.pointer_click_id(PREVIEW_TAB);
+
+    assert_eq!(ui.focused_id().as_deref(), Some(PREVIEW));
+    assert_the_long_preview_starts_in_view(&mut ui);
+}
+
+#[gpui::test]
+fn tab_onto_a_long_preview_keeps_its_start_in_view(cx: &mut TestAppContext) {
+    let fake = seeded("twenty_thousand_characters");
+    let mut ui = opened(cx, &fake);
+    ui.open_editor(DESCRIPTION);
+    ui.tab_to(PREVIEW_TAB);
+    ui.activate("enter");
+
+    ui.press("tab");
+
+    assert_eq!(ui.focused_id().as_deref(), Some(PREVIEW));
+    assert_the_long_preview_starts_in_view(&mut ui);
+}
+
+#[gpui::test]
+fn focus_moving_onto_a_long_preview_on_screen_does_not_scroll_it(cx: &mut TestAppContext) {
+    let fake = seeded("twenty_thousand_characters");
+    let mut ui = opened(cx, &fake);
+    ui.open_editor(DESCRIPTION);
+    ui.tab_to(PREVIEW_TAB);
+    ui.activate("enter");
+    scroll_the_pane(&mut ui, -1000.);
+    let read = ui.bounds(PREVIEW);
+    assert!(read.top() < ui.bounds("pane-main").top(), "{read:?}");
+
+    ui.pointer_click_id("pane-main");
+
+    assert_eq!(ui.focused_id().as_deref(), Some(PREVIEW));
+    assert_eq!(ui.bounds(PREVIEW), read);
+
+    ui.tab_to(CANCEL);
+    let end = ui.bounds(PREVIEW);
+    assert_ne!(end, read);
+    ui.press("shift-tab");
+    assert_eq!(ui.focused_id().as_deref(), Some(PREVIEW));
+    assert_eq!(ui.bounds(PREVIEW), end);
+}
+
+#[gpui::test]
+fn a_long_preview_below_the_view_shows_its_start_when_focused(cx: &mut TestAppContext) {
+    let story = story(STORY, "large", "twenty_thousand_characters");
+    let tab = format!("{}-editor-preview-tab", story.prefix);
+    let preview = format!("{}-editor-preview", story.prefix);
+    let mut ui = opened(cx, &story.fake);
+    ui.open_editor(&story.prefix);
+    ui.click(&tab);
+    ui.focus_node(&tab);
+    scroll_the_pane(&mut ui, 1_000_000.);
+    let main = ui.bounds("pane-main");
+    assert!(ui.bounds(&preview).top() >= main.bottom());
+
+    ui.focus_node(&preview);
+
+    assert_eq!(ui.bounds(&preview).top(), main.top());
 }
 
 #[gpui::test]
