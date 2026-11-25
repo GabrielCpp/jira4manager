@@ -9,7 +9,7 @@ use jira_api::{AllowedValue, EditField, FieldSchema};
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen, without_edit_field};
 use support::{
-    LIST_SEARCH, Setup, THEMES, Ui, created, edit_stored, line_input, list_labels, list_rows,
+    LIST_SEARCH, Setup, THEMES, Ui, created, edit_stored, line_input, list_labels, list_rows, none,
     open_property, pick_row, retype_line, reveal_empty_fields, save_line, screen_field,
     stored_field, theme, value_button,
 };
@@ -1214,6 +1214,99 @@ fn the_keyboard_stays_on_the_status_picker_when_its_focused_control_leaves(
 
     ui.press("escape");
     assert_keys_reach_the_list(&mut ui, "after the status picker changed");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Closing {
+    List,
+    Input,
+}
+
+impl Closing {
+    fn open(self, ui: &mut Ui<'_>, points: &str) -> Intent {
+        match self {
+            Self::List => {
+                open_property(ui, "priority");
+                Intent::ClosePropertyControl
+            }
+            Self::Input => {
+                open_property(ui, points);
+                Intent::CancelProperty {
+                    key: "CASE-2".to_owned(),
+                    field: points.to_owned(),
+                }
+            }
+        }
+    }
+
+    fn value(self, points: &str) -> String {
+        match self {
+            Self::List => value_button("priority"),
+            Self::Input => value_button(points),
+        }
+    }
+}
+
+#[gpui::test]
+fn a_closed_control_leaves_the_keyboard_with_whatever_claimed_it_before_a_draw(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let points = screen_field(&fake, "CASE-2", "Story Points");
+    let key = || "CASE-2".to_owned();
+    let claims = [
+        (
+            "pane-title-field",
+            Intent::StartTitleEdit { key: key() },
+            Intent::CancelTitleEdit { key: key() },
+        ),
+        (
+            "description-editor-field",
+            Intent::StartContentEdit {
+                key: key(),
+                field: "description".to_owned(),
+            },
+            Intent::CancelContentEdit {
+                key: key(),
+                field: "description".to_owned(),
+            },
+        ),
+        ("create-summary", Intent::OpenCreate, Intent::CloseCreate),
+    ];
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-2");
+    for closing in [Closing::List, Closing::Input] {
+        for (claimant, claim, release) in claims.clone() {
+            let at = format!("{closing:?} then {claimant}");
+            let close = closing.open(&mut ui, &points);
+
+            ui.apply_before_a_draw([close, claim]);
+
+            assert!(ui.has(claimant), "{at}");
+            assert_eq!(ui.focused_id().as_deref(), Some(claimant), "{at}");
+            ui.rig.handle.send(release);
+            ui.settle();
+            assert!(!ui.has(claimant), "{at}");
+        }
+    }
+    none(ui.edit_bodies());
+}
+
+#[gpui::test]
+fn a_closed_control_gets_the_keyboard_back_when_nothing_else_claims_it_before_a_draw(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let points = screen_field(&fake, "CASE-2", "Story Points");
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-2");
+    for closing in [Closing::List, Closing::Input] {
+        let close = closing.open(&mut ui, &points);
+
+        ui.apply_before_a_draw([close, Intent::ToggleShowDone]);
+
+        assert_eq!(ui.focused_id(), Some(closing.value(&points)), "{closing:?}");
+    }
 }
 
 fn assert_nodes(ui: &mut Ui<'_>, expected: &[(&str, Role, Option<&str>)]) {

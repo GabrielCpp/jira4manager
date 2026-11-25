@@ -24,7 +24,7 @@ use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold,
     StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, requests_of, start_core,
 };
-use j4m_core::{Config, CoreHandle, View};
+use j4m_core::{Config, CoreHandle, Intent, View};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, descriptions, scenarios};
 use serde_json::{Value, json};
@@ -341,6 +341,29 @@ impl Ui<'_> {
         while !self.has(id) && Instant::now() < deadline {
             self.settle();
         }
+    }
+
+    pub fn apply_before_a_draw(&mut self, intents: impl IntoIterator<Item = Intent>) {
+        let snapshots = self.rig.handle.snapshots();
+        let mut sent = 0;
+        for intent in intents {
+            self.rig.handle.send(intent);
+            sent += 1;
+        }
+        self.rig.quiet();
+        let shell = self.shell.clone();
+        let applied = self.cx.update(|window, app| {
+            shell.update(app, |shell, cx| {
+                let mut applied = 0;
+                while let Ok(snapshot) = snapshots.try_recv() {
+                    shell.apply(snapshot, window, cx);
+                    applied += 1;
+                }
+                applied
+            })
+        });
+        assert!(applied >= sent, "{applied} snapshots for {sent} intents");
+        self.settle();
     }
 
     pub fn redraw(&mut self) {

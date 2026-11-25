@@ -826,7 +826,7 @@ impl Shell {
         }
     }
 
-    fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let entering_main = matches!(snapshot.screen, Screen::Main(_))
             && !matches!(self.snapshot.screen, Screen::Main(_));
         let pane_was_open = self.pane_open();
@@ -1431,7 +1431,9 @@ impl Render for Shell {
             .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
         let value_after_frame = self.properties.has_due_focus().then(|| {
             after_prepaint(&shell, |shell, window, cx| {
-                shell.properties.focus_due(&shell.list_focus, window, cx);
+                shell
+                    .properties
+                    .focus_due(&shell.focus, &shell.list_focus, window, cx);
             })
         });
         let reveal_after_frame = self

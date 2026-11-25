@@ -47,12 +47,17 @@ pub fn open_list(pane: Option<&PaneView>) -> Option<&ListView> {
     properties(pane?)?.list.as_deref()
 }
 
+struct DueFocus {
+    value: String,
+    holder: Option<FocusHandle>,
+}
+
 pub struct PropertyControls {
     pub search: InlineInput<(String, String)>,
     pub line: InlineInput<(u64, String)>,
     pub reveal: Reveal,
     pub status_focus: FocusHandle,
-    value_due: Option<String>,
+    value_due: Option<DueFocus>,
 }
 
 impl PropertyControls {
@@ -119,7 +124,10 @@ impl PropertyControls {
             .map(|(_, field)| field)
             .or_else(|| input_closed.filter(|_| in_input).map(|(_, field)| field));
         if let Some(field) = left {
-            self.value_due = Some(issue_properties::value_id(&field));
+            self.value_due = Some(DueFocus {
+                value: issue_properties::value_id(&field),
+                holder: window.focused(cx),
+            });
         }
     }
 
@@ -130,12 +138,16 @@ impl PropertyControls {
 
     pub fn focus_due(
         &mut self,
+        nowhere: &FocusHandle,
         fallback: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
-        if let Some(id) = self.value_due.take()
-            && !a11y::focus(&id, window, cx)
+        if let Some(due) = self.value_due.take()
+            && window
+                .focused(cx)
+                .is_none_or(|now| now == *nowhere || Some(&now) == due.holder.as_ref())
+            && !a11y::focus(&due.value, window, cx)
         {
             window.focus(fallback, cx);
         }
