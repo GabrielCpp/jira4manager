@@ -2182,3 +2182,33 @@ async fn read_content_a_429_is_sent_once_and_returned_with_its_wait() {
     );
     assert_eq!(count(&server).await, 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let answers = [
+        jira.project_boards("CASE").await.map(|_| ()),
+        jira.assignable_people(AssignableIn::Issue("CASE-3"), None)
+            .await
+            .map(|_| ()),
+        jira.find_people("an").await.map(|_| ()),
+        jira.labels(None).await.map(|_| ()),
+        jira.board_sprints(1).await.map(|_| ()),
+    ];
+
+    for answer in answers {
+        assert_eq!(
+            answer.unwrap_err(),
+            JiraError::RateLimited {
+                retry_after: Some(2)
+            }
+        );
+    }
+    assert_eq!(count(&server).await, 5);
+}

@@ -185,6 +185,87 @@ fn a_401_on_the_create_returns_to_sign_in_and_the_token_is_nowhere_in_the_snapsh
     assert!(!format!("{:?}", harness.published()).contains(TEST_TOKEN));
 }
 
+fn open_assignees(harness: &CoreHarness) {
+    open_on_task(harness);
+    harness.send(Intent::OpenCreateList {
+        id: "assignee".to_owned(),
+    });
+    harness.settle();
+}
+
+#[test]
+fn a_429_on_a_picker_read_is_waited_out_past_the_answer_limit_and_the_rows_follow() {
+    let harness = signed_in();
+    harness
+        .jira
+        .fail_next(Call::AssignablePeople, rate_limited(Some(30)));
+
+    open_assignees(&harness);
+    harness.advance(Duration::from_secs(29));
+    assert!(dialog(&harness).list.unwrap().loading);
+    harness.advance(Duration::from_secs(2));
+
+    let list = dialog(&harness).list.unwrap();
+    assert_eq!(list.error, None);
+    assert!(list.rows.len() > 1);
+    assert_eq!(requests_of(&harness, Call::AssignablePeople).len(), 2);
+}
+
+#[test]
+fn a_picker_read_refused_four_times_shows_the_failure_and_asks_no_fifth_time() {
+    let harness = signed_in();
+    for _ in 0..5 {
+        harness
+            .jira
+            .fail_next(Call::AssignablePeople, rate_limited(Some(1)));
+    }
+
+    open_assignees(&harness);
+    for _ in 0..5 {
+        harness.advance(Duration::from_secs(10));
+    }
+
+    let list = dialog(&harness).list.unwrap();
+    assert_eq!(list.error.as_deref(), Some("Jira answered 429."));
+    assert_eq!(requests_of(&harness, Call::AssignablePeople).len(), 4);
+}
+
+#[test]
+fn the_waits_of_an_epic_picker_read_grow_between_its_attempts() {
+    let harness = signed_in();
+    open_on_task(&harness);
+    for _ in 0..2 {
+        harness
+            .jira
+            .fail_next(Call::SearchOpenEpics, rate_limited(Some(1)));
+    }
+    let epics = || requests_of(&harness, Call::SearchOpenEpics).len();
+
+    harness.send(Intent::OpenCreateList {
+        id: "parent".to_owned(),
+    });
+    harness.settle();
+    harness.advance(Duration::from_secs(2));
+    assert_eq!(epics(), 2);
+    harness.advance(Duration::from_secs(1));
+    assert_eq!(epics(), 2);
+    harness.advance(Duration::from_secs(2));
+
+    assert_eq!(epics(), 3);
+    assert_eq!(dialog(&harness).list.unwrap().error, None);
+}
+
+#[test]
+fn a_429_on_the_board_read_behind_the_dialog_is_retried() {
+    let harness = signed_in();
+    harness.jira.fail_next(Call::Boards, rate_limited(Some(1)));
+
+    open_on_task(&harness);
+    harness.advance(Duration::from_secs(10));
+
+    assert_eq!(requests_of(&harness, Call::Boards).len(), 2);
+}
+
 #[test]
 fn the_dialog_reads_one_screen_per_chosen_type_the_boards_once_and_sends_one_create() {
     let harness = ready_with(jira_api::fake::FakeJira::mockup_world());

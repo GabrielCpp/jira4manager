@@ -524,8 +524,9 @@ impl Executor {
             } => {
                 let (boards, statuses) = match self.api() {
                     Ok(api) => {
+                        let boards = || api.project_boards(&project);
                         futures::join!(
-                            self.race(api.project_boards(&project)),
+                            self.with_wait(Backoff::Growing, boards),
                             self.race(api.project_statuses(&project)),
                         )
                     }
@@ -541,7 +542,7 @@ impl Executor {
             Cmd::LoadPicks { epoch, owner, read } => {
                 let serial = read.serial;
                 let result = match self.api() {
-                    Ok(api) => self.race(self.read_picks(&api, read.what)).await,
+                    Ok(api) => self.read_picks(&api, read.what).await,
                     Err(error) => Err(error),
                 };
                 self.send(Msg::PicksLoaded {
@@ -737,7 +738,7 @@ impl Executor {
             return Ok(epics);
         }
         let query = IssueQuery::new(project, epic_types, Scope::Epics);
-        for epic in self.search_all(api, &query).await? {
+        for epic in self.search_all(api, &query, Backoff::AsAsked).await? {
             epics.insert(epic.key, epic.fields.summary);
         }
         Ok(epics)
@@ -747,11 +748,13 @@ impl Executor {
         &self,
         api: &Arc<dyn JiraApi>,
         query: &IssueQuery,
+        backoff: Backoff,
     ) -> Result<Vec<IssueRow>, JiraError> {
         let mut rows = Vec::new();
         let mut token: Option<String> = None;
         for _ in 0..EPIC_PAGES {
-            let page = self.search_with_wait(api, query, token.as_deref()).await?;
+            let read = || api.search_page(query, token.as_deref());
+            let page = self.with_wait(backoff, read).await?;
             let more = page.continues();
             let next = page.next_page_token;
             rows.extend(page.issues);
@@ -777,20 +780,29 @@ impl Executor {
                 let scope = issue
                     .as_deref()
                     .map_or(AssignableIn::Project(&project), AssignableIn::Issue);
-                people_picks(&api.assignable_people(scope, text.as_deref()).await?)
+                let read = || api.assignable_people(scope, text.as_deref());
+                people_picks(&self.with_wait(Backoff::Growing, read).await?)
             }
-            PickWhat::People { text } => people_picks(&api.find_people(&text).await?),
-            PickWhat::Labels { prefix } => label_picks(&api.labels(prefix.as_deref()).await?),
+            PickWhat::People { text } => {
+                let read = || api.find_people(&text);
+                people_picks(&self.with_wait(Backoff::Growing, read).await?)
+            }
+            PickWhat::Labels { prefix } => {
+                let read = || api.labels(prefix.as_deref());
+                label_picks(&self.with_wait(Backoff::Growing, read).await?)
+            }
             PickWhat::Epics { project, types } => {
                 let query = IssueQuery::new(&project, &types, Scope::OpenEpics);
-                epic_picks(&self.search_all(api, &query).await?)
+                epic_picks(&self.search_all(api, &query, Backoff::Growing).await?)
             }
             PickWhat::Sprints { project } => {
-                let boards = api.project_boards(&project).await?;
+                let read = || api.project_boards(&project);
+                let boards = self.with_wait(Backoff::Growing, read).await?;
                 let Some(board) = boards.first().filter(|board| board.kind == "scrum") else {
                     return Ok(PickAnswer::NoBoard);
                 };
-                match api.board_sprints(board.id).await {
+                let read = || api.board_sprints(board.id);
+                match self.with_wait(Backoff::Growing, read).await {
                     Ok(sprints) => sprint_picks(&sprints),
                     Err(error) if error.status_code() == Some(400) => {
                         return Ok(PickAnswer::NoBoard);

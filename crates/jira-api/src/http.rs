@@ -156,9 +156,24 @@ impl HttpJira {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, JiraError> {
-        let response = self
-            .send(Method::GET, path, query, None, Retry::Safe)
-            .await?;
+        self.get(path, query, Retry::Safe).await
+    }
+
+    async fn read_once<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, JiraError> {
+        self.get(path, query, Retry::Never).await
+    }
+
+    async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        retry: Retry,
+    ) -> Result<T, JiraError> {
+        let response = self.send(Method::GET, path, query, None, retry).await?;
         decode(response).await
     }
 
@@ -319,7 +334,7 @@ impl JiraApi for HttpJira {
 
     async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
         let page: BoardsPage = self
-            .read(
+            .read_once(
                 "/rest/agile/1.0/board",
                 &[("projectKeyOrId", project_key.to_owned())],
             )
@@ -343,12 +358,12 @@ impl JiraApi for HttpJira {
         if let Some(text) = query {
             params.push(("query", text.to_owned()));
         }
-        self.read("/rest/api/3/user/assignable/search", &params)
+        self.read_once("/rest/api/3/user/assignable/search", &params)
             .await
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {
-        self.read(
+        self.read_once(
             "/rest/api/3/user/search",
             &[
                 ("query", query.to_owned()),
@@ -366,13 +381,13 @@ impl JiraApi for HttpJira {
             ],
             None => vec![("maxResults", LABEL_PAGE_SIZE.to_string())],
         };
-        let page: LabelPage = self.read("/rest/api/3/label", &params).await?;
+        let page: LabelPage = self.read_once("/rest/api/3/label", &params).await?;
         Ok(page.values)
     }
 
     async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
         let page: SprintPage = self
-            .read(
+            .read_once(
                 &format!("/rest/agile/1.0/board/{board_id}/sprint"),
                 &[("state", "active,future".to_owned())],
             )
