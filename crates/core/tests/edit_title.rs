@@ -33,7 +33,7 @@ fn ready_with_every_property() -> CoreHarness {
         let epic = world.add_issue("CASE", "Epic", "Intake", "To Do", "Medium");
         world.add_person("ada-1", "Ada Probe");
         let story = world.issue_mut(KEY).unwrap();
-        story.issue_type = "Story".to_owned();
+        "Story".clone_into(&mut story.issue_type);
         story.assignee = Some("ada-1".to_owned());
         story.parent = Some(epic);
         story.labels = vec!["audit".to_owned(), "intake".to_owned()];
