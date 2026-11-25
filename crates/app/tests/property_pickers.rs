@@ -533,7 +533,7 @@ fn assert_no_epic_chips(ui: &mut Ui<'_>) {
 }
 
 #[gpui::test]
-fn no_epic_removes_the_chip_at_once_and_sends_a_parent_none_update(cx: &mut TestAppContext) {
+fn no_epic_removes_the_chip_at_once_and_sends_a_null_parent_field(cx: &mut TestAppContext) {
     let (fake, epic) = under_an_epic();
     let mut ui = opened(cx, &fake, KEY);
     assert_epic_chips(&mut ui, &epic);
