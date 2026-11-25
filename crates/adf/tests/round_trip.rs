@@ -72,6 +72,94 @@ fn assert_identical(name: &str, document: &Value) {
         Some(document.clone()),
         "{name}: {written:?}"
     );
+    assert_survives_an_edit_in_each_block(name, document);
+}
+
+fn writes_inline_content(node: &Value) -> bool {
+    let kind = node["type"].as_str().unwrap_or_default();
+    matches!(kind, "paragraph" | "heading" | "taskItem" | "codeBlock")
+        && node["content"]
+            .as_array()
+            .is_some_and(|held| !held.is_empty())
+}
+
+fn edit_block(node: &mut Value, wanted: usize, seen: &mut usize) -> bool {
+    let found = writes_inline_content(node);
+    let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    if !found {
+        return content
+            .iter_mut()
+            .any(|child| edit_block(child, wanted, seen));
+    }
+    *seen += 1;
+    if *seen <= wanted {
+        return false;
+    }
+    match content.last_mut() {
+        Some(last) if last["type"] == "text" && last.get("marks").is_none() => {
+            last["text"] = json!(format!("{} zq", last["text"].as_str().unwrap()));
+        }
+        _ => content.push(text(" zq")),
+    }
+    true
+}
+
+fn as_markdown_keeps_it(node: &mut Value) {
+    if node["type"] == "orderedList" && node["attrs"]["order"].is_null() {
+        node["attrs"] = json!({ "order": 1 });
+    }
+    let spaced_breaks = node["type"] == "heading" && node["attrs"]["level"].as_u64() > Some(2);
+    let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut kept: Vec<Value> = Vec::new();
+    for mut child in std::mem::take(content) {
+        as_markdown_keeps_it(&mut child);
+        if spaced_breaks && child["type"] == "hardBreak" {
+            child = text(" ");
+        }
+        if child["type"] != "text" {
+            kept.push(child);
+            continue;
+        }
+        for letter in child["text"].as_str().unwrap().chars() {
+            let mut piece = child.clone();
+            piece["text"] = json!(letter.to_string());
+            if letter.is_whitespace() {
+                piece.as_object_mut().unwrap().remove("marks");
+            }
+            match kept.last_mut() {
+                Some(last) if last["type"] == "text" && last.get("marks") == piece.get("marks") => {
+                    last["text"] = json!(format!("{}{letter}", last["text"].as_str().unwrap()));
+                }
+                _ => kept.push(piece),
+            }
+        }
+    }
+    *content = kept;
+}
+
+fn compared(document: Value) -> Value {
+    let mut document = without_ids(document);
+    as_markdown_keeps_it(&mut document);
+    document
+}
+
+fn assert_survives_an_edit_in_each_block(name: &str, document: &Value) {
+    for wanted in 0.. {
+        let mut edited = document.clone();
+        if !edit_block(&mut edited, wanted, &mut 0) {
+            break;
+        }
+        let typed = to_markdown(Some(&edited)).unwrap();
+        assert_eq!(
+            from_markdown_over(&typed, Some(document)).map(compared),
+            Some(compared(edited)),
+            "{name}, block {wanted}: {typed:?}"
+        );
+    }
 }
 
 fn assert_reads_back(name: &str, document: &Value) {
@@ -117,9 +205,10 @@ fn every_golden_pair_survives_over_the_opened_document() {
         let document = fixture(name);
         assert_eq!(
             from_markdown_over(&markdown(name), Some(&document)),
-            Some(document),
+            Some(document.clone()),
             "{name}"
         );
+        assert_survives_an_edit_in_each_block(name, &document);
     }
 }
 
