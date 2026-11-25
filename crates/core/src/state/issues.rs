@@ -13,6 +13,7 @@ pub const ISSUE_CAP: usize = 1000;
 pub struct IssueList {
     rows: Vec<IssueRow>,
     keys: HashSet<String>,
+    unranked: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +35,7 @@ impl IssueList {
                 continue;
             }
             self.keys.insert(row.key.clone());
-            self.rows.push(row);
+            self.push(row);
         }
         match page.next {
             Some(next) if taken + self.rows.len() < ISSUE_CAP => Appended::Next(next),
@@ -63,8 +64,20 @@ impl IssueList {
         if !self.keys.insert(row.key.clone()) {
             return false;
         }
-        self.rows.push(row);
+        self.push(row);
         true
+    }
+
+    #[must_use]
+    pub fn listed_unranked(&self, key: &str) -> bool {
+        self.unranked.contains(key)
+    }
+
+    fn push(&mut self, row: IssueRow) {
+        if row.fields.priority.is_none() {
+            self.unranked.insert(row.key.clone());
+        }
+        self.rows.push(row);
     }
 
     pub fn set_status(&mut self, issue_key: &str, status: &Status) {
@@ -231,6 +244,16 @@ impl ProjectMemory {
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         self.open.set_saved(issue_key, patch);
         self.done.set_saved(issue_key, patch);
+    }
+
+    #[must_use]
+    pub fn listed_unranked(&self, key: &str) -> bool {
+        let list = if self.open.keys.contains(key) {
+            &self.open
+        } else {
+            &self.done
+        };
+        list.listed_unranked(key)
     }
 }
 

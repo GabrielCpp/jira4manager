@@ -98,6 +98,7 @@ pub fn group<'a>(
     open: impl IntoIterator<Item = &'a IssueRow>,
     done: impl IntoIterator<Item = &'a IssueRow>,
     book: &StatusBook,
+    unranked: impl Fn(&str) -> bool,
 ) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
     let mut at: HashMap<(String, Category), usize> = HashMap::new();
@@ -133,11 +134,7 @@ pub fn group<'a>(
         groups[slot].rows.push(row);
     }
     for group in &mut groups {
-        let (ranked, unranked): (Vec<&IssueRow>, Vec<&IssueRow>) = group
-            .rows
-            .iter()
-            .partition(|row| row.fields.priority.is_some());
-        group.rows = ranked.into_iter().chain(unranked).collect();
+        group.rows.sort_by_key(|row| unranked(&row.key));
     }
     groups.sort_by(|a, b| {
         a.category
@@ -153,6 +150,8 @@ mod tests {
     use jira_api::{IssueType, Priority, Status, StatusCategory};
 
     use super::*;
+    use crate::app_model::IssuesPage;
+    use crate::state::issues::IssueList;
     use crate::test_rows::row_with;
 
     fn listed(name: &str, category: Option<&str>) -> Status {
@@ -212,7 +211,7 @@ mod tests {
             typed(row_with("A-1", "bug", "In Progress"), "1"),
             typed(row_with("A-2", "task", "In Progress"), "2"),
         ];
-        let groups = group(&rows, &[], &book);
+        let groups = group(&rows, &[], &book, |_| false);
         assert_eq!(names(&groups), vec!["In Progress"]);
         assert_eq!(groups[0].rows.len(), 2);
         assert_eq!(groups[0].id, "group-in-progress-in-progress");
@@ -225,7 +224,7 @@ mod tests {
             typed(row_with("A-1", "one", "Done"), "1"),
             typed(row_with("A-2", "two", "To Do"), "1"),
         ];
-        let groups = group(&rows, &[], &book);
+        let groups = group(&rows, &[], &book, |_| false);
         assert_eq!(groups[0].name, "Done");
         assert_eq!(groups[0].category, Category::InProgress);
         assert_eq!(groups[0].id, "group-in-progress-done");
@@ -256,7 +255,7 @@ mod tests {
         .enumerate()
         .map(|(at, status)| typed(row_with(&format!("A-{at}"), "s", status), "1"))
         .collect();
-        let groups = group(&rows, &[], &book);
+        let groups = group(&rows, &[], &book, |_| false);
         assert_eq!(
             names(&groups),
             vec![
@@ -297,7 +296,9 @@ mod tests {
             prioritised(row_with("A-3", "none", "To Do"), None),
             prioritised(row_with("A-4", "low again", "To Do"), Some("Low")),
         ];
-        let groups = group(&rows, &[], &book);
+        let mut list = IssueList::default();
+        list.append(IssuesPage { rows, next: None }, 0);
+        let groups = group(list.rows(), &[], &book, |key| list.listed_unranked(key));
         let keys: Vec<&str> = groups[0].rows.iter().map(|row| row.key.as_str()).collect();
         assert_eq!(keys, vec!["A-1", "A-2", "A-4", "A-3"]);
     }
@@ -313,7 +314,7 @@ mod tests {
             typed(row_with("A-2", "finished", "Done"), "1"),
             typed(row_with("A-3", "dropped", "Won't do"), "1"),
         ];
-        let groups = group(&open, &done, &book);
+        let groups = group(&open, &done, &book, |_| false);
         assert_eq!(names(&groups), vec!["To Do", "Done", "Won't do"]);
         assert_eq!(groups[2].category, Category::Done);
         assert_eq!(groups[2].id, "group-done-won-t-do");
@@ -324,7 +325,7 @@ mod tests {
         let book = StatusBook::default();
         let open = vec![row_with("A-1", "open", "To Do")];
         let done = vec![row_with("A-1", "open", "Done")];
-        let groups = group(&open, &done, &book);
+        let groups = group(&open, &done, &book, |_| false);
         assert_eq!(names(&groups), vec!["To Do"]);
     }
 

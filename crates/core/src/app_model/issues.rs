@@ -978,7 +978,9 @@ impl AppModel {
         } else {
             Vec::new()
         };
-        group(open, done, &memory.statuses)
+        group(open, done, &memory.statuses, |key| {
+            memory.listed_unranked(key)
+        })
     }
 
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {

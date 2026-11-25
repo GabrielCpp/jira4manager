@@ -2440,7 +2440,7 @@ fn a_confirmed_value_reaches_the_row_in_the_same_group_and_position() {
 }
 
 #[test]
-fn a_row_that_gains_a_priority_leaves_the_unranked_tail() {
+fn a_row_that_gains_a_priority_keeps_its_place_until_a_refresh() {
     let mut model = listed_model();
     let generation = ask_the_list(&mut model);
     let mut rows = listing();
@@ -2450,9 +2450,29 @@ fn a_row_that_gains_a_priority_leaves_the_unranked_tail() {
     open_with(&mut model, KEY, &with_value("priority", Value::Null));
 
     pick(&mut model, "priority", "2");
+    assert_eq!(row_keys(&model), [OTHER, KEY]);
     confirm(&mut model, "priority", json!({"id": "2", "name": "High"}));
+    assert_eq!(row_keys(&model), [OTHER, KEY]);
+    assert_eq!(row_of(&model, KEY).priority.as_deref(), Some("High"));
+
+    let generation = ask_the_list(&mut model);
+    let mut rows = listing();
+    rows.rows[0].fields.priority = serde_json::from_value(json!({"id": "2", "name": "High"})).ok();
+    answer(&mut model, "A", generation, rows);
 
     assert_eq!(row_keys(&model), [KEY, OTHER]);
+}
+
+#[test]
+fn a_row_that_loses_its_priority_keeps_its_place() {
+    let mut model = ready();
+    let order = row_keys(&model);
+
+    pick(&mut model, "priority", "1");
+    confirm(&mut model, "priority", Value::Null);
+
+    assert_eq!(row_keys(&model), order);
+    assert_eq!(row_of(&model, KEY).priority, None);
 }
 
 fn filtered_on_ana() -> AppModel {
