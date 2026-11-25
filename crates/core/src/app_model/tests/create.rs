@@ -1107,12 +1107,7 @@ fn a_refusal_shows_its_text_keeps_every_value_and_the_next_press_sends_one_new_r
             "Jira answered 502: Bad gateway",
         ),
         (JiraError::Unreachable, "Jira could not be reached."),
-        (
-            JiraError::RateLimited {
-                retry_after: Some(3),
-            },
-            "Jira answered 429.",
-        ),
+        (JiraError::rate_limited(Some(3)), "Jira answered 429."),
     ];
     for (error, text) in cases {
         let mut model = settled(&["A-1"]);

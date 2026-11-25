@@ -362,7 +362,7 @@ fn a_revoked_token_returns_to_sign_in_without_a_toast_or_a_token_on_screen() {
 }
 
 #[test]
-fn a_second_failure_replaces_the_toast_and_gets_its_own_four_seconds() {
+fn a_second_failure_waits_behind_the_first_and_gets_its_own_four_seconds() {
     let Ready { harness, criteria } = ready();
     harness
         .jira
@@ -382,6 +382,11 @@ fn a_second_failure_replaces_the_toast_and_gets_its_own_four_seconds() {
     save(&harness, &criteria, "- New");
     harness.settle();
 
+    assert_eq!(
+        message_text(&harness).as_deref(),
+        Some("CASE-2 Description not saved: no response from Jira.")
+    );
+    harness.advance(Duration::from_secs(1));
     assert_eq!(
         message_text(&harness).as_deref(),
         Some("CASE-2 Acceptance criteria not saved: no response from Jira.")

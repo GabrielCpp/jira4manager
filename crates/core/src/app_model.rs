@@ -22,7 +22,7 @@ use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
 use crate::state::issues::{IssuesLoad, ProjectMemory};
-use crate::state::messages::Messages;
+use crate::state::messages::{Messages, Timer, Toast};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -431,6 +431,12 @@ pub enum Cmd {
         field: String,
         edit: IssueEdit,
     },
+    MoveIssue {
+        epoch: u64,
+        key: String,
+        field: String,
+        to: Option<u64>,
+    },
     ReadProperty {
         epoch: u64,
         key: String,
@@ -469,6 +475,7 @@ impl Cmd {
             | Self::LoadLanding { .. }
             | Self::LoadPicks { .. }
             | Self::SaveProperty { .. }
+            | Self::MoveIssue { .. }
             | Self::ReadProperty { .. }
             | Self::CreateIssue { .. } => true,
             Self::LoadConfig
@@ -483,6 +490,16 @@ impl Cmd {
             | Self::OpenUrl(_) => false,
         }
     }
+}
+
+fn timer(started: Option<Timer>) -> Vec<Cmd> {
+    started
+        .map(|(generation, duration)| Cmd::StartTimer {
+            generation,
+            duration,
+        })
+        .into_iter()
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,10 +638,7 @@ impl AppModel {
                 reason,
                 result,
             } => self.token_deleted(epoch, reason, result),
-            Msg::Timer { generation } => {
-                self.messages.expire(generation);
-                Vec::new()
-            }
+            Msg::Timer { generation } => timer(self.messages.expire(generation)),
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
             Msg::IssuesOpened {
                 epoch,
@@ -745,12 +759,12 @@ impl AppModel {
             .filter(|pane| pane.generation == generation)
     }
 
+    fn post(&mut self, toast: Toast) -> Vec<Cmd> {
+        timer(self.messages.post(toast))
+    }
+
     fn toast(&mut self, text: impl Into<String>, kind: MessageKind) -> Vec<Cmd> {
-        let (generation, duration) = self.messages.show(text, kind);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.post(Toast::plain(text, kind))
     }
 
     fn boot(&mut self) -> Vec<Cmd> {
@@ -1147,10 +1161,7 @@ impl AppModel {
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
             Intent::OpenLink { url } => self.open_link(url),
             Intent::BrowserFailed { url } => self.browser_failed(&url),
-            Intent::DismissMessage => {
-                self.messages.clear();
-                Vec::new()
-            }
+            Intent::DismissMessage => timer(self.messages.dismiss()),
             Intent::OpenCreate => self.open_create(),
             Intent::CloseCreate => self.close_create(),
             Intent::ChooseCreateType { id } => self.choose_create_type(&id),
@@ -1454,6 +1465,7 @@ impl AppModel {
         if !self.changes.begin(key, change) {
             return Vec::new();
         }
+        self.close_done_sprint_picker();
         vec![Cmd::RunTransition {
             epoch: self.epoch,
             key: key.to_string(),
@@ -1502,13 +1514,7 @@ impl AppModel {
     }
 
     fn screen_stop(&mut self, key: &str, status: &str, names: &[&str]) -> Vec<Cmd> {
-        let (generation, duration) = self
-            .messages
-            .show_browse(copy::screen_fields(key, status, names), key);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.post(Toast::browse(copy::screen_fields(key, status, names), key))
     }
 
     fn reload_offer(&mut self, key: &str) -> Vec<Cmd> {
@@ -1535,13 +1541,10 @@ impl AppModel {
             }
             return Vec::new();
         }
-        let (generation, duration) = self
-            .messages
-            .show_dismissable(copy::browser_failed(url), copy::BROWSER_FAILURE_TIME);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.post(Toast::dismissable(
+            copy::browser_failed(url),
+            copy::BROWSER_FAILURE_TIME,
+        ))
     }
 
     fn open_in_browser(&self, key: &str) -> Vec<Cmd> {
@@ -1583,6 +1586,7 @@ impl AppModel {
                     pane.status = status;
                     pane.status_confirmed = true;
                 }
+                self.close_done_sprint_picker();
                 self.reload_offer(key)
             }
         }
@@ -1742,6 +1746,7 @@ mod option_list;
 mod pills;
 mod properties;
 mod property_edit;
+mod sprint_move;
 mod title;
 
 #[cfg(test)]

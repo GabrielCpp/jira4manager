@@ -252,15 +252,31 @@ fn chips(value: &Value, text: impl Fn(&Value) -> Option<String>) -> Option<Readi
     (!parts.is_empty()).then_some(Reading::Chips(parts))
 }
 
-fn sprint_name(value: &Value) -> Option<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownSprint<'a> {
+    pub id: u64,
+    pub name: &'a str,
+    pub active: bool,
+}
+
+#[must_use]
+pub fn shown_sprint(value: &Value) -> Option<ShownSprint<'_>> {
     let list = value.as_array()?;
-    let state = |wanted: &str| {
+    let state = |wanted: &str, active: bool| {
         list.iter()
-            .find(|sprint| sprint.get("state").and_then(Value::as_str) == Some(wanted))
+            .filter(|sprint| sprint.get("state").and_then(Value::as_str) == Some(wanted))
+            .find_map(|sprint| {
+                Some(ShownSprint {
+                    id: sprint.get("id")?.as_u64()?,
+                    name: sprint
+                        .get("name")?
+                        .as_str()
+                        .filter(|name| !name.is_empty())?,
+                    active,
+                })
+            })
     };
-    state("active")
-        .or_else(|| state("future"))
-        .and_then(|sprint| text_of(sprint, "name"))
+    state("active", true).or_else(|| state("future", false))
 }
 
 fn pick_label(kind: FieldKind, value: &Value) -> Option<String> {
@@ -289,7 +305,9 @@ fn supported_reading(entry: &Entry, now: i64, zone: &Zone) -> Option<Reading> {
         FieldKind::Text | FieldKind::Url => {
             value.as_str().map(|text| Reading::Text(text.to_owned()))
         }
-        FieldKind::Sprint => sprint_name(value).map(Reading::Text),
+        FieldKind::Sprint => {
+            shown_sprint(value).map(|sprint| Reading::Text(sprint.name.to_owned()))
+        }
         FieldKind::Paragraph => Some(Reading::Text(paragraph_lines(value).join("\n"))),
         FieldKind::Locked => None,
     }
@@ -599,6 +617,33 @@ mod tests {
         ];
         for (value, shown) in cases {
             assert_eq!(read(&sprint, &value), shown, "{value}");
+        }
+    }
+
+    #[test]
+    fn the_shown_sprint_skips_a_sprint_without_an_id_or_a_name_and_says_if_it_is_active() {
+        let cases = [
+            (json!(null), None),
+            (json!([{"id": 1, "state": "closed", "name": "C"}]), None),
+            (json!([{"id": 1, "state": "active", "name": ""}]), None),
+            (
+                json!([
+                    {"state": "active", "name": "No id"},
+                    {"id": 2, "state": "future", "name": "F"},
+                ]),
+                Some((2, "F", false)),
+            ),
+            (
+                json!([
+                    {"id": 3, "state": "future", "name": "F"},
+                    {"id": 4, "state": "active", "name": "A"},
+                ]),
+                Some((4, "A", true)),
+            ),
+        ];
+        for (value, shown) in cases {
+            let read = shown_sprint(&value).map(|sprint| (sprint.id, sprint.name, sprint.active));
+            assert_eq!(read, shown, "{value}");
         }
     }
 

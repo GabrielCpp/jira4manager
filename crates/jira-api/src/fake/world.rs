@@ -14,6 +14,10 @@ pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
 const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
 const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
+const MISSING_SPRINT: &str = "Sprint does not exist or you do not have permission to see it.";
+const TOO_MANY_ISSUES: &str = "Cannot move more than 50 issues at once.";
+const MOVE_LIMIT: usize = 50;
+const SPRINT_FIELD: &str = "cf[Sprint]";
 const UNBOUNDED: &str =
     "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
 const SUMMARY_LIMIT: usize = 255;
@@ -775,9 +779,60 @@ pub struct Offer {
     pub target: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintDef {
+    pub id: u32,
+    pub name: String,
+    pub state: String,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub goal: Option<String>,
+    pub board: u32,
+}
+
+impl SprintDef {
+    #[must_use]
+    pub fn new(id: u32, name: &str, state: &str) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            state: state.to_owned(),
+            start: None,
+            end: None,
+            goal: None,
+            board: 1,
+        }
+    }
+
+    #[must_use]
+    pub fn dated(mut self, start: &str, end: &str) -> Self {
+        self.start = Some(start.to_owned());
+        self.end = Some(end.to_owned());
+        self
+    }
+
+    fn goal(mut self, goal: &str) -> Self {
+        self.goal = Some(goal.to_owned());
+        self
+    }
+}
+
+fn seeded_sprints() -> Vec<SprintDef> {
+    vec![
+        SprintDef::new(14, "Sprint 14", "active")
+            .dated(ACTIVE_SPRINT_START, ACTIVE_SPRINT_END)
+            .goal("Intake v2 on staging"),
+        SprintDef::new(15, "Sprint 15", "future").goal("Audit trail, first slice"),
+        SprintDef::new(16, "Sprint 16", "future"),
+    ]
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct World {
     pub projects: Vec<ProjectDef>,
+    pub sprints: Vec<SprintDef>,
+    sprint_page: Option<usize>,
+    required_on_edit: BTreeSet<(String, String, String)>,
     pub issues: Vec<IssueRec>,
     pub transition_screen: Option<Screen>,
     pub offers: BTreeMap<String, Vec<Offer>>,
@@ -863,7 +918,24 @@ fn paged<T: Clone>(items: &[T], start_at: usize, size: usize) -> Vec<T> {
 impl World {
     #[must_use]
     pub fn empty() -> Self {
-        Self::default()
+        Self {
+            sprints: seeded_sprints(),
+            ..Self::default()
+        }
+    }
+
+    pub fn add_sprint(&mut self, sprint: SprintDef) {
+        self.sprints.retain(|held| held.id != sprint.id);
+        self.sprints.push(sprint);
+    }
+
+    pub fn page_sprints(&mut self, size: usize) {
+        self.sprint_page = Some(size);
+    }
+
+    pub fn require_on_edit(&mut self, project: &str, type_name: &str, label: &str) {
+        self.required_on_edit
+            .insert((project.to_owned(), type_name.to_owned(), label.to_owned()));
     }
 
     pub fn screen_without_summary(&mut self, key: &str) {
@@ -1387,6 +1459,12 @@ impl World {
                 {
                     continue;
                 }
+                let required = required
+                    || self.required_on_edit.contains(&(
+                        issue.project.clone(),
+                        issue.issue_type.clone(),
+                        label.to_owned(),
+                    ));
                 if let Some(meta) = Self::field_meta(def, label, required) {
                     fields.insert(field_id(label), Value::Object(meta));
                 }
@@ -1521,14 +1599,75 @@ impl World {
         fields: &[String],
         next_page_token: Option<&str>,
     ) -> Outcome {
-        let query = jql::parse(text).map_err(|error| match error {
-            JqlError::Unbounded => Refusal::new(400, UNBOUNDED),
-            JqlError::Invalid(message) => Refusal::new(400, &message),
-        })?;
+        let query = parse_query(text)?;
+        let hits = self.ordered(|issue| self.matches(issue, &query), &query.order);
+        self.token_page(text, &hits, max_results, fields, next_page_token)
+    }
+
+    pub fn sprint_issues(
+        &mut self,
+        sprint: &str,
+        text: Option<&str>,
+        max_results: Option<u32>,
+        fields: &[String],
+        next_page_token: Option<&str>,
+    ) -> Outcome {
+        let wanted = sprint
+            .parse()
+            .ok()
+            .and_then(|id: u32| self.sprint_def(id))
+            .ok_or_else(|| missing_sprint(sprint))?
+            .id;
+        let text = text.filter(|text| !text.trim().is_empty());
+        let query = text.map(parse_query).transpose()?;
+        let order = match &query {
+            Some(query) if !query.order.is_empty() => query.order.clone(),
+            _ => vec![Order {
+                field: OrderField::Created,
+                descending: false,
+            }],
+        };
+        let hits = self.ordered(
+            |issue| {
+                holds_sprint(issue, wanted)
+                    && query
+                        .as_ref()
+                        .is_none_or(|query| self.matches(issue, query))
+            },
+            &order,
+        );
+        let scope = format!("sprint {wanted} {}", text.unwrap_or_default());
+        self.token_page(&scope, &hits, max_results, fields, next_page_token)
+    }
+
+    fn ordered(&self, keep: impl Fn(&IssueRec) -> bool, order: &[Order]) -> Vec<usize> {
+        let mut hits: Vec<usize> = (0..self.issues.len())
+            .filter(|at| keep(&self.issues[*at]))
+            .collect();
+        if !order.is_empty() {
+            hits.sort_by(|a, b| {
+                order
+                    .iter()
+                    .map(|o| self.compare(&self.issues[*a], &self.issues[*b], *o))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            });
+        }
+        hits
+    }
+
+    fn token_page(
+        &mut self,
+        scope: &str,
+        hits: &[usize],
+        max_results: Option<u32>,
+        fields: &[String],
+        next_page_token: Option<&str>,
+    ) -> Outcome {
         let offset = match next_page_token {
             None => 0,
             Some(token) => match self.tokens.get(token) {
-                Some((issued, at)) if issued == text => *at,
+                Some((issued, at)) if issued == scope => *at,
                 _ => return Err(Refusal::new(400, BAD_TOKEN)),
             },
         };
@@ -1536,42 +1675,26 @@ impl World {
             None | Some(0) => DEFAULT_PAGE,
             Some(n) => clamp(Some(n), DEFAULT_PAGE, 5_000),
         };
-        let (rows, more) = {
-            let mut hits: Vec<&IssueRec> = self
-                .issues
-                .iter()
-                .filter(|i| self.matches(i, &query))
-                .collect();
-            if !query.order.is_empty() {
-                hits.sort_by(|a, b| {
-                    query
-                        .order
-                        .iter()
-                        .map(|o| self.compare(a, b, *o))
-                        .find(|o| o.is_ne())
-                        .unwrap_or(Ordering::Equal)
-                });
-            }
-            let rows: Vec<Value> = hits
-                .iter()
-                .skip(offset)
-                .take(size)
-                .map(|issue| {
-                    if fields.is_empty() {
-                        json!({"id": issue.id.to_string(), "key": issue.key, "fields": {}})
-                    } else {
-                        self.issue_body(issue, fields)
-                    }
-                })
-                .collect();
-            (rows, offset + size < hits.len())
-        };
+        let rows: Vec<Value> = hits
+            .iter()
+            .skip(offset)
+            .take(size)
+            .map(|at| {
+                let issue = &self.issues[*at];
+                if fields.is_empty() {
+                    json!({"id": issue.id.to_string(), "key": issue.key, "fields": {}})
+                } else {
+                    self.issue_body(issue, fields)
+                }
+            })
+            .collect();
+        let more = offset + size < hits.len();
         let mut body = json!({"issues": rows, "isLast": !more});
         if more {
             self.next_token += 1;
             let token = format!("fake-page-{}", self.next_token);
             self.tokens
-                .insert(token.clone(), (text.to_owned(), offset + size));
+                .insert(token.clone(), (scope.to_owned(), offset + size));
             body["nextPageToken"] = json!(token);
         }
         ok(body)
@@ -2108,9 +2231,10 @@ impl World {
                     let mut sprints = Vec::new();
                     for raw in ids {
                         let number = raw.as_u64().ok_or_else(bad_payload)?;
-                        let sprint = SPRINTS
+                        let sprint = self
+                            .sprints
                             .iter()
-                            .find(|(sid, ..)| u64::from(*sid) == number)
+                            .find(|sprint| u64::from(sprint.id) == number)
                             .ok_or_else(|| field_error(&id, "The sprint is not valid."))?;
                         sprints.push(sprint_value(sprint, true));
                     }
@@ -2185,24 +2309,123 @@ impl World {
         }))
     }
 
-    pub fn board_sprints(&self, id: &str, state: Option<&str>) -> Outcome {
+    pub fn board_sprints(&self, id: &str, state: Option<&str>, start_at: Option<u32>) -> Outcome {
         let def = self.board(id)?;
         if !def.is_scrum() {
             return Err(Refusal::new(400, "The board does not support sprints"));
         }
+        let board = def.board_id();
         let wanted: Vec<&str> = state.map(|s| s.split(',').collect()).unwrap_or_default();
-        let values: Vec<Value> = SPRINTS
+        let listed: Vec<Value> = self
+            .sprints
             .iter()
-            .filter(|(_, _, state, _)| wanted.is_empty() || wanted.contains(state))
+            .filter(|sprint| Some(sprint.board) == board)
+            .filter(|sprint| wanted.is_empty() || wanted.contains(&sprint.state.as_str()))
             .map(|sprint| sprint_value(sprint, false))
             .collect();
+        let size = self.sprint_page.unwrap_or(DEFAULT_PAGE);
+        let start = start_at.map_or(0, |at| usize::try_from(at).unwrap_or(usize::MAX));
+        let values = paged(&listed, start, size);
+        let is_last = start.saturating_add(values.len()) >= listed.len();
         ok(json!({
             "values": values,
-            "startAt": 0,
-            "maxResults": 50,
-            "isLast": true,
+            "startAt": start,
+            "maxResults": size,
+            "isLast": is_last,
         }))
     }
+
+    fn sprint(&self, id: &str) -> Result<&SprintDef, Refusal> {
+        let number = id
+            .parse::<u32>()
+            .ok()
+            .ok_or_else(|| Refusal::new(404, MISSING_SPRINT))?;
+        self.sprint_def(number).ok_or_else(|| missing_sprint(id))
+    }
+
+    fn sprint_def(&self, id: u32) -> Option<&SprintDef> {
+        self.sprints.iter().find(|sprint| sprint.id == id)
+    }
+
+    pub fn move_to_sprint(&mut self, sprint: &str, payload: &Value) -> Outcome {
+        let keys = moved_keys(payload)?;
+        let destination = sprint_value(self.sprint(sprint)?, true);
+        self.move_issues(&keys, Some(&destination))
+    }
+
+    pub fn move_to_backlog(&mut self, payload: &Value) -> Outcome {
+        let keys = moved_keys(payload)?;
+        self.move_issues(&keys, None)
+    }
+
+    fn move_issues(&mut self, keys: &[String], destination: Option<&Value>) -> Outcome {
+        for key in keys {
+            self.issue(key).ok_or_else(missing_issue)?;
+        }
+        for key in keys {
+            let Some(issue) = self.issue(key) else {
+                continue;
+            };
+            let held = issue.extra.get(SPRINT_FIELD).cloned();
+            let mut after: Vec<Value> = held
+                .as_ref()
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|sprint| sprint["state"] == "closed")
+                .cloned()
+                .collect();
+            after.extend(destination.cloned());
+            let after = (!after.is_empty()).then(|| Value::Array(after));
+            if after == held {
+                continue;
+            }
+            let at = self.tick();
+            if let Some(issue) = self.issue_mut(key) {
+                match after {
+                    Some(value) => issue.extra.insert(SPRINT_FIELD.to_owned(), value),
+                    None => issue.extra.remove(SPRINT_FIELD),
+                };
+                issue.updated = at;
+            }
+        }
+        Ok(done(204, Value::Null))
+    }
+}
+
+fn missing_sprint(id: &str) -> Refusal {
+    Refusal::new(404, &format!("Sprint with id {id} does not exist."))
+}
+
+fn parse_query(text: &str) -> Result<Query, Refusal> {
+    jql::parse(text).map_err(|error| match error {
+        JqlError::Unbounded => Refusal::new(400, UNBOUNDED),
+        JqlError::Invalid(message) => Refusal::new(400, &message),
+    })
+}
+
+fn holds_sprint(issue: &IssueRec, sprint: u32) -> bool {
+    issue
+        .extra
+        .get(SPRINT_FIELD)
+        .and_then(Value::as_array)
+        .is_some_and(|held| held.iter().any(|own| own["id"] == sprint))
+}
+
+fn moved_keys(payload: &Value) -> Result<Vec<String>, Refusal> {
+    let keys: Vec<String> = payload
+        .get("issues")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .map(|key| key.as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(bad_payload)?;
+    if keys.len() > MOVE_LIMIT {
+        return Err(Refusal::new(400, TOO_MANY_ISSUES));
+    }
+    Ok(keys)
 }
 
 fn key_order(key: &str) -> (&str, u64) {
@@ -2211,28 +2434,23 @@ fn key_order(key: &str) -> (&str, u64) {
     })
 }
 
-const SPRINTS: [(u32, &str, &str, Option<&str>); 3] = [
-    (14, "Sprint 14", "active", Some("Intake v2 on staging")),
-    (15, "Sprint 15", "future", Some("Audit trail, first slice")),
-    (16, "Sprint 16", "future", None),
-];
-
 const ACTIVE_SPRINT_START: &str = "2026-11-16T09:00:00.000Z";
 const ACTIVE_SPRINT_END: &str = "2026-11-30T09:00:00.000Z";
 
-fn sprint_value(sprint: &(u32, &str, &str, Option<&str>), on_issue: bool) -> Value {
-    let (id, name, state, goal) = sprint;
+fn sprint_value(sprint: &SprintDef, on_issue: bool) -> Value {
     let mut map = Map::new();
-    map.insert("id".to_owned(), json!(id));
-    map.insert("name".to_owned(), json!(name));
-    map.insert("state".to_owned(), json!(state));
+    map.insert("id".to_owned(), json!(sprint.id));
+    map.insert("name".to_owned(), json!(sprint.name));
+    map.insert("state".to_owned(), json!(sprint.state));
     let board = if on_issue { "boardId" } else { "originBoardId" };
-    map.insert(board.to_owned(), json!(1));
-    if *state == "active" {
-        map.insert("startDate".to_owned(), json!(ACTIVE_SPRINT_START));
-        map.insert("endDate".to_owned(), json!(ACTIVE_SPRINT_END));
+    map.insert(board.to_owned(), json!(sprint.board));
+    if let Some(start) = &sprint.start {
+        map.insert("startDate".to_owned(), json!(start));
     }
-    if let Some(goal) = goal {
+    if let Some(end) = &sprint.end {
+        map.insert("endDate".to_owned(), json!(end));
+    }
+    if let Some(goal) = &sprint.goal {
         map.insert("goal".to_owned(), json!(goal));
     }
     Value::Object(map)

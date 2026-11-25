@@ -11,9 +11,10 @@ use crate::state::field_kind::{FieldKind, is_assignee};
 use crate::state::field_value::Held;
 use crate::state::in_flight::Sent;
 use crate::state::issues::{RowPatch, RowValue};
+use crate::state::messages::Toast;
 use crate::state::option_list::{Clearing, ListField, OptionList, ReadScope};
 use crate::state::pick_list::{PickAnswer, PickRead};
-use crate::state::properties::{Entry, Lead, Reading};
+use crate::state::properties::{Entry, Lead, Reading, shown_sprint};
 use crate::state::property_edit::{
     Change, PaneControl, PropertyInput, PropertySave, Typed, change_of, choices_of, choose,
     editable, held_of, input_text, judge_input, readable,
@@ -43,6 +44,18 @@ impl PropertyField {
             clearing: Clearing::Edit,
         }
     }
+}
+
+fn pane_entry<'a>(pane: &'a Pane, id: &str) -> Option<&'a Entry> {
+    let ReadState::Done(loaded) = &pane.read else {
+        return None;
+    };
+    loaded.screen.entry(id).map(|(_, entry)| entry)
+}
+
+fn active_mark(kind: FieldKind, value: &Value) -> Option<String> {
+    (kind == FieldKind::Sprint && shown_sprint(value).is_some_and(|sprint| sprint.active))
+        .then(|| copy::ACTIVE_MARK.to_owned())
 }
 
 fn label_of(lead: Option<Lead>, entry: &Entry) -> &str {
@@ -95,11 +108,11 @@ impl AppModel {
         }
     }
 
-    fn shown_pane(&self) -> Option<&Pane> {
+    pub(super) fn shown_pane(&self) -> Option<&Pane> {
         self.pane.as_ref().filter(|_| self.place == Place::Main)
     }
 
-    fn pane_read(&self, read: Option<PickRead>) -> Vec<Cmd> {
+    pub(super) fn pane_read(&self, read: Option<PickRead>) -> Vec<Cmd> {
         let Some(pane) = self.shown_pane() else {
             return Vec::new();
         };
@@ -116,6 +129,15 @@ impl AppModel {
         match intent {
             Intent::OpenProperty { key, field } => return self.open_property(&key, &field),
             Intent::OpenLead { lead } => return self.open_lead(lead),
+            intent @ (Intent::SetPropertySearch { .. }
+            | Intent::MovePropertyHighlight { .. }
+            | Intent::ChoosePropertyHighlight
+            | Intent::ChoosePropertyRow { .. }
+            | Intent::RetryPropertyList)
+                if self.sprint_picker_open() =>
+            {
+                return self.sprint_intent(intent);
+            }
             Intent::SetPropertySearch { text } => return self.set_property_search(&text),
             Intent::MovePropertyHighlight { down } => self.move_property_highlight(down),
             Intent::ChoosePropertyHighlight => return self.choose_property_highlight(),
@@ -146,6 +168,9 @@ impl AppModel {
         {
             return Vec::new();
         }
+        if pane_entry(pane, id).is_some_and(|entry| entry.kind == FieldKind::Sprint) {
+            return self.open_sprint(key, id);
+        }
         let Some(field) = self.property_field(pane, id) else {
             return Vec::new();
         };
@@ -163,12 +188,18 @@ impl AppModel {
             (PaneControl::List(list), read)
         };
         if let Some(pane) = self.pane_on(key) {
+            pane.reread_props.remove(id);
+        }
+        self.hold_control(key, control);
+        self.pane_read(read)
+    }
+
+    pub(super) fn hold_control(&mut self, key: &str, control: PaneControl) {
+        if let Some(pane) = self.pane_on(key) {
             pane.retitle.edit = None;
             pane.editor = None;
-            pane.reread_props.remove(id);
             pane.control = Some(control);
         }
-        self.pane_read(read)
     }
 
     fn open_lead(&mut self, lead: Lead) -> Vec<Cmd> {
@@ -242,6 +273,10 @@ impl AppModel {
         if self.live_pane(epoch, generation).is_none() {
             return;
         }
+        if self.sprint_picker_open() {
+            self.hold_sprints(serial, answer);
+            return;
+        }
         self.with_property_list(|list, field, _, _| {
             list.hold(field, serial, answer);
             None
@@ -280,27 +315,22 @@ impl AppModel {
                 Some(PaneControl::List(list)) if field.kind.multiple() => {
                     list.highlight = Some(follow);
                 }
-                Some(PaneControl::List(_) | PaneControl::Input(_)) | None => pane.control = None,
+                Some(PaneControl::List(_) | PaneControl::Input(_) | PaneControl::Sprint(_))
+                | None => pane.control = None,
             }
         }
         self.begin_property_save(&key, field, change)
     }
 
     fn begin_property_save(&mut self, key: &str, field: PropertyField, change: Change) -> Vec<Cmd> {
-        let listed = self.row_matches(key);
-        if let Some(pane) = self.pane_on(key) {
-            pane.reread_props.remove(&field.id);
-        }
-        self.property_saves.begin(
-            SaveKey::new(key, &field.id),
-            PropertySave {
-                name: field.name,
-                kind: field.kind,
-                pending: change.pending,
-                confirmed_at: None,
-            },
-        );
-        self.pin_listed(key, listed);
+        let save = PropertySave {
+            name: field.name,
+            kind: field.kind,
+            pending: change.pending,
+            confirmed_at: None,
+            confirmation: None,
+        };
+        self.begin_save(key, &field.id, save);
         vec![Cmd::SaveProperty {
             epoch: self.epoch,
             key: key.to_owned(),
@@ -309,10 +339,21 @@ impl AppModel {
         }]
     }
 
+    pub(super) fn begin_save(&mut self, key: &str, id: &str, save: PropertySave) {
+        let listed = self.row_matches(key);
+        if let Some(pane) = self.pane_on(key) {
+            pane.reread_props.remove(id);
+        }
+        self.property_saves.begin(SaveKey::new(key, id), save);
+        self.pin_listed(key, listed);
+    }
+
     fn input_of(&mut self, key: &str, id: &str) -> Option<&mut PropertyInput> {
         match &mut self.pane_on(key)?.control {
             Some(PaneControl::Input(input)) if input.field == id => Some(input),
-            Some(PaneControl::List(_) | PaneControl::Input(_)) | None => None,
+            Some(PaneControl::List(_) | PaneControl::Input(_) | PaneControl::Sprint(_)) | None => {
+                None
+            }
         }
     }
 
@@ -353,7 +394,7 @@ impl AppModel {
         }
     }
 
-    fn close_property_control(&mut self) {
+    pub(super) fn close_property_control(&mut self) {
         if let Some(pane) = self.pane.as_mut() {
             pane.control = None;
         }
@@ -389,7 +430,12 @@ impl AppModel {
         };
         self.pin_listed(&at.issue, listed);
         self.settle_property_list();
-        let Some(reason) = copy::failure_reason(&at.field, &error, OtherFields::Joined) else {
+        let others = if save.kind == FieldKind::Sprint {
+            OtherFields::Values
+        } else {
+            OtherFields::Joined
+        };
+        let Some(reason) = copy::failure_reason(&at.field, &error, others) else {
             return Vec::new();
         };
         self.save_failed(copy::content_not_saved(&at.issue, &save.name, &reason))
@@ -434,7 +480,8 @@ impl AppModel {
             }
         }
         self.settle_property_list();
-        Vec::new()
+        save.confirmation
+            .map_or_else(Vec::new, |text| self.post(Toast::moved(text)))
     }
 
     pub(super) fn property_saving(&self, key: &str) -> bool {
@@ -469,6 +516,9 @@ impl AppModel {
                 message: input.message.clone(),
             };
         }
+        if entry.kind == FieldKind::Sprint {
+            return self.sprint_control(pane, loaded, entry);
+        }
         if !editable(entry, loaded.edit_field(&entry.id)) {
             PropertyControl::None
         } else if entry.kind.is_text() {
@@ -486,6 +536,7 @@ impl AppModel {
         entry: &Entry,
     ) -> crate::snapshot::PropertyRow {
         let save = self.property_saves.get(&SaveKey::new(&pane.key, &entry.id));
+        let value = save.map_or(&entry.value, |save| &save.pending);
         let reading = match save {
             Some(save) => Entry {
                 value: save.pending.clone(),
@@ -535,12 +586,17 @@ impl AppModel {
                 .reread_props
                 .contains(&entry.id)
                 .then(|| copy::REREAD.to_owned()),
+            mark: active_mark(entry.kind, value),
         }
     }
 
     pub(super) fn property_list(&self, pane: &Pane) -> Option<Box<ListView>> {
-        let Some(PaneControl::List(list)) = &pane.control else {
-            return None;
+        let list = match &pane.control {
+            Some(PaneControl::List(list)) => list,
+            Some(PaneControl::Sprint(picker)) => {
+                return self.sprint_list_view(pane, picker).map(Box::new);
+            }
+            Some(PaneControl::Input(_)) | None => return None,
         };
         let field = self.property_field(pane, &list.field)?;
         Some(Box::new(list_view(list, &field.list_field(), None)))

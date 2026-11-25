@@ -54,19 +54,26 @@ pub fn parse_jira_day(text: &str) -> Option<(i64, i64, i64)> {
     Some((year, month, day))
 }
 
-#[must_use]
-pub fn parse_jira_time(text: &str) -> Option<i64> {
-    let (date, rest) = text.split_once('T')?;
-    let (year, month, day) = parse_jira_day(date)?;
+fn split_offset(rest: &str) -> Option<(&str, i64)> {
     let sign_at = rest.rfind(['+', '-'])?;
     let (clock, zone) = rest.split_at(sign_at);
     let sign = if zone.starts_with('-') { -1 } else { 1 };
-    let zone = &zone[1..];
-    let zone: String = zone.chars().filter(|c| *c != ':').collect();
+    let zone: String = zone[1..].chars().filter(|c| *c != ':').collect();
     if zone.len() != 4 {
         return None;
     }
     let offset = digits(&zone[..2])? * 3_600 + digits(&zone[2..])? * 60;
+    Some((clock, sign * offset))
+}
+
+#[must_use]
+pub fn parse_jira_time(text: &str) -> Option<i64> {
+    let (date, rest) = text.split_once('T')?;
+    let (year, month, day) = parse_jira_day(date)?;
+    let (clock, offset) = match rest.strip_suffix('Z') {
+        Some(clock) => (clock, 0),
+        None => split_offset(rest)?,
+    };
     let clock = clock.split_once('.').map_or(clock, |(whole, _)| whole);
     let mut parts = clock.split(':');
     let hour = digits(parts.next()?)?;
@@ -75,10 +82,7 @@ pub fn parse_jira_time(text: &str) -> Option<i64> {
     if parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
-    Some(
-        days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second
-            - sign * offset,
-    )
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second - offset)
 }
 
 #[cfg(test)]
@@ -118,6 +122,15 @@ mod tests {
             "west of utc"
         );
         assert_eq!(parse_jira_time("2026-11-19T11:00:00+02:00"), utc);
+    }
+
+    #[test]
+    fn a_z_stamp_reads_as_utc() {
+        assert_eq!(
+            parse_jira_time("2026-11-19T09:00:00.000Z"),
+            parse_jira_time("2026-11-19T09:00:00.000+0000")
+        );
+        assert_eq!(parse_jira_time("2026-11-19Z"), None);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod property;
+
 use std::time::Duration;
 
 use j4m_core::Intent;
@@ -208,9 +210,7 @@ pub fn pick(harness: &CoreHarness, key: &str) {
 }
 
 pub fn rate_limited(seconds: Option<u64>) -> JiraError {
-    JiraError::RateLimited {
-        retry_after: seconds,
-    }
+    JiraError::rate_limited(seconds)
 }
 
 pub fn select_project(harness: &CoreHarness, key: &str) {

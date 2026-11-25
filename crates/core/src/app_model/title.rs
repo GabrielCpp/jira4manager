@@ -8,6 +8,7 @@ use crate::snapshot::TitleControl;
 use crate::state::detail::{Pane, ReadState};
 use crate::state::in_flight::Sent;
 use crate::state::issues::{RowPatch, RowValue};
+use crate::state::messages::Toast;
 use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
 
 const SUMMARY_ID: &str = "summary";
@@ -153,13 +154,7 @@ impl AppModel {
     }
 
     pub(super) fn save_failed(&mut self, text: String) -> Vec<Cmd> {
-        let (generation, duration) = self
-            .messages
-            .show_dismissable(text, copy::SAVE_FAILURE_TIME);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.post(Toast::dismissable(text, copy::SAVE_FAILURE_TIME))
     }
 
     pub(super) fn title_read(

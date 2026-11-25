@@ -8,7 +8,7 @@ use jira_api::fake::FakeJira;
 use jira_api::{
     AllowedValue, AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema,
     IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType,
-    JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition,
+    JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage, Transition,
     TypeStatuses,
 };
 use serde_json::{Value, json};
@@ -220,8 +220,16 @@ impl JiraApi for ExtendedJira {
         self.inner.labels(prefix).await
     }
 
-    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
-        self.inner.board_sprints(board_id).await
+    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
+        self.inner.board_sprints(board_id, start_at).await
+    }
+
+    async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {
+        self.inner.move_to_sprint(sprint_id, keys).await
+    }
+
+    async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError> {
+        self.inner.move_to_backlog(keys).await
     }
 
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {

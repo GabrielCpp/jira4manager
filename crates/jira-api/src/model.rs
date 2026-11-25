@@ -40,19 +40,35 @@ impl Person {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Sprint {
     pub id: u64,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub state: String,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SprintPage {
     #[serde(default)]
     pub values: Vec<Sprint>,
+    #[serde(default = "yes")]
+    pub is_last: bool,
+    #[serde(default)]
+    pub start_at: u32,
+    #[serde(default)]
+    pub max_results: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

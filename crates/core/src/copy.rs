@@ -12,6 +12,7 @@ pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
 pub const CREATE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
+pub const MOVE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const SUMMARY: &str = "Summary";
 pub const TITLE_REQUIRED: &str = "A title is required.";
 pub const REREAD: &str = "Saved, but could not be re-read from Jira";
@@ -330,6 +331,7 @@ pub enum OtherFields {
     Quoted,
     Ignored,
     Joined,
+    Values,
 }
 
 #[must_use]
@@ -358,11 +360,30 @@ pub fn failure_reason(field_id: &str, error: &JiraError, others: OtherFields) ->
             |message| format!("{message} (HTTP {code})"),
         ),
         JiraError::Plain { code, .. } => format!("Jira answered {code}."),
-        JiraError::RateLimited { .. } => "Jira answered 429.".to_string(),
+        JiraError::RateLimited {
+            messages, fields, ..
+        } => Some(others)
+            .filter(|others| *others == OtherFields::Values)
+            .and_then(|_| values_message(messages, fields))
+            .map_or_else(
+                || "Jira answered 429.".to_string(),
+                |message| format!("{message} (HTTP 429)"),
+            ),
         JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
             "no response from Jira.".to_string()
         }
     })
+}
+
+fn values_message(messages: &[String], fields: &[FieldError]) -> Option<String> {
+    let parts: Vec<&str> = messages
+        .iter()
+        .map(String::as_str)
+        .chain(fields.iter().map(|field| field.text.as_str()))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 fn keyed_message(
@@ -372,8 +393,10 @@ fn keyed_message(
     others: OtherFields,
 ) -> Option<String> {
     let filled = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
-    if others == OtherFields::Joined {
-        return joined_message(field_id, messages, fields);
+    match others {
+        OtherFields::Joined => return joined_message(field_id, messages, fields),
+        OtherFields::Values => return values_message(messages, fields),
+        OtherFields::Quoted | OtherFields::Ignored => {}
     }
     fields
         .iter()
@@ -488,6 +511,8 @@ pub const SET_IN_BROWSER: &str = "Set in the browser";
 pub const NO_MATCHES: &str = "No matches";
 pub const NONE: &str = "None";
 pub const BACKLOG: &str = "Backlog";
+pub const ACTIVE_MARK: &str = "active";
+pub const NO_DATES_YET: &str = "No dates yet";
 pub const ACTIVE_SPRINT: &str = "Active";
 pub const LOADING: &str = "Loading…";
 pub const NO_PEOPLE_TO_ASSIGN: &str = "No people to assign";
@@ -520,6 +545,31 @@ pub fn created_in_sprint(key: &str, sprint: &str) -> String {
 #[must_use]
 pub fn created_in_sprint_hidden(key: &str, sprint: &str) -> String {
     format!("Created {key} in {sprint}. Hidden by the current filters.")
+}
+
+#[must_use]
+pub fn date_range(from: &str, to: &str) -> String {
+    format!("{from} to {to}")
+}
+
+#[must_use]
+pub fn sprint_detail(active: bool, dates: Option<String>) -> String {
+    let dates = dates.unwrap_or_else(|| NO_DATES_YET.to_owned());
+    if active {
+        format!("{ACTIVE_MARK} · {dates}")
+    } else {
+        dates
+    }
+}
+
+#[must_use]
+pub fn moved_to(key: &str, sprint: &str) -> String {
+    format!("{key} moved to {sprint}")
+}
+
+#[must_use]
+pub fn moved_to_backlog(key: &str) -> String {
+    format!("{key} moved to the backlog")
 }
 
 #[must_use]
@@ -751,7 +801,7 @@ mod tests {
             ),
             (refused(200, &[], &[]), "Jira answered 200.".to_string()),
             (
-                JiraError::RateLimited { retry_after: None },
+                JiraError::rate_limited(None),
                 "Jira answered 429.".to_string(),
             ),
             (JiraError::Unreachable, "no response from Jira.".to_string()),
@@ -810,7 +860,7 @@ mod tests {
             "Jira answered with 500 Internal Server Error"
         );
         assert_eq!(
-            issues_failure_line(&JiraError::RateLimited { retry_after: None }),
+            issues_failure_line(&JiraError::rate_limited(None)),
             "Jira answered with 429 Too Many Requests"
         );
         assert_eq!(
@@ -900,9 +950,7 @@ mod tests {
             "502 The issue could not be loaded."
         );
         assert_eq!(
-            issue_failure_line(&JiraError::RateLimited {
-                retry_after: Some(1)
-            }),
+            issue_failure_line(&JiraError::rate_limited(Some(1))),
             "429 The issue could not be loaded."
         );
         assert_eq!(

@@ -34,6 +34,7 @@ impl AppModel {
             control: PropertyControl::None,
             style: ValueStyle::Plain,
             note: None,
+            mark: None,
         }];
         let screen = &loaded.screen;
         for (lead, entry) in &screen.leading {

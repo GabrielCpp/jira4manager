@@ -4,7 +4,9 @@ use crate::copy;
 use crate::state::field_kind::FieldKind;
 use crate::state::field_value::{Entry, Held, Pick};
 use crate::state::highlight;
-use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, Rows, Source, label_rows, narrow};
+use crate::state::pick_list::{
+    PickAnswer, PickRead, PickWhat, Rows, Source, label_rows, narrow, sprint_picks,
+};
 
 pub const NONE_TOKEN: &str = "none";
 pub const NEW_LABEL_TOKEN: &str = " new label";
@@ -377,6 +379,7 @@ impl OptionList {
         }
         self.rows = match answer {
             Ok(PickAnswer::Picks(picks)) => Rows::Ready(picks),
+            Ok(PickAnswer::Sprints(sprints)) => Rows::Ready(sprint_picks(&sprints)),
             Ok(PickAnswer::NoBoard) => Rows::NoBoard,
             Err(text) => Rows::Failed(text),
         };

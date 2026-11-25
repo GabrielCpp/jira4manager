@@ -35,6 +35,7 @@ pub struct PickRead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickAnswer {
     Picks(Vec<Pick>),
+    Sprints(Vec<Sprint>),
     NoBoard,
 }
 
@@ -222,6 +223,7 @@ mod tests {
             id,
             name: name.to_owned(),
             state: state.to_owned(),
+            ..Sprint::default()
         };
         let rows = sprint_picks(&[
             sprint(16, "Sprint 16", "future"),

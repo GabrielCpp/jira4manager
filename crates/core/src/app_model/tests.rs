@@ -25,6 +25,7 @@ mod filters;
 mod pills;
 mod properties;
 mod property_edit;
+mod sprint_move;
 mod title;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
@@ -1779,7 +1780,7 @@ fn a_link_opens_nothing_before_sign_in() {
 }
 
 #[test]
-fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_replaces_it() {
+fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_waits() {
     let mut model = mixed();
 
     let first = model.update(Msg::Intent(Intent::BrowserFailed {
@@ -1804,13 +1805,22 @@ fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_
     let second = model.update(Msg::Intent(Intent::BrowserFailed {
         url: "https://x.atlassian.net/browse/A-2".to_string(),
     }));
+    assert!(second.is_empty());
+    assert_eq!(model.snapshot().message.unwrap().text, message.text);
+    let waited = model.update(Msg::Timer { generation: one });
     let Some(Cmd::StartTimer {
-        generation: two, ..
-    }) = second.into_iter().next()
+        generation: two,
+        duration,
+    }) = waited.into_iter().next()
     else {
         panic!("expected a timer");
     };
     assert!(two > one);
+    assert_eq!(duration, copy::BROWSER_FAILURE_TIME);
+    assert_eq!(
+        model.snapshot().message.unwrap().text,
+        copy::browser_failed("https://x.atlassian.net/browse/A-2")
+    );
     model.update(Msg::Timer { generation: one });
     assert!(model.snapshot().message.is_some());
     model.update(Msg::Timer { generation: two });

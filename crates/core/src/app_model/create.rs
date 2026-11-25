@@ -3,7 +3,7 @@ use jira_api::{
     TypeStatuses, format_jira_time,
 };
 
-use super::{AppModel, Cmd, PickOwner, Place, create_fields};
+use super::{AppModel, Cmd, PickOwner, Place, create_fields, timer};
 use crate::copy;
 use crate::snapshot::{CreateView, Submit, TypeOption};
 use crate::state::create::{
@@ -13,6 +13,7 @@ use crate::state::create::{
 use crate::state::field_value::Pick;
 use crate::state::groups::group_id;
 use crate::state::issues::IssuesState;
+use crate::state::messages::Toast;
 use crate::state::pick_list::{PickAnswer, PickRead};
 
 impl AppModel {
@@ -400,19 +401,16 @@ impl AppModel {
             (None, true) => copy::created_hidden(&key),
             (None, false) => copy::created_toast(&key),
         };
-        let (generation, duration) = self.messages.show_created(text, &key);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.post(Toast::created(text, &key))
     }
 
     pub(super) fn open_created(&mut self, key: &str) -> Vec<Cmd> {
         if self.place != Place::Main {
             return Vec::new();
         }
-        self.messages.clear();
-        self.open_issue(key)
+        let mut cmds = timer(self.messages.dismiss());
+        cmds.extend(self.open_issue(key));
+        cmds
     }
 
     fn insert_created(&mut self, project: &str, row: IssueRow) -> bool {

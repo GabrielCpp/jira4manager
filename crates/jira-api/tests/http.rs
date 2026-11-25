@@ -516,12 +516,7 @@ async fn read_issue_a_429_is_sent_once_and_returned_with_its_wait() {
 
     let error = client_for(&server).read_issue("CASE-3").await.unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::RateLimited {
-            retry_after: Some(2)
-        }
-    );
+    assert_eq!(error, JiraError::rate_limited(Some(2)));
     assert_eq!(count(&server).await, 1);
 }
 
@@ -640,9 +635,7 @@ async fn edit_issue_confirms_only_a_204_and_sends_each_answer_once() {
         ),
         (
             ResponseTemplate::new(429).insert_header("Retry-After", "3"),
-            JiraError::RateLimited {
-                retry_after: Some(3),
-            },
+            JiraError::rate_limited(Some(3)),
         ),
     ];
 
@@ -694,12 +687,7 @@ async fn read_summary_a_429_is_sent_once_and_returned_with_its_wait() {
         .await
         .unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::RateLimited {
-            retry_after: Some(2)
-        }
-    );
+    assert_eq!(error, JiraError::rate_limited(Some(2)));
     assert_eq!(count(&server).await, 1);
 }
 
@@ -1087,12 +1075,7 @@ async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
         .await
         .unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::RateLimited {
-            retry_after: Some(1)
-        }
-    );
+    assert_eq!(error, JiraError::rate_limited(Some(1)));
     assert_eq!(count(&server).await, 1);
 }
 
@@ -1179,13 +1162,7 @@ async fn a_429_carries_its_wait_only_for_a_whole_number_of_seconds_up_to_30() {
             .await
             .unwrap_err();
 
-        assert_eq!(
-            error,
-            JiraError::RateLimited {
-                retry_after: expected
-            },
-            "{header_value:?}"
-        );
+        assert_eq!(error, JiraError::rate_limited(expected), "{header_value:?}");
         assert_eq!(count(&server).await, 1);
     }
 }
@@ -1201,7 +1178,7 @@ async fn a_read_with_a_429_wait_over_30_seconds_fails_at_once() {
 
     let error = client_for(&server).projects_page(0).await.unwrap_err();
 
-    assert_eq!(error, JiraError::RateLimited { retry_after: None });
+    assert_eq!(error, JiraError::rate_limited(None));
     assert_eq!(count(&server).await, 1);
 }
 
@@ -1810,14 +1787,16 @@ async fn board_sprints_ask_for_active_and_future_and_keep_jiras_order() {
     Mock::given(method("GET"))
         .and(path("/rest/agile/1.0/board/1/sprint"))
         .and(query_param("state", "active,future"))
+        .and(query_param("startAt", "50"))
         .respond_with(json_answer("configuration/board-sprints.json"))
         .expect(1)
         .mount(&server)
         .await;
 
-    let sprints = client_for(&server).board_sprints(1).await.unwrap();
+    let page = client_for(&server).board_sprints(1, 50).await.unwrap();
 
-    let named: Vec<_> = sprints
+    let named: Vec<_> = page
+        .values
         .iter()
         .map(|s| (s.id, s.name.as_str(), s.state.as_str()))
         .collect();
@@ -1825,6 +1804,115 @@ async fn board_sprints_ask_for_active_and_future_and_keep_jiras_order() {
         named,
         [(14, "Sprint 14", "active"), (15, "Sprint 15", "future")]
     );
+    assert_eq!(
+        page.values[0].start_date.as_deref(),
+        Some("2026-11-09T13:00:00.000Z")
+    );
+    assert_eq!(
+        page.values[0].end_date.as_deref(),
+        Some("2026-11-23T13:00:00.000Z")
+    );
+    assert_eq!(page.values[1].start_date, None);
+    assert!(page.is_last);
+    assert_eq!((page.start_at, page.max_results), (0, 50));
+}
+
+#[tokio::test]
+async fn a_sprint_page_with_no_last_flag_reads_as_the_last_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"values": []})))
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server).board_sprints(1, 0).await.unwrap();
+
+    assert!(page.is_last);
+}
+
+async fn moved(
+    answer: ResponseTemplate,
+    sprint: Option<u64>,
+) -> (Result<(), JiraError>, Vec<(String, Value)>) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+    let keys = ["CASE-3".to_owned()];
+
+    let result = match sprint {
+        Some(id) => jira.move_to_sprint(id, &keys).await,
+        None => jira.move_to_backlog(&keys).await,
+    };
+
+    let seen = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| {
+            (
+                request.url.path().to_owned(),
+                serde_json::from_slice(&request.body).unwrap(),
+            )
+        })
+        .collect();
+    (result, seen)
+}
+
+#[tokio::test]
+async fn a_move_posts_one_key_to_the_sprint_or_the_backlog_path_and_204_confirms_it() {
+    for (sprint, path) in [
+        (Some(15), "/rest/agile/1.0/sprint/15/issue"),
+        (None, "/rest/agile/1.0/backlog/issue"),
+    ] {
+        let (result, seen) = moved(ResponseTemplate::new(204), sprint).await;
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(seen, [(path.to_owned(), json!({"issues": ["CASE-3"]}))]);
+    }
+}
+
+#[tokio::test]
+async fn a_move_confirms_only_a_204_and_is_sent_once_whatever_the_answer() {
+    let gone = "Sprint with id 999999 does not exist.";
+    let cases = [
+        (
+            ResponseTemplate::new(200),
+            JiraError::status(200, Vec::new()),
+        ),
+        (
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"errorMessages": [gone], "errors": {}})),
+            JiraError::status(404, vec![gone.to_owned()]),
+        ),
+        (
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "1")
+                .set_body_json(json!({"errorMessages": ["Slow down."], "errors": {"a": "b"}})),
+            JiraError::RateLimited {
+                retry_after: Some(1),
+                messages: vec!["Slow down.".to_owned()],
+                fields: vec![FieldError {
+                    id: "a".to_owned(),
+                    text: "b".to_owned(),
+                }],
+            },
+        ),
+        (
+            ResponseTemplate::new(429).set_body_string("busy"),
+            JiraError::rate_limited(None),
+        ),
+    ];
+
+    for (answer, expected) in cases {
+        let (result, seen) = moved(answer, Some(15)).await;
+
+        assert_eq!(result, Err(expected));
+        assert_eq!(seen.len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -1851,7 +1939,7 @@ async fn a_refused_list_read_keeps_its_code() {
         Some(403)
     );
     assert_eq!(
-        jira.board_sprints(2).await.unwrap_err().status_code(),
+        jira.board_sprints(2, 0).await.unwrap_err().status_code(),
         Some(400)
     );
 }
@@ -2002,12 +2090,7 @@ async fn create_issue_is_never_retried_after_a_429() {
         .await
         .unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::RateLimited {
-            retry_after: Some(1)
-        }
-    );
+    assert_eq!(error, JiraError::rate_limited(Some(1)));
 }
 
 #[tokio::test]
@@ -2174,12 +2257,7 @@ async fn read_content_a_429_is_sent_once_and_returned_with_its_wait() {
         .await
         .unwrap_err();
 
-    assert_eq!(
-        error,
-        JiraError::RateLimited {
-            retry_after: Some(2)
-        }
-    );
+    assert_eq!(error, JiraError::rate_limited(Some(2)));
     assert_eq!(count(&server).await, 1);
 }
 
@@ -2199,16 +2277,11 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
             .map(|_| ()),
         jira.find_people("an").await.map(|_| ()),
         jira.labels(None).await.map(|_| ()),
-        jira.board_sprints(1).await.map(|_| ()),
+        jira.board_sprints(1, 0).await.map(|_| ()),
     ];
 
     for answer in answers {
-        assert_eq!(
-            answer.unwrap_err(),
-            JiraError::RateLimited {
-                retry_after: Some(2)
-            }
-        );
+        assert_eq!(answer.unwrap_err(), JiraError::rate_limited(Some(2)));
     }
     assert_eq!(count(&server).await, 5);
 }

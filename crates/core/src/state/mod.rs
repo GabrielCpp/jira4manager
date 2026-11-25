@@ -16,6 +16,7 @@ pub mod projects;
 pub mod properties;
 pub mod property_edit;
 pub mod session;
+pub mod sprint_picker;
 pub mod status_change;
 pub mod title_save;
 pub mod value_filters;

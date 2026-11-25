@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use adf::{from_markdown, to_markdown};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -377,7 +379,7 @@ fn a_reopened_editor_leaves_focus_in_the_filter_box(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_failure_toast_clears_at_four_seconds_and_a_second_replaces_it(cx: &mut TestAppContext) {
+fn the_failure_toast_clears_at_four_seconds_and_a_second_waits_for_it(cx: &mut TestAppContext) {
     let story = story(STORY, "blank_paragraph", "criteria");
     let prefix = story.prefix.clone();
     let mut ui = opened(cx, &story.fake);
@@ -392,6 +394,12 @@ fn the_failure_toast_clears_at_four_seconds_and_a_second_replaces_it(cx: &mut Te
     story.fake.refuse_next(Call::EditIssue, 503);
     ui.save_content(&prefix, "- New criterion");
 
+    let first = ui.message().unwrap();
+    assert!(
+        first.starts_with(&format!("{STORY} Description not saved: ")),
+        "{first}"
+    );
+    ui.advance(Duration::from_secs(4));
     let second = ui.message().unwrap();
     assert!(
         second.starts_with(&format!("{STORY} Acceptance criteria not saved: ")),

@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use crate::error::JiraError;
 use crate::model::{
     Board, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus, IssueSummary,
-    IssueType, Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
+    IssueType, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage, Transition,
+    TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
@@ -103,7 +104,9 @@ pub trait JiraApi: Send + Sync {
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
     async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError>;
-    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError>;
+    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError>;
+    async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError>;
+    async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError>;
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError>;
     async fn search_page(
         &self,

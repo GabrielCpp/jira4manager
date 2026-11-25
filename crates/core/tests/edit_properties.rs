@@ -7,11 +7,15 @@ use std::time::Duration;
 use adf::from_markdown;
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{ListView, PickerView, PropertyControl, PropertyRow, Reading, Screen};
-use j4m_core::test_support::{CoreHarness, TEST_TOKEN, labelled_world};
+use j4m_core::snapshot::{PickerView, PropertyControl, Reading, Screen};
+use j4m_core::test_support::{CoreHarness, labelled_world};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios, status_400};
 use serde_json::{Value, json};
+use support::property::{
+    assert_no_token, choose, details, done, id_of, list, list_labels, named, open_field, pairs,
+    pick, reopen, saving, search, stored, text, value,
+};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, just_under, message_text,
     pane_view, pick_status, picker, properties, rate_limited, ready_with, requests_of, row_view,
@@ -40,86 +44,8 @@ fn ready() -> CoreHarness {
     open(world(), KEY)
 }
 
-fn reopen(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::ClosePane);
-    select(harness, key);
-    harness.send(Intent::ToggleEmptyFields);
-}
-
-fn named(harness: &CoreHarness, name: &str) -> PropertyRow {
-    properties(harness)
-        .rows
-        .into_iter()
-        .find(|row| row.name == name)
-        .unwrap_or_else(|| panic!("{name} is not in sight"))
-}
-
-fn id_of(harness: &CoreHarness, name: &str) -> String {
-    named(harness, name).id
-}
-
-fn value(harness: &CoreHarness, name: &str) -> Reading {
-    named(harness, name).value
-}
-
-fn text(value: &str) -> Reading {
-    Reading::Text(value.to_owned())
-}
-
 fn chips(values: &[&str]) -> Reading {
     Reading::Chips(values.iter().map(|value| (*value).to_owned()).collect())
-}
-
-fn saving(harness: &CoreHarness, name: &str) -> bool {
-    named(harness, name).control == PropertyControl::Saving
-}
-
-fn open_field(harness: &CoreHarness, name: &str) {
-    let key = pane_view(harness).key;
-    harness.send(Intent::OpenProperty {
-        key,
-        field: id_of(harness, name),
-    });
-}
-
-fn list(harness: &CoreHarness) -> ListView {
-    *properties(harness)
-        .list
-        .unwrap_or_else(|| panic!("no list is open"))
-}
-
-fn list_labels(harness: &CoreHarness) -> Vec<String> {
-    list(harness)
-        .rows
-        .into_iter()
-        .map(|row| row.label)
-        .collect()
-}
-
-fn token_of(harness: &CoreHarness, label: &str) -> String {
-    list(harness)
-        .rows
-        .into_iter()
-        .find(|row| row.label == label)
-        .unwrap_or_else(|| panic!("no row {label}"))
-        .token
-}
-
-fn choose(harness: &CoreHarness, label: &str) {
-    harness.send(Intent::ChoosePropertyRow {
-        token: token_of(harness, label),
-    });
-}
-
-fn search(harness: &CoreHarness, text: &str) {
-    harness.send(Intent::SetPropertySearch {
-        text: text.to_owned(),
-    });
-}
-
-fn pick(harness: &CoreHarness, name: &str, label: &str) {
-    open_field(harness, name);
-    choose(harness, label);
 }
 
 fn enter(harness: &CoreHarness, name: &str, text: &str) {
@@ -130,11 +56,6 @@ fn enter(harness: &CoreHarness, name: &str, text: &str) {
         field: id_of(harness, name),
         text: text.to_owned(),
     });
-}
-
-fn done(harness: &CoreHarness, name: &str) {
-    harness.settle_until(|_| !saving(harness, name));
-    assert!(!saving(harness, name), "the save of {name} did not end");
 }
 
 fn edits(harness: &CoreHarness) -> Vec<(String, Value)> {
@@ -153,19 +74,6 @@ fn bodies(harness: &CoreHarness) -> Vec<Value> {
     edits(harness).into_iter().map(|(_, body)| body).collect()
 }
 
-fn details(harness: &CoreHarness, call: Call) -> Vec<(String, String)> {
-    requests_of(harness, call)
-        .into_iter()
-        .map(|request| (request.target, request.detail))
-        .collect()
-}
-
-fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-    list.iter()
-        .map(|(target, detail)| ((*target).to_owned(), (*detail).to_owned()))
-        .collect()
-}
-
 fn assert_one_property_each(harness: &CoreHarness) {
     for body in bodies(harness) {
         let parts = body.as_object().unwrap();
@@ -179,22 +87,6 @@ fn assert_one_property_each(harness: &CoreHarness) {
         if part == "update" {
             assert_eq!(sent.as_array().unwrap().len(), 1, "{body}");
         }
-    }
-}
-
-fn stored(harness: &CoreHarness, key: &str, field: &str) -> Value {
-    let answer = harness
-        .jira
-        .with_world(|world| world.read_issue(key, Some(field), None))
-        .unwrap();
-    answer.body["fields"][field].clone()
-}
-
-fn assert_no_token(harness: &CoreHarness) {
-    let published = harness.published();
-    assert_ne!(published.len(), 0);
-    for snapshot in published.into_iter().chain([harness.snapshot()]) {
-        assert!(!format!("{snapshot:?}").contains(TEST_TOKEN));
     }
 }
 

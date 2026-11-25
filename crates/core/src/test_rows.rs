@@ -1,4 +1,21 @@
-use jira_api::{CreateField, FieldSchema, IssueRow, IssueType, RowFields, Status};
+use jira_api::{CreateField, FieldSchema, IssueRow, IssueType, RowFields, Sprint, Status};
+
+pub fn sprint(id: u64, name: &str, state: &str) -> Sprint {
+    Sprint {
+        id,
+        name: name.to_owned(),
+        state: state.to_owned(),
+        ..Sprint::default()
+    }
+}
+
+pub fn dated_sprint(id: u64, name: &str, state: &str, start: &str, end: &str) -> Sprint {
+    Sprint {
+        start_date: Some(start.to_owned()),
+        end_date: Some(end.to_owned()),
+        ..sprint(id, name, state)
+    }
+}
 
 pub fn status(name: &str) -> Status {
     Status {

@@ -6,6 +6,7 @@ use super::field_value::{self, Held, Pick, flipped, number_json, pick_of};
 use super::in_flight::Confirm;
 use super::option_list::{ListRow, NONE_TOKEN, OptionList};
 use super::properties::{Entry, is_empty, object_text, text_of};
+use super::sprint_picker::SprintPicker;
 use super::when::number_text;
 use crate::copy;
 use crate::snapshot::LineKind;
@@ -16,6 +17,7 @@ pub struct PropertySave {
     pub kind: FieldKind,
     pub pending: Value,
     pub confirmed_at: Option<i64>,
+    pub confirmation: Option<String>,
 }
 
 impl Confirm for PropertySave {
@@ -35,6 +37,7 @@ pub struct PropertyInput {
 pub enum PaneControl {
     List(OptionList),
     Input(PropertyInput),
+    Sprint(SprintPicker),
 }
 
 impl PaneControl {
@@ -43,6 +46,7 @@ impl PaneControl {
         match self {
             Self::List(list) => &list.field,
             Self::Input(input) => &input.field,
+            Self::Sprint(picker) => &picker.field,
         }
     }
 }
@@ -78,6 +82,11 @@ pub fn editable(entry: &Entry, field: Option<&EditField>) -> bool {
     } else {
         allows("set")
     }
+}
+
+#[must_use]
+pub fn movable(entry: &Entry, field: Option<&EditField>, done: bool) -> bool {
+    entry.kind == FieldKind::Sprint && field.is_some() && !done
 }
 
 fn held_items(value: &Value) -> Vec<&Value> {
@@ -361,7 +370,8 @@ pub fn readable(kind: FieldKind, value: &Value) -> bool {
         | FieldKind::Checkbox
         | FieldKind::Components
         | FieldKind::Versions => every(&|item| object_text(item).is_some()),
-        FieldKind::Sprint | FieldKind::Paragraph | FieldKind::Locked => true,
+        FieldKind::Sprint => value.is_array(),
+        FieldKind::Paragraph | FieldKind::Locked => true,
     }
 }
 

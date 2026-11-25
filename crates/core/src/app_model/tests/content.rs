@@ -709,7 +709,7 @@ fn a_read_back_that_fails_keeps_the_sent_content_and_shows_the_re_read_line() {
         JiraError::status(503, Vec::new()),
         JiraError::Unreachable,
         JiraError::Decode("missing field `fields`".to_owned()),
-        JiraError::RateLimited { retry_after: None },
+        JiraError::rate_limited(None),
     ];
     for failure in failures {
         let mut model = ready();

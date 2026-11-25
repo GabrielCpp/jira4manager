@@ -17,7 +17,7 @@ use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
     Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
     IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage,
-    Sprint, SprintPage, Transition, Transitions, TypeStatuses,
+    SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE};
 
@@ -194,6 +194,14 @@ impl HttpJira {
         decode(response).await
     }
 
+    async fn send_move(&self, path: &str, keys: &[String]) -> Result<(), JiraError> {
+        let body = json!({ "issues": keys });
+        let response = self
+            .send(Method::POST, path, &[], Some(&body), Retry::Never)
+            .await?;
+        no_content(&response)
+    }
+
     async fn paged<P: DeserializeOwned, T>(
         &self,
         path: &str,
@@ -225,6 +233,13 @@ impl HttpJira {
     }
 }
 
+fn no_content(response: &Response) -> Result<(), JiraError> {
+    if response.status() != StatusCode::NO_CONTENT {
+        return Err(JiraError::status(response.status().as_u16(), Vec::new()));
+    }
+    Ok(())
+}
+
 fn retry_after(response: &Response) -> Option<u64> {
     retry_after_seconds(
         response
@@ -246,10 +261,24 @@ fn retry_after_seconds(value: &str) -> Option<u64> {
         .filter(|seconds| *seconds <= LONGEST_WAIT)
 }
 
+fn field_errors(errors: Vec<(String, String)>) -> Vec<FieldError> {
+    errors
+        .into_iter()
+        .map(|(id, text)| FieldError { id, text })
+        .collect()
+}
+
 async fn refusal(status: StatusCode, response: Response) -> JiraError {
     if status == StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = retry_after(&response);
+        let bytes = response.bytes().await.unwrap_or_default();
+        let Ok(body) = serde_json::from_slice::<ErrorBody>(&bytes) else {
+            return JiraError::rate_limited(retry_after);
+        };
         return JiraError::RateLimited {
-            retry_after: retry_after(&response),
+            retry_after,
+            messages: body.error_messages,
+            fields: field_errors(body.errors),
         };
     }
     let bytes = response.bytes().await.unwrap_or_default();
@@ -265,11 +294,7 @@ async fn refusal(status: StatusCode, response: Response) -> JiraError {
     JiraError::Status {
         code: status.as_u16(),
         messages: body.error_messages,
-        fields: body
-            .errors
-            .into_iter()
-            .map(|(id, text)| FieldError { id, text })
-            .collect(),
+        fields: field_errors(body.errors),
     }
 }
 
@@ -385,14 +410,24 @@ impl JiraApi for HttpJira {
         Ok(page.values)
     }
 
-    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
-        let page: SprintPage = self
-            .read_once(
-                &format!("/rest/agile/1.0/board/{board_id}/sprint"),
-                &[("state", "active,future".to_owned())],
-            )
-            .await?;
-        Ok(page.values)
+    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
+        self.read_once(
+            &format!("/rest/agile/1.0/board/{board_id}/sprint"),
+            &[
+                ("state", "active,future".to_owned()),
+                ("startAt", start_at.to_string()),
+            ],
+        )
+        .await
+    }
+
+    async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {
+        self.send_move(&format!("/rest/agile/1.0/sprint/{sprint_id}/issue"), keys)
+            .await
+    }
+
+    async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError> {
+        self.send_move("/rest/agile/1.0/backlog/issue", keys).await
     }
 
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {
@@ -500,10 +535,7 @@ impl JiraApi for HttpJira {
                 Retry::Never,
             )
             .await?;
-        if response.status() != StatusCode::NO_CONTENT {
-            return Err(JiraError::status(response.status().as_u16(), Vec::new()));
-        }
-        Ok(())
+        no_content(&response)
     }
 
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {

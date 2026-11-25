@@ -110,9 +110,7 @@ fn a_browser_that_cannot_open_shows_a_toast_for_four_seconds(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn dismiss_clears_the_toast_and_a_second_failure_restarts_the_four_seconds(
-    cx: &mut TestAppContext,
-) {
+fn dismiss_clears_the_toast_and_a_second_failure_waits_for_the_first(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.open_issue("CASE-3");
     open_with_failing_browser(&mut ui);
@@ -124,6 +122,8 @@ fn dismiss_clears_the_toast_and_a_second_failure_restarts_the_four_seconds(
     assert!(ui.has("message-dismiss"));
     ui.open_issue("CASE-4");
     open_with_failing_browser(&mut ui);
+    assert_eq!(ui.label("message"), copy::browser_failed(CASE_3_URL));
+    ui.advance(Duration::from_secs(1));
     assert_eq!(
         ui.label("message"),
         copy::browser_failed("https://acme-labs.atlassian.net/browse/CASE-4")
@@ -214,7 +214,7 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
             fields: Vec::new(),
         }),
         Some(JiraError::Unreachable),
-        Some(JiraError::RateLimited { retry_after: None }),
+        Some(JiraError::rate_limited(None)),
     ];
     for failure in failures {
         let failed = failure.is_some();

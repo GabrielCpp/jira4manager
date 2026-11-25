@@ -47,14 +47,9 @@ mod tests {
             (status(403), CheckFailure::Unverified(403)),
             (status(302), CheckFailure::Unverified(302)),
             (status(429), CheckFailure::Unverified(429)),
+            (JiraError::rate_limited(None), CheckFailure::Unverified(429)),
             (
-                JiraError::RateLimited { retry_after: None },
-                CheckFailure::Unverified(429),
-            ),
-            (
-                JiraError::RateLimited {
-                    retry_after: Some(5),
-                },
+                JiraError::rate_limited(Some(5)),
                 CheckFailure::Unverified(429),
             ),
             (status(503), CheckFailure::Unverified(503)),

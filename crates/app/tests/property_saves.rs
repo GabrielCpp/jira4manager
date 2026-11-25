@@ -763,6 +763,7 @@ fn a_400_toast_joins_jiras_messages_with_the_edited_fields_first(cx: &mut TestAp
         assert_eq!(ui.node("message").role, Role::Alert);
         assert_settled(&mut ui, &reviewer, "Reviewer: Ben");
         assert_unmarked(&mut ui, KEY);
+        ui.click("message-dismiss");
     }
 }
 
@@ -929,12 +930,7 @@ fn dismiss_clears_a_property_toast_at_once(cx: &mut TestAppContext) {
 
 fn rate_limit(fake: &FakeJira, call: Call, times: usize) {
     for _ in 0..times {
-        fake.fail_next(
-            call,
-            JiraError::RateLimited {
-                retry_after: Some(2),
-            },
-        );
+        fake.fail_next(call, JiraError::rate_limited(Some(2)));
     }
 }
 
@@ -1106,6 +1102,7 @@ fn the_token_shows_in_no_node_on_a_refused_failed_or_revoked_property_edit(
     pick(&mut ui, "priority", "Low");
     assert_eq!(ui.message(), Some(toast("Priority", REFUSED)));
     assert_hidden(&mut ui);
+    ui.click("message-dismiss");
 
     fake.fail_next(Call::EditIssue, JiraError::Unreachable);
     pick(&mut ui, "priority", "Low");

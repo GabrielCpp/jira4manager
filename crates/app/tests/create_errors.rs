@@ -601,7 +601,7 @@ fn a_429_a_500_and_no_answer_mark_nothing_keep_values_and_are_never_retried(
     cx: &mut TestAppContext,
 ) {
     for error in [
-        JiraError::RateLimited { retry_after: None },
+        JiraError::rate_limited(None),
         JiraError::status(500, Vec::new()),
         JiraError::Unreachable,
     ] {

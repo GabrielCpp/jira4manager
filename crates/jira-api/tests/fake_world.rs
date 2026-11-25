@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use jira_api::fake::world::{World, plain_document};
+use jira_api::fake::world::{SprintDef, World, plain_document};
 use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios};
 use jira_api::{IssueQuery, JiraApi, JiraError, Scope};
 use serde_json::{Value, json};
@@ -673,9 +673,12 @@ fn boards_and_sprints_follow_the_book() {
         config["columnConfig"]["columns"].as_array().unwrap().len(),
         4
     );
-    let sprints = body(world.board_sprints("1", Some("active,future")));
+    let sprints = body(world.board_sprints("1", Some("active,future"), None));
     assert_eq!(sprints["values"].as_array().unwrap().len(), 3);
-    assert_eq!(world.board_sprints("2", None).unwrap_err().status, 400);
+    assert_eq!(
+        world.board_sprints("2", None, None).unwrap_err().status,
+        400
+    );
     assert_eq!(world.board_configuration("9").unwrap_err().status, 404);
 }
 
@@ -1240,22 +1243,12 @@ async fn a_scripted_page_still_waits_on_failures_and_holds() {
     let fake = FakeJira::mockup_world();
     let query = open_query(&fake);
     fake.answer_next_search(&["CASE-1"], Some(true), None);
-    fake.fail_next(
-        Call::Search,
-        JiraError::RateLimited {
-            retry_after: Some(3),
-        },
-    );
+    fake.fail_next(Call::Search, JiraError::rate_limited(Some(3)));
 
     let refused = fake.search_page(&query, None).await.unwrap_err();
     let served = fake.search_page(&query, None).await.unwrap();
 
-    assert_eq!(
-        refused,
-        JiraError::RateLimited {
-            retry_after: Some(3)
-        }
-    );
+    assert_eq!(refused, JiraError::rate_limited(Some(3)));
     assert_eq!(served.issues[0].key, "CASE-1");
     assert_eq!(fake.requests().len(), 2);
 }
@@ -1268,7 +1261,7 @@ async fn a_refused_search_with_status_429_is_a_rate_limit_without_a_wait() {
 
     let error = fake.search_page(&query, None).await.unwrap_err();
 
-    assert_eq!(error, JiraError::RateLimited { retry_after: None });
+    assert_eq!(error, JiraError::rate_limited(None));
 }
 
 fn status_names(world: &World, project: &str, type_at: usize) -> Vec<(String, String)> {
@@ -2688,8 +2681,9 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
     scenarios::with_epic(&fake, "CASE");
     scenarios::with_done_issue(&fake, "CASE");
 
-    let sprints = fake.board_sprints(1).await.unwrap();
+    let sprints = fake.board_sprints(1, 0).await.unwrap();
     let names: Vec<(&str, &str)> = sprints
+        .values
         .iter()
         .map(|sprint| (sprint.name.as_str(), sprint.state.as_str()))
         .collect();
@@ -2701,7 +2695,7 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
             ("Sprint 16", "future")
         ]
     );
-    let refusal = fake.board_sprints(2).await.unwrap_err();
+    let refusal = fake.board_sprints(2, 0).await.unwrap_err();
     assert!(matches!(refusal, JiraError::Status { code: 400, .. }));
     let types = fake.creatable_types("CASE").await.unwrap();
     let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
@@ -2757,7 +2751,7 @@ fn an_issues_sprint_field_carries_what_jira_gives_it_and_the_board_list_keeps_it
     assert!(on_future.get("originBoardId").is_none());
     assert!(on_future.get("startDate").is_none());
     assert_eq!(on_future["goal"], json!("Audit trail, first slice"));
-    let listed = body(world.board_sprints("1", Some("active,future")));
+    let listed = body(world.board_sprints("1", Some("active,future"), None));
     assert_eq!(listed["values"][0]["originBoardId"], json!(1));
     assert!(listed["values"][0].get("boardId").is_none());
     assert!(listed["values"][0]["startDate"].is_string());
@@ -3071,4 +3065,238 @@ async fn the_content_read_answers_the_field_and_updated_and_is_recorded_with_its
         .map(|seen| (seen.call, seen.target, seen.detail))
         .collect();
     assert_eq!(seen, [(Call::ReadContent, "CASE-2".to_owned(), criteria)]);
+}
+
+const CLOSED: u32 = 13;
+
+fn sprint_world() -> (World, String, String) {
+    let mut world = World::mockup();
+    world.add_sprint(SprintDef::new(CLOSED, "Sprint 13", "closed"));
+    let key = created_key(
+        &mut world,
+        "CASE",
+        "Story",
+        &[("Sprint", json!([CLOSED, 14]))],
+    );
+    let sprint = id_of(&world, "CASE", "Story", "Sprint");
+    (world, key, sprint)
+}
+
+fn sprint_ids(world: &World, key: &str, field: &str) -> Vec<u64> {
+    read_fields(world, key)[field]
+        .as_array()
+        .map(|list| list.iter().map(|s| s["id"].as_u64().unwrap()).collect())
+        .unwrap_or_default()
+}
+
+fn payload(keys: &[&str]) -> Value {
+    json!({ "issues": keys })
+}
+
+#[test]
+fn a_move_into_a_sprint_keeps_closed_ones_replaces_the_current_one_and_writes_the_issue() {
+    let (mut world, key, sprint) = sprint_world();
+    let before = read_fields(&world, &key);
+
+    let answer = world.move_to_sprint("15", &payload(&[&key])).unwrap();
+
+    assert_eq!(answer.status, 204);
+    assert_eq!(sprint_ids(&world, &key, &sprint), [13, 15]);
+    let after = read_fields(&world, &key);
+    assert_ne!(after["updated"], before["updated"]);
+    for field in [
+        "summary", "status", "priority", "labels", "assignee", "parent",
+    ] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+}
+
+#[test]
+fn a_move_to_the_backlog_keeps_only_closed_sprints_and_removes_an_emptied_field() {
+    let (mut world, key, sprint) = sprint_world();
+    let current = created_key(&mut world, "CASE", "Story", &[("Sprint", json!(15))]);
+
+    world.move_to_backlog(&payload(&[&key, &current])).unwrap();
+
+    assert_eq!(sprint_ids(&world, &key, &sprint), [13]);
+    assert_eq!(read_fields(&world, &current)[&sprint], Value::Null);
+}
+
+#[test]
+fn a_move_that_changes_nothing_is_answered_and_leaves_updated_alone() {
+    let (mut world, key, _) = sprint_world();
+    let backlog = created_key(&mut world, "CASE", "Story", &[]);
+    let before = (read_fields(&world, &key), read_fields(&world, &backlog));
+
+    let same = world.move_to_sprint("14", &payload(&[&key])).unwrap();
+    let already = world.move_to_backlog(&payload(&[&backlog])).unwrap();
+
+    assert_eq!((same.status, already.status), (204, 204));
+    assert_eq!(
+        (read_fields(&world, &key), read_fields(&world, &backlog)),
+        before
+    );
+}
+
+#[test]
+fn a_refused_move_names_what_is_missing_and_moves_nothing() {
+    let (mut world, key, sprint) = sprint_world();
+    let too_many: Vec<&str> = std::iter::repeat_n(key.as_str(), 51).collect();
+
+    let missing = world
+        .move_to_sprint("999999", &payload(&[&key]))
+        .unwrap_err();
+    let worded = world
+        .move_to_sprint("Sprint-14", &payload(&[&key]))
+        .unwrap_err();
+    let gone = world
+        .move_to_sprint("15", &payload(&[&key, "CASE-999999"]))
+        .unwrap_err();
+    let gone_back = world
+        .move_to_backlog(&payload(&[&key, "CASE-999999"]))
+        .unwrap_err();
+    let batch = world.move_to_sprint("15", &payload(&too_many)).unwrap_err();
+    let batch_back = world.move_to_backlog(&payload(&too_many)).unwrap_err();
+    let shapeless = world
+        .move_to_backlog(&json!({"issues": "CASE-1"}))
+        .unwrap_err();
+
+    assert_eq!(missing.status, 404);
+    assert_eq!(
+        missing.messages(),
+        ["Sprint with id 999999 does not exist."]
+    );
+    assert_eq!(worded.status, 404);
+    assert_eq!(
+        worded.messages(),
+        ["Sprint does not exist or you do not have permission to see it."]
+    );
+    assert_eq!(
+        batch.messages(),
+        ["Cannot move more than 50 issues at once."]
+    );
+    assert_eq!((gone.status, gone_back.status), (404, 404));
+    assert_eq!(
+        (batch.status, batch_back.status, shapeless.status),
+        (400, 400, 400)
+    );
+    assert_eq!(sprint_ids(&world, &key, &sprint), [13, 14]);
+}
+
+#[test]
+fn a_sprint_list_holds_its_issues_in_rank_order_and_pages_by_token() {
+    let mut world = World::mockup();
+    let made: Vec<String> = (0..3)
+        .map(|_| {
+            created_key(
+                &mut world,
+                "CASE",
+                "Story",
+                &[("Labels", json!(["ranked"]))],
+            )
+        })
+        .collect();
+    for key in made.iter().rev() {
+        world.move_to_sprint("16", &payload(&[key])).unwrap();
+    }
+    let fields = ["summary".to_owned()];
+    let jql = Some("labels = ranked");
+
+    let all = body(world.sprint_issues("16", jql, None, &fields, None));
+    let first = body(world.sprint_issues("16", jql, Some(2), &fields, None));
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let rest = body(world.sprint_issues("16", jql, Some(2), &fields, Some(&token)));
+    let other = body(world.sprint_issues("15", jql, None, &fields, None));
+
+    assert_eq!(keys(&all), made);
+    assert_eq!(keys(&first), made[..2]);
+    assert_eq!(keys(&rest), made[2..]);
+    assert_eq!(rest["isLast"], json!(true));
+    assert_eq!(keys(&other), Vec::<String>::new());
+    for unknown in ["999999", "not-an-id"] {
+        let refusal = world
+            .sprint_issues(unknown, jql, None, &fields, None)
+            .unwrap_err();
+        assert_eq!(refusal.status, 404);
+        assert_eq!(
+            refusal.messages(),
+            [format!("Sprint with id {unknown} does not exist.")]
+        );
+    }
+    assert_eq!(
+        world
+            .sprint_issues("16", None, Some(2), &fields, Some(&token))
+            .unwrap_err()
+            .status,
+        400
+    );
+}
+
+#[test]
+fn a_sprint_list_pages_and_filters_by_the_boards_own_sprints() {
+    let mut world = World::mockup();
+    for id in 20..80 {
+        world.add_sprint(SprintDef::new(id, &format!("Sprint {id}"), "future"));
+    }
+    world.page_sprints(50);
+
+    let first = body(world.board_sprints("1", Some("active,future"), Some(0)));
+    let second = body(world.board_sprints("1", Some("active,future"), Some(50)));
+
+    assert_eq!(first["values"].as_array().unwrap().len(), 50);
+    assert_eq!(first["isLast"], json!(false));
+    assert_eq!(second["values"].as_array().unwrap().len(), 13);
+    assert_eq!(second["isLast"], json!(true));
+}
+
+#[test]
+fn a_required_sprint_shows_as_required_on_the_edit_screen() {
+    let (mut world, key, sprint) = sprint_world();
+    let required = |world: &World| {
+        body(world.read_issue(&key, None, Some("editmeta")))["editmeta"]["fields"][&sprint]
+            ["required"]
+            .clone()
+    };
+    assert_eq!(required(&world), json!(false));
+
+    world.require_on_edit("CASE", "Story", "cf[Sprint]");
+
+    assert_eq!(required(&world), json!(true));
+}
+
+#[tokio::test]
+async fn the_port_moves_are_recorded_and_can_be_refused() {
+    let fake = FakeJira::mockup_world();
+    let keys = vec!["CASE-1".to_owned()];
+
+    fake.move_to_sprint(15, &keys).await.unwrap();
+    fake.move_to_backlog(&keys).await.unwrap();
+    fake.refuse_next(Call::MoveToSprint, 403);
+    let refused = fake.move_to_sprint(15, &keys).await.unwrap_err();
+    fake.revoke();
+    let revoked = fake.move_to_backlog(&keys).await.unwrap_err();
+
+    assert_eq!(refused.status_code(), Some(403));
+    assert_eq!(revoked.status_code(), Some(401));
+    let seen: Vec<(Call, String, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|call| (call.call, call.target, call.detail))
+        .collect();
+    assert_eq!(
+        seen[0],
+        (
+            Call::MoveToSprint,
+            "CASE-1".to_owned(),
+            r#"15 {"issues":["CASE-1"]}"#.to_owned()
+        )
+    );
+    assert_eq!(
+        seen[1],
+        (
+            Call::MoveToBacklog,
+            "CASE-1".to_owned(),
+            r#"{"issues":["CASE-1"]}"#.to_owned()
+        )
+    );
 }

@@ -503,6 +503,7 @@ pub struct PropertyRow {
     pub control: PropertyControl,
     pub style: ValueStyle,
     pub note: Option<String>,
+    pub mark: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

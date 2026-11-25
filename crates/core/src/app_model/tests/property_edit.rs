@@ -22,8 +22,8 @@ use crate::state::properties::Lead;
 use crate::state::value_filters::Pill;
 
 const NOW: i64 = 1_000_000;
-const KEY: &str = "A-1";
-const OTHER: &str = "A-2";
+pub(super) const KEY: &str = "A-1";
+pub(super) const OTHER: &str = "A-2";
 const REVIEWER: &str = "customfield_1";
 const POINTS: &str = "customfield_2";
 const TICKET: &str = "customfield_3";
@@ -34,7 +34,7 @@ const REGIONS: &str = "customfield_7";
 const APPROVERS: &str = "customfield_8";
 const ROOT_CAUSE: &str = "customfield_9";
 const NO_SET: &str = "customfield_10";
-const SPRINT: &str = "customfield_11";
+pub(super) const SPRINT: &str = "customfield_11";
 const GO_LIVE: &str = "customfield_12";
 const CRITERIA: &str = "customfield_13";
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
@@ -118,7 +118,7 @@ fn epic(key: &str, summary: &str) -> Value {
     json!({"key": key, "fields": {"summary": summary}})
 }
 
-fn values() -> Value {
+pub(super) fn values() -> Value {
     json!({
         "priority": {"id": "4", "name": "Low"},
         "assignee": ana(),
@@ -143,7 +143,7 @@ fn values() -> Value {
     })
 }
 
-fn read_of(key: &str, values: &Value) -> IssueDetail {
+pub(super) fn read_of(key: &str, values: &Value) -> IssueDetail {
     let mut read = detail(key, &format!("Summary of {key}"));
     read.fields.values = values.as_object().unwrap().clone();
     read.editmeta = serde_json::from_value(editmeta()).unwrap();
@@ -172,7 +172,11 @@ fn listing() -> IssuesPage {
     }
 }
 
-fn answer_read(model: &mut AppModel, generation: u64, result: Result<IssueDetail, JiraError>) {
+pub(super) fn answer_read(
+    model: &mut AppModel,
+    generation: u64,
+    result: Result<IssueDetail, JiraError>,
+) {
     let epoch = model.epoch;
     let cmds = model.update(Msg::IssueRead {
         epoch,
@@ -187,11 +191,11 @@ fn open_with(model: &mut AppModel, key: &str, values: &Value) {
     answer_read(model, asked, Ok(read_of(key, values)));
 }
 
-fn open(model: &mut AppModel, key: &str) {
+pub(super) fn open(model: &mut AppModel, key: &str) {
     open_with(model, key, &values());
 }
 
-fn listed_model() -> AppModel {
+pub(super) fn listed_model() -> AppModel {
     let mut model = super::model();
     model.set_now(NOW);
     let mut first = opened(listing());
@@ -205,7 +209,7 @@ fn listed_model() -> AppModel {
     model
 }
 
-fn ready_with(values: &Value) -> AppModel {
+pub(super) fn ready_with(values: &Value) -> AppModel {
     let mut model = listed_model();
     open_with(&mut model, KEY, values);
     model
@@ -215,13 +219,13 @@ fn ready() -> AppModel {
     ready_with(&values())
 }
 
-fn with_value(field: &str, value: Value) -> Value {
+pub(super) fn with_value(field: &str, value: Value) -> Value {
     let mut changed = values();
     changed[field] = value;
     changed
 }
 
-fn open_field(model: &mut AppModel, field: &str) -> Vec<Cmd> {
+pub(super) fn open_field(model: &mut AppModel, field: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::OpenProperty {
@@ -231,7 +235,7 @@ fn open_field(model: &mut AppModel, field: &str) -> Vec<Cmd> {
     )
 }
 
-fn choose(model: &mut AppModel, token: &str) -> Vec<Cmd> {
+pub(super) fn choose(model: &mut AppModel, token: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::ChoosePropertyRow {
@@ -245,7 +249,7 @@ fn pick(model: &mut AppModel, field: &str, token: &str) -> Vec<Cmd> {
     choose(model, token)
 }
 
-fn search(model: &mut AppModel, text: &str) -> Vec<Cmd> {
+pub(super) fn search(model: &mut AppModel, text: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::SetPropertySearch {
@@ -254,7 +258,7 @@ fn search(model: &mut AppModel, text: &str) -> Vec<Cmd> {
     )
 }
 
-fn close(model: &mut AppModel) -> Vec<Cmd> {
+pub(super) fn close(model: &mut AppModel) -> Vec<Cmd> {
     send(model, Intent::ClosePropertyControl)
 }
 
@@ -298,11 +302,11 @@ fn cancel(model: &mut AppModel, field: &str) -> Vec<Cmd> {
     )
 }
 
-fn lead(model: &mut AppModel, lead: Lead) -> Vec<Cmd> {
+pub(super) fn lead(model: &mut AppModel, lead: Lead) -> Vec<Cmd> {
     send(model, Intent::OpenLead { lead })
 }
 
-fn sent_on(
+pub(super) fn sent_on(
     model: &mut AppModel,
     key: &str,
     field: &str,
@@ -320,7 +324,7 @@ fn sent(model: &mut AppModel, field: &str, result: Result<(), JiraError>) -> Vec
     sent_on(model, KEY, field, result)
 }
 
-fn content_of(key: &str, field: &str, value: Option<Value>) -> IssueContent {
+pub(super) fn content_of(key: &str, field: &str, value: Option<Value>) -> IssueContent {
     let mut fields = Map::new();
     if let Some(value) = value {
         fields.insert(field.to_owned(), value);
@@ -331,7 +335,7 @@ fn content_of(key: &str, field: &str, value: Option<Value>) -> IssueContent {
     }
 }
 
-fn read_back_on(
+pub(super) fn read_back_on(
     model: &mut AppModel,
     key: &str,
     field: &str,
@@ -363,22 +367,22 @@ fn refused(model: &mut AppModel, field: &str) -> Vec<Cmd> {
     sent(model, field, Err(server_error()))
 }
 
-fn unauthorized() -> JiraError {
+pub(super) fn unauthorized() -> JiraError {
     JiraError::status(401, Vec::new())
 }
 
-fn shown(model: &AppModel) -> PropertiesView {
+pub(super) fn shown(model: &AppModel) -> PropertiesView {
     match pane(model).body {
         PaneBody::Shown { properties, .. } => properties,
         other => panic!("expected the loaded pane, got {other:?}"),
     }
 }
 
-fn find(model: &AppModel, field: &str) -> Option<PropertyRow> {
+pub(super) fn find(model: &AppModel, field: &str) -> Option<PropertyRow> {
     shown(model).rows.into_iter().find(|row| row.id == field)
 }
 
-fn prop(model: &AppModel, field: &str) -> PropertyRow {
+pub(super) fn prop(model: &AppModel, field: &str) -> PropertyRow {
     find(model, field).unwrap_or_else(|| panic!("{field} is not in sight"))
 }
 
@@ -386,11 +390,11 @@ fn value(model: &AppModel, field: &str) -> Reading {
     prop(model, field).value
 }
 
-fn control(model: &AppModel, field: &str) -> PropertyControl {
+pub(super) fn control(model: &AppModel, field: &str) -> PropertyControl {
     prop(model, field).control
 }
 
-fn text(value: &str) -> Reading {
+pub(super) fn text(value: &str) -> Reading {
     Reading::Text(value.to_owned())
 }
 
@@ -398,15 +402,15 @@ fn chips<const N: usize>(values: [&str; N]) -> Reading {
     Reading::Chips(values.map(str::to_owned).into())
 }
 
-fn list(model: &AppModel) -> Option<Box<ListView>> {
+pub(super) fn list(model: &AppModel) -> Option<Box<ListView>> {
     shown(model).list
 }
 
-fn open_list(model: &AppModel) -> Box<ListView> {
+pub(super) fn open_list(model: &AppModel) -> Box<ListView> {
     list(model).unwrap_or_else(|| panic!("no list is open"))
 }
 
-fn labels_of_list(model: &AppModel) -> Vec<String> {
+pub(super) fn labels_of_list(model: &AppModel) -> Vec<String> {
     open_list(model)
         .rows
         .into_iter()
@@ -414,7 +418,7 @@ fn labels_of_list(model: &AppModel) -> Vec<String> {
         .collect()
 }
 
-fn ticked(model: &AppModel) -> Vec<String> {
+pub(super) fn ticked(model: &AppModel) -> Vec<String> {
     open_list(model)
         .rows
         .into_iter()
@@ -423,7 +427,7 @@ fn ticked(model: &AppModel) -> Vec<String> {
         .collect()
 }
 
-fn highlighted(model: &AppModel) -> Option<String> {
+pub(super) fn highlighted(model: &AppModel) -> Option<String> {
     open_list(model)
         .rows
         .into_iter()
@@ -446,7 +450,7 @@ fn read_in(cmds: &[Cmd]) -> Option<PickRead> {
     }
 }
 
-fn picks_answered(
+pub(super) fn picks_answered(
     model: &mut AppModel,
     generation: u64,
     serial: u64,
@@ -460,11 +464,11 @@ fn picks_answered(
     })
 }
 
-fn pane_generation(model: &AppModel) -> u64 {
+pub(super) fn pane_generation(model: &AppModel) -> u64 {
     model.pane.as_ref().unwrap().generation
 }
 
-fn hold(model: &mut AppModel, read: &PickRead, result: PickAnswer) {
+pub(super) fn hold(model: &mut AppModel, read: &PickRead, result: PickAnswer) {
     let generation = pane_generation(model);
     picks_answered(model, generation, read.serial, Ok(result));
 }
@@ -491,7 +495,7 @@ fn assign(model: &mut AppModel, account: &str, name: &str) -> Vec<Cmd> {
     choose(model, account)
 }
 
-fn row_of(model: &AppModel, key: &str) -> RowView {
+pub(super) fn row_of(model: &AppModel, key: &str) -> RowView {
     groups(model)
         .into_iter()
         .flat_map(|group| group.rows)
@@ -503,11 +507,11 @@ fn row_keys(model: &AppModel) -> Vec<String> {
     super::keys(model)
 }
 
-fn message(model: &AppModel) -> Option<MessageView> {
+pub(super) fn message(model: &AppModel) -> Option<MessageView> {
     model.snapshot().message
 }
 
-fn toast(model: &AppModel) -> Option<String> {
+pub(super) fn toast(model: &AppModel) -> Option<String> {
     message(model).map(|message| message.text)
 }
 
@@ -531,7 +535,7 @@ fn ids(model: &AppModel) -> Vec<String> {
     shown(model).rows.into_iter().map(|row| row.id).collect()
 }
 
-fn signed_out(model: &AppModel) {
+pub(super) fn signed_out(model: &AppModel) {
     let snapshot = model.snapshot();
     assert!(matches!(snapshot.screen, Screen::SignIn(_)));
     assert_eq!(snapshot.message, None);
@@ -554,13 +558,14 @@ fn each_field_of_the_edit_screen_gets_the_control_of_its_kind() {
         ESCALATION,
         REGIONS,
         APPROVERS,
+        SPRINT,
     ] {
         assert_eq!(control(&model, field), PropertyControl::Pick, "{field}");
     }
     for field in ["duedate", POINTS, TICKET, RUNBOOK, GO_LIVE] {
         assert_eq!(control(&model, field), PropertyControl::Input, "{field}");
     }
-    for field in ["status", "reporter", SPRINT, ROOT_CAUSE, NO_SET] {
+    for field in ["status", "reporter", ROOT_CAUSE, NO_SET] {
         assert_eq!(control(&model, field), PropertyControl::None, "{field}");
     }
     assert_eq!(
@@ -585,7 +590,6 @@ fn a_read_only_or_unknown_field_opens_nothing_and_sends_nothing() {
     for field in [
         "status",
         "reporter",
-        SPRINT,
         ROOT_CAUSE,
         NO_SET,
         CRITERIA,
@@ -1451,9 +1455,7 @@ fn a_read_back_that_fails_or_cannot_be_read_keeps_the_sent_value_with_the_note()
     let answers = [
         Err(server_error()),
         Err(JiraError::Unreachable),
-        Err(JiraError::RateLimited {
-            retry_after: Some(1),
-        }),
+        Err(JiraError::rate_limited(Some(1))),
         Err(JiraError::Decode("not json".to_owned())),
         Ok(content_of(KEY, POINTS, Some(json!("eight")))),
     ];
@@ -1992,7 +1994,7 @@ fn a_failed_read_back_with_the_pane_elsewhere_leaves_no_note() {
     assert_eq!(note(&model), None);
 }
 
-fn refused_with(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
+pub(super) fn refused_with(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
     jira_api::JiraError::Status {
         code,
         messages: messages.iter().map(|text| (*text).to_owned()).collect(),
@@ -2052,7 +2054,7 @@ fn each_failed_edit_toasts_the_reason_jira_gave() {
             "Jira answered 502.".to_owned(),
         ),
         (
-            JiraError::RateLimited { retry_after: None },
+            JiraError::rate_limited(None),
             "Jira answered 429.".to_owned(),
         ),
         (JiraError::Unreachable, "no response from Jira.".to_owned()),
@@ -2108,24 +2110,33 @@ fn fire(model: &mut AppModel, cmds: &[Cmd]) {
 }
 
 #[test]
-fn a_newer_toast_replaces_the_older_and_lasts_its_own_time() {
+fn a_later_failure_waits_behind_the_first_and_lasts_its_own_time() {
     let (mut model, older, newer) = two_failures();
-    assert!(toast(&model).unwrap().starts_with("A-1 Severity"));
+    assert!(toast(&model).unwrap().starts_with("A-1 Priority"));
     assert!(message(&model).unwrap().dismiss);
+    assert!(newer.is_empty());
 
-    fire(&mut model, &older);
+    let [Cmd::StartTimer { generation, .. }] = &older[..] else {
+        panic!("expected a timer");
+    };
+    let waited = model.update(Msg::Timer {
+        generation: *generation,
+    });
+
     assert!(toast(&model).unwrap().starts_with("A-1 Severity"));
-    fire(&mut model, &newer);
-
+    fire(&mut model, &waited);
     assert_eq!(message(&model), None);
 }
 
 #[test]
-fn dismiss_clears_the_toast_at_once() {
+fn dismiss_shows_the_waiting_toast_and_a_second_dismiss_clears() {
     let (mut model, _, _) = two_failures();
 
-    send(&mut model, Intent::DismissMessage);
+    let waited = send(&mut model, Intent::DismissMessage);
 
+    assert!(toast(&model).unwrap().starts_with("A-1 Severity"));
+    assert!(matches!(&waited[..], [Cmd::StartTimer { .. }]));
+    assert!(send(&mut model, Intent::DismissMessage).is_empty());
     assert_eq!(message(&model), None);
 }
 

@@ -689,7 +689,7 @@ fn a_refused_sign_out_keeps_the_status_change_and_its_read_back() {
 }
 
 #[test]
-fn a_refused_sign_out_keeps_a_failing_status_changes_message() {
+fn a_failing_status_changes_message_waits_behind_the_sign_out_refusal() {
     let harness = refusing_session();
     let key = open_first_issue(&harness);
     let held = harness.jira.hold(Call::RunTransition);
@@ -699,6 +699,9 @@ fn a_refused_sign_out_keeps_a_failing_status_changes_message() {
     assert_eq!(message(&harness), Some(refusal()));
     held.release();
     harness.settle();
+    assert_eq!(message(&harness), Some(refusal()));
+    assert!(!pane_view(&harness).saving);
+    harness.advance(Duration::from_millis(4200));
     assert_eq!(
         message(&harness),
         Some(shown(
@@ -706,7 +709,6 @@ fn a_refused_sign_out_keeps_a_failing_status_changes_message() {
             MessageKind::Failure
         ))
     );
-    assert!(!pane_view(&harness).saving);
 }
 
 #[test]
@@ -741,29 +743,32 @@ fn a_refused_sign_out_keeps_the_list_issue_and_transitions_reads() {
 }
 
 #[test]
-fn the_refusal_replaces_a_status_change_failure_and_its_timer() {
+fn the_refusal_waits_behind_a_status_change_failure_for_its_own_time() {
     let harness = refusing_session();
     let key = open_first_issue(&harness);
     harness.jira.refuse_next(Call::RunTransition, 400);
     pick_first_status(&harness, &key);
-    assert_eq!(message(&harness).unwrap().kind, MessageKind::Failure);
+    let failed = message(&harness).unwrap();
+    assert_eq!(failed.kind, MessageKind::Failure);
     harness.advance(Duration::from_millis(2000));
     harness.send(Intent::SignOut);
+    assert_eq!(message(&harness), Some(failed));
+    harness.advance(Duration::from_millis(2200));
     assert_eq!(message(&harness), Some(refusal()));
-    harness.advance(Duration::from_millis(2300));
-    assert_eq!(message(&harness), Some(refusal()));
-    harness.advance(Duration::from_millis(1800));
+    harness.advance(Duration::from_millis(4100));
     assert_eq!(message(&harness), Some(refusal()));
     harness.advance(Duration::from_millis(100));
     assert_eq!(message(&harness), None);
 }
 
 #[test]
-fn a_second_refusal_restarts_the_timer_with_one_copy() {
+fn a_second_refusal_waits_behind_the_first_and_gets_its_own_time() {
     let harness = refusing_session();
     harness.send(Intent::SignOut);
     harness.advance(Duration::from_millis(2000));
     harness.send(Intent::SignOut);
+    assert_eq!(message(&harness), Some(refusal()));
+    harness.advance(Duration::from_millis(2200));
     assert_eq!(message(&harness), Some(refusal()));
     harness.advance(Duration::from_millis(4100));
     assert_eq!(message(&harness), Some(refusal()));

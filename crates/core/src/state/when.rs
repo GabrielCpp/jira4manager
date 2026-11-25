@@ -62,13 +62,38 @@ pub fn date_text(day: &str, now: i64, zone: &Zone) -> Option<String> {
     day_text(year, month, date, now, zone)
 }
 
+fn local_time(text: &str, zone: &Zone) -> Option<i64> {
+    parse_jira_time(text.trim()).map(|instant| zone.local(instant))
+}
+
+fn local_day_text(local: i64, now: i64, zone: &Zone) -> Option<String> {
+    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
+    day_text(year, month, day, now, zone)
+}
+
+#[must_use]
+pub fn instant_day_text(text: &str, now: i64, zone: &Zone) -> Option<String> {
+    local_day_text(local_time(text, zone)?, now, zone)
+}
+
+#[must_use]
+pub fn sprint_dates(
+    start: Option<&str>,
+    end: Option<&str>,
+    now: i64,
+    zone: &Zone,
+) -> Option<String> {
+    Some(copy::date_range(
+        &instant_day_text(start?, now, zone)?,
+        &instant_day_text(end?, now, zone)?,
+    ))
+}
+
 #[must_use]
 pub fn date_time_text(text: &str, now: i64, zone: &Zone) -> Option<String> {
-    let instant = parse_jira_time(text.trim())?;
-    let local = zone.local(instant);
-    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
+    let local = local_time(text, zone)?;
     let seconds = local.rem_euclid(86_400);
-    let date = day_text(year, month, day, now, zone)?;
+    let date = local_day_text(local, now, zone)?;
     Some(format!(
         "{date}, {:02}:{:02}",
         seconds / 3_600,
@@ -180,6 +205,35 @@ mod tests {
             date_time_text("2026-03-08T08:00:00.000+0000", NOW, &zone).as_deref(),
             Some("Mar 8, 04:00")
         );
+    }
+
+    #[test]
+    fn sprint_dates_read_both_days_in_the_managers_zone_or_nothing() {
+        let dates = |start: &str, end: &str, offset: i64| {
+            sprint_dates(Some(start), Some(end), NOW, &Zone::fixed(offset))
+        };
+        let start = "2026-11-17T09:00:00.000Z";
+        let end = "2026-11-28T09:00:00.000Z";
+
+        assert_eq!(dates(start, end, 0).as_deref(), Some("Nov 17 to Nov 28"));
+        assert_eq!(
+            dates(start, end, -36_000).as_deref(),
+            Some("Nov 16 to Nov 27")
+        );
+        assert_eq!(
+            dates(
+                "2026-12-28T09:00:00.000+0000",
+                "2027-01-08T09:00:00.000+0000",
+                0
+            )
+            .as_deref(),
+            Some("Dec 28 to Jan 8, 2027")
+        );
+        assert_eq!(dates("soon", end, 0), None);
+        assert_eq!(dates(start, "", 0), None);
+        for (start, end) in [(None, Some(end)), (Some(start), None), (None, None)] {
+            assert_eq!(sprint_dates(start, end, NOW, &Zone::default()), None);
+        }
     }
 
     #[test]

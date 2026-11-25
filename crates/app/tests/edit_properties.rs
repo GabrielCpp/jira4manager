@@ -248,9 +248,8 @@ fn every_supported_kind_opens_the_control_that_fits_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn reporter_sprint_and_status_offer_no_field_control(cx: &mut TestAppContext) {
+fn reporter_and_status_offer_no_field_control(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let sprint = screen_field(&fake, "CASE-2", "Sprint");
     let changes = ScreenChanges {
         added: vec![reporter()],
         ..ScreenChanges::default()
@@ -260,9 +259,8 @@ fn reporter_sprint_and_status_offer_no_field_control(cx: &mut TestAppContext) {
     reveal_empty_fields(&mut ui);
 
     for (id, label) in [
-        ("reporter", "Reporter: Omar Haddad".to_owned()),
-        (sprint.as_str(), "Sprint: Backlog".to_owned()),
-        ("status", "Status: In Progress".to_owned()),
+        ("reporter", "Reporter: Omar Haddad"),
+        ("status", "Status: In Progress"),
     ] {
         let row = format!("prop-{id}");
         assert_eq!(ui.label(&row), label);

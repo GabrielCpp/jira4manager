@@ -103,6 +103,16 @@ fn reads_content(fields: &str) -> bool {
     })
 }
 
+fn moved_target(payload: &Value) -> String {
+    payload["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn json_body(bytes: &Bytes) -> Result<Value, Refusal> {
     serde_json::from_slice(bytes).map_err(|_| Refusal::new(400, BAD_PAYLOAD))
 }
@@ -363,7 +373,47 @@ async fn route(
         }
         ("GET", ["rest", "agile", "1.0", "board", id, "sprint"]) => {
             fake.run(Some(Call::Sprints), id, raw_query, false, |w| {
-                w.board_sprints(id, param(query, "state"))
+                w.board_sprints(id, param(query, "state"), number(query, "startAt"))
+            })
+            .await
+        }
+        ("GET", ["rest", "software", "1.0", "sprint", id, "issue"]) => {
+            let fields = param(query, "fields").map_or_else(
+                || vec!["*navigable".to_owned()],
+                |list| list.split(',').map(str::to_owned).collect(),
+            );
+            fake.run(Some(Call::SprintIssues), id, raw_query, false, |w| {
+                w.sprint_issues(
+                    id,
+                    param(query, "jql"),
+                    number(query, "maxResults"),
+                    &fields,
+                    param(query, "nextPageToken"),
+                )
+            })
+            .await
+        }
+        ("POST", ["rest", "agile", "1.0", "sprint", id, "issue"]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let target = moved_target(&payload);
+            let detail = format!("{id} {payload}");
+            fake.run(Some(Call::MoveToSprint), &target, &detail, true, |w| {
+                w.move_to_sprint(id, &payload)
+            })
+            .await
+        }
+        ("POST", ["rest", "agile", "1.0", "backlog", "issue"]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let target = moved_target(&payload);
+            let detail = payload.to_string();
+            fake.run(Some(Call::MoveToBacklog), &target, &detail, true, |w| {
+                w.move_to_backlog(&payload)
             })
             .await
         }

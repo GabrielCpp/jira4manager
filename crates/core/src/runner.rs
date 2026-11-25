@@ -10,7 +10,7 @@ use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, IssueContent, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError,
-    Scope, SearchPage,
+    Scope, SearchPage, Sprint,
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -23,9 +23,7 @@ use crate::ports::{
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::filters::{epic_type_ids, is_standard};
-use crate::state::pick_list::{
-    PickAnswer, PickWhat, epic_picks, label_picks, people_picks, sprint_picks,
-};
+use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
 
 #[derive(Clone)]
@@ -100,6 +98,7 @@ impl Drop for CoreHandle {
 const WAIT_ATTEMPTS: u32 = 4;
 const JITTER_MILLIS: u64 = 1000;
 const EPIC_PAGES: usize = 10;
+const SPRINT_PAGES: usize = 20;
 
 #[derive(Debug, Clone, Copy)]
 enum Backoff {
@@ -478,6 +477,20 @@ impl Executor {
                     result,
                 });
             }
+            Cmd::MoveIssue {
+                epoch,
+                key,
+                field,
+                to,
+            } => {
+                let result = self.send_move(&key, to).await;
+                self.send(Msg::PropertySent {
+                    epoch,
+                    key,
+                    field,
+                    result,
+                });
+            }
             Cmd::ReadProperty { epoch, key, field } => {
                 let result = self.read_back(&key, &field).await;
                 self.send(Msg::PropertyRead {
@@ -815,14 +828,11 @@ impl Executor {
                 let Some(board) = boards.first().filter(|board| board.kind == "scrum") else {
                     return Ok(PickAnswer::NoBoard);
                 };
-                let read = || api.board_sprints(board.id);
-                match self.with_wait(Backoff::Growing, read).await {
-                    Ok(sprints) => sprint_picks(&sprints),
-                    Err(error) if error.status_code() == Some(400) => {
-                        return Ok(PickAnswer::NoBoard);
-                    }
-                    Err(error) => return Err(error),
-                }
+                return match self.all_sprints(api, board.id).await {
+                    Ok(sprints) => Ok(PickAnswer::Sprints(sprints)),
+                    Err(error) if error.status_code() == Some(400) => Ok(PickAnswer::NoBoard),
+                    Err(error) => Err(error),
+                };
             }
         };
         Ok(PickAnswer::Picks(picks))
@@ -877,6 +887,35 @@ impl Executor {
             .await
     }
 
+    async fn send_move(&self, key: &str, to: Option<u64>) -> Result<(), JiraError> {
+        let api = self.api()?;
+        let keys = [key.to_owned()];
+        match to {
+            Some(sprint) => self.race(api.move_to_sprint(sprint, &keys)).await,
+            None => self.race(api.move_to_backlog(&keys)).await,
+        }
+    }
+
+    async fn all_sprints(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        board_id: u64,
+    ) -> Result<Vec<Sprint>, JiraError> {
+        let mut sprints = Vec::new();
+        let mut start = 0;
+        for _ in 0..SPRINT_PAGES {
+            let read = || api.board_sprints(board_id, start);
+            let page = self.with_wait(Backoff::Growing, read).await?;
+            let count = u32::try_from(page.values.len()).unwrap_or(u32::MAX);
+            start = start.saturating_add(count);
+            sprints.extend(page.values);
+            if page.is_last || count == 0 {
+                break;
+            }
+        }
+        Ok(sprints)
+    }
+
     async fn with_wait<T, F, Fut>(&self, backoff: Backoff, mut op: F) -> Result<T, JiraError>
     where
         F: FnMut() -> Fut,
@@ -887,6 +926,7 @@ impl Executor {
             match self.race(op()).await {
                 Err(JiraError::RateLimited {
                     retry_after: Some(seconds),
+                    ..
                 }) if attempt < WAIT_ATTEMPTS => {
                     self.ports.clock.sleep(backoff.wait(attempt, seconds)).await;
                     attempt += 1;

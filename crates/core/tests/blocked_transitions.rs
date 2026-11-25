@@ -277,7 +277,7 @@ fn open_in_browser_opens_the_saved_site_and_the_issue_key() {
 }
 
 #[test]
-fn the_message_clears_after_4_2_seconds_on_dismiss_or_when_replaced() {
+fn the_message_clears_after_4_2_seconds_or_on_dismiss_and_a_later_failure_waits() {
     let harness = with_screen(ScreenKind::Required);
     select(&harness, "CASE-3");
     harness.settle();
@@ -297,9 +297,14 @@ fn the_message_clears_after_4_2_seconds_on_dismiss_or_when_replaced() {
     harness
         .jira
         .refuse_next_on(Call::RunTransition, "CASE-3", 400);
+    let first = message(&harness).unwrap();
     pick_status(&harness, "CASE-3", IN_PROGRESS);
-    let replaced = message(&harness).unwrap();
-    assert_eq!(replaced.browse, None);
-    harness.advance(Duration::from_millis(1500));
-    assert_eq!(message(&harness), Some(replaced));
+    assert_eq!(message(&harness), Some(first));
+    harness.advance(Duration::from_millis(1200));
+    let waited = message(&harness).unwrap();
+    assert_eq!(waited.browse, None);
+    harness.advance(Duration::from_millis(4100));
+    assert_eq!(message(&harness), Some(waited));
+    harness.advance(Duration::from_millis(100));
+    assert_eq!(message(&harness), None);
 }

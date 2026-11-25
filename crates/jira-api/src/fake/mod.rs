@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
+use serde_json::json;
 use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
     Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
-    IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, Sprint, SprintPage,
+    IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE, Scope};
@@ -20,7 +21,7 @@ pub mod jql;
 pub mod scenarios;
 pub mod world;
 
-pub use world::{Answer, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, World};
+pub use world::{Answer, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, SprintDef, World};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -62,10 +63,13 @@ pub enum Call {
     EditIssue,
     ReadSummary,
     ReadContent,
+    MoveToSprint,
+    MoveToBacklog,
+    SprintIssues,
 }
 
 impl Call {
-    pub const ALL: [Call; 21] = [
+    pub const ALL: [Call; 24] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -87,6 +91,9 @@ impl Call {
         Call::EditIssue,
         Call::ReadSummary,
         Call::ReadContent,
+        Call::MoveToSprint,
+        Call::MoveToBacklog,
+        Call::SprintIssues,
     ];
 }
 
@@ -480,7 +487,7 @@ enum Admission {
 
 fn into_error(refusal: &Refusal) -> JiraError {
     if refusal.status == 429 {
-        return JiraError::RateLimited { retry_after: None };
+        return JiraError::rate_limited(None);
     }
     JiraError::Status {
         code: refusal.status,
@@ -577,14 +584,41 @@ impl JiraApi for FakeJira {
         Ok(page.values)
     }
 
-    async fn board_sprints(&self, board_id: u64) -> Result<Vec<Sprint>, JiraError> {
+    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
         let id = board_id.to_string();
-        let page: SprintPage = self
-            .typed(Call::Sprints, &id, "", |w| {
-                w.board_sprints(&id, Some("active,future"))
-            })
-            .await?;
-        Ok(page.values)
+        self.typed(Call::Sprints, &id, &format!("startAt={start_at}"), |w| {
+            w.board_sprints(&id, Some("active,future"), Some(start_at))
+        })
+        .await
+    }
+
+    async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {
+        let id = sprint_id.to_string();
+        let payload = json!({ "issues": keys });
+        self.answered(
+            Call::MoveToSprint,
+            &keys.join(","),
+            &format!("{id} {payload}"),
+            None,
+            true,
+            |w| w.move_to_sprint(&id, &payload),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError> {
+        let payload = json!({ "issues": keys });
+        self.answered(
+            Call::MoveToBacklog,
+            &keys.join(","),
+            &payload.to_string(),
+            None,
+            true,
+            |w| w.move_to_backlog(&payload),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError> {

@@ -1,73 +1,133 @@
+use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::copy::{CONFIRMATION_TIME, FAILURE_TIME};
+use crate::copy::{CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, MOVE_TOAST_TIME};
 use crate::snapshot::{MessageKind, MessageView};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastClass {
+    Confirmation,
+    Notice,
+    Failure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    view: MessageView,
+    class: ToastClass,
+    duration: Duration,
+}
+
+impl Toast {
+    #[must_use]
+    pub fn plain(text: impl Into<String>, kind: MessageKind) -> Self {
+        let (class, duration) = match kind {
+            MessageKind::Confirmation => (ToastClass::Notice, CONFIRMATION_TIME),
+            MessageKind::Failure => (ToastClass::Failure, FAILURE_TIME),
+        };
+        Self {
+            view: MessageView {
+                text: text.into(),
+                kind,
+                browse: None,
+                dismiss: false,
+                open: None,
+            },
+            class,
+            duration,
+        }
+    }
+
+    #[must_use]
+    pub fn browse(text: impl Into<String>, key: &str) -> Self {
+        let mut toast = Self::plain(text, MessageKind::Failure);
+        toast.view.browse = Some(key.to_owned());
+        toast.view.dismiss = true;
+        toast
+    }
+
+    #[must_use]
+    pub fn created(text: impl Into<String>, key: &str) -> Self {
+        let mut toast = Self::plain(text, MessageKind::Confirmation);
+        toast.view.open = Some(key.to_owned());
+        toast.duration = CREATE_TOAST_TIME;
+        toast
+    }
+
+    #[must_use]
+    pub fn dismissable(text: impl Into<String>, duration: Duration) -> Self {
+        let mut toast = Self::plain(text, MessageKind::Failure);
+        toast.view.dismiss = true;
+        toast.duration = duration;
+        toast
+    }
+
+    #[must_use]
+    pub fn moved(text: impl Into<String>) -> Self {
+        let mut toast = Self::plain(text, MessageKind::Confirmation);
+        toast.view.dismiss = true;
+        toast.class = ToastClass::Confirmation;
+        toast.duration = MOVE_TOAST_TIME;
+        toast
+    }
+}
+
+pub type Timer = (u64, Duration);
 
 #[derive(Debug, Default)]
 pub struct Messages {
-    current: Option<MessageView>,
+    current: Option<Toast>,
+    waiting: VecDeque<Toast>,
     generation: u64,
 }
 
 impl Messages {
-    pub fn show(&mut self, text: impl Into<String>, kind: MessageKind) -> (u64, Duration) {
+    pub fn post(&mut self, toast: Toast) -> Option<Timer> {
+        let under_failure = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.class == ToastClass::Failure);
+        if !under_failure {
+            return Some(self.display(toast));
+        }
+        if toast.class != ToastClass::Confirmation {
+            self.waiting.push_back(toast);
+        }
+        None
+    }
+
+    fn display(&mut self, toast: Toast) -> Timer {
         self.generation += 1;
-        self.current = Some(MessageView {
-            text: text.into(),
-            kind,
-            browse: None,
-            dismiss: false,
-            open: None,
-        });
-        let duration = match kind {
-            MessageKind::Confirmation => CONFIRMATION_TIME,
-            MessageKind::Failure => FAILURE_TIME,
-        };
+        let duration = toast.duration;
+        self.current = Some(toast);
         (self.generation, duration)
     }
 
-    pub fn show_browse(&mut self, text: impl Into<String>, key: &str) -> (u64, Duration) {
-        let shown = self.show(text, MessageKind::Failure);
-        if let Some(message) = self.current.as_mut() {
-            message.browse = Some(key.to_owned());
-            message.dismiss = true;
-        }
-        shown
+    fn advance(&mut self) -> Option<Timer> {
+        self.current = None;
+        self.waiting.pop_front().map(|toast| self.display(toast))
     }
 
-    pub fn show_created(&mut self, text: impl Into<String>, key: &str) -> (u64, Duration) {
-        let (generation, _) = self.show(text, MessageKind::Confirmation);
-        if let Some(message) = self.current.as_mut() {
-            message.open = Some(key.to_owned());
+    pub fn expire(&mut self, generation: u64) -> Option<Timer> {
+        if generation != self.generation {
+            return None;
         }
-        (generation, crate::copy::CREATE_TOAST_TIME)
+        self.dismiss()
     }
 
-    pub fn show_dismissable(
-        &mut self,
-        text: impl Into<String>,
-        duration: Duration,
-    ) -> (u64, Duration) {
-        let (generation, _) = self.show(text, MessageKind::Failure);
-        if let Some(message) = self.current.as_mut() {
-            message.dismiss = true;
-        }
-        (generation, duration)
-    }
-
-    pub fn expire(&mut self, generation: u64) {
-        if generation == self.generation {
-            self.current = None;
-        }
+    pub fn dismiss(&mut self) -> Option<Timer> {
+        self.current.as_ref()?;
+        self.advance()
     }
 
     pub fn clear(&mut self) {
         self.generation += 1;
         self.current = None;
+        self.waiting.clear();
     }
 
     pub fn view(&self) -> Option<MessageView> {
-        self.current.clone()
+        self.current.as_ref().map(|toast| toast.view.clone())
     }
 }
 
@@ -75,72 +135,140 @@ impl Messages {
 mod tests {
     use std::time::Duration;
 
-    use super::Messages;
+    use super::{Messages, Toast};
     use crate::copy::FAILURE_TIME;
     use crate::snapshot::MessageKind;
 
+    fn failure(text: &str) -> Toast {
+        Toast::dismissable(text, Duration::from_secs(4))
+    }
+
+    fn shown(messages: &Messages) -> Option<String> {
+        messages.view().map(|view| view.text)
+    }
+
     #[test]
-    fn show_browse_holds_a_failure_with_the_issue_key_for_the_failure_time() {
+    fn a_browse_toast_holds_a_failure_with_the_issue_key_for_the_failure_time() {
         let mut messages = Messages::default();
-        let (generation, duration) = messages.show_browse("blocked", "CASE-3");
-        let shown = messages.view().unwrap();
-        assert_eq!(shown.text, "blocked");
-        assert_eq!(shown.kind, MessageKind::Failure);
-        assert_eq!(shown.browse.as_deref(), Some("CASE-3"));
-        assert!(shown.dismiss);
+        let (generation, duration) = messages.post(Toast::browse("blocked", "CASE-3")).unwrap();
+        let view = messages.view().unwrap();
+        assert_eq!(view.text, "blocked");
+        assert_eq!(view.kind, MessageKind::Failure);
+        assert_eq!(view.browse.as_deref(), Some("CASE-3"));
+        assert!(view.dismiss);
         assert_eq!(duration, FAILURE_TIME);
         assert_eq!(generation, 1);
     }
 
     #[test]
-    fn a_newer_message_replaces_the_key_and_the_old_generation_no_longer_expires_it() {
-        let mut messages = Messages::default();
-        let (old, _) = messages.show_browse("blocked", "CASE-3");
-        let (new, _) = messages.show("refused", MessageKind::Failure);
-        assert_eq!(messages.view().unwrap().browse, None);
-        messages.expire(old);
-        assert!(messages.view().is_some());
-        messages.expire(new);
-        assert!(messages.view().is_none());
-    }
-
-    #[test]
     fn a_created_toast_offers_open_and_no_dismiss_and_lasts_four_seconds() {
         let mut messages = Messages::default();
-        let (generation, duration) = messages.show_created("Created CASE-12.", "CASE-12");
-        let shown = messages.view().unwrap();
-        assert_eq!(shown.open.as_deref(), Some("CASE-12"));
-        assert!(!shown.dismiss);
+        let (generation, duration) = messages
+            .post(Toast::created("Created CASE-12.", "CASE-12"))
+            .unwrap();
+        let view = messages.view().unwrap();
+        assert_eq!(view.open.as_deref(), Some("CASE-12"));
+        assert!(!view.dismiss);
         assert_eq!(duration, Duration::from_secs(4));
-        let (second, _) = messages.show_created("Created CASE-13.", "CASE-13");
-        messages.expire(generation);
+        let (second, _) = messages
+            .post(Toast::created("Created CASE-13.", "CASE-13"))
+            .unwrap();
+        assert_eq!(messages.expire(generation), None);
         assert_eq!(messages.view().unwrap().open.as_deref(), Some("CASE-13"));
-        messages.expire(second);
+        assert_eq!(messages.expire(second), None);
         assert!(messages.view().is_none());
     }
 
     #[test]
-    fn a_plain_message_has_no_dismiss_and_a_dismissable_one_has_no_browse() {
+    fn a_plain_message_has_no_dismiss_and_a_move_confirmation_has_one_for_four_seconds() {
         let mut messages = Messages::default();
-        messages.show("saved", MessageKind::Confirmation);
+        messages.post(Toast::plain("saved", MessageKind::Confirmation));
         assert!(!messages.view().unwrap().dismiss);
-        messages.show_dismissable("no browser", Duration::from_secs(4));
-        let shown = messages.view().unwrap();
-        assert!(shown.dismiss);
-        assert_eq!(shown.browse, None);
-        assert_eq!(shown.kind, MessageKind::Failure);
+        let (_, duration) = messages
+            .post(Toast::moved("CASE-1 moved to Sprint 15"))
+            .unwrap();
+        let view = messages.view().unwrap();
+        assert!(view.dismiss);
+        assert_eq!(view.kind, MessageKind::Confirmation);
+        assert_eq!(duration, Duration::from_secs(4));
     }
 
     #[test]
-    fn a_second_dismissable_message_restarts_the_clock_and_the_first_timer_no_longer_expires_it() {
+    fn a_confirmation_or_a_notice_is_replaced_at_once() {
+        for first in [
+            Toast::moved("moved"),
+            Toast::plain("signed in", MessageKind::Confirmation),
+        ] {
+            for second in [
+                Toast::moved("moved again"),
+                Toast::created("created", "CASE-2"),
+                failure("refused"),
+            ] {
+                let mut messages = Messages::default();
+                let (old, _) = messages.post(first.clone()).unwrap();
+                let (new, _) = messages.post(second.clone()).unwrap();
+                assert_ne!(old, new);
+                assert_eq!(shown(&messages), Some(second.view.text.clone()));
+                assert_eq!(messages.expire(old), None);
+                assert!(messages.view().is_some());
+                assert_eq!(messages.expire(new), None);
+                assert!(messages.view().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_confirmation_under_a_failure_is_dropped_for_good() {
         let mut messages = Messages::default();
-        let (first, duration) = messages.show_dismissable("one", Duration::from_secs(4));
-        assert_eq!(duration, Duration::from_secs(4));
-        let (second, _) = messages.show_dismissable("two", Duration::from_secs(4));
-        assert_ne!(first, second);
-        messages.expire(first);
-        assert_eq!(messages.view().unwrap().text, "two");
-        messages.expire(second);
-        assert!(messages.view().is_none());
+        let (first, _) = messages.post(failure("refused")).unwrap();
+
+        assert_eq!(messages.post(Toast::moved("moved")), None);
+
+        assert_eq!(shown(&messages).as_deref(), Some("refused"));
+        assert_eq!(messages.expire(first), None);
+        assert_eq!(shown(&messages), None);
+    }
+
+    #[test]
+    fn failures_and_notices_under_a_failure_wait_their_turn_for_their_full_time() {
+        let mut messages = Messages::default();
+        let (first, _) = messages.post(failure("one")).unwrap();
+        assert_eq!(messages.post(failure("two")), None);
+        assert_eq!(messages.post(Toast::created("created", "CASE-2")), None);
+        assert_eq!(messages.post(Toast::browse("three", "CASE-3")), None);
+        assert_eq!(shown(&messages).as_deref(), Some("one"));
+
+        let (second, time) = messages.expire(first).unwrap();
+        assert_eq!(
+            (shown(&messages).as_deref(), time),
+            (Some("two"), Duration::from_secs(4))
+        );
+        let (third, _) = messages.dismiss().unwrap();
+        assert_ne!(second, third);
+        assert_eq!(shown(&messages).as_deref(), Some("created"));
+        let (fourth, time) = messages.post(failure("late")).unwrap();
+        assert_eq!(time, Duration::from_secs(4));
+        assert_eq!(shown(&messages).as_deref(), Some("late"));
+        let (fifth, time) = messages.expire(fourth).unwrap();
+        assert_eq!(
+            (shown(&messages).as_deref(), time),
+            (Some("three"), FAILURE_TIME)
+        );
+        assert_eq!(messages.expire(fifth), None);
+        assert_eq!(shown(&messages), None);
+    }
+
+    #[test]
+    fn a_cleared_slot_drops_the_waiting_toasts_and_ignores_old_timers() {
+        let mut messages = Messages::default();
+        let (first, _) = messages.post(failure("one")).unwrap();
+        messages.post(failure("two"));
+
+        messages.clear();
+
+        assert_eq!(shown(&messages), None);
+        assert_eq!(messages.expire(first), None);
+        assert_eq!(messages.dismiss(), None);
+        assert!(messages.post(Toast::moved("moved")).is_some());
     }
 }

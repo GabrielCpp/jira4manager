@@ -702,3 +702,56 @@ async fn a_read_of_one_paragraph_field_and_updated_is_a_content_read() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_move_routes_and_the_software_sprint_list_answer_over_http() {
+    let (fake, app) = app();
+    let body = json!({"issues": ["CASE-1"]});
+
+    let (moved, _) = send(
+        &app,
+        "POST",
+        "/rest/agile/1.0/sprint/16/issue",
+        Some(body.clone()),
+    )
+    .await;
+    let (listed, list) = send(
+        &app,
+        "GET",
+        "/rest/software/1.0/sprint/16/issue?fields=summary",
+        None,
+    )
+    .await;
+    let (back, _) = send(&app, "POST", "/rest/agile/1.0/backlog/issue", Some(body)).await;
+    let (_, empty) = send(
+        &app,
+        "GET",
+        "/rest/software/1.0/sprint/16/issue?fields=summary",
+        None,
+    )
+    .await;
+    let (gone, _) = send(&app, "GET", "/rest/software/1.0/sprint/999999/issue", None).await;
+
+    assert_eq!(
+        (moved, listed, back),
+        (
+            StatusCode::NO_CONTENT,
+            StatusCode::OK,
+            StatusCode::NO_CONTENT
+        )
+    );
+    assert_eq!(list["issues"][0]["key"], json!("CASE-1"));
+    assert_eq!(empty["issues"], json!([]));
+    assert_eq!(gone, StatusCode::NOT_FOUND);
+    let calls: Vec<Call> = fake.requests().into_iter().map(|call| call.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::MoveToSprint,
+            Call::SprintIssues,
+            Call::MoveToBacklog,
+            Call::SprintIssues,
+            Call::SprintIssues
+        ]
+    );
+}
