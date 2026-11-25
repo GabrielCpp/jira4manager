@@ -1,6 +1,7 @@
 use super::{AppModel, content};
 use crate::copy;
 use crate::snapshot::{EmptyLine, PropertiesView, PropertyRow};
+use crate::state::content::ContentSave;
 use crate::state::detail::{Pane, ReadState};
 use crate::state::properties::{Entry, Reading, Screen};
 
@@ -15,14 +16,17 @@ fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> Pr
 }
 
 impl AppModel {
-    pub(super) fn shows_empty_line(&self) -> bool {
+    pub(super) fn counts_an_empty_field(
+        &self,
+        empty_while_saving: fn(&ContentSave) -> bool,
+    ) -> bool {
         let Some(pane) = self.pane.as_ref() else {
             return false;
         };
         let ReadState::Done(loaded) = &pane.read else {
             return false;
         };
-        let counted = content::counted(&self.content_saves, &pane.key);
+        let counted = content::counted(&self.content_saves, &pane.key, empty_while_saving);
         loaded
             .screen
             .split(self.now, &self.zone, counted)
@@ -44,7 +48,8 @@ impl AppModel {
                 .unwrap_or_else(|| Reading::Text(lead.empty_text().to_owned()));
             rows.push(row(entry, lead.label(), true, Some(reading)));
         }
-        let counted = content::counted(&self.content_saves, &pane.key);
+        let counted =
+            content::counted(&self.content_saves, &pane.key, ContentSave::counts_as_empty);
         let split = screen.split(self.now, &self.zone, counted);
         let count = split.empty_count;
         for (entry, reading) in split.filled {

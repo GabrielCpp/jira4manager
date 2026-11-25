@@ -600,6 +600,48 @@ fn a_line_a_save_brings_back_after_the_last_empty_field_was_filled_starts_collap
     }
 }
 
+fn both_empty_fields_filled_and_the_first_ended(
+    first: &str,
+    second: &str,
+    confirmed: bool,
+) -> AppModel {
+    let mut model = ready();
+    reveal(&mut model);
+    save(&mut model, first, "Edge");
+    save(&mut model, second, "Wide");
+    end_save(&mut model, first, confirmed, doc("Edge"));
+    assert_eq!(count_line(&model), None);
+    model
+}
+
+#[test]
+fn a_refused_second_fill_brings_the_line_back_revealed() {
+    for confirmed in [true, false] {
+        for (first, second) in [(ENVIRONMENT, ROLLOUT), (ROLLOUT, ENVIRONMENT)] {
+            let mut model = both_empty_fields_filled_and_the_first_ended(first, second, confirmed);
+
+            sent(&mut model, second, Err(bad_request()));
+
+            let line = count_line(&model);
+            assert_eq!(line.as_deref(), Some(copy::HIDE_EMPTY_FIELDS), "{second}");
+        }
+    }
+}
+
+#[test]
+fn a_clear_after_both_fills_ended_brings_the_line_back_collapsed() {
+    for confirmed in [true, false] {
+        let mut model =
+            both_empty_fields_filled_and_the_first_ended(ENVIRONMENT, ROLLOUT, confirmed);
+        end_save(&mut model, ROLLOUT, confirmed, doc("Wide"));
+        save(&mut model, CRITERIA, "");
+
+        end_save(&mut model, CRITERIA, confirmed, Value::Null);
+
+        assert_criteria_collapsed_into_the_line(&model, &format!("confirmed {confirmed}"));
+    }
+}
+
 #[test]
 fn a_clear_that_ends_under_a_revealed_line_stays_revealed() {
     for confirmed in [true, false] {

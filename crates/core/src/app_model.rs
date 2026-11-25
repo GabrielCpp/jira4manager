@@ -1274,7 +1274,7 @@ impl AppModel {
     }
 
     fn toggle_empty_fields(&mut self) {
-        if self.shows_empty_line()
+        if self.counts_an_empty_field(ContentSave::counts_as_empty)
             && let Some(pane) = self.pane.as_mut()
         {
             pane.reveal = !pane.reveal;

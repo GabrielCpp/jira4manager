@@ -150,6 +150,22 @@ pub struct ContentSave {
     pub confirmed_at: Option<i64>,
 }
 
+impl ContentSave {
+    #[must_use]
+    pub fn counts_as_empty(&self) -> bool {
+        self.was_empty() && is_empty_doc(self.pending.as_ref())
+    }
+
+    #[must_use]
+    pub fn was_empty(&self) -> bool {
+        is_empty_doc(self.prior.as_ref())
+    }
+}
+
+fn is_empty_doc(doc: Option<&Value>) -> bool {
+    doc.is_none_or(is_empty_paragraph)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndedContent {
     pub name: String,

@@ -7,7 +7,7 @@ use crate::copy::{self, OtherFields};
 use crate::snapshot::{ContentControl, ContentView, EditorView};
 use crate::state::content::{
     Content, ContentEditor, ContentSave, EditorMessage, EndedContent, OpenedBy, Save, SaveKey, Tab,
-    is_empty_paragraph, judge_content,
+    judge_content,
 };
 use crate::state::detail::{DESCRIPTION_ID, Pane, ReadState};
 use crate::state::in_flight::InFlight;
@@ -16,11 +16,10 @@ use crate::state::properties::Entry;
 pub(super) fn counted<'a>(
     saves: &'a InFlight<ContentSave, SaveKey>,
     key: &'a str,
+    empty_while_saving: fn(&ContentSave) -> bool,
 ) -> impl Fn(&Entry) -> bool + 'a {
     move |entry| match saves.get(&SaveKey::new(key, &entry.id)) {
-        Some(save) => [&save.prior, &save.pending]
-            .iter()
-            .all(|doc| doc.as_ref().is_none_or(is_empty_paragraph)),
+        Some(save) => empty_while_saving(save),
         None => entry.is_empty(),
     }
 }
@@ -269,7 +268,7 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        let line_shown = self.shows_empty_line();
+        let line_shown = self.counts_an_empty_field(ContentSave::counts_as_empty);
         let Some(save) = self.content_saves.end(&SaveKey::new(key, field)) else {
             return Vec::new();
         };
@@ -281,7 +280,6 @@ impl AppModel {
         let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
         self.keep(key, None, updated);
         if let Some(pane) = self.pane_on(key) {
-            pane.reveal &= line_shown;
             match &mut pane.read {
                 ReadState::Done(loaded) => loaded.set_content(field, doc.as_ref()),
                 ReadState::Loading | ReadState::Failed(_) => {
@@ -296,6 +294,14 @@ impl AppModel {
             if !confirmed {
                 pane.reread_content.insert(field.to_owned());
             }
+        }
+        let stays_revealed = if self.counts_an_empty_field(ContentSave::counts_as_empty) {
+            line_shown
+        } else {
+            self.counts_an_empty_field(ContentSave::was_empty)
+        };
+        if let Some(pane) = self.pane_on(key) {
+            pane.reveal &= stays_revealed;
         }
         Vec::new()
     }

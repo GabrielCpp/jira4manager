@@ -94,7 +94,8 @@ The leading rows show their empty text ("Unassigned", "None", "Backlog") and are
 The other fields follow in screen order under their Jira `names` entry, and a paragraph field sits under the description.
 A field with no value counts into the line "N empty fields".
 The pane's reveal flag, kept per open, lists them with "None" or "Empty".
-A content save that ends confirmed or unconfirmed with no line shown drops the flag.
+A confirmed or unconfirmed content save drops the flag when its end brings the line back.
+It also drops the flag when no line shows and no running save started on an empty field.
 A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue, and every row is display only.
 A date-time reads in the manager's UTC offset at that instant, which the `Clock` port gives through `offset_at`, and a date reads in the zone its own day names.
 Rank is dropped by `schema.custom`, and summary, description and status by id, never by name.
