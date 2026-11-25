@@ -15,8 +15,8 @@ use crate::strings;
 use crate::views::send;
 use crate::views::shell::Shell;
 use crate::widgets::{
-    button, highlight_frame, list_moves, note, popover_panel, quiet_text, region, select_option,
-    text_input, tick_glyph,
+    button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text, region,
+    select_option, text_input, tick_glyph,
 };
 
 pub struct ListActions {
@@ -225,9 +225,7 @@ pub fn panel(
     }
     if let Some(error) = &list.error {
         panel = panel
-            .child(
-                note(&format!("{prefix}-error"), Role::Alert, error).text_color(cx.theme().danger),
-            )
+            .child(note(&format!("{prefix}-error"), Role::Alert, error).text_color(danger_text(cx)))
             .child(
                 button(&retry_id(prefix), strings::TRY_AGAIN)
                     .on_click(send(handle, actions.retry.clone())),

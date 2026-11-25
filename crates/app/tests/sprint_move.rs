@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::{Role, TestAppContext};
+use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, status_400};
@@ -11,7 +12,7 @@ use support::{
     LIST_SEARCH, Ui, assert_list_closed, assert_marked, assert_no_token, assert_saving,
     assert_settled, assert_toast_clears_at_four_seconds, assert_unmarked, click_row,
     highlighted_row, list_labels, none, nothing, opened_issue, pick_row, screen_field,
-    stored_field, ticked_labels, value_button,
+    stored_field, theme, ticked_labels, value_button,
 };
 
 mod support;
@@ -121,8 +122,18 @@ fn the_open_picker_lists_dated_rows_with_the_shown_sprint_ticked_and_highlighted
 
 #[gpui::test]
 fn the_keyboard_alone_moves_an_issue_and_focus_returns_to_the_row(cx: &mut TestAppContext) {
+    assert_keyboard_alone_moves(cx, ThemeMode::Light);
+}
+
+#[gpui::test]
+fn the_keyboard_alone_moves_an_issue_in_the_dark_theme(cx: &mut TestAppContext) {
+    assert_keyboard_alone_moves(cx, ThemeMode::Dark);
+}
+
+fn assert_keyboard_alone_moves(cx: &mut TestAppContext, mode: ThemeMode) {
     let (fake, field) = world(None);
     let mut ui = opened(cx, &fake);
+    theme(&mut ui, mode);
     assert_settled(&mut ui, &field, "Sprint: Backlog");
     ui.tab_to(&value_button(&field));
     let held = fake.hold_on(Call::MoveToSprint, KEY);

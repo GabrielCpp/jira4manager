@@ -13,7 +13,9 @@ use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::description::palette;
 use j4m_app::views::shell::Shell;
-use j4m_app::widgets::{danger_text, highlight_ring, quiet_text, ring_color, selected_tint};
+use j4m_app::widgets::{
+    danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
+};
 use j4m_core::snapshot::{IssuesState, Lead, PaneBody, PickerView, Screen, Tab};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios, status_400};
@@ -612,6 +614,26 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
                     "detail line under a highlighted picker row",
                     quiet_text(true, app),
                     theme.accent,
+                ),
+                (
+                    "read error on the open picker",
+                    danger_text(app),
+                    theme.popover,
+                ),
+                (
+                    "re-read line under a property row",
+                    theme.muted_foreground,
+                    theme.background,
+                ),
+                (
+                    "confirmation toast on the window",
+                    success_text(app),
+                    theme.background,
+                ),
+                (
+                    "failure toast on the window",
+                    danger_text(app),
+                    theme.background,
                 ),
                 (
                     "foreground on the selected row",

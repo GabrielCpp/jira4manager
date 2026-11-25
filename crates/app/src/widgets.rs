@@ -667,6 +667,12 @@ pub fn danger_text(cx: &App) -> Hsla {
 }
 
 #[must_use]
+pub fn success_text(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme.success.blend(theme.foreground.opacity(0.4))
+}
+
+#[must_use]
 pub fn ring_color(cx: &App) -> Hsla {
     cx.theme().foreground
 }

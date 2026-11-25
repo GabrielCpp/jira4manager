@@ -34,7 +34,7 @@ use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{detail_pane, header, issue_properties, issues_list, send, sidebar, sign_in};
-use crate::widgets::{button, danger_text, note, region};
+use crate::widgets::{button, danger_text, note, region, success_text};
 use crate::{a11y, strings};
 
 const LIST_MIN_WIDTH: f32 = 360.;
@@ -935,7 +935,7 @@ impl Shell {
                     MessageKind::Failure => Role::Alert,
                 };
                 let color = match message.kind {
-                    MessageKind::Confirmation => cx.theme().success,
+                    MessageKind::Confirmation => success_text(cx),
                     MessageKind::Failure => danger_text(cx),
                 };
                 let text = note("message", role, &message.text)
