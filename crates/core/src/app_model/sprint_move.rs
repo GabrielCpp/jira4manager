@@ -1,12 +1,13 @@
 use serde_json::{Value, json};
 
+use super::option_list::{row_views, show_state, single_view};
 use super::{AppModel, Cmd};
 use crate::copy;
-use crate::snapshot::{Intent, ListRowView, ListView, PropertyControl};
+use crate::snapshot::{Intent, ListView, PropertyControl};
 use crate::state::content::SaveKey;
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::field_kind::FieldKind;
-use crate::state::option_list::{ListState, NONE_TOKEN};
+use crate::state::option_list::NONE_TOKEN;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::properties::{Entry, shown_sprint};
 use crate::state::property_edit::{PaneControl, PropertySave, movable};
@@ -204,39 +205,13 @@ impl AppModel {
     pub(super) fn sprint_list_view(&self, pane: &Pane, picker: &SprintPicker) -> Option<ListView> {
         let field = self.sprint_field(pane, &picker.field)?;
         let context = self.picker_context(&field);
-        let rows = picker
-            .rows(&context)
-            .into_iter()
-            .map(|row| ListRowView {
-                chosen: context.ticked == Some(row.token.as_str()),
-                highlighted: picker.highlight.as_deref() == Some(row.token.as_str()),
-                token: row.token,
-                label: row.label,
-                detail: row.detail,
-            })
-            .collect();
-        let mut view = ListView {
-            field: picker.field.clone(),
-            name: SPRINT_NAME.to_owned(),
-            multi: false,
-            radio: false,
-            search_label: copy::list_search_label(SPRINT_NAME),
-            rows,
-            nothing: None,
-            loading: false,
-            error: None,
-            spaces: None,
-            footer: None,
-            hint: copy::ENTER_CHOOSES.to_owned(),
-        };
-        match picker.state(&context) {
-            ListState::Loading => view.loading = true,
-            ListState::Failed(text) => view.error = Some(text),
-            ListState::Empty => view.nothing = Some(copy::NO_SPRINTS.to_owned()),
-            ListState::NoMatches => view.nothing = Some(copy::NO_MATCHES.to_owned()),
-            ListState::NoBoard => view.nothing = Some(copy::NO_SCRUM_BOARD.to_owned()),
-            ListState::Rows | ListState::Hint | ListState::Spaces => {}
-        }
+        let rows = row_views(
+            picker.rows(&context),
+            picker.highlight.as_deref(),
+            |token| context.ticked == Some(token),
+        );
+        let mut view = single_view(&picker.field, SPRINT_NAME, rows);
+        show_state(&mut view, picker.state(&context), copy::NO_SPRINTS);
         Some(view)
     }
 }
