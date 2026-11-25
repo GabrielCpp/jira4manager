@@ -1364,7 +1364,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         .with_max_level(tracing::Level::TRACE)
         .with_writer(capture.clone())
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/rest/api/3/myself"))
