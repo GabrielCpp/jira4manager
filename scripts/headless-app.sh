@@ -204,6 +204,26 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     exit 1
   fi
 
+  timeout 20 "${xdo[@]}" mousemove 823 83 click 1
+  sleep 1
+  shot 02n-title-open
+  timeout 20 "${xdo[@]}" type --delay 20 " retitled"
+  timeout 20 "${xdo[@]}" key Return
+  retitled=""
+  for _ in $(seq 1 50); do
+    retitled="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10?fields=summary")"
+    if printf '%s' "$retitled" | grep -q '"summary":"Smoke root cause walk retitled"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02o-title-saved
+  if ! printf '%s' "$retitled" | grep -q '"summary":"Smoke root cause walk retitled"'; then
+    echo "the fake does not hold the new title of CASE-10: $retitled" >&2
+    exit 1
+  fi
+
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   timeout 20 "${xdo[@]}" key slash
