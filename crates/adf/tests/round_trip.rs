@@ -397,7 +397,10 @@ fn an_edited_block_keeps_the_blocks_and_ids_around_it() {
         json!([
             blank,
             paragraph(&json!([text("one")])),
-            paragraph(&json!([text("two, changed")]))
+            blank,
+            blank,
+            paragraph(&json!([text("two, changed")])),
+            blank
         ])
     );
 }

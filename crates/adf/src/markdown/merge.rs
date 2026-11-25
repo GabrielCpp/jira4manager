@@ -39,11 +39,8 @@ fn key<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 }
 
 fn merged(new: Vec<Parsed>, old: &[Value], written: &[Written], texts: &Texts<'_>) -> Vec<Value> {
-    let synthetic = new.iter().all(|child| child.lines.is_empty());
-    let new: Vec<Parsed> = new
-        .into_iter()
-        .filter(|child| synthetic || !child.lines.is_empty())
-        .collect();
+    let (new, placeholders): (Vec<Parsed>, Vec<Parsed>) =
+        new.into_iter().partition(|child| !child.lines.is_empty());
     let visible: Vec<usize> = (0..old.len())
         .filter(|at| written.get(*at).is_some_and(|held| !held.lines.is_empty()))
         .collect();
@@ -69,27 +66,31 @@ fn merged(new: Vec<Parsed>, old: &[Value], written: &[Written], texts: &Texts<'_
             && new_keys[n] == old_keys[o]
             && kind(&new[n].value) == kind(&old[visible[o]])
     });
-    let partners = partners(&new, old, &visible, &matches);
-    let mut places: Vec<Option<usize>> = vec![None; new.len()];
+    let mut sources = partners(&new, old, &visible, &matches);
+    let mut taken = vec![false; new.len()];
     for (n, o) in &matches {
-        places[*n] = Some(*o);
+        sources[*n] = Some(visible[*o]);
+        taken[*n] = true;
     }
-    let kept = kept_invisible(old.len(), &visible, &places);
+    let kept = kept_invisible(old.len(), &visible, &sources);
     let mut out = Vec::new();
     for (invisible, _) in kept.iter().filter(|(_, before)| *before == 0) {
         out.push(old[*invisible].clone());
     }
     for (n, child) in new.into_iter().enumerate() {
-        match places[n] {
-            Some(o) => out.push(old[visible[o]].clone()),
-            None => out.push(match partners[n] {
-                Some(at) => rebuilt(child, &old[at], written.get(at), texts),
-                None => child.value,
-            }),
-        }
+        out.push(match sources[n] {
+            Some(at) if taken[n] => old[at].clone(),
+            Some(at) if kind(&old[at]) == kind(&child.value) => {
+                rebuilt(child, &old[at], written.get(at), texts)
+            }
+            _ => child.value,
+        });
         for (invisible, _) in kept.iter().filter(|(_, before)| *before == n + 1) {
             out.push(old[*invisible].clone());
         }
+    }
+    if out.is_empty() {
+        out.extend(placeholders.into_iter().map(|child| child.value));
     }
     out
 }
@@ -160,25 +161,27 @@ fn partners(
                 found[at] = free.remove(position);
             }
         }
+        for place in found[n..next_new].iter_mut().filter(|held| held.is_none()) {
+            *place = free.pop_front();
+        }
         n = next_new + 1;
         o = next_old + 1;
     }
     found
 }
 
-fn kept_invisible(old: usize, visible: &[usize], places: &[Option<usize>]) -> Vec<(usize, usize)> {
-    let place_of = |o: usize| places.iter().position(|held| *held == Some(o));
+fn kept_invisible(old: usize, visible: &[usize], sources: &[Option<usize>]) -> Vec<(usize, usize)> {
+    let place_of = |at: usize| sources.iter().position(|held| *held == Some(at));
     let mut found = Vec::new();
     for invisible in (0..old).filter(|at| !visible.contains(at)) {
         let next = visible.partition_point(|at| *at < invisible);
         let before = match next.checked_sub(1) {
-            Some(o) => place_of(o).map(|n| n + 1),
+            Some(o) => place_of(visible[o]).map(|n| n + 1),
             None => Some(0),
         };
-        let after = if next < visible.len() {
-            place_of(next)
-        } else {
-            Some(places.len())
+        let after = match visible.get(next) {
+            Some(at) => place_of(*at),
+            None => Some(sources.len()),
         };
         if let (Some(before), Some(after)) = (before, after)
             && before == after

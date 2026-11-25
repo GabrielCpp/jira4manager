@@ -102,3 +102,160 @@ fn an_empty_item_over_a_nested_list_reads_back() {
         assert_eq!(from_markdown(&written), Some(document), "{written:?}");
     }
 }
+
+fn spaced(blocks: &[Value]) -> Value {
+    let mut content = vec![spacer("first")];
+    for (at, block) in blocks.iter().enumerate() {
+        content.push(block.clone());
+        content.push(spacer(&at.to_string()));
+    }
+    Value::Array(content)
+}
+
+fn spacer(id: &str) -> Value {
+    json!({ "type": "paragraph", "attrs": { "localId": id } })
+}
+
+fn of_every_kind() -> Vec<Value> {
+    vec![
+        word("alpha"),
+        json!({ "type": "heading", "attrs": { "level": 2 }, "content": [text("bravo")] }),
+        bullets(&json!([item(&json!([word("charlie")]))])),
+        json!({ "type": "codeBlock", "content": [text("delta")] }),
+        word("echo"),
+        json!({ "type": "blockquote", "content": [word("foxtrot")] }),
+        json!({ "type": "taskList", "attrs": { "localId": "l" }, "content": [
+            { "type": "taskItem", "attrs": { "localId": "i", "state": "TODO" }, "content": [text("golf")] }
+        ] }),
+        word("hotel"),
+    ]
+}
+
+const EVERY_KIND_WORDS: [&str; 8] = [
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+];
+
+fn replaced(document: &Value, from: &str, to: &str) -> Value {
+    serde_json::from_str(&document.to_string().replace(from, to)).unwrap()
+}
+
+fn restore_task_ids(node: &mut Value) {
+    if node["type"] == "taskItem" {
+        node["attrs"]["localId"] = json!("i");
+    }
+    let content = node.get_mut("content").and_then(Value::as_array_mut);
+    for child in content.into_iter().flatten() {
+        restore_task_ids(child);
+    }
+}
+
+#[test]
+fn changing_one_paragraph_keeps_the_empty_paragraphs_beside_it() {
+    let opened = doc(&json!([
+        word("Goal"),
+        blank(),
+        word("Scope"),
+        blank(),
+        word("Risks")
+    ]));
+
+    let sent = edited(&opened, "Scope", "Scope grows");
+
+    assert_eq!(sent, replaced(&opened, "Scope", "Scope grows"));
+}
+
+#[test]
+fn a_changed_block_of_any_kind_keeps_every_empty_paragraph() {
+    let blocks = spaced(&of_every_kind());
+    let documents = [
+        doc(&blocks),
+        doc(&json!([{ "type": "blockquote", "content": blocks }])),
+        doc(&json!([bullets(&json!([item(&blocks)]))])),
+    ];
+    for opened in documents {
+        for from in EVERY_KIND_WORDS {
+            let to = format!("{from} grows");
+            let mut sent = edited(&opened, from, &to);
+            restore_task_ids(&mut sent);
+            assert_eq!(sent, replaced(&opened, from, &to), "{from}");
+        }
+    }
+}
+
+#[test]
+fn every_block_changed_at_once_keeps_every_empty_paragraph() {
+    let opened = doc(&spaced(&[word("one"), word("two"), word("three")]));
+
+    let sent =
+        from_markdown_over("one changed\n\ntwo changed\n\nthree changed", Some(&opened)).unwrap();
+
+    assert_eq!(
+        sent,
+        doc(&spaced(&[
+            word("one changed"),
+            word("two changed"),
+            word("three changed")
+        ]))
+    );
+}
+
+#[test]
+fn a_block_turned_into_another_kind_keeps_the_empty_paragraphs_beside_it() {
+    let opened = doc(&spaced(&[word("goal"), word("scope"), word("risks")]));
+    for typed in ["## scope", "- scope", "> scope", "```\nscope\n```", "---"] {
+        let sent = edited(&opened, "scope", typed);
+
+        let content = sent["content"].as_array().unwrap();
+        let ids: Vec<&str> = content
+            .iter()
+            .filter_map(|block| block["attrs"]["localId"].as_str())
+            .collect();
+        assert_eq!(ids, ["first", "0", "1", "2"], "{typed}");
+        assert_eq!(content.len(), 7, "{typed}");
+    }
+}
+
+#[test]
+fn an_empty_paragraph_goes_with_a_deleted_neighbour() {
+    let opened = doc(&spaced(&[word("goal"), word("scope"), word("risks")]));
+
+    let sent = from_markdown_over("goal\n\nrisks", Some(&opened)).unwrap();
+
+    assert_eq!(
+        sent["content"],
+        json!([spacer("first"), word("goal"), word("risks"), spacer("2")])
+    );
+}
+
+#[test]
+fn an_empty_paragraph_goes_when_a_new_block_separates_its_neighbours() {
+    let opened = doc(&spaced(&[word("goal"), word("scope")]));
+
+    let sent = from_markdown_over("goal\n\nnew\n\nscope", Some(&opened)).unwrap();
+
+    assert_eq!(
+        sent["content"],
+        json!([
+            spacer("first"),
+            word("goal"),
+            word("new"),
+            word("scope"),
+            spacer("1")
+        ])
+    );
+}
+
+#[test]
+fn an_emptied_container_holds_one_empty_paragraph() {
+    let opened = doc(&json!([bullets(&json!([item(&json!([
+        word("a"),
+        blank()
+    ]))]))]));
+
+    let sent = from_markdown_over("-", Some(&opened)).unwrap();
+
+    assert_eq!(
+        sent,
+        doc(&json!([bullets(&json!([item(&json!([blank()]))]))]))
+    );
+}
