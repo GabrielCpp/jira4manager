@@ -105,7 +105,8 @@ The app draws rows, chips, the lock and the line in `views/issue_properties.rs`,
 `adf::to_view` reads the description once into blocks, placeholders and held kinds, and the pane read is the only request.
 A node or a mark the app cannot show becomes a placeholder at its position, or counts as held formatting.
 Core words the note from the held kinds, and the app draws it with its own Open in browser.
-The app draws the description read-only, with no Edit.
+The app draws the description and each paragraph field with the same block drawing.
+A block Markdown can write offers Edit or Add, and any other block is read-only.
 A paragraph, heading or task item with a link or an inline placeholder draws as a wrapping row of words, and any other draws as one styled text.
 A link opens only an `http` or `https` address, and core checks the scheme again before it opens one.
 A focused link or Open in browser control that sits outside the pane scrolls into view.
@@ -133,6 +134,29 @@ The wait for the release keeps the controls under a held pointer still, because 
 With no such press held, it cancels after a frame in which neither the field nor its menu holds the keyboard focus.
 A blur listener is not used, because gpui reports a blur when the whole window goes inactive.
 The field stops the Enter and Esc keystrokes, because an unconsumed Enter reaches the input as a typed newline.
+
+## Content edit
+
+The description and the paragraph fields share one editor.
+`adf::to_markdown` writes a document of the editable subset as Markdown, and answers nothing for any other document.
+`adf::from_markdown_over` reads the text back over the document the editor opened on.
+It takes every block the manager left untouched from that document, so local ids and empty paragraphs survive a save.
+A mention keeps its account only when the opened field held that account id.
+Core owns the open editor, one at a time, the save of each issue and field, and the toast, and the app draws one multi-line input.
+Preview shows what a save would send, and core computes it.
+Save judges the trimmed text in order: a blank required field asks for text, a text equal to the opened Markdown sends nothing, a blank text clears the field, and any other text is sent.
+A save is one `PUT /rest/api/3/issue/{key}` with that field alone, as a document or `null`.
+Only a 204 confirms it, and core then reads `<field>,updated` back and shows what Jira kept.
+A read-back that fails keeps the sent content and shows the re-read line under the heading.
+While a save runs, the block shows the pending content over any read, with a saving mark and a disabled button.
+An empty paragraph field counts into the empty-fields line only when its prior and pending content are both empty.
+Retries, the 30 s rule, the toast wording and the 401 follow the title edit.
+A refusal restores the prior content.
+It reopens the editor on the refused text when the pane stayed on the issue and holds no other editor and no title field.
+The reopened field takes focus only when the list, the window or nothing holds it.
+Esc cancels and Ctrl+Enter saves from anywhere while an editor is open, except in the create dialog, the filter box and the title field.
+No list shortcut runs while a control of the editor holds focus.
+A switch to Preview moves focus off the hidden input, and a switch back to Write returns it with the selection kept.
 
 ## Confirmed on the sandbox
 

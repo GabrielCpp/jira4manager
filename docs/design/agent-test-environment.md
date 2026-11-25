@@ -107,7 +107,8 @@ With the first three set, the app skips the sign-in screen and the keychain and 
 2. It starts `cargo xtask fake-jira` and waits for its port.
 3. It builds and starts the app with `--features x11`, `DISPLAY=:99` and the variables above. The `x11` feature makes GPUI open an X window. Without it GPUI runs headless and draws nothing. The build links `libxkbcommon-x11`. When only the runtime library is installed, the script links it through a symlink under `target/headless`.
 4. It signs in, retitles one issue and checks the title the fake holds, collapses a status group, turns on show done and saves `import -window root target/headless/<n>.png` after each step. The driver is `xdotool` when it is on the PATH and `scripts/xdo.py` otherwise.
-5. With the default fake arguments it opens an issue whose description holds a panel, a table and an image. It fails unless AT-SPI holds the three placeholder ids and the lock note, and no button named Edit.
+5. With the default fake arguments it opens an issue whose description holds a panel, a table and an image. It fails unless AT-SPI holds the three placeholder ids and the lock note, and no button named Edit Description.
+6. It then opens CASE-1, clicks the description's Edit at the bounds AT-SPI reports, replaces the text with a heading, a list item and bold text, and presses Ctrl+Enter. It fails unless the fake's description of CASE-1 holds a heading.
 
 ```bash
 J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
