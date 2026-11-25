@@ -22,12 +22,34 @@ pub fn from_markdown_over(text: &str, opened: Option<&Value>) -> Option<Value> {
             .cloned();
     }
     let (parsed, read_text) = read::parse(text, &read::Opened::of(opened));
-    let content = match editable {
+    let mut content = match editable {
         Some(doc) => merge::over(parsed, crate::node::children(doc), &read_text),
         None => parsed.into_iter().map(|block| block.value).collect(),
     };
     if content.is_empty() {
         return None;
     }
+    for block in &mut content {
+        start_no_item_with_a_list(block);
+    }
     Some(json!({ "type": "doc", "version": 1, "content": content }))
+}
+
+fn start_no_item_with_a_list(node: &mut Value) {
+    let item = crate::node::kind(node) == "listItem";
+    let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let list_first = content.first().is_some_and(|first| {
+        matches!(
+            crate::node::kind(first),
+            "bulletList" | "orderedList" | "taskList"
+        )
+    });
+    if item && list_first {
+        content.insert(0, json!({ "type": "paragraph" }));
+    }
+    for child in content {
+        start_no_item_with_a_list(child);
+    }
 }
