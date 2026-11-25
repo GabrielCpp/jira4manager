@@ -11,7 +11,7 @@ const MENTION_SCHEME: &str = "accountId:";
 
 pub(super) struct Parsed {
     pub value: Value,
-    pub lines: Range<usize>,
+    pub lines: Vec<usize>,
     pub children: Vec<Parsed>,
 }
 
@@ -205,12 +205,8 @@ fn span<'n>(node: &'n AstNode<'n>) -> Range<usize> {
     found.start.line.saturating_sub(1)..found.end.line
 }
 
-fn empty_paragraph(at: usize) -> Parsed {
-    Parsed {
-        value: json!({ "type": "paragraph" }),
-        lines: at..at,
-        children: Vec::new(),
-    }
+fn empty_paragraph() -> Parsed {
+    leaf(json!({ "type": "paragraph" }), [])
 }
 
 fn container(
@@ -226,15 +222,15 @@ fn container(
     }
     Parsed {
         value,
-        lines,
+        lines: lines.collect(),
         children,
     }
 }
 
-fn leaf(value: Value, lines: Range<usize>) -> Parsed {
+fn leaf(value: Value, lines: impl IntoIterator<Item = usize>) -> Parsed {
     Parsed {
         value,
-        lines,
+        lines: lines.into_iter().collect(),
         children: Vec::new(),
     }
 }
@@ -257,7 +253,7 @@ impl Reader<'_> {
     fn filled<'n>(&mut self, parent: &'n AstNode<'n>) -> Vec<Parsed> {
         let mut found = self.blocks(parent);
         if found.is_empty() {
-            found.push(empty_paragraph(span(parent).start));
+            found.push(empty_paragraph());
         }
         found
     }
@@ -350,7 +346,8 @@ impl Reader<'_> {
             &item.data.borrow().value,
             NodeValue::TaskItem(task) if task.symbol.is_some()
         );
-        let mut lines = span(item);
+        let first = span(item).start;
+        let mut lines: Vec<usize> = span(item).collect();
         let mut content: Vec<Value> = Vec::new();
         let mut nested = Vec::new();
         for child in item.children() {
@@ -362,7 +359,8 @@ impl Reader<'_> {
                     part
                 }
                 NodeValue::List(list) if list.is_task_list => {
-                    lines.end = lines.end.min(span(child).start);
+                    let inside = span(child);
+                    lines.retain(|at| *at == first || !inside.contains(at));
                     nested.push(self.list(child, &list));
                     continue;
                 }

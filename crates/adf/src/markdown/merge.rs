@@ -30,8 +30,8 @@ pub(super) fn over(parsed: Vec<Parsed>, opened: &[Value], text: &str) -> Vec<Val
     content
 }
 
-fn key<S: AsRef<str>>(lines: &[S]) -> Vec<&str> {
-    let mut found: Vec<&str> = lines.iter().map(AsRef::as_ref).collect();
+fn key<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut found: Vec<&str> = lines.collect();
     while found.last().is_some_and(|line| line.trim().is_empty()) {
         found.pop();
     }
@@ -49,15 +49,19 @@ fn merged(new: Vec<Parsed>, old: &[Value], written: &[Written], texts: &Texts<'_
         .collect();
     let new_keys: Vec<Vec<&str>> = new
         .iter()
-        .map(|child| key(texts.new.get(child.lines.clone()).unwrap_or_default()))
+        .map(|child| {
+            let lines = child.lines.iter().filter_map(|at| texts.new.get(*at));
+            key(lines.copied())
+        })
         .collect();
     let old_keys: Vec<Vec<&str>> = visible
         .iter()
         .map(|at| {
             let lines = written.get(*at).map(|held| held.lines.clone());
-            key(lines
+            let lines = lines
                 .and_then(|lines| texts.old.get(lines))
-                .unwrap_or_default())
+                .unwrap_or_default();
+            key(lines.iter().map(String::as_str))
         })
         .collect();
     let matches = common(new.len(), visible.len(), |n, o| {

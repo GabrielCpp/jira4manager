@@ -725,3 +725,53 @@ fn a_description_of_every_construct_typed_from_nothing_is_the_books_document() {
         without_ids(case("written_anew"))
     );
 }
+
+fn assert_merge_keeps_what_was_typed(opened: &str, typed: &str) {
+    let opened = from_markdown(opened).unwrap();
+    assert_eq!(
+        without_ids(sent(&opened, typed)),
+        without_ids(from_markdown(typed).unwrap()),
+        "{typed:?}"
+    );
+}
+
+#[test]
+fn text_typed_after_a_nested_task_list_is_sent() {
+    let opened = from_markdown("- [ ] Parent\n  - [ ] Child").unwrap();
+
+    let sent = sent(
+        &opened,
+        "- [ ] Parent\n  - [ ] Child\n\n  Also tell billing",
+    );
+
+    assert_eq!(
+        sent["content"][0]["content"][0]["content"],
+        json!([text("Parent"), hard_break(), text("Also tell billing")])
+    );
+}
+
+#[test]
+fn no_line_of_a_task_item_is_lost_around_its_nested_lists() {
+    for (opened, appended) in [
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  Also tell billing"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  ```\n  code\n  ```"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  ![chart](u)"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  - plain item"),
+        ("- [ ] a\n  - [ ] c", "\n\n  d\n\n  - [ ] e\n\n  f"),
+        ("- [ ] a\n  - [ ] c\n  - [ ] e", "\n\n  f"),
+        ("- [ ] a\n  - [ ] b\n    - [ ] c", "\n\n    after b"),
+        ("- [ ] a\n  - [ ] b\n    - [ ] c", "\n\n  after a"),
+        ("- [ ]\n  - [ ] Child", "\n\n  after"),
+        ("- [ ] a\n- [ ] z", "\n- - [ ] child"),
+    ] {
+        assert_merge_keeps_what_was_typed(opened, &format!("{opened}{appended}"));
+    }
+    assert_merge_keeps_what_was_typed(
+        "> - [ ] Parent\n>   - [ ] Child",
+        "> - [ ] Parent\n>   - [ ] Child\n>\n>   Also tell billing",
+    );
+    assert_merge_keeps_what_was_typed(
+        "- item\n\n  - [ ] Parent\n    - [ ] Child",
+        "- item\n\n  - [ ] Parent\n    - [ ] Child\n\n    Also tell billing",
+    );
+}
