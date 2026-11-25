@@ -116,7 +116,11 @@ The edit and its read-back wait the longer of `Retry-After` and 1, 2 then 4 seco
 While a save runs, its issue shows the pending title over any read and its title cannot be opened again.
 A list read asked before the save ended cannot bring the old title back, because core keeps the confirmed title and its time until a read asked later answers.
 A pane read asked before the end keeps the confirmed title the same way.
-The app cancels the open field on Esc, on a click outside it, and after a frame in which it no longer holds the keyboard focus.
+The field and the menu it opens count as one place.
+The app cancels the open field on Esc.
+It also cancels when a press that started outside the field is released, unless the field's menu holds the focus then.
+The wait for the release keeps the controls under a held pointer still, because the open field is taller than the heading.
+With no such press held, it cancels after a frame in which neither the field nor its menu holds the keyboard focus.
 A blur listener is not used, because gpui reports a blur when the whole window goes inactive.
 The field stops the Enter and Esc keystrokes, because an unconsumed Enter reaches the input as a typed newline.
 

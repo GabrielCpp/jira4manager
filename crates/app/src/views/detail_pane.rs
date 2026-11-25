@@ -1,11 +1,13 @@
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use adf::{Block, DescriptionView, Inline, Marks, Style};
 use gpui::{
-    AnyElement, App, Div, Entity, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    StrikethroughStyle, Styled as _, StyledText, UnderlineStyle, div, px,
+    AnyElement, App, Canvas, DispatchPhase, Div, Entity, Focusable as _, FontStyle, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, MouseUpEvent, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
+    StyledText, UnderlineStyle, Window, canvas, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -21,6 +23,11 @@ const PROPERTIES_WIDTH: f32 = 300.;
 const PROPERTIES_MIN_WIDTH: f32 = 240.;
 pub const PANE_WIDTH: f32 = 660.;
 const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
+
+pub struct TitleField<'a> {
+    pub state: &'a Entity<InputState>,
+    pub pressed_out: &'a Rc<Cell<bool>>,
+}
 
 struct Line {
     text: String,
@@ -171,12 +178,7 @@ fn heading(text: &str) -> Stateful<Div> {
     note("pane-title", Role::Heading, text).text_lg()
 }
 
-fn title(
-    pane: &PaneView,
-    field: &Entity<InputState>,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> AnyElement {
+fn title(pane: &PaneView, field: &TitleField<'_>, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
     let text = pane.title.as_deref().unwrap_or_default();
     match &pane.title_control {
         TitleControl::Absent => region("pane-title-loading", strings::LOADING_ISSUE, Role::Status)
@@ -211,7 +213,7 @@ fn title(
 fn title_field(
     key: &str,
     required: Option<&str>,
-    field: &Entity<InputState>,
+    field: &TitleField<'_>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -221,25 +223,58 @@ fn title_field(
             key: key.to_owned(),
         },
     );
+    let pressed_out = Rc::clone(field.pressed_out);
     let mut column = v_flex().gap_1().child(
         div()
             .id("pane-title-box")
             .border_1()
             .border_color(ring_color(cx))
             .rounded_md()
-            .on_mouse_down_out(move |_, window, app| cancel(window, app))
-            .child(text_input("pane-title-field", strings::TITLE_FIELD, field)),
+            .on_mouse_down_out(move |_, _, _| pressed_out.set(true))
+            .child(text_input(
+                "pane-title-field",
+                strings::TITLE_FIELD,
+                field.state,
+            )),
     );
     if let Some(message) = required {
         column = column
             .child(note("pane-title-required", Role::Alert, message).text_color(danger_text(cx)));
     }
-    column
+    column.child(on_release_outside(field, cancel))
+}
+
+fn on_release_outside(
+    field: &TitleField<'_>,
+    leave: impl Fn(&mut Window, &mut App) + 'static,
+) -> Canvas<()> {
+    let state = field.state.clone();
+    let pressed_out = Rc::clone(field.pressed_out);
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && pressed_out.replace(false)
+                    && !menu_focused(&state, window, cx)
+                {
+                    leave(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+fn menu_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    let input = state.read(cx);
+    input.has_selection_focus(window, cx) && !input.focus_handle(cx).is_focused(window)
 }
 
 pub fn render(
     pane: &PaneView,
-    field: &Entity<InputState>,
+    field: &TitleField<'_>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {

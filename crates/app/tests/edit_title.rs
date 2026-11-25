@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Role, TestAppContext};
+use gpui::{ClipboardItem, Modifiers, MouseButton, Pixels, Point, Role, TestAppContext, point, px};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
@@ -184,6 +184,133 @@ fn leaving_the_field_any_way_cancels_it(cx: &mut TestAppContext) {
     assert!(!ui.has("issue-pane"));
     assert_eq!(edits(&ui), 0);
     assert_eq!(ui.message(), None);
+}
+
+fn middle(ui: &mut Ui<'_>, id: &str) -> Point<Pixels> {
+    ui.bounds(id).center()
+}
+
+fn held_click(ui: &mut Ui<'_>, at: Point<Pixels>) {
+    ui.cx
+        .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    ui.settle();
+    ui.cx
+        .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    ui.settle();
+}
+
+fn open_field_menu(ui: &mut Ui<'_>) -> Point<Pixels> {
+    let at = middle(ui, "pane-title-field");
+    ui.cx
+        .simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    ui.settle();
+    ui.cx
+        .simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    ui.settle();
+    assert!(!ui.title_focused(), "the menu takes the focus");
+    at
+}
+
+fn paste_item(menu: Point<Pixels>) -> Point<Pixels> {
+    menu + point(px(30.), px(74.))
+}
+
+#[gpui::test]
+fn the_fields_own_menu_belongs_to_the_edit(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let (mut ui, title) = opened(cx, &fake);
+    ui.click("pane-title");
+    ui.type_text(" extra");
+    ui.cx
+        .write_to_clipboard(ClipboardItem::new_string(" pas\nted".to_string()));
+
+    open_field_menu(&mut ui);
+    assert!(ui.has("pane-title-field"));
+    ui.press("escape");
+    assert!(ui.title_focused());
+    assert_eq!(ui.pane_key().as_deref(), Some(KEY));
+
+    let menu = open_field_menu(&mut ui);
+    held_click(&mut ui, paste_item(menu));
+
+    assert!(ui.title_focused());
+    assert!(ui.title_value().contains(" pasted"), "{}", ui.title_value());
+    assert!(ui.title_value().starts_with(&title[..3]));
+    assert_eq!(edits(&ui), 0);
+}
+
+#[gpui::test]
+fn a_press_outside_the_open_menu_leaves_the_field(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let (mut ui, title) = opened(cx, &fake);
+
+    reopen_and_type(&mut ui, &title);
+    open_field_menu(&mut ui);
+    ui.pointer_click_corner("pane-main");
+    assert_closed_on(&mut ui, &title);
+
+    reopen_and_type(&mut ui, &title);
+    open_field_menu(&mut ui);
+    ui.pointer_click("issue-CASE-4");
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-4"));
+    assert!(!ui.has("pane-title-field"));
+    assert_eq!(edits(&ui), 0);
+}
+
+#[gpui::test]
+fn the_field_stays_open_until_an_outside_press_is_released(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let (mut ui, title) = opened(cx, &fake);
+    for target in ["issues-filter-text", "issue-CASE-4"] {
+        ui.open_issue(KEY);
+        reopen_and_type(&mut ui, &title);
+        let at = middle(&mut ui, target);
+
+        ui.cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        ui.settle();
+        assert!(ui.has("pane-title-field"), "{target}");
+        ui.cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        ui.settle();
+
+        assert!(!ui.has("pane-title-field"), "{target}");
+    }
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-4"));
+    assert_eq!(edits(&ui), 0);
+}
+
+fn assert_a_low_press_on_a_status_runs_it(cx: &mut TestAppContext, message: bool) {
+    let fake = FakeJira::mockup_world();
+    let (mut ui, title) = opened(cx, &fake);
+    let option = ui
+        .options()
+        .into_iter()
+        .find(|node| !node.selected && !node.disabled)
+        .unwrap()
+        .id;
+    ui.click("pane-title");
+    if message {
+        retype(&mut ui, "");
+        ui.press("enter");
+        assert!(ui.has("pane-title-required"));
+    }
+    let shown = ui.bounds(&option);
+
+    held_click(&mut ui, point(shown.center().x, shown.bottom() - px(3.)));
+
+    assert_closed_on(&mut ui, &title);
+    assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1);
+}
+
+#[gpui::test]
+fn a_press_on_a_status_below_the_open_field_runs_it(cx: &mut TestAppContext) {
+    assert_a_low_press_on_a_status_runs_it(cx, false);
+}
+
+#[gpui::test]
+fn a_press_on_a_status_below_the_required_message_runs_it(cx: &mut TestAppContext) {
+    assert_a_low_press_on_a_status_runs_it(cx, true);
 }
 
 #[gpui::test]

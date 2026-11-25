@@ -22,6 +22,7 @@ use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
+use crate::views::detail_pane::TitleField;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
@@ -54,6 +55,7 @@ pub struct Shell {
     scrolled_to: Option<String>,
     title: Entity<InputState>,
     title_revision: Option<u64>,
+    title_pressed_out: Rc<Cell<bool>>,
     label_press: LabelPress,
     focus: FocusHandle,
     list_focus: FocusHandle,
@@ -143,6 +145,7 @@ impl Shell {
             scrolled_to: None,
             title,
             title_revision: None,
+            title_pressed_out: Rc::default(),
             label_press: LabelPress::default(),
             focus,
             list_focus,
@@ -397,7 +400,10 @@ impl Shell {
     }
 
     fn follow_title_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_title().is_some() && !self.title.read(cx).focus_handle(cx).is_focused(window) {
+        if self.open_title().is_some()
+            && !self.title_pressed_out.get()
+            && !self.title.read(cx).has_selection_focus(window, cx)
+        {
             self.send_for_pane(|key| Intent::CancelTitleEdit { key });
         }
     }
@@ -408,6 +414,7 @@ impl Shell {
             .map(|(revision, text)| (revision, text.to_owned()));
         let focus = self.title.read(cx).focus_handle(cx);
         let Some((revision, text)) = open else {
+            self.title_pressed_out.set(false);
             if focus.is_focused(window) {
                 window.focus(&self.list_focus, cx);
             }
@@ -415,6 +422,7 @@ impl Shell {
         };
         if self.title_revision != Some(revision) {
             self.title_revision = Some(revision);
+            self.title_pressed_out.set(false);
             self.title
                 .update(cx, |state, cx| state.set_value(text, window, cx));
             window.focus(&focus, cx);
@@ -790,7 +798,11 @@ impl Shell {
                     .child(self.main_area(main, window, cx)),
             );
         if let Some(pane) = &main.pane {
-            layout = layout.child(detail_pane::render(pane, &self.title, &self.handle, cx));
+            let title = TitleField {
+                state: &self.title,
+                pressed_out: &self.title_pressed_out,
+            };
+            layout = layout.child(detail_pane::render(pane, &title, &self.handle, cx));
         }
         if let Some(create) = &main.create {
             let controls = DialogControls {
