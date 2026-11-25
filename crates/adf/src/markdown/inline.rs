@@ -132,10 +132,6 @@ struct Writer {
     closed_after_punctuation: bool,
 }
 
-fn is_space(letter: char) -> bool {
-    matches!(letter, ' ' | '\t')
-}
-
 fn entity(letter: char) -> String {
     format!("&#{};", u32::from(letter))
 }
@@ -155,13 +151,17 @@ impl Writer {
             return;
         }
         self.closed_after_punctuation = false;
-        let mut letters = space.chars();
-        if self.at_line_start()
-            && let Some(first) = letters.next()
-        {
-            self.out.push_str(&entity(first));
+        self.push_blanks(&space);
+    }
+
+    fn push_blanks(&mut self, blanks: &str) {
+        for letter in blanks.chars() {
+            if self.at_line_start() || matches!(letter, '\n' | '\r') {
+                self.out.push_str(&entity(letter));
+            } else {
+                self.out.push(letter);
+            }
         }
-        self.out.extend(letters);
     }
 
     fn close_until(&mut self, wanted: &[Mark]) {
@@ -221,12 +221,12 @@ impl Writer {
     }
 
     fn text(&mut self, text: &str, marks: &[Mark], code: bool, rest: &[Piece<'_>]) {
-        let body = text.trim_matches(is_space);
+        let body = text.trim();
         if body.is_empty() {
             self.pending.push_str(text);
             return;
         }
-        let start = text.len() - text.trim_start_matches(is_space).len();
+        let start = text.len() - text.trim_start().len();
         let (indent, tail) = text.split_at(start);
         let after = tail.strip_prefix(body).unwrap_or_default();
         self.close_until(marks);
@@ -273,13 +273,7 @@ impl Writer {
         let Some(last) = space.pop() else {
             return;
         };
-        let mut inner = space.chars();
-        if self.at_line_start()
-            && let Some(first) = inner.next()
-        {
-            self.out.push_str(&entity(first));
-        }
-        self.out.extend(inner);
+        self.push_blanks(&space);
         self.out.push_str(&entity(last));
     }
 
@@ -378,8 +372,8 @@ fn escape(text: &str, at_line_start: bool, next_opens_link: bool) -> String {
             .peek()
             .map_or(next_opens_link, |(_, next)| *next == '[');
         match letter {
-            '\n' => {
-                out.push_str("&#10;");
+            '\n' | '\r' => {
+                out.push_str(&entity(letter));
                 continue;
             }
             '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '|' => out.push('\\'),
@@ -415,5 +409,8 @@ fn code_span(text: &str) -> String {
     } else {
         ""
     };
-    format!("{fence}{pad}{}{pad}{fence}", text.replace('\n', " "))
+    format!(
+        "{fence}{pad}{}{pad}{fence}",
+        text.replace(['\n', '\r'], " ")
+    )
 }
