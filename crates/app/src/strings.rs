@@ -44,6 +44,7 @@ pub const CTRL_ENTER: &str = "Ctrl Enter";
 pub const CANCEL: &str = "Cancel";
 pub const OPEN: &str = "Open";
 pub const SUMMARY: &str = "Summary";
+pub const TITLE_FIELD: &str = "Title";
 pub const ISSUE_TYPE: &str = "issue type";
 pub const LOADING_CREATE: &str = "Loading the create screen";
 pub const CHOOSE: &str = "Choose";

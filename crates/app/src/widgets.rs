@@ -26,6 +26,7 @@ enum Variant {
     Primary,
     Ghost,
     Link,
+    Title,
 }
 
 #[derive(IntoElement)]
@@ -170,6 +171,12 @@ impl Btn {
         self
     }
 
+    #[must_use]
+    pub fn title(mut self) -> Self {
+        self.variant = Variant::Title;
+        self
+    }
+
     disabled_builder!();
 
     #[must_use]
@@ -252,9 +259,9 @@ impl RenderOnce for Btn {
             window,
             cx,
         );
+        let shown = self.text.clone().unwrap_or_else(|| self.label.clone());
         let mut button = Button::new(self.id.clone())
             .track_focus(&focus)
-            .label(self.text.clone().unwrap_or_else(|| self.label.clone()))
             .accessibility_id(self.id.clone())
             .accessibility_label(self.label.clone())
             .debug_selector({
@@ -265,10 +272,11 @@ impl RenderOnce for Btn {
             .selected(self.selected)
             .tab_stop(self.tab_stop);
         button = match self.variant {
-            Variant::Plain => button,
-            Variant::Primary => button.primary(),
-            Variant::Ghost => button.ghost(),
-            Variant::Link => button.link(),
+            Variant::Plain => button.label(shown),
+            Variant::Primary => button.label(shown).primary(),
+            Variant::Ghost => button.label(shown).ghost(),
+            Variant::Link => button.label(shown).link(),
+            Variant::Title => as_title(button, shown, cx),
         };
         if self.muted {
             let theme = cx.theme();
@@ -310,6 +318,21 @@ impl RenderOnce for Btn {
             None => button.into_any_element(),
         }
     }
+}
+
+fn as_title(button: Button, text: SharedString, cx: &App) -> Button {
+    let theme = cx.theme();
+    button
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(theme.foreground)
+                .hover(theme.accent)
+                .active(theme.accent),
+        )
+        .w_full()
+        .h_auto()
+        .p_0()
+        .child(div().w_full().text_lg().whitespace_normal().child(text))
 }
 
 enum Entry {
@@ -545,6 +568,12 @@ fn accent_bar() -> Div {
         .left_0()
         .w(px(2.))
         .bg(gpui::rgb(ACCENT))
+}
+
+#[must_use]
+pub fn danger_text(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme.danger.blend(theme.foreground.opacity(0.25))
 }
 
 #[must_use]

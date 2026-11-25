@@ -718,6 +718,28 @@ impl Ui<'_> {
             .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
     }
 
+    fn title_state(&mut self) -> Entity<InputState> {
+        self.cx
+            .read_entity(&self.shell, |shell, _| shell.title().clone())
+    }
+
+    pub fn title_value(&mut self) -> String {
+        let state = self.title_state();
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn title_focused(&mut self) -> bool {
+        let state = self.title_state();
+        self.cx
+            .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
+    }
+
+    pub fn open_title(&mut self, key: &str) {
+        self.open_issue(key);
+        self.click("pane-title");
+    }
+
     pub fn option_nodes(&mut self) -> Vec<Node> {
         self.nodes()
             .into_iter()

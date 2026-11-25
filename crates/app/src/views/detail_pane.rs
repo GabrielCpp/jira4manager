@@ -3,16 +3,17 @@ use std::rc::Rc;
 
 use adf::{Block, DescriptionView, Inline, Marks, Style};
 use gpui::{
-    App, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
-    Styled as _, StyledText, UnderlineStyle, div, px,
+    AnyElement, App, Div, Entity, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    StrikethroughStyle, Styled as _, StyledText, UnderlineStyle, div, px,
 };
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{CrumbView, PaneBody, PaneView};
+use j4m_core::snapshot::{CrumbView, PaneBody, PaneView, TitleControl};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::{issue_properties, send, status_picker};
-use crate::widgets::{button, note, region, region_of};
+use crate::widgets::{button, danger_text, note, region, region_of, ring_color, text_input};
 use crate::{a11y, strings};
 
 const MAIN_MIN_WIDTH: f32 = 200.;
@@ -166,21 +167,82 @@ fn crumb_text(crumb: &CrumbView) -> String {
     parts.join(" › ")
 }
 
-fn title(pane: &PaneView, cx: &App) -> gpui::AnyElement {
-    match &pane.title {
-        Some(text) => note("pane-title", Role::Heading, text)
-            .text_lg()
-            .into_any_element(),
-        None => region("pane-title-loading", strings::LOADING_ISSUE, Role::Status)
-            .h(gpui::px(20.))
-            .w(gpui::px(260.))
+fn heading(text: &str) -> Stateful<Div> {
+    note("pane-title", Role::Heading, text).text_lg()
+}
+
+fn title(
+    pane: &PaneView,
+    field: &Entity<InputState>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let text = pane.title.as_deref().unwrap_or_default();
+    match &pane.title_control {
+        TitleControl::Absent => region("pane-title-loading", strings::LOADING_ISSUE, Role::Status)
+            .h(px(20.))
+            .w(px(260.))
             .rounded_sm()
             .bg(cx.theme().muted)
             .into_any_element(),
+        TitleControl::Held | TitleControl::Plain => heading(text).into_any_element(),
+        TitleControl::Saving => h_flex()
+            .gap_2()
+            .items_start()
+            .child(heading(text).flex_1().min_w_0())
+            .child(note("pane-title-saving", Role::Status, strings::SAVING))
+            .into_any_element(),
+        TitleControl::Editable => button("pane-title", text)
+            .role(Role::Heading)
+            .title()
+            .on_click(send(
+                handle,
+                Intent::StartTitleEdit {
+                    key: pane.key.clone(),
+                },
+            ))
+            .into_any_element(),
+        TitleControl::Open { required, .. } => {
+            title_field(&pane.key, required.as_deref(), field, handle, cx).into_any_element()
+        }
     }
 }
 
-pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+fn title_field(
+    key: &str,
+    required: Option<&str>,
+    field: &Entity<InputState>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let cancel = send(
+        handle,
+        Intent::CancelTitleEdit {
+            key: key.to_owned(),
+        },
+    );
+    let mut column = v_flex().gap_1().child(
+        div()
+            .id("pane-title-box")
+            .border_1()
+            .border_color(ring_color(cx))
+            .rounded_md()
+            .on_mouse_down_out(move |_, window, app| cancel(window, app))
+            .child(text_input("pane-title-field", strings::TITLE_FIELD, field)),
+    );
+    if let Some(message) = required {
+        column = column
+            .child(note("pane-title-required", Role::Alert, message).text_color(danger_text(cx)));
+    }
+    column
+}
+
+pub fn render(
+    pane: &PaneView,
+    field: &Entity<InputState>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let _scope = a11y::enter("pane");
     let header = h_flex()
         .gap_2()
@@ -200,7 +262,14 @@ pub fn render(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
             )),
         )
         .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)));
-    let mut main = v_flex().gap_3().child(title(pane, cx));
+    let mut main = v_flex().gap_3().child(title(pane, field, handle, cx));
+    if let Some(text) = &pane.note {
+        main = main.child(
+            note("pane-title-note", Role::Status, text)
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        );
+    }
     let mut side = None;
     if pane.saving {
         main = main.child(note("pane-saving", Role::Status, strings::SAVING));

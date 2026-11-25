@@ -12,14 +12,14 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::shell::Shell;
-use j4m_app::widgets::{highlight_ring, quiet_text, ring_color, selected_tint};
+use j4m_app::widgets::{danger_text, highlight_ring, quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 13] = [
+const STATES: [&str; 16] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -33,6 +33,9 @@ const STATES: [&str; 13] = [
     "create-required",
     "create-browser",
     "properties-revealed",
+    "title-open",
+    "title-saving",
+    "title-toast",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -237,6 +240,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     let key = first_row(&rig.handle.latest());
     rig.handle.send(Intent::SelectIssue { key: key.clone() });
     rig.quiet();
+    if state.starts_with("title-") {
+        return edit_title(rig, state, key);
+    }
     if state != "status-saving" {
         return None;
     }
@@ -245,6 +251,24 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     rig.handle.send(Intent::PickStatus { key, status_id });
     rig.quiet();
     Some(held)
+}
+
+fn edit_title(rig: &support::Rig, state: &str, key: String) -> Option<Held> {
+    rig.handle.send(Intent::StartTitleEdit { key: key.clone() });
+    rig.quiet();
+    if state == "title-open" {
+        return None;
+    }
+    let held = (state == "title-saving").then(|| rig.hold(Call::EditIssue));
+    if state == "title-toast" {
+        rig.jira.refuse_next(Call::EditIssue, 400);
+    }
+    rig.handle.send(Intent::SubmitTitle {
+        key,
+        text: "Login fails on Safari after the last update".to_owned(),
+    });
+    rig.quiet();
+    held
 }
 
 fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
@@ -590,6 +614,42 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
             let ratio = contrast(color, ground);
             assert!(
                 ratio >= 3.0,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
+    }
+}
+
+#[test]
+fn title_edit_colours_meet_wcag_aa_in_both_themes() {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        let pairs = cx.update(|app| {
+            Theme::change(mode, None, app);
+            let theme = app.theme();
+            let ground = theme.background;
+            vec![
+                ("title and field text", theme.foreground, ground, 4.5),
+                (
+                    "title text under the pointer",
+                    theme.foreground,
+                    theme.accent,
+                    4.5,
+                ),
+                ("saving mark", theme.foreground, ground, 4.5),
+                ("re-read note", theme.muted_foreground, ground, 4.5),
+                ("required message and toast", danger_text(app), ground, 4.5),
+                ("field boundary", ring_color(app), ground, 3.0),
+            ]
+        });
+        for (label, color, ground, floor) in pairs {
+            let ratio = contrast(color, ground);
+            assert!(
+                ratio >= floor,
                 "{label} in the {name} theme has contrast {ratio}"
             );
         }
