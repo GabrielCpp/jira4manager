@@ -858,6 +858,15 @@ mod tests {
     }
 
     #[test]
+    fn a_growing_backoff_draws_a_new_jitter_under_a_second_for_each_wait() {
+        let waits: Vec<Duration> = (0..200).map(|_| Backoff::Growing.wait(1, 0)).collect();
+
+        let band = Duration::from_secs(1)..Duration::from_secs(2);
+        assert!(waits.iter().all(|wait| band.contains(wait)));
+        assert!(waits.iter().any(|wait| *wait != waits[0]));
+    }
+
+    #[test]
     fn a_wait_as_asked_is_exactly_retry_after() {
         assert_eq!(Backoff::AsAsked.wait(3, 2), Duration::from_secs(2));
     }
