@@ -1,3 +1,4 @@
+pub mod content;
 pub mod create;
 pub mod detail;
 pub mod field_kind;

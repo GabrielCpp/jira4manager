@@ -1,6 +1,7 @@
 use jira_api::{FieldSchema, IssueDetail};
 use serde_json::Value;
 
+use super::content::is_empty_paragraph;
 use super::field_kind::{FieldKind, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is};
 use super::field_value::pick_of;
 use super::when::{Zone, date_text, date_time_text, number_text};
@@ -94,7 +95,7 @@ pub struct Split<'a> {
 
 impl Screen {
     #[must_use]
-    pub fn split(&self, now: i64, zone: &Zone) -> Split<'_> {
+    pub fn split(&self, now: i64, zone: &Zone, counted: impl Fn(&Entry) -> bool) -> Split<'_> {
         let mut split = Split::default();
         for entry in &self.others {
             match entry.reading(now, zone) {
@@ -102,7 +103,7 @@ impl Screen {
                 None => split.empty.push(entry),
             }
         }
-        let paragraphs = self.paragraphs.iter().filter(|entry| entry.is_empty());
+        let paragraphs = self.paragraphs.iter().filter(|entry| counted(entry));
         split.empty_count = split.empty.len() + paragraphs.count();
         split
     }
@@ -295,7 +296,7 @@ impl Entry {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         if self.kind == FieldKind::Paragraph {
-            return paragraph_lines(&self.value).is_empty();
+            return is_empty_paragraph(&self.value);
         }
         is_empty(&self.value)
     }

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod content;
 pub mod screen_fields;
 
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use gpui::{
     TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
-use gpui_component::input::InputState;
+use gpui_component::input::{InputState, TextareaState};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::a11y::{Node, query};
 use j4m_app::opener::{OpenFailed, Opener};
@@ -25,7 +26,7 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Config, CoreHandle, View};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Held, Recorded};
+use jira_api::fake::{Call, FakeJira, Held, Recorded, descriptions, scenarios};
 use serde_json::{Value, json};
 
 pub const SITE: &str = TEST_SITE;
@@ -1002,6 +1003,120 @@ impl Ui<'_> {
             rows.iter().all(|key| key.starts_with(&prefix)),
             "rows {rows:?} are not all {project}'s"
         );
+    }
+}
+
+impl Ui<'_> {
+    pub fn content_editor(&mut self) -> Entity<TextareaState> {
+        self.cx
+            .read_entity(&self.shell, |shell, _| shell.content_editor().clone())
+    }
+
+    pub fn editor_text(&mut self) -> String {
+        let state = self.content_editor();
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn editor_caret(&mut self) -> usize {
+        let state = self.content_editor();
+        self.cx.read_entity(&state, |state, _| state.cursor())
+    }
+
+    pub fn editor_focused(&mut self) -> bool {
+        let state = self.content_editor();
+        self.cx
+            .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
+    }
+
+    pub fn open_editor(&mut self, prefix: &str) {
+        self.click(&format!("{prefix}-edit"));
+    }
+
+    pub fn type_markdown(&mut self, text: &str) {
+        self.press("ctrl-a backspace");
+        for (at, line) in text.split('\n').enumerate() {
+            if at > 0 {
+                self.press("enter");
+            }
+            if !line.is_empty() {
+                self.type_text(line);
+            }
+        }
+    }
+
+    pub fn save_content(&mut self, prefix: &str, text: &str) {
+        self.open_editor(prefix);
+        self.type_markdown(text);
+        self.press("ctrl-enter");
+    }
+
+    pub fn edit_bodies(&self) -> Vec<Value> {
+        self.rig
+            .requests_of(Call::EditIssue)
+            .iter()
+            .map(|request| serde_json::from_str(&request.detail).unwrap())
+            .collect()
+    }
+
+    pub fn writes(&self) -> usize {
+        self.rig
+            .jira
+            .requests()
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request.call,
+                    Call::EditIssue | Call::RunTransition | Call::CreateIssue
+                )
+            })
+            .count()
+    }
+
+    pub fn shown_within(&mut self, prefix: &str) -> Vec<(Role, String)> {
+        self.nodes()
+            .into_iter()
+            .filter_map(|node| {
+                let rest = node.id.strip_prefix(prefix)?.to_owned();
+                let content = ["-block-", "-placeholder-", "-inline-", "-link-", "-empty"]
+                    .iter()
+                    .any(|part| rest.starts_with(part));
+                content.then_some((node.role, node.label))
+            })
+            .collect()
+    }
+}
+
+pub fn description_case(name: &str) -> Value {
+    descriptions::document(name).unwrap()
+}
+
+pub fn seed_field(fake: &FakeJira, key: &str, field: &str, case: &str) {
+    scenarios::with_rich_field(fake, key, field, &description_case(case));
+}
+
+pub fn stored_field(fake: &FakeJira, key: &str, field: &str) -> Value {
+    fake.with_world(|world| world.read_issue(key, Some(field), None))
+        .unwrap_or_else(|refusal| panic!("{key} is not stored: {refusal:?}"))
+        .body["fields"][field]
+        .clone()
+}
+
+pub struct Story {
+    pub fake: FakeJira,
+    pub criteria: String,
+    pub prefix: String,
+}
+
+pub fn story(key: &str, description: &str, criteria: &str) -> Story {
+    let fake = FakeJira::mockup_world();
+    let id = screen_field(&fake, key, "Acceptance criteria");
+    seed_field(&fake, key, "description", description);
+    seed_field(&fake, key, &id, criteria);
+    Story {
+        prefix: format!("paragraph-{id}"),
+        criteria: id,
+        fake,
     }
 }
 

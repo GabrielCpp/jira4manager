@@ -546,7 +546,7 @@ fn a_failed_read_back_shows_the_note_and_no_toast(cx: &mut TestAppContext) {
 
     let note = ui.node("pane-title-note");
     assert_eq!(note.role, Role::Status);
-    assert_eq!(note.label, copy::TITLE_REREAD);
+    assert_eq!(note.label, copy::REREAD);
     assert_eq!(ui.label("pane-title"), NEW);
     assert!(ui.row_label(KEY).contains(NEW));
     assert_eq!(ui.message(), None);

@@ -222,6 +222,7 @@ pub struct DetailFields {
 pub struct EditField {
     pub id: String,
     pub name: String,
+    pub required: bool,
     pub schema: FieldSchema,
 }
 
@@ -236,6 +237,8 @@ struct EditFieldBody {
     #[serde(default)]
     name: String,
     #[serde(default)]
+    required: bool,
+    #[serde(default)]
     schema: FieldSchema,
 }
 
@@ -248,6 +251,7 @@ fn edit_fields<'de, D: serde::Deserializer<'de>>(
         .map(|(id, body)| EditField {
             id,
             name: body.name,
+            required: body.required,
             schema: body.schema,
         })
         .collect())

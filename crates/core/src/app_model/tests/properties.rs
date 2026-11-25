@@ -1,10 +1,13 @@
+use adf::DescriptionView;
 use jira_api::{IssueDetail, IssueStatus, JiraError, StatusFields};
 use serde_json::{Value, json};
 
 use super::{detail, main, pane, settled};
 use crate::app_model::{AppModel, Msg};
 use crate::copy;
-use crate::snapshot::{Intent, PaneBody, ParagraphView, PropertiesView, PropertyRow, Reading};
+use crate::snapshot::{
+    ContentControl, ContentView, Intent, PaneBody, PropertiesView, PropertyRow, Reading,
+};
 use crate::test_rows::status;
 
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
@@ -72,7 +75,7 @@ fn loaded(values: &Value) -> AppModel {
     model
 }
 
-fn shown(model: &AppModel) -> (PropertiesView, Vec<ParagraphView>) {
+fn shown(model: &AppModel) -> (PropertiesView, Vec<ContentView>) {
     match pane(model).body {
         PaneBody::Shown {
             properties,
@@ -147,14 +150,14 @@ fn activating_the_line_lists_the_empty_fields_after_the_filled_ones_and_again_hi
     assert!(revealed.rows[6].locked);
     assert!(!revealed.rows[4].locked);
     assert_eq!(revealed.line.unwrap().text, copy::HIDE_EMPTY_FIELDS);
-    assert_eq!(
-        paragraphs,
-        [ParagraphView {
-            id: "customfield_4".to_owned(),
-            name: "Acceptance criteria".to_owned(),
-            lines: Vec::new(),
-        }]
-    );
+    let [criteria] = paragraphs.as_slice() else {
+        panic!("expected the criteria block alone, got {paragraphs:?}");
+    };
+    assert_eq!(criteria.field, "customfield_4");
+    assert_eq!(criteria.name, "Acceptance criteria");
+    assert_eq!(criteria.view, DescriptionView::Empty);
+    assert_eq!(criteria.empty_text, copy::EMPTY_PARAGRAPH);
+    assert_eq!(criteria.control, ContentControl::Add);
 
     toggle(&mut model);
     let (collapsed, paragraphs) = shown(&model);
@@ -176,7 +179,11 @@ fn one_empty_field_reads_in_the_singular() {
 
     let (properties, paragraphs) = shown(&model);
     assert_eq!(properties.line.unwrap().text, "1 empty field");
-    assert_eq!(paragraphs[0].lines, ["Done when it ships"]);
+    assert_eq!(
+        paragraphs[0].view,
+        adf::to_view(Some(&values["customfield_4"]))
+    );
+    assert_eq!(paragraphs[0].control, ContentControl::Edit);
 }
 
 #[test]

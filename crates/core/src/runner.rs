@@ -447,6 +447,47 @@ impl Executor {
                 };
                 self.send(Msg::TitleRead { epoch, key, result });
             }
+            other => self.execute_content(other).await,
+        }
+    }
+
+    async fn execute_content(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::SaveContent {
+                epoch,
+                key,
+                field,
+                edit,
+            } => {
+                let result = match self.api() {
+                    Ok(api) => {
+                        self.with_wait(Backoff::Growing, || api.edit_issue(&key, &edit))
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::ContentSent {
+                    epoch,
+                    key,
+                    field,
+                    result,
+                });
+            }
+            Cmd::ReadContent { epoch, key, field } => {
+                let result = match self.api() {
+                    Ok(api) => {
+                        self.with_wait(Backoff::Growing, || api.read_content(&key, &field))
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::ContentRead {
+                    epoch,
+                    key,
+                    field,
+                    result,
+                });
+            }
             other => self.execute_create(other).await,
         }
     }

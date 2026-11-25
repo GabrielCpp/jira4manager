@@ -1,5 +1,6 @@
 use adf::DescriptionView;
 
+pub use crate::state::content::{OpenedBy, Tab};
 pub use crate::state::properties::Reading;
 
 pub use crate::state::groups::Category;
@@ -395,6 +396,7 @@ pub struct PaneView {
     pub note: Option<String>,
     pub status: String,
     pub saving: bool,
+    pub held: Vec<ContentView>,
     pub body: PaneBody,
 }
 
@@ -417,12 +419,43 @@ pub enum PaneBody {
     Loading,
     Failed(String),
     Shown {
-        description: DescriptionView,
-        lock_note: Option<String>,
+        description: Box<ContentView>,
         picker: PickerView,
         properties: PropertiesView,
-        paragraphs: Vec<ParagraphView>,
+        paragraphs: Vec<ContentView>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentView {
+    pub prefix: String,
+    pub field: String,
+    pub name: String,
+    pub view: DescriptionView,
+    pub empty_text: String,
+    pub lock_note: Option<String>,
+    pub lock_label: String,
+    pub control: ContentControl,
+    pub reread: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentControl {
+    None,
+    Add,
+    Edit,
+    Saving { add: bool },
+    Open(EditorView),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorView {
+    pub revision: u64,
+    pub text: String,
+    pub tab: Tab,
+    pub preview: Option<DescriptionView>,
+    pub message: Option<String>,
+    pub opened_by: OpenedBy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -444,13 +477,6 @@ pub struct PropertyRow {
 pub struct EmptyLine {
     pub text: String,
     pub revealed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParagraphView {
-    pub id: String,
-    pub name: String,
-    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -545,6 +571,29 @@ pub enum Intent {
     },
     CancelTitleEdit {
         key: String,
+    },
+    StartContentEdit {
+        key: String,
+        field: String,
+    },
+    SetContentText {
+        key: String,
+        field: String,
+    },
+    ChooseContentTab {
+        key: String,
+        field: String,
+        tab: Tab,
+        text: String,
+    },
+    SubmitContent {
+        key: String,
+        field: String,
+        text: String,
+    },
+    CancelContentEdit {
+        key: String,
+        field: String,
     },
     RetryTransitions,
     PickStatus {

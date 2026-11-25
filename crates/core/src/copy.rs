@@ -14,7 +14,7 @@ pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
 pub const SUMMARY: &str = "Summary";
 pub const TITLE_REQUIRED: &str = "A title is required.";
-pub const TITLE_REREAD: &str = "Saved, but could not be re-read from Jira";
+pub const REREAD: &str = "Saved, but could not be re-read from Jira";
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
 pub const NO_SITE_AT_THAT_ADDRESS: &str =
@@ -61,6 +61,15 @@ pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
 pub const STATUS_LABEL: &str = "Status";
 pub const NO_DESCRIPTION: &str = "No description.";
+pub const DESCRIPTION: &str = "Description";
+pub const OPEN_IN_BROWSER: &str = "Open in browser";
+pub const EDIT: &str = "Edit";
+pub const ADD: &str = "Add";
+pub const WRITE: &str = "Write";
+pub const PREVIEW: &str = "Preview";
+pub const MARKDOWN_HINT: &str = "Markdown";
+pub const SAVED_AS_RICH_TEXT: &str = "Saved to Jira as rich text.";
+pub const SAVE: &str = "Save";
 pub const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -70,6 +79,31 @@ pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
 pub const ISSUE_NOT_LOADED: &str = "The issue could not be loaded.";
+
+#[must_use]
+pub fn edit_label(name: &str) -> String {
+    format!("{EDIT} {name}")
+}
+
+#[must_use]
+pub fn add_label(name: &str) -> String {
+    format!("{ADD} {name}")
+}
+
+#[must_use]
+pub fn content_required(name: &str) -> String {
+    format!("{name} is required.")
+}
+
+#[must_use]
+pub fn open_field_in_browser(name: &str) -> String {
+    format!("Open {name} in browser")
+}
+
+#[must_use]
+pub fn editor_tabs_label(name: &str) -> String {
+    format!("{name} editor tabs")
+}
 
 #[must_use]
 pub fn not_shown(name: &str) -> String {
@@ -282,17 +316,34 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherFields {
+    Quoted,
+    Ignored,
+}
+
 #[must_use]
 pub fn not_saved(key: &str, field_id: &str, field_name: &str, error: &JiraError) -> Option<String> {
+    failure_reason(field_id, error, OtherFields::Quoted)
+        .map(|reason| content_not_saved(key, field_name, &reason))
+}
+
+#[must_use]
+pub fn content_not_saved(key: &str, field_name: &str, reason: &str) -> String {
+    format!("{key} {field_name} not saved: {reason}")
+}
+
+#[must_use]
+pub fn failure_reason(field_id: &str, error: &JiraError, others: OtherFields) -> Option<String> {
     if error.status_code() == Some(401) {
         return None;
     }
-    let reason = match error {
+    Some(match error {
         JiraError::Status {
             code,
             messages,
             fields,
-        } => keyed_message(field_id, messages, fields).map_or_else(
+        } => keyed_message(field_id, messages, fields, others).map_or_else(
             || format!("Jira answered {code}."),
             |message| format!("{message} (HTTP {code})"),
         ),
@@ -301,11 +352,15 @@ pub fn not_saved(key: &str, field_id: &str, field_name: &str, error: &JiraError)
         JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
             "no response from Jira.".to_string()
         }
-    };
-    Some(format!("{key} {field_name} not saved: {reason}"))
+    })
 }
 
-fn keyed_message(field_id: &str, messages: &[String], fields: &[FieldError]) -> Option<String> {
+fn keyed_message(
+    field_id: &str,
+    messages: &[String],
+    fields: &[FieldError],
+    others: OtherFields,
+) -> Option<String> {
     let filled = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
     fields
         .iter()
@@ -315,7 +370,7 @@ fn keyed_message(field_id: &str, messages: &[String], fields: &[FieldError]) -> 
         .or_else(|| {
             fields
                 .iter()
-                .filter(|field| field.id != field_id)
+                .filter(|field| others == OtherFields::Quoted && field.id != field_id)
                 .find_map(|field| filled(&field.text).map(|text| format!("{}: {text}", field.id)))
         })
 }
@@ -560,6 +615,10 @@ mod tests {
         done_banner, incomplete_banner, issue_count, issue_failure_line, issues_failure_line,
         lock_note, not_saved, not_shown, not_shown_label, refresh_banner, requires_fields,
     };
+    use super::{
+        OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
+        open_field_in_browser,
+    };
     use jira_api::FieldError;
 
     fn refused(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -574,6 +633,47 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_content_failure_quotes_its_own_field_or_the_general_message_and_no_other() {
+        let cases = [
+            (
+                refused(400, &["general"], &[("description", "Keyed")]),
+                Some("Keyed (HTTP 400)".to_owned()),
+            ),
+            (
+                refused(400, &["general"], &[("summary", "Other")]),
+                Some("general (HTTP 400)".to_owned()),
+            ),
+            (
+                refused(400, &[], &[("summary", "Other")]),
+                Some("Jira answered 400.".to_owned()),
+            ),
+            (refused(401, &["no"], &[]), None),
+        ];
+        for (error, reason) in cases {
+            assert_eq!(
+                failure_reason("description", &error, OtherFields::Ignored),
+                reason,
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_content_words_name_the_field() {
+        assert_eq!(
+            content_not_saved("CASE-3", "Environment", "Jira answered 503."),
+            "CASE-3 Environment not saved: Jira answered 503."
+        );
+        assert_eq!(content_required("Environment"), "Environment is required.");
+        assert_eq!(edit_label("Description"), "Edit Description");
+        assert_eq!(add_label("Environment"), "Add Environment");
+        assert_eq!(
+            open_field_in_browser("Acceptance criteria"),
+            "Open Acceptance criteria in browser"
+        );
     }
 
     #[test]

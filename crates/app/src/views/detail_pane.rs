@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, PaneBody, PaneView, TitleControl};
 use j4m_core::{CoreHandle, Intent};
 
+use crate::views::content_editor::EditorParts;
 use crate::views::description::Reveal;
 use crate::views::{description, issue_properties, send, status_picker};
 use crate::widgets::{button, danger_text, note, region, region_of, ring_color, text_input};
@@ -25,6 +26,11 @@ const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 pub struct TitleField<'a> {
     pub state: &'a Entity<InputState>,
     pub pressed_out: &'a Rc<Cell<bool>>,
+}
+
+pub struct PaneFields<'a> {
+    pub title: TitleField<'a>,
+    pub editor: EditorParts<'a>,
 }
 
 fn crumb_text(crumb: &CrumbView) -> String {
@@ -155,16 +161,16 @@ fn header(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
         .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)))
 }
 
-pub fn render(
+fn columns(
     pane: &PaneView,
-    field: &TitleField<'_>,
+    fields: &PaneFields<'_>,
     reveal: &Reveal,
     handle: &Rc<CoreHandle>,
     cx: &App,
-) -> impl IntoElement {
-    let _scope = a11y::enter("pane");
-    let header = header(pane, handle, cx);
-    let mut main = v_flex().gap_3().child(title(pane, field, handle, cx));
+) -> (Div, Option<AnyElement>) {
+    let mut main = v_flex()
+        .gap_3()
+        .child(title(pane, &fields.title, handle, cx));
     if let Some(text) = &pane.note {
         main = main.child(
             note("pane-title-note", Role::Status, text)
@@ -175,6 +181,16 @@ pub fn render(
     let mut side = None;
     if pane.saving {
         main = main.child(note("pane-saving", Role::Status, strings::SAVING));
+    }
+    for content in &pane.held {
+        main = main.child(description::render_block(
+            content,
+            &pane.key,
+            &fields.editor,
+            reveal,
+            handle,
+            cx,
+        ));
     }
     match &pane.body {
         PaneBody::Loading => {}
@@ -187,29 +203,48 @@ pub fn render(
                 );
         }
         PaneBody::Shown {
-            description: view,
-            lock_note,
+            description: content,
             picker,
             properties,
             paragraphs,
         } => {
-            main = main.child(description::render(
-                view,
-                lock_note.as_deref(),
+            main = main.child(description::render_block(
+                content,
                 &pane.key,
+                &fields.editor,
                 reveal,
                 handle,
                 cx,
             ));
             if !paragraphs.is_empty() {
-                main = main.child(issue_properties::paragraphs(paragraphs, cx));
+                main = main.child(issue_properties::paragraphs(
+                    paragraphs,
+                    &pane.key,
+                    &fields.editor,
+                    reveal,
+                    handle,
+                    cx,
+                ));
             }
             main = main.child(status_picker::render(&pane.key, picker, handle, cx));
-            side = Some(issue_properties::properties(
-                properties, &pane.key, handle, cx,
-            ));
+            side = Some(
+                issue_properties::properties(properties, &pane.key, handle, cx).into_any_element(),
+            );
         }
     }
+    (main, side)
+}
+
+pub fn render(
+    pane: &PaneView,
+    fields: &PaneFields<'_>,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let _scope = a11y::enter("pane");
+    let header = header(pane, handle, cx);
+    let (main, side) = columns(pane, fields, reveal, handle, cx);
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
         region_of(
             main.flex_1().min_w(px(MAIN_MIN_WIDTH)).h_full().p_3(),

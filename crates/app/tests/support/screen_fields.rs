@@ -19,6 +19,7 @@ const FIELD_TYPE: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
 struct ExtendedJira {
     inner: FakeJira,
     added: Vec<(EditField, Value)>,
+    removed: Vec<String>,
 }
 
 impl JiraConnector for ExtendedJira {
@@ -31,6 +32,7 @@ fn custom_field(id: &str, kind: &str, custom: &str) -> EditField {
     EditField {
         id: id.to_owned(),
         name: id.to_owned(),
+        required: false,
         schema: FieldSchema {
             custom: Some(format!("{FIELD_TYPE}{custom}")),
             kind: Some(kind.to_owned()),
@@ -58,6 +60,18 @@ pub fn with_texts(rig: Rig, texts: &[(String, String)]) -> Rig {
 }
 
 #[must_use]
+pub fn with_required_paragraph(rig: Rig, id: &str) -> Rig {
+    let mut field = custom_field(id, "string", "textarea");
+    field.required = true;
+    with_added(rig, vec![(field, Value::Null)])
+}
+
+#[must_use]
+pub fn without_edit_field(rig: Rig, id: &str) -> Rig {
+    extended(rig, Vec::new(), vec![id.to_owned()])
+}
+
+#[must_use]
 pub fn with_app_people(rig: Rig, one: (&str, Value), many: (&str, Value)) -> Rig {
     let (one_id, person) = one;
     let (many_id, people) = many;
@@ -72,6 +86,7 @@ fn app_field(id: &str, kind: &str, items: Option<&str>) -> EditField {
     EditField {
         id: id.to_owned(),
         name: id.to_owned(),
+        required: false,
         schema: FieldSchema {
             custom: Some(format!("com.example.app:{id}")),
             kind: Some(kind.to_owned()),
@@ -81,10 +96,15 @@ fn app_field(id: &str, kind: &str, items: Option<&str>) -> EditField {
     }
 }
 
-fn with_added(mut rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
+fn with_added(rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
+    extended(rig, added, Vec::new())
+}
+
+fn extended(mut rig: Rig, added: Vec<(EditField, Value)>, removed: Vec<String>) -> Rig {
     let jira = ExtendedJira {
         inner: rig.jira.clone(),
         added,
+        removed,
     };
     rig.handle = Rc::new(Core::start(Ports {
         connector: Arc::new(jira),
@@ -101,6 +121,10 @@ fn with_added(mut rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
 impl JiraApi for ExtendedJira {
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
         let mut detail = self.inner.read_issue(key).await?;
+        detail
+            .editmeta
+            .fields
+            .retain(|field| !self.removed.contains(&field.id));
         for (field, value) in &self.added {
             detail.editmeta.fields.push(field.clone());
             detail.fields.values.insert(field.id.clone(), value.clone());

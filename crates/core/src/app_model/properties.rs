@@ -1,8 +1,8 @@
-use super::AppModel;
+use super::{AppModel, content};
 use crate::copy;
-use crate::snapshot::{EmptyLine, ParagraphView, PropertiesView, PropertyRow};
+use crate::snapshot::{EmptyLine, PropertiesView, PropertyRow};
 use crate::state::detail::Pane;
-use crate::state::properties::{Entry, Reading, Screen, paragraph_lines};
+use crate::state::properties::{Entry, Reading, Screen};
 
 fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> PropertyRow {
     PropertyRow {
@@ -12,21 +12,6 @@ fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> Pr
         leading,
         locked: entry.locked(),
     }
-}
-
-pub(super) fn paragraph_views(pane: &Pane, screen: &Screen) -> Vec<ParagraphView> {
-    screen
-        .paragraphs
-        .iter()
-        .filter_map(|entry| {
-            let lines = paragraph_lines(&entry.value);
-            (pane.reveal || !lines.is_empty()).then(|| ParagraphView {
-                id: entry.id.clone(),
-                name: entry.name.clone(),
-                lines,
-            })
-        })
-        .collect()
 }
 
 impl AppModel {
@@ -44,7 +29,8 @@ impl AppModel {
                 .unwrap_or_else(|| Reading::Text(lead.empty_text().to_owned()));
             rows.push(row(entry, lead.label(), true, Some(reading)));
         }
-        let split = screen.split(self.now, &self.zone);
+        let counted = content::counted(&self.content_saves, &pane.key);
+        let split = screen.split(self.now, &self.zone, counted);
         let count = split.empty_count;
         for (entry, reading) in split.filled {
             rows.push(row(entry, &entry.name, false, Some(reading)));

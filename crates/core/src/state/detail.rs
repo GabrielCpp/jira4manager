@@ -1,9 +1,15 @@
-use adf::DescriptionView;
-use jira_api::Status;
+use std::collections::{HashMap, HashSet};
 
+use jira_api::{IssueDetail, Status};
+use serde_json::Value;
+
+use super::content::{Content, ContentEditor};
 use super::picker::PickerState;
 use super::properties::Screen;
 use super::title_save::PaneTitle;
+use crate::copy;
+
+pub const DESCRIPTION_ID: &str = "description";
 
 #[derive(Debug, Clone)]
 pub enum ReadState {
@@ -14,10 +20,64 @@ pub enum ReadState {
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    pub description: DescriptionView,
-    pub lock_note: Option<String>,
+    pub description: Content,
+    pub paragraphs: Vec<Content>,
     pub screen: Screen,
     pub title_editable: bool,
+}
+
+impl Loaded {
+    #[must_use]
+    pub fn read(detail: &IssueDetail) -> Self {
+        let on_screen = |id: &str| detail.editmeta.fields.iter().find(|field| field.id == id);
+        let description = on_screen(DESCRIPTION_ID);
+        let screen = Screen::read(detail);
+        let paragraphs = screen
+            .paragraphs
+            .iter()
+            .map(|entry| {
+                let required = on_screen(&entry.id).is_some_and(|field| field.required);
+                Content::read(&entry.id, &entry.name, &entry.value, true, required)
+            })
+            .collect();
+        Self {
+            description: Content::read(
+                DESCRIPTION_ID,
+                copy::DESCRIPTION,
+                detail.fields.description.as_ref().unwrap_or(&Value::Null),
+                description.is_some(),
+                description.is_some_and(|field| field.required),
+            ),
+            paragraphs,
+            screen,
+            title_editable: on_screen("summary").is_some(),
+        }
+    }
+
+    #[must_use]
+    pub fn content(&self, field: &str) -> Option<&Content> {
+        std::iter::once(&self.description)
+            .chain(&self.paragraphs)
+            .find(|content| content.id == field)
+    }
+
+    pub fn set_content(&mut self, field: &str, doc: Option<&Value>) {
+        let value = doc.cloned().unwrap_or(Value::Null);
+        if let Some(content) = std::iter::once(&mut self.description)
+            .chain(&mut self.paragraphs)
+            .find(|content| content.id == field)
+        {
+            content.replace(&value);
+        }
+        if let Some(entry) = self
+            .screen
+            .paragraphs
+            .iter_mut()
+            .find(|entry| entry.id == field)
+        {
+            entry.value = value;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -38,4 +98,7 @@ pub struct Pane {
     pub reveal: bool,
     pub picker: PickerState,
     pub retitle: PaneTitle,
+    pub editor: Option<ContentEditor>,
+    pub kept_content: HashMap<String, Option<Value>>,
+    pub reread_content: HashSet<String>,
 }

@@ -1343,6 +1343,13 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
     let edit = IssueEdit::summary("Fix login page");
     let refused = jira.edit_issue("CASE-3", &edit).await.unwrap_err();
     let unreached = nowhere.edit_issue("CASE-3", &edit).await.unwrap_err();
+    let content = IssueEdit::content("description", None);
+    let field_refused = jira.edit_issue("CASE-3", &content).await.unwrap_err();
+    let field_unreached = nowhere.edit_issue("CASE-3", &content).await.unwrap_err();
+    let unread = jira
+        .read_content("CASE-3", "description")
+        .await
+        .unwrap_err();
 
     let shown = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     let credentials = Credentials::new(
@@ -1354,6 +1361,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         shown,
         format!("{unauthorised} {unauthorised:?} {failed} {failed:?}"),
         format!("{refused} {refused:?} {unreached} {unreached:?}"),
+        format!("{field_refused:?} {field_unreached:?} {unread:?}"),
         format!("{credentials:?} {jira:?}"),
     ]
     .join("\n");

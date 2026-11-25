@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, Styled as _, div, px,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{EmptyLine, ParagraphView, PropertiesView, PropertyRow, Reading};
+use j4m_core::snapshot::{ContentView, EmptyLine, PropertiesView, PropertyRow, Reading};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::assets::lock_icon;
+use crate::views::content_editor::EditorParts;
+use crate::views::description::{self, Reveal};
 use crate::views::send;
 use crate::widgets::{button, chip, note, region};
 use crate::{a11y, strings};
@@ -139,37 +141,19 @@ pub fn properties(
     list
 }
 
-pub fn paragraphs(views: &[ParagraphView], cx: &App) -> impl IntoElement {
+pub fn paragraphs(
+    views: &[ContentView],
+    key: &str,
+    parts: &EditorParts<'_>,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let mut section = v_flex().gap_3();
     for view in views {
-        let id = format!("paragraph-{}", view.id);
-        let _scope = a11y::enter(&id);
-        let mut body = region(&id, &view.name, Role::Document)
-            .flex()
-            .flex_col()
-            .gap_1();
-        if view.lines.is_empty() {
-            body = body.child(
-                note(
-                    &format!("{id}-empty"),
-                    Role::Paragraph,
-                    copy::EMPTY_PARAGRAPH,
-                )
-                .text_color(cx.theme().muted_foreground),
-            );
-        }
-        for (at, text) in view.lines.iter().enumerate() {
-            body = body.child(note(&format!("{id}-line-{at}"), Role::Paragraph, text));
-        }
-        section = section.child(
-            v_flex()
-                .gap_1()
-                .child(
-                    note(&format!("{id}-heading"), Role::Heading, &view.name)
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(body),
-        );
+        section = section.child(description::render_block(
+            view, key, parts, reveal, handle, cx,
+        ));
     }
     section
 }

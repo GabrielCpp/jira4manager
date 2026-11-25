@@ -50,7 +50,7 @@ fn shown(harness: &CoreHarness) -> (DescriptionView, PickerView) {
             description,
             picker,
             ..
-        } => (description, picker),
+        } => (description.view, picker),
         other => panic!("expected the loaded pane, got {other:?}"),
     }
 }

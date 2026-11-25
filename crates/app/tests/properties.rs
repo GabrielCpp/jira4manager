@@ -210,12 +210,12 @@ fn a_story_with_every_field_filled_shows_no_empty_fields_line(cx: &mut TestAppCo
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
 }
 
-fn assert_no_button_on_the_paragraph(ui: &mut Ui<'_>, id: &str, text: &str) {
+fn assert_one_button_on_the_paragraph(ui: &mut Ui<'_>, id: &str, body: &str) {
     let covered: Vec<String> = ui.within(id).into_iter().map(|node| node.id).collect();
-    for part in ["heading", text] {
+    for part in ["heading", body] {
         assert!(covered.contains(&format!("{id}-{part}")), "{covered:?}");
     }
-    none(ui.ids_of(id, Role::Button));
+    assert_eq!(ui.ids_of(id, Role::Button), [format!("{id}-edit")]);
 }
 
 #[gpui::test]
@@ -225,16 +225,21 @@ fn a_paragraph_field_sits_under_the_description_and_never_in_the_column(cx: &mut
     ui.open_issue(&story.key);
     let id = format!("paragraph-{}", story.criteria);
     assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
-    assert_eq!(ui.label(&format!("{id}-line-0")), "Goal");
-    assert_eq!(ui.label(&format!("{id}-line-1")), "Show the audit trail");
-    assert_eq!(ui.label(&format!("{id}-line-2")), "- first");
-    assert_eq!(ui.label(&format!("{id}-line-3")), "- second");
+    for (at, text) in [
+        (0, "Goal"),
+        (1, "Show the audit trail"),
+        (4, "first"),
+        (6, "second"),
+    ] {
+        assert_eq!(ui.label(&format!("{id}-block-{at}")), text);
+    }
+    assert_eq!(ui.node(&format!("{id}-block-2")).role, Role::List);
     assert!(
         !property_labels(&mut ui)
             .iter()
             .any(|label| label.starts_with("Acceptance criteria"))
     );
-    assert_no_button_on_the_paragraph(&mut ui, &id, "line-0");
+    assert_one_button_on_the_paragraph(&mut ui, &id, "block-0");
 }
 
 #[gpui::test]
@@ -246,7 +251,7 @@ fn a_paragraph_field_sits_in_the_main_column_under_the_title(cx: &mut TestAppCon
     let main = ui.bounds("pane-main");
     let column = ui.bounds("pane-properties");
     let mut above = ui.bounds("pane-title").bottom();
-    for part in ["heading", "line-0", "line-1", "line-2", "line-3"] {
+    for part in ["heading", "block-0", "block-1", "block-2"] {
         let part = format!("{id}-{part}");
         let found = ui.bounds(&part);
         assert_between(&part, found, main);
@@ -280,7 +285,11 @@ fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mu
     ui.click("empty-fields");
     assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
     assert_eq!(ui.label(&format!("{id}-empty")), copy::EMPTY_PARAGRAPH);
-    assert_no_button_on_the_paragraph(&mut ui, &id, "empty");
+    assert_one_button_on_the_paragraph(&mut ui, &id, "empty");
+    assert_eq!(
+        ui.label(&format!("{id}-edit")),
+        copy::add_label("Acceptance criteria")
+    );
     ui.click("empty-fields");
     assert!(!ui.has(&format!("{id}-heading")));
 }
@@ -621,7 +630,7 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
     assert_eq!(property_labels(&mut ui).len(), 13);
     for at in 0..PARAGRAPH_LINES {
-        let line = format!("paragraph-{criteria_id}-line-{at}");
+        let line = format!("paragraph-{criteria_id}-block-{at}");
         assert_eq!(ui.label(&line), format!("Line {at}"));
     }
     assert_inside_the_column(&mut ui);
@@ -653,7 +662,7 @@ fn eighty_fields_a_long_value_and_a_long_paragraph_stay_inside_the_pane(cx: &mut
         ui.label("prop-customfield_90040"),
         copy::property_label("customfield_90040", &long_text)
     );
-    let last = format!("paragraph-{criteria_id}-line-{}", PARAGRAPH_LINES - 1);
+    let last = format!("paragraph-{criteria_id}-block-{}", PARAGRAPH_LINES - 1);
     assert_eq!(ui.label(&last), format!("Line {}", PARAGRAPH_LINES - 1));
     assert_inside_the_column(&mut ui);
     assert_j_moves_from(&mut ui, &story);
@@ -742,13 +751,13 @@ fn a_supported_row_takes_no_focus_and_adds_no_request(cx: &mut TestAppContext) {
     let before = ui.rig.jira.requests().len();
     let stops = ui.tab_stops(80);
     assert!(stops.contains(&Some("empty-fields".to_owned())));
-    assert!(
-        stops
-            .iter()
-            .flatten()
-            .all(|id| !id.starts_with("prop-") && !id.starts_with("paragraph-")),
-        "{stops:?}"
-    );
+    let mut inside: Vec<&String> = stops
+        .iter()
+        .flatten()
+        .filter(|id| id.starts_with("prop-") || id.starts_with("paragraph-"))
+        .collect();
+    inside.dedup();
+    assert_eq!(inside, [&format!("paragraph-{}-edit", story.criteria)]);
     assert_eq!(ui.opened_urls(), Vec::<String>::new());
     assert_eq!(ui.rig.jira.requests().len(), before);
 }
@@ -764,7 +773,7 @@ fn a_click_on_a_supported_field_opens_nothing_and_sends_nothing(cx: &mut TestApp
     for target in [
         "prop-priority".to_owned(),
         "prop-labels-chip-0".to_owned(),
-        format!("paragraph-{}-line-0", story.criteria),
+        format!("paragraph-{}-block-0", story.criteria),
     ] {
         ui.pointer_click_id(&target);
         assert_eq!(ui.rig.opener.attempts(), Vec::<String>::new(), "{target}");

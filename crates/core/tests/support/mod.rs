@@ -11,6 +11,38 @@ use j4m_core::test_support::CoreHarness;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded};
 
+pub const MILLI: Duration = Duration::from_millis(1);
+
+pub fn just_under(time: Duration) -> Duration {
+    time.checked_sub(MILLI).unwrap_or_default()
+}
+
+pub fn count(harness: &CoreHarness, call: Call) -> usize {
+    requests_of(harness, call).len()
+}
+
+pub fn assert_waits(
+    harness: &CoreHarness,
+    call: Call,
+    seconds: u64,
+    sent: usize,
+    still_saving: impl Fn(&CoreHarness),
+) {
+    harness.advance(just_under(Duration::from_secs(seconds)));
+    assert_eq!(count(harness, call), sent);
+    still_saving(harness);
+    harness.advance(Duration::from_secs(1) + MILLI);
+    harness.settle_until(|_| count(harness, call) > sent);
+    harness.settle();
+}
+
+pub fn assert_toast_clears_at_four_seconds(harness: &CoreHarness) {
+    harness.advance(Duration::from_millis(3900));
+    assert!(message_text(harness).is_some());
+    harness.advance(Duration::from_millis(100));
+    assert_eq!(message_text(harness), None);
+}
+
 pub fn sign_in_view(harness: &CoreHarness) -> SignInView {
     match harness.snapshot().screen {
         Screen::SignIn(view) => view,

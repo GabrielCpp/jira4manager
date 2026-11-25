@@ -11,8 +11,10 @@ use gpui::{
     StyledText, Toggled, UnderlineStyle, canvas, div, point, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use j4m_core::snapshot::{ContentControl, ContentView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::content_editor::{self, EditorParts};
 use crate::views::send;
 use crate::widgets::{button, inline_link, link_text, note, region, tick_glyph};
 use crate::{a11y, strings};
@@ -71,7 +73,7 @@ impl Reveal {
         true
     }
 
-    fn track(&self, id: String, control: impl IntoElement) -> Div {
+    pub(super) fn track(&self, id: String, control: impl IntoElement) -> Div {
         let bounds = Rc::clone(&self.bounds);
         div()
             .relative()
@@ -200,6 +202,7 @@ fn linked(inline: &Inline) -> Option<&Link> {
 }
 
 struct Draw<'a> {
+    prefix: &'a str,
     key: &'a str,
     reveal: &'a Reveal,
     handle: &'a Rc<CoreHandle>,
@@ -211,7 +214,7 @@ struct Draw<'a> {
 
 impl Draw<'_> {
     fn next_block(&mut self) -> String {
-        let id = format!("description-block-{}", self.blocks);
+        let id = format!("{}-block-{}", self.prefix, self.blocks);
         self.blocks += 1;
         id
     }
@@ -404,7 +407,7 @@ impl Draw<'_> {
     }
 
     fn placeholder(&mut self, name: &str, cx: &App) -> AnyElement {
-        let id = format!("description-placeholder-{}", self.placeholders);
+        let id = format!("{}-placeholder-{}", self.prefix, self.placeholders);
         self.placeholders += 1;
         let text = copy::not_shown(name);
         let colours = palette(cx);
@@ -423,20 +426,15 @@ impl Draw<'_> {
             .border_color(colours.dashed)
             .text_color(colours.muted)
             .child(div().flex_auto().min_w_0().child(SharedString::from(text)))
-            .child(self.open_in_browser(format!("{id}-open"), cx))
+            .child(open_in_browser(
+                format!("{id}-open"),
+                strings::OPEN_IN_BROWSER,
+                self.key,
+                self.reveal,
+                self.handle,
+                cx,
+            ))
             .into_any_element()
-    }
-
-    fn open_in_browser(&self, id: String, cx: &App) -> Div {
-        let open = button(&id, strings::OPEN_IN_BROWSER).ghost().on_click(send(
-            self.handle,
-            Intent::OpenInBrowser {
-                key: self.key.to_owned(),
-            },
-        ));
-        self.reveal
-            .track(id, div().text_color(palette(cx).body).child(open))
-            .flex_none()
     }
 
     fn inline_body(&mut self, inlines: &[Inline], cx: &App) -> AnyElement {
@@ -495,7 +493,7 @@ impl Draw<'_> {
     }
 
     fn link(&mut self, link: &Link, run: &[Inline], cx: &App) -> Div {
-        let id = format!("description-link-{}", self.links);
+        let id = format!("{}-link-{}", self.prefix, self.links);
         self.links += 1;
         let shown = whole_line(run, cx);
         let mut control = inline_link(&id, &shown.text, &link.href).highlights(shown.styles);
@@ -511,7 +509,7 @@ impl Draw<'_> {
     }
 
     fn inline_placeholder(&mut self, name: &str, cx: &App) -> AnyElement {
-        let id = format!("description-inline-{}", self.inlines);
+        let id = format!("{}-inline-{}", self.prefix, self.inlines);
         self.inlines += 1;
         let colours = palette(cx);
         framed(&id, &copy::not_shown_label(name), Role::Label)
@@ -530,66 +528,189 @@ impl Draw<'_> {
     }
 }
 
-pub fn render(
-    view: &DescriptionView,
-    lock_note: Option<&str>,
+fn open_in_browser(
+    id: String,
+    label: &str,
     key: &str,
     reveal: &Reveal,
     handle: &Rc<CoreHandle>,
     cx: &App,
-) -> impl IntoElement {
-    let _scope = a11y::enter("description");
-    let colours = palette(cx);
-    let block = region("description", strings::DESCRIPTION, Role::Document)
-        .debug_selector(|| "description".to_owned())
-        .flex()
-        .flex_col()
-        .w_full()
-        .min_w_0()
-        .gap_2()
-        .text_color(colours.body);
-    let mut draw = Draw {
-        key,
-        reveal,
-        handle,
-        blocks: 0,
-        placeholders: 0,
-        inlines: 0,
-        links: 0,
+) -> Div {
+    let open = button(&id, label)
+        .text(strings::OPEN_IN_BROWSER)
+        .ghost()
+        .on_click(send(
+            handle,
+            Intent::OpenInBrowser {
+                key: key.to_owned(),
+            },
+        ));
+    reveal
+        .track(id, div().text_color(palette(cx).body).child(open))
+        .flex_none()
+}
+
+pub fn render_view(
+    prefix: &str,
+    view: &DescriptionView,
+    empty_text: &str,
+    key: &str,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    match view {
+        DescriptionView::Empty => note(&format!("{prefix}-empty"), Role::Paragraph, empty_text)
+            .text_color(palette(cx).muted)
+            .into_any_element(),
+        DescriptionView::Shown(Description { blocks, .. }) => Draw {
+            prefix,
+            key,
+            reveal,
+            handle,
+            blocks: 0,
+            placeholders: 0,
+            inlines: 0,
+            links: 0,
+        }
+        .column(blocks, cx)
+        .into_any_element(),
+    }
+}
+
+fn edit_control(
+    content: &ContentView,
+    add: bool,
+    saving: bool,
+    key: &str,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+) -> Div {
+    let id = format!("{}-edit", content.prefix);
+    let (shown, label) = if add {
+        (copy::ADD, copy::add_label(&content.name))
+    } else {
+        (copy::EDIT, copy::edit_label(&content.name))
     };
+    let open = button(&id, &label)
+        .text(shown)
+        .ghost()
+        .disabled(saving)
+        .on_click(send(
+            handle,
+            Intent::StartContentEdit {
+                key: key.to_owned(),
+                field: content.field.clone(),
+            },
+        ));
+    reveal.track(id, open).flex_none()
+}
+
+fn heading_line(
+    content: &ContentView,
+    key: &str,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
+    let prefix = &content.prefix;
+    let colours = palette(cx);
     let mut line = h_flex().flex_auto().min_w_0().items_start().gap_2().child(
-        note("description-heading", Role::Heading, strings::DESCRIPTION)
-            .flex_none()
+        note(&format!("{prefix}-heading"), Role::Heading, &content.name)
+            .min_w_0()
             .font_weight(FontWeight::SEMIBOLD),
     );
-    let mut open = None;
-    if let Some(text) = lock_note {
+    if let Some(text) = &content.lock_note {
         line = line.child(
-            note("description-lock", Role::Note, text)
+            note(&format!("{prefix}-lock"), Role::Note, text)
                 .flex_auto()
                 .min_w_0()
                 .text_xs()
                 .text_color(colours.muted),
         );
-        open = Some(draw.open_in_browser("description-lock-open".to_owned(), cx));
     }
-    let heading = h_flex()
+    let mut heading = h_flex()
         .w_full()
         .min_w_0()
         .flex_wrap()
         .items_start()
         .gap_2()
-        .child(line)
-        .children(open);
-    let body = match view {
-        DescriptionView::Empty => note("description-empty", Role::Paragraph, copy::NO_DESCRIPTION)
-            .text_color(colours.muted)
-            .into_any_element(),
-        DescriptionView::Shown(Description { blocks, .. }) => {
-            draw.column(blocks, cx).into_any_element()
+        .child(line);
+    if content.lock_note.is_some() {
+        heading = heading.child(open_in_browser(
+            format!("{prefix}-lock-open"),
+            &content.lock_label,
+            key,
+            reveal,
+            handle,
+            cx,
+        ));
+    }
+    match &content.control {
+        ContentControl::None | ContentControl::Open(_) => heading,
+        ContentControl::Add => {
+            heading.child(edit_control(content, true, false, key, reveal, handle))
         }
+        ContentControl::Edit => {
+            heading.child(edit_control(content, false, false, key, reveal, handle))
+        }
+        ContentControl::Saving { add } => heading
+            .child(edit_control(content, *add, true, key, reveal, handle))
+            .child(
+                note(&format!("{prefix}-saving"), Role::Status, strings::SAVING)
+                    .flex_none()
+                    .text_xs()
+                    .text_color(colours.muted),
+            ),
+    }
+}
+
+pub fn render_block(
+    content: &ContentView,
+    key: &str,
+    parts: &EditorParts<'_>,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let prefix = &content.prefix;
+    let _scope = a11y::enter(prefix);
+    let colours = palette(cx);
+    let selector = prefix.clone();
+    let mut block = region(prefix, &content.name, Role::Document)
+        .debug_selector(move || selector)
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap_2()
+        .text_color(colours.body)
+        .child(heading_line(content, key, reveal, handle, cx));
+    if let Some(text) = &content.reread {
+        block = block.child(
+            note(&format!("{prefix}-reread"), Role::Status, text)
+                .text_xs()
+                .text_color(colours.muted),
+        );
+    }
+    let body = match &content.control {
+        ContentControl::Open(editor) => {
+            content_editor::render(content, editor, key, parts, reveal, handle, cx)
+        }
+        ContentControl::None
+        | ContentControl::Add
+        | ContentControl::Edit
+        | ContentControl::Saving { .. } => render_view(
+            prefix,
+            &content.view,
+            &content.empty_text,
+            key,
+            reveal,
+            handle,
+            cx,
+        ),
     };
-    block.child(heading).child(body)
+    block.child(body)
 }
 
 #[cfg(test)]

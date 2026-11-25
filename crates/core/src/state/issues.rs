@@ -71,9 +71,9 @@ impl IssueList {
         }
     }
 
-    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
         for row in self.rows_of(issue_key) {
-            retitle(row, title, updated);
+            write_saved(row, title, updated);
         }
     }
 
@@ -82,8 +82,10 @@ impl IssueList {
     }
 }
 
-fn retitle(row: &mut IssueRow, title: &str, updated: Option<&str>) {
-    title.clone_into(&mut row.fields.summary);
+fn write_saved(row: &mut IssueRow, title: Option<&str>, updated: Option<&str>) {
+    if let Some(title) = title {
+        title.clone_into(&mut row.fields.summary);
+    }
     if let Some(updated) = updated {
         updated.clone_into(&mut row.fields.updated);
     }
@@ -168,9 +170,9 @@ impl ProjectMemory {
         self.done.set_status(issue_key, status);
     }
 
-    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
-        self.open.set_title(issue_key, title, updated);
-        self.done.set_title(issue_key, title, updated);
+    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
+        self.open.set_saved(issue_key, title, updated);
+        self.done.set_saved(issue_key, title, updated);
     }
 }
 
@@ -195,10 +197,10 @@ impl Refresh {
         }
     }
 
-    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
-        self.list.set_title(issue_key, title, updated);
+    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
+        self.list.set_saved(issue_key, title, updated);
         for row in self.created.iter_mut().filter(|row| row.key == issue_key) {
-            retitle(row, title, updated);
+            write_saved(row, title, updated);
         }
     }
 
@@ -295,16 +297,16 @@ pub enum IssuesState {
 }
 
 impl IssuesState {
-    pub fn set_title(&mut self, issue_key: &str, title: &str, updated: Option<&str>) {
+    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
         let listing = match self {
             Self::Skeleton | Self::Failed(_) => return,
             Self::Listing(listing) => listing,
         };
         if let Some(refresh) = listing.refresh.as_mut() {
-            refresh.set_title(issue_key, title, updated);
+            refresh.set_saved(issue_key, title, updated);
         }
         if let Some(list) = listing.done_refresh.as_mut() {
-            list.set_title(issue_key, title, updated);
+            list.set_saved(issue_key, title, updated);
         }
     }
 }

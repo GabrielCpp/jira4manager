@@ -12,13 +12,13 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 use serde_json::{Map, Value, json};
 use support::{
-    group_names, message_text, pane_view, rate_limited, ready_with, requests_of, row_keys,
-    row_view, select, signed_in,
+    MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_names, just_under,
+    message_text, pane_view, rate_limited, ready_with, requests_of, row_keys, row_view, select,
+    signed_in,
 };
 
 const KEY: &str = "CASE-3";
 const NEW: &str = "Fix login page";
-const MILLI: Duration = Duration::from_millis(1);
 
 fn ready() -> CoreHarness {
     let harness = signed_in();
@@ -75,14 +75,6 @@ fn save(harness: &CoreHarness, key: &str, text: &str) {
     });
 }
 
-fn just_under(time: Duration) -> Duration {
-    time.checked_sub(MILLI).unwrap()
-}
-
-fn count(harness: &CoreHarness, call: Call) -> usize {
-    requests_of(harness, call).len()
-}
-
 fn row(harness: &CoreHarness) -> RowView {
     row_view(harness, KEY)
 }
@@ -111,15 +103,6 @@ fn assert_restored(harness: &CoreHarness, before: &RowView, answer: &str) {
     assert_eq!(text, format!("{KEY} Summary not saved: {answer}"));
     assert!(!text.contains(TEST_TOKEN));
     assert_eq!(count(harness, Call::ReadSummary), 0);
-}
-
-fn assert_waits(harness: &CoreHarness, call: Call, seconds: u64, sent: usize) {
-    harness.advance(just_under(Duration::from_secs(seconds)));
-    assert_eq!(count(harness, call), sent);
-    assert_saving(harness);
-    harness.advance(Duration::from_secs(1) + MILLI);
-    harness.settle_until(|_| count(harness, call) > sent);
-    harness.settle();
 }
 
 fn fail_times(harness: &CoreHarness, call: Call, times: usize, error: &JiraError) {
@@ -197,7 +180,7 @@ fn a_row_confirmed_after_a_minute_of_waits_reads_now() {
 
     save(&harness, KEY, NEW);
 
-    assert_waits(&harness, Call::EditIssue, 30, 1);
+    assert_waits(&harness, Call::EditIssue, 30, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::EditIssue, 30, 2);
     assert_eq!(row(&harness).age, "now");
 }
@@ -209,7 +192,7 @@ fn a_429_on_the_edit_waits_longer_each_time_and_then_confirms() {
 
     save(&harness, KEY, NEW);
 
-    assert_waits(&harness, Call::EditIssue, 1, 1);
+    assert_waits(&harness, Call::EditIssue, 1, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::EditIssue, 2, 2);
     assert_eq!(count(&harness, Call::ReadSummary), 1);
 }
@@ -231,8 +214,8 @@ fn a_fourth_429_on_the_edit_restores_the_title_and_sends_no_fifth() {
     fail_times(&harness, Call::EditIssue, 5, &rate_limited(Some(1)));
 
     save(&harness, KEY, NEW);
-    assert_waits(&harness, Call::EditIssue, 1, 1);
-    assert_waits(&harness, Call::EditIssue, 2, 2);
+    assert_waits(&harness, Call::EditIssue, 1, 1, assert_saving);
+    assert_waits(&harness, Call::EditIssue, 2, 2, assert_saving);
     harness.advance(Duration::from_secs(5));
     harness.settle_until(|_| !row(&harness).saving);
 
@@ -260,7 +243,7 @@ fn a_429_on_the_read_back_keeps_the_mark_and_confirms_on_the_third_read() {
 
     save(&harness, KEY, NEW);
 
-    assert_waits(&harness, Call::ReadSummary, 1, 1);
+    assert_waits(&harness, Call::ReadSummary, 1, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::ReadSummary, 2, 2);
     assert_eq!(pane_view(&harness).note, None);
     assert_eq!(count(&harness, Call::EditIssue), 1);
@@ -272,16 +255,13 @@ fn a_fourth_429_on_the_read_back_ends_with_the_note_and_no_toast() {
     fail_times(&harness, Call::ReadSummary, 5, &rate_limited(Some(2)));
 
     save(&harness, KEY, NEW);
-    assert_waits(&harness, Call::ReadSummary, 2, 1);
-    assert_waits(&harness, Call::ReadSummary, 2, 2);
+    assert_waits(&harness, Call::ReadSummary, 2, 1, assert_saving);
+    assert_waits(&harness, Call::ReadSummary, 2, 2, assert_saving);
     harness.advance(Duration::from_secs(5));
     harness.settle_until(|_| !row(&harness).saving);
 
     assert_saved(&harness, NEW);
-    assert_eq!(
-        pane_view(&harness).note.as_deref(),
-        Some(copy::TITLE_REREAD)
-    );
+    assert_eq!(pane_view(&harness).note.as_deref(), Some(copy::REREAD));
     harness.advance(Duration::from_secs(60));
     assert_eq!(count(&harness, Call::ReadSummary), 4);
 }
@@ -296,10 +276,7 @@ fn a_read_back_with_no_answer_keeps_the_sent_title_with_the_note() {
     harness.settle_until(|_| !row(&harness).saving);
 
     assert_saved(&harness, NEW);
-    assert_eq!(
-        pane_view(&harness).note.as_deref(),
-        Some(copy::TITLE_REREAD)
-    );
+    assert_eq!(pane_view(&harness).note.as_deref(), Some(copy::REREAD));
     assert_eq!(row(&harness).age, "now");
     drop(held);
 }
@@ -380,10 +357,7 @@ fn the_failure_toast_clears_after_4_seconds_or_on_dismiss() {
     save(&harness, KEY, NEW);
     assert!(harness.snapshot().message.unwrap().dismiss);
 
-    harness.advance(Duration::from_millis(3900));
-    assert!(message_text(&harness).is_some());
-    harness.advance(Duration::from_millis(100));
-    assert_eq!(message_text(&harness), None);
+    assert_toast_clears_at_four_seconds(&harness);
 
     harness
         .jira

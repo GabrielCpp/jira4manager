@@ -28,7 +28,7 @@ pub(super) fn control(pane: &Pane, saving: bool, title: Option<&str>) -> TitleCo
 }
 
 impl AppModel {
-    fn pane_on(&mut self, key: &str) -> Option<&mut Pane> {
+    pub(super) fn pane_on(&mut self, key: &str) -> Option<&mut Pane> {
         if self.place != Place::Main {
             return None;
         }
@@ -135,7 +135,7 @@ impl AppModel {
         let Some(save) = self.title_saves.end(key) else {
             return Vec::new();
         };
-        self.write_title(key, &save.prior, None);
+        self.write_saved(key, Some(&save.prior), None);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(save.prior);
             pane.retitle.kept = false;
@@ -168,15 +168,7 @@ impl AppModel {
         let confirmed = read.is_some();
         let title = read.unwrap_or(save.pending);
         let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
-        self.write_title(key, &title, Some(&updated));
-        self.kept.insert(
-            key.to_string(),
-            Kept {
-                title: title.clone(),
-                updated,
-                after: self.generation,
-            },
-        );
+        self.keep(key, Some(title.clone()), updated);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(title);
             pane.retitle.kept = true;
@@ -188,9 +180,23 @@ impl AppModel {
     pub(super) fn settle_kept(&mut self, answered: u64) {
         self.kept.retain(|_, kept| kept.after >= answered);
         for (key, kept) in std::mem::take(&mut self.kept) {
-            self.write_title(&key, &kept.title, Some(&kept.updated));
+            self.write_saved(&key, kept.title.as_deref(), Some(&kept.updated));
             self.kept.insert(key, kept);
         }
+    }
+
+    pub(super) fn keep(&mut self, key: &str, title: Option<String>, updated: String) {
+        let after = self.generation;
+        let mut kept = self.kept.remove(key).unwrap_or(Kept {
+            title: None,
+            updated: String::new(),
+            after,
+        });
+        kept.title = title.or(kept.title);
+        kept.updated = kept.updated.max(updated);
+        kept.after = after;
+        self.write_saved(key, kept.title.as_deref(), Some(&kept.updated));
+        self.kept.insert(key.to_string(), kept);
     }
 
     pub(super) fn shown_summary(&self, key: &str, real: &str) -> String {
@@ -199,12 +205,12 @@ impl AppModel {
             .map_or_else(|| real.to_string(), |save| save.pending.clone())
     }
 
-    fn write_title(&mut self, key: &str, title: &str, updated: Option<&str>) {
+    fn write_saved(&mut self, key: &str, title: Option<&str>, updated: Option<&str>) {
         for memory in self.memories.values_mut() {
-            memory.set_title(key, title, updated);
+            memory.set_saved(key, title, updated);
         }
         if let Some(load) = self.issues.as_mut() {
-            load.state.set_title(key, title, updated);
+            load.state.set_saved(key, title, updated);
         }
     }
 }

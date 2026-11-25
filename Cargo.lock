@@ -264,6 +264,7 @@ dependencies = [
  "app",
  "async-channel",
  "async-trait",
+ "base64 0.22.1",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

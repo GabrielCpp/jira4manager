@@ -543,7 +543,7 @@ fn a_failed_read_back_keeps_the_sent_title_with_the_note_and_no_toast() {
         read_back(&mut model, "A-1", result);
 
         assert_eq!(pane(&model).title.as_deref(), Some(NEW));
-        assert_eq!(pane(&model).note.as_deref(), Some(copy::TITLE_REREAD));
+        assert_eq!(pane(&model).note.as_deref(), Some(copy::REREAD));
         assert_eq!(row(&model, "A-1").summary, NEW);
         assert_eq!(row(&model, "A-1").age, "now");
         assert!(!row(&model, "A-1").saving);

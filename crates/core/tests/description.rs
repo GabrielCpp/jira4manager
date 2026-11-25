@@ -25,7 +25,7 @@ fn seeded() -> CoreHarness {
 
 fn lock_note(harness: &CoreHarness) -> Option<String> {
     match pane_view(harness).body {
-        PaneBody::Shown { lock_note, .. } => lock_note,
+        PaneBody::Shown { description, .. } => description.lock_note,
         other => panic!("expected the loaded pane, got {other:?}"),
     }
 }
@@ -50,10 +50,8 @@ fn the_pane_carries_the_lock_note_of_the_read_it_shows() {
         assert_eq!(lock_note(&harness).as_deref(), note, "{key}");
         assert!(matches!(
             pane_view(&harness).body,
-            PaneBody::Shown {
-                description: DescriptionView::Shown(_),
-                ..
-            }
+            PaneBody::Shown { description, .. }
+                if matches!(description.view, DescriptionView::Shown(_))
         ));
     }
 }

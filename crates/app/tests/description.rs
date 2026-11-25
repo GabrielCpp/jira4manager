@@ -61,6 +61,10 @@ fn paragraph(label: &str) -> (Role, String) {
     row(Role::Paragraph, label)
 }
 
+fn edit_button() -> (Role, String) {
+    row(Role::Button, &copy::edit_label(strings::DESCRIPTION))
+}
+
 fn open_button() -> (Role, String) {
     row(Role::Button, strings::OPEN_IN_BROWSER)
 }
@@ -121,6 +125,7 @@ fn assert_read_only_pane(ui: &mut Ui<'_>, name: &str) {
         .labels_of("pane", Role::Button)
         .into_iter()
         .filter(|label| label != strings::OPEN_IN_BROWSER)
+        .filter(|label| *label != copy::add_label(strings::DESCRIPTION))
         .collect();
     assert_eq!(others.len(), 2, "{name}: {others:?}");
     assert_eq!(others[0], strings::CLOSE, "{name}");
@@ -150,7 +155,7 @@ fn assert_pane_unmoved(ui: &mut Ui<'_>) {
 #[gpui::test]
 fn the_supported_case_is_drawn_in_document_order_with_its_structure(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "supported_only");
-    let mut expected = vec![heading()];
+    let mut expected = vec![heading(), edit_button()];
     expected.extend((1..=6).map(|level| row(Role::Heading, &format!("Heading of level {level}"))));
     expected.extend([
         paragraph(
@@ -365,19 +370,14 @@ fn a_link_whose_browser_cannot_open_shows_the_toast_with_its_address(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_supported_description_has_no_lock_no_placeholder_and_no_edit(cx: &mut TestAppContext) {
+fn a_supported_description_has_edit_and_no_lock_or_placeholder(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "supported_only");
     assert!(ui.has("description-heading"));
     assert!(!ui.has(LOCK));
     assert!(!ui.has(LOCK_OPEN));
     support::none(ids(&mut ui, "description-placeholder-"));
     support::none(ids(&mut ui, "description-inline-"));
-    support::none(ui.by_role("description", Role::Button));
-    assert!(
-        !ui.labels_of("pane", Role::Button)
-            .iter()
-            .any(|label| label.contains("Edit"))
-    );
+    assert_eq!(ui.ids_of("description", Role::Button), ["description-edit"]);
     support::none(ui.by_role("pane", Role::TextInput));
 }
 
@@ -392,7 +392,11 @@ fn a_missing_empty_or_contentless_description_reads_no_description(cx: &mut Test
         ui.open_issue(key);
         assert_eq!(
             drawn(&mut ui),
-            [heading(), paragraph(copy::NO_DESCRIPTION)],
+            [
+                heading(),
+                row(Role::Button, &copy::add_label(strings::DESCRIPTION)),
+                paragraph(copy::NO_DESCRIPTION)
+            ],
             "{key}"
         );
         assert!(ui.has("description-empty"));
@@ -403,7 +407,7 @@ fn a_missing_empty_or_contentless_description_reads_no_description(cx: &mut Test
 #[gpui::test]
 fn one_empty_paragraph_shows_as_a_paragraph(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "blank_paragraph");
-    assert_eq!(drawn(&mut ui), [heading(), paragraph("")]);
+    assert_eq!(drawn(&mut ui), [heading(), edit_button(), paragraph("")]);
     assert!(!ui.has("description-empty"));
 }
 

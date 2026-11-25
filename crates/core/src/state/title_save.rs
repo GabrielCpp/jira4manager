@@ -7,7 +7,7 @@ pub struct TitleSave {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
-    pub title: String,
+    pub title: Option<String>,
     pub updated: String,
     pub after: u64,
 }

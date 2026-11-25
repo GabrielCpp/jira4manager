@@ -14,6 +14,7 @@ use crate::snapshot::{
 };
 use crate::test_rows::{row_with, status};
 
+mod content;
 mod create;
 mod create_errors;
 mod create_picks;

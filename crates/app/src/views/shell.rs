@@ -12,18 +12,19 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    CreateView, FilterBarView, MainView, MessageKind, PaneView, Pill, PillList, ProjectsView,
-    Screen, TitleControl,
+    ContentControl, ContentView, CreateView, EditorView, FilterBarView, MainView, MessageKind,
+    OpenedBy, PaneBody, PaneView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
+use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
-use crate::views::detail_pane::TitleField;
+use crate::views::detail_pane::{PaneFields, TitleField};
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
@@ -59,6 +60,9 @@ pub struct Shell {
     title: Entity<InputState>,
     title_revision: Option<u64>,
     title_pressed_out: Rc<Cell<bool>>,
+    content_editor: Entity<TextareaState>,
+    editor_preview: FocusHandle,
+    synced_editor: Option<SyncedEditor>,
     label_press: LabelPress,
     focus: FocusHandle,
     list_focus: FocusHandle,
@@ -115,6 +119,8 @@ impl Shell {
         let create_inputs = CreateInputs::new(&handle, window, cx);
         let title = cx.new(|cx| InputState::new(window, cx));
         subscriptions.push(Self::subscribe_title(&title, window, cx));
+        let content_editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 20));
+        subscriptions.push(Self::subscribe_content(&content_editor, window, cx));
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let count_focus = cx.focus_handle();
@@ -151,6 +157,9 @@ impl Shell {
             title,
             title_revision: None,
             title_pressed_out: Rc::default(),
+            content_editor,
+            editor_preview: cx.focus_handle(),
+            synced_editor: None,
             label_press: LabelPress::default(),
             focus,
             list_focus,
@@ -265,6 +274,24 @@ impl Shell {
         )
     }
 
+    fn subscribe_content(
+        state: &Entity<TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(state, window, |shell, _, event: &InputEvent, _, _| {
+            if let InputEvent::Change = event
+                && let Some(open) = shell.open_editor()
+                && open.view.message.is_some()
+            {
+                shell.handle.send(Intent::SetContentText {
+                    key: open.key.to_owned(),
+                    field: open.content.field.clone(),
+                });
+            }
+        })
+    }
+
     fn subscribe_title(
         state: &Entity<InputState>,
         window: &mut Window,
@@ -284,6 +311,28 @@ impl Shell {
                 _ => {}
             },
         )
+    }
+
+    fn open_editor(&self) -> Option<OpenEditor<'_>> {
+        let pane = self.pane()?;
+        let PaneBody::Shown {
+            description,
+            paragraphs,
+            ..
+        } = &pane.body
+        else {
+            return None;
+        };
+        std::iter::once(description.as_ref())
+            .chain(paragraphs)
+            .find_map(|content| match &content.control {
+                ContentControl::Open(view) => Some(OpenEditor {
+                    key: &pane.key,
+                    content,
+                    view,
+                }),
+                _ => None,
+            })
     }
 
     fn pane(&self) -> Option<&PaneView> {
@@ -361,6 +410,11 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn content_editor(&self) -> &Entity<TextareaState> {
+        &self.content_editor
+    }
+
+    #[must_use]
     pub fn create_summary(&self) -> &Entity<InputState> {
         &self.create_summary
     }
@@ -432,6 +486,52 @@ impl Shell {
                 .update(cx, |state, cx| state.set_value(text, window, cx));
             window.focus(&focus, cx);
         }
+    }
+
+    fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.open_editor().map(|open| {
+            let synced = SyncedEditor {
+                prefix: open.content.prefix.clone(),
+                revision: open.view.revision,
+                tab: open.view.tab,
+            };
+            (synced, open.view.text.clone(), open.view.opened_by)
+        });
+        let field = self.content_editor.read(cx).focus_handle(cx);
+        let Some((synced, text, opened_by)) = open else {
+            if let Some(closed) = self.synced_editor.take()
+                && (field.is_focused(window) || focus_within(&closed.prefix, window))
+            {
+                window.focus(&self.list_focus, cx);
+            }
+            return;
+        };
+        let (revision, tab) = (synced.revision, synced.tab);
+        match self.synced_editor.replace(synced) {
+            Some(before) if before.revision == revision => {
+                if before.tab == Tab::Preview && tab == Tab::Write {
+                    window.focus(&field, cx);
+                } else if tab == Tab::Preview && field.is_focused(window) {
+                    window.focus(&self.editor_preview, cx);
+                }
+            }
+            _ => {
+                self.content_editor.update(cx, |state, cx| {
+                    let end = text.len();
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(end..end, cx);
+                });
+                if opened_by == OpenedBy::ByButton || self.focus_is_free(window, cx) {
+                    window.focus(&field, cx);
+                }
+            }
+        }
+    }
+
+    fn focus_is_free(&self, window: &Window, cx: &gpui::App) -> bool {
+        window.focused(cx).is_none()
+            || self.focus.is_focused(window)
+            || self.list_focus.is_focused(window)
     }
 
     fn open_list(&self) -> Option<(Pill, &PillList)> {
@@ -633,6 +733,7 @@ impl Shell {
         self.sync_pill_search(window, cx);
         self.sync_create(window, cx);
         self.sync_title(window, cx);
+        self.sync_editor(window, cx);
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
         self.follow_value_highlight();
@@ -817,13 +918,19 @@ impl Shell {
                     .child(self.main_area(main, window, cx)),
             );
         if let Some(pane) = &main.pane {
-            let title = TitleField {
-                state: &self.title,
-                pressed_out: &self.title_pressed_out,
+            let fields = PaneFields {
+                title: TitleField {
+                    state: &self.title,
+                    pressed_out: &self.title_pressed_out,
+                },
+                editor: EditorParts {
+                    field: &self.content_editor,
+                    preview: &self.editor_preview,
+                },
             };
             layout = layout.child(detail_pane::render(
                 pane,
-                &title,
+                &fields,
                 &self.pane_reveal,
                 &self.handle,
                 cx,
@@ -870,6 +977,57 @@ fn after_prepaint(
     .size_0()
 }
 
+struct SyncedEditor {
+    prefix: String,
+    revision: u64,
+    tab: Tab,
+}
+
+struct OpenEditor<'a> {
+    key: &'a str,
+    content: &'a ContentView,
+    view: &'a EditorView,
+}
+
+struct EditorKeys {
+    key: String,
+    field: String,
+    prefix: String,
+    text: Entity<TextareaState>,
+}
+
+impl EditorKeys {
+    fn press(
+        &self,
+        handle: &CoreHandle,
+        keystroke: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let submit = keystroke.key == "enter"
+            && (keystroke.modifiers.control || keystroke.modifiers.platform);
+        let cancel = keystroke.key == "escape" && !keystroke.modifiers.modified();
+        let (key, field) = (self.key.clone(), self.field.clone());
+        if cancel {
+            handle.send(Intent::CancelContentEdit { key, field });
+        } else if submit {
+            let text = self.text.read(cx).value().to_string();
+            handle.send(Intent::SubmitContent { key, field, text });
+        } else {
+            return focus_within(&self.prefix, window);
+        }
+        cx.stop_propagation();
+        true
+    }
+}
+
+fn focus_within(prefix: &str, window: &Window) -> bool {
+    a11y::focused_id(window).is_some_and(|id| {
+        id.strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+    })
+}
+
 struct Pasting {
     focus: FocusHandle,
     field: Entity<InputState>,
@@ -900,6 +1058,7 @@ struct Keys {
     filter_focus: FocusHandle,
     count_focus: FocusHandle,
     title_focus: FocusHandle,
+    editor: Option<EditorKeys>,
     shell: WeakEntity<Shell>,
     pane_key: Option<String>,
     in_main: bool,
@@ -917,17 +1076,18 @@ impl Keys {
             self.press_in_dialog(keystroke, window, cx);
             return;
         }
-        if keystroke.modifiers.modified() {
-            return;
-        }
+        let modified = keystroke.modifiers.modified();
         if self.filter_focus.is_focused(window) {
-            if keystroke.key == "escape" {
+            if keystroke.key == "escape" && !modified {
                 window.focus(&self.list_focus, cx);
                 cx.stop_propagation();
             }
             return;
         }
         if self.title_focus.is_focused(window) {
+            if modified {
+                return;
+            }
             if keystroke.key == "escape"
                 && let Some(key) = self.pane_key.clone()
             {
@@ -936,6 +1096,14 @@ impl Keys {
             if matches!(keystroke.key.as_str(), "escape" | "enter") {
                 cx.stop_propagation();
             }
+            return;
+        }
+        if let Some(editor) = &self.editor
+            && editor.press(&self.handle, keystroke, window, cx)
+        {
+            return;
+        }
+        if modified {
             return;
         }
         if window
@@ -1097,6 +1265,12 @@ impl Render for Shell {
             filter_focus: filter_focus.clone(),
             count_focus: self.count_focus.clone(),
             title_focus,
+            editor: self.open_editor().map(|open| EditorKeys {
+                key: open.key.to_owned(),
+                field: open.content.field.clone(),
+                prefix: open.content.prefix.clone(),
+                text: self.content_editor.clone(),
+            }),
             shell: shell.clone(),
             pane_key: self.pane().map(|pane| pane.key.clone()),
             in_main: matches!(self.snapshot.screen, Screen::Main(_)),

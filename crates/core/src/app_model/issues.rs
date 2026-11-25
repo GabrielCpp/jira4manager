@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
@@ -195,6 +195,18 @@ impl AppModel {
         generation: u64,
         result: Result<Opened, JiraError>,
     ) -> Vec<Cmd> {
+        let cmds = self.show_opened(epoch, project, generation, result);
+        self.settle_kept(generation);
+        cmds
+    }
+
+    fn show_opened(
+        &mut self,
+        epoch: u64,
+        project: &str,
+        generation: u64,
+        result: Result<Opened, JiraError>,
+    ) -> Vec<Cmd> {
         if !self.live(epoch, project, generation) {
             return Vec::new();
         }
@@ -368,6 +380,19 @@ impl AppModel {
     }
 
     pub(super) fn page_loaded(
+        &mut self,
+        epoch: u64,
+        project: &str,
+        generation: u64,
+        request: PageRequest,
+        result: Result<IssuesPage, JiraError>,
+    ) -> Vec<Cmd> {
+        let cmds = self.show_page(epoch, project, generation, request, result);
+        self.settle_kept(generation);
+        cmds
+    }
+
+    fn show_page(
         &mut self,
         epoch: u64,
         project: &str,
@@ -682,6 +707,9 @@ impl AppModel {
             .unwrap_or_default();
         let generation = self.next_generation();
         self.pane = Some(Pane {
+            editor: None,
+            kept_content: HashMap::new(),
+            reread_content: HashSet::new(),
             key: row.key.clone(),
             crumb: Crumb {
                 project,
