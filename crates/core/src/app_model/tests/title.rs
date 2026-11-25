@@ -1,7 +1,9 @@
 use jira_api::{IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::json;
 
-use super::{detail, main, page, settled};
+use super::{
+    answered, detail, done_cmd, done_rows, later, main, page, paged, request, settled, toggle,
+};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{Intent, MessageView, PaneView, RowView, Screen, TitleControl};
@@ -403,6 +405,47 @@ fn a_list_read_asked_before_the_end_keeps_the_confirmed_title_and_time() {
 
     assert_eq!(row(&model, "A-1").summary, "Kept");
     assert_eq!(row(&model, "A-1").age, "now");
+}
+
+#[test]
+fn a_later_page_asked_before_the_end_keeps_the_confirmed_title_and_time() {
+    let mut model = saving();
+    send(
+        &mut model,
+        Intent::SelectProject {
+            key: "B".to_owned(),
+        },
+    );
+    send(
+        &mut model,
+        Intent::SelectProject {
+            key: "A".to_owned(),
+        },
+    );
+    let generation = model.issues.as_ref().unwrap().generation;
+    answered(&mut model, "A", generation, paged(&["A-2"], "t2"));
+    confirm(&mut model, "A-1", "Kept");
+
+    let mut second = page(&["A-1"]);
+    second.rows[0].fields.summary = "Older".to_owned();
+    later(&mut model, "A", generation, &request("t2"), second);
+
+    assert_eq!(row(&model, "A-1").summary, "Kept");
+    assert_eq!(row(&model, "A-1").age, "now");
+}
+
+#[test]
+fn a_confirmed_save_of_a_done_issue_retitles_its_done_row() {
+    let mut model = ready();
+    let (generation, done_page) = done_cmd(&toggle(&mut model));
+    later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
+    open(&mut model, "A-9", "Summary of A-9");
+    save(&mut model, "A-9", NEW);
+
+    confirm(&mut model, "A-9", "Kept");
+
+    assert_eq!(row(&model, "A-9").summary, "Kept");
+    assert_eq!(row(&model, "A-9").age, "now");
 }
 
 #[test]
