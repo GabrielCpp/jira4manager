@@ -597,6 +597,31 @@ fn inline_nodes_stay_in_their_sentence_without_a_browser_control(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn an_inline_placeholder_sits_between_its_neighbours(cx: &mut TestAppContext) {
+    let link = |text: &str| {
+        json!({"type": "text", "text": text, "marks": [
+            {"type": "link", "attrs": {"href": format!("{RUNBOOK}/{text}")}}
+        ]})
+    };
+    let blocks = json!([
+        {"type": "paragraph", "content": [
+            link("a"), {"type": "emoji"}, link("b")
+        ]},
+    ]);
+    let mut ui = opened_with(cx, &blocks);
+    let sentence = ui.bounds("description-block-0");
+    let before = ui.bounds("description-link-0");
+    let chip = ui.bounds("description-inline-0");
+    let after = ui.bounds("description-link-1");
+    assert_inside(chip, sentence, "description-inline-0");
+    assert!(before.right() <= chip.left(), "{before:?} then {chip:?}");
+    assert!(chip.right() <= after.left(), "{chip:?} then {after:?}");
+    for neighbour in [before, after] {
+        assert!(chip.top() < neighbour.bottom() && neighbour.top() < chip.bottom());
+    }
+}
+
+#[gpui::test]
 fn the_lock_note_starts_on_the_heading_line_at_every_pane_width(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "panel_table_image");
     for width in [1040., 1280., 1920.] {
