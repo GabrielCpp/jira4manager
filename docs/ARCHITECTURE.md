@@ -100,6 +100,16 @@ Jira Cloud lists `issuetype` on a real edit screen, so a type or project field t
 The sandbox read is captured, with the site redacted, in `crates/jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json`, and the decoding tests use it.
 The app draws rows, chips, the lock and the line in `views/issue_properties.rs`, and the lock icon comes from a small `AssetSource` in `assets.rs` because the default bundle has none.
 
+## Description
+
+`adf::to_view` reads the description once into blocks, placeholders and held kinds, and the pane read is the only request.
+A node or a mark the app cannot show becomes a placeholder at its position, or counts as held formatting.
+Core words the note from the held kinds, and the app draws it with its own Open in browser.
+The app draws the description read-only, with no Edit.
+A paragraph, heading or task item with a link or an inline placeholder draws as a wrapping row of words, and any other draws as one styled text.
+A link opens only an `http` or `https` address, and core checks the scheme again before it opens one.
+A focused link or Open in browser control that sits outside the pane scrolls into view.
+
 ## Title edit
 
 Core owns the open title field, the required message, the save of each issue and the failure toast, and the app draws one single-line input.
