@@ -1,0 +1,99 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Centred words"
+        }
+      ],
+      "marks": [
+        {
+          "type": "alignment",
+          "attrs": {
+            "align": "center"
+          }
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Indented heading"
+        }
+      ],
+      "marks": [
+        {
+          "type": "indentation",
+          "attrs": {
+            "level": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Bold and subscript",
+          "marks": [
+            {
+              "type": "strong"
+            },
+            {
+              "type": "subsup",
+              "attrs": {
+                "type": "sub"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " highlighted",
+          "marks": [
+            {
+              "type": "backgroundColor",
+              "attrs": {
+                "color": "#fff0b3"
+              }
+            }
+          ]
+        },
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace",
+            "text": "@Ada Lovelace"
+          },
+          "marks": [
+            {
+              "type": "textColor",
+              "attrs": {
+                "color": "#36b37e"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " sparkling",
+          "marks": [
+            {
+              "type": "sparkle"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

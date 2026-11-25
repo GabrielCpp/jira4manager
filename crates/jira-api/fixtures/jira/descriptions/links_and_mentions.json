@@ -1,0 +1,117 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "upper case scheme",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "HTTPS://example.com/upper"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "plain web",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "http://example.com/plain"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "file transfer",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "ftp://example.com/file"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "script",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "javascript:alert(1)"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "path alone",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "/browse/CASE-1"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "host alone",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "example.com/runbook"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "empty address",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": ""
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace",
+            "text": "Ada Lovelace"
+          }
+        },
+        {
+          "type": "text",
+          "text": " and "
+        },
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace"
+          }
+        }
+      ]
+    }
+  ]
+}

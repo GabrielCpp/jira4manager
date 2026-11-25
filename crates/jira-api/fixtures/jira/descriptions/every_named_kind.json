@@ -1,0 +1,281 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "panel",
+      "attrs": {
+        "panelType": "info"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden panel text"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Hidden cell"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "mediaSingle",
+      "attrs": {
+        "layout": "center"
+      },
+      "content": [
+        {
+          "type": "media",
+          "attrs": {
+            "type": "file",
+            "id": "single-screenshot",
+            "collection": "intake"
+          }
+        }
+      ]
+    },
+    {
+      "type": "mediaGroup",
+      "content": [
+        {
+          "type": "media",
+          "attrs": {
+            "type": "file",
+            "id": "grouped-screenshot",
+            "collection": "intake"
+          }
+        }
+      ]
+    },
+    {
+      "type": "media",
+      "attrs": {
+        "type": "file",
+        "id": "bare-screenshot",
+        "collection": "intake"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Inline: "
+        },
+        {
+          "type": "mediaInline",
+          "attrs": {
+            "type": "file",
+            "id": "inline-screenshot",
+            "collection": "intake"
+          }
+        },
+        {
+          "type": "inlineCard",
+          "attrs": {
+            "url": "https://example.com/inline"
+          }
+        },
+        {
+          "type": "emoji",
+          "attrs": {
+            "shortName": ":smile:"
+          }
+        },
+        {
+          "type": "status",
+          "attrs": {
+            "text": "Ready",
+            "color": "green"
+          }
+        },
+        {
+          "type": "date",
+          "attrs": {
+            "timestamp": "1795651200000"
+          }
+        },
+        {
+          "type": "inlineExtension",
+          "attrs": {
+            "extensionType": "com.atlassian.confluence.macro.core",
+            "extensionKey": "toc"
+          }
+        },
+        {
+          "type": "unknownWidget"
+        }
+      ]
+    },
+    {
+      "type": "blockCard",
+      "attrs": {
+        "url": "https://example.com/block"
+      }
+    },
+    {
+      "type": "embedCard",
+      "attrs": {
+        "url": "https://example.com/embed",
+        "layout": "center"
+      }
+    },
+    {
+      "type": "expand",
+      "attrs": {
+        "title": "More"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden expand text"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "nestedExpand",
+      "attrs": {
+        "title": "Deeper"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden nested expand text"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "layoutSection",
+      "content": [
+        {
+          "type": "layoutColumn",
+          "attrs": {
+            "width": 100
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Hidden column"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "layoutColumn",
+      "attrs": {
+        "width": 50
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden loose column"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "decisionList",
+      "attrs": {
+        "localId": "list"
+      },
+      "content": [
+        {
+          "type": "decisionItem",
+          "attrs": {
+            "localId": "first-decision",
+            "state": "DECIDED"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden decision"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "decisionItem",
+      "attrs": {
+        "localId": "loose-decision",
+        "state": "DECIDED"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Hidden loose decision"
+        }
+      ]
+    },
+    {
+      "type": "extension",
+      "attrs": {
+        "extensionType": "com.atlassian.confluence.macro.core",
+        "extensionKey": "toc"
+      }
+    },
+    {
+      "type": "bodiedExtension",
+      "attrs": {
+        "extensionType": "com.atlassian.confluence.macro.core",
+        "extensionKey": "toc"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hidden macro body"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

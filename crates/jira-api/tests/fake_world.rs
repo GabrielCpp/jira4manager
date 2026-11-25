@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jira_api::fake::world::{World, plain_document};
-use jira_api::fake::{Call, FakeJira, ScreenKind, scenarios};
+use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios};
 use jira_api::{IssueQuery, JiraApi, JiraError, Scope};
 use serde_json::{Value, json};
 
@@ -851,6 +851,32 @@ fn project_and_account_scenarios_apply_by_name() {
 }
 
 #[test]
+fn a_description_scenario_serves_the_book_document_it_names() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "description-panel-table-image=CASE-3").unwrap();
+    let read = fake.with_world(|w| body(w.read_issue("CASE-3", Some("description"), None)));
+    let expected: Value = serde_json::from_str(include_str!(
+        "../fixtures/jira/descriptions/panel_table_image.json"
+    ))
+    .unwrap();
+    assert_eq!(read["fields"]["description"], expected);
+}
+
+#[test]
+fn every_named_description_parses_and_has_a_scenario() {
+    for name in descriptions::NAMES {
+        let document = descriptions::document(name).unwrap();
+        assert_eq!(document["type"], json!("doc"), "{name}");
+        let fake = FakeJira::mockup_world();
+        let spec = format!("description-{}=CASE-3", name.replace('_', "-"));
+        scenarios::apply(&fake, &spec).unwrap();
+        let read = fake.with_world(|w| body(w.read_issue("CASE-3", Some("description"), None)));
+        assert_eq!(read["fields"]["description"], document, "{name}");
+    }
+    assert!(descriptions::document("no_such_case").is_none());
+}
+
+#[test]
 fn a_bad_scenario_spec_is_rejected_with_a_reason() {
     let fake = FakeJira::mockup_world();
     let cases = [
@@ -861,6 +887,9 @@ fn a_bad_scenario_spec_is_rejected_with_a_reason() {
         ("subtask=NOPE", "project"),
         ("rich-description=CASE-999", "issue"),
         ("no-transitions=NOPE-1", "issue"),
+        ("description-no-such-case=CASE-3", "unknown scenario"),
+        ("description-mixed=CASE-999", "issue"),
+        ("description-mixed", "needs"),
     ];
     for (spec, needle) in cases {
         let error = scenarios::apply(&fake, spec).unwrap_err();

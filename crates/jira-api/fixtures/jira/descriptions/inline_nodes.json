@@ -1,0 +1,38 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Shipped "
+        },
+        {
+          "type": "emoji",
+          "attrs": {
+            "shortName": ":tada:",
+            "text": "🎉"
+          }
+        },
+        {
+          "type": "text",
+          "text": " while the review is "
+        },
+        {
+          "type": "status",
+          "attrs": {
+            "text": "In review",
+            "color": "blue",
+            "localId": "review"
+          }
+        },
+        {
+          "type": "text",
+          "text": " today."
+        }
+      ]
+    }
+  ]
+}

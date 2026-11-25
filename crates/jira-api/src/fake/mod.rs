@@ -14,6 +14,7 @@ use crate::model::{
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
+pub mod descriptions;
 pub mod http;
 pub mod jql;
 pub mod scenarios;

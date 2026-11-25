@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 
-use super::FakeJira;
 use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, generated_project};
+use super::{FakeJira, descriptions};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
-priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, \
+priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 value-mix=<project>, create-people, alpha-to-zulu, omega";
 
@@ -530,7 +530,13 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             Some(screen) => fake.transition_screen(screen),
             None => with_transition_screen(fake),
         },
-        _ => return Err(format!("unknown scenario {name}; known scenarios: {NAMES}")),
+        _ => {
+            let document = name
+                .strip_prefix("description-")
+                .and_then(|case| descriptions::document(&case.replace('-', "_")))
+                .ok_or_else(|| format!("unknown scenario {name}; known scenarios: {NAMES}"))?;
+            with_rich_description(fake, issue(fake, name, arg)?, document);
+        }
     }
     Ok(())
 }
