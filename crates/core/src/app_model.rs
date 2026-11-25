@@ -477,7 +477,7 @@ pub struct AppModel {
     filters: Filters,
     changes: InFlight<Change>,
     title_saves: InFlight<TitleSave>,
-    kept: HashMap<String, Kept>,
+    kept: HashMap<String, Vec<Kept>>,
     title_revision: u64,
     content_saves: InFlight<ContentSave, SaveKey>,
     editor_revision: u64,

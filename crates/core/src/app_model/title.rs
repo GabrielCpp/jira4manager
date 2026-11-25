@@ -178,25 +178,32 @@ impl AppModel {
     }
 
     pub(super) fn settle_kept(&mut self, answered: u64) {
-        self.kept.retain(|_, kept| kept.after >= answered);
-        for (key, kept) in std::mem::take(&mut self.kept) {
-            self.write_saved(&key, kept.title.as_deref(), Some(&kept.updated));
-            self.kept.insert(key, kept);
+        let mut kept = std::mem::take(&mut self.kept);
+        kept.retain(|_, ends| {
+            ends.retain(|end| end.after >= answered);
+            !ends.is_empty()
+        });
+        for (key, ends) in &kept {
+            self.write_kept(key, ends);
         }
+        self.kept = kept;
     }
 
     pub(super) fn keep(&mut self, key: &str, title: Option<String>, updated: String) {
-        let after = self.generation;
-        let mut kept = self.kept.remove(key).unwrap_or(Kept {
-            title: None,
-            updated: String::new(),
-            after,
+        let mut ends = self.kept.remove(key).unwrap_or_default();
+        ends.push(Kept {
+            title,
+            updated,
+            after: self.generation,
         });
-        kept.title = title.or(kept.title);
-        kept.updated = kept.updated.max(updated);
-        kept.after = after;
-        self.write_saved(key, kept.title.as_deref(), Some(&kept.updated));
-        self.kept.insert(key.to_string(), kept);
+        self.write_kept(key, &ends);
+        self.kept.insert(key.to_string(), ends);
+    }
+
+    fn write_kept(&mut self, key: &str, ends: &[Kept]) {
+        let title = ends.iter().rev().find_map(|end| end.title.as_deref());
+        let updated = ends.iter().map(|end| end.updated.as_str()).max();
+        self.write_saved(key, title, updated);
     }
 
     pub(super) fn shown_summary(&self, key: &str, real: &str) -> String {

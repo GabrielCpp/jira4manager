@@ -624,9 +624,7 @@ fn a_204_reads_the_field_back_and_jiras_content_wins_with_the_row_reading_now() 
 fn a_list_read_asked_before_the_end_keeps_the_saves_time() {
     let mut model = ready();
     save(&mut model, DESCRIPTION, "New words");
-    select(&mut model, "B");
-    select(&mut model, "A");
-    let generation = model.issues.as_ref().unwrap().generation;
+    let generation = ask_the_list(&mut model);
     confirm(&mut model, DESCRIPTION, doc("New words"));
 
     answer(&mut model, "A", generation, page(&["A-1", "A-2"]));
@@ -1013,35 +1011,8 @@ fn a_read_asked_again_after_the_end_shows_jiras_content() {
 fn a_title_save_and_a_content_save_leave_each_others_value_and_mark() {
     let mut model = ready();
     save(&mut model, DESCRIPTION, "New words");
-    send(
-        &mut model,
-        Intent::StartTitleEdit {
-            key: KEY.to_owned(),
-        },
-    );
-    send(
-        &mut model,
-        Intent::SubmitTitle {
-            key: KEY.to_owned(),
-            text: "New title".to_owned(),
-        },
-    );
-    model.update(Msg::TitleSent {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        result: Ok(()),
-    });
-    model.update(Msg::TitleRead {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        result: Ok(IssueSummary {
-            key: KEY.to_owned(),
-            fields: SummaryFields {
-                summary: Some("New title".to_owned()),
-                updated: String::new(),
-            },
-        }),
-    });
+    save_title(&mut model, "New title");
+    confirm_title(&mut model, "New title");
 
     assert_eq!(pane(&model).title.as_deref(), Some("New title"));
     assert_eq!(
@@ -1052,12 +1023,112 @@ fn a_title_save_and_a_content_save_leave_each_others_value_and_mark() {
     confirm(&mut model, DESCRIPTION, doc("New words"));
 
     assert_eq!(pane(&model).title.as_deref(), Some("New title"));
-    let titles: Vec<String> = groups(&model)
+    assert_eq!(row_summary(&model), "New title");
+}
+
+fn save_title(model: &mut AppModel, title: &str) {
+    send(
+        model,
+        Intent::StartTitleEdit {
+            key: KEY.to_owned(),
+        },
+    );
+    send(
+        model,
+        Intent::SubmitTitle {
+            key: KEY.to_owned(),
+            text: title.to_owned(),
+        },
+    );
+}
+
+fn title_sent(model: &mut AppModel) {
+    model.update(Msg::TitleSent {
+        epoch: model.epoch,
+        key: KEY.to_owned(),
+        result: Ok(()),
+    });
+}
+
+fn title_read_back(model: &mut AppModel, title: &str) {
+    model.update(Msg::TitleRead {
+        epoch: model.epoch,
+        key: KEY.to_owned(),
+        result: Ok(IssueSummary {
+            key: KEY.to_owned(),
+            fields: SummaryFields {
+                summary: Some(title.to_owned()),
+                updated: String::new(),
+            },
+        }),
+    });
+}
+
+fn confirm_title(model: &mut AppModel, title: &str) {
+    title_sent(model);
+    title_read_back(model, title);
+}
+
+fn row_summary(model: &AppModel) -> String {
+    groups(model)
         .into_iter()
         .flat_map(|group| group.rows)
-        .map(|row| row.summary)
-        .collect();
-    assert!(titles.contains(&"New title".to_owned()), "{titles:?}");
+        .find(|row| row.key == KEY)
+        .unwrap()
+        .summary
+}
+
+fn ask_the_list(model: &mut AppModel) -> u64 {
+    select(model, "B");
+    select(model, "A");
+    model.issues.as_ref().unwrap().generation
+}
+
+fn answer_the_list(model: &mut AppModel, generation: u64, title: &str) {
+    let mut rows = page(&["A-1", "A-2"]);
+    rows.rows[0].fields.summary = title.to_owned();
+    answer(model, "A", generation, rows);
+}
+
+#[test]
+fn a_list_read_asked_after_the_title_save_ended_replaces_its_title_past_a_content_end() {
+    for content_confirmed in [true, false] {
+        let mut model = ready();
+        save(&mut model, DESCRIPTION, "New words");
+        save_title(&mut model, "New title");
+        confirm_title(&mut model, "New title");
+        let generation = ask_the_list(&mut model);
+        end_save(&mut model, DESCRIPTION, content_confirmed, doc("New words"));
+        assert_eq!(row_summary(&model), "New title");
+
+        answer_the_list(&mut model, generation, "Changed again in Jira");
+
+        assert_eq!(row_summary(&model), "Changed again in Jira");
+        assert_eq!(row_age(&model), "now");
+    }
+}
+
+#[test]
+fn a_list_read_asked_between_two_ends_keeps_only_the_later_saves_time() {
+    let mut model = ready();
+    save(&mut model, DESCRIPTION, "New words");
+    save_title(&mut model, "New title");
+    sent(&mut model, DESCRIPTION, Ok(()));
+    model.set_now(NOW + 120);
+    confirm_title(&mut model, "New title");
+    assert_eq!(row_age(&model), "now");
+    let generation = ask_the_list(&mut model);
+    read_back(
+        &mut model,
+        DESCRIPTION,
+        Ok(fields_of(DESCRIPTION, doc("New words"))),
+    );
+    assert_eq!(row_age(&model), "now");
+    model.set_now(NOW + 180);
+
+    answer_the_list(&mut model, generation, "Changed again in Jira");
+
+    assert_eq!(row_age(&model), "3m");
 }
 
 #[test]
