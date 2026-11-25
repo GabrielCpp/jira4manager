@@ -3,7 +3,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::inline::{self, Place};
-use crate::node::{children, kind, own_text};
+use crate::node::{attribute, children, kind, own_text, text_attribute};
 use crate::view::{DescriptionView, to_view};
 
 #[derive(Default)]
@@ -63,10 +63,6 @@ pub fn to_markdown(doc: Option<&Value>) -> Option<String> {
 
 pub(super) fn render(nodes: &[Value]) -> Rendered {
     sequence(nodes, Inside::Block)
-}
-
-fn attribute<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
-    node.get("attrs").and_then(|attrs| attrs.get(name))
 }
 
 fn sequence(nodes: &[Value], inside: Inside) -> Rendered {
@@ -213,7 +209,7 @@ fn task_list(node: &Value, marker: &str) -> Rendered {
             out.lines
                 .extend(nested.lines.iter().map(|line| format!("  {line}")));
         } else {
-            let done = attribute(child, "state").and_then(Value::as_str) == Some("DONE");
+            let done = text_attribute(child, "state") == Some("DONE");
             let tick = if done { "x" } else { " " };
             let lines = inline::lines(child, Place::Task);
             let mut lines = lines.iter();
@@ -248,9 +244,7 @@ fn quote(node: &Value) -> Rendered {
 
 fn code(node: &Value) -> Vec<String> {
     let text: String = children(node).iter().map(own_text).collect();
-    let language = attribute(node, "language")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let language = text_attribute(node, "language").unwrap_or_default();
     let fence_letter = if language.contains('`') { '~' } else { '`' };
     let mut longest = 0;
     let mut run = 0;

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::node::{children, kind, own_text};
+use crate::node::{children, kind, mention_name, own_text, text_attribute};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
@@ -28,12 +28,6 @@ enum Piece<'a> {
     Mention(&'a Value),
 }
 
-fn attribute<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
-    node.get("attrs")
-        .and_then(|attrs| attrs.get(name))
-        .and_then(Value::as_str)
-}
-
 fn marks_of(node: &Value) -> (Vec<Mark>, bool) {
     let mut found = Vec::new();
     let mut code = false;
@@ -48,8 +42,8 @@ fn marks_of(node: &Value) -> (Vec<Mark>, bool) {
             "strike" => found.push(Mark::Strike),
             "code" => code = true,
             "link" => found.push(Mark::Link {
-                href: attribute(mark, "href").unwrap_or_default().to_owned(),
-                title: attribute(mark, "title").map(str::to_owned),
+                href: text_attribute(mark, "href").unwrap_or_default().to_owned(),
+                title: text_attribute(mark, "title").map(str::to_owned),
             }),
             _ => {}
         }
@@ -306,16 +300,14 @@ impl Writer {
     fn mention(&mut self, node: &Value) {
         self.close_until(&[]);
         self.flush("");
-        let stored = attribute(node, "text").unwrap_or_default();
-        let name = stored.strip_prefix('@').unwrap_or(stored);
-        let id = attribute(node, "id").unwrap_or_default();
+        let id = text_attribute(node, "id").unwrap_or_default();
         let id = if id.contains([' ', '(', ')']) {
             format!("<{id}>")
         } else {
             id.to_owned()
         };
         self.out.push_str("@[");
-        self.out.push_str(&escape(name, false, false));
+        self.out.push_str(&escape(mention_name(node), false, false));
         self.out.push_str("](accountId:");
         self.out.push_str(&id);
         self.out.push(')');

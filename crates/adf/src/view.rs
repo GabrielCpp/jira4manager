@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::names::kind_name;
-use crate::node::{children, kind, own_text};
+use crate::node::{attribute, children, kind, mention_name, own_text, text_attribute};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DescriptionView {
@@ -119,21 +119,10 @@ pub fn to_view(doc: Option<&Value>) -> DescriptionView {
     })
 }
 
-fn attribute<'a>(node: &'a Value, name: &str) -> Option<&'a Value> {
-    node.get("attrs").and_then(|attrs| attrs.get(name))
-}
-
 fn marks_of(node: &Value) -> &[Value] {
     node.get("marks")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
-}
-
-fn mention(node: &Value) -> String {
-    let stored = attribute(node, "text")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    format!("@{}", stored.strip_prefix('@').unwrap_or(stored))
 }
 
 #[derive(Default)]
@@ -233,7 +222,7 @@ impl Reader {
             if kind(child) == "taskItem" {
                 self.formatting(child);
                 tasks.push(Block::Task {
-                    done: attribute(child, "state").and_then(Value::as_str) == Some("DONE"),
+                    done: text_attribute(child, "state") == Some("DONE"),
                     inlines: self.inlines(child),
                 });
             } else {
@@ -256,8 +245,7 @@ impl Reader {
             }
         }
         out.push(Block::CodeBlock {
-            language: attribute(node, "language")
-                .and_then(Value::as_str)
+            language: text_attribute(node, "language")
                 .filter(|language| !language.is_empty())
                 .map(str::to_owned),
             text,
@@ -284,7 +272,7 @@ impl Reader {
             }
             "mention" => {
                 self.formatting(node);
-                Inline::Mention(mention(node))
+                Inline::Mention(format!("@{}", mention_name(node)))
             }
             _ => Inline::Placeholder(self.unsupported(node)),
         }
@@ -299,9 +287,7 @@ impl Reader {
                 "code" => found.styles.push(Style::Code),
                 "strike" => found.styles.push(Style::Strike),
                 "link" => {
-                    let href = attribute(mark, "href")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let href = text_attribute(mark, "href").unwrap_or_default();
                     found.link = Some(Link {
                         href: href.to_owned(),
                         web: is_web_address(href),

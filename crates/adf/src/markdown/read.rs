@@ -5,7 +5,7 @@ use comrak::nodes::{AstNode, ListType, NodeList, NodeValue};
 use comrak::{Arena, Options, parse_document};
 use serde_json::{Value, json};
 
-use crate::node::{children, kind, own_text};
+use crate::node::{children, kind, mention_name, own_text, text_attribute};
 
 const MENTION_SCHEME: &str = "accountId:";
 
@@ -31,12 +31,11 @@ impl Opened {
     }
 
     fn collect(&mut self, node: &Value) {
-        let attribute = |name: &str| node.get("attrs").and_then(|attrs| attrs.get(name));
-        if let Some(id) = attribute("localId").and_then(Value::as_str) {
+        if let Some(id) = text_attribute(node, "localId") {
             self.ids.insert(id.to_owned());
         }
         if kind(node) == "mention"
-            && let Some(id) = attribute("id").and_then(Value::as_str)
+            && let Some(id) = text_attribute(node, "id")
         {
             self.mentions
                 .entry(id.to_owned())
@@ -498,12 +497,7 @@ impl Reader<'_> {
             return;
         };
         let mut mention = held.clone();
-        let stored = mention["attrs"]["text"].as_str().map(str::to_owned);
-        let held_name = stored
-            .as_deref()
-            .map(|text| text.strip_prefix('@').unwrap_or(text))
-            .unwrap_or_default();
-        if label != held_name {
+        if label != mention_name(held) {
             mention["attrs"]["text"] = Value::String(format!("@{label}"));
         }
         if !self.used.insert(id.to_owned())
