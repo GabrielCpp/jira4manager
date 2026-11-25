@@ -1,0 +1,220 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use j4m_core::snapshot::{ListRowView, ListView};
+use j4m_core::{CoreHandle, Intent, copy};
+
+use crate::a11y;
+use crate::strings;
+use crate::views::send;
+use crate::views::shell::Shell;
+use crate::widgets::{
+    button, highlight_frame, list_moves, note, popover_panel, region, select_option, text_input,
+    tick_glyph,
+};
+
+pub struct ListActions {
+    pub search: fn(String) -> Intent,
+    pub choose_highlighted: Intent,
+    pub choose: fn(String) -> Intent,
+    pub step: fn(bool) -> Intent,
+    pub retry: Intent,
+    pub close: Intent,
+    pub clear: Option<Intent>,
+}
+
+#[must_use]
+pub fn search_id(prefix: &str) -> String {
+    format!("{prefix}-search")
+}
+
+fn option_id(prefix: &str, token: &str) -> String {
+    format!("{prefix}-option-{token}")
+}
+
+#[must_use]
+pub fn holds(prefix: &str, id: &str) -> bool {
+    id == search_id(prefix) || id.starts_with(&option_id(prefix, ""))
+}
+
+pub fn wire_search(
+    search: &Entity<InputState>,
+    actions: &'static ListActions,
+    handle: &Rc<CoreHandle>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Subscription {
+    let handle = Rc::clone(handle);
+    cx.subscribe_in(
+        search,
+        window,
+        move |_, state, event: &InputEvent, _, cx| match event {
+            InputEvent::Change => {
+                handle.send((actions.search)(state.read(cx).value().to_string()));
+            }
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => handle.send(actions.choose_highlighted.clone()),
+            _ => {}
+        },
+    )
+}
+
+fn option_row(
+    list: &ListView,
+    option: &ListRowView,
+    prefix: &str,
+    actions: &'static ListActions,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let text = if list.multi {
+        format!("{} {}", tick_glyph(option.chosen), option.label)
+    } else if option.chosen {
+        format!("✓ {}", option.label)
+    } else {
+        option.label.clone()
+    };
+    let role = if list.radio {
+        Role::RadioButton
+    } else if list.multi {
+        Role::CheckBox
+    } else {
+        Role::ListBoxOption
+    };
+    let id = option_id(prefix, &option.token);
+    let label = match &option.detail {
+        Some(detail) => format!("{}, {detail}", option.label),
+        None => option.label.clone(),
+    };
+    let choose = (actions.choose)(option.token.clone());
+    let choice = select_option(&id, &label)
+        .role(role)
+        .text(&text)
+        .selected(option.chosen)
+        .tab_stop(false)
+        .on_click(send(handle, choose.clone()));
+    let mut body = v_flex().child(choice);
+    if let Some(detail) = &option.detail {
+        let click = Rc::clone(handle);
+        body = body.child(
+            div()
+                .id(format!("{id}-detail"))
+                .text_center()
+                .pb_1()
+                .text_xs()
+                .cursor_pointer()
+                .text_color(cx.theme().muted_foreground)
+                .on_click(move |_, _, _| click.send(choose.clone()))
+                .child(detail.clone()),
+        );
+    }
+    highlight_frame(div(), option.highlighted, cx)
+        .child(body)
+        .into_any_element()
+}
+
+fn rows(
+    list: &ListView,
+    prefix: &str,
+    actions: &'static ListActions,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let id = format!("{prefix}-options");
+    let role = if list.radio {
+        Role::RadioGroup
+    } else {
+        Role::ListBox
+    };
+    let mut options = region(&id, &list.name, role)
+        .flex()
+        .flex_col()
+        .max_h(px(240.))
+        .overflow_y_scroll();
+    let active = list
+        .rows
+        .iter()
+        .find(|row| row.highlighted)
+        .map(|row| option_id(prefix, &row.token));
+    a11y::update(&id, |node| {
+        node.active_descendant = active;
+        node.multiselectable = list.multi;
+    });
+    for option in &list.rows {
+        options = options.child(option_row(list, option, prefix, actions, handle, cx));
+    }
+    options.into_any_element()
+}
+
+pub fn panel(
+    list: &ListView,
+    prefix: &'static str,
+    actions: &'static ListActions,
+    search: &Entity<InputState>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let mut panel = popover_panel(cx).id(prefix).child(text_input(
+        &search_id(prefix),
+        &list.search_label,
+        search,
+    ));
+    if list.loading {
+        panel = panel.child(note(
+            &format!("{prefix}-loading"),
+            Role::Status,
+            copy::LOADING,
+        ));
+    }
+    if let Some(error) = &list.error {
+        panel = panel
+            .child(
+                note(&format!("{prefix}-error"), Role::Alert, error).text_color(cx.theme().danger),
+            )
+            .child(
+                button(&format!("{prefix}-retry"), strings::TRY_AGAIN)
+                    .on_click(send(handle, actions.retry.clone())),
+            );
+    }
+    if !list.rows.is_empty() {
+        panel = panel.child(rows(list, prefix, actions, handle, cx));
+    }
+    if let Some(nothing) = &list.nothing {
+        panel = panel.child(note(&format!("{prefix}-nothing"), Role::Status, nothing));
+    }
+    if let Some(spaces) = &list.spaces {
+        panel = panel.child(note(&format!("{prefix}-spaces"), Role::Note, spaces));
+    }
+    if let Some(footer) = &list.footer {
+        let mut line = h_flex().gap_2().child(note(
+            &format!("{prefix}-footer"),
+            Role::Status,
+            &footer.text,
+        ));
+        if let Some(clear) = actions.clear.clone().filter(|_| footer.clear) {
+            line = line.child(
+                button(&format!("{prefix}-clear"), copy::CLEAR_LIST).on_click(send(handle, clear)),
+            );
+        }
+        panel = panel.child(line);
+    }
+    panel = panel.child(
+        note(&format!("{prefix}-hint"), Role::Note, &list.hint)
+            .text_xs()
+            .text_color(cx.theme().muted_foreground),
+    );
+    let step_handle = Rc::clone(handle);
+    let step: Rc<dyn Fn(bool)> = Rc::new(move |down| step_handle.send((actions.step)(down)));
+    let close_handle = Rc::clone(handle);
+    let close: Rc<dyn Fn()> = Rc::new(move || close_handle.send(actions.close.clone()));
+    let out_handle = Rc::clone(handle);
+    list_moves(panel, step, close)
+        .on_mouse_down_out(move |_, _, _| out_handle.send(actions.close.clone()))
+        .into_any_element()
+}

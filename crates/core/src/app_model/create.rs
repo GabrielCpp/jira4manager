@@ -3,7 +3,7 @@ use jira_api::{
     TypeStatuses, format_jira_time,
 };
 
-use super::{AppModel, Cmd, Place, create_fields};
+use super::{AppModel, Cmd, PickOwner, Place, create_fields};
 use crate::copy;
 use crate::snapshot::{CreateView, Submit, TypeOption};
 use crate::state::create::{
@@ -213,7 +213,7 @@ impl AppModel {
         };
         read.map(|read| Cmd::LoadPicks {
             epoch: self.epoch,
-            generation: dialog.generation,
+            owner: PickOwner::Create(dialog.generation),
             read,
         })
         .into_iter()
@@ -242,12 +242,14 @@ impl AppModel {
     pub(super) fn picks_loaded(
         &mut self,
         epoch: u64,
-        generation: u64,
+        owner: PickOwner,
         serial: u64,
         result: Result<PickAnswer, JiraError>,
     ) -> Vec<Cmd> {
+        let result = result.map_err(|error| copy::answer_text(&error));
+        let PickOwner::Create(generation) = owner;
         if let Some(dialog) = self.live_create(epoch, generation) {
-            dialog.hold_rows(serial, result.map_err(|error| copy::answer_text(&error)));
+            dialog.hold_rows(serial, result);
         }
         Vec::new()
     }
@@ -460,7 +462,7 @@ impl AppModel {
             loading: dialog.loading(),
             load_error: dialog.load_error().map(str::to_owned),
             fields: create_fields::field_list(dialog),
-            list: create_fields::list_view(dialog),
+            list: create_fields::create_list(dialog),
             values_revision: dialog.values_revision,
             focus: dialog.focus.clone(),
             description_visible: dialog.description_visible(),

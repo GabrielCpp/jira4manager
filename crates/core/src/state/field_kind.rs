@@ -91,8 +91,13 @@ impl FieldKind {
     }
 
     #[must_use]
+    pub const fn multiple(self) -> bool {
+        self.is_set() || self.is_many()
+    }
+
+    #[must_use]
     pub const fn multi_list(self) -> bool {
-        self.has_list() && (self.is_set() || self.is_many())
+        self.has_list() && self.multiple()
     }
 }
 

@@ -26,6 +26,7 @@ use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{PaneFields, TitleField};
 use crate::views::issues_toolbar::{CountControls, HoverFn};
+use crate::views::option_list;
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
@@ -594,8 +595,7 @@ impl Shell {
         let (Some(field), Some(id)) = (self.create_list_field(), a11y::focused_id(window)) else {
             return;
         };
-        let inside = id == "create-list-search"
-            || id.starts_with("create-list-option-")
+        let inside = option_list::holds(create_fields::LIST_PREFIX, &id)
             || id == create_fields::picker_id(field);
         if !inside {
             self.handle.send(Intent::CloseCreateList);

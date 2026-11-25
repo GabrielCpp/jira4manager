@@ -9,11 +9,11 @@ use crate::copy;
 use crate::state::field_kind::{FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
-use crate::state::highlight;
-use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, Rows, Source, label_rows, narrow};
+use crate::state::option_list::{
+    Clearing, ListField, ListRow, NONE_TOKEN, OptionList, ReadScope, clearing_label,
+};
+use crate::state::pick_list::{PickAnswer, PickRead};
 
-pub const NONE_TOKEN: &str = "none";
-pub const NEW_LABEL_TOKEN: &str = " new label";
 pub const SUMMARY_TARGET: &str = "summary";
 pub const DESCRIPTION_TARGET: &str = "description";
 pub const SUBMIT_TARGET: &str = "submit";
@@ -42,36 +42,6 @@ pub enum Route {
 #[must_use]
 pub fn create_path(project_id: &str, type_id: &str) -> String {
     format!("/secure/CreateIssueDetails!init.jspa?pid={project_id}&issuetype={type_id}")
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OptionList {
-    pub field: String,
-    pub search: String,
-    pub highlight: Option<String>,
-    pub serial: u64,
-    pub moved: bool,
-    pub rows: Rows,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListRow {
-    pub token: String,
-    pub label: String,
-    pub detail: Option<String>,
-    pub pick: Option<Pick>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ListState {
-    Rows,
-    Loading,
-    Failed(String),
-    Empty,
-    NoMatches,
-    Hint,
-    NoBoard,
-    Spaces,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -644,148 +614,55 @@ impl CreateDialog {
         self.marks.remove(id);
     }
 
-    fn list_context(&self) -> Option<(&OptionList, &CreateField, FieldKind)> {
-        let list = self.list.as_ref()?;
-        let (field, kind) = self.field(&list.field)?;
-        Some((list, field, kind))
-    }
-
-    fn clearing_label(field: &CreateField, kind: FieldKind) -> Option<&'static str> {
-        if field.required {
-            return None;
-        }
-        match kind {
-            FieldKind::Person if is_assignee(&field.schema) => Some(copy::UNASSIGNED),
-            FieldKind::Priority | FieldKind::Select | FieldKind::Person => Some(copy::NONE),
-            FieldKind::Parent => Some(copy::NO_EPIC),
-            FieldKind::Sprint => Some(copy::BACKLOG),
-            _ => None,
-        }
+    #[must_use]
+    pub fn list_field(&self, id: &str) -> Option<ListField<'_>> {
+        let (field, kind) = self.field(id)?;
+        Some(ListField {
+            id: &field.field_id,
+            name: &field.name,
+            kind,
+            assignee: is_assignee(&field.schema),
+            required: field.required,
+            allowed: &field.allowed_values,
+            held: self.held(id),
+            clearing: Clearing::Create,
+        })
     }
 
     #[must_use]
     pub fn clearing_text(&self, id: &str) -> Option<&'static str> {
-        let (field, kind) = self.field(id)?;
-        Self::clearing_label(field, kind)
+        self.list_field(id).and_then(|field| clearing_label(&field))
     }
 
-    fn screen_rows(field: &CreateField, kind: FieldKind, needle: &str) -> Vec<ListRow> {
-        let mut rows: Vec<ListRow> = field
-            .allowed_values
-            .iter()
-            .map(|value| ListRow {
-                token: value.id.clone(),
-                label: value.label().to_owned(),
-                detail: None,
-                pick: None,
-            })
-            .collect();
-        if kind == FieldKind::Components {
-            rows.sort_by_key(|row| row.label.to_lowercase());
-        }
-        let needle = needle.to_lowercase();
-        rows.retain(|row| row.label.to_lowercase().contains(&needle));
-        rows
-    }
-
-    fn pick_row(pick: &Pick) -> ListRow {
-        ListRow {
-            token: pick.token.clone(),
-            label: pick.label.clone(),
-            detail: pick.detail.clone(),
-            pick: Some(pick.clone()),
+    fn read_scope(&self) -> ReadScope {
+        ReadScope {
+            project: self.project_key.clone(),
+            issue: None,
+            epic_types: self.epic_types.clone(),
         }
     }
 
-    fn chosen_rows(&self, field: &CreateField, kind: FieldKind) -> Vec<ListRow> {
-        let Some(held) = self.held(&field.field_id) else {
-            return Vec::new();
-        };
-        if kind.is_set() {
-            return Self::screen_rows(field, kind, "")
-                .into_iter()
-                .filter(|row| held.ticked().contains(&row.token))
-                .collect();
-        }
-        held.picked().into_iter().map(Self::pick_row).collect()
-    }
-
-    fn body_rows(&self, list: &OptionList, field: &CreateField, kind: FieldKind) -> Vec<ListRow> {
-        match &list.rows {
-            Rows::Loading | Rows::Hint | Rows::NoBoard => Vec::new(),
-            Rows::Failed(_) => self.chosen_rows(field, kind),
-            Rows::Screen => Self::screen_rows(field, kind, &list.search),
-            Rows::Ready(picks) => match kind {
-                FieldKind::Labels => {
-                    let ticked: Vec<Pick> = self
-                        .held(&field.field_id)
-                        .map(|held| held.picked().into_iter().cloned().collect())
-                        .unwrap_or_default();
-                    let found = label_rows(picks, &ticked, &list.search);
-                    let mut rows: Vec<ListRow> = found.rows.iter().map(Self::pick_row).collect();
-                    if let Some(text) = found.create {
-                        rows.push(ListRow {
-                            token: NEW_LABEL_TOKEN.to_owned(),
-                            label: copy::create_label(&text),
-                            detail: None,
-                            pick: Some(Pick::label(&text)),
-                        });
-                    }
-                    rows
-                }
-                FieldKind::Parent | FieldKind::Sprint => narrow(picks, &list.search)
-                    .iter()
-                    .map(Self::pick_row)
-                    .collect(),
-                _ => picks.iter().map(Self::pick_row).collect(),
-            },
-        }
+    fn with_list<T>(
+        &mut self,
+        act: impl FnOnce(&mut OptionList, &ListField<'_>, &ReadScope, &mut u64) -> T,
+    ) -> Option<T> {
+        let mut list = self.list.take()?;
+        let scope = self.read_scope();
+        let mut reads = self.list_reads;
+        let done = self
+            .list_field(&list.field)
+            .map(|field| act(&mut list, &field, &scope, &mut reads));
+        self.list_reads = reads;
+        self.list = Some(list);
+        done
     }
 
     #[must_use]
     pub fn list_rows(&self) -> Vec<ListRow> {
-        let Some((list, field, kind)) = self.list_context() else {
-            return Vec::new();
-        };
-        let mut rows = Vec::new();
-        if list.search.is_empty()
-            && let Some(label) = Self::clearing_label(field, kind)
-        {
-            rows.push(ListRow {
-                token: NONE_TOKEN.to_owned(),
-                label: label.to_owned(),
-                detail: None,
-                pick: None,
-            });
-        }
-        rows.extend(self.body_rows(list, field, kind));
-        rows
-    }
-
-    #[must_use]
-    pub fn list_state(&self) -> Option<ListState> {
-        let (list, field, kind) = self.list_context()?;
-        Some(match &list.rows {
-            Rows::Loading => ListState::Loading,
-            Rows::Failed(text) => ListState::Failed(text.clone()),
-            Rows::Hint => ListState::Hint,
-            Rows::NoBoard => ListState::NoBoard,
-            Rows::Screen | Rows::Ready(_) => {
-                if kind == FieldKind::Labels && list.search.contains(char::is_whitespace) {
-                    ListState::Spaces
-                } else if !self.body_rows(list, field, kind).is_empty() {
-                    ListState::Rows
-                } else if list.search.is_empty() {
-                    ListState::Empty
-                } else {
-                    ListState::NoMatches
-                }
-            }
-        })
-    }
-
-    fn list_tokens(&self) -> Vec<String> {
-        self.list_rows().into_iter().map(|row| row.token).collect()
+        self.list
+            .as_ref()
+            .and_then(|list| Some(list.rows(&self.list_field(&list.field)?)))
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -797,115 +674,16 @@ impl CreateDialog {
         })
     }
 
-    fn current_token(&self, id: &str) -> Option<String> {
-        let (field, _) = self.field(id)?;
-        let held = self.held(id)?;
-        match &held.entry {
-            Entry::Choice(Some(token)) => Some(token.clone()),
-            Entry::Set(ids) => field
-                .allowed_values
-                .iter()
-                .find(|value| ids.contains(&value.id))
-                .map(|value| value.id.clone()),
-            Entry::One(Some(pick)) => Some(pick.token.clone()),
-            Entry::Many(picks) => picks.first().map(|pick| pick.token.clone()),
-            Entry::Choice(None) | Entry::Text(_) | Entry::One(None) => None,
-        }
-    }
-
-    fn plan_read(&self, source: Source, text: &str) -> (Rows, Option<PickWhat>) {
-        let project = self.project_key.clone();
-        match source {
-            Source::Screen => (Rows::Screen, None),
-            Source::Assignable => (
-                Rows::Loading,
-                Some(PickWhat::Assignable {
-                    project,
-                    issue: None,
-                    text: (!text.is_empty()).then(|| text.to_owned()),
-                }),
-            ),
-            Source::People if text.is_empty() => (Rows::Hint, None),
-            Source::People => (
-                Rows::Loading,
-                Some(PickWhat::People {
-                    text: text.to_owned(),
-                }),
-            ),
-            Source::Labels if text.contains(char::is_whitespace) => (Rows::Ready(Vec::new()), None),
-            Source::Labels => (
-                Rows::Loading,
-                Some(PickWhat::Labels {
-                    prefix: (!text.is_empty()).then(|| text.to_owned()),
-                }),
-            ),
-            Source::Epics if self.epic_types.is_empty() => (Rows::Ready(Vec::new()), None),
-            Source::Epics => (
-                Rows::Loading,
-                Some(PickWhat::Epics {
-                    project,
-                    types: self.epic_types.clone(),
-                }),
-            ),
-            Source::Sprints => (Rows::Loading, Some(PickWhat::Sprints { project })),
-        }
-    }
-
-    fn list_source(&self) -> Option<Source> {
-        let (_, field, kind) = self.list_context()?;
-        Some(Source::of(kind, is_assignee(&field.schema)))
-    }
-
-    fn settle_highlight(&mut self, prefer_current: bool) {
-        let Some(list) = self.list.as_ref() else {
-            return;
-        };
-        let current = if prefer_current {
-            self.current_token(&list.field)
-        } else {
-            list.highlight.clone()
-        };
-        let highlighted = highlight::settle(&self.list_tokens(), current.as_deref());
-        if let Some(list) = self.list.as_mut() {
-            list.highlight = highlighted;
-        }
-    }
-
-    fn restart_read(&mut self, text: &str) -> Option<PickRead> {
-        let source = self.list_source()?;
-        let (rows, what) = self.plan_read(source, text);
-        self.list_reads += 1;
-        let serial = self.list_reads;
-        let list = self.list.as_mut()?;
-        list.rows = rows;
-        list.serial = serial;
-        self.settle_highlight(false);
-        what.map(|what| PickRead { serial, what })
-    }
-
     pub fn open_list(&mut self, id: &str) -> Option<PickRead> {
         if self.list.as_ref().is_some_and(|list| list.field == id) {
             return None;
         }
-        let (kind, assignee) = self
-            .editable(id)
-            .map(|(field, kind)| (kind, is_assignee(&field.schema)))?;
-        if !kind.has_list() {
-            return None;
-        }
-        let (rows, what) = self.plan_read(Source::of(kind, assignee), "");
-        self.list_reads += 1;
-        let serial = self.list_reads;
-        self.list = Some(OptionList {
-            field: id.to_owned(),
-            search: String::new(),
-            highlight: None,
-            serial,
-            moved: false,
-            rows,
-        });
-        self.settle_highlight(true);
-        what.map(|what| PickRead { serial, what })
+        self.editable(id).filter(|(_, kind)| kind.has_list())?;
+        let serial = self.list_reads + 1;
+        let (list, read) = OptionList::open(&self.list_field(id)?, &self.read_scope(), serial);
+        self.list_reads = serial;
+        self.list = Some(list);
+        read
     }
 
     pub fn close_list(&mut self) {
@@ -913,48 +691,20 @@ impl CreateDialog {
     }
 
     pub fn set_list_search(&mut self, text: &str) -> Option<PickRead> {
-        let source = self.list_source()?;
-        let list = self.list.as_mut()?;
-        text.clone_into(&mut list.search);
-        list.moved = false;
-        if source.reads_by_text() || matches!(list.rows, Rows::Failed(_)) {
-            return self.restart_read(text);
-        }
-        self.settle_highlight(false);
-        None
+        self.with_list(|list, field, scope, reads| list.set_search(field, scope, text, reads))
+            .flatten()
     }
 
     pub fn retry_list(&mut self) -> Option<PickRead> {
-        let list = self.list.as_ref()?;
-        if !matches!(list.rows, Rows::Failed(_)) {
-            return None;
-        }
-        let text = list.search.clone();
-        self.restart_read(&text)
+        self.with_list(OptionList::retry).flatten()
     }
 
     pub fn hold_rows(&mut self, serial: u64, answer: Result<PickAnswer, String>) {
-        let Some(list) = self.list.as_mut().filter(|list| list.serial == serial) else {
-            return;
-        };
-        list.rows = match answer {
-            Ok(PickAnswer::Picks(picks)) => Rows::Ready(picks),
-            Ok(PickAnswer::NoBoard) => Rows::NoBoard,
-            Err(text) => Rows::Failed(text),
-        };
-        let prefer = !list.moved;
-        self.settle_highlight(prefer);
+        self.with_list(|list, field, _, _| list.hold(field, serial, answer));
     }
 
     pub fn move_list_highlight(&mut self, down: bool) {
-        let tokens = self.list_tokens();
-        let Some(list) = self.list.as_mut() else {
-            return;
-        };
-        if let Some(token) = highlight::moved(&tokens, list.highlight.as_deref(), down) {
-            list.highlight = Some(token);
-            list.moved = true;
-        }
+        self.with_list(|list, field, _, _| list.move_highlight(field, down));
     }
 
     pub fn choose_highlighted(&mut self) {
@@ -1032,7 +782,7 @@ impl CreateDialog {
             },
         );
         self.marks.remove(&id);
-        self.settle_highlight(false);
+        self.with_list(|list, field, _, _| list.settle_highlight(field, false));
     }
 
     pub fn choose_row(&mut self, token: &str) {

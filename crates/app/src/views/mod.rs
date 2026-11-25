@@ -11,6 +11,7 @@ pub mod issue_groups;
 pub mod issue_properties;
 pub mod issues_list;
 pub mod issues_toolbar;
+pub mod option_list;
 pub mod shell;
 pub mod sidebar;
 pub mod sign_in;

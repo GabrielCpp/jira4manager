@@ -10,7 +10,7 @@ use super::{keys, row, send};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{Intent, Pill};
-use crate::state::create::NONE_TOKEN;
+use crate::state::option_list::NONE_TOKEN;
 use crate::test_rows::parent_field;
 
 const ALPHA: &str = "A-100 Alpha launch";

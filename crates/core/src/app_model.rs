@@ -64,6 +64,11 @@ pub struct Opened {
     pub page: IssuesPage,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickOwner {
+    Create(u64),
+}
+
 pub enum Msg {
     Boot,
     Intent(Intent),
@@ -154,7 +159,7 @@ pub enum Msg {
     },
     PicksLoaded {
         epoch: u64,
-        generation: u64,
+        owner: PickOwner,
         serial: u64,
         result: Result<PickAnswer, JiraError>,
     },
@@ -395,7 +400,7 @@ pub enum Cmd {
     },
     LoadPicks {
         epoch: u64,
-        generation: u64,
+        owner: PickOwner,
         read: PickRead,
     },
     CreateIssue {
@@ -625,10 +630,10 @@ impl AppModel {
             } => self.create_fields_loaded(epoch, generation, read, result),
             Msg::PicksLoaded {
                 epoch,
-                generation,
+                owner,
                 serial,
                 result,
-            } => self.picks_loaded(epoch, generation, serial, result),
+            } => self.picks_loaded(epoch, owner, serial, result),
             Msg::LandingLoaded {
                 epoch,
                 generation,
@@ -1627,6 +1632,7 @@ mod content;
 mod create;
 mod create_fields;
 mod issues;
+mod option_list;
 mod pills;
 mod properties;
 mod title;

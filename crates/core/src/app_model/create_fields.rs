@@ -1,12 +1,14 @@
 use jira_api::CreateField;
 
+use super::option_list::list_view;
 use crate::copy;
 use crate::snapshot::{
-    FieldControl, FieldList, FieldRow, LineKind, ListFooter, ListRowView, ListView, OptionView,
+    FieldControl, FieldList, FieldRow, LineKind, ListFooter, ListView, OptionView,
 };
-use crate::state::create::{CreateDialog, ListState, NEW_LABEL_TOKEN, NONE_TOKEN};
+use crate::state::create::CreateDialog;
 use crate::state::field_kind::{FieldKind, kind_of};
 use crate::state::field_value::{Entry, start};
+use crate::state::option_list::NONE_TOKEN;
 
 pub(super) fn field_list(dialog: &CreateDialog) -> Option<FieldList> {
     let header = dialog.header()?;
@@ -148,83 +150,19 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
     }
 }
 
-fn empty_text(kind: FieldKind, assignee: bool) -> &'static str {
-    match kind {
-        FieldKind::Person if assignee => copy::NO_PEOPLE_TO_ASSIGN,
-        FieldKind::Parent => copy::NO_EPICS,
-        FieldKind::Sprint => copy::NO_SPRINTS,
-        FieldKind::Labels => copy::NO_LABELS,
-        FieldKind::Components | FieldKind::Versions => copy::NO_OPTIONS,
-        _ => copy::NO_MATCHES,
-    }
-}
-
-pub(super) fn list_view(dialog: &CreateDialog) -> Option<ListView> {
+pub(super) fn create_list(dialog: &CreateDialog) -> Option<ListView> {
     let list = dialog.list.as_ref()?;
-    let (field, kind) = dialog.field(&list.field)?;
-    let held = dialog.held(&list.field);
-    let chosen = |token: &str| match held.map(|held| &held.entry) {
-        Some(Entry::Choice(Some(id))) => id == token,
-        Some(Entry::Choice(None) | Entry::One(None)) => token == NONE_TOKEN,
-        Some(Entry::Set(ids)) => ids.iter().any(|own| own == token),
-        Some(Entry::One(Some(pick))) => pick.token == token,
-        Some(Entry::Many(picks)) => picks.iter().any(|own| own.token == token),
-        Some(Entry::Text(_)) | None => false,
-    };
-    let rows: Vec<ListRowView> = dialog
-        .list_rows()
-        .into_iter()
-        .map(|row| ListRowView {
-            chosen: token_chosen(&chosen, &row.token),
-            highlighted: list.highlight.as_deref() == Some(row.token.as_str()),
-            token: row.token,
-            label: row.label,
-            detail: row.detail,
-        })
-        .collect();
-    let assignee = crate::state::field_kind::is_assignee(&field.schema);
-    let state = dialog.list_state()?;
-    let mut view = ListView {
-        field: field.field_id.clone(),
-        name: field.name.clone(),
-        multi: kind.multi_list(),
-        search_label: copy::list_search_label(&field.name),
-        rows,
-        nothing: None,
-        loading: false,
-        error: None,
-        spaces: None,
-        footer: None,
-        hint: if kind.multi_list() {
-            copy::ENTER_TOGGLES.to_owned()
-        } else {
-            copy::ENTER_CHOOSES.to_owned()
-        },
-    };
-    match state {
-        ListState::Rows => {}
-        ListState::Loading => view.loading = true,
-        ListState::Failed(text) => view.error = Some(text),
-        ListState::Empty => view.nothing = Some(empty_text(kind, assignee).to_owned()),
-        ListState::NoMatches => view.nothing = Some(copy::NO_MATCHES.to_owned()),
-        ListState::Hint => view.nothing = Some(copy::TYPE_TO_SEARCH_PEOPLE.to_owned()),
-        ListState::NoBoard => view.nothing = Some(copy::NO_SCRUM_BOARD.to_owned()),
-        ListState::Spaces => view.spaces = Some(copy::LABEL_NO_SPACES.to_owned()),
-    }
-    if kind.multi_list() {
-        let count = dialog.ticked_count(&field.field_id);
-        view.footer = Some(ListFooter {
+    let field = dialog.list_field(&list.field)?;
+    let footer = field.kind.multi_list().then(|| {
+        let count = dialog.ticked_count(field.id);
+        ListFooter {
             text: if count == 0 {
                 copy::PICK_ONE_OR_MORE.to_owned()
             } else {
                 copy::selected_count(count)
             },
             clear: count > 0,
-        });
-    }
-    Some(view)
-}
-
-fn token_chosen(chosen: &dyn Fn(&str) -> bool, token: &str) -> bool {
-    token != NEW_LABEL_TOKEN && chosen(token)
+        }
+    });
+    Some(list_view(list, &field, footer))
 }

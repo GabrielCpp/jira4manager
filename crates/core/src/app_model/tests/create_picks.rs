@@ -6,10 +6,10 @@ use super::create::{
     switch, typed, view,
 };
 use super::{send, settled};
-use crate::app_model::{AppModel, Cmd, Msg};
+use crate::app_model::{AppModel, Cmd, Msg, PickOwner};
 use crate::copy;
 use crate::snapshot::{CreateView, FieldControl, Intent};
-use crate::state::create::{NEW_LABEL_TOKEN, NONE_TOKEN};
+use crate::state::option_list::{NEW_LABEL_TOKEN, NONE_TOKEN};
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, label_picks, people_picks};
 use crate::test_rows::{
     assignee_field, labels_field, options_field, parent_field, people_field, person_field,
@@ -121,7 +121,7 @@ fn answer(model: &mut AppModel, serial: u64, result: Result<PickAnswer, JiraErro
     let generation = model.create.as_ref().unwrap().generation;
     model.update(Msg::PicksLoaded {
         epoch: model.epoch,
-        generation,
+        owner: PickOwner::Create(generation),
         serial,
         result,
     });

@@ -538,11 +538,7 @@ impl Executor {
                     statuses,
                 });
             }
-            Cmd::LoadPicks {
-                epoch,
-                generation,
-                read,
-            } => {
+            Cmd::LoadPicks { epoch, owner, read } => {
                 let serial = read.serial;
                 let result = match self.api() {
                     Ok(api) => self.race(self.read_picks(&api, read.what)).await,
@@ -550,7 +546,7 @@ impl Executor {
                 };
                 self.send(Msg::PicksLoaded {
                     epoch,
-                    generation,
+                    owner,
                     serial,
                     result,
                 });

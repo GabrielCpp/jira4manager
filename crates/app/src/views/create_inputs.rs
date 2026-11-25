@@ -11,10 +11,10 @@ use j4m_core::snapshot::{CreateView, FieldControl};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
-use crate::views::create_fields::{FieldInput, focus_id, picker_id};
+use crate::views::create_fields::{FieldInput, LIST_ACTIONS, LIST_PREFIX, focus_id, picker_id};
+use crate::views::option_list;
 use crate::views::shell::Shell;
 
-const SEARCH_ID: &str = "create-list-search";
 const SUMMARY_ID: &str = "create-summary";
 const DESCRIPTION_ID: &str = "create-description";
 
@@ -33,7 +33,7 @@ pub struct CreateInputs {
 }
 
 fn row_of(view: &CreateView, focused: &str) -> Option<usize> {
-    let field = if focused.starts_with("create-list-") {
+    let field = if option_list::holds(LIST_PREFIX, focused) {
         view.list.as_ref()?.field.as_str()
     } else {
         let rest = focused.strip_prefix("create-field-")?;
@@ -71,20 +71,7 @@ fn text_of(view: &CreateView, id: &str) -> Option<String> {
 impl CreateInputs {
     pub fn new(handle: &Rc<CoreHandle>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
-        let handle = Rc::clone(handle);
-        let subscription = cx.subscribe_in(
-            &search,
-            window,
-            move |_, state, event: &InputEvent, _, cx| match event {
-                InputEvent::Change => handle.send(Intent::SetCreateListSearch {
-                    text: state.read(cx).value().to_string(),
-                }),
-                InputEvent::PressEnter {
-                    secondary: false, ..
-                } => handle.send(Intent::ChooseCreateListHighlight),
-                _ => {}
-            },
-        );
+        let subscription = option_list::wire_search(&search, &LIST_ACTIONS, handle, window, cx);
         Self {
             inputs: HashMap::new(),
             search,
@@ -251,7 +238,7 @@ impl CreateInputs {
                 (Some(_), _) => {
                     self.search
                         .update(cx, |state, cx| state.set_value("", window, cx));
-                    self.ask(SEARCH_ID.to_owned());
+                    self.ask(option_list::search_id(LIST_PREFIX));
                 }
                 (None, Some(previous)) => self.ask(picker_id(previous)),
                 (None, None) => {}

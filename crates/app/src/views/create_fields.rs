@@ -1,10 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui::{AnyElement, App, Entity, IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
@@ -15,10 +12,20 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
+use crate::views::option_list::{self, ListActions};
 use crate::views::send;
-use crate::widgets::{
-    button, highlight_frame, list_moves, note, popover_panel, region, select_option, text_area,
-    text_input, tick_glyph,
+use crate::widgets::{button, note, region, text_area, text_input, tick_glyph};
+
+pub const LIST_PREFIX: &str = "create-list";
+
+pub const LIST_ACTIONS: ListActions = ListActions {
+    search: |text| Intent::SetCreateListSearch { text },
+    choose_highlighted: Intent::ChooseCreateListHighlight,
+    choose: |token| Intent::ChooseCreateListRow { token },
+    step: |down| Intent::MoveCreateListHighlight { down },
+    retry: Intent::RetryCreateList,
+    close: Intent::CloseCreateList,
+    clear: Some(Intent::ClearCreateList),
 };
 
 #[derive(Clone)]
@@ -256,7 +263,14 @@ pub fn row(
         row = row.child(control);
     }
     if let Some(open) = list.filter(|list| list.field == field.id) {
-        row = row.child(list_panel(open, controls, handle, cx));
+        row = row.child(option_list::panel(
+            open,
+            LIST_PREFIX,
+            &LIST_ACTIONS,
+            controls.search,
+            handle,
+            cx,
+        ));
     }
     if let Some(stop) = &field.stop {
         row = row.child(
@@ -279,134 +293,4 @@ pub fn row(
         );
     }
     row.into_any_element()
-}
-
-fn option_row(
-    list: &ListView,
-    option: &j4m_core::snapshot::ListRowView,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> AnyElement {
-    let text = if list.multi {
-        format!("{} {}", tick_glyph(option.chosen), option.label)
-    } else if option.chosen {
-        format!("✓ {}", option.label)
-    } else {
-        option.label.clone()
-    };
-    let role = if list.multi {
-        Role::CheckBox
-    } else {
-        Role::ListBoxOption
-    };
-    let id = format!("create-list-option-{}", option.token);
-    let label = match &option.detail {
-        Some(detail) => format!("{}, {detail}", option.label),
-        None => option.label.clone(),
-    };
-    let choose = Intent::ChooseCreateListRow {
-        token: option.token.clone(),
-    };
-    let choice = select_option(&id, &label)
-        .role(role)
-        .text(&text)
-        .selected(option.chosen)
-        .tab_stop(false)
-        .on_click(send(handle, choose.clone()));
-    let mut body = v_flex().child(choice);
-    if let Some(detail) = &option.detail {
-        let click = Rc::clone(handle);
-        body = body.child(
-            div()
-                .id(format!("{id}-detail"))
-                .text_center()
-                .pb_1()
-                .text_xs()
-                .cursor_pointer()
-                .text_color(cx.theme().muted_foreground)
-                .on_click(move |_, _, _| click.send(choose.clone()))
-                .child(detail.clone()),
-        );
-    }
-    highlight_frame(div(), option.highlighted, cx)
-        .child(body)
-        .into_any_element()
-}
-
-fn list_panel(
-    list: &ListView,
-    controls: &FieldControls,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> AnyElement {
-    let mut panel = popover_panel(cx).id("create-list").child(text_input(
-        "create-list-search",
-        &list.search_label,
-        controls.search,
-    ));
-    if list.loading {
-        panel = panel.child(note("create-list-loading", Role::Status, copy::LOADING));
-    }
-    if let Some(error) = &list.error {
-        panel = panel
-            .child(note("create-list-error", Role::Alert, error).text_color(cx.theme().danger))
-            .child(
-                button("create-list-retry", strings::TRY_AGAIN)
-                    .on_click(send(handle, Intent::RetryCreateList)),
-            );
-    }
-    if !list.rows.is_empty() {
-        let mut options = region("create-list-options", &list.name, Role::ListBox)
-            .flex()
-            .flex_col()
-            .max_h(px(240.))
-            .overflow_y_scroll();
-        let active = list
-            .rows
-            .iter()
-            .find(|row| row.highlighted)
-            .map(|row| format!("create-list-option-{}", row.token));
-        a11y::update("create-list-options", |node| {
-            node.active_descendant = active;
-            node.multiselectable = list.multi;
-        });
-        for option in &list.rows {
-            options = options.child(option_row(list, option, handle, cx));
-        }
-        panel = panel.child(options);
-    }
-    if let Some(nothing) = &list.nothing {
-        panel = panel.child(note("create-list-nothing", Role::Status, nothing));
-    }
-    if let Some(spaces) = &list.spaces {
-        panel = panel.child(note("create-list-spaces", Role::Note, spaces));
-    }
-    if let Some(footer) = &list.footer {
-        let mut line =
-            h_flex()
-                .gap_2()
-                .child(note("create-list-footer", Role::Status, &footer.text));
-        if footer.clear {
-            line = line.child(
-                button("create-list-clear", copy::CLEAR_LIST)
-                    .on_click(send(handle, Intent::ClearCreateList)),
-            );
-        }
-        panel = panel.child(line);
-    }
-    panel = panel.child(
-        note("create-list-hint", Role::Note, &list.hint)
-            .text_xs()
-            .text_color(cx.theme().muted_foreground),
-    );
-    let step_handle = Rc::clone(handle);
-    let step: Rc<dyn Fn(bool)> = Rc::new(move |down| {
-        step_handle.send(Intent::MoveCreateListHighlight { down });
-    });
-    let close_handle = Rc::clone(handle);
-    let close: Rc<dyn Fn()> = Rc::new(move || close_handle.send(Intent::CloseCreateList));
-    let out_handle = Rc::clone(handle);
-    list_moves(panel, step, close)
-        .on_mouse_down_out(move |_, _, _| out_handle.send(Intent::CloseCreateList))
-        .into_any_element()
 }

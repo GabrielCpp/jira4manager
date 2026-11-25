@@ -9,6 +9,7 @@ pub mod highlight;
 pub mod in_flight;
 pub mod issues;
 pub mod messages;
+pub mod option_list;
 pub mod pick_list;
 pub mod picker;
 pub mod projects;

@@ -153,6 +153,7 @@ pub struct ListView {
     pub field: String,
     pub name: String,
     pub multi: bool,
+    pub radio: bool,
     pub search_label: String,
     pub rows: Vec<ListRowView>,
     pub nothing: Option<String>,
