@@ -268,7 +268,45 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   sleep 3
   shot 02p-locked-description
   timeout 60 python3 -I "$root/scripts/atspi_ids.py" description-placeholder-0 description-placeholder-1 \
-    description-placeholder-2 description-lock --no-button Edit || exit 1
+    description-placeholder-2 description-lock --no-button "Edit Description" || exit 1
+
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
+  timeout 20 "${xdo[@]}" key slash
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "CASE-1"
+  sleep 1
+  timeout 20 "${xdo[@]}" key Escape
+  timeout 20 "${xdo[@]}" key j
+  sleep 1
+  timeout 20 "${xdo[@]}" key Return
+  sleep 3
+  edit_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds description-edit)" || exit 1
+  read -r edit_x edit_y <<<"$edit_at"
+  timeout 20 "${xdo[@]}" mousemove "$edit_x" "$edit_y" click 1
+  sleep 1
+  shot 02q-editor-open
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "# Walk heading"
+  timeout 20 "${xdo[@]}" key Return
+  timeout 20 "${xdo[@]}" type --delay 20 -- "- one"
+  timeout 20 "${xdo[@]}" key Return
+  timeout 20 "${xdo[@]}" type --delay 20 "**bold**"
+  timeout 20 "${xdo[@]}" key ctrl+Return
+  described=""
+  for _ in $(seq 1 50); do
+    described="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-1?fields=description")"
+    if printf '%s' "$described" | grep -q '"type":"heading"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02r-description-saved
+  if ! printf '%s' "$described" | grep -q '"type":"heading"'; then
+    echo "the fake does not hold the new description of CASE-1: $described" >&2
+    exit 1
+  fi
 
   timeout 20 "${xdo[@]}" key Escape
   sleep 1

@@ -224,6 +224,8 @@ def run(args):
             if args[index] == "--delay":
                 delay = int(args[index + 1])
                 index += 2
+            if args[index] == "--":
+                index += 1
             focus()
             type_text(args[index], delay)
             index += 1

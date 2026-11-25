@@ -33,11 +33,47 @@ def region_ids_reach_atspi(expected, seconds=20):
         time.sleep(0.5)
 
 
+def find(node, wanted):
+    try:
+        if node.get_accessible_id() == wanted:
+            return node
+        children = [node.get_child_at_index(at) for at in range(node.get_child_count())]
+    except GLib.Error:
+        return None
+    for child in children:
+        found = None if child is None else find(child, wanted)
+        if found is not None:
+            return found
+    return None
+
+
+def centre_of(wanted, seconds=20):
+    deadline = time.monotonic() + seconds
+    while True:
+        node = find(Atspi.get_desktop(0), wanted)
+        if node is not None:
+            box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+            if box.width > 0 and box.height > 0:
+                return box.x + box.width // 2, box.y + box.height // 2
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.5)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("ids", nargs="+")
+    parser.add_argument("ids", nargs="*")
     parser.add_argument("--no-button", action="append", default=[])
+    parser.add_argument("--bounds")
     asked = parser.parse_args()
+    if asked.bounds:
+        centre = centre_of(asked.bounds)
+        if centre is None:
+            sys.exit("AT-SPI holds no bounds for " + asked.bounds)
+        print(*centre)
+        sys.exit(0)
+    if not asked.ids:
+        parser.error("name an accessible_id or --bounds")
     absent, buttons = region_ids_reach_atspi(asked.ids)
     if absent:
         sys.exit("AT-SPI holds no accessible_id " + ", ".join(absent))
