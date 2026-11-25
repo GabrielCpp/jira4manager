@@ -147,6 +147,9 @@ impl Target<'_> {
             )
             .child(
                 h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .justify_end()
                     .gap_2()
                     .child(reveal.track(cancel_id, cancel).flex_none())
                     .child(reveal.track(save_id, save).flex_none()),

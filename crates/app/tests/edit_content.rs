@@ -549,6 +549,28 @@ fn one_editor_is_open_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cancel_and_save_stay_inside_the_pane_column(cx: &mut TestAppContext) {
+    let story = story(STORY, "supported_only", "criteria");
+    let mut ui = opened(cx, &story.fake);
+    for prefix in [DESCRIPTION, &story.prefix] {
+        ui.open_editor(prefix);
+        for width in [1040., 1100., 1280., 1920.] {
+            ui.resize(width, 720.);
+            let main = ui.bounds("pane-main");
+            for control in ["cancel", "save"] {
+                let id = format!("{prefix}-editor-{control}");
+                let found = ui.bounds(&id);
+                assert!(
+                    found.left() >= main.left() && found.right() <= main.right(),
+                    "{id} at {width}: {found:?} in {main:?}"
+                );
+            }
+        }
+        ui.click(&format!("{prefix}-editor-cancel"));
+    }
+}
+
+#[gpui::test]
 fn the_editor_offers_no_mention_picker(cx: &mut TestAppContext) {
     let fake = seeded("blank_paragraph");
     let mut ui = opened(cx, &fake);
