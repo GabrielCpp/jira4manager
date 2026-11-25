@@ -262,6 +262,59 @@ fn a_failed_sprint_read_offers_try_again_which_reads_both_again() {
 }
 
 #[test]
+fn a_failed_sprint_read_keeps_the_row_and_a_reopen_reads_afresh() {
+    for failure in [
+        Some(JiraError::status(500, Vec::new())),
+        Some(JiraError::Unreachable),
+        None,
+    ] {
+        let harness = in_sprint("14");
+        let timed_out = failure.is_none();
+        let held = timed_out.then(|| harness.jira.hold(Call::Sprints));
+        if let Some(error) = failure {
+            harness.jira.fail_next(Call::Sprints, error);
+        }
+
+        open_field(&harness, SPRINT);
+        harness.settle();
+        if timed_out {
+            harness.advance(copy::NO_ANSWER_TIME);
+            harness.settle_until(|_| !list(&harness).loading);
+        }
+
+        let (loading, error, nothing) = picker_text(&harness);
+        assert!(!loading && nothing.is_none() && error.is_some());
+        assert_eq!(list_labels(&harness), ["Backlog"]);
+        assert_eq!(value(&harness, SPRINT), text("Sprint 14"));
+        if let Some(held) = held {
+            held.release();
+        }
+        harness.send(Intent::ClosePropertyControl);
+        open_field(&harness, SPRINT);
+        harness.settle();
+        assert_eq!(picker_text(&harness), (false, None, None));
+        assert_eq!(list_labels(&harness).len(), 4);
+        assert_eq!(count(&harness, Call::Boards), 2);
+        assert_eq!(moves(&harness), 0);
+    }
+}
+
+#[test]
+fn backlog_stays_pickable_after_a_failed_sprint_read() {
+    let harness = in_sprint("14");
+    harness.jira.refuse_next(Call::Sprints, 500);
+    open_field(&harness, SPRINT);
+    harness.settle();
+
+    choose(&harness, "Backlog");
+    ended(&harness);
+
+    assert_eq!(details(&harness, Call::MoveToBacklog).len(), 1);
+    assert_eq!(value(&harness, SPRINT), text("Backlog"));
+    assert_eq!(stored_sprints(&harness), Vec::<String>::new());
+}
+
+#[test]
 fn a_401_on_the_board_or_the_sprint_read_ends_the_session() {
     for call in [Call::Boards, Call::Sprints] {
         let harness = ready();
