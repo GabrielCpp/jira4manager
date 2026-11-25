@@ -1403,8 +1403,21 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         .read_content("CASE-3", "description")
         .await
         .unwrap_err();
+    let keys = ["CASE-3".to_owned()];
+    let boards = jira.project_boards("CASE").await.unwrap_err();
+    let sprints = jira.board_sprints(1, 0).await.unwrap_err();
+    let moved = jira.move_to_sprint(15, &keys).await.unwrap_err();
+    let unmoved = nowhere.move_to_backlog(&keys).await.unwrap_err();
 
     let shown = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    for sprint_call in [
+        "/rest/agile/1.0/board",
+        "/rest/agile/1.0/board/1/sprint",
+        "/rest/agile/1.0/sprint/15/issue",
+        "/rest/agile/1.0/backlog/issue",
+    ] {
+        assert!(shown.contains(sprint_call), "{sprint_call}");
+    }
     let credentials = Credentials::new(
         Site::parse(&server.uri(), LoopbackHttp::Allowed).unwrap(),
         EMAIL,
@@ -1415,6 +1428,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         format!("{unauthorised} {unauthorised:?} {failed} {failed:?}"),
         format!("{refused} {refused:?} {unreached} {unreached:?}"),
         format!("{field_refused:?} {field_unreached:?} {unread:?}"),
+        format!("{boards:?} {sprints:?} {moved:?} {unmoved:?}"),
         format!("{credentials:?} {jira:?}"),
     ]
     .join("\n");
