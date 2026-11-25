@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, Entity, FocusHandle, Focusable as _, HighlightStyle, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, StyledText, Window, div, px,
+    InteractiveElement, Interactivity, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText, Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -268,8 +268,18 @@ impl Btn {
     }
 }
 
-impl RenderOnce for Btn {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+struct Aria(Button);
+
+impl InteractiveElement for Aria {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Aria {}
+
+impl Btn {
+    fn control(self, window: &mut Window, cx: &mut App) -> Button {
         let focus = track_focus(
             &self.id,
             self.tab_index.unwrap_or(0),
@@ -318,13 +328,24 @@ impl RenderOnce for Btn {
         if let Some(role) = self.role {
             button = button.role(role);
         }
+        if self.role == Some(Role::Tab) {
+            button = Aria(button).aria_selected(self.selected).0;
+        }
         if let Some(index) = self.tab_index {
             button = button.tab_index(index);
         }
         if let Some(handler) = self.handler {
             button = button.on_click(move |_, window, app| handler(window, app));
         }
-        match self.target {
+        button
+    }
+}
+
+impl RenderOnce for Btn {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let target = self.target.take();
+        let button = self.control(window, cx);
+        match target {
             Some(url) => v_flex()
                 .child(button)
                 .child(
@@ -745,4 +766,50 @@ pub fn list_moves(
             close();
             cx.stop_propagation();
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use gpui::{Context, Element as _, Render, TestAppContext, accesskit, canvas};
+
+    use super::*;
+
+    type Written = Arc<Mutex<Vec<Option<bool>>>>;
+
+    struct Tabs(Written);
+
+    impl Render for Tabs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let written = self.0.clone();
+            canvas(
+                move |_, window, cx| {
+                    *written.lock().unwrap() = [("write", true), ("preview", false)]
+                        .map(|(id, selected)| {
+                            let tab = button(id, id).role(Role::Tab).ghost().selected(selected);
+                            let mut control = tab.control(window, cx);
+                            let mut element = div();
+                            std::mem::swap(element.interactivity(), control.interactivity());
+                            let mut node = accesskit::Node::new(Role::Tab);
+                            element.write_a11y_info(&mut node);
+                            node.is_selected()
+                        })
+                        .to_vec();
+                },
+                |_, (), _, _| {},
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_tab_tells_assistive_technology_whether_it_is_selected(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let written = Written::default();
+        let tabs = written.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Tabs(tabs));
+        cx.update(|window, app| window.draw(app).clear(app));
+
+        assert_eq!(*written.lock().unwrap(), [Some(true), Some(false)]);
+    }
 }
