@@ -659,6 +659,7 @@ fn eighty_fields_a_long_value_and_a_long_paragraph_stay_inside_the_pane(cx: &mut
     ui.sign_in();
     ui.resize(1280., 800.);
     ui.open_issue(&story);
+    ui.await_has("prop-customfield_90079");
     assert_eq!(property_labels(&mut ui).len(), 13 + 80);
     assert_eq!(
         ui.label("prop-customfield_90040"),
