@@ -1,0 +1,15 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "@[Bo Chen](accountId:712020:bo-chen) and @Ada and @[Ada Lovelace]"
+        }
+      ]
+    }
+  ]
+}

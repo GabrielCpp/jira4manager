@@ -1,0 +1,22 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace",
+            "text": "@Ada King"
+          }
+        },
+        {
+          "type": "text",
+          "text": " signs off"
+        }
+      ]
+    }
+  ]
+}

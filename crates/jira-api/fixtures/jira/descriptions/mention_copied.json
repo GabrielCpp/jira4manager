@@ -1,0 +1,51 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace",
+            "text": "@Ada Lovelace"
+          }
+        },
+        {
+          "type": "text",
+          "text": " and again "
+        },
+        {
+          "type": "mention",
+          "attrs": {
+            "id": "712020:ada-lovelace",
+            "text": "@Ada Lovelace"
+          }
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "mention",
+                  "attrs": {
+                    "id": "712020:ada-lovelace",
+                    "text": "@Ada Lovelace"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
