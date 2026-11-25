@@ -448,10 +448,7 @@ impl AppModel {
     }
 
     pub(super) fn issue_saving(&self, key: &str) -> bool {
-        self.changes.contains(key)
-            || self.title_saves.contains(key)
-            || self.content_saves.iter().any(|(at, _)| at.issue == key)
-            || self.property_saving(key)
+        self.changes.contains(key) || self.title_saves.contains(key) || self.property_saving(key)
     }
 
     pub(super) fn property_in_sight(&self, pane: &Pane, id: &str) -> bool {

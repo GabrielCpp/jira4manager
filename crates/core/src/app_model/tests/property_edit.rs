@@ -1602,15 +1602,6 @@ fn content_save(model: &mut AppModel) {
     );
 }
 
-fn end_content_save(model: &mut AppModel) {
-    model.update(Msg::ContentSent {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        field: "description".to_owned(),
-        result: Err(server_error()),
-    });
-}
-
 #[test]
 fn the_row_mark_lasts_until_the_last_edit_of_the_issue_ends() {
     let mut model = ready();
@@ -1624,11 +1615,9 @@ fn the_row_mark_lasts_until_the_last_edit_of_the_issue_ends() {
     end_title_save(&mut model);
     assert!(row_of(&model, KEY).saving);
     confirm(&mut model, SEVERITY, json!({"value": "S2"}));
-    assert!(row_of(&model, KEY).saving);
-    assert!(!pane(&model).saving);
-    end_content_save(&mut model);
 
     assert!(!row_of(&model, KEY).saving);
+    assert!(!pane(&model).saving);
     assert!(!row_of(&model, OTHER).saving);
 }
 
