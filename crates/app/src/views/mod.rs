@@ -2,6 +2,7 @@ pub mod count_tip;
 pub mod create_dialog;
 pub mod create_fields;
 pub mod create_inputs;
+pub mod description;
 pub mod detail_pane;
 pub mod header;
 pub mod issue_filters;

@@ -1,24 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use gpui::{Role, TestAppContext};
+use gpui::TestAppContext;
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use serde_json::{Value, json};
 use support::{Ui, http_error};
 
 mod support;
-
-fn rich_document() -> Value {
-    json!({
-        "type": "doc",
-        "version": 1,
-        "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "Plain words"}]},
-            {"type": "table", "content": []}
-        ]
-    })
-}
 
 #[gpui::test]
 fn detail_pane_opens_loads_and_closes(cx: &mut TestAppContext) {
@@ -65,51 +53,6 @@ fn detail_read_error_offers_retry(cx: &mut TestAppContext) {
     assert!(!ui.has("pane-error"));
     assert!(ui.has("description"));
     support::some(ui.option_names());
-}
-
-#[gpui::test]
-fn detail_unsupported_content_shows_read_only(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(&fake, "CASE-3", rich_document());
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue("CASE-3");
-    assert_eq!(ui.label("description-line-0"), "Plain words");
-    assert_eq!(ui.label("description-line-1"), copy::UNSUPPORTED);
-    support::none(ui.by_role("pane", Role::TextInput));
-    support::none(ui.by_role("pane", Role::PasswordInput));
-    let labels = ui.labels_of("pane", Role::Button);
-    assert_eq!(
-        labels,
-        [
-            strings::OPEN_IN_BROWSER,
-            strings::CLOSE,
-            copy::empty_field_count(7).as_str()
-        ]
-    );
-    for request in ui.rig.jira.requests() {
-        assert!(matches!(
-            request.call,
-            Call::Myself
-                | Call::Projects
-                | Call::CreatableTypes
-                | Call::ProjectStatuses
-                | Call::Search
-                | Call::SearchEpics
-                | Call::ReadIssue
-                | Call::Transitions
-        ));
-    }
-}
-
-#[gpui::test]
-fn detail_no_description_shows_read_only(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    scenarios::with_no_description(&fake, "CASE-4");
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue("CASE-4");
-    assert_eq!(ui.label("description-empty"), copy::NO_DESCRIPTION);
-    assert!(!ui.has("description-line-0"));
-    support::none(ui.by_role("pane", Role::TextInput));
 }
 
 #[gpui::test]

@@ -22,6 +22,7 @@ use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
+use crate::views::description::Reveal;
 use crate::views::detail_pane::TitleField;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::sign_in::Form;
@@ -53,6 +54,8 @@ pub struct Shell {
     create_inputs: CreateInputs,
     pill_scroll: ScrollHandle,
     scrolled_to: Option<String>,
+    pane_reveal: Reveal,
+    revealed: Option<String>,
     title: Entity<InputState>,
     title_revision: Option<u64>,
     title_pressed_out: Rc<Cell<bool>>,
@@ -143,6 +146,8 @@ impl Shell {
             create_inputs,
             pill_scroll: ScrollHandle::new(),
             scrolled_to: None,
+            pane_reveal: Reveal::default(),
+            revealed: None,
             title,
             title_revision: None,
             title_pressed_out: Rc::default(),
@@ -465,6 +470,20 @@ impl Shell {
             Some(_) => {}
             None => self.scrolled_to = None,
         }
+    }
+
+    fn reveal_focused_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = a11y::focused_id(window);
+        if focused == self.revealed {
+            return;
+        }
+        if focused
+            .as_deref()
+            .is_some_and(|id| self.pane_reveal.show(id))
+        {
+            cx.notify();
+        }
+        self.revealed = focused;
     }
 
     fn create_list_field(&self) -> Option<&str> {
@@ -802,7 +821,13 @@ impl Shell {
                 state: &self.title,
                 pressed_out: &self.title_pressed_out,
             };
-            layout = layout.child(detail_pane::render(pane, &title, &self.handle, cx));
+            layout = layout.child(detail_pane::render(
+                pane,
+                &title,
+                &self.pane_reveal,
+                &self.handle,
+                cx,
+            ));
         }
         if let Some(create) = &main.create {
             let controls = DialogControls {
@@ -1090,6 +1115,9 @@ impl Render for Shell {
         let reveal_after_frame = self
             .reveal_due
             .then(|| after_prepaint(&shell, |shell, _, cx| shell.reveal_cut_off_highlight(cx)));
+        let pane_reveal_after_frame = self
+            .pane()
+            .map(|_| after_prepaint(&shell, Shell::reveal_focused_control));
         v_flex()
             .id("shell")
             .relative()
@@ -1109,5 +1137,6 @@ impl Render for Shell {
             .children(focus_after_frame)
             .children(title_after_frame)
             .children(reveal_after_frame)
+            .children(pane_reveal_after_frame)
     }
 }

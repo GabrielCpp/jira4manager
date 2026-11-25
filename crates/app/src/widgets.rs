@@ -1,10 +1,11 @@
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, HighlightStyle, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, StyledText, Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -26,6 +27,7 @@ enum Variant {
     Primary,
     Ghost,
     Link,
+    InlineLink,
     Title,
 }
 
@@ -47,6 +49,7 @@ pub struct Btn {
     tab_index: Option<isize>,
     tab_stop: bool,
     mark: Option<SharedString>,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
 }
 
 fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
@@ -67,6 +70,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         tab_index: None,
         tab_stop: true,
         mark: None,
+        highlights: Vec::new(),
     }
 }
 
@@ -139,6 +143,14 @@ pub fn link(id: &str, label: &str, url: &str) -> Btn {
     let mut btn = base_button(id, label, Variant::Link, Role::Link);
     btn.target = Some(SharedString::from(url.to_owned()));
     a11y::update(id, |node| node.target = Some(url.to_owned()));
+    btn
+}
+
+#[must_use]
+pub fn inline_link(id: &str, label: &str, href: &str) -> Btn {
+    let mut btn = base_button(id, label, Variant::InlineLink, Role::Link);
+    btn.role = Some(Role::Link);
+    a11y::update(id, |node| node.target = Some(href.to_owned()));
     btn
 }
 
@@ -248,6 +260,12 @@ impl Btn {
         self.tab_stop = tab_stop;
         self
     }
+
+    #[must_use]
+    pub fn highlights(mut self, highlights: Vec<(Range<usize>, HighlightStyle)>) -> Self {
+        self.highlights = highlights;
+        self
+    }
 }
 
 impl RenderOnce for Btn {
@@ -276,6 +294,7 @@ impl RenderOnce for Btn {
             Variant::Primary => button.label(shown).primary(),
             Variant::Ghost => button.label(shown).ghost(),
             Variant::Link => button.label(shown).link(),
+            Variant::InlineLink => as_inline_link(button, shown, self.highlights, cx),
             Variant::Title => as_title(button, shown, cx),
         };
         if self.muted {
@@ -318,6 +337,24 @@ impl RenderOnce for Btn {
             None => button.into_any_element(),
         }
     }
+}
+
+fn as_inline_link(
+    button: Button,
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    cx: &App,
+) -> Button {
+    button.link().h_auto().p_0().max_w_full().child(
+        div()
+            .min_w_0()
+            .max_w_full()
+            .whitespace_normal()
+            .text_base()
+            .text_color(link_text(cx))
+            .underline()
+            .child(StyledText::new(text).with_highlights(highlights)),
+    )
 }
 
 fn as_title(button: Button, text: SharedString, cx: &App) -> Button {
@@ -568,6 +605,11 @@ fn accent_bar() -> Div {
         .left_0()
         .w(px(2.))
         .bg(gpui::rgb(ACCENT))
+}
+
+#[must_use]
+pub fn link_text(cx: &App) -> Hsla {
+    cx.theme().link
 }
 
 #[must_use]

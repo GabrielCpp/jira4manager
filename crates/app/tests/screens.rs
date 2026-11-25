@@ -11,15 +11,16 @@ use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
+use j4m_app::views::description::palette;
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{danger_text, highlight_ring, quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen};
 use j4m_core::{Intent, Snapshot};
-use jira_api::fake::{Call, FakeJira, Held, scenarios};
+use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 16] = [
+const STATES: [&str; 17] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -36,6 +37,7 @@ const STATES: [&str; 16] = [
     "title-open",
     "title-saving",
     "title-toast",
+    "locked-description",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -238,6 +240,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         return None;
     }
     let key = first_row(&rig.handle.latest());
+    if state == "locked-description" {
+        let document = descriptions::document("panel_table_image").unwrap();
+        scenarios::with_rich_description(&rig.jira, &key, document);
+    }
     rig.handle.send(Intent::SelectIssue { key: key.clone() });
     rig.quiet();
     if state.starts_with("title-") {
@@ -644,6 +650,44 @@ fn title_edit_colours_meet_wcag_aa_in_both_themes() {
                 ("re-read note", theme.muted_foreground, ground, 4.5),
                 ("required message and toast", danger_text(app), ground, 4.5),
                 ("field boundary", ring_color(app), ground, 3.0),
+            ]
+        });
+        for (label, color, ground, floor) in pairs {
+            let ratio = contrast(color, ground);
+            assert!(
+                ratio >= floor,
+                "{label} in the {name} theme has contrast {ratio}"
+            );
+        }
+    }
+}
+
+#[test]
+fn description_colours_meet_wcag_aa_in_both_themes() {
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        let pairs = cx.update(|app| {
+            Theme::change(mode, None, app);
+            let ground = app.theme().background;
+            let colours = palette(app);
+            vec![
+                ("body text", colours.body, ground, 4.5),
+                ("link text", colours.link, ground, 4.5),
+                ("link text in code", colours.link, colours.code_ground, 4.5),
+                (
+                    "placeholder, note and language text",
+                    colours.muted,
+                    ground,
+                    4.5,
+                ),
+                ("code text", colours.code_text, colours.code_ground, 4.5),
+                ("chip text", colours.chip_text, colours.chip_ground, 4.5),
+                ("dashed border", colours.dashed, ground, 3.0),
+                ("chip edge", colours.dashed, colours.chip_ground, 3.0),
             ]
         });
         for (label, color, ground, floor) in pairs {

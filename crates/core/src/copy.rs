@@ -60,17 +60,51 @@ pub const PILL_KEY_HINT: &str = "↑ ↓ Enter toggles";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
 pub const STATUS_LABEL: &str = "Status";
-pub const NO_DESCRIPTION: &str = "No description";
+pub const NO_DESCRIPTION: &str = "No description.";
 pub const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 pub const SEE_IN_JIRA: &str = "See in Jira";
 pub const HIDE_EMPTY_FIELDS: &str = "Hide empty fields";
 pub const EMPTY_PARAGRAPH: &str = "Empty";
-pub const UNSUPPORTED: &str = "Unsupported content";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
 pub const ISSUE_NOT_LOADED: &str = "The issue could not be loaded.";
+
+#[must_use]
+pub fn not_shown(name: &str) -> String {
+    format!("{name} is not shown here.")
+}
+
+#[must_use]
+pub fn not_shown_label(name: &str) -> String {
+    format!("{name}, not shown here")
+}
+
+#[must_use]
+pub fn lock_note(held: &[adf::Held]) -> Option<String> {
+    if held.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = held.iter().map(held_part).collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    Some(format!("Holds {}. Edit in the browser.", and_list(&parts)))
+}
+
+fn held_part(held: &adf::Held) -> String {
+    match held {
+        adf::Held::Formatting => "formatting".to_string(),
+        adf::Held::Kind(name) => {
+            let name = name.to_lowercase();
+            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{article} {name}")
+        }
+    }
+}
 
 #[must_use]
 pub fn and_list(names: &[&str]) -> String {
@@ -522,9 +556,9 @@ mod tests {
     use jira_api::JiraError;
 
     use super::{
-        ISSUES_NOT_REACHED, age, and_list, browser_failed, cannot_fill, done_banner,
-        incomplete_banner, issue_count, issue_failure_line, issues_failure_line, not_saved,
-        refresh_banner, requires_fields,
+        ISSUES_NOT_REACHED, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
+        done_banner, incomplete_banner, issue_count, issue_failure_line, issues_failure_line,
+        lock_note, not_saved, not_shown, not_shown_label, refresh_banner, requires_fields,
     };
     use jira_api::FieldError;
 
@@ -775,6 +809,74 @@ mod tests {
             cannot_fill("Affected service", "Bug", "OPS"),
             "Affected service is required on a Bug in OPS, and this app cannot fill it"
         );
+    }
+
+    fn note_of(case: &str) -> Option<String> {
+        let document = jira_api::fake::descriptions::document(case).unwrap();
+        match adf::to_view(Some(&document)) {
+            adf::DescriptionView::Empty => None,
+            adf::DescriptionView::Shown(shown) => lock_note(&shown.held),
+        }
+    }
+
+    #[test]
+    fn the_lock_note_lists_what_each_case_holds_in_document_order() {
+        let cases = [
+            ("panel_table_image", "a panel, a table and an image"),
+            ("two_images", "an image"),
+            ("nested", "an image and a panel"),
+            ("unsupported_marks", "formatting"),
+            ("mixed", "a panel, formatting and an image"),
+            ("inline_nodes", "an emoji and a status"),
+            (
+                "other_kinds",
+                "a link card, an expand, a layout, a decision and a some new node",
+            ),
+            ("large", "a panel"),
+            (
+                "every_named_kind",
+                "a panel, a table, an image, a link card, an emoji, a status, a date, a macro, \
+                 an unknown widget, an expand, a layout and a decision",
+            ),
+            ("formatting_outside_the_subset", "formatting"),
+            ("deeply_nested", "an image"),
+        ];
+        for (case, held) in cases {
+            assert_eq!(
+                note_of(case),
+                Some(format!("Holds {held}. Edit in the browser.")),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn formatting_takes_no_article_wherever_it_stands() {
+        let held = [adf::Held::Formatting, adf::Held::Kind("Panel".to_owned())];
+        assert_eq!(
+            lock_note(&held).as_deref(),
+            Some("Holds formatting and a panel. Edit in the browser.")
+        );
+    }
+
+    #[test]
+    fn a_description_that_holds_nothing_has_no_lock_note() {
+        assert_eq!(lock_note(&[]), None);
+        for case in [
+            "supported_only",
+            "links_and_mentions",
+            "blank_paragraph",
+            "empty_document",
+        ] {
+            assert_eq!(note_of(case), None, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_placeholder_reads_its_name_in_a_block_and_in_a_sentence() {
+        assert_eq!(not_shown("Panel"), "Panel is not shown here.");
+        assert_eq!(not_shown_label("Emoji"), "Emoji, not shown here");
+        assert_eq!(NO_DESCRIPTION, "No description.");
     }
 
     #[test]

@@ -1,20 +1,18 @@
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
 
-use adf::{Block, DescriptionView, Inline, Marks, Style};
 use gpui::{
-    AnyElement, App, Canvas, DispatchPhase, Div, Entity, Focusable as _, FontStyle, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, MouseUpEvent, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
-    StyledText, UnderlineStyle, Window, canvas, div, px,
+    AnyElement, App, Canvas, DispatchPhase, Div, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseUpEvent, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, PaneBody, PaneView, TitleControl};
-use j4m_core::{CoreHandle, Intent, copy};
+use j4m_core::{CoreHandle, Intent};
 
-use crate::views::{issue_properties, send, status_picker};
+use crate::views::description::Reveal;
+use crate::views::{description, issue_properties, send, status_picker};
 use crate::widgets::{button, danger_text, note, region, region_of, ring_color, text_input};
 use crate::{a11y, strings};
 
@@ -27,142 +25,6 @@ const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 pub struct TitleField<'a> {
     pub state: &'a Entity<InputState>,
     pub pressed_out: &'a Rc<Cell<bool>>,
-}
-
-struct Line {
-    text: String,
-    styles: Vec<(Range<usize>, HighlightStyle)>,
-}
-
-impl Line {
-    fn plain(text: String) -> Self {
-        Self {
-            text,
-            styles: Vec::new(),
-        }
-    }
-
-    fn prefixed(mut self, prefix: &str) -> Self {
-        let shift = prefix.len();
-        self.text.insert_str(0, prefix);
-        for (range, _) in &mut self.styles {
-            *range = range.start + shift..range.end + shift;
-        }
-        self
-    }
-}
-
-fn mark_style(marks: &Marks, cx: &App) -> Option<HighlightStyle> {
-    if marks.is_plain() {
-        return None;
-    }
-    let mut style = HighlightStyle::default();
-    if marks.has(Style::Strong) {
-        style.font_weight = Some(FontWeight::BOLD);
-    }
-    if marks.has(Style::Em) {
-        style.font_style = Some(FontStyle::Italic);
-    }
-    if marks.has(Style::Strike) {
-        style.strikethrough = Some(StrikethroughStyle {
-            thickness: gpui::px(1.),
-            color: None,
-        });
-    }
-    if marks.has(Style::Code) {
-        style.background_color = Some(cx.theme().muted);
-    }
-    if marks.link.is_some() {
-        style.color = Some(cx.theme().link);
-        style.underline = Some(UnderlineStyle {
-            thickness: gpui::px(1.),
-            color: None,
-            wavy: false,
-        });
-    }
-    Some(style)
-}
-
-fn inline_line(inlines: &[Inline], cx: &App) -> Line {
-    let mut line = Line::plain(String::new());
-    for inline in inlines {
-        match inline {
-            Inline::Text { text, marks } => {
-                let from = line.text.len();
-                line.text.push_str(text);
-                if let Some(style) = mark_style(marks, cx) {
-                    line.styles.push((from..line.text.len(), style));
-                }
-            }
-            Inline::HardBreak => line.text.push('\n'),
-            Inline::Unsupported => line.text.push_str(copy::UNSUPPORTED),
-        }
-    }
-    line
-}
-
-fn block_lines(block: &Block, depth: usize, out: &mut Vec<Line>, cx: &App) {
-    match block {
-        Block::Paragraph(inlines) | Block::Heading { inlines, .. } => {
-            out.push(inline_line(inlines, cx));
-        }
-        Block::List { ordered, items } => {
-            for (index, item) in items.iter().enumerate() {
-                let marker = if *ordered {
-                    format!("{}.", index + 1)
-                } else {
-                    "-".to_owned()
-                };
-                let mut inner = Vec::new();
-                for child in item {
-                    block_lines(child, depth + 1, &mut inner, cx);
-                }
-                let indent = " ".repeat(depth * 2);
-                for (line_index, line) in inner.into_iter().enumerate() {
-                    if line_index == 0 {
-                        out.push(line.prefixed(&format!("{indent}{marker} ")));
-                    } else {
-                        out.push(line.prefixed(&format!("{indent}  ")));
-                    }
-                }
-            }
-        }
-        Block::CodeBlock(code) => out.push(Line::plain(code.clone())),
-        Block::Unsupported => out.push(Line::plain(copy::UNSUPPORTED.to_owned())),
-    }
-}
-
-fn line_note(id: &str, line: Line) -> impl IntoElement {
-    if line.styles.is_empty() {
-        return note(id, Role::Paragraph, &line.text);
-    }
-    region(id, &line.text, Role::Paragraph)
-        .child(StyledText::new(SharedString::from(line.text.clone())).with_highlights(line.styles))
-}
-
-fn description(view: &DescriptionView, cx: &App) -> impl IntoElement {
-    let mut column = v_flex().gap_2();
-    match view {
-        DescriptionView::Empty => {
-            column = column.child(note(
-                "description-empty",
-                Role::Paragraph,
-                copy::NO_DESCRIPTION,
-            ));
-        }
-        DescriptionView::Blocks(blocks) => {
-            let mut lines = Vec::new();
-            for block in blocks {
-                block_lines(block, 0, &mut lines, cx);
-            }
-            for (index, line) in lines.into_iter().enumerate() {
-                column = column.child(line_note(&format!("description-line-{index}"), line));
-            }
-        }
-    }
-    region("description", strings::DESCRIPTION, Role::Document)
-        .text_color(cx.theme().foreground)
-        .child(column)
 }
 
 fn crumb_text(crumb: &CrumbView) -> String {
@@ -272,14 +134,8 @@ fn menu_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
     input.has_selection_focus(window, cx) && !input.focus_handle(cx).is_focused(window)
 }
 
-pub fn render(
-    pane: &PaneView,
-    field: &TitleField<'_>,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
-    let _scope = a11y::enter("pane");
-    let header = h_flex()
+fn header(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+    h_flex()
         .gap_2()
         .p_3()
         .child(
@@ -296,7 +152,17 @@ pub fn render(
                 },
             )),
         )
-        .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)));
+        .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)))
+}
+
+pub fn render(
+    pane: &PaneView,
+    field: &TitleField<'_>,
+    reveal: &Reveal,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let _scope = a11y::enter("pane");
     let mut main = v_flex().gap_3().child(title(pane, field, handle, cx));
     if let Some(text) = &pane.note {
         main = main.child(
@@ -321,11 +187,19 @@ pub fn render(
         }
         PaneBody::Shown {
             description: view,
+            lock_note,
             picker,
             properties,
             paragraphs,
         } => {
-            main = main.child(description(view, cx));
+            main = main.child(description::render(
+                view,
+                lock_note.as_deref(),
+                &pane.key,
+                reveal,
+                handle,
+                cx,
+            ));
             if !paragraphs.is_empty() {
                 main = main.child(issue_properties::paragraphs(paragraphs, cx));
             }
@@ -343,7 +217,8 @@ pub fn render(
             Role::Group,
         )
         .debug_selector(|| "pane-main".to_owned())
-        .overflow_y_scroll(),
+        .overflow_y_scroll()
+        .track_scroll(&reveal.scroll),
     );
     if let Some(side) = side {
         body = body.child(
@@ -373,6 +248,6 @@ pub fn render(
     .flex_col()
     .border_l_1()
     .border_color(cx.theme().border)
-    .child(header)
+    .child(header(pane, handle, cx))
     .child(body)
 }

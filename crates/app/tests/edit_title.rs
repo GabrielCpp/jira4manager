@@ -7,7 +7,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
-use support::{Ui, assert_no_token, assert_toast_clears_at_four_seconds};
+use support::{Ui, assert_no_token, assert_toast_clears_at_four_seconds, retype_title, save_title};
 
 mod support;
 
@@ -23,24 +23,11 @@ fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> (Ui<'c>, String) {
     (ui, title)
 }
 
-fn retype(ui: &mut Ui<'_>, text: &str) {
-    ui.press("ctrl-a backspace");
-    if !text.is_empty() {
-        ui.type_text(text);
-    }
-}
-
-fn save(ui: &mut Ui<'_>, text: &str) {
-    ui.click("pane-title");
-    retype(ui, text);
-    ui.press("enter");
-}
-
 fn held_save(cx: &mut TestAppContext) -> (FakeJira, Ui<'_>, Held) {
     let fake = FakeJira::mockup_world();
     let held = fake.hold_on(Call::EditIssue, KEY);
     let (mut ui, _) = opened(cx, &fake);
-    save(&mut ui, NEW);
+    save_title(&mut ui, NEW);
     (fake, ui, held)
 }
 
@@ -291,7 +278,7 @@ fn assert_a_low_press_on_a_status_runs_it(cx: &mut TestAppContext, message: bool
         .id;
     ui.click("pane-title");
     if message {
-        retype(&mut ui, "");
+        retype_title(&mut ui, "");
         ui.press("enter");
         assert!(ui.has("pane-title-required"));
     }
@@ -332,7 +319,7 @@ fn an_empty_enter_asks_for_a_title_until_typing_clears_it(cx: &mut TestAppContex
     let (mut ui, _) = opened(cx, &fake);
     ui.click("pane-title");
     for text in ["", "   "] {
-        retype(&mut ui, text);
+        retype_title(&mut ui, text);
 
         ui.press("enter");
 
@@ -374,7 +361,7 @@ fn a_changed_title_is_trimmed_sent_and_shown_after_a_relaunch(cx: &mut TestAppCo
     let fake = FakeJira::mockup_world();
     let (mut ui, _) = opened(cx, &fake);
 
-    save(&mut ui, &format!("  {NEW}  "));
+    save_title(&mut ui, &format!("  {NEW}  "));
 
     let sent = ui.rig.requests_of(Call::EditIssue);
     assert_eq!(sent.len(), 1);
@@ -402,7 +389,7 @@ fn a_pasted_line_break_is_dropped(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let (mut ui, _) = opened(cx, &fake);
     ui.click("pane-title");
-    retype(&mut ui, "");
+    retype_title(&mut ui, "");
     ui.cx
         .write_to_clipboard(ClipboardItem::new_string("Fix\r\nlogin\n".to_string()));
 
@@ -442,7 +429,7 @@ fn the_mark_and_the_lock_belong_to_the_edited_issue(cx: &mut TestAppContext) {
     assert!(!ui.has("pane-title-saving"));
     assert!(!ui.has("issue-CASE-4-saving"));
     let second = fake.hold_on(Call::EditIssue, "CASE-4");
-    save(&mut ui, "Second title");
+    save_title(&mut ui, "Second title");
     assert!(ui.has("issue-CASE-3-saving"));
     assert!(ui.has("issue-CASE-4-saving"));
 
@@ -510,7 +497,7 @@ fn a_refused_title_is_restored_with_jiras_words_in_a_four_second_toast(cx: &mut 
     let fake = FakeJira::mockup_world();
     let (mut ui, title) = opened(cx, &fake);
 
-    save(&mut ui, &"t".repeat(256));
+    save_title(&mut ui, &"t".repeat(256));
 
     assert_eq!(
         ui.message().unwrap(),
@@ -537,7 +524,7 @@ fn dismiss_clears_the_failure_toast_at_once(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     fake.fail_next(Call::EditIssue, JiraError::Unreachable);
     let (mut ui, _) = opened(cx, &fake);
-    save(&mut ui, NEW);
+    save_title(&mut ui, NEW);
     assert_eq!(
         ui.message().unwrap(),
         format!("{KEY} Summary not saved: no response from Jira.")
@@ -555,7 +542,7 @@ fn a_failed_read_back_shows_the_note_and_no_toast(cx: &mut TestAppContext) {
     fake.fail_next(Call::ReadSummary, JiraError::Unreachable);
     let (mut ui, _) = opened(cx, &fake);
 
-    save(&mut ui, NEW);
+    save_title(&mut ui, NEW);
 
     let note = ui.node("pane-title-note");
     assert_eq!(note.role, Role::Status);

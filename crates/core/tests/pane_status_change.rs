@@ -4,7 +4,7 @@ mod support;
 
 use std::time::Duration;
 
-use adf::{Block, DescriptionView, Inline, Marks, Style};
+use adf::{Block, Description, DescriptionView, Held as HeldKind, Inline, Link, Marks, Style};
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
@@ -225,46 +225,52 @@ fn rich_descriptions_reach_the_snapshot_as_the_converter_reads_them() {
     scenarios::with_rich_description(&jira, "CASE-3", doc);
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
-    let expected = DescriptionView::Blocks(vec![
-        Block::Heading {
-            level: 2,
-            inlines: vec![Inline::Text {
-                text: "Plan".to_string(),
-                marks: Marks {
-                    styles: vec![Style::Strong],
-                    link: None,
-                },
-            }],
-        },
-        Block::List {
-            ordered: false,
-            items: vec![vec![
+    let expected = DescriptionView::Shown(Description {
+        blocks: vec![
+            Block::Heading {
+                level: 2,
+                inlines: vec![Inline::Text {
+                    text: "Plan".to_string(),
+                    marks: Marks {
+                        styles: vec![Style::Strong],
+                        link: None,
+                    },
+                }],
+            },
+            Block::BulletList(vec![vec![
                 plain("outer"),
-                Block::List {
-                    ordered: true,
+                Block::OrderedList {
+                    start: 1,
                     items: vec![vec![plain("inner")]],
                 },
-            ]],
-        },
-        Block::CodeBlock("let a = 1;".to_string()),
-        Block::Paragraph(vec![
-            Inline::plain("see ".to_string()),
-            Inline::Text {
-                text: "the docs".to_string(),
-                marks: Marks {
-                    styles: Vec::new(),
-                    link: Some("https://example.test".to_string()),
-                },
+            ]]),
+            Block::CodeBlock {
+                language: None,
+                text: "let a = 1;".to_string(),
             },
-            Inline::HardBreak,
-            Inline::Unsupported,
-        ]),
-    ]);
+            Block::Paragraph(vec![
+                Inline::plain("see ".to_string()),
+                Inline::Text {
+                    text: "the docs".to_string(),
+                    marks: Marks {
+                        styles: Vec::new(),
+                        link: Some(Link {
+                            href: "https://example.test".to_string(),
+                            web: true,
+                        }),
+                    },
+                },
+                Inline::HardBreak,
+                Inline::Placeholder("Emoji".to_string()),
+            ]),
+        ],
+        held: vec![HeldKind::Kind("Emoji".to_string())],
+    });
     assert_eq!(description(&harness), expected);
 }
 
 #[test]
-fn unsupported_nodes_show_in_place_and_empty_descriptions_are_empty() {
+fn unsupported_nodes_hold_their_place_and_empty_descriptions_are_empty() {
     let jira = FakeJira::mockup_world();
     let doc = document(&[
         json!({"type": "table", "content": []}),
@@ -282,12 +288,24 @@ fn unsupported_nodes_show_in_place_and_empty_descriptions_are_empty() {
     scenarios::with_no_description(&jira, "CASE-1");
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
-    let mut expected = vec![Block::Unsupported; 5];
-    expected.push(Block::Paragraph(vec![
-        Inline::plain("hi ".to_string()),
-        Inline::Unsupported,
-    ]));
-    assert_eq!(description(&harness), DescriptionView::Blocks(expected));
+    let hidden = |name: &str| Block::Placeholder(name.to_string());
+    let expected = DescriptionView::Shown(Description {
+        blocks: vec![
+            hidden("Table"),
+            hidden("Panel"),
+            Block::Quote(Vec::new()),
+            hidden("Image"),
+            Block::Rule,
+            Block::Paragraph(vec![
+                Inline::plain("hi ".to_string()),
+                Inline::Mention("@".to_string()),
+            ]),
+        ],
+        held: ["Table", "Panel", "Image"]
+            .map(|name| HeldKind::Kind(name.to_string()))
+            .to_vec(),
+    });
+    assert_eq!(description(&harness), expected);
     select(&harness, "CASE-5");
     assert_eq!(description(&harness), DescriptionView::Empty);
     select(&harness, "CASE-1");
@@ -308,7 +326,10 @@ fn the_pane_is_read_only_and_sends_only_reads() {
     select(&harness, "CASE-3");
     assert_eq!(
         description(&harness),
-        DescriptionView::Blocks(vec![Block::Unsupported])
+        DescriptionView::Shown(Description {
+            blocks: vec![Block::Placeholder("Table".to_string())],
+            held: vec![HeldKind::Kind("Table".to_string())],
+        })
     );
     select(&harness, "CASE-4");
     assert_eq!(description(&harness), DescriptionView::Empty);

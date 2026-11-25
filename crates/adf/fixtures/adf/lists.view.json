@@ -1,1 +1,1 @@
-{"Blocks":[{"List":{"ordered":false,"items":[[{"Paragraph":[{"Text":"first"}]},{"List":{"ordered":true,"items":[[{"Paragraph":[{"Text":"nested"}]}]]}}]]}}]}
+{"Blocks":[{"BulletList":[[{"Paragraph":[{"Text":"first"}]},{"OrderedList":{"start":1,"items":[[{"Paragraph":[{"Text":"nested"}]}]]}}]]}]}

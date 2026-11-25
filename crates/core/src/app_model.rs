@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use adf::to_view;
+use adf::{DescriptionView, is_web_address, to_view};
 use jira_api::{
     Board, CreateField, Created, Credentials, IssueDetail, IssueEdit, IssueQuery, IssueRow,
     IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself, NewIssue, Project, Site,
@@ -992,6 +992,7 @@ impl AppModel {
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
+            Intent::OpenLink { url } => self.open_link(url),
             Intent::BrowserFailed { url } => self.browser_failed(&url),
             Intent::DismissMessage => {
                 self.messages.clear();
@@ -1161,8 +1162,13 @@ impl AppModel {
                 if !pane.status_confirmed {
                     pane.status = detail.fields.status.clone();
                 }
+                let description = to_view(detail.fields.description.as_ref());
                 pane.read = ReadState::Done(Box::new(Loaded {
-                    description: to_view(detail.fields.description.as_ref()),
+                    lock_note: match &description {
+                        DescriptionView::Empty => None,
+                        DescriptionView::Shown(shown) => copy::lock_note(&shown.held),
+                    },
+                    description,
                     screen: EditScreen::read(&detail),
                     title_editable: detail
                         .editmeta
@@ -1366,6 +1372,13 @@ impl AppModel {
         vec![Cmd::OpenUrl(session.site.url(&format!("/browse/{key}")))]
     }
 
+    fn open_link(&self, url: String) -> Vec<Cmd> {
+        if self.session.is_none() || self.place != Place::Main || !is_web_address(&url) {
+            return Vec::new();
+        }
+        vec![Cmd::OpenUrl(url)]
+    }
+
     fn status_read(
         &mut self,
         epoch: u64,
@@ -1493,6 +1506,7 @@ impl AppModel {
             ReadState::Failed(text) => PaneBody::Failed(text.clone()),
             ReadState::Done(loaded) => PaneBody::Shown {
                 description: loaded.description.clone(),
+                lock_note: loaded.lock_note.clone(),
                 properties: self.properties_view(pane, &loaded.screen),
                 paragraphs: properties::paragraph_views(pane, &loaded.screen),
                 picker: match &pane.picker {

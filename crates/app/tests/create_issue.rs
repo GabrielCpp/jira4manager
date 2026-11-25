@@ -352,7 +352,7 @@ fn the_pane_draws_the_bold_the_description_carried(cx: &mut TestAppContext) {
     ui.press("ctrl-enter");
     ui.click("message-open");
     assert!(ui.has("description"));
-    assert_eq!(ui.label("description-line-0"), "Plan");
+    assert_eq!(ui.label("description-block-0"), "Plan");
 }
 
 #[gpui::test]
@@ -364,7 +364,7 @@ fn the_pane_shows_bold_words_without_their_markers(cx: &mut TestAppContext) {
     ui.type_text("Ship **now**");
     ui.press("ctrl-enter");
     ui.click("message-open");
-    assert_eq!(ui.label("description-line-0"), "Ship now");
+    assert_eq!(ui.label("description-block-0"), "Ship now");
 }
 
 #[gpui::test]

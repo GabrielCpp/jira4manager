@@ -184,9 +184,10 @@ fn an_html_block_is_kept_as_literal_text() {
 fn a_description_in_the_subset_is_drawn_as_that_heading_phrase_and_list() {
     let converted = from_markdown("# Plan\n\nShip **now**\n\n- one\n- two").unwrap();
 
-    let DescriptionView::Blocks(blocks) = to_view(Some(&converted)) else {
+    let DescriptionView::Shown(shown) = to_view(Some(&converted)) else {
         panic!("expected blocks");
     };
+    let blocks = &shown.blocks;
     assert_eq!(
         blocks[0],
         Block::Heading {
@@ -203,5 +204,5 @@ fn a_description_in_the_subset_is_drawn_as_that_heading_phrase_and_list() {
     };
     assert_eq!(text, "now");
     assert!(marks.has(Style::Strong));
-    assert!(matches!(&blocks[2], Block::List { ordered: false, items } if items.len() == 2));
+    assert!(matches!(&blocks[2], Block::BulletList(items) if items.len() == 2));
 }

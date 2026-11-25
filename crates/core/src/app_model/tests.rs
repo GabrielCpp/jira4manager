@@ -1719,6 +1719,52 @@ fn a_failed_read_shows_the_failure_line_and_retry_loads_again() {
     );
 }
 
+fn open_link(model: &mut AppModel, url: &str) -> Vec<Cmd> {
+    model.update(Msg::Intent(Intent::OpenLink {
+        url: url.to_string(),
+    }))
+}
+
+#[test]
+fn a_web_link_opens_the_address_as_written() {
+    let mut model = mixed();
+    for url in [
+        "https://example.com/runbook",
+        "HTTPS://example.com/upper",
+        "http://example.com/plain",
+    ] {
+        let cmds = open_link(&mut model, url);
+        let [Cmd::OpenUrl(opened)] = cmds.as_slice() else {
+            panic!("expected one open for {url}");
+        };
+        assert_eq!(opened, url);
+    }
+}
+
+#[test]
+fn a_link_of_any_other_scheme_opens_nothing_and_says_nothing() {
+    let mut model = mixed();
+    for url in [
+        "mailto:team@example.com",
+        "ftp://example.com/file",
+        "javascript:alert(1)",
+        "/browse/CASE-1",
+        "example.com/runbook",
+        "",
+    ] {
+        let cmds = open_link(&mut model, url);
+        assert!(cmds.is_empty(), "{url:?}");
+        assert!(model.snapshot().message.is_none(), "{url:?}");
+    }
+}
+
+#[test]
+fn a_link_opens_nothing_before_sign_in() {
+    let mut model = AppModel::new(None);
+    let cmds = open_link(&mut model, "https://example.com/runbook");
+    assert!(cmds.is_empty());
+}
+
 #[test]
 fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_replaces_it() {
     let mut model = mixed();

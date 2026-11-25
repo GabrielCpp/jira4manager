@@ -15,6 +15,7 @@ pub enum ReadState {
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub description: DescriptionView,
+    pub lock_note: Option<String>,
     pub screen: Screen,
     pub title_editable: bool,
 }

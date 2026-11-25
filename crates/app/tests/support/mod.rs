@@ -1005,6 +1005,26 @@ impl Ui<'_> {
     }
 }
 
+pub fn description_nodes(ui: &mut Ui<'_>) -> Vec<Node> {
+    ui.within("description")
+        .into_iter()
+        .filter(|node| node.id != "description")
+        .collect()
+}
+
+pub fn retype_title(ui: &mut Ui<'_>, text: &str) {
+    ui.press("ctrl-a backspace");
+    if !text.is_empty() {
+        ui.type_text(text);
+    }
+}
+
+pub fn save_title(ui: &mut Ui<'_>, text: &str) {
+    ui.click("pane-title");
+    retype_title(ui, text);
+    ui.press("enter");
+}
+
 pub fn stored_issue(fake: &FakeJira, key: &str) -> serde_json::Value {
     fake.with_world(|world| world.read_issue(key, None, None))
         .unwrap_or_else(|refusal| panic!("{key} is not stored: {refusal:?}"))

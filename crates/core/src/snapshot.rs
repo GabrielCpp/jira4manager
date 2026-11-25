@@ -418,6 +418,7 @@ pub enum PaneBody {
     Failed(String),
     Shown {
         description: DescriptionView,
+        lock_note: Option<String>,
         picker: PickerView,
         properties: PropertiesView,
         paragraphs: Vec<ParagraphView>,
@@ -552,6 +553,9 @@ pub enum Intent {
     },
     OpenInBrowser {
         key: String,
+    },
+    OpenLink {
+        url: String,
     },
     BrowserFailed {
         url: String,
