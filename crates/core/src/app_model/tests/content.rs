@@ -629,6 +629,7 @@ fn a_204_reads_the_field_back_and_jiras_content_wins_with_the_row_reading_now() 
         block(&model, DESCRIPTION).control,
         ContentControl::Saving { add: false }
     );
+    model.set_now(NOW + 45);
 
     read_back(
         &mut model,
