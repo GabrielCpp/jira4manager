@@ -71,7 +71,7 @@ The filter bar sends no request. Picker values and counts come from the loaded r
 | Other user field picker, typing | `GET /rest/api/3/user/search?query=<text>&maxResults=50` | People on the site. Jira can still refuse one when the field is limited to some groups. |
 | Labels picker, typing | `GET /rest/api/3/label?query=<text>&maxResults=50` | Matching labels. A new string becomes a new label when saved. UNCONFIRMED: implicit creation and the no-spaces rule. |
 | Select, multi-select, priority, components, versions | none | The options come from `allowedValues` in the issue's `editmeta`. |
-| Epic picker | none | The project's open epics, from the epic list already loaded. |
+| Epic picker, once per open | `POST /rest/api/3/search/jql` with `jql: project = {key} AND issuetype in (<epic type ids>) AND statusCategory != Done ORDER BY key ASC`, paged. When the project open could not read the issue types, `GET /rest/api/3/issue/createmeta/{key}/issuetypes` comes first. | The project's open epics. Typing narrows them locally. |
 | Sprint picker | none | The board's active and future sprints, from project configuration. |
 
 Writes from the detail pane:
