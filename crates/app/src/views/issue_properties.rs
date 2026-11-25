@@ -55,6 +55,15 @@ fn row_id(row: &PropertyRow) -> String {
     format!("prop-{}", row.id)
 }
 
+fn spoken(row: &PropertyRow) -> String {
+    let value = shown(&row.value);
+    let value = match &row.mark {
+        Some(mark) => format!("{value}, {mark}"),
+        None => value,
+    };
+    copy::property_label(&row.name, &value)
+}
+
 fn lock(row: &PropertyRow, key: &str, handle: &Rc<CoreHandle>) -> Div {
     let label = copy::locked_label(&row.name, &shown(&row.value));
     div().overflow_hidden().child(
@@ -85,6 +94,19 @@ fn chips(id: &str, texts: &[String], cx: &App) -> Div {
 }
 
 fn drawn(row: &PropertyRow, cx: &App) -> AnyElement {
+    let value = unmarked(row, cx);
+    let Some(mark) = &row.mark else {
+        return value;
+    };
+    h_flex()
+        .min_w_0()
+        .gap_2()
+        .child(div().min_w_0().child(value))
+        .child(chip(&format!("{}-mark", row_id(row)), mark, cx).flex_none())
+        .into_any_element()
+}
+
+fn unmarked(row: &PropertyRow, cx: &App) -> AnyElement {
     let id = row_id(row);
     let muted = cx.theme().muted_foreground;
     let line = |text: &str| {
@@ -124,7 +146,7 @@ fn pressable(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Btn {
-    let mut label = copy::property_label(&row.name, &shown(&row.value));
+    let mut label = spoken(row);
     if row.control == PropertyControl::Saving {
         label = copy::saving_label(&label);
     }
@@ -234,7 +256,7 @@ fn property(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
-    let label = copy::property_label(&row.name, &shown(&row.value));
+    let label = spoken(row);
     let selector = row_id(row);
     let line = h_flex()
         .gap_2()

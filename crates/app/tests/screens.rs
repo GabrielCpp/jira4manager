@@ -16,11 +16,11 @@ use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{danger_text, highlight_ring, quiet_text, ring_color, selected_tint};
 use j4m_core::snapshot::{IssuesState, Lead, PaneBody, PickerView, Screen, Tab};
 use j4m_core::{Intent, Snapshot};
-use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios};
+use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 25] = [
+const STATES: [&str; 32] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -46,6 +46,13 @@ const STATES: [&str; 25] = [
     "property-invalid",
     "property-saving",
     "property-reread",
+    "sprint-list",
+    "sprint-loading",
+    "sprint-failed",
+    "sprint-no-board",
+    "sprint-saving",
+    "sprint-reread",
+    "sprint-toast",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -258,6 +265,39 @@ fn edit_property(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn move_sprint(rig: &support::Rig, state: &str) -> Option<Held> {
+    let key = "CASE-2".to_owned();
+    rig.jira.with_world(|world| {
+        world
+            .move_to_sprint("14", &json!({"issues": [key]}))
+            .unwrap();
+    });
+    rig.handle.send(Intent::SelectIssue { key });
+    rig.quiet();
+    let held = match state {
+        "sprint-loading" => Some(rig.hold(Call::Sprints)),
+        "sprint-saving" => Some(rig.hold(Call::MoveToSprint)),
+        _ => None,
+    };
+    match state {
+        "sprint-failed" => rig.jira.refuse_next(Call::Sprints, 500),
+        "sprint-no-board" => rig
+            .jira
+            .fail_next(Call::Sprints, status_400(&["No sprints here."], &[])),
+        "sprint-reread" => rig.jira.refuse_next(Call::ReadContent, 503),
+        _ => {}
+    }
+    rig.handle.send(Intent::OpenLead { lead: Lead::Sprint });
+    rig.quiet();
+    if matches!(state, "sprint-saving" | "sprint-reread" | "sprint-toast") {
+        rig.handle.send(Intent::ChoosePropertyRow {
+            token: "15".to_owned(),
+        });
+        rig.quiet();
+    }
+    held
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -289,6 +329,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("property-") {
         return edit_property(rig, state);
+    }
+    if state.starts_with("sprint-") {
+        return move_sprint(rig, state);
     }
     let key = first_row(&rig.handle.latest());
     if state == "locked-description" {

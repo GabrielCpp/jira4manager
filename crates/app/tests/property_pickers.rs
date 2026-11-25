@@ -9,8 +9,9 @@ use jira_api::fake::{Call, FakeJira, status_400};
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen};
 use support::{
-    LIST_SEARCH, TOKEN, Ui, edit_stored, list_labels, none, open_property, opened_issue, pick_row,
-    retype_line, screen_field, stored_field, ticked_labels, value_button,
+    LIST_SEARCH, TOKEN, Ui, assert_list_closed, click_row, edit_stored, highlighted_row,
+    list_labels, none, nothing, open_property, opened_issue, pick_row, retype_line, screen_field,
+    stored_field, ticked_labels, value_button,
 };
 
 mod support;
@@ -45,10 +46,6 @@ fn names(ui: &mut Ui<'_>) -> Vec<String> {
         .collect()
 }
 
-fn nothing(ui: &mut Ui<'_>) -> Option<String> {
-    ui.find("prop-list-nothing").map(|node| node.label)
-}
-
 fn reads(ui: &Ui<'_>, call: Call) -> Vec<(String, String)> {
     ui.rig
         .requests_of(call)
@@ -62,20 +59,6 @@ fn details(ui: &Ui<'_>, call: Call) -> Vec<String> {
         .into_iter()
         .map(|(_, detail)| detail)
         .collect()
-}
-
-fn assert_list_closed(ui: &mut Ui<'_>) {
-    assert!(!ui.has(LIST_SEARCH));
-    none(list_labels(ui));
-}
-
-fn click_row(ui: &mut Ui<'_>, label: &str) {
-    let id = support::list_rows(ui)
-        .into_iter()
-        .find(|row| row.label == label)
-        .unwrap_or_else(|| panic!("no row {label}"))
-        .id;
-    ui.pointer_click_id(&id);
 }
 
 #[gpui::test]
@@ -1137,10 +1120,6 @@ fn try_again_leaves_the_keyboard_in_the_search_box(cx: &mut TestAppContext) {
         assert_search_holds_the_keyboard(&mut ui, KEY, &at);
         ui.press("escape");
     }
-}
-
-fn highlighted_row(ui: &mut Ui<'_>) -> Option<String> {
-    ui.node("prop-list-options").active_descendant
 }
 
 #[gpui::test]

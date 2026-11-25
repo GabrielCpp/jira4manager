@@ -12,10 +12,10 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use serde_json::{Value, json};
 use support::{
-    EMAIL, LIST_SEARCH, TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds,
-    edit_stored, line_input, list_labels, none, open_pill, open_property, opened_issue, pick_row,
-    retype_line, reveal_empty_fields, save_line, screen_field, stored_field, tick_value,
-    value_button,
+    EMAIL, LIST_SEARCH, TOKEN, Ui, assert_marked, assert_no_token, assert_saving, assert_settled,
+    assert_toast_clears_at_four_seconds, assert_unmarked, edit_stored, line_input, list_labels,
+    marked, none, open_pill, open_property, opened_issue, pick_row, retype_line,
+    reveal_empty_fields, save_line, screen_field, stored_field, tick_value, value_button,
 };
 
 mod support;
@@ -62,35 +62,6 @@ fn pick_person(ui: &mut Ui<'_>, field: &str, typed: &str, account: &str) {
 
 fn value(ui: &mut Ui<'_>, field: &str) -> String {
     ui.label(&value_button(field))
-}
-
-fn assert_saving(ui: &mut Ui<'_>, field: &str, shown: &str) {
-    let node = ui.node(&value_button(field));
-    assert_eq!(node.label, copy::saving_label(shown));
-    assert!(node.handler.is_none(), "{shown} can be pressed");
-}
-
-fn assert_settled(ui: &mut Ui<'_>, field: &str, shown: &str) {
-    let node = ui.node(&value_button(field));
-    assert_eq!(node.label, shown);
-    assert!(node.handler.is_some(), "{shown} cannot be pressed");
-}
-
-fn marked(ui: &mut Ui<'_>, key: &str) -> bool {
-    ui.has(&format!("issue-{key}-saving"))
-}
-
-fn assert_marked(ui: &mut Ui<'_>, key: &str) {
-    for id in [format!("issue-{key}-saving"), "pane-saving".to_owned()] {
-        let node = ui.node(&id);
-        assert_eq!(node.role, Role::Status, "{id}");
-        assert_eq!(node.label, strings::SAVING, "{id}");
-    }
-}
-
-fn assert_unmarked(ui: &mut Ui<'_>, key: &str) {
-    assert!(!marked(ui, key), "{key} still shows the mark");
-    assert!(!ui.has("pane-saving"));
 }
 
 fn row_parts(ui: &mut Ui<'_>, key: &str) -> Vec<NodeText> {

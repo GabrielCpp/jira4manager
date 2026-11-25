@@ -1442,6 +1442,57 @@ pub fn pick_row(ui: &mut Ui<'_>, label: &str) {
     ui.click(&id);
 }
 
+pub fn assert_saving(ui: &mut Ui<'_>, field: &str, shown: &str) {
+    let node = ui.node(&value_button(field));
+    assert_eq!(node.label, j4m_core::copy::saving_label(shown));
+    assert!(node.handler.is_none(), "{shown} can be pressed");
+}
+
+pub fn assert_settled(ui: &mut Ui<'_>, field: &str, shown: &str) {
+    let node = ui.node(&value_button(field));
+    assert_eq!(node.label, shown);
+    assert!(node.handler.is_some(), "{shown} cannot be pressed");
+}
+
+pub fn marked(ui: &mut Ui<'_>, key: &str) -> bool {
+    ui.has(&format!("issue-{key}-saving"))
+}
+
+pub fn assert_marked(ui: &mut Ui<'_>, key: &str) {
+    for id in [format!("issue-{key}-saving"), "pane-saving".to_owned()] {
+        let node = ui.node(&id);
+        assert_eq!(node.role, Role::Status, "{id}");
+        assert_eq!(node.label, strings::SAVING, "{id}");
+    }
+}
+
+pub fn assert_unmarked(ui: &mut Ui<'_>, key: &str) {
+    assert!(!marked(ui, key), "{key} still shows the mark");
+    assert!(!ui.has("pane-saving"));
+}
+
+pub fn nothing(ui: &mut Ui<'_>) -> Option<String> {
+    ui.find("prop-list-nothing").map(|node| node.label)
+}
+
+pub fn assert_list_closed(ui: &mut Ui<'_>) {
+    assert!(!ui.has(LIST_SEARCH));
+    none(list_labels(ui));
+}
+
+pub fn click_row(ui: &mut Ui<'_>, label: &str) {
+    let id = list_rows(ui)
+        .into_iter()
+        .find(|row| row.label == label)
+        .unwrap_or_else(|| panic!("no row {label}"))
+        .id;
+    ui.pointer_click_id(&id);
+}
+
+pub fn highlighted_row(ui: &mut Ui<'_>) -> Option<String> {
+    ui.node("prop-list-options").active_descendant
+}
+
 pub fn retype_line(ui: &mut Ui<'_>, text: &str) {
     ui.press("ctrl-a cmd-a backspace");
     if !text.is_empty() {
