@@ -4,7 +4,7 @@ mod support;
 
 use adf::{from_markdown, from_markdown_over, to_markdown};
 use serde_json::{Value, json};
-use support::{doc, paragraph, text};
+use support::{doc, hard_break, item, paragraph, text, without_ids};
 
 fn blank() -> Value {
     json!({ "type": "paragraph" })
@@ -12,10 +12,6 @@ fn blank() -> Value {
 
 fn word(value: &str) -> Value {
     paragraph(&json!([text(value)]))
-}
-
-fn item(blocks: &Value) -> Value {
-    json!({ "type": "listItem", "content": blocks })
 }
 
 fn bullets(items: &Value) -> Value {
@@ -298,4 +294,52 @@ fn mentions_of_one_account_each_keep_their_own_attributes() {
     let sent = edited(&opened, "end", "finish");
 
     assert_eq!(sent, replaced(&opened, "end", "finish"));
+}
+
+fn assert_merge_keeps_what_was_typed(opened: &str, typed: &str) {
+    let opened = from_markdown(opened).unwrap();
+    assert_eq!(
+        without_ids(from_markdown_over(typed, Some(&opened)).unwrap()),
+        without_ids(from_markdown(typed).unwrap()),
+        "{typed:?}"
+    );
+}
+
+#[test]
+fn text_typed_after_a_nested_task_list_is_sent() {
+    let opened = from_markdown("- [ ] Parent\n  - [ ] Child").unwrap();
+    let typed = "- [ ] Parent\n  - [ ] Child\n\n  Also tell billing";
+
+    let sent = from_markdown_over(typed, Some(&opened)).unwrap();
+
+    assert_eq!(
+        sent["content"][0]["content"][0]["content"],
+        json!([text("Parent"), hard_break(), text("Also tell billing")])
+    );
+}
+
+#[test]
+fn no_line_of_a_task_item_is_lost_around_its_nested_lists() {
+    for (opened, appended) in [
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  Also tell billing"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  ```\n  code\n  ```"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  ![chart](u)"),
+        ("- [ ] Parent\n  - [ ] Child", "\n\n  - plain item"),
+        ("- [ ] a\n  - [ ] c", "\n\n  d\n\n  - [ ] e\n\n  f"),
+        ("- [ ] a\n  - [ ] c\n  - [ ] e", "\n\n  f"),
+        ("- [ ] a\n  - [ ] b\n    - [ ] c", "\n\n    after b"),
+        ("- [ ] a\n  - [ ] b\n    - [ ] c", "\n\n  after a"),
+        ("- [ ]\n  - [ ] Child", "\n\n  after"),
+        ("- [ ] a\n- [ ] z", "\n- - [ ] child"),
+    ] {
+        assert_merge_keeps_what_was_typed(opened, &format!("{opened}{appended}"));
+    }
+    assert_merge_keeps_what_was_typed(
+        "> - [ ] Parent\n>   - [ ] Child",
+        "> - [ ] Parent\n>   - [ ] Child\n>\n>   Also tell billing",
+    );
+    assert_merge_keeps_what_was_typed(
+        "- item\n\n  - [ ] Parent\n    - [ ] Child",
+        "- item\n\n  - [ ] Parent\n    - [ ] Child\n\n    Also tell billing",
+    );
 }
