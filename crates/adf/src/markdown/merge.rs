@@ -3,6 +3,7 @@ use std::collections::{HashSet, VecDeque};
 use serde_json::Value;
 
 use super::read::Parsed;
+use super::source_lines;
 use super::write::{Written, render};
 use crate::node::{children, kind};
 
@@ -22,7 +23,7 @@ struct Texts<'a> {
 pub(super) fn over(parsed: Vec<Parsed>, opened: &[Value], text: &str) -> Vec<Value> {
     let rendered = render(opened);
     let texts = Texts {
-        new: text.lines().collect(),
+        new: source_lines(text).collect(),
         old: rendered.lines,
     };
     let mut content = merged(parsed, opened, &rendered.written, &texts);

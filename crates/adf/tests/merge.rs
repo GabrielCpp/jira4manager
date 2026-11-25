@@ -343,3 +343,58 @@ fn no_line_of_a_task_item_is_lost_around_its_nested_lists() {
         "- item\n\n  - [ ] Parent\n    - [ ] Child\n\n    Also tell billing",
     );
 }
+
+fn coded(code: &str) -> Value {
+    json!({ "type": "codeBlock", "content": [text(code)] })
+}
+
+fn after_code(code: &Value, last: &str) -> Value {
+    let task = json!({ "type": "taskList", "attrs": { "localId": "l" }, "content": [
+        { "type": "taskItem", "attrs": { "localId": "t", "state": "DONE" }, "content": [text("done")] }
+    ] });
+    doc(&json!([code, task, word(last)]))
+}
+
+#[test]
+fn a_change_elsewhere_keeps_a_code_block_with_returns_and_what_follows_it() {
+    let codes = [
+        "one\r\ntwo",
+        "one\rtwo",
+        "one\r\rtwo",
+        "one\r\r\ntwo",
+        "end\r",
+        "\r\n",
+        "```\r```",
+    ];
+    for code in codes {
+        let places = [
+            coded(code),
+            json!({ "type": "blockquote", "content": [coded(code)] }),
+            bullets(&json!([item(&json!([word("a"), coded(code)]))])),
+        ];
+        for place in places {
+            let opened = after_code(&place, "last");
+
+            let sent = edited(&opened, "last", "changed");
+
+            assert_eq!(sent, after_code(&place, "changed"), "{code:?}");
+        }
+    }
+}
+
+#[test]
+fn typed_returns_end_lines_as_newlines_do() {
+    let typed = [
+        "one\n\n- two\n- three",
+        "```\ncode\n```\n\nsee ![a picture](https://x.test/p.png)\nnow",
+        "[unused]: https://x.test\n\n| a |\n| - |\n| b |",
+        "> <div>\n> raw\n> </div>\n\nafter",
+    ];
+    for text in typed {
+        for ending in ["\r", "\r\n"] {
+            let sent = from_markdown(&text.replace('\n', ending));
+
+            assert_eq!(sent, from_markdown(text), "{text:?} with {ending:?}");
+        }
+    }
+}

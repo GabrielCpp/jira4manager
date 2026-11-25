@@ -5,6 +5,7 @@ use comrak::nodes::{AstNode, ListType, NodeList, NodeValue};
 use comrak::{Arena, Options, parse_document};
 use serde_json::{Value, json};
 
+use super::source_lines;
 use crate::node::{children, kind, mention_name, own_text, text_attribute};
 
 const MENTION_SCHEME: &str = "accountId:";
@@ -79,7 +80,7 @@ pub(super) fn parse(text: &str, opened: &Opened) -> (Vec<Parsed>, String) {
 }
 
 fn set_apart(text: &str, kept: &[usize]) -> String {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = source_lines(text).collect();
     let mut out = Vec::new();
     for (at, line) in lines.iter().enumerate() {
         out.push((*line).to_owned());
@@ -104,7 +105,7 @@ fn read_once(text: &str, opened: &Opened) -> Vec<Parsed> {
     let arena = Arena::new();
     let root = parse_document(&arena, text, &options);
     let mut reader = Reader {
-        lines: text.lines().collect(),
+        lines: source_lines(text).collect(),
         opened,
         used: HashSet::new(),
         ids: 0,
@@ -132,7 +133,7 @@ fn dropped_lines(text: &str) -> Vec<Vec<usize>> {
         }
     }
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (at, line) in text.lines().enumerate() {
+    for (at, line) in source_lines(text).enumerate() {
         if covered.contains(&at) || unprefixed(line).trim().is_empty() {
             continue;
         }
@@ -176,7 +177,7 @@ fn unprefixed(line: &str) -> &str {
 }
 
 fn rewrite(text: &str, lines: &[usize], change: impl Fn(&str) -> String) -> String {
-    text.lines()
+    source_lines(text)
         .enumerate()
         .map(|(at, line)| {
             if !lines.contains(&at) {

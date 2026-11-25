@@ -35,6 +35,11 @@ pub fn from_markdown_over(text: &str, opened: Option<&Value>) -> Option<Value> {
     Some(json!({ "type": "doc", "version": 1, "content": content }))
 }
 
+fn source_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
+}
+
 fn start_no_item_with_a_list(node: &mut Value) {
     let item = crate::node::kind(node) == "listItem";
     let Some(content) = node.get_mut("content").and_then(Value::as_array_mut) else {

@@ -3,6 +3,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::inline::{self, Place};
+use super::source_lines;
 use crate::node::{attribute, children, kind, own_text, text_attribute};
 use crate::view::{DescriptionView, to_view};
 
@@ -255,7 +256,7 @@ fn code(node: &Value) -> Vec<String> {
     let fence = fence_letter.to_string().repeat((longest + 1).max(3));
     let mut lines = vec![format!("{fence}{}", inline::verbatim(language))];
     if !children(node).is_empty() {
-        lines.extend(text.split('\n').map(str::to_owned));
+        lines.extend(source_lines(&text).map(str::to_owned));
     }
     lines.push(fence);
     lines
