@@ -274,6 +274,27 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     exit 1
   fi
 
+  sprint_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds prop-customfield_10000-value)" || exit 1
+  read -r sprint_x sprint_y <<<"$sprint_at"
+  timeout 20 "${xdo[@]}" mousemove "$sprint_x" "$sprint_y" click 1
+  sleep 2
+  shot 02o3-sprint-open
+  timeout 20 "${xdo[@]}" key Down Down Return
+  sprinted=""
+  for _ in $(seq 1 50); do
+    sprinted="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-10?fields=customfield_10000")"
+    if printf '%s' "$sprinted" | grep -q '"name":"Sprint 15"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02o4-sprint-moved
+  if ! printf '%s' "$sprinted" | grep -q '"name":"Sprint 15"'; then
+    echo "the fake does not hold CASE-10 in Sprint 15: $sprinted" >&2
+    exit 1
+  fi
+
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   timeout 20 "${xdo[@]}" key slash
