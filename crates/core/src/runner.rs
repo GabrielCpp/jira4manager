@@ -170,8 +170,8 @@ impl Core {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
             while let Ok(msg) = inbox.recv().await {
-                let cmds = model.update(msg);
                 model.set_now(executor.ports.clock.now_unix());
+                let cmds = model.update(msg);
                 let snapshot = model.snapshot();
                 if snapshot != last {
                     *published.lock().unwrap_or_else(PoisonError::into_inner) = snapshot.clone();

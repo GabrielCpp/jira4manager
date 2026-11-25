@@ -144,6 +144,18 @@ fn the_title_jira_kept_replaces_the_sent_one_and_the_row_ages_from_the_204() {
 }
 
 #[test]
+fn a_row_confirmed_after_a_minute_of_waits_reads_now() {
+    let harness = ready();
+    fail_times(&harness, Call::EditIssue, 2, &rate_limited(Some(30)));
+
+    save(&harness, KEY, NEW);
+
+    assert_waits(&harness, Call::EditIssue, 30, 1);
+    assert_waits_then_saved(&harness, Call::EditIssue, 30, 2);
+    assert_eq!(row(&harness).age, "now");
+}
+
+#[test]
 fn a_429_on_the_edit_waits_longer_each_time_and_then_confirms() {
     let harness = ready();
     fail_times(&harness, Call::EditIssue, 2, &rate_limited(Some(1)));
