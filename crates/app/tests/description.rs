@@ -570,6 +570,29 @@ fn inline_nodes_stay_in_their_sentence_without_a_browser_control(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn the_lock_note_starts_on_the_heading_line_at_every_pane_width(cx: &mut TestAppContext) {
+    let mut ui = showing(cx, "panel_table_image");
+    for width in [1040., 1280., 1920.] {
+        ui.resize(width, 720.);
+        let heading = ui.bounds("description-heading");
+        let note = ui.bounds(LOCK);
+        let open = ui.bounds(LOCK_OPEN);
+        let main = ui.bounds("pane-main");
+        assert!(
+            note.top() < heading.bottom() && note.left() >= heading.right(),
+            "at {width}: heading {heading:?}, note {note:?}"
+        );
+        assert!(
+            open.left() >= note.right() || open.top() >= note.bottom(),
+            "at {width}: note {note:?}, control {open:?}"
+        );
+        for (name, bounds) in [(LOCK, note), (LOCK_OPEN, open)] {
+            assert_inside(bounds, main, name);
+        }
+    }
+}
+
+#[gpui::test]
 fn each_locked_case_shows_one_note_in_the_heading_line(cx: &mut TestAppContext) {
     let cases = [
         ("panel_table_image", "a panel, a table and an image"),

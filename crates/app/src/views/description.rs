@@ -557,28 +557,30 @@ pub fn render(
         inlines: 0,
         links: 0,
     };
-    let mut heading = h_flex()
+    let mut line = h_flex().flex_auto().min_w_0().items_start().gap_2().child(
+        note("description-heading", Role::Heading, strings::DESCRIPTION)
+            .flex_none()
+            .font_weight(FontWeight::SEMIBOLD),
+    );
+    let mut open = None;
+    if let Some(text) = lock_note {
+        line = line.child(
+            note("description-lock", Role::Note, text)
+                .flex_auto()
+                .min_w_0()
+                .text_xs()
+                .text_color(colours.muted),
+        );
+        open = Some(draw.open_in_browser("description-lock-open".to_owned(), cx));
+    }
+    let heading = h_flex()
         .w_full()
         .min_w_0()
         .flex_wrap()
-        .items_center()
+        .items_start()
         .gap_2()
-        .child(
-            note("description-heading", Role::Heading, strings::DESCRIPTION)
-                .mr_auto()
-                .font_weight(FontWeight::SEMIBOLD),
-        );
-    if let Some(text) = lock_note {
-        heading = heading
-            .child(
-                note("description-lock", Role::Note, text)
-                    .min_w_0()
-                    .max_w_full()
-                    .text_xs()
-                    .text_color(colours.muted),
-            )
-            .child(draw.open_in_browser("description-lock-open".to_owned(), cx));
-    }
+        .child(line)
+        .children(open);
     let body = match view {
         DescriptionView::Empty => note("description-empty", Role::Paragraph, copy::NO_DESCRIPTION)
             .text_color(colours.muted)
