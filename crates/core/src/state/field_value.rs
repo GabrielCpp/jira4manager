@@ -1,4 +1,4 @@
-use jira_api::{CreateField, Person, civil_from_days, days_from_civil};
+use jira_api::{AllowedValue, CreateField, Person, civil_from_days, days_from_civil};
 use serde_json::{Number, Value};
 
 use super::field_kind::FieldKind;
@@ -158,8 +158,8 @@ pub(crate) fn pick_of(kind: FieldKind, value: &Value) -> Option<Pick> {
     }
 }
 
-fn offered(field: &CreateField, id: &str) -> bool {
-    field.allowed_values.iter().any(|value| value.id == id)
+fn offered(allowed: &[AllowedValue], id: &str) -> bool {
+    allowed.iter().any(|value| value.id == id)
 }
 
 fn default_id(value: &Value) -> Option<String> {
@@ -183,13 +183,17 @@ fn default_text(value: &Value) -> String {
 pub fn start(field: &CreateField, kind: FieldKind) -> Held {
     let default = field.default_value.as_ref();
     let entry = if kind.is_single() {
-        Entry::Choice(default.and_then(default_id).filter(|id| offered(field, id)))
+        Entry::Choice(
+            default
+                .and_then(default_id)
+                .filter(|id| offered(&field.allowed_values, id)),
+        )
     } else if kind.is_set() {
         let ids = match default {
             Some(Value::Array(list)) => list
                 .iter()
                 .filter_map(default_id)
-                .filter(|id| offered(field, id))
+                .filter(|id| offered(&field.allowed_values, id))
                 .collect(),
             _ => Vec::new(),
         };
@@ -220,11 +224,11 @@ pub fn reconcile(held: Option<&Held>, field: &CreateField, kind: FieldKind) -> H
         return start(field, kind);
     };
     match &held.entry {
-        Entry::Choice(Some(id)) if !offered(field, id) => start(field, kind),
+        Entry::Choice(Some(id)) if !offered(&field.allowed_values, id) => start(field, kind),
         Entry::Set(ids) => {
             let kept: Vec<String> = ids
                 .iter()
-                .filter(|id| offered(field, id))
+                .filter(|id| offered(&field.allowed_values, id))
                 .cloned()
                 .collect();
             if kept.len() == ids.len() {
@@ -302,72 +306,64 @@ fn has_default_list(field: &CreateField) -> bool {
 impl Held {
     #[must_use]
     pub fn json(&self, field: &CreateField) -> Option<Value> {
-        let label = |id: &str| {
-            field
-                .allowed_values
+        match (&self.entry, self.kind) {
+            (Entry::One(None), FieldKind::Person) => (!field.required).then_some(Value::Null),
+            (Entry::Many(picks), FieldKind::People) if picks.is_empty() => {
+                (self.touched && has_default_list(field)).then(|| Value::Array(Vec::new()))
+            }
+            _ => self.wire(&field.allowed_values),
+        }
+    }
+
+    #[must_use]
+    pub fn wire(&self, allowed: &[AllowedValue]) -> Option<Value> {
+        let list = |items: Vec<Value>| (!items.is_empty()).then_some(Value::Array(items));
+        let people = |picks: &[Pick]| {
+            picks
                 .iter()
-                .find(|value| value.id == id)
-                .map(|value| value.label().to_owned())
+                .map(|pick| serde_json::json!({ "accountId": pick.token }))
+                .collect()
         };
         match (&self.entry, self.kind) {
-            (Entry::One(pick), FieldKind::Person) => match pick {
-                Some(pick) => Some(serde_json::json!({ "accountId": pick.token })),
-                None => (!field.required).then_some(Value::Null),
-            },
+            (Entry::One(Some(pick)), FieldKind::Person) => {
+                Some(serde_json::json!({ "accountId": pick.token }))
+            }
             (Entry::One(Some(pick)), FieldKind::Parent) => {
                 Some(serde_json::json!({ "key": pick.token }))
             }
             (Entry::One(Some(pick)), FieldKind::Sprint) => {
                 pick.token.parse::<u64>().ok().map(Value::from)
             }
-            (Entry::Many(picks), FieldKind::People) => {
-                if picks.is_empty() {
-                    (self.touched && has_default_list(field)).then(|| Value::Array(Vec::new()))
-                } else {
-                    Some(Value::Array(
-                        picks
-                            .iter()
-                            .map(|pick| serde_json::json!({ "accountId": pick.token }))
-                            .collect(),
-                    ))
-                }
-            }
-            (Entry::Many(picks), FieldKind::Labels) => (!picks.is_empty()).then(|| {
-                Value::Array(
-                    picks
-                        .iter()
-                        .map(|pick| Value::String(pick.token.clone()))
-                        .collect(),
-                )
-            }),
-            (Entry::Set(ids), FieldKind::Components | FieldKind::Versions) => {
-                let values: Vec<Value> = ids
+            (Entry::Many(picks), FieldKind::People) => list(people(picks)),
+            (Entry::Many(picks), FieldKind::Labels) => list(
+                picks
                     .iter()
-                    .filter(|id| offered(field, id))
+                    .map(|pick| Value::String(pick.token.clone()))
+                    .collect(),
+            ),
+            (Entry::Set(ids), FieldKind::Components | FieldKind::Versions) => list(
+                ids.iter()
+                    .filter(|id| offered(allowed, id))
                     .map(|id| serde_json::json!({ "id": id }))
-                    .collect();
-                (!values.is_empty()).then_some(Value::Array(values))
-            }
+                    .collect(),
+            ),
             (Entry::Choice(Some(id)), FieldKind::Priority) => Some(serde_json::json!({ "id": id })),
-            (Entry::Choice(Some(id)), _) => {
-                label(id).map(|value| serde_json::json!({ "value": value }))
-            }
-            (Entry::Set(ids), _) if !ids.is_empty() => {
-                let values: Vec<Value> = field
-                    .allowed_values
+            (Entry::Choice(Some(id)), _) => allowed
+                .iter()
+                .find(|value| value.id == *id)
+                .map(|value| serde_json::json!({ "value": value.label() })),
+            (Entry::Set(ids), _) => list(
+                allowed
                     .iter()
                     .filter(|value| ids.contains(&value.id))
                     .map(|value| serde_json::json!({ "value": value.label() }))
-                    .collect();
-                (!values.is_empty()).then_some(Value::Array(values))
-            }
-            (Entry::Text(text), FieldKind::Number) => (!text.trim().is_empty())
-                .then(|| number_json(text))
-                .flatten(),
-            (Entry::Text(text), FieldKind::Date) => {
+                    .collect(),
+            ),
+            (Entry::Text(text), FieldKind::Number) => number_json(text),
+            (Entry::Text(text), FieldKind::Date | FieldKind::Url) => {
                 (!text.trim().is_empty()).then(|| Value::String(text.trim().to_owned()))
             }
-            (Entry::Text(text), FieldKind::Text | FieldKind::Url) => {
+            (Entry::Text(text), FieldKind::Text) => {
                 (!text.trim().is_empty()).then(|| Value::String(text.clone()))
             }
             (Entry::Text(text), FieldKind::Paragraph) => adf::from_markdown(text),

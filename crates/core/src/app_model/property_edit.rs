@@ -1,4 +1,4 @@
-use jira_api::{AllowedValue, IssueContent, IssueEdit, JiraError, format_jira_time};
+use jira_api::{AllowedValue, IssueContent, JiraError, format_jira_time};
 use serde_json::Value;
 
 use super::option_list::list_view;
@@ -15,8 +15,8 @@ use crate::state::option_list::{Clearing, ListField, OptionList, ReadScope};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::properties::{Entry, Lead, Reading};
 use crate::state::property_edit::{
-    Change, PaneControl, PropertyInput, PropertySave, Typed, choices_of, choose, edit_of, editable,
-    held_of, input_text, judge_input, readable,
+    Change, PaneControl, PropertyInput, PropertySave, Typed, change_of, choices_of, choose,
+    editable, held_of, input_text, judge_input, readable,
 };
 
 struct PropertyField {
@@ -340,11 +340,11 @@ impl AppModel {
             return Vec::new();
         }
         self.close_property_control();
-        let Typed::Send(pending) = typed else {
+        let Typed::Send(after) = typed else {
             return Vec::new();
         };
-        let edit: IssueEdit = edit_of(field.kind, id, &pending);
-        self.begin_property_save(key, field, Change { pending, edit })
+        let change = change_of(id, &after, &[]);
+        self.begin_property_save(key, field, change)
     }
 
     fn cancel_property(&mut self, key: &str, id: &str) {

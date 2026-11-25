@@ -50,7 +50,7 @@ impl PaneControl {
 pub enum Typed {
     Unchanged,
     Invalid(String),
-    Send(Value),
+    Send(Held),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -211,28 +211,19 @@ pub fn value_of(held: &Held, choices: &[AllowedValue]) -> Value {
     }
 }
 
-fn only(value: &Value, key: &str) -> Value {
-    match value {
-        Value::Array(list) => list.iter().map(|item| only(item, key)).collect(),
-        Value::Object(map) => map
-            .get(key)
-            .map_or(Value::Null, |held| json!({ key: held })),
-        other => other.clone(),
-    }
-}
-
 #[must_use]
-pub fn edit_of(kind: FieldKind, field: &str, pending: &Value) -> IssueEdit {
-    let sent = match kind {
-        FieldKind::Parent => only(pending, "key"),
-        FieldKind::Priority | FieldKind::Components | FieldKind::Versions => only(pending, "id"),
-        FieldKind::Person | FieldKind::People => only(pending, "accountId"),
-        FieldKind::Select | FieldKind::Radio | FieldKind::MultiSelect | FieldKind::Checkbox => {
-            only(pending, "value")
+pub fn change_of(field: &str, after: &Held, choices: &[AllowedValue]) -> Change {
+    let sent = after.wire(choices).unwrap_or_else(|| {
+        if after.kind.multiple() {
+            Value::Array(Vec::new())
+        } else {
+            Value::Null
         }
-        _ => pending.clone(),
-    };
-    IssueEdit::field(field, sent)
+    });
+    Change {
+        pending: value_of(after, choices),
+        edit: IssueEdit::field(field, sent),
+    }
 }
 
 #[must_use]
@@ -267,18 +258,19 @@ pub fn choose(
     if required && kind.multiple() && after.is_empty() {
         return None;
     }
-    let pending = value_of(&after, choices);
-    let edit = if kind == FieldKind::Labels {
-        let label = row.followed();
-        if after.picked().iter().any(|pick| pick.token == label) {
-            IssueEdit::add_label(label)
-        } else {
-            IssueEdit::remove_label(label)
-        }
+    if kind != FieldKind::Labels {
+        return Some(change_of(field, &after, choices));
+    }
+    let label = row.followed();
+    let edit = if after.picked().iter().any(|pick| pick.token == label) {
+        IssueEdit::add_label(label)
     } else {
-        edit_of(kind, field, &pending)
+        IssueEdit::remove_label(label)
     };
-    Some(Change { pending, edit })
+    Some(Change {
+        pending: value_of(&after, choices),
+        edit,
+    })
 }
 
 fn same_number(typed: &str, held: &Value) -> bool {
@@ -311,12 +303,8 @@ pub fn judge_input(
     if unchanged || (trimmed.is_empty() && held_empty) {
         return Typed::Unchanged;
     }
-    if trimmed.is_empty() {
-        return if required {
-            Typed::Invalid(copy::field_required(name))
-        } else {
-            Typed::Send(Value::Null)
-        };
+    if trimmed.is_empty() && required {
+        return Typed::Invalid(copy::field_required(name));
     }
     let refusal = match kind {
         FieldKind::Number if !field_value::valid_number(trimmed) => Some(copy::ENTER_A_NUMBER),
@@ -326,7 +314,7 @@ pub fn judge_input(
         }
         _ => None,
     };
-    if let Some(refusal) = refusal {
+    if let Some(refusal) = refusal.filter(|_| !trimmed.is_empty()) {
         return Typed::Invalid(refusal.to_owned());
     }
     let after = Held {
@@ -334,7 +322,7 @@ pub fn judge_input(
         entry: field_value::Entry::Text(line),
         touched: true,
     };
-    Typed::Send(value_of(&after, &[]))
+    Typed::Send(after)
 }
 
 #[must_use]
@@ -425,6 +413,14 @@ mod tests {
         judge_input(kind, text, held, required, "Field")
     }
 
+    fn sends(typed: Typed) -> (Value, Value) {
+        let Typed::Send(after) = typed else {
+            panic!("expected a send, got {typed:?}");
+        };
+        let change = change_of(FIELD, &after, &[]);
+        (change.pending, change.edit.body())
+    }
+
     fn assert_unchanged(kind: FieldKind, held: &Value, texts: &[&str]) {
         for text in texts {
             for required in [false, true] {
@@ -440,8 +436,8 @@ mod tests {
     fn assert_sends(kind: FieldKind, held: &Value, cases: &[(&str, Value)]) {
         for (text, sent) in cases {
             assert_eq!(
-                typed(kind, text, held, false),
-                Typed::Send(sent.clone()),
+                sends(typed(kind, text, held, false)),
+                (sent.clone(), json!({"fields": {FIELD: sent}})),
                 "{kind:?} {text:?} over {held}"
             );
         }
@@ -629,8 +625,8 @@ mod tests {
         for (kind, held) in held_values() {
             for text in ["", "   ", "\n"] {
                 assert_eq!(
-                    typed(kind, text, &held, false),
-                    Typed::Send(Value::Null),
+                    sends(typed(kind, text, &held, false)),
+                    (Value::Null, json!({"fields": {FIELD: null}})),
                     "{kind:?} {text:?}"
                 );
             }
@@ -805,29 +801,6 @@ mod tests {
             body(FieldKind::Parent, "parent", &held, &listed_row(NONE_TOKEN)),
             json!({"fields": {"parent": null}})
         );
-    }
-
-    #[test]
-    fn a_changed_scalar_is_the_one_member_of_fields() {
-        for pending in [
-            json!(8),
-            json!("2026-12-15"),
-            json!("text"),
-            json!("https://a.test"),
-            Value::Null,
-        ] {
-            for kind in [
-                FieldKind::Number,
-                FieldKind::Date,
-                FieldKind::Text,
-                FieldKind::Url,
-            ] {
-                assert_eq!(
-                    edit_of(kind, FIELD, &pending).body(),
-                    json!({"fields": {FIELD: pending}})
-                );
-            }
-        }
     }
 
     #[test]
