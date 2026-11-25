@@ -6,6 +6,7 @@ pub mod create_inputs;
 pub mod description;
 pub mod detail_pane;
 pub mod header;
+pub mod highlight_scroll;
 pub mod inline_input;
 pub mod issue_filters;
 pub mod issue_groups;

@@ -1230,3 +1230,43 @@ fn tab_out_of_an_open_list_closes_it_and_sends_nothing(cx: &mut TestAppContext) 
     assert_list_closed(&mut ui);
     none(ui.edit_bodies());
 }
+
+fn assert_highlight_in_view(ui: &mut Ui<'_>, context: &str) {
+    let row = highlighted_row(ui).unwrap_or_else(|| panic!("{context}: no highlight"));
+    let row = ui.bounds(&row);
+    let view = ui.bounds("prop-list-options");
+    assert!(
+        row.top() >= view.top() && row.bottom() <= view.bottom(),
+        "{context}: the row at {row:?} is outside {view:?}"
+    );
+}
+
+#[gpui::test]
+fn the_highlighted_row_stays_in_view_as_it_moves_and_as_the_list_changes(cx: &mut TestAppContext) {
+    let fake = world();
+    let labels: Vec<String> = (10..45).map(|at| format!("area-{at}")).collect();
+    edit_stored(&fake, OTHER, &json!({"fields": {"labels": labels}}));
+    let mut ui = opened(cx, &fake, KEY);
+    ui.press("l");
+    assert!(list_labels(&mut ui).len() > 30);
+    assert_highlight_in_view(&mut ui, "opened on the held label");
+
+    for (key, steps) in [("down", 30), ("up", 30), ("down", 20)] {
+        for step in 1..=steps {
+            ui.press(key);
+            assert_highlight_in_view(&mut ui, &format!("{key} {step}"));
+        }
+    }
+    ui.type_text("area-1");
+    assert_highlight_in_view(&mut ui, "narrowed");
+    ui.press("ctrl-a backspace");
+    assert_highlight_in_view(&mut ui, "widened");
+    for _ in 0..20 {
+        ui.press("down");
+    }
+    ui.press("enter");
+    assert_highlight_in_view(&mut ui, "ticked");
+    ui.press("escape");
+    ui.press("l");
+    assert_highlight_in_view(&mut ui, "reopened");
+}

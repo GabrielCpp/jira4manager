@@ -6,8 +6,8 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Render, Role, ScrollHandle, Styled as _,
-    Subscription, WeakEntity, Window, canvas, div, px,
+    ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _, Subscription,
+    WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -26,6 +26,7 @@ use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
 use crate::views::detail_pane::PaneFields;
+use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::option_list;
@@ -57,8 +58,7 @@ pub struct Shell {
     create_none: bool,
     create_focus: FocusHandle,
     create_inputs: CreateInputs,
-    pill_scroll: ScrollHandle,
-    scrolled_to: Option<String>,
+    pill_scroll: HighlightScroll,
     pane_reveal: Reveal,
     revealed: Option<String>,
     title: InlineInput<u64>,
@@ -155,8 +155,7 @@ impl Shell {
             create_none: false,
             create_focus: cx.focus_handle(),
             create_inputs,
-            pill_scroll: ScrollHandle::new(),
-            scrolled_to: None,
+            pill_scroll: HighlightScroll::default(),
             pane_reveal: Reveal::default(),
             revealed: None,
             title: InlineInput::new(title),
@@ -662,20 +661,35 @@ impl Shell {
         }
     }
 
-    fn follow_value_highlight(&mut self) {
-        let target = self.open_list().and_then(|(_, list)| {
+    fn follow_list_highlights(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let value = self.open_list().and_then(|(_, list)| {
             let token = list.highlight.clone()?;
             let at = value_pills::child_index(list, &token)?;
             Some((token, at))
         });
-        match target {
-            Some((token, at)) if self.scrolled_to.as_ref() != Some(&token) => {
-                self.pill_scroll.scroll_to_item(at);
-                self.scrolled_to = Some(token);
-            }
-            Some(_) => {}
-            None => self.scrolled_to = None,
+        let property = option_list::highlight(property_controls::open_list(self.pane()));
+        let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
+        let moved = [
+            self.pill_scroll.follow(value),
+            self.properties.list_scroll.follow(property),
+            self.create_inputs.list_scroll.follow(create),
+        ];
+        if moved.contains(&true) {
+            cx.notify();
         }
+    }
+
+    fn lists_to_follow(&self) -> bool {
+        self.open_list().is_some()
+            || property_controls::open_list(self.pane()).is_some()
+            || self.create_list_field().is_some()
+            || [
+                &self.pill_scroll,
+                &self.properties.list_scroll,
+                &self.create_inputs.list_scroll,
+            ]
+            .iter()
+            .any(|scroll| scroll.is_following())
     }
 
     fn reveal_focused_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -853,7 +867,6 @@ impl Shell {
         self.properties.sync(pane, &self.focus, window, cx);
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
-        self.follow_value_highlight();
         self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
         self.follow_highlight();
@@ -997,7 +1010,7 @@ impl Shell {
                         pills: PillControls {
                             pending: &self.pending_focus,
                             search: &self.pill_search,
-                            scroll: &self.pill_scroll,
+                            scroll: &self.pill_scroll.handle,
                             label_press: &self.label_press,
                         },
                         list_focused: self.list_focus.is_focused(window),
@@ -1062,6 +1075,7 @@ impl Shell {
                 focus: &self.create_focus,
                 inputs: &self.create_inputs.inputs,
                 search: &self.create_inputs.search,
+                list_scroll: &self.create_inputs.list_scroll.handle,
                 scroll: &self.create_inputs.scroll,
                 rows: &self.create_inputs.rows,
             };
@@ -1429,6 +1443,9 @@ impl Render for Shell {
             .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
         let list_after_frame = property_controls::open_list(self.pane())
             .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
+        let highlight_after_frame = self
+            .lists_to_follow()
+            .then(|| after_prepaint(&shell, Shell::follow_list_highlights));
         let value_after_frame = self.properties.has_due_focus().then(|| {
             after_prepaint(&shell, |shell, window, cx| {
                 shell
@@ -1462,6 +1479,7 @@ impl Render for Shell {
             .children(title_after_frame)
             .children(input_after_frame)
             .children(list_after_frame)
+            .children(highlight_after_frame)
             .children(value_after_frame)
             .children(reveal_after_frame)
             .children(pane_reveal_after_frame)

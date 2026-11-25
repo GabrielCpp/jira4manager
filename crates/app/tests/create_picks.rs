@@ -6,8 +6,9 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::scenarios::{with_create_people, with_epic};
 use jira_api::fake::{Call, FakeJira};
+use serde_json::json;
 use support::{
-    THEMES, TOKEN, Ui, click_option, created_key, creates, open_as, open_list, picker,
+    THEMES, TOKEN, Ui, click_option, created_key, creates, edit_stored, open_as, open_list, picker,
     stored_issue, theme,
 };
 
@@ -426,4 +427,28 @@ fn a_press_or_a_button_inside_the_dialogs_list_leaves_the_keyboard_in_its_search
     ui.activate("enter");
     assert!(!ui.has("create-list-error"));
     assert_dialog_search_holds_the_keyboard(&mut ui, "after Try again");
+}
+
+#[gpui::test]
+fn the_dialogs_highlighted_row_stays_in_view(cx: &mut TestAppContext) {
+    let fake = world();
+    let labels: Vec<String> = (10..45).map(|at| format!("area-{at}")).collect();
+    edit_stored(&fake, "CASE-4", &json!({"fields": {"labels": labels}}));
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+    open_list(&mut ui, "Labels");
+    assert!(options(&mut ui).len() > 30);
+
+    for (key, steps) in [("down", 30), ("up", 30), ("down", 20)] {
+        for step in 1..=steps {
+            ui.press(key);
+            let row = ui.node("create-list-options").active_descendant.unwrap();
+            let row = ui.bounds(&row);
+            let view = ui.bounds("create-list-options");
+            assert!(
+                row.top() >= view.top() && row.bottom() <= view.bottom(),
+                "{key} {step}: the row at {row:?} is outside {view:?}"
+            );
+        }
+    }
 }

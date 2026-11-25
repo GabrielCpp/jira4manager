@@ -12,6 +12,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::views::create_fields::{FieldInput, LIST_ACTIONS, LIST_PREFIX, focus_id, picker_id};
+use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::option_list;
 use crate::views::shell::Shell;
 
@@ -21,6 +22,7 @@ const DESCRIPTION_ID: &str = "create-description";
 pub struct CreateInputs {
     pub inputs: HashMap<String, FieldInput>,
     pub search: Entity<InputState>,
+    pub list_scroll: HighlightScroll,
     pub scroll: ScrollHandle,
     pub rows: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     subscriptions: HashMap<String, Subscription>,
@@ -75,6 +77,7 @@ impl CreateInputs {
         Self {
             inputs: HashMap::new(),
             search,
+            list_scroll: HighlightScroll::default(),
             scroll: ScrollHandle::new(),
             rows: Rc::new(RefCell::new(Vec::new())),
             subscriptions: HashMap::new(),

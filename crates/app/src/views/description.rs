@@ -8,13 +8,14 @@ use gpui::{
     AnyElement, App, Bounds, Div, FontStyle, FontWeight, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
-    StyledText, Toggled, UnderlineStyle, canvas, div, point, px,
+    StyledText, Toggled, UnderlineStyle, canvas, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{ContentControl, ContentView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::content_editor::{self, EditorParts};
+use crate::views::highlight_scroll::bring_into_view;
 use crate::views::send;
 use crate::widgets::{button, inline_link, link_text, note, region, tick_glyph};
 use crate::{a11y, strings};
@@ -61,21 +62,7 @@ impl Reveal {
         let Some(control) = self.bounds.borrow().get(id).copied() else {
             return false;
         };
-        let view = self.scroll.bounds();
-        let tall = control.size.height > view.size.height;
-        if tall && control.intersects(&view) {
-            return false;
-        }
-        let shift = if tall || control.top() < view.top() {
-            view.top() - control.top()
-        } else if control.bottom() > view.bottom() {
-            view.bottom() - control.bottom()
-        } else {
-            return false;
-        };
-        let offset = self.scroll.offset();
-        self.scroll.set_offset(point(offset.x, offset.y + shift));
-        true
+        bring_into_view(&self.scroll, control)
     }
 
     pub(super) fn track(&self, id: String, control: impl IntoElement) -> Div {

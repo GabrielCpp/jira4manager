@@ -304,6 +304,7 @@ pub fn properties(
                         LIST_PREFIX,
                         &LIST_ACTIONS,
                         &parts.search.state,
+                        &parts.list_scroll.handle,
                         handle,
                         cx,
                     );

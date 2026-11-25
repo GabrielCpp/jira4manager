@@ -7,6 +7,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::views::description::Reveal;
+use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::shell::Shell;
 use crate::views::{issue_properties, option_list};
@@ -56,6 +57,7 @@ pub struct PropertyControls {
     pub search: InlineInput<(String, String)>,
     pub line: InlineInput<(u64, String)>,
     pub reveal: Reveal,
+    pub list_scroll: HighlightScroll,
     pub status_focus: FocusHandle,
     value_due: Option<DueFocus>,
 }
@@ -89,6 +91,7 @@ impl PropertyControls {
             search: InlineInput::new(search),
             line: InlineInput::new(line),
             reveal: Reveal::default(),
+            list_scroll: HighlightScroll::default(),
             status_focus: cx.focus_handle(),
             value_due: None,
         };

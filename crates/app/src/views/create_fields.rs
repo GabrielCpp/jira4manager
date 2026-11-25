@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    Styled as _, div,
+    ScrollHandle, Styled as _, div,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -40,6 +40,7 @@ pub enum FieldInput {
 pub struct FieldControls<'a> {
     pub inputs: &'a HashMap<String, FieldInput>,
     pub search: &'a Entity<InputState>,
+    pub list_scroll: &'a ScrollHandle,
     pub busy: bool,
 }
 
@@ -273,6 +274,7 @@ pub fn row(
                 LIST_PREFIX,
                 &LIST_ACTIONS,
                 controls.search,
+                controls.list_scroll,
                 handle,
                 cx,
             )

@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    ParentElement as _, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -70,6 +70,17 @@ pub fn keeps_keyboard(
     let field = search.focus_handle(cx);
     window.focus(&field, cx);
     true
+}
+
+#[must_use]
+pub fn highlight(list: Option<&ListView>) -> Option<(String, usize)> {
+    let list = list?;
+    let (at, row) = list
+        .rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.highlighted)?;
+    Some((format!("{} {}", list.field, row.token), at))
 }
 
 pub fn wire_search(
@@ -155,6 +166,7 @@ fn rows(
     list: &ListView,
     prefix: &str,
     actions: &'static ListActions,
+    scroll: &ScrollHandle,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
@@ -170,7 +182,8 @@ fn rows(
         .flex()
         .flex_col()
         .max_h(px(240.))
-        .overflow_y_scroll();
+        .overflow_y_scroll()
+        .track_scroll(scroll);
     let active = list
         .rows
         .iter()
@@ -191,6 +204,7 @@ pub fn panel(
     prefix: &'static str,
     actions: &'static ListActions,
     search: &Entity<InputState>,
+    scroll: &ScrollHandle,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -217,7 +231,7 @@ pub fn panel(
             );
     }
     if !list.rows.is_empty() {
-        panel = panel.child(rows(list, prefix, actions, handle, cx));
+        panel = panel.child(rows(list, prefix, actions, scroll, handle, cx));
     }
     if let Some(nothing) = &list.nothing {
         panel = panel.child(note(&format!("{prefix}-nothing"), Role::Status, nothing));

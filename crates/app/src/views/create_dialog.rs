@@ -23,6 +23,7 @@ pub struct DialogControls<'a> {
     pub description: &'a Entity<TextareaState>,
     pub inputs: &'a HashMap<String, FieldInput>,
     pub search: &'a Entity<InputState>,
+    pub list_scroll: &'a ScrollHandle,
     pub scroll: &'a ScrollHandle,
     pub rows: &'a Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
@@ -60,6 +61,7 @@ fn field_rows(
     let field_controls = FieldControls {
         inputs: controls.inputs,
         search: controls.search,
+        list_scroll: controls.list_scroll,
         busy: view.busy(),
     };
     let seen = Rc::clone(controls.rows);
