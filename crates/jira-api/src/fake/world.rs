@@ -1839,12 +1839,15 @@ impl World {
                 self.set_field(&mut issue, label, value)?;
             }
         }
+        let mut written = !fields.is_empty() || update.is_empty();
         for (name, ops) in &update {
             if let Some(label) = label_for(name) {
-                self.apply_update(&mut issue, label, ops)?;
+                written |= self.apply_update(&mut issue, label, ops)?;
             }
         }
-        issue.updated = self.tick();
+        if written {
+            issue.updated = self.tick();
+        }
         if let Some(slot) = self.issue_mut(key) {
             *slot = issue;
         }
@@ -1922,18 +1925,26 @@ impl World {
         }
     }
 
-    fn apply_update(&self, issue: &mut IssueRec, label: &str, ops: &Value) -> Result<(), Refusal> {
+    fn apply_update(
+        &self,
+        issue: &mut IssueRec,
+        label: &str,
+        ops: &Value,
+    ) -> Result<bool, Refusal> {
         let ops = ops.as_array().ok_or_else(bad_payload)?;
+        let mut written = false;
         for op in ops {
             let op = op.as_object().ok_or_else(bad_payload)?;
             if label == "parent" {
-                if let Some(value) = op.get("set") {
-                    let clear = value.get("none").and_then(Value::as_bool) == Some(true);
-                    let target = if clear { Value::Null } else { value.clone() };
-                    self.set_field(issue, label, &target)?;
+                if let Some(value) = op.get("set")
+                    && value.get("none").and_then(Value::as_bool) != Some(true)
+                {
+                    self.set_field(issue, label, value)?;
+                    written = true;
                 }
                 continue;
             }
+            written = true;
             if !matches!(
                 label,
                 "labels"
@@ -1968,7 +1979,7 @@ impl World {
             }
             Self::list_put(issue, label, items);
         }
-        Ok(())
+        Ok(written)
     }
 
     #[allow(clippy::too_many_lines)]

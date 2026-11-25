@@ -563,7 +563,7 @@ fn create_checks_summary_then_screen_then_required() {
 
 #[test]
 fn edit_applies_fields_and_update_operations() {
-    let mut world = World::mockup();
+    let (mut world, epic) = mockup_with_a_child_of_an_epic("CASE-1");
     let answer = world
         .edit_issue(
             "CASE-1",
@@ -574,7 +574,12 @@ fn edit_applies_fields_and_update_operations() {
         )
         .unwrap();
     assert_eq!(answer.status, 204);
-    let read = body(world.read_issue("CASE-1", Some("priority,labels,summary,updated"), None));
+    let read = body(world.read_issue(
+        "CASE-1",
+        Some("priority,labels,summary,parent,updated"),
+        None,
+    ));
+    assert_eq!(read["fields"]["parent"]["key"], json!(epic));
     assert_eq!(read["fields"]["priority"]["name"], json!("Highest"));
     assert_eq!(read["fields"]["labels"], json!(["j4m-x", "j4m-y"]));
     assert_eq!(read["fields"]["summary"], json!("Renamed"));
@@ -599,6 +604,44 @@ fn edit_applies_fields_and_update_operations() {
         bad.messages(),
         ["Invalid request payload. Refer to the REST API documentation and try again."]
     );
+}
+
+fn mockup_with_a_child_of_an_epic(child: &str) -> (World, String) {
+    let mut world = World::mockup();
+    let epic = world.add_issue("CASE", "Epic", "Case intake overhaul", "To Do", "Medium");
+    let adopt = json!({"fields": {"parent": {"key": epic}}});
+    world.edit_issue(child, &adopt).unwrap();
+    (world, epic)
+}
+
+#[test]
+fn a_parent_set_to_none_alone_is_answered_and_writes_nothing() {
+    let (mut world, epic) = mockup_with_a_child_of_an_epic("CASE-1");
+    let unset = json!({"update": {"parent": [{"set": {"none": true}}]}});
+    for (key, parent) in [("CASE-1", json!(epic)), ("CASE-3", Value::Null)] {
+        let before = body(world.read_issue(key, Some("parent,updated"), None));
+        assert_eq!(before["fields"]["parent"]["key"], parent);
+
+        assert_eq!(world.edit_issue(key, &unset).unwrap().status, 204);
+
+        let after = body(world.read_issue(key, Some("parent,updated"), None));
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn a_null_parent_field_clears_the_parent_and_writes_the_issue() {
+    let (mut world, _) = mockup_with_a_child_of_an_epic("CASE-1");
+    for key in ["CASE-1", "CASE-3"] {
+        let before = body(world.read_issue(key, Some("updated"), None));
+
+        let clear = json!({"fields": {"parent": null}});
+        assert_eq!(world.edit_issue(key, &clear).unwrap().status, 204);
+
+        let after = body(world.read_issue(key, Some("parent,updated"), None));
+        assert_eq!(after["fields"]["parent"], Value::Null);
+        assert!(after["fields"]["updated"].as_str() > before["fields"]["updated"].as_str());
+    }
 }
 
 #[test]
