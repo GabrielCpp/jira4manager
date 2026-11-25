@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
-use jira_api::{IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage};
+use jira_api::{IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
@@ -428,13 +428,7 @@ impl Executor {
                 self.send(Msg::StatusRead { epoch, key, result });
             }
             Cmd::SaveTitle { epoch, key, edit } => {
-                let result = match self.api() {
-                    Ok(api) => {
-                        self.with_wait(Backoff::Growing, || api.edit_issue(&key, &edit))
-                            .await
-                    }
-                    Err(error) => Err(error),
-                };
+                let result = self.send_edit(&key, &edit).await;
                 self.send(Msg::TitleSent { epoch, key, result });
             }
             Cmd::ReadTitle { epoch, key } => {
@@ -459,13 +453,7 @@ impl Executor {
                 field,
                 edit,
             } => {
-                let result = match self.api() {
-                    Ok(api) => {
-                        self.with_wait(Backoff::Growing, || api.edit_issue(&key, &edit))
-                            .await
-                    }
-                    Err(error) => Err(error),
-                };
+                let result = self.send_edit(&key, &edit).await;
                 self.send(Msg::ContentSent {
                     epoch,
                     key,
@@ -824,6 +812,12 @@ impl Executor {
         token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         self.with_wait(Backoff::AsAsked, || api.search_page(query, token))
+            .await
+    }
+
+    async fn send_edit(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {
+        let api = self.api()?;
+        self.with_wait(Backoff::Growing, || api.edit_issue(key, edit))
             .await
     }
 
