@@ -108,7 +108,10 @@ Enter sends the typed text, and core drops line breaks, trims it and compares it
 An empty text asks for a title, an unchanged text sends nothing, and any other text goes out as `PUT /rest/api/3/issue/{key}` with `fields.summary` alone.
 Only a 204 confirms the edit, and core then reads `summary,updated` back and shows what Jira kept.
 A read-back that fails or lacks the summary keeps the sent title and shows a note under it.
-Every other answer to the edit restores the prior title and shows `<KEY> Summary not saved: <message> (HTTP <code>)` for four seconds, and a 401 ends the session.
+Every other answer to the edit restores the prior title and shows `<KEY> Summary not saved: <reason>` for four seconds.
+The reason is `<message> (HTTP <code>)` when Jira sends a readable message, `Jira answered <code>.` when it sends none, and `no response from Jira.` when there is no status.
+A 429 that outlasts its retries reads `Jira answered 429.`, whatever message it carries.
+A 401 ends the session with no toast.
 The edit and its read-back wait the longer of `Retry-After` and 1, 2 then 4 seconds, plus under a second of jitter, for four attempts in all.
 While a save runs, its issue shows the pending title over any read and its title cannot be opened again.
 A list read asked before the save ended cannot bring the old title back, because core keeps the confirmed title and its time until a read asked later answers.
