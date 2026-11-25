@@ -1,9 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
+mod support;
+
 use std::path::PathBuf;
 
 use adf::{from_markdown, from_markdown_over, to_markdown};
 use serde_json::{Value, json};
+use support::{doc, hard_break, marked, paragraph, parts_doc, text};
 
 fn file(path: &str) -> String {
     std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
@@ -42,23 +45,6 @@ fn strip(value: &mut Value) {
             content.iter_mut().for_each(strip);
         }
     }
-}
-
-fn doc(content: &Value) -> Value {
-    json!({ "type": "doc", "version": 1, "content": content })
-}
-
-fn paragraph(parts: &Value) -> Value {
-    json!({ "type": "paragraph", "content": parts })
-}
-
-fn text(value: &str) -> Value {
-    json!({ "type": "text", "text": value })
-}
-
-fn marked(value: &str, marks: &[&str]) -> Value {
-    let marks: Vec<Value> = marks.iter().map(|kind| json!({ "type": kind })).collect();
-    json!({ "type": "text", "text": value, "marks": marks })
 }
 
 fn mention(id: &str, name: &str) -> Value {
@@ -197,10 +183,6 @@ fn heading(level: u8, parts: &Value) -> Value {
 
 fn item(blocks: &Value) -> Value {
     json!({ "type": "listItem", "content": blocks })
-}
-
-fn hard_break() -> Value {
-    json!({ "type": "hardBreak" })
 }
 
 #[test]
@@ -885,10 +867,6 @@ fn bold_ending_in_a_non_breaking_space_survives_an_edit_beside_it() {
 
 fn blanks() -> impl Iterator<Item = char> {
     ('\0'..=char::MAX).filter(|letter| letter.is_whitespace())
-}
-
-fn parts_doc(parts: Vec<Value>) -> Value {
-    doc(&json!([paragraph(&Value::Array(parts))]))
 }
 
 #[test]

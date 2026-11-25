@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::node::{children, kind, mention_name, own_text, text_attribute};
@@ -124,20 +126,31 @@ pub(super) fn lines(node: &Value, place: Place) -> Vec<String> {
     out
 }
 
+struct Run {
+    at: usize,
+    delimiter: &'static str,
+    opens: bool,
+}
+
 #[derive(Default)]
 struct Writer {
     out: String,
     open: Vec<(Mark, &'static str)>,
     pending: String,
-    closed_after_punctuation: bool,
+    runs: Vec<Run>,
 }
 
 fn entity(letter: char) -> String {
     format!("&#{};", u32::from(letter))
 }
 
-fn is_punctuation(letter: char) -> bool {
-    !letter.is_alphanumeric() && !letter.is_whitespace()
+fn may_be_punctuation(letter: char) -> bool {
+    let enclosed = matches!(letter, '\u{2460}'..='\u{24ff}' | '\u{1f100}'..='\u{1f1ff}');
+    !letter.is_whitespace() && (!letter.is_alphanumeric() || enclosed)
+}
+
+fn may_be_letter(letter: char) -> bool {
+    !letter.is_whitespace() && !letter.is_ascii_punctuation()
 }
 
 impl Writer {
@@ -147,10 +160,6 @@ impl Writer {
 
     fn flush(&mut self, lead: &str) {
         let space = std::mem::take(&mut self.pending) + lead;
-        if space.is_empty() {
-            return;
-        }
-        self.closed_after_punctuation = false;
         self.push_blanks(&space);
     }
 
@@ -169,7 +178,6 @@ impl Writer {
             let Some((mark, closer)) = self.open.pop() else {
                 return;
             };
-            let punctuated = self.out.chars().next_back().is_some_and(is_punctuation);
             match mark {
                 Mark::Link { href, title } => {
                     self.out.push_str("](");
@@ -180,12 +188,8 @@ impl Writer {
                         self.out.push('"');
                     }
                     self.out.push(')');
-                    self.closed_after_punctuation = false;
                 }
-                Mark::Strong | Mark::Em | Mark::Strike => {
-                    self.out.push_str(closer);
-                    self.closed_after_punctuation = punctuated;
-                }
+                Mark::Strong | Mark::Em | Mark::Strike => self.delimit(closer, false),
             }
         }
     }
@@ -205,19 +209,44 @@ impl Writer {
                 .count()
         };
         missing.sort_by_key(|mark| (usize::MAX - reach(mark), !matches!(mark, Mark::Link { .. })));
-        let mut inside_strong = None;
         for mark in missing {
-            let (opener, closer) = match mark {
-                Mark::Link { .. } => ("[", ""),
-                Mark::Strong => ("**", "**"),
-                Mark::Em if inside_strong == Some(reach(mark)) => ("_", "_"),
-                Mark::Em => ("*", "*"),
-                Mark::Strike => ("~~", "~~"),
+            let delimiter = match mark {
+                Mark::Link { .. } => "",
+                Mark::Strong if self.star_is_taken() => "__",
+                Mark::Strong => "**",
+                Mark::Em if self.star_is_taken() => "_",
+                Mark::Em => "*",
+                Mark::Strike => "~~",
             };
-            inside_strong = (*mark == Mark::Strong).then(|| reach(mark));
-            self.out.push_str(opener);
-            self.open.push((mark.clone(), closer));
+            if delimiter.is_empty() {
+                self.out.push('[');
+            } else {
+                self.delimit(delimiter, true);
+            }
+            self.open.push((mark.clone(), delimiter));
         }
+    }
+
+    fn star_is_taken(&self) -> bool {
+        let held = self
+            .open
+            .iter()
+            .any(|(_, delimiter)| delimiter.starts_with('*'));
+        let just_closed = self.runs.last().is_some_and(|run| {
+            !run.opens
+                && run.delimiter.starts_with('*')
+                && run.at + run.delimiter.len() == self.out.len()
+        });
+        held || just_closed
+    }
+
+    fn delimit(&mut self, delimiter: &'static str, opens: bool) {
+        self.runs.push(Run {
+            at: self.out.len(),
+            delimiter,
+            opens,
+        });
+        self.out.push_str(delimiter);
     }
 
     fn text(&mut self, text: &str, marks: &[Mark], code: bool, rest: &[Piece<'_>]) {
@@ -231,41 +260,19 @@ impl Writer {
         let after = tail.strip_prefix(body).unwrap_or_default();
         self.close_until(marks);
         self.flush(indent);
-        let before_delimiters = self.out.len();
         self.open_marks(marks, rest);
-        let opened = self.out.len() > before_delimiters;
         let next_opens_link = matches!(
             rest.get(1),
             Some(Piece::Text { marks, .. })
                 if after.is_empty() && marks.iter().any(|mark| matches!(mark, Mark::Link { .. }))
         );
-        let mut written = if code {
+        let written = if code {
             code_span(body)
         } else {
             escape(body, self.at_line_start(), next_opens_link)
         };
-        if opened && written.chars().next().is_some_and(is_punctuation) {
-            self.encode_letter_before(before_delimiters);
-        }
-        if self.closed_after_punctuation
-            && let Some(first) = written.chars().next()
-            && first.is_alphanumeric()
-        {
-            written.replace_range(..first.len_utf8(), &entity(first));
-        }
-        self.closed_after_punctuation = false;
         self.out.push_str(&written);
         after.clone_into(&mut self.pending);
-    }
-
-    fn encode_letter_before(&mut self, at: usize) {
-        let Some(letter) = self.out.get(..at).and_then(|head| head.chars().next_back()) else {
-            return;
-        };
-        if letter.is_alphanumeric() {
-            self.out
-                .replace_range(at - letter.len_utf8()..at, &entity(letter));
-        }
     }
 
     fn encode_trailing_space(&mut self) {
@@ -287,7 +294,6 @@ impl Writer {
             self.out.push('\\');
         }
         self.out.push('\n');
-        self.closed_after_punctuation = false;
     }
 
     fn mention(&mut self, node: &Value) {
@@ -304,12 +310,57 @@ impl Writer {
         self.out.push_str("](accountId:");
         self.out.push_str(&id);
         self.out.push(')');
-        self.closed_after_punctuation = false;
     }
 
     fn finish(&mut self) {
         self.close_until(&[]);
         self.encode_trailing_space();
+        self.let_every_run_flank();
+    }
+
+    fn let_every_run_flank(&mut self) {
+        let mut encoded = BTreeSet::new();
+        loop {
+            let found = encoded.len();
+            for run in &self.runs {
+                if let Some(at) = self.in_the_way(run, &encoded) {
+                    encoded.insert(at);
+                }
+            }
+            if encoded.len() == found {
+                break;
+            }
+        }
+        for at in encoded.into_iter().rev() {
+            if let Some(letter) = self.out[at..].chars().next() {
+                self.out
+                    .replace_range(at..at + letter.len_utf8(), &entity(letter));
+            }
+        }
+    }
+
+    fn in_the_way(&self, run: &Run, encoded: &BTreeSet<usize>) -> Option<usize> {
+        let own = |letter: char| run.delimiter.starts_with(letter);
+        let head = self.out[..run.at]
+            .trim_end_matches(own)
+            .trim_end_matches('~');
+        let before = head.char_indices().next_back();
+        let tail = self.out[run.at + run.delimiter.len()..]
+            .trim_start_matches(own)
+            .trim_start_matches('~');
+        let after = tail
+            .chars()
+            .next()
+            .map(|letter| (self.out.len() - tail.len(), letter));
+        let (inner, outer) = if run.opens {
+            (after, before)
+        } else {
+            (before, after)
+        };
+        let (at, letter) = outer.filter(|(at, _)| !encoded.contains(at))?;
+        let punctuated =
+            inner.is_some_and(|(at, letter)| encoded.contains(&at) || may_be_punctuation(letter));
+        (may_be_letter(letter) && (punctuated || run.delimiter.starts_with('_'))).then_some(at)
     }
 }
 
