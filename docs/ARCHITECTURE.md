@@ -100,6 +100,23 @@ Jira Cloud lists `issuetype` on a real edit screen, so a type or project field t
 The sandbox read is captured, with the site redacted, in `crates/jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json`, and the decoding tests use it.
 The app draws rows, chips, the lock and the line in `views/issue_properties.rs`, and the lock icon comes from a small `AssetSource` in `assets.rs` because the default bundle has none.
 
+## Title edit
+
+Core owns the open title field, the required message, the save of each issue and the failure toast, and the app draws one single-line input.
+`editmeta.fields.summary` alone decides whether the title is a pressable heading or plain text.
+Enter sends the typed text, and core drops line breaks, trims it and compares it with the trimmed shown title.
+An empty text asks for a title, an unchanged text sends nothing, and any other text goes out as `PUT /rest/api/3/issue/{key}` with `fields.summary` alone.
+Only a 204 confirms the edit, and core then reads `summary,updated` back and shows what Jira kept.
+A read-back that fails or lacks the summary keeps the sent title and shows a note under it.
+Every other answer to the edit restores the prior title and shows `<KEY> Summary not saved: <message> (HTTP <code>)` for four seconds, and a 401 ends the session.
+The edit and its read-back wait the longer of `Retry-After` and 1, 2 then 4 seconds, plus under a second of jitter, for four attempts in all.
+While a save runs, its issue shows the pending title over any read and its title cannot be opened again.
+A list read asked before the save ended cannot bring the old title back, because core keeps the confirmed title and its time until a read asked later answers.
+A pane read asked before the end keeps the confirmed title the same way.
+The app cancels the open field on Esc, on a click outside it, and after a frame in which it no longer holds the keyboard focus.
+A blur listener is not used, because gpui reports a blur when the whole window goes inactive.
+The field stops the Enter and Esc keystrokes, because an unconsumed Enter reaches the input as a typed newline.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
