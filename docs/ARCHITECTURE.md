@@ -166,7 +166,8 @@ A switch to Preview moves focus off the hidden input, and a switch back to Write
 
 Core owns the open picker or line input, one at a time, the save of each issue and property, and the toast.
 A property has a control when the edit screen holds it, the app supports its kind, and its `operations` allow `set`, or `add` and `remove` for labels.
-Status, Reporter, Sprint, paragraph fields and locked fields get none, and status moves only through a transition.
+Status, Reporter, paragraph fields and locked fields get none, and status moves only through a transition.
+Sprint has its own picker, which "Sprint moves" describes.
 Number, date, text and URL fields open a single-line input, and every other kind opens the list the create dialog uses.
 The edit screen's `allowedValues` supply the choices of a list, and people, epics and labels come from their own reads, as on a create.
 When the project open could not read the issue types, the Epic list reads them first, so a failure offers Try again.
@@ -193,6 +194,38 @@ An input also cancels when it loses the keyboard focus, as the title field does.
 An open picker holds the keyboard: a press on its plain parts leaves focus in it, and Tab to a control outside it closes it.
 Focus returns to the value when a picker or an input closes while it holds the focus, and when a press on nothing closes a picker.
 When a typed space is removed from the label search, the `Create <text>` row shows at once beside `Loading…`.
+
+## Sprint moves
+
+The Sprint row has a picker when the edit screen holds the Sprint field and the shown status category is not `done`.
+The field's `operations` are not read, because a move is not a field edit.
+A pending status change counts with its target category, and an open picker closes when that category becomes `done`.
+The row, its "active" mark and the ticked picker row come from one rule: the first `active` sprint of the value, else the first `future` one, else Backlog.
+An entry without an id or a name is skipped.
+Each open of the picker reads the project's boards and then the active and future sprints of the first board, page by page, 20 pages at most.
+A first board that is not `scrum`, or a 400 on the sprint read, reads as no scrum board.
+Typing narrows the rows read and sends nothing.
+`state::sprint_picker` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
+A pick of another row sends one move: `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue`, with `issues: [key]`.
+A move is never retried, a 429 included, and the 30 s rule applies.
+Only a 204 confirms it, and core then reads `<sprint field>,updated` back, with the property read-back's retries.
+A confirmed move shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` when the read-back ends.
+A read-back that fails keeps the destination and shows the re-read line until the issue is moved or opened again.
+Every other answer restores the row and shows `<KEY> Sprint not saved: <reason>`.
+The reason joins `errorMessages` and then the `errors` values with `; `, and a 429 quotes Jira's message when it gives one.
+A 401 on the board read, the sprint read, the move or the read-back ends the session with no toast.
+While a move runs, the row shows the destination and takes no press, and the issue's row and pane carry the saving mark.
+
+## Toasts
+
+One slot shows one toast.
+A failure is a refused, failed or unconfirmed save, status change or move, a screen-blocked change, a browser that cannot open and a keychain removal that failed.
+A confirmation is a confirmed move, and a notice is signed in, signed out or created.
+A new toast replaces a visible confirmation or notice at once.
+Under a visible failure a confirmation is dropped, and a notice or a failure waits in arrival order.
+When the visible toast's time passes or Dismiss clears it, the oldest waiting one shows for its full time.
+The end of the session drops the visible and the waiting toasts.
+The create toast's Open dismisses it, so a waiting toast shows next.
 
 ## Confirmed on the sandbox
 

@@ -72,7 +72,7 @@ The filter bar sends no request. Picker values and counts come from the loaded r
 | Labels picker, typing | `GET /rest/api/3/label?query=<text>&maxResults=50` | Matching labels. A new string becomes a new label when saved. UNCONFIRMED: implicit creation and the no-spaces rule. |
 | Select, multi-select, priority, components, versions | none | The options come from `allowedValues` in the issue's `editmeta`. |
 | Epic picker, once per open | `POST /rest/api/3/search/jql` with `jql: project = {key} AND issuetype in (<epic type ids>) AND statusCategory != Done ORDER BY key ASC`, paged. When the project open could not read the issue types, `GET /rest/api/3/issue/createmeta/{key}/issuetypes` comes first. | The project's open epics. Typing narrows them locally. |
-| Sprint picker | none | The board's active and future sprints, from project configuration. |
+| Sprint picker, once per open | `GET /rest/agile/1.0/board?projectKeyOrId={key}`, then `GET /rest/agile/1.0/board/{boardId}/sprint?state=active,future&startAt=<n>` for the first board when it is scrum, paged until `isLast` | The sprints the issue can move to. Typing narrows them locally. |
 
 Writes from the detail pane:
 
