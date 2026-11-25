@@ -766,6 +766,50 @@ fn the_re_read_line_stays_through_cancel_and_clears_when_the_issue_is_opened_aga
 }
 
 #[test]
+fn clearing_the_only_paragraph_brings_the_empty_fields_line_up_when_the_save_ends() {
+    for confirmed in [true, false] {
+        let mut model = settled(&["A-1"]);
+        let generation = select_issue(&mut model, KEY);
+        let mut read = read_of(KEY, &values());
+        read.editmeta
+            .fields
+            .retain(|field| [DESCRIPTION, CRITERIA].contains(&field.id.as_str()));
+        answer_read(&mut model, generation, Ok(read));
+        assert_eq!(count_line(&model), None);
+
+        save(&mut model, CRITERIA, "");
+
+        assert_eq!(count_line(&model), None);
+        assert!(find(&model, CRITERIA).is_some());
+
+        end_save(&mut model, CRITERIA, confirmed, Value::Null);
+
+        assert_criteria_collapsed_into_the_line(&model, &format!("confirmed {confirmed}"));
+    }
+}
+
+#[test]
+fn filling_the_only_empty_field_removes_the_line_at_once_and_a_refusal_brings_it_back() {
+    for (collapsed_under_the_editor, restored) in
+        [(false, copy::HIDE_EMPTY_FIELDS), (true, "1 empty field")]
+    {
+        let mut model = one_empty_field_revealed();
+        start(&mut model, ENVIRONMENT);
+        if collapsed_under_the_editor {
+            reveal(&mut model);
+        }
+
+        submit(&mut model, ENVIRONMENT, "Edge");
+
+        assert_eq!(count_line(&model), None);
+
+        sent(&mut model, ENVIRONMENT, Err(bad_request()));
+
+        assert_eq!(count_line(&model).as_deref(), Some(restored));
+    }
+}
+
+#[test]
 fn a_refusal_restores_the_content_toasts_and_reopens_the_editor_on_the_refused_text() {
     let mut model = ready();
     let age = row_age(&model);
