@@ -615,6 +615,7 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     ui.resize(1280., 800.);
 
     ui.open_issue(&task);
+    ui.await_has(&format!("prop-{ticket_id}"));
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
     assert_eq!(property_labels(&mut ui).len(), 13);
     assert_eq!(
@@ -627,6 +628,7 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     assert_j_moves_from(&mut ui, &task);
 
     ui.open_issue(&story);
+    ui.await_has(&format!("paragraph-{criteria_id}-block-0"));
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
     assert_eq!(property_labels(&mut ui).len(), 13);
     for at in 0..PARAGRAPH_LINES {
