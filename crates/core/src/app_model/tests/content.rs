@@ -506,6 +506,88 @@ fn a_first_fill_leaves_the_count_at_once_and_a_refusal_restores_it() {
     assert_eq!(editor(&model, ENVIRONMENT).text, "Edge 120");
 }
 
+fn end_save(model: &mut AppModel, field: &str, confirmed: bool, kept: Value) {
+    sent(model, field, Ok(()));
+    let answer = if confirmed {
+        Ok(fields_of(field, kept))
+    } else {
+        Err(JiraError::Unreachable)
+    };
+    read_back(model, field, answer);
+}
+
+fn one_empty_field_revealed() -> AppModel {
+    let mut values = values();
+    values[ROLLOUT] = doc("Rolled out");
+    let mut model = ready_with(&values);
+    reveal(&mut model);
+    model
+}
+
+fn assert_criteria_collapsed_into_the_line(model: &AppModel, case: &str) {
+    assert_eq!(
+        count_line(model).as_deref(),
+        Some("1 empty field"),
+        "{case}"
+    );
+    assert_eq!(find(model, CRITERIA), None, "{case}");
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cleared {
+    AfterTheFillEnded,
+    DuringTheFillEndingLast,
+    DuringTheFillEndingFirst,
+}
+
+#[test]
+fn a_line_a_save_brings_back_after_the_last_empty_field_was_filled_starts_collapsed() {
+    let orders = [
+        Cleared::AfterTheFillEnded,
+        Cleared::DuringTheFillEndingLast,
+        Cleared::DuringTheFillEndingFirst,
+    ];
+    for (confirmed, order) in [true, false]
+        .into_iter()
+        .flat_map(|confirmed| orders.map(|order| (confirmed, order)))
+    {
+        let case = format!("confirmed {confirmed}, {order:?}");
+        let mut model = one_empty_field_revealed();
+        save(&mut model, ENVIRONMENT, "Edge");
+        assert_eq!(count_line(&model), None, "{case}");
+        if order != Cleared::AfterTheFillEnded {
+            save(&mut model, CRITERIA, "");
+        }
+        if order == Cleared::DuringTheFillEndingFirst {
+            end_save(&mut model, CRITERIA, confirmed, Value::Null);
+            assert_criteria_collapsed_into_the_line(&model, &case);
+        }
+        end_save(&mut model, ENVIRONMENT, confirmed, doc("Edge"));
+        if order == Cleared::AfterTheFillEnded {
+            save(&mut model, CRITERIA, "");
+        }
+        if order != Cleared::DuringTheFillEndingFirst {
+            end_save(&mut model, CRITERIA, confirmed, Value::Null);
+        }
+
+        assert_criteria_collapsed_into_the_line(&model, &case);
+    }
+}
+
+#[test]
+fn a_clear_that_ends_under_a_revealed_line_stays_revealed() {
+    for confirmed in [true, false] {
+        let mut model = ready();
+        reveal(&mut model);
+        save(&mut model, CRITERIA, "");
+
+        end_save(&mut model, CRITERIA, confirmed, Value::Null);
+
+        assert_eq!(count_line(&model).as_deref(), Some(copy::HIDE_EMPTY_FIELDS));
+        assert_eq!(block(&model, CRITERIA).control, ContentControl::Add);
+    }
+}
+
 #[test]
 fn a_204_reads_the_field_back_and_jiras_content_wins_with_the_row_reading_now() {
     let mut model = ready();

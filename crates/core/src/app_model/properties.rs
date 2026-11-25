@@ -1,7 +1,7 @@
 use super::{AppModel, content};
 use crate::copy;
 use crate::snapshot::{EmptyLine, PropertiesView, PropertyRow};
-use crate::state::detail::Pane;
+use crate::state::detail::{Pane, ReadState};
 use crate::state::properties::{Entry, Reading, Screen};
 
 fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> PropertyRow {
@@ -15,6 +15,21 @@ fn row(entry: &Entry, name: &str, leading: bool, reading: Option<Reading>) -> Pr
 }
 
 impl AppModel {
+    pub(super) fn shows_empty_line(&self) -> bool {
+        let Some(pane) = self.pane.as_ref() else {
+            return false;
+        };
+        let ReadState::Done(loaded) = &pane.read else {
+            return false;
+        };
+        let counted = content::counted(&self.content_saves, &pane.key);
+        loaded
+            .screen
+            .split(self.now, &self.zone, counted)
+            .empty_count
+            > 0
+    }
+
     pub(super) fn properties_view(&self, pane: &Pane, screen: &Screen) -> PropertiesView {
         let mut rows = vec![PropertyRow {
             id: "status".to_owned(),

@@ -269,6 +269,7 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
+        let line_shown = self.shows_empty_line();
         let Some(save) = self.content_saves.end(&SaveKey::new(key, field)) else {
             return Vec::new();
         };
@@ -280,6 +281,7 @@ impl AppModel {
         let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
         self.keep(key, None, updated);
         if let Some(pane) = self.pane_on(key) {
+            pane.reveal &= line_shown;
             match &mut pane.read {
                 ReadState::Done(loaded) => loaded.set_content(field, doc.as_ref()),
                 ReadState::Loading | ReadState::Failed(_) => {

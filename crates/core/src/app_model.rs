@@ -1274,18 +1274,8 @@ impl AppModel {
     }
 
     fn toggle_empty_fields(&mut self) {
-        let Some(pane) = self.pane.as_mut() else {
-            return;
-        };
-        let ReadState::Done(loaded) = &pane.read else {
-            return;
-        };
-        let counted = content::counted(&self.content_saves, &pane.key);
-        if loaded
-            .screen
-            .split(self.now, &self.zone, counted)
-            .empty_count
-            > 0
+        if self.shows_empty_line()
+            && let Some(pane) = self.pane.as_mut()
         {
             pane.reveal = !pane.reveal;
         }
