@@ -23,6 +23,15 @@ fi
 need_cmd python3 python3
 need_cmd import imagemagick
 need_cmd xwininfo x11-utils
+need_cmd dbus-daemon dbus
+need_cmd gdbus libglib2.0-bin
+need_cmd gnome-keyring-daemon gnome-keyring
+need_cmd /usr/libexec/at-spi-bus-launcher at-spi2-core
+need_cmd /usr/libexec/at-spi2-registryd at-spi2-core
+if ! python3 -I -c 'import gi; gi.require_version("Atspi", "2.0")' >/dev/null 2>&1; then
+  echo "missing the python Atspi binding: apt install python3-gi gir1.2-atspi-2.0" >&2
+  missing=1
+fi
 
 icd_found=0
 for dir in /usr/share/vulkan/icd.d /etc/vulkan/icd.d; do
@@ -49,6 +58,7 @@ mkdir -p "$out"
 rm -f "$out"/*.png "$out/fake.err" "$out/opened.txt"
 config_dir="$(mktemp -d)"
 bin_dir="$(mktemp -d)"
+bus_dir="$(mktemp -d)"
 pids=()
 
 cleanup() {
@@ -58,7 +68,7 @@ cleanup() {
   for pid in "${pids[@]}"; do
     wait "$pid" 2>/dev/null
   done
-  rm -rf "$config_dir" "$bin_dir"
+  rm -rf "$config_dir" "$bin_dir" "$bus_dir"
 }
 trap cleanup EXIT INT TERM
 
@@ -66,10 +76,11 @@ shot() {
   timeout 20 import -window root "$out/$1.png"
 }
 
-default_fake_args="--scenario epic=CASE --scenario create-people"
+default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3"
 J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
 . "$root/scripts/x11-build-env.sh"
+. "$root/scripts/atspi-bus.sh"
 
 Xvfb :99 -screen 0 1280x800x24 >"$out/xvfb.log" 2>&1 &
 pids+=("$!")
@@ -80,6 +91,26 @@ for _ in $(seq 1 50); do
   fi
   sleep 0.2
 done
+
+DISPLAY=:99 start_atspi_bus "$bus_dir"
+
+mkdir -m 700 "$bus_dir/home" "$bus_dir/run"
+printf 'smoke' | HOME="$bus_dir/home" XDG_DATA_HOME="$bus_dir/home/data" XDG_RUNTIME_DIR="$bus_dir/run" \
+  gnome-keyring-daemon --foreground --unlock --components=secrets >"$out/keyring.log" 2>&1 &
+pids+=("$!")
+secrets=""
+for _ in $(seq 1 50); do
+  secrets="$(timeout 5 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.NameHasOwner org.freedesktop.secrets)"
+  if [ "$secrets" = "(true,)" ]; then
+    break
+  fi
+  sleep 0.2
+done
+if [ "$secrets" != "(true,)" ]; then
+  echo "the smoke keyring did not start, see $out/keyring.log" >&2
+  exit 1
+fi
 
 cargo xtask fake-jira --port 18788 ${J4M_FAKE_ARGS:-} >"$out/fake.out" 2>"$out/fake.err" &
 pids+=("$!")
@@ -223,6 +254,21 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     echo "the fake does not hold the new title of CASE-10: $retitled" >&2
     exit 1
   fi
+
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
+  timeout 20 "${xdo[@]}" key slash
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "CASE-3"
+  sleep 1
+  timeout 20 "${xdo[@]}" key Escape
+  timeout 20 "${xdo[@]}" key j
+  sleep 1
+  timeout 20 "${xdo[@]}" key Return
+  sleep 3
+  shot 02p-locked-description
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" description-placeholder-0 description-placeholder-1 \
+    description-placeholder-2 description-lock --no-button Edit || exit 1
 
   timeout 20 "${xdo[@]}" key Escape
   sleep 1

@@ -85,6 +85,7 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `epic=<project>` | Adds one epic. |
 | `done-issue=<project>` | Adds one issue in a done status. |
 | `rich-description=<issue>` | Gives the issue a description that holds every supported and unsupported node of the detail pane. |
+| `description-<case>=<issue>` | Gives the issue one named description from `crates/jira-api/fixtures/jira/descriptions/`, with dashes for underscores in the case name. |
 | `no-description=<issue>` | Clears the description of the issue. |
 | `duplicate-transitions=<issue>` | The issue offers two transitions to `In Progress` and one to `Done`. |
 | `no-transitions=<issue>` | The issue offers no transition. |
@@ -102,10 +103,11 @@ With the first three set, the app skips the sign-in screen and the keychain and 
 
 `scripts/headless-app.sh` runs one session on Linux:
 
-1. It starts `Xvfb :99 -screen 0 1280x800x24`.
+1. It starts `Xvfb :99 -screen 0 1280x800x24`, a private D-Bus session with the accessibility bus, and an unlocked `gnome-keyring-daemon` in a temporary folder. The walk never touches the user's keychain.
 2. It starts `cargo xtask fake-jira` and waits for its port.
 3. It builds and starts the app with `--features x11`, `DISPLAY=:99` and the variables above. The `x11` feature makes GPUI open an X window. Without it GPUI runs headless and draws nothing. The build links `libxkbcommon-x11`. When only the runtime library is installed, the script links it through a symlink under `target/headless`.
 4. It signs in, retitles one issue and checks the title the fake holds, collapses a status group, turns on show done and saves `import -window root target/headless/<n>.png` after each step. The driver is `xdotool` when it is on the PATH and `scripts/xdo.py` otherwise.
+5. With the default fake arguments it opens an issue whose description holds a panel, a table and an image. It fails unless AT-SPI holds the three placeholder ids and the lock note, and no button named Edit.
 
 ```bash
 J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
@@ -115,7 +117,7 @@ J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
 
 `scripts/atspi-ids.sh` checks what a screen reader sees. It starts the app on `:98` with a private D-Bus session and the accessibility bus, and fails when a region of the first screen has no `accessible_id` over AT-SPI. Rows, headings and notes get their id from the same `region_of` call. It needs `at-spi2-core` and `python3-gi`.
 
-The machine needs `xvfb`, `imagemagick`, `x11-utils` (for `xwininfo`), `mesa-vulkan-drivers` and `libxkbcommon-x11-0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback. The script does not hide the Vulkan driver today. A window that draws fully transparent on a software Vulkan setup needs `VK_ICD_FILENAMES` pointed at an empty file by hand.
+The machine needs `xvfb`, `imagemagick`, `x11-utils` (for `xwininfo`), `mesa-vulkan-drivers`, `libxkbcommon-x11-0`, `dbus`, `libglib2.0-bin`, `at-spi2-core`, `gnome-keyring`, `python3-gi` and `gir1.2-atspi-2.0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback. The script does not hide the Vulkan driver today. A window that draws fully transparent on a software Vulkan setup needs `VK_ICD_FILENAMES` pointed at an empty file by hand.
 
 ## 7. The live sandbox
 

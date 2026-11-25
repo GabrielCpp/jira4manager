@@ -12,6 +12,7 @@ for tool in Xvfb dbus-daemon gdbus /usr/libexec/at-spi-bus-launcher /usr/libexec
 done
 
 . "$root/scripts/x11-build-env.sh"
+. "$root/scripts/atspi-bus.sh"
 timeout 900 cargo build -p app --features x11 || exit 1
 
 work="$(mktemp -d)"
@@ -33,23 +34,7 @@ Xvfb "$DISPLAY" -screen 0 1280x800x24 >"$work/xvfb.log" 2>&1 &
 pids+=("$!")
 sleep 1
 
-dbus-daemon --session --nofork --print-address=1 >"$work/bus" 2>"$work/bus.log" &
-pids+=("$!")
-for _ in $(seq 1 50); do
-  [ -s "$work/bus" ] && break
-  sleep 0.2
-done
-DBUS_SESSION_BUS_ADDRESS="$(head -n 1 "$work/bus")"
-export DBUS_SESSION_BUS_ADDRESS
-
-/usr/libexec/at-spi-bus-launcher --launch-immediately >"$work/atspi.log" 2>&1 &
-pids+=("$!")
-sleep 1
-/usr/libexec/at-spi2-registryd >>"$work/atspi.log" 2>&1 &
-pids+=("$!")
-sleep 1
-timeout 20 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
-  --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null || exit 1
+start_atspi_bus "$work"
 
 JIRA4MANAGER_CONFIG_DIR="$work/config" "$CARGO_TARGET_DIR/debug/jira4manager" >"$work/app.log" 2>&1 &
 pids+=("$!")
