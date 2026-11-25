@@ -775,3 +775,86 @@ fn no_line_of_a_task_item_is_lost_around_its_nested_lists() {
         "- item\n\n  - [ ] Parent\n    - [ ] Child\n\n    Also tell billing",
     );
 }
+
+fn linked(attrs: &Value) -> Value {
+    json!({ "type": "text", "text": "here", "marks": [{ "type": "link", "attrs": attrs }] })
+}
+
+fn assert_each_reads_back(documents: impl IntoIterator<Item = Value>) {
+    let changed: Vec<String> = documents
+        .into_iter()
+        .filter_map(|document| {
+            let written = to_markdown(Some(&document)).unwrap();
+            let read = from_markdown(&written).map(without_ids);
+            (read != Some(without_ids(document))).then(|| format!("{written:?} read as {read:?}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
+#[test]
+fn a_link_address_with_an_entity_shaped_run_reads_back() {
+    let href = "https://x.test/r?a=1&copy;=2";
+    assert_each_reads_back([doc(&json!([paragraph(&json!([linked(
+        &json!({ "href": href })
+    )]))]))]);
+}
+
+#[test]
+fn every_link_address_and_title_reads_back_as_stored() {
+    let addresses = [
+        "https://x.test/r?a=1&copy;=2",
+        "&amp;",
+        "&amp;amp;",
+        "a&#169;b",
+        "a&#xA9;b",
+        "a&#92;b",
+        "a&unknown;b",
+        "a&b&",
+        "a\\&copy;",
+        "a\\\\b\\",
+        "a b&copy;",
+        "(x)&amp;",
+        "a)b",
+        "<a>&lt;",
+        "%26amp%3B",
+        "q?x=\"y\"&z='w'",
+        "a|b#c`d`*e*_f_~~g~~![h]",
+        "é\u{a0}é;",
+        " leading and trailing ",
+        "a\tb",
+        "a\nb",
+        "\u{b}edges\u{c}",
+        "\tedges\r",
+        "",
+    ];
+    let titles = [
+        "&copy;",
+        "&amp;",
+        "&#38;amp;",
+        "a\\&amp;",
+        "say \"hi\"",
+        "back\\",
+        "(p) 'q' <r>",
+        "two\nlines",
+        "two\n\nparagraphs",
+        " spaced ",
+    ];
+    let plain = addresses.map(|href| json!({ "href": href }));
+    let with_title = titles.map(|title| json!({ "href": "https://x.test", "title": title }));
+    assert_each_reads_back(plain.iter().chain(&with_title).flat_map(|attrs| {
+        let parts = json!([text("a "), linked(attrs), text(" b")]);
+        [
+            doc(&json!([paragraph(&parts)])),
+            doc(&json!([heading(3, &parts)])),
+            doc(&json!([{ "type": "bulletList", "content": [item(&json!([paragraph(&parts)]))] }])),
+        ]
+    }));
+}
+
+#[test]
+fn a_code_language_with_an_entity_shaped_run_reads_back() {
+    assert_each_reads_back(["a&amp;b", "&copy;", "a\\+b", "a&#96;b", "a`&lt;"].map(|language| {
+        doc(&json!([{ "type": "codeBlock", "attrs": { "language": language }, "content": [text("c")] }]))
+    }));
+}

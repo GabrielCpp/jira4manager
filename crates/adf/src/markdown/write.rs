@@ -253,7 +253,7 @@ fn code(node: &Value) -> Vec<String> {
         longest = longest.max(run);
     }
     let fence = fence_letter.to_string().repeat((longest + 1).max(3));
-    let mut lines = vec![format!("{fence}{language}")];
+    let mut lines = vec![format!("{fence}{}", inline::verbatim(language))];
     if !children(node).is_empty() {
         lines.extend(text.split('\n').map(str::to_owned));
     }

@@ -176,8 +176,7 @@ impl Writer {
                     self.out.push_str(&destination(&href));
                     if let Some(title) = title {
                         self.out.push_str(" \"");
-                        self.out
-                            .push_str(&title.replace('\\', "\\\\").replace('"', "\\\""));
+                        self.out.push_str(&verbatim(&title).replace('"', "\\\""));
                         self.out.push('"');
                     }
                     self.out.push(')');
@@ -321,12 +320,21 @@ impl Writer {
 }
 
 fn destination(href: &str) -> String {
-    let escaped = escape_entities(&href.replace('\\', "\\\\"));
-    if href.contains([' ', '(', ')', '<', '>']) {
-        format!("<{}>", escaped.replace('<', "\\<").replace('>', "\\>"))
-    } else {
-        escaped
+    let angled = href.contains(|c: char| " ()<>".contains(c) || c.is_ascii_control());
+    let mut address = verbatim(href);
+    if !angled {
+        return address;
     }
+    address = address.replace('<', "\\<").replace('>', "\\>");
+    let trimmed = |c: char| c == ' ' || c.is_ascii_control();
+    if let Some(last) = address.chars().next_back().filter(|c| trimmed(*c)) {
+        address.pop();
+        address.push_str(&entity(last));
+    }
+    if let Some(first) = address.chars().next().filter(|c| trimmed(*c)) {
+        address.replace_range(..first.len_utf8(), &entity(first));
+    }
+    format!("<{address}>")
 }
 
 fn starts_entity(rest: &str) -> bool {
@@ -344,13 +352,15 @@ fn starts_entity(rest: &str) -> bool {
         && body.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-fn escape_entities(text: &str) -> String {
-    let mut out = String::new();
+pub(super) fn verbatim(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
     for (at, letter) in text.char_indices() {
-        if letter == '&' && starts_entity(&text[at + 1..]) {
-            out.push('\\');
+        match letter {
+            '\\' => out.push_str("\\\\"),
+            '&' if starts_entity(&text[at + 1..]) => out.push_str("&amp;"),
+            '\n' | '\r' => out.push_str(&entity(letter)),
+            _ => out.push(letter),
         }
-        out.push(letter);
     }
     out
 }
