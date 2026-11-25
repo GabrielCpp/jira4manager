@@ -1,4 +1,5 @@
 use adf::{DescriptionView, from_markdown, to_view};
+use jira_api::fake::descriptions;
 use jira_api::{IssueContent, IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::{Map, Value, json};
 
@@ -453,6 +454,31 @@ fn a_changed_text_sends_the_one_field_and_shows_it_with_the_mark() {
         row_age(&ready()),
         "the row keeps its time until the 204"
     );
+}
+
+#[test]
+fn a_changed_text_keeps_the_ids_and_mentions_of_the_opened_content_also_when_sent_again() {
+    let opened = descriptions::document("supported_only").unwrap();
+    let changed = descriptions::document("one_paragraph_changed").unwrap();
+    let expected = json!({"fields": {"description": changed}});
+    let mut values = values();
+    values[DESCRIPTION] = opened;
+    let mut model = ready_with(&values);
+    start(&mut model, DESCRIPTION);
+    let text = editor(&model, DESCRIPTION).text.replace(
+        "After the rule.",
+        "After the rule, and one line the manager changed.",
+    );
+
+    let first = submit(&mut model, DESCRIPTION, &text);
+
+    assert_eq!(body_of(&first), expected);
+    sent(&mut model, DESCRIPTION, Err(bad_request()));
+    let reopened = editor(&model, DESCRIPTION).text;
+
+    let again = submit(&mut model, DESCRIPTION, &reopened);
+
+    assert_eq!(body_of(&again), expected);
 }
 
 #[test]
