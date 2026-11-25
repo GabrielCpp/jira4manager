@@ -669,3 +669,36 @@ async fn the_assignable_route_takes_an_issue_key_with_or_without_a_project() {
     );
     assert_eq!(with_project, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_read_of_one_paragraph_field_and_updated_is_a_content_read() {
+    let (fake, app) = app();
+
+    for fields in [
+        "description,updated",
+        "environment,updated",
+        "customfield_10001,updated",
+        "labels,updated",
+        "description,status",
+    ] {
+        send(
+            &app,
+            "GET",
+            &format!("/rest/api/3/issue/CASE-3?fields={fields}"),
+            None,
+        )
+        .await;
+    }
+
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::ReadContent,
+            Call::ReadContent,
+            Call::ReadContent,
+            Call::ReadStatus,
+            Call::ReadStatus,
+        ]
+    );
+}

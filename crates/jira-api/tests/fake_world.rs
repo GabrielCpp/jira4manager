@@ -2973,3 +2973,59 @@ fn a_cascading_select_keeps_its_child_when_one_is_chosen() {
     let refused = create(&mut world, "CASE", "Bug", "x", &[severity, childless]).unwrap_err();
     assert_eq!(refused.status, 400);
 }
+
+#[test]
+fn an_edit_refuses_a_string_under_a_paragraph_field_and_keeps_a_document_or_null() {
+    let mut world = World::mockup();
+    let criteria = id_of(&world, "CASE", "Story", "Acceptance criteria");
+    for (key, field) in [
+        ("CASE-2", "description"),
+        ("CASE-2", criteria.as_str()),
+        ("CASE-5", "environment"),
+    ] {
+        let read = |world: &World| {
+            body(world.read_issue(key, Some(&format!("{field},updated")), None))["fields"].clone()
+        };
+        let before = read(&world);
+        for text in ["text", "", "   "] {
+            let refused = world
+                .edit_issue(key, &json!({"fields": {field: text}}))
+                .unwrap_err();
+
+            assert_eq!(refused.status, 400, "{field} {text:?}");
+            assert_eq!(
+                refused.body["errors"][field],
+                json!("Operation value must be an Atlassian Document")
+            );
+            assert_eq!(read(&world), before);
+        }
+        let document = descriptions::document("with_a_panel").unwrap();
+        for sent in [document, Value::Null] {
+            world
+                .edit_issue(key, &json!({"fields": {field: sent}}))
+                .unwrap();
+
+            assert_eq!(read(&world)[field], sent, "{field}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_content_read_answers_the_field_and_updated_and_is_recorded_with_its_field() {
+    let fake = FakeJira::mockup_world();
+    let criteria = fake.with_world(|w| id_of(w, "CASE", "Story", "Acceptance criteria"));
+    let document = descriptions::document("criteria").unwrap();
+    scenarios::with_rich_field(&fake, "CASE-2", &criteria, &document);
+
+    let read = fake.read_content("CASE-2", &criteria).await.unwrap();
+
+    assert_eq!(read.key, "CASE-2");
+    assert_eq!(read.fields[&criteria], document);
+    assert!(read.fields.contains_key("updated"));
+    let seen: Vec<(Call, String, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.target, seen.detail))
+        .collect();
+    assert_eq!(seen, [(Call::ReadContent, "CASE-2".to_owned(), criteria)]);
+}

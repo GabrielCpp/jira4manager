@@ -446,6 +446,13 @@ impl IssueEdit {
     }
 
     #[must_use]
+    pub fn content(field_id: &str, doc: Option<Value>) -> Self {
+        let mut fields = serde_json::Map::new();
+        fields.insert(field_id.to_owned(), doc.unwrap_or(Value::Null));
+        Self { fields }
+    }
+
+    #[must_use]
     pub fn body(&self) -> Value {
         serde_json::json!({ "fields": self.fields })
     }
@@ -463,6 +470,12 @@ pub struct SummaryFields {
 pub struct IssueSummary {
     pub key: String,
     pub fields: SummaryFields,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct IssueContent {
+    pub key: String,
+    pub fields: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -15,9 +15,9 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueEdit, IssueStatus, IssueSummary,
-    IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage, Sprint,
-    SprintPage, Transition, Transitions, TypeStatuses,
+    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
+    IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage,
+    Sprint, SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE};
 
@@ -158,6 +158,23 @@ impl HttpJira {
     ) -> Result<T, JiraError> {
         let response = self
             .send(Method::GET, path, query, None, Retry::Safe)
+            .await?;
+        decode(response).await
+    }
+
+    async fn read_fields<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        fields: String,
+    ) -> Result<T, JiraError> {
+        let response = self
+            .send(
+                Method::GET,
+                &format!("/rest/api/3/issue/{key}"),
+                &[("fields", fields)],
+                None,
+                Retry::Never,
+            )
             .await?;
         decode(response).await
     }
@@ -471,15 +488,10 @@ impl JiraApi for HttpJira {
     }
 
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {
-        let response = self
-            .send(
-                Method::GET,
-                &format!("/rest/api/3/issue/{key}"),
-                &[("fields", "summary,updated".to_owned())],
-                None,
-                Retry::Never,
-            )
-            .await?;
-        decode(response).await
+        self.read_fields(key, "summary,updated".to_owned()).await
+    }
+
+    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
+        self.read_fields(key, format!("{field_id},updated")).await
     }
 }

@@ -8,8 +8,8 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueDetail, IssueEdit, IssueStatus, IssueSummary,
-    IssueType, LabelPage, NewIssue, Paged, Person, Sprint, SprintPage,
+    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
+    IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, Sprint, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{IssueQuery, JiraApi, PAGE_SIZE, Scope};
@@ -61,10 +61,11 @@ pub enum Call {
     SearchOpenEpics,
     EditIssue,
     ReadSummary,
+    ReadContent,
 }
 
 impl Call {
-    pub const ALL: [Call; 20] = [
+    pub const ALL: [Call; 21] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -85,6 +86,7 @@ impl Call {
         Call::SearchOpenEpics,
         Call::EditIssue,
         Call::ReadSummary,
+        Call::ReadContent,
     ];
 }
 
@@ -666,6 +668,13 @@ impl JiraApi for FakeJira {
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {
         self.typed(Call::ReadSummary, key, "", |w| {
             w.read_issue(key, Some("summary,updated"), None)
+        })
+        .await
+    }
+
+    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
+        self.typed(Call::ReadContent, key, field_id, |w| {
+            w.read_issue(key, Some(&format!("{field_id},updated")), None)
         })
         .await
     }

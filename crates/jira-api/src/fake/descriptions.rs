@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 28] = [
     "supported_only",
     "panel_table_image",
     "two_images",
@@ -17,6 +17,18 @@ pub const NAMES: [&str; 16] = [
     "links_and_mentions",
     "blank_paragraph",
     "deeply_nested",
+    "one_paragraph_changed",
+    "written_anew",
+    "mention_moved",
+    "mention_copied",
+    "mention_relabelled",
+    "mention_broken",
+    "mention_forms_as_text",
+    "outside_the_subset_as_text",
+    "empty_containers",
+    "twenty_thousand_characters",
+    "with_a_panel",
+    "criteria",
 ];
 
 #[must_use]
@@ -50,6 +62,30 @@ pub fn document(name: &str) -> Option<Value> {
         }
         "blank_paragraph" => include_str!("../../fixtures/jira/descriptions/blank_paragraph.json"),
         "deeply_nested" => include_str!("../../fixtures/jira/descriptions/deeply_nested.json"),
+        "one_paragraph_changed" => {
+            include_str!("../../fixtures/jira/descriptions/one_paragraph_changed.json")
+        }
+        "written_anew" => include_str!("../../fixtures/jira/descriptions/written_anew.json"),
+        "mention_moved" => include_str!("../../fixtures/jira/descriptions/mention_moved.json"),
+        "mention_copied" => include_str!("../../fixtures/jira/descriptions/mention_copied.json"),
+        "mention_relabelled" => {
+            include_str!("../../fixtures/jira/descriptions/mention_relabelled.json")
+        }
+        "mention_broken" => include_str!("../../fixtures/jira/descriptions/mention_broken.json"),
+        "mention_forms_as_text" => {
+            include_str!("../../fixtures/jira/descriptions/mention_forms_as_text.json")
+        }
+        "outside_the_subset_as_text" => {
+            include_str!("../../fixtures/jira/descriptions/outside_the_subset_as_text.json")
+        }
+        "empty_containers" => {
+            include_str!("../../fixtures/jira/descriptions/empty_containers.json")
+        }
+        "twenty_thousand_characters" => {
+            include_str!("../../fixtures/jira/descriptions/twenty_thousand_characters.json")
+        }
+        "with_a_panel" => include_str!("../../fixtures/jira/descriptions/with_a_panel.json"),
+        "criteria" => include_str!("../../fixtures/jira/descriptions/criteria.json"),
         _ => return None,
     };
     serde_json::from_str(text).ok()

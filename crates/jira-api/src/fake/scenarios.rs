@@ -109,12 +109,12 @@ pub fn with_no_transitions(fake: &FakeJira, key: &str) {
     });
 }
 
+pub fn with_rich_field(fake: &FakeJira, key: &str, field_id: &str, document: &Value) {
+    fake.with_world(|world| world.seed_field(key, field_id, document));
+}
+
 pub fn with_rich_description(fake: &FakeJira, key: &str, document: Value) {
-    fake.with_world(|world| {
-        if let Some(issue) = world.issue_mut(key) {
-            issue.description = Some(document);
-        }
-    });
+    fake.with_world(move |world| world.seed_field(key, "description", &document));
 }
 
 pub fn with_no_description(fake: &FakeJira, key: &str) {

@@ -1832,6 +1832,7 @@ impl World {
                 return Err(off_screen(name));
             }
         }
+        refuse_plain_paragraph(&screen, &fields)?;
         let mut issue = current;
         for (name, value) in &fields {
             if let Some(label) = label_for(name) {
@@ -1848,6 +1849,17 @@ impl World {
             *slot = issue;
         }
         Ok(done(204, Value::Null))
+    }
+
+    pub(super) fn seed_field(&mut self, key: &str, field_id: &str, value: &Value) {
+        let (Some(mut issue), Some(label)) = (self.issue(key).cloned(), label_for(field_id)) else {
+            return;
+        };
+        if self.set_field(&mut issue, label, value).is_ok()
+            && let Some(slot) = self.issue_mut(key)
+        {
+            *slot = issue;
+        }
     }
 
     fn list_get(issue: &IssueRec, label: &str) -> Vec<Value> {
@@ -2215,21 +2227,30 @@ fn sprint_value(sprint: &(u32, &str, &str, Option<&str>), on_issue: bool) -> Val
     Value::Object(map)
 }
 
-fn refuse_unreadable(screen: &[(&str, bool)], fields: &Map<String, Value>) -> Result<(), Refusal> {
-    let sent = |label: &str| {
-        let id = field_id(label);
-        fields.get(&id).filter(|v| !v.is_null()).map(|v| (id, v))
-    };
+fn sent_value<'a>(fields: &'a Map<String, Value>, label: &str) -> Option<(String, &'a Value)> {
+    let id = field_id(label);
+    fields.get(&id).filter(|v| !v.is_null()).map(|v| (id, v))
+}
+
+fn refuse_plain_paragraph(
+    screen: &[(&str, bool)],
+    fields: &Map<String, Value>,
+) -> Result<(), Refusal> {
     for (label, _) in screen {
-        if let Some((id, value)) = sent(label)
+        if let Some((id, value)) = sent_value(fields, label)
             && is_paragraph(label)
             && !value.is_object()
         {
             return Err(field_error(&id, NOT_A_DOCUMENT));
         }
     }
+    Ok(())
+}
+
+fn refuse_unreadable(screen: &[(&str, bool)], fields: &Map<String, Value>) -> Result<(), Refusal> {
+    refuse_plain_paragraph(screen, fields)?;
     for (label, _) in screen {
-        if let Some((id, value)) = sent(label)
+        if let Some((id, value)) = sent_value(fields, label)
             && is_date(label)
             && !value.as_str().is_some_and(is_calendar_day)
         {

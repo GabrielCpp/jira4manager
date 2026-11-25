@@ -96,6 +96,13 @@ fn project_search_shape_ok(query: &[(String, String)]) -> bool {
         && param(query, "orderBy").is_some_and(|order| order.trim().eq_ignore_ascii_case("name"))
 }
 
+fn reads_content(fields: &str) -> bool {
+    fields.split_once(',').is_some_and(|(first, rest)| {
+        rest == "updated"
+            && (matches!(first, "description" | "environment") || first.starts_with("customfield_"))
+    })
+}
+
 fn json_body(bytes: &Bytes) -> Result<Value, Refusal> {
     serde_json::from_slice(bytes).map_err(|_| Refusal::new(400, BAD_PAYLOAD))
 }
@@ -283,6 +290,7 @@ async fn route(
             let call = match fields.map(str::trim) {
                 None | Some("*all") => Call::ReadIssue,
                 Some("summary,updated") => Call::ReadSummary,
+                Some(list) if reads_content(list) => Call::ReadContent,
                 Some(_) => Call::ReadStatus,
             };
             fake.run(Some(call), key, fields.unwrap_or_default(), false, |w| {

@@ -1998,3 +1998,81 @@ async fn create_issue_with_no_answer_is_unreachable() {
 
     assert_eq!(error, JiraError::Unreachable);
 }
+
+#[tokio::test]
+async fn a_content_edit_puts_the_one_field_as_a_document_or_null() {
+    let doc = json!({"type": "doc", "version": 1, "content": []});
+    for (sent, body) in [
+        (
+            Some(doc.clone()),
+            json!({"fields": {"customfield_10001": doc}}),
+        ),
+        (None, json!({"fields": {"customfield_10001": null}})),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/rest/api/3/issue/CASE-3"))
+            .and(body_json(body))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        client_for(&server)
+            .edit_issue("CASE-3", &IssueEdit::content("customfield_10001", sent))
+            .await
+            .unwrap();
+
+        let seen = server.received_requests().await.unwrap();
+        assert_eq!(seen[0].url.query(), None);
+    }
+}
+
+#[tokio::test]
+async fn read_content_asks_for_the_field_and_updated_and_needs_a_fields_object() {
+    let server = MockServer::start().await;
+    for body in [
+        json!({"key": "CASE-3", "fields": {"description": null, "updated": "t"}}),
+        json!({"key": "CASE-3"}),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issue/CASE-3"))
+            .and(query_param("fields", "description,updated"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let jira = client_for(&server);
+
+    let full = jira.read_content("CASE-3", "description").await.unwrap();
+    let bare = jira.read_content("CASE-3", "description").await;
+
+    assert_eq!(full.fields["description"], Value::Null);
+    assert_eq!(full.fields["updated"], "t");
+    assert!(matches!(bare, Err(JiraError::Decode(_))), "{bare:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_content_a_429_is_sent_once_and_returned_with_its_wait() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .read_content("CASE-3", "description")
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::RateLimited {
+            retry_after: Some(2)
+        }
+    );
+    assert_eq!(count(&server).await, 1);
+}

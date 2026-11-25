@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    Board, CreateField, Created, Credentials, EditField, FieldSchema, IssueDetail, IssueEdit,
-    IssueQuery, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
+    Board, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail,
+    IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself,
+    NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -186,5 +186,9 @@ impl JiraApi for ExtendedJira {
 
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {
         self.inner.read_summary(key).await
+    }
+
+    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
+        self.inner.read_content(key, field_id).await
     }
 }
