@@ -6,8 +6,8 @@ use serde_json::{Map, Value, json};
 
 use super::pills::tick;
 use super::{
-    Shown, answer, detail, done_cmd, groups, later, main, opened, page, paged, pane, request, row,
-    select, select_issue, send, toggle,
+    Shown, answer, ask_the_list, detail, done_cmd, groups, later, main, opened, page, paged, pane,
+    request, row, select_issue, send, server_error, toggle,
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, PageRequest, PickOwner};
 use crate::copy;
@@ -363,10 +363,6 @@ fn refused(model: &mut AppModel, field: &str) -> Vec<Cmd> {
     sent(model, field, Err(server_error()))
 }
 
-fn server_error() -> JiraError {
-    JiraError::status(503, vec!["Down for maintenance.".to_owned()])
-}
-
 fn unauthorized() -> JiraError {
     JiraError::status(401, Vec::new())
 }
@@ -533,12 +529,6 @@ fn hide_line() -> (String, bool) {
 
 fn ids(model: &AppModel) -> Vec<String> {
     shown(model).rows.into_iter().map(|row| row.id).collect()
-}
-
-fn ask_the_list(model: &mut AppModel) -> u64 {
-    select(model, "B");
-    select(model, "A");
-    model.issues.as_ref().unwrap().generation
 }
 
 fn signed_out(model: &AppModel) {

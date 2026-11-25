@@ -1381,6 +1381,13 @@ pub fn property_labels(ui: &mut Ui<'_>) -> Vec<String> {
 
 pub const LIST_SEARCH: &str = "prop-list-search";
 
+pub fn opened_issue<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) -> Ui<'c> {
+    let mut ui = Ui::signed_in_with(cx, fake);
+    ui.advance(Duration::from_secs(3));
+    ui.open_issue(key);
+    ui
+}
+
 pub fn value_button(field: &str) -> String {
     format!("prop-{field}-value")
 }

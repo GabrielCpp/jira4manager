@@ -98,6 +98,16 @@ fn kind(id: &str, name: &str) -> IssueType {
     }
 }
 
+fn ask_the_list(model: &mut AppModel) -> u64 {
+    select(model, "B");
+    select(model, "A");
+    model.issues.as_ref().unwrap().generation
+}
+
+fn server_error() -> JiraError {
+    JiraError::status(503, vec!["Down for maintenance.".to_owned()])
+}
+
 fn opened(page: IssuesPage) -> Opened {
     Opened {
         statuses: flow(),

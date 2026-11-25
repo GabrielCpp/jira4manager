@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::{
     answered, detail, done_cmd, done_rows, later, page, paged, pane, request, select_issue, send,
-    settled, toggle,
+    server_error, settled, toggle,
 };
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
@@ -120,10 +120,6 @@ fn open_control(model: &AppModel) -> (String, Option<String>) {
         TitleControl::Open { text, required, .. } => (text, required),
         other => panic!("expected the open field, got {other:?}"),
     }
-}
-
-fn server_error() -> JiraError {
-    JiraError::status(503, vec!["Down for maintenance.".to_owned()])
 }
 
 #[test]

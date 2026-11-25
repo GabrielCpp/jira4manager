@@ -7,17 +7,15 @@ use std::time::Duration;
 use adf::from_markdown;
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{
-    ListView, PaneBody, PickerView, PropertiesView, PropertyControl, PropertyRow, Reading, Screen,
-};
+use j4m_core::snapshot::{ListView, PickerView, PropertyControl, PropertyRow, Reading, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, labelled_world};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios, status_400};
 use serde_json::{Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, just_under, message_text,
-    pane_view, pick_status, picker, rate_limited, ready_with, requests_of, row_view, select,
-    select_project,
+    pane_view, pick_status, picker, properties, rate_limited, ready_with, requests_of, row_view,
+    select, select_project,
 };
 
 const KEY: &str = "CASE-2";
@@ -46,13 +44,6 @@ fn reopen(harness: &CoreHarness, key: &str) {
     harness.send(Intent::ClosePane);
     select(harness, key);
     harness.send(Intent::ToggleEmptyFields);
-}
-
-fn properties(harness: &CoreHarness) -> PropertiesView {
-    match pane_view(harness).body {
-        PaneBody::Shown { properties, .. } => properties,
-        other => panic!("expected the loaded pane, got {other:?}"),
-    }
 }
 
 fn named(harness: &CoreHarness, name: &str) -> PropertyRow {

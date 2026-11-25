@@ -3,7 +3,9 @@ use jira_api::fake::descriptions;
 use jira_api::{IssueContent, IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::{Map, Value, json};
 
-use super::{answer, detail, groups, main, page, pane, select, select_issue, send, settled};
+use super::{
+    answer, ask_the_list, detail, groups, main, page, pane, select, select_issue, send, settled,
+};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
@@ -1242,12 +1244,6 @@ fn row_summary(model: &AppModel) -> String {
         .find(|row| row.key == KEY)
         .unwrap()
         .summary
-}
-
-fn ask_the_list(model: &mut AppModel) -> u64 {
-    select(model, "B");
-    select(model, "A");
-    model.issues.as_ref().unwrap().generation
 }
 
 fn answer_the_list(model: &mut AppModel, generation: u64, title: &str) {

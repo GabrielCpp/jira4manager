@@ -5,7 +5,7 @@ use std::time::Duration;
 use j4m_core::Intent;
 use j4m_core::snapshot::{
     GroupView, IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, ProjectsView,
-    RowView, Screen, SignInView, ToolbarView,
+    PropertiesView, RowView, Screen, SignInView, ToolbarView,
 };
 use j4m_core::test_support::CoreHarness;
 use jira_api::JiraError;
@@ -61,6 +61,13 @@ pub fn issues_view(harness: &CoreHarness) -> IssuesView {
     main_view(harness)
         .issues
         .unwrap_or_else(|| panic!("expected an issues view"))
+}
+
+pub fn properties(harness: &CoreHarness) -> PropertiesView {
+    match pane_view(harness).body {
+        PaneBody::Shown { properties, .. } => properties,
+        other => panic!("expected the loaded pane, got {other:?}"),
+    }
 }
 
 pub fn pane_view(harness: &CoreHarness) -> PaneView {

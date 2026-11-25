@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use j4m_core::test_support::labelled_world;
@@ -11,8 +9,8 @@ use jira_api::fake::{Call, FakeJira, status_400};
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen};
 use support::{
-    LIST_SEARCH, TOKEN, Ui, edit_stored, list_labels, none, open_property, pick_row, retype_line,
-    screen_field, stored_field, ticked_labels, value_button,
+    LIST_SEARCH, TOKEN, Ui, edit_stored, list_labels, none, open_property, opened_issue, pick_row,
+    retype_line, screen_field, stored_field, ticked_labels, value_button,
 };
 
 mod support;
@@ -34,13 +32,6 @@ fn requiring<'a>(
 
 fn world() -> FakeJira {
     labelled_world((KEY, "triaged"), (OTHER, "bug"))
-}
-
-fn opened<'a>(cx: &'a mut TestAppContext, fake: &FakeJira, key: &str) -> Ui<'a> {
-    let mut ui = Ui::signed_in_with(cx, fake);
-    ui.advance(Duration::from_secs(4));
-    ui.open_issue(key);
-    ui
 }
 
 fn shown(ui: &mut Ui<'_>, field: &str) -> String {
@@ -92,7 +83,7 @@ fn a_one_choice_pick_closes_the_list_and_sends_one_edit_even_for_the_held_value(
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, OTHER);
+    let mut ui = opened_issue(cx, &fake, OTHER);
     assert_eq!(shown(&mut ui, "priority"), "Priority: Low");
 
     for sent in 1..=2 {
@@ -119,7 +110,7 @@ fn a_several_choice_list_stays_open_sends_the_new_set_and_ignores_a_tick_during_
         KEY,
         &json!({"fields": {"components": [{"name": "Intake"}]}}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let held = fake.hold_on(Call::EditIssue, KEY);
     open_property(&mut ui, "components");
     assert_eq!(ticked_labels(&mut ui), ["Intake"]);
@@ -149,7 +140,7 @@ fn a_several_choice_list_stays_open_sends_the_new_set_and_ignores_a_tick_during_
 #[gpui::test]
 fn a_label_tick_sends_one_add_and_an_untick_one_remove(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
     assert_eq!(ticked_labels(&mut ui), ["triaged"]);
 
@@ -435,7 +426,7 @@ fn a_cleared_value_shows_empty_at_once_is_sent_as_null_and_stays_empty_once_conf
             points.as_str(): 5,
         }}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     assert_eq!(
         ui.node("prop-assignee-avatar").tooltip.as_deref(),
         Some("Omar Haddad")
@@ -487,7 +478,7 @@ fn a_refused_clear_brings_the_person_back_in_the_pane_and_the_row(cx: &mut TestA
         KEY,
         &json!({"fields": {"assignee": {"accountId": "acc-omar"}}}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let held = fake.hold_on(Call::EditIssue, KEY);
     fake.refuse_next_on(Call::EditIssue, KEY, 400);
     open_property(&mut ui, "assignee");
@@ -535,7 +526,7 @@ fn assert_no_epic_chips(ui: &mut Ui<'_>) {
 #[gpui::test]
 fn no_epic_removes_the_chip_at_once_and_sends_a_null_parent_field(cx: &mut TestAppContext) {
     let (fake, epic) = under_an_epic();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     assert_epic_chips(&mut ui, &epic);
     let held = fake.hold_on(Call::EditIssue, KEY);
     open_property(&mut ui, "parent");
@@ -562,7 +553,7 @@ fn no_epic_removes_the_chip_at_once_and_sends_a_null_parent_field(cx: &mut TestA
 #[gpui::test]
 fn a_refused_no_epic_brings_both_chips_back_and_quotes_jira(cx: &mut TestAppContext) {
     let (fake, epic) = under_an_epic();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let held = fake.hold_on(Call::EditIssue, KEY);
     fake.fail_next(
         Call::EditIssue,
@@ -587,7 +578,7 @@ fn the_assignee_list_reads_this_issues_assignable_people_and_tells_equal_names_a
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     open_property(&mut ui, "assignee");
     assert_eq!(
@@ -625,7 +616,7 @@ fn the_assignee_list_reads_this_issues_assignable_people_and_tells_equal_names_a
 fn another_user_field_asks_for_text_before_it_searches_the_site(cx: &mut TestAppContext) {
     let fake = world();
     let reviewer = screen_field(&fake, KEY, "Reviewer");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     open_property(&mut ui, &reviewer);
     assert_eq!(
@@ -663,7 +654,7 @@ fn the_epic_list_holds_the_open_epics_and_narrows_without_another_read(cx: &mut 
         world.issue_mut(KEY).unwrap().parent = Some(done.clone());
         (audit, intake, done)
     });
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let value = format!("Epic: {done} Retired audit");
 
     open_property(&mut ui, "parent");
@@ -689,7 +680,7 @@ fn the_epic_list_holds_the_open_epics_and_narrows_without_another_read(cx: &mut 
 #[gpui::test]
 fn the_labels_list_narrows_and_creates_the_typed_label_by_one_add(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
 
     ui.type_text("bu");
@@ -718,7 +709,7 @@ fn the_labels_list_narrows_and_creates_the_typed_label_by_one_add(cx: &mut TestA
 #[gpui::test]
 fn the_create_row_shows_only_for_a_text_no_listed_label_equals(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
 
     for (typed, rows, ticked) in [
@@ -739,7 +730,7 @@ fn the_create_row_shows_only_for_a_text_no_listed_label_equals(cx: &mut TestAppC
 #[gpui::test]
 fn enter_on_a_typed_listed_label_ticks_that_label(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
     ui.type_text("bug");
 
@@ -755,7 +746,7 @@ fn enter_on_a_typed_listed_label_ticks_that_label(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_label_with_a_space_shows_only_the_note_and_reads_and_sends_nothing(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
     ui.type_text("two");
     let read = details(&ui, Call::Labels);
@@ -778,7 +769,7 @@ fn a_deleted_space_brings_the_create_row_back_beside_loading_until_an_exact_answ
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
     ui.type_text("bug ");
     assert!(ui.has("prop-list-spaces"));
@@ -799,7 +790,7 @@ fn a_deleted_space_brings_the_create_row_back_beside_loading_until_an_exact_answ
 #[gpui::test]
 fn closing_the_labels_list_clears_the_space_note(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
     ui.type_text("two ");
     assert!(ui.has("prop-list-spaces"));
@@ -821,7 +812,7 @@ fn a_search_that_is_out_shows_loading_and_no_ticked_rows(cx: &mut TestAppContext
         KEY,
         &json!({"fields": {"assignee": {"accountId": "acc-omar"}}}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     for (field, call, waiting, ticked) in [
         (
@@ -855,7 +846,7 @@ fn a_search_that_is_out_shows_loading_and_no_ticked_rows(cx: &mut TestAppContext
 fn an_answer_for_changed_text_is_dropped_whichever_comes_first(cx: &mut TestAppContext) {
     let fake = world();
     let reviewer = screen_field(&fake, KEY, "Reviewer");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     for older_first in [true, false] {
         let older = fake.hold_where(Call::People, "a");
@@ -897,7 +888,7 @@ fn an_answer_for_changed_text_is_dropped_whichever_comes_first(cx: &mut TestAppC
 fn an_answer_that_arrives_after_the_list_closed_is_dropped(cx: &mut TestAppContext) {
     let fake = world();
     let reviewer = screen_field(&fake, KEY, "Reviewer");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let held = fake.hold(Call::People);
     open_property(&mut ui, &reviewer);
     ui.type_text("omar");
@@ -994,7 +985,7 @@ fn a_failed_search_shows_try_again_keeps_the_value_and_starts_a_new_search(
         KEY,
         &json!({"fields": {"assignee": {"accountId": "acc-omar"}}}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let cases = [Failure::Transport, Failure::Timeout, Failure::Status]
         .into_iter()
         .flat_map(|failure| [(failure, Again::TryAgain), (failure, Again::Typing)]);
@@ -1051,7 +1042,7 @@ fn a_failed_search_shows_try_again_keeps_the_value_and_starts_a_new_search(
 #[gpui::test]
 fn the_window_takes_input_while_a_search_is_held(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let held = fake.hold(Call::AssignablePeople);
     open_property(&mut ui, "assignee");
     assert!(ui.has("prop-list-loading"));
@@ -1072,7 +1063,7 @@ fn a_press_outside_closes_the_list_and_the_pressed_control_acts_on_that_click(
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for (open, pressed, search) in [
         ("priority", "assignee", "Search Assignee"),
         ("labels", "priority", "Search Priority"),
@@ -1118,7 +1109,7 @@ enum Retried {
 #[gpui::test]
 fn try_again_leaves_the_keyboard_in_the_search_box(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for retried in [Retried::Click, Retried::Enter, Retried::Space] {
         let at = format!("{retried:?}");
         fake.refuse_next(Call::AssignablePeople, 500);
@@ -1156,7 +1147,7 @@ fn highlighted_row(ui: &mut Ui<'_>) -> Option<String> {
 fn a_press_on_any_part_of_an_open_list_keeps_the_keyboard_in_its_search(cx: &mut TestAppContext) {
     let fake = world();
     let approvers = screen_field(&fake, KEY, "Approvers");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     ui.press("l");
     for part in ["prop-list-hint", "prop-list"] {
@@ -1209,7 +1200,7 @@ fn a_press_on_any_part_of_an_open_list_keeps_the_keyboard_in_its_search(cx: &mut
 #[gpui::test]
 fn tab_out_of_an_open_list_closes_it_and_sends_nothing(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for (keys, next) in [("tab", "assignee"), ("shift-tab", "priority")] {
         ui.press("p");
 
@@ -1246,7 +1237,7 @@ fn the_highlighted_row_stays_in_view_as_it_moves_and_as_the_list_changes(cx: &mu
     let fake = world();
     let labels: Vec<String> = (10..45).map(|at| format!("area-{at}")).collect();
     edit_stored(&fake, OTHER, &json!({"fields": {"labels": labels}}));
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     ui.press("l");
     assert!(list_labels(&mut ui).len() > 30);
     assert_highlight_in_view(&mut ui, "opened on the held label");
@@ -1277,7 +1268,7 @@ fn each_pane_row_tells_whether_it_is_chosen_in_the_state_its_role_has(cx: &mut T
     let story =
         fake.with_world(|world| world.add_issue("OPS", "Story", "Rotate the keys", "To Do", "Low"));
     let escalation = screen_field(&fake, &story, "Escalation");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     ui.press("p");
     let rows = support::list_rows(&mut ui);

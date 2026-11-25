@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{PaneBody, PropertiesView, RowView, Screen, TitleControl};
+use j4m_core::snapshot::{RowView, Screen, TitleControl};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira};
 use serde_json::{Map, Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_names, just_under,
-    message_text, pane_view, rate_limited, ready_with, requests_of, row_keys, row_view, select,
-    signed_in,
+    message_text, pane_view, properties, rate_limited, ready_with, requests_of, row_keys, row_view,
+    select, signed_in,
 };
 
 const KEY: &str = "CASE-3";
@@ -45,13 +45,6 @@ fn ready_with_every_property() -> CoreHarness {
     let harness = ready_with(jira);
     select(&harness, KEY);
     harness
-}
-
-fn properties(harness: &CoreHarness) -> PropertiesView {
-    match pane_view(harness).body {
-        PaneBody::Shown { properties, .. } => properties,
-        other => panic!("expected the loaded pane, got {other:?}"),
-    }
 }
 
 fn fields_but_title_and_time(harness: &CoreHarness) -> Map<String, Value> {

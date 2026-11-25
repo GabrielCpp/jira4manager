@@ -13,8 +13,9 @@ use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use serde_json::{Value, json};
 use support::{
     EMAIL, LIST_SEARCH, TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds,
-    edit_stored, line_input, list_labels, none, open_pill, open_property, pick_row, retype_line,
-    reveal_empty_fields, save_line, screen_field, stored_field, tick_value, value_button,
+    edit_stored, line_input, list_labels, none, open_pill, open_property, opened_issue, pick_row,
+    retype_line, reveal_empty_fields, save_line, screen_field, stored_field, tick_value,
+    value_button,
 };
 
 mod support;
@@ -42,13 +43,6 @@ fn add_epic(fake: &FakeJira, summary: &str) -> String {
 
 fn age_by_two_hours(fake: &FakeJira, key: &str) {
     fake.with_world(|world| world.issue_mut(key).unwrap().updated = -7_200);
-}
-
-fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) -> Ui<'c> {
-    let mut ui = Ui::signed_in_with(cx, fake);
-    ui.advance(Duration::from_secs(3));
-    ui.open_issue(key);
-    ui
 }
 
 fn pick(ui: &mut Ui<'_>, field: &str, row: &str) {
@@ -194,7 +188,7 @@ fn sign_in_again(ui: &mut Ui<'_>) {
 fn the_saving_mark_stays_with_its_issue_until_the_save_ends(cx: &mut TestAppContext) {
     let fake = world();
     let held = fake.hold_on(Call::EditIssue, KEY);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     pick(&mut ui, "priority", "Low");
 
@@ -226,7 +220,7 @@ fn a_confirm_shows_the_set_jira_kept_and_no_toast(cx: &mut TestAppContext) {
     let fake = world();
     edit_stored(&fake, OTHER, &json!({"fields": {"labels": ["bug"]}}));
     let read = fake.hold_on(Call::ReadContent, KEY);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     pick(&mut ui, "labels", "bug");
 
@@ -258,7 +252,7 @@ fn a_failed_read_back_keeps_the_sent_value_with_a_note_until_the_property_or_iss
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for (error, sent, reopen_list) in [
         (JiraError::status(503, Vec::new()), "Low", true),
         (JiraError::Unreachable, "Medium", false),
@@ -302,7 +296,7 @@ fn a_read_back_that_fails_while_the_pane_is_elsewhere_leaves_no_note(cx: &mut Te
     let fake = world();
     let read = fake.hold_on(Call::ReadContent, KEY);
     fake.fail_next(Call::ReadContent, JiraError::Unreachable);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
     ui.open_issue(OTHER);
 
@@ -323,7 +317,7 @@ fn a_saving_property_is_locked_while_other_properties_and_issues_save(cx: &mut T
     let fake = world();
     let low = json!({"fields": {"priority": {"id": "4"}}});
     let held = fake.hold_where(Call::EditIssue, &low.to_string());
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
 
     ui.pointer_click_id(&value_button("priority"));
@@ -365,7 +359,7 @@ fn one_refusal_restores_only_its_own_property(cx: &mut TestAppContext) {
     let priority_held = fake.hold_where(Call::EditIssue, &priority);
     let assignee_held = fake.hold_where(Call::EditIssue, &assignee);
     fake.fail_where(Call::EditIssue, &assignee, status_400(&["No."], &[]));
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
     pick_person(&mut ui, "assignee", "", "acc-omar");
     assert_eq!(row_assignee(&mut ui, KEY), person("O", "Omar Haddad"));
@@ -392,7 +386,7 @@ fn a_refusal_never_touches_the_issue_the_manager_moved_to(cx: &mut TestAppContex
     let fake = world();
     let held = fake.hold_on(Call::EditIssue, KEY);
     fake.refuse_next_on(Call::EditIssue, KEY, 400);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick_person(&mut ui, "assignee", "", "acc-omar");
     ui.open_issue(OTHER);
     let pane = pane_nodes(&mut ui);
@@ -441,7 +435,7 @@ fn a_filled_field_leaves_the_revealed_group_on_confirm_and_the_line_counts_down(
     let fake = world();
     let [reviewer, qa, points] = two_empty_fields(&fake);
     let held = fake.hold_on(Call::EditIssue, KEY);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let fields = [reviewer.as_str(), qa.as_str(), points.as_str()];
     assert_eq!(ui.label(LINE), copy::empty_field_count(2));
 
@@ -490,7 +484,7 @@ fn a_cleared_field_goes_back_under_the_line_once_confirmed(cx: &mut TestAppConte
     let fake = world();
     let [reviewer, _, points] = two_empty_fields(&fake);
     let held = fake.hold_on(Call::EditIssue, KEY);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let fields = ["duedate", points.as_str(), reviewer.as_str()];
     ui.click(&value_button("duedate"));
     retype_line(&mut ui, "");
@@ -525,7 +519,7 @@ fn a_cleared_field_goes_back_under_the_line_once_confirmed(cx: &mut TestAppConte
 #[gpui::test]
 fn a_refused_tick_leaves_the_empty_field_and_the_count_as_before(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let line = ui.label(LINE);
     reveal_empty_fields(&mut ui);
     let before = ui.ids_of("properties", Role::ListItem);
@@ -548,7 +542,7 @@ fn hiding_empty_fields_keeps_an_open_or_saving_field_in_sight_until_its_edit_end
     cx: &mut TestAppContext,
 ) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let line = ui.label(LINE);
     let held = fake.hold_on(Call::EditIssue, KEY);
     fake.refuse_next_on(Call::EditIssue, KEY, 400);
@@ -583,7 +577,7 @@ fn hiding_empty_fields_keeps_an_open_or_saving_field_in_sight_until_its_edit_end
 fn hiding_empty_fields_cancels_an_open_empty_input(cx: &mut TestAppContext) {
     let fake = world();
     let points = screen_field(&fake, KEY, "Story Points");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, &points);
     ui.type_text("8");
 
@@ -647,7 +641,7 @@ fn a_row_shows_two_labels_and_loses_its_epic_and_assignee(cx: &mut TestAppContex
             "assignee": {"accountId": "acc-omar"},
         }}),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     assert_eq!(row_text(&mut ui, KEY, "epic"), "Audit trail");
 
     pick(&mut ui, "parent", copy::NO_EPIC);
@@ -680,7 +674,7 @@ fn the_row_shows_the_picked_value_while_saving_and_restores_it_on_refusal(cx: &m
         }}),
     );
     age_by_two_hours(&fake, OTHER);
-    let mut ui = opened(cx, &fake, OTHER);
+    let mut ui = opened_issue(cx, &fake, OTHER);
     let cases: [(&str, &str, RowCheck); 4] = [
         ("priority", "High", |ui| {
             assert_eq!(row_text(ui, OTHER, "priority"), "High");
@@ -739,7 +733,7 @@ fn reviewed(fake: &FakeJira) -> String {
 fn a_400_toast_joins_jiras_messages_with_the_edited_fields_first(cx: &mut TestAppContext) {
     let fake = world();
     let reviewer = reviewed(&fake);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let own = (reviewer.as_str(), "Ana cannot review.");
     let other = ("duedate", "Pick a later day.");
     let cases = [
@@ -781,7 +775,7 @@ fn a_person_the_field_refuses_gives_way_to_the_previous_person(cx: &mut TestAppC
         Call::EditIssue,
         status_400(&[], &[(&reviewer, "Omar Haddad cannot be a reviewer.")]),
     );
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick_person(&mut ui, &reviewer, "omar", "acc-omar");
     assert_saving(&mut ui, &reviewer, "Reviewer: Omar Haddad");
 
@@ -814,7 +808,7 @@ fn assert_priority_refused(ui: &mut Ui<'_>, reason: &str) {
 #[gpui::test]
 fn a_403_or_404_restores_the_priority_and_quotes_jira(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for (code, message) in [
         (403, "You may not edit this issue."),
         (
@@ -837,7 +831,7 @@ fn a_403_or_404_restores_the_priority_and_quotes_jira(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_unreadable_answer_names_the_status_and_no_answer_says_so(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let plain = |line: &str| JiraError::Plain {
         code: 500,
         line: line.to_owned(),
@@ -872,7 +866,7 @@ fn an_unreadable_answer_names_the_status_and_no_answer_says_so(cx: &mut TestAppC
 #[gpui::test]
 fn a_401_on_the_edit_or_the_read_back_shows_sign_in_with_no_toast(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for (call, sent, kept) in [
         (Call::EditIssue, "Low", "Highest"),
         (Call::ReadContent, "Medium", "Medium"),
@@ -901,7 +895,7 @@ fn a_401_on_the_edit_or_the_read_back_shows_sign_in_with_no_toast(cx: &mut TestA
 #[gpui::test]
 fn the_toast_lasts_four_seconds_under_hover_and_focus(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     for focus in [false, true] {
         fake.refuse_next_on(Call::EditIssue, KEY, 400);
         pick(&mut ui, "priority", "Low");
@@ -919,7 +913,7 @@ fn the_toast_lasts_four_seconds_under_hover_and_focus(cx: &mut TestAppContext) {
 fn dismiss_clears_a_property_toast_at_once(cx: &mut TestAppContext) {
     let fake = world();
     fake.refuse_next_on(Call::EditIssue, KEY, 400);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
     assert_eq!(ui.message(), Some(toast("Priority", REFUSED)));
     let dismiss = ui.node("message-dismiss");
@@ -957,7 +951,7 @@ fn assert_retry_waits(ui: &mut Ui<'_>, call: Call, sent: usize, seconds: u64, sh
 #[gpui::test]
 fn a_429_edit_is_retried_after_growing_waits_and_never_a_fifth_time(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     rate_limit(&fake, Call::EditIssue, 3);
 
     pick(&mut ui, "priority", "Low");
@@ -990,7 +984,7 @@ fn a_429_edit_is_retried_after_growing_waits_and_never_a_fifth_time(cx: &mut Tes
 #[gpui::test]
 fn a_429_read_back_is_retried_and_confirms(cx: &mut TestAppContext) {
     let fake = world();
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     rate_limit(&fake, Call::ReadContent, 1);
 
     pick(&mut ui, "priority", "Low");
@@ -1021,7 +1015,7 @@ fn every_edit_request_carries_the_changed_property_alone(cx: &mut TestAppContext
     );
     scenarios::with_rich_description(&fake, KEY, from_markdown("Untouched words").unwrap());
     let description = stored_field(&fake, KEY, "description");
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
 
     pick(&mut ui, "priority", "Low");
     pick_person(&mut ui, "assignee", "", "acc-omar");
@@ -1064,7 +1058,7 @@ fn every_edit_request_carries_the_changed_property_alone(cx: &mut TestAppContext
 fn a_failed_edit_is_not_sent_again_by_reopening_refreshing_or_signing_in(cx: &mut TestAppContext) {
     let fake = world();
     fake.refuse_next_on(Call::EditIssue, KEY, 400);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
     assert_eq!(count(&ui, Call::EditIssue), 1);
 
@@ -1097,7 +1091,7 @@ fn the_token_shows_in_no_node_on_a_refused_failed_or_revoked_property_edit(
 ) {
     let fake = world();
     let basic = STANDARD.encode(format!("{EMAIL}:{TOKEN}"));
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     let assert_hidden = |ui: &mut Ui<'_>| {
         assert_no_token(ui);
         none(ui.nodes().into_iter().filter(|node| {
@@ -1133,7 +1127,7 @@ fn the_token_shows_in_no_node_on_a_refused_failed_or_revoked_property_edit(
 fn the_window_takes_input_while_an_edit_is_pending(cx: &mut TestAppContext) {
     let fake = world();
     let held = fake.hold_on(Call::EditIssue, KEY);
-    let mut ui = opened(cx, &fake, KEY);
+    let mut ui = opened_issue(cx, &fake, KEY);
     pick(&mut ui, "priority", "Low");
     let highlighted = ui.selected_rows();
 
