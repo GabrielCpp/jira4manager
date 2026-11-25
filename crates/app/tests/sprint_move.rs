@@ -209,6 +209,7 @@ fn escape_and_a_press_outside_close_the_picker_alone_and_move_nothing(cx: &mut T
     ui.pointer_click_id("pane-status");
     assert_list_closed(&mut ui);
     assert!(ui.has("issue-pane"));
+    assert_eq!(ui.focused_id(), Some(value_button(&field)));
     assert_eq!(moves(&ui), 0);
     assert_eq!(ui.writes(), 0);
 }
