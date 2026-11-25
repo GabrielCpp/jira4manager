@@ -8,6 +8,7 @@ use super::option_list::{ListRow, NONE_TOKEN, OptionList};
 use super::properties::{Entry, is_empty, object_text, text_of};
 use super::when::number_text;
 use crate::copy;
+use crate::snapshot::LineKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertySave {
@@ -219,24 +220,10 @@ pub fn value_of(held: &Held, choices: &[AllowedValue]) -> Value {
         }
         field_value::Entry::Many(picks) => picks.iter().map(person_value).collect(),
         field_value::Entry::Text(text) if text.trim().is_empty() => Value::Null,
-        field_value::Entry::Text(text) => match kind {
-            FieldKind::Number => number_json(text).unwrap_or(Value::Null),
-            FieldKind::Date | FieldKind::Url => json!(text.trim()),
-            FieldKind::Priority
-            | FieldKind::Select
-            | FieldKind::MultiSelect
-            | FieldKind::Radio
-            | FieldKind::Checkbox
-            | FieldKind::Text
-            | FieldKind::Paragraph
-            | FieldKind::Person
-            | FieldKind::People
-            | FieldKind::Labels
-            | FieldKind::Components
-            | FieldKind::Versions
-            | FieldKind::Parent
-            | FieldKind::Sprint
-            | FieldKind::Locked => json!(text),
+        field_value::Entry::Text(text) => match LineKind::of(kind) {
+            LineKind::Number => number_json(text).unwrap_or(Value::Null),
+            LineKind::Date | LineKind::Url => json!(text.trim()),
+            LineKind::Text => json!(text),
         },
     }
 }
@@ -324,25 +311,12 @@ pub fn judge_input(
     let trimmed = line.trim();
     let held_text = input_text(held);
     let held_empty = is_empty(held);
-    let unchanged = match kind {
-        FieldKind::Number => same_number(trimmed, held),
-        FieldKind::Date => trimmed == held_text,
-        FieldKind::Url => trimmed == held_text.trim(),
-        FieldKind::Priority
-        | FieldKind::Select
-        | FieldKind::MultiSelect
-        | FieldKind::Radio
-        | FieldKind::Checkbox
-        | FieldKind::Text
-        | FieldKind::Paragraph
-        | FieldKind::Person
-        | FieldKind::People
-        | FieldKind::Labels
-        | FieldKind::Components
-        | FieldKind::Versions
-        | FieldKind::Parent
-        | FieldKind::Sprint
-        | FieldKind::Locked => line == held_text,
+    let line_kind = LineKind::of(kind);
+    let unchanged = match line_kind {
+        LineKind::Number => same_number(trimmed, held),
+        LineKind::Date => trimmed == held_text,
+        LineKind::Url => trimmed == held_text.trim(),
+        LineKind::Text => line == held_text,
     };
     if unchanged || (trimmed.is_empty() && held_empty) {
         return Typed::Unchanged;
@@ -350,30 +324,13 @@ pub fn judge_input(
     if trimmed.is_empty() && required {
         return Typed::Invalid(copy::field_required(name));
     }
-    let refusal = match kind {
-        FieldKind::Number if !field_value::valid_number(trimmed) => Some(copy::ENTER_A_NUMBER),
-        FieldKind::Date if !field_value::valid_date(trimmed) => Some(copy::ENTER_A_DATE),
-        FieldKind::Url if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) => {
+    let refusal = match line_kind {
+        LineKind::Number if !field_value::valid_number(trimmed) => Some(copy::ENTER_A_NUMBER),
+        LineKind::Date if !field_value::valid_date(trimmed) => Some(copy::ENTER_A_DATE),
+        LineKind::Url if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) => {
             Some(copy::ENTER_A_WEB_ADDRESS)
         }
-        FieldKind::Priority
-        | FieldKind::Select
-        | FieldKind::MultiSelect
-        | FieldKind::Radio
-        | FieldKind::Checkbox
-        | FieldKind::Number
-        | FieldKind::Date
-        | FieldKind::Text
-        | FieldKind::Url
-        | FieldKind::Paragraph
-        | FieldKind::Person
-        | FieldKind::People
-        | FieldKind::Labels
-        | FieldKind::Components
-        | FieldKind::Versions
-        | FieldKind::Parent
-        | FieldKind::Sprint
-        | FieldKind::Locked => None,
+        LineKind::Number | LineKind::Date | LineKind::Text | LineKind::Url => None,
     };
     if let Some(refusal) = refusal.filter(|_| !trimmed.is_empty()) {
         return Typed::Invalid(refusal.to_owned());
