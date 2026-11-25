@@ -13,8 +13,8 @@ use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
     ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, MainView,
-    MessageKind, OpenedBy, PaneBody, PaneView, Pill, PillList, ProjectsView, Screen, Tab,
-    TitleControl,
+    MessageKind, OpenedBy, PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen,
+    Tab, TitleControl,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -600,6 +600,25 @@ impl Shell {
         }
     }
 
+    fn status_picker(&self) -> Option<&PickerView> {
+        match &self.pane()?.body {
+            PaneBody::Shown { picker, .. } => Some(picker),
+            _ => None,
+        }
+    }
+
+    fn sync_status(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let status = &self.properties.status_focus;
+        if !status.contains_focused(window, cx) {
+            return;
+        }
+        match self.status_picker() {
+            None => window.focus(&self.list_focus, cx),
+            Some(PickerView::Loading | PickerView::Empty(_)) => window.focus(status, cx),
+            Some(_) => {}
+        }
+    }
+
     fn focus_is_free(&self, window: &Window, cx: &gpui::App) -> bool {
         window.focused(cx).is_none()
             || self.focus.is_focused(window)
@@ -809,6 +828,7 @@ impl Shell {
         self.sync_create(window, cx);
         self.sync_title(window, cx);
         self.sync_editor(window, cx);
+        self.sync_status(window, cx);
         let pane = match &self.snapshot.screen {
             Screen::Main(main) => main.pane.as_ref(),
             _ => None,
@@ -1135,16 +1155,20 @@ impl Pasting {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PaneKeys {
     Closed,
-    Open,
+    Unread,
+    Shown,
     Listing,
 }
 
 impl PaneKeys {
     fn of(pane: Option<&PaneView>) -> Self {
-        match pane {
+        match pane.map(|pane| &pane.body) {
             None => Self::Closed,
-            Some(_) if property_controls::open_list(pane).is_some() => Self::Listing,
-            Some(_) => Self::Open,
+            Some(PaneBody::Shown { .. }) if property_controls::open_list(pane).is_some() => {
+                Self::Listing
+            }
+            Some(PaneBody::Shown { .. }) => Self::Shown,
+            Some(_) => Self::Unread,
         }
     }
 }
@@ -1327,7 +1351,7 @@ impl Keys {
                 cx.stop_propagation();
             }
             "escape" if self.pane != PaneKeys::Closed => self.handle.send(Intent::ClosePane),
-            "s" if self.pane != PaneKeys::Closed => {
+            "s" if matches!(self.pane, PaneKeys::Shown | PaneKeys::Listing) => {
                 window.focus(&self.status_focus, cx);
                 cx.stop_propagation();
             }

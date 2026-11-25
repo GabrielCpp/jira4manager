@@ -3,7 +3,7 @@
 use gpui::{ClipboardItem, Role, TestAppContext};
 use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
-use j4m_core::copy;
+use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{AllowedValue, EditField, FieldSchema};
 use serde_json::{Value, json};
@@ -1061,6 +1061,159 @@ fn s_reaches_the_status_picker_during_a_save_and_status_moves_by_transition(
         "In Progress"
     );
     assert_eq!(ui.edit_bodies().len(), 1);
+}
+
+fn assert_keys_reach_the_list(ui: &mut Ui<'_>, context: &str) {
+    assert!(!ui.has("issue-pane"), "{context}");
+    let before = ui.selected_rows();
+    ui.press("j");
+    let after = ui.selected_rows();
+    assert_ne!(after, before, "{context}: j moved nothing");
+    ui.press("enter");
+    assert_eq!(ui.pane_key(), after.first().cloned(), "{context}");
+}
+
+#[gpui::test]
+fn s_then_esc_closes_the_pane_and_the_list_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-4");
+
+    ui.press("s");
+    assert_eq!(ui.focused_id().as_deref(), Some("status-options"));
+    ui.press("escape");
+
+    assert_keys_reach_the_list(&mut ui, "s then esc");
+}
+
+#[gpui::test]
+fn s_does_nothing_on_a_failed_pane(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    fake.refuse_next(Call::ReadIssue, 404);
+    ui.open_issue("CASE-4");
+    assert!(ui.has("pane-error"));
+    let focus = ui.focused_id();
+
+    ui.press("s");
+
+    assert_eq!(ui.focused_id(), focus);
+    ui.press("escape");
+    assert_keys_reach_the_list(&mut ui, "s on a failed pane");
+
+    fake.refuse_next(Call::ReadIssue, 404);
+    ui.open_issue("CASE-4");
+    assert!(ui.has("pane-error"));
+    ui.press("s c");
+    assert!(ui.has("create-dialog"));
+}
+
+#[gpui::test]
+fn s_does_nothing_on_a_loading_pane_before_or_after_its_read_answers(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let held = fake.hold_on(Call::ReadIssue, "CASE-2");
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-2");
+    assert!(!ui.has("properties"));
+    let focus = ui.focused_id();
+
+    ui.press("s");
+    assert_eq!(ui.focused_id(), focus);
+    held.release();
+    ui.settle();
+
+    assert!(ui.has("properties"));
+    assert_eq!(ui.focused_id(), focus);
+
+    let held = fake.hold_on(Call::ReadIssue, "CASE-4");
+    ui.open_issue("CASE-4");
+    ui.press("s escape");
+    assert_keys_reach_the_list(&mut ui, "s on a loading pane");
+    held.release();
+    ui.settle();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Holding {
+    List,
+    Option,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Leaving {
+    Closed,
+    Reloading,
+    Failed,
+}
+
+#[gpui::test]
+fn a_status_list_that_leaves_the_screen_hands_the_keyboard_to_the_list(cx: &mut TestAppContext) {
+    for holding in [Holding::List, Holding::Option] {
+        for leaving in [Leaving::Closed, Leaving::Reloading, Leaving::Failed] {
+            let at = format!("{holding:?} {leaving:?}");
+            let fake = FakeJira::mockup_world();
+            let mut ui = Ui::signed_in_with(cx, &fake);
+            ui.open_issue("CASE-4");
+            ui.press("s");
+            if matches!(holding, Holding::Option) {
+                ui.press("tab");
+                let first = ui.options().remove(0);
+                assert_eq!(ui.focused_id(), Some(first.id), "{at}");
+            }
+            let held = match leaving {
+                Leaving::Closed => {
+                    ui.click("pane-close");
+                    None
+                }
+                Leaving::Reloading | Leaving::Failed => {
+                    if matches!(leaving, Leaving::Failed) {
+                        fake.refuse_next(Call::ReadIssue, 404);
+                    }
+                    let held = matches!(leaving, Leaving::Reloading)
+                        .then(|| fake.hold_on(Call::ReadIssue, "CASE-2"));
+                    ui.rig.handle.send(Intent::SelectIssue {
+                        key: "CASE-2".to_owned(),
+                    });
+                    ui.settle();
+                    held
+                }
+            };
+            assert!(!ui.has("status-options"), "{at}");
+
+            if ui.has("issue-pane") {
+                ui.press("escape");
+            }
+            assert_keys_reach_the_list(&mut ui, &at);
+            if let Some(held) = held {
+                held.release();
+                ui.settle();
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn the_keyboard_stays_on_the_status_picker_when_its_focused_control_leaves(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-4");
+    ui.press("s tab");
+    ui.activate("enter");
+    assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1);
+    assert_eq!(ui.focused_id().as_deref(), Some("status-options"));
+
+    fake.refuse_next(Call::Transitions, 500);
+    ui.open_issue("CASE-2");
+    assert!(ui.has("status-error"));
+    ui.tab_to("status-retry");
+    ui.activate("enter");
+    assert!(!ui.has("status-error"));
+    assert_eq!(ui.focused_id().as_deref(), Some("status-options"));
+
+    ui.press("escape");
+    assert_keys_reach_the_list(&mut ui, "after the status picker changed");
 }
 
 fn assert_nodes(ui: &mut Ui<'_>, expected: &[(&str, Role, Option<&str>)]) {
