@@ -713,6 +713,31 @@ fn a_field_absent_from_the_read_back_is_confirmed_empty() {
 }
 
 #[test]
+fn a_read_back_that_arrives_over_another_issue_changes_nothing_in_its_pane() {
+    for (confirmed, loaded) in [(true, true), (false, true), (true, false), (false, false)] {
+        let case = format!("confirmed {confirmed}, loaded {loaded}");
+        let mut model = ready();
+        reveal(&mut model);
+        save(&mut model, DESCRIPTION, "New words");
+        let generation = select_issue(&mut model, "A-2");
+        if loaded {
+            answer_read(&mut model, generation, Ok(read_of("A-2", &values())));
+        }
+        let before = pane(&model);
+
+        end_save(&mut model, DESCRIPTION, confirmed, doc("Jira's words"));
+
+        assert_eq!(pane(&model), before, "{case}");
+        if !loaded {
+            answer_read(&mut model, generation, Ok(read_of("A-2", &values())));
+        }
+        let shown = block(&model, DESCRIPTION);
+        assert_eq!(shown.view, shows("Old words"), "{case}");
+        assert_eq!(shown.reread, None, "{case}");
+    }
+}
+
+#[test]
 fn a_refusal_restores_the_content_toasts_and_reopens_the_editor_on_the_refused_text() {
     let mut model = ready();
     let age = row_age(&model);
