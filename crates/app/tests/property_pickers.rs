@@ -1270,3 +1270,40 @@ fn the_highlighted_row_stays_in_view_as_it_moves_and_as_the_list_changes(cx: &mu
     ui.press("l");
     assert_highlight_in_view(&mut ui, "reopened");
 }
+
+#[gpui::test]
+fn each_pane_row_tells_whether_it_is_chosen_in_the_state_its_role_has(cx: &mut TestAppContext) {
+    let fake = world();
+    let story =
+        fake.with_world(|world| world.add_issue("OPS", "Story", "Rotate the keys", "To Do", "Low"));
+    let escalation = screen_field(&fake, &story, "Escalation");
+    let mut ui = opened(cx, &fake, KEY);
+
+    ui.press("p");
+    let rows = support::list_rows(&mut ui);
+    assert!(rows.iter().any(|row| row.selected));
+    for row in rows {
+        assert_eq!(row.role, Role::ListBoxOption, "{}", row.label);
+        assert_eq!(row.toggled, None, "{}", row.label);
+    }
+    ui.press("escape");
+
+    ui.press("l");
+    click_row(&mut ui, "bug");
+    for row in support::list_rows(&mut ui) {
+        assert_eq!(row.role, Role::CheckBox, "{}", row.label);
+        let held = ["bug", "triaged"].contains(&row.label.as_str());
+        assert_eq!(row.toggled, Some(held), "{}", row.label);
+    }
+    ui.press("escape");
+
+    ui.click("project-OPS");
+    ui.open_issue(&story);
+    open_property(&mut ui, &escalation);
+    pick_row(&mut ui, "Urgent");
+    open_property(&mut ui, &escalation);
+    for row in support::list_rows(&mut ui) {
+        assert_eq!(row.role, Role::RadioButton, "{}", row.label);
+        assert_eq!(row.toggled, Some(row.label == "Urgent"), "{}", row.label);
+    }
+}

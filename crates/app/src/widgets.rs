@@ -339,7 +339,7 @@ impl Btn {
         if let Some(role) = self.role {
             button = button.role(role);
         }
-        if self.role == Some(Role::Tab) {
+        if matches!(self.role, Some(Role::Tab | Role::ListBoxOption)) {
             button = Aria(button).aria_selected(self.selected).0;
         }
         if let Some(index) = self.tab_index {
@@ -829,17 +829,18 @@ mod tests {
 
     type Written = Arc<Mutex<Vec<Option<bool>>>>;
 
-    struct Tabs(Written);
+    struct Pair(fn(&str) -> Btn, Written);
 
-    impl Render for Tabs {
+    impl Render for Pair {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let written = self.0.clone();
+            let Pair(kind, written) = self;
+            let (kind, written) = (*kind, written.clone());
             canvas(
                 move |_, window, cx| {
-                    *written.lock().unwrap() = [("write", true), ("preview", false)]
+                    *written.lock().unwrap() = [("first", true), ("second", false)]
                         .map(|(id, selected)| {
-                            let tab = button(id, id).role(Role::Tab).ghost().selected(selected);
-                            let mut control = tab.control(window, cx);
+                            let drawn = kind(id).selected(selected);
+                            let mut control = drawn.control(window, cx);
                             let mut element = div();
                             std::mem::swap(element.interactivity(), control.interactivity());
                             let mut node = accesskit::Node::new(Role::Tab);
@@ -853,14 +854,28 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_tab_tells_assistive_technology_whether_it_is_selected(cx: &mut TestAppContext) {
+    fn selected_states(cx: &mut TestAppContext, kind: fn(&str) -> Btn) -> Vec<Option<bool>> {
         cx.update(gpui_component::init);
         let written = Written::default();
-        let tabs = written.clone();
-        let (_, cx) = cx.add_window_view(move |_, _| Tabs(tabs));
+        let pair = written.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Pair(kind, pair));
         cx.update(|window, app| window.draw(app).clear(app));
+        written.lock().unwrap().clone()
+    }
 
-        assert_eq!(*written.lock().unwrap(), [Some(true), Some(false)]);
+    #[gpui::test]
+    fn a_tab_tells_assistive_technology_whether_it_is_selected(cx: &mut TestAppContext) {
+        let written = selected_states(cx, |id| button(id, id).role(Role::Tab).ghost());
+
+        assert_eq!(written, [Some(true), Some(false)]);
+    }
+
+    #[gpui::test]
+    fn a_list_box_option_tells_assistive_technology_whether_it_is_selected(
+        cx: &mut TestAppContext,
+    ) {
+        let written = selected_states(cx, |id| select_option(id, id));
+
+        assert_eq!(written, [Some(true), Some(false)]);
     }
 }

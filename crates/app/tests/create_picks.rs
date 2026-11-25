@@ -452,3 +452,24 @@ fn the_dialogs_highlighted_row_stays_in_view(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn each_dialog_row_tells_whether_it_is_chosen_in_the_state_its_role_has(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &world());
+    open_as(&mut ui, "Story");
+
+    open_list(&mut ui, "Priority");
+    for row in ui.option_nodes() {
+        assert_eq!(row.role, Role::ListBoxOption, "{}", row.label);
+        assert_eq!(row.selected, row.label == "Medium", "{}", row.label);
+        assert_eq!(row.toggled, None, "{}", row.label);
+    }
+    ui.press("escape");
+
+    open_list(&mut ui, "Components");
+    click_option(&mut ui, "Audit");
+    for row in ui.option_nodes() {
+        assert_eq!(row.role, Role::CheckBox, "{}", row.label);
+        assert_eq!(row.toggled, Some(row.label == "Audit"), "{}", row.label);
+    }
+}

@@ -134,12 +134,15 @@ fn option_row(
         None => option.label.clone(),
     };
     let choose = (actions.choose)(option.token.clone());
-    let choice = select_option(&id, &label)
+    let mut choice = select_option(&id, &label)
         .role(role)
         .text(&text)
         .selected(option.chosen)
         .tab_stop(false)
         .on_click(send(handle, choose.clone()));
+    if role != Role::ListBoxOption {
+        choice = choice.toggled(option.chosen);
+    }
     let mut body = v_flex().child(choice);
     if let Some(detail) = &option.detail {
         let click = Rc::clone(handle);
