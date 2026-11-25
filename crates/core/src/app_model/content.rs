@@ -6,7 +6,7 @@ use super::{AppModel, Cmd};
 use crate::copy::{self, OtherFields};
 use crate::snapshot::{ContentControl, ContentView, EditorView};
 use crate::state::content::{
-    Content, ContentEditor, ContentSave, EditorMessage, OpenedBy, Save, SaveKey, Tab,
+    Content, ContentEditor, ContentSave, EditorMessage, EndedContent, OpenedBy, Save, SaveKey, Tab,
     is_empty_paragraph, judge_content,
 };
 use crate::state::detail::{DESCRIPTION_ID, Pane, ReadState};
@@ -230,12 +230,18 @@ impl AppModel {
         let Some(pane) = self.pane_on(key) else {
             return;
         };
-        if editable(pane, field).is_none() {
-            return;
-        }
         let ReadState::Done(loaded) = &mut pane.read else {
+            let ended = EndedContent {
+                name: save.name.clone(),
+                doc: save.prior.clone(),
+                over_read: false,
+            };
+            pane.ended_content.insert(field.to_owned(), ended);
             return;
         };
+        if !loaded.content(field).is_some_and(Content::editable) {
+            return;
+        }
         loaded.set_content(field, save.prior.as_ref());
         if pane.generation != save.pane_generation
             || pane.editor.is_some()
@@ -267,7 +273,7 @@ impl AppModel {
             return Vec::new();
         };
         let confirmed = result.is_ok();
-        let ended = match result {
+        let doc = match result {
             Ok(mut read) => read.fields.remove(field).filter(|doc| *doc != Value::Null),
             Err(_) => save.pending,
         };
@@ -275,9 +281,14 @@ impl AppModel {
         self.keep(key, None, updated);
         if let Some(pane) = self.pane_on(key) {
             match &mut pane.read {
-                ReadState::Done(loaded) => loaded.set_content(field, ended.as_ref()),
+                ReadState::Done(loaded) => loaded.set_content(field, doc.as_ref()),
                 ReadState::Loading | ReadState::Failed(_) => {
-                    pane.kept_content.insert(field.to_owned(), ended);
+                    let ended = EndedContent {
+                        name: save.name,
+                        doc,
+                        over_read: true,
+                    };
+                    pane.ended_content.insert(field.to_owned(), ended);
                 }
             }
             if !confirmed {
@@ -326,23 +337,22 @@ impl AppModel {
             .iter()
             .filter(|(at, _)| at.issue == pane.key)
             .map(|(at, _)| at.field.as_str())
-            .chain(pane.kept_content.keys().map(String::as_str))
+            .chain(pane.ended_content.keys().map(String::as_str))
             .collect();
         fields.sort_unstable_by_key(|field| (*field != DESCRIPTION_ID, *field));
         fields.dedup();
         fields
             .into_iter()
-            .map(|field| {
+            .filter_map(|field| {
                 let save = self.content_saves.get(&SaveKey::new(&pane.key, field));
-                let name = match save {
-                    Some(save) => save.name.as_str(),
-                    None if field == DESCRIPTION_ID => copy::DESCRIPTION,
-                    None => field,
+                let (name, doc) = match save {
+                    Some(save) => (&save.name, &save.pending),
+                    None => pane
+                        .ended_content
+                        .get(field)
+                        .map(|ended| (&ended.name, &ended.doc))?,
                 };
-                let doc = match save {
-                    Some(save) => save.pending.as_ref(),
-                    None => pane.kept_content.get(field).and_then(Option::as_ref),
-                };
+                let doc = doc.as_ref();
                 let content = Content::read(field, name, doc.unwrap_or(&Value::Null), false, false);
                 let control = match save {
                     Some(_) => ContentControl::Saving {
@@ -350,7 +360,7 @@ impl AppModel {
                     },
                     None => ContentControl::None,
                 };
-                block(pane, &content, control)
+                Some(block(pane, &content, control))
             })
             .collect()
     }

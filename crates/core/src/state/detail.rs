@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueDetail, Status};
 use serde_json::Value;
 
-use super::content::{Content, ContentEditor};
+use super::content::{Content, ContentEditor, EndedContent};
 use super::picker::PickerState;
 use super::properties::Screen;
 use super::title_save::PaneTitle;
@@ -99,6 +99,6 @@ pub struct Pane {
     pub picker: PickerState,
     pub retitle: PaneTitle,
     pub editor: Option<ContentEditor>,
-    pub kept_content: HashMap<String, Option<Value>>,
+    pub ended_content: HashMap<String, EndedContent>,
     pub reread_content: HashSet<String>,
 }

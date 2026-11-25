@@ -150,6 +150,13 @@ pub struct ContentSave {
     pub confirmed_at: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedContent {
+    pub name: String,
+    pub doc: Option<Value>,
+    pub over_read: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Save {
     Required,

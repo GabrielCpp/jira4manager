@@ -708,7 +708,7 @@ impl AppModel {
         let generation = self.next_generation();
         self.pane = Some(Pane {
             editor: None,
-            kept_content: HashMap::new(),
+            ended_content: HashMap::new(),
             reread_content: HashSet::new(),
             key: row.key.clone(),
             crumb: Crumb {

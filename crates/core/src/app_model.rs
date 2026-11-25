@@ -1242,8 +1242,10 @@ impl AppModel {
                     pane.status = detail.fields.status.clone();
                 }
                 let mut loaded = Loaded::read(&detail);
-                for (field, doc) in &pane.kept_content {
-                    loaded.set_content(field, doc.as_ref());
+                for (field, ended) in &pane.ended_content {
+                    if ended.over_read {
+                        loaded.set_content(field, ended.doc.as_ref());
+                    }
                 }
                 pane.read = ReadState::Done(Box::new(loaded));
             }
@@ -1263,7 +1265,7 @@ impl AppModel {
         pane.reveal = false;
         pane.status_confirmed = false;
         pane.retitle.kept = false;
-        pane.kept_content.clear();
+        pane.ended_content.clear();
         vec![Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),

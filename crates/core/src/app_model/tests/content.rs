@@ -827,6 +827,90 @@ fn a_save_that_ends_while_the_reopened_pane_loads_holds_its_content_over_that_re
 }
 
 #[test]
+fn a_held_block_keeps_the_fields_jira_name_after_its_save_ends() {
+    let answers = [
+        Ok(fields_of(CRITERIA, doc("New"))),
+        Ok(fields_of(CRITERIA, panel())),
+        Ok(fields_of(CRITERIA, Value::Null)),
+        Err(JiraError::Unreachable),
+    ];
+    for answer in answers {
+        let mut model = ready();
+        save(&mut model, CRITERIA, "New");
+        send(&mut model, Intent::ClosePane);
+        let generation = select_issue(&mut model, KEY);
+        sent(&mut model, CRITERIA, Ok(()));
+        read_back(&mut model, CRITERIA, answer);
+
+        for failed in [false, true] {
+            if failed {
+                answer_read(&mut model, generation, Err(JiraError::Unreachable));
+            }
+            let held = block(&model, CRITERIA);
+            assert_eq!(held.name, "Acceptance criteria");
+            assert_eq!(held.lock_label, "Open Acceptance criteria in browser");
+            assert_eq!(held.control, ContentControl::None);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    ThenRead,
+    ThenFailed,
+    AfterFailed,
+}
+
+#[test]
+fn a_refusal_under_a_reopened_pane_with_no_answer_holds_the_prior_content() {
+    let fields = [
+        (DESCRIPTION, "Description", shows("Old words")),
+        (CRITERIA, "Acceptance criteria", shows("- Old criterion")),
+        (ENVIRONMENT, "Environment", DescriptionView::Empty),
+    ];
+    let orders = [Refused::ThenRead, Refused::ThenFailed, Refused::AfterFailed];
+    for ((field, name, prior), order) in fields
+        .iter()
+        .flat_map(|field| orders.map(|order| (field.clone(), order)))
+    {
+        let mut model = ready();
+        reveal(&mut model);
+        save(&mut model, field, "Refused");
+        send(&mut model, Intent::ClosePane);
+        let generation = select_issue(&mut model, KEY);
+        let failure = || Err(JiraError::Unreachable);
+        if order == Refused::AfterFailed {
+            answer_read(&mut model, generation, failure());
+        }
+
+        sent(&mut model, field, Err(bad_request()));
+
+        if order == Refused::ThenFailed {
+            answer_read(&mut model, generation, failure());
+        }
+        let held = block(&model, field);
+        assert_eq!(held.name, name, "{field} {order:?}");
+        assert_eq!(held.view, prior, "{field} {order:?}");
+        assert_eq!(held.control, ContentControl::None);
+        assert_eq!(held.reread, None);
+        assert_eq!(pane(&model).held.len(), 1);
+
+        if order != Refused::ThenRead {
+            send(&mut model, Intent::RetryIssue);
+            assert_eq!(pane(&model).held, [], "{field} {order:?}");
+        }
+        let mut later = values();
+        later[field] = doc("Jira's words");
+        answer_read(&mut model, generation, Ok(read_of(KEY, &later)));
+
+        let shown = block(&model, field);
+        assert_eq!(shown.view, shows("Jira's words"), "{field} {order:?}");
+        assert_eq!(shown.control, ContentControl::Edit);
+        assert_eq!(open_editors(&model), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_read_asked_again_after_the_end_shows_jiras_content() {
     let mut model = ready();
     save(&mut model, DESCRIPTION, "New words");
