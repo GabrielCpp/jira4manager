@@ -240,6 +240,33 @@ fn a_link_takes_the_text_size_of_the_block_around_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_hard_break_starts_a_new_line(cx: &mut TestAppContext) {
+    let word = |text: &str| json!({"type": "text", "text": text});
+    let link = |text: &str| {
+        json!({"type": "text", "text": text, "marks": [
+            {"type": "link", "attrs": {"href": format!("{RUNBOOK}/{text}")}}
+        ]})
+    };
+    let stop = json!({"type": "hardBreak"});
+    let blocks = json!([
+        {"type": "paragraph", "content": [word("one two")]},
+        {"type": "paragraph", "content": [word("one"), stop, word("two")]},
+        {"type": "paragraph", "content": [link("a"), stop, link("b")]},
+        {"type": "paragraph", "content": [link("c"), word("one\n"), link("d")]},
+    ]);
+    let mut ui = opened_with(cx, &blocks);
+    let single = ui.bounds("description-block-0").size.height;
+    let broken = ui.bounds("description-block-1").size.height;
+    assert_eq!(broken, single * 2.);
+    for (first, second) in [(0, 1), (2, 3)] {
+        let above = ui.bounds(&format!("description-link-{first}"));
+        let below = ui.bounds(&format!("description-link-{second}"));
+        assert!(below.top() >= above.bottom(), "{above:?} then {below:?}");
+        assert_eq!(below.left(), above.left());
+    }
+}
+
+#[gpui::test]
 fn a_mailto_link_opens_nothing_and_says_nothing(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "supported_only");
     let link = link_labelled(&mut ui, "writes the team");

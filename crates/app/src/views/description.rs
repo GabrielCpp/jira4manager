@@ -591,3 +591,86 @@ pub fn render(
     };
     block.child(heading).child(body)
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    fn marked(styles: &[Style], href: Option<&str>) -> Marks {
+        Marks {
+            styles: styles.to_vec(),
+            link: href.map(|href| Link {
+                href: href.to_owned(),
+                web: true,
+            }),
+        }
+    }
+
+    #[gpui::test]
+    fn each_mark_has_its_own_effect(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        cx.update(|app| {
+            let colours = palette(app);
+            let style = |styles: &[Style], href| mark_style(&marked(styles, href), app);
+            assert_eq!(style(&[], None), None);
+            let only = |change: fn(&mut HighlightStyle)| {
+                let mut expected = HighlightStyle::default();
+                change(&mut expected);
+                Some(expected)
+            };
+            assert_eq!(
+                style(&[Style::Strong], None),
+                only(|found| found.font_weight = Some(FontWeight::BOLD))
+            );
+            assert_eq!(
+                style(&[Style::Em], None),
+                only(|found| found.font_style = Some(FontStyle::Italic))
+            );
+            assert_eq!(
+                style(&[Style::Strike], None),
+                only(|found| {
+                    found.strikethrough = Some(StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    });
+                })
+            );
+            let code = style(&[Style::Code], None).unwrap();
+            assert_eq!(code.background_color, Some(colours.code_ground));
+            let link = style(&[], Some("https://example.com")).unwrap();
+            assert_eq!(link.color, Some(colours.link));
+            assert!(link.underline.is_some());
+            let both = style(&[Style::Strong, Style::Em], None).unwrap();
+            assert_eq!(both.font_weight, Some(FontWeight::BOLD));
+            assert_eq!(both.font_style, Some(FontStyle::Italic));
+        });
+    }
+
+    #[gpui::test]
+    fn a_line_styles_each_run_where_it_sits_and_keeps_the_break(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        cx.update(|app| {
+            let text = |text: &str, marks: Marks| Inline::Text {
+                text: text.to_owned(),
+                marks,
+            };
+            let line = whole_line(
+                &[
+                    text("a ", marked(&[], None)),
+                    text("bold", marked(&[Style::Strong], None)),
+                    Inline::HardBreak,
+                    text("slant", marked(&[Style::Em], None)),
+                ],
+                app,
+            );
+            assert_eq!(line.text, "a bold\nslant");
+            let ranges: Vec<Range<usize>> =
+                line.styles.iter().map(|(range, _)| range.clone()).collect();
+            assert_eq!(ranges, [2..6, 7..12]);
+            assert_eq!(line.styles[0].1.font_weight, Some(FontWeight::BOLD));
+            assert_eq!(line.styles[1].1.font_style, Some(FontStyle::Italic));
+        });
+    }
+}
