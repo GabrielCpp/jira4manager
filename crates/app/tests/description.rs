@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
-use gpui::{Role, TestAppContext};
+use gpui::{Role, TestAppContext, px};
 use j4m_app::a11y::Node;
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
 use serde_json::{Value, json};
+use support::screen_fields::with_paragraph;
 use support::{
     EMAIL, Setup, TOKEN, Ui, assert_toast_clears_at_four_seconds, block_placeholders,
     description_nodes, ids, save_title, stored_issue,
@@ -628,9 +629,13 @@ fn an_inline_placeholder_sits_between_its_neighbours(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_lock_note_starts_on_the_heading_line_at_every_pane_width(cx: &mut TestAppContext) {
     let mut ui = showing(cx, "panel_table_image");
-    for width in [1040., 1280., 1920.] {
+    ui.open_issue(OTHER);
+    let one_line = ui.bounds("description-heading").size.height;
+    ui.open_issue(KEY);
+    for width in [1040., 1100., 1280., 1920.] {
         ui.resize(width, 720.);
         let heading = ui.bounds("description-heading");
+        assert_eq!(heading.size.height, one_line, "at {width}: {heading:?}");
         let note = ui.bounds(LOCK);
         let open = ui.bounds(LOCK_OPEN);
         let main = ui.bounds("pane-main");
@@ -645,6 +650,35 @@ fn the_lock_note_starts_on_the_heading_line_at_every_pane_width(cx: &mut TestApp
         for (name, bounds) in [(LOCK, note), (LOCK_OPEN, open)] {
             assert_inside(bounds, main, name);
         }
+    }
+}
+
+#[gpui::test]
+fn a_long_field_name_breaks_only_when_wider_than_the_heading_line(cx: &mut TestAppContext) {
+    for (name, wraps) in [
+        ("Release notes".to_owned(), false),
+        (
+            "Acceptance criteria agreed with every reviewing team ".repeat(3),
+            true,
+        ),
+    ] {
+        let rig = Setup::new().jira(&seeded("supported_only")).start();
+        let mut ui = with_paragraph(rig, &name, case("panel_table_image")).open(cx);
+        ui.sign_in();
+        ui.open_issue(KEY);
+        let one_line = ui.bounds("description-heading").size.height;
+        ui.resize(1040., 720.);
+        let prefix = format!("paragraph-{name}");
+        let heading = ui.bounds(&format!("{prefix}-heading"));
+        let note = ui.bounds(&format!("{prefix}-lock"));
+        let main = ui.bounds("pane-main");
+        assert_eq!(heading.size.height > one_line, wraps, "{heading:?}");
+        for suffix in ["heading", "lock", "lock-open"] {
+            let id = format!("{prefix}-{suffix}");
+            let found = ui.bounds(&id);
+            assert_inside(found, main, &id);
+        }
+        assert!(note.size.width >= px(56.), "{note:?}");
     }
 }
 

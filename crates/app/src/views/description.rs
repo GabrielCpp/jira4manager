@@ -22,6 +22,7 @@ use crate::{a11y, strings};
 const HEADING_SIZES: [f32; 6] = [22., 19., 17., 15., 14., 13.];
 const MARKER_WIDTH: f32 = 16.;
 const BLANK_LINE: f32 = 20.;
+const NOTE_MIN_WIDTH: f32 = 56.;
 
 pub struct Palette {
     pub body: Hsla,
@@ -619,16 +620,23 @@ fn heading_line(
 ) -> Div {
     let prefix = &content.prefix;
     let colours = palette(cx);
-    let mut line = h_flex().flex_auto().min_w_0().items_start().gap_2().child(
+    let line = h_flex()
+        .flex_auto()
+        .min_w_0()
+        .flex_wrap()
+        .items_start()
+        .gap_2();
+    let mut line = line.child(
         note(&format!("{prefix}-heading"), Role::Heading, &content.name)
-            .min_w_0()
+            .flex_none()
+            .max_w_full()
             .font_weight(FontWeight::SEMIBOLD),
     );
     if let Some(text) = &content.lock_note {
         line = line.child(
             note(&format!("{prefix}-lock"), Role::Note, text)
-                .flex_auto()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(NOTE_MIN_WIDTH))
                 .text_xs()
                 .text_color(colours.muted),
         );

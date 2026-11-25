@@ -67,6 +67,12 @@ pub fn with_required_paragraph(rig: Rig, id: &str) -> Rig {
 }
 
 #[must_use]
+pub fn with_paragraph(rig: Rig, id: &str, value: Value) -> Rig {
+    let field = custom_field(id, "string", "textarea");
+    with_added(rig, vec![(field, value)])
+}
+
+#[must_use]
 pub fn without_edit_field(rig: Rig, id: &str) -> Rig {
     extended(rig, Vec::new(), vec![id.to_owned()])
 }
