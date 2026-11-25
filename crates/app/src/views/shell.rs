@@ -32,7 +32,7 @@ use crate::views::option_list;
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
-use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
+use crate::views::{detail_pane, header, issue_properties, issues_list, send, sidebar, sign_in};
 use crate::widgets::{button, danger_text, note, region};
 use crate::{a11y, strings};
 
@@ -488,6 +488,21 @@ impl Shell {
         }
     }
 
+    fn follow_list_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = &self.properties.search;
+        if property_controls::open_list(self.pane()).is_some()
+            && search.was_left(window, cx)
+            && !option_list::keeps_keyboard(
+                issue_properties::LIST_PREFIX,
+                &search.state,
+                window,
+                cx,
+            )
+        {
+            self.handle.send(Intent::ClosePropertyControl);
+        }
+    }
+
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = property_controls::open_input(self.pane())
             && self.properties.line.was_left(window, cx)
@@ -681,13 +696,15 @@ impl Shell {
         self.create()?.list.as_ref().map(|list| list.field.as_str())
     }
 
-    fn follow_create_focus(&self, window: &Window) {
-        let (Some(field), Some(id)) = (self.create_list_field(), a11y::focused_id(window)) else {
+    fn follow_create_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.create_list_field() else {
             return;
         };
-        let inside = option_list::holds(create_fields::LIST_PREFIX, &id)
-            || id == create_fields::picker_id(field);
-        if !inside {
+        let picker = create_fields::picker_id(field);
+        let search = &self.create_inputs.search;
+        if !option_list::keeps_keyboard(create_fields::LIST_PREFIX, search, window, cx)
+            && a11y::focused_id(window) != Some(picker)
+        {
             self.handle.send(Intent::CloseCreateList);
         }
     }
@@ -725,7 +742,7 @@ impl Shell {
             self.resolve_pending_focus(window, cx);
         } else if self.pending_focus.get().is_none() {
             self.follow_value_focus(window);
-            self.follow_create_focus(window);
+            self.follow_create_focus(window, cx);
             self.reveal_create_focus(window);
         }
     }
@@ -1410,6 +1427,8 @@ impl Render for Shell {
             .map(|_| after_prepaint(&shell, Shell::follow_title_focus));
         let input_after_frame = property_controls::open_input(self.pane())
             .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
+        let list_after_frame = property_controls::open_list(self.pane())
+            .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
         let value_after_frame = self.properties.has_due_focus().then(|| {
             after_prepaint(&shell, |shell, window, cx| {
                 shell.properties.focus_due(&shell.list_focus, window, cx);
@@ -1440,6 +1459,7 @@ impl Render for Shell {
             .children(focus_after_frame)
             .children(title_after_frame)
             .children(input_after_frame)
+            .children(list_after_frame)
             .children(value_after_frame)
             .children(reveal_after_frame)
             .children(pane_reveal_after_frame)

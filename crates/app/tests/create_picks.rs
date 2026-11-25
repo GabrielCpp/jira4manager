@@ -387,3 +387,43 @@ fn a_keyboard_only_walk_fills_a_person_a_label_and_a_sprint_and_creates(cx: &mut
     assert!(!ui.has("create-dialog"));
     assert_eq!(creates(&ui), 1);
 }
+
+fn assert_dialog_search_holds_the_keyboard(ui: &mut Ui<'_>, context: &str) {
+    assert_eq!(
+        ui.focused_id().as_deref(),
+        Some("create-list-search"),
+        "{context}"
+    );
+}
+
+#[gpui::test]
+fn a_press_or_a_button_inside_the_dialogs_list_leaves_the_keyboard_in_its_search(
+    cx: &mut TestAppContext,
+) {
+    let fake = world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    open_as(&mut ui, "Story");
+
+    open_list(&mut ui, "Approvers");
+    for part in ["create-list-hint", "create-list-footer", "create-list"] {
+        ui.pointer_click_corner(part);
+        assert_dialog_search_holds_the_keyboard(&mut ui, part);
+    }
+    ui.type_text("o");
+    ui.press("enter");
+    ui.press("tab");
+    assert_eq!(ui.focused_id().as_deref(), Some("create-list-clear"));
+    ui.activate("enter");
+    assert!(!ui.has("create-list-clear"));
+    assert_dialog_search_holds_the_keyboard(&mut ui, "after Clear");
+    ui.press("escape");
+
+    fake.refuse_next(Call::Labels, 403);
+    open_list(&mut ui, "Labels");
+    ui.press("tab");
+    assert_eq!(ui.focused_id().as_deref(), Some("create-list-retry"));
+    assert!(ui.has("create-list-search"));
+    ui.activate("enter");
+    assert!(!ui.has("create-list-error"));
+    assert_dialog_search_holds_the_keyboard(&mut ui, "after Try again");
+}

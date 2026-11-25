@@ -1100,3 +1100,133 @@ fn a_press_outside_closes_the_list_and_the_pressed_control_acts_on_that_click(
     assert_eq!(ui.pane_key().as_deref(), Some(OTHER));
     none(ui.edit_bodies());
 }
+
+fn assert_search_holds_the_keyboard(ui: &mut Ui<'_>, key: &str, context: &str) {
+    assert_eq!(ui.focused_id().as_deref(), Some(LIST_SEARCH), "{context}");
+    ui.press("down up");
+    assert_eq!(ui.pane_key().as_deref(), Some(key), "{context}");
+    assert!(ui.has(LIST_SEARCH), "{context}");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Retried {
+    Click,
+    Enter,
+    Space,
+}
+
+#[gpui::test]
+fn try_again_leaves_the_keyboard_in_the_search_box(cx: &mut TestAppContext) {
+    let fake = world();
+    let mut ui = opened(cx, &fake, KEY);
+    for retried in [Retried::Click, Retried::Enter, Retried::Space] {
+        let at = format!("{retried:?}");
+        fake.refuse_next(Call::AssignablePeople, 500);
+        ui.press("a");
+        assert!(ui.has("prop-list-error"), "{at}");
+
+        match retried {
+            Retried::Click => ui.pointer_click_id("prop-list-retry"),
+            Retried::Enter | Retried::Space => {
+                ui.press("tab");
+                assert_eq!(ui.focused_id().as_deref(), Some("prop-list-retry"), "{at}");
+                assert!(ui.has(LIST_SEARCH), "{at}");
+                ui.activate(if matches!(retried, Retried::Enter) {
+                    "enter"
+                } else {
+                    "space"
+                });
+            }
+        }
+
+        assert!(!ui.has("prop-list-error"), "{at}");
+        let first = highlighted_row(&mut ui);
+        ui.press("down");
+        assert_ne!(highlighted_row(&mut ui), first, "{at}");
+        assert_search_holds_the_keyboard(&mut ui, KEY, &at);
+        ui.press("escape");
+    }
+}
+
+fn highlighted_row(ui: &mut Ui<'_>) -> Option<String> {
+    ui.node("prop-list-options").active_descendant
+}
+
+#[gpui::test]
+fn a_press_on_any_part_of_an_open_list_keeps_the_keyboard_in_its_search(cx: &mut TestAppContext) {
+    let fake = world();
+    let approvers = screen_field(&fake, KEY, "Approvers");
+    let mut ui = opened(cx, &fake, KEY);
+
+    ui.press("l");
+    for part in ["prop-list-hint", "prop-list"] {
+        ui.pointer_click_corner(part);
+        assert_search_holds_the_keyboard(&mut ui, KEY, part);
+    }
+    let edge = ui.bounds("prop-list-options").origin + gpui::point(gpui::px(1.), gpui::px(1.));
+    ui.cx.simulate_click(edge, gpui::Modifiers::none());
+    ui.settle();
+    assert_eq!(ui.writes(), 0);
+    assert_search_holds_the_keyboard(&mut ui, KEY, "the rows' edge");
+    click_row(&mut ui, "bug");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "a ticked row");
+    ui.pointer_click_id("prop-labels");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "the open value");
+    let named = ui.bounds("prop-labels");
+    ui.cx.simulate_click(
+        gpui::point(named.left() + gpui::px(4.), named.center().y),
+        gpui::Modifiers::none(),
+    );
+    ui.settle();
+    assert_search_holds_the_keyboard(&mut ui, KEY, "the property's name");
+    ui.type_text("zz");
+    ui.type_text(" a");
+    ui.pointer_click_id("prop-list-spaces");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "prop-list-spaces");
+    ui.press("escape");
+
+    open_property(&mut ui, &approvers);
+    ui.pointer_click_id("prop-list-nothing");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "prop-list-nothing");
+    let held = fake.hold(Call::People);
+    ui.type_text("omar");
+    ui.pointer_click_id("prop-list-loading");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "prop-list-loading");
+    held.release();
+    ui.settle();
+    let detail = format!("{}-detail", support::list_rows(&mut ui)[0].id);
+    ui.pointer_click_id(&detail);
+    assert_eq!(ui.writes(), 2);
+    assert_search_holds_the_keyboard(&mut ui, KEY, "a person's detail line");
+    ui.press("escape");
+
+    fake.refuse_next(Call::AssignablePeople, 500);
+    ui.press("a");
+    ui.pointer_click_id("prop-list-error");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "prop-list-error");
+}
+
+#[gpui::test]
+fn tab_out_of_an_open_list_closes_it_and_sends_nothing(cx: &mut TestAppContext) {
+    let fake = world();
+    let mut ui = opened(cx, &fake, KEY);
+    for (keys, next) in [("tab", "assignee"), ("shift-tab", "priority")] {
+        ui.press("p");
+
+        ui.press(keys);
+
+        assert_list_closed(&mut ui);
+        assert_eq!(ui.focused_id(), Some(value_button(next)), "{keys}");
+        assert_eq!(ui.pane_key().as_deref(), Some(KEY), "{keys}");
+    }
+    fake.refuse_next(Call::AssignablePeople, 500);
+    ui.press("a");
+    ui.press("tab");
+    assert_eq!(ui.focused_id().as_deref(), Some("prop-list-retry"));
+    assert!(ui.has(LIST_SEARCH));
+    ui.press("shift-tab");
+    assert_search_holds_the_keyboard(&mut ui, KEY, "back to the search");
+    ui.press("tab tab");
+    assert_list_closed(&mut ui);
+    none(ui.edit_bodies());
+}

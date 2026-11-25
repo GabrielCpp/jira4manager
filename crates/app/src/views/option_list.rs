@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
     Window, div, px,
 };
@@ -38,9 +38,38 @@ fn option_id(prefix: &str, token: &str) -> String {
     format!("{prefix}-option-{token}")
 }
 
+fn retry_id(prefix: &str) -> String {
+    format!("{prefix}-retry")
+}
+
+fn clear_id(prefix: &str) -> String {
+    format!("{prefix}-clear")
+}
+
 #[must_use]
 pub fn holds(prefix: &str, id: &str) -> bool {
-    id == search_id(prefix) || id.starts_with(&option_id(prefix, ""))
+    id == search_id(prefix)
+        || id == retry_id(prefix)
+        || id == clear_id(prefix)
+        || id.starts_with(&option_id(prefix, ""))
+}
+
+#[must_use]
+pub fn keeps_keyboard(
+    prefix: &str,
+    search: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if search.read(cx).has_selection_focus(window, cx) {
+        return true;
+    }
+    if let Some(id) = a11y::focused_id(window) {
+        return holds(prefix, &id);
+    }
+    let field = search.focus_handle(cx);
+    window.focus(&field, cx);
+    true
 }
 
 pub fn wire_search(
@@ -103,9 +132,11 @@ fn option_row(
     let mut body = v_flex().child(choice);
     if let Some(detail) = &option.detail {
         let click = Rc::clone(handle);
+        let selector = format!("{id}-detail");
         body = body.child(
             div()
                 .id(format!("{id}-detail"))
+                .debug_selector(move || selector)
                 .text_center()
                 .pb_1()
                 .text_xs()
@@ -133,7 +164,9 @@ fn rows(
     } else {
         Role::ListBox
     };
+    let selector = id.clone();
     let mut options = region(&id, &list.name, role)
+        .debug_selector(move || selector)
         .flex()
         .flex_col()
         .max_h(px(240.))
@@ -161,11 +194,11 @@ pub fn panel(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
-    let mut panel = popover_panel(cx).id(prefix).child(text_input(
-        &search_id(prefix),
-        &list.search_label,
-        search,
-    ));
+    let mut panel = popover_panel(cx)
+        .id(prefix)
+        .debug_selector(move || prefix.to_owned())
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .child(text_input(&search_id(prefix), &list.search_label, search));
     if list.loading {
         panel = panel.child(note(
             &format!("{prefix}-loading"),
@@ -179,7 +212,7 @@ pub fn panel(
                 note(&format!("{prefix}-error"), Role::Alert, error).text_color(cx.theme().danger),
             )
             .child(
-                button(&format!("{prefix}-retry"), strings::TRY_AGAIN)
+                button(&retry_id(prefix), strings::TRY_AGAIN)
                     .on_click(send(handle, actions.retry.clone())),
             );
     }
@@ -199,9 +232,8 @@ pub fn panel(
             &footer.text,
         ));
         if let Some(clear) = actions.clear.clone().filter(|_| footer.clear) {
-            line = line.child(
-                button(&format!("{prefix}-clear"), copy::CLEAR_LIST).on_click(send(handle, clear)),
-            );
+            line = line
+                .child(button(&clear_id(prefix), copy::CLEAR_LIST).on_click(send(handle, clear)));
         }
         panel = panel.child(line);
     }
