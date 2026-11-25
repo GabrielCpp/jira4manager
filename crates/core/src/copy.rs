@@ -90,6 +90,15 @@ pub fn add_label(name: &str) -> String {
     format!("{ADD} {name}")
 }
 
+pub const ENTER_A_NUMBER: &str = "Enter a number";
+pub const ENTER_A_DATE: &str = "Enter a date as YYYY-MM-DD";
+pub const ENTER_A_WEB_ADDRESS: &str = "Enter a full web address";
+
+#[must_use]
+pub fn field_required(name: &str) -> String {
+    format!("{name} is required")
+}
+
 #[must_use]
 pub fn content_required(name: &str) -> String {
     format!("{name} is required.")
@@ -320,6 +329,7 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
 pub enum OtherFields {
     Quoted,
     Ignored,
+    Joined,
 }
 
 #[must_use]
@@ -362,6 +372,9 @@ fn keyed_message(
     others: OtherFields,
 ) -> Option<String> {
     let filled = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
+    if others == OtherFields::Joined {
+        return joined_message(field_id, messages, fields);
+    }
     fields
         .iter()
         .filter(|field| field.id == field_id)
@@ -373,6 +386,24 @@ fn keyed_message(
                 .filter(|field| others == OtherFields::Quoted && field.id != field_id)
                 .find_map(|field| filled(&field.text).map(|text| format!("{}: {text}", field.id)))
         })
+}
+
+fn joined_message(field_id: &str, messages: &[String], fields: &[FieldError]) -> Option<String> {
+    let own = fields
+        .iter()
+        .filter(|field| field.id == field_id)
+        .map(|field| field.text.trim().to_owned());
+    let general = messages.iter().map(|message| message.trim().to_owned());
+    let rest = fields
+        .iter()
+        .filter(|field| field.id != field_id && !field.text.trim().is_empty())
+        .map(|field| format!("{}: {}", field.id, field.text.trim()));
+    let parts: Vec<String> = own
+        .chain(general)
+        .chain(rest)
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 #[must_use]

@@ -247,9 +247,15 @@ impl AppModel {
         result: Result<PickAnswer, JiraError>,
     ) -> Vec<Cmd> {
         let result = result.map_err(|error| copy::answer_text(&error));
-        let PickOwner::Create(generation) = owner;
-        if let Some(dialog) = self.live_create(epoch, generation) {
-            dialog.hold_rows(serial, result);
+        match owner {
+            PickOwner::Create(generation) => {
+                if let Some(dialog) = self.live_create(epoch, generation) {
+                    dialog.hold_rows(serial, result);
+                }
+            }
+            PickOwner::Pane(generation) => {
+                self.hold_property_rows(epoch, generation, serial, result);
+            }
         }
         Vec::new()
     }

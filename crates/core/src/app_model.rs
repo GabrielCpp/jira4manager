@@ -19,13 +19,14 @@ use crate::snapshot::{
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, ReadState};
-use crate::state::filters::Filters;
+use crate::state::filters::{Filters, Selection};
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{IssuesLoad, ProjectMemory};
+use crate::state::issues::{IssuesLoad, ProjectMemory, ShowDone};
 use crate::state::messages::Messages;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
+use crate::state::property_edit::PropertySave;
 use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
@@ -61,12 +62,14 @@ pub struct Opened {
     pub statuses: Vec<TypeStatuses>,
     pub types: Option<Vec<IssueType>>,
     pub epics: HashMap<String, String>,
+    pub epic_types: Vec<String>,
     pub page: IssuesPage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickOwner {
     Create(u64),
+    Pane(u64),
 }
 
 pub enum Msg {
@@ -157,6 +160,18 @@ pub enum Msg {
         read: u64,
         result: Result<Vec<CreateField>, JiraError>,
     },
+    PropertySent {
+        epoch: u64,
+        key: String,
+        field: String,
+        result: Result<(), JiraError>,
+    },
+    PropertyRead {
+        epoch: u64,
+        key: String,
+        field: String,
+        result: Result<IssueContent, JiraError>,
+    },
     PicksLoaded {
         epoch: u64,
         owner: PickOwner,
@@ -204,6 +219,16 @@ impl Msg {
             ..
         }
         | Self::ContentRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::PropertySent {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::PropertyRead {
             epoch,
             result: Err(error),
             ..
@@ -266,7 +291,9 @@ impl Msg {
             | Self::TitleSent { .. }
             | Self::TitleRead { .. }
             | Self::ContentSent { .. }
-            | Self::ContentRead { .. } => self
+            | Self::ContentRead { .. }
+            | Self::PropertySent { .. }
+            | Self::PropertyRead { .. } => self
                 .failed_change()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -398,6 +425,17 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
+    SaveProperty {
+        epoch: u64,
+        key: String,
+        field: String,
+        edit: IssueEdit,
+    },
+    ReadProperty {
+        epoch: u64,
+        key: String,
+        field: String,
+    },
     LoadPicks {
         epoch: u64,
         owner: PickOwner,
@@ -430,6 +468,8 @@ impl Cmd {
             | Self::LoadCreateFields { .. }
             | Self::LoadLanding { .. }
             | Self::LoadPicks { .. }
+            | Self::SaveProperty { .. }
+            | Self::ReadProperty { .. }
             | Self::CreateIssue { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
@@ -486,6 +526,8 @@ pub struct AppModel {
     title_revision: u64,
     content_saves: InFlight<ContentSave, SaveKey>,
     editor_revision: u64,
+    property_saves: InFlight<PropertySave, SaveKey>,
+    control_serial: u64,
     messages: Messages,
 }
 
@@ -526,6 +568,8 @@ impl AppModel {
             title_revision: 0,
             content_saves: InFlight::default(),
             editor_revision: 0,
+            property_saves: InFlight::default(),
+            control_serial: 0,
             messages: Messages::default(),
         }
     }
@@ -540,7 +584,11 @@ impl AppModel {
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
+        let selection = self.filter_selection();
         let mut cmds = self.apply(msg);
+        if selection != self.filter_selection() {
+            self.filters.pinned.clear();
+        }
         self.retain_highlight();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
@@ -601,22 +649,14 @@ impl AppModel {
                 generation,
                 result,
             } => self.transitions_loaded(epoch, generation, result),
-            Msg::TransitionRan { epoch, key, result } => self.transition_ran(epoch, key, result),
-            Msg::StatusRead { epoch, key, result } => self.status_read(epoch, &key, result),
-            Msg::TitleSent { epoch, key, result } => self.title_sent(epoch, &key, result),
-            Msg::TitleRead { epoch, key, result } => self.title_read(epoch, &key, result),
-            Msg::ContentSent {
-                epoch,
-                key,
-                field,
-                result,
-            } => self.content_sent(epoch, &key, &field, result),
-            Msg::ContentRead {
-                epoch,
-                key,
-                field,
-                result,
-            } => self.content_read(epoch, &key, &field, result),
+            change @ (Msg::TransitionRan { .. }
+            | Msg::StatusRead { .. }
+            | Msg::TitleSent { .. }
+            | Msg::TitleRead { .. }
+            | Msg::ContentSent { .. }
+            | Msg::ContentRead { .. }
+            | Msg::PropertySent { .. }
+            | Msg::PropertyRead { .. }) => self.change_answered(change),
             Msg::CreateTypesLoaded {
                 epoch,
                 generation,
@@ -646,6 +686,51 @@ impl AppModel {
                 result,
             } => self.issue_created(epoch, generation, result),
         }
+    }
+
+    fn change_answered(&mut self, answer: Msg) -> Vec<Cmd> {
+        match answer {
+            Msg::TransitionRan { epoch, key, result } => self.transition_ran(epoch, key, result),
+            Msg::StatusRead { epoch, key, result } => self.status_read(epoch, &key, result),
+            Msg::TitleSent { epoch, key, result } => self.title_sent(epoch, &key, result),
+            Msg::TitleRead { epoch, key, result } => self.title_read(epoch, &key, result),
+            Msg::ContentSent {
+                epoch,
+                key,
+                field,
+                result,
+            } => self.content_sent(epoch, &key, &field, result),
+            Msg::ContentRead {
+                epoch,
+                key,
+                field,
+                result,
+            } => self.content_read(epoch, &key, &field, result),
+            Msg::PropertySent {
+                epoch,
+                key,
+                field,
+                result,
+            } => self.property_sent(epoch, &SaveKey::new(&key, &field), result),
+            Msg::PropertyRead {
+                epoch,
+                key,
+                field,
+                result,
+            } => self.property_read(epoch, &key, &field, result),
+            _ => Vec::new(),
+        }
+    }
+
+    fn filter_selection(&self) -> (Selection, Option<ShowDone>) {
+        let shown = self
+            .current
+            .as_ref()
+            .and_then(|project| self.memories.get(project));
+        (
+            self.filters.selection(),
+            shown.map(|memory| memory.show_done),
+        )
     }
 
     fn next_generation(&mut self) -> u64 {
@@ -755,6 +840,7 @@ impl AppModel {
         self.changes.clear();
         self.title_saves.clear();
         self.content_saves.clear();
+        self.property_saves.clear();
         self.kept.clear();
     }
 
@@ -1051,28 +1137,22 @@ impl AppModel {
                 self.cancel_title_edit(&key);
                 Vec::new()
             }
-            Intent::StartContentEdit { key, field } => {
-                self.start_content_edit(&key, &field);
-                Vec::new()
-            }
-            Intent::SetContentText { key, field } => {
-                self.set_content_text(&key, &field);
-                Vec::new()
-            }
-            Intent::ChooseContentTab {
-                key,
-                field,
-                tab,
-                text,
-            } => {
-                self.choose_content_tab(&key, &field, tab, text);
-                Vec::new()
-            }
-            Intent::SubmitContent { key, field, text } => self.submit_content(&key, &field, text),
-            Intent::CancelContentEdit { key, field } => {
-                self.cancel_content_edit(&key, &field);
-                Vec::new()
-            }
+            intent @ (Intent::StartContentEdit { .. }
+            | Intent::SetContentText { .. }
+            | Intent::ChooseContentTab { .. }
+            | Intent::SubmitContent { .. }
+            | Intent::CancelContentEdit { .. }) => self.content_intent(intent),
+            intent @ (Intent::OpenProperty { .. }
+            | Intent::OpenLead { .. }
+            | Intent::SetPropertySearch { .. }
+            | Intent::MovePropertyHighlight { .. }
+            | Intent::ChoosePropertyHighlight
+            | Intent::ChoosePropertyRow { .. }
+            | Intent::RetryPropertyList
+            | Intent::ClosePropertyControl
+            | Intent::SetPropertyText { .. }
+            | Intent::SubmitProperty { .. }
+            | Intent::CancelProperty { .. }) => self.property_intent(intent),
             Intent::RetryTransitions => self.retry_transitions(),
             Intent::PickStatus { key, status_id } => self.pick_status(&key, &status_id),
             Intent::OpenInBrowser { key } => self.open_in_browser(&key),
@@ -1104,6 +1184,34 @@ impl AppModel {
             Intent::RetryCreateRead => self.retry_create_read(),
             Intent::OpenCreated { key } => self.open_created(&key),
             Intent::SignOut => self.sign_out(),
+        }
+    }
+
+    fn content_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::StartContentEdit { key, field } => {
+                self.start_content_edit(&key, &field);
+                Vec::new()
+            }
+            Intent::SetContentText { key, field } => {
+                self.set_content_text(&key, &field);
+                Vec::new()
+            }
+            Intent::ChooseContentTab {
+                key,
+                field,
+                tab,
+                text,
+            } => {
+                self.choose_content_tab(&key, &field, tab, text);
+                Vec::new()
+            }
+            Intent::SubmitContent { key, field, text } => self.submit_content(&key, &field, text),
+            Intent::CancelContentEdit { key, field } => {
+                self.cancel_content_edit(&key, &field);
+                Vec::new()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -1252,6 +1360,9 @@ impl AppModel {
                         loaded.set_content(field, ended.doc.as_ref());
                     }
                 }
+                for (field, value) in &pane.ended_props {
+                    loaded.screen.set_value(field, value.clone());
+                }
                 pane.read = ReadState::Done(Box::new(loaded));
             }
             Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
@@ -1271,6 +1382,8 @@ impl AppModel {
         pane.status_confirmed = false;
         pane.retitle.kept = false;
         pane.ended_content.clear();
+        pane.control = None;
+        pane.ended_props.clear();
         vec![Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
@@ -1283,6 +1396,9 @@ impl AppModel {
             && let Some(pane) = self.pane.as_mut()
         {
             pane.reveal = !pane.reveal;
+            if !pane.reveal && pane.hides_its_input() {
+                pane.control = None;
+            }
         }
     }
 
@@ -1574,13 +1690,14 @@ impl AppModel {
     }
 
     fn pane_view(&self, pane: &Pane) -> PaneView {
-        let saving = self.changes.get(&pane.key).is_some();
+        let changing = self.changes.get(&pane.key).is_some();
+        let saving = changing || self.property_saving(&pane.key);
         let body = match &pane.read {
             ReadState::Loading => PaneBody::Loading,
             ReadState::Failed(text) => PaneBody::Failed(text.clone()),
             ReadState::Done(loaded) => PaneBody::Shown {
                 description: Box::new(self.content_view(pane, &loaded.description)),
-                properties: self.properties_view(pane, &loaded.screen),
+                properties: self.properties_view(pane, loaded),
                 paragraphs: self.paragraph_views(pane, &loaded.paragraphs),
                 picker: match &pane.picker {
                     PickerState::Loading => PickerView::Loading,
@@ -1598,7 +1715,7 @@ impl AppModel {
                                         name: offered.status.name,
                                     })
                                     .collect(),
-                                disabled: saving,
+                                disabled: changing,
                             }
                         }
                     }
@@ -1635,6 +1752,7 @@ mod issues;
 mod option_list;
 mod pills;
 mod properties;
+mod property_edit;
 mod title;
 
 #[cfg(test)]

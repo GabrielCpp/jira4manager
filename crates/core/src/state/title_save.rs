@@ -1,3 +1,6 @@
+use super::in_flight::Confirm;
+use super::issues::RowPatch;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleSave {
     pub prior: String,
@@ -5,10 +8,15 @@ pub struct TitleSave {
     pub confirmed_at: Option<i64>,
 }
 
+impl Confirm for TitleSave {
+    fn confirm(&mut self, at: i64) {
+        self.confirmed_at = Some(at);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
-    pub title: Option<String>,
-    pub updated: String,
+    pub patch: RowPatch,
     pub after: u64,
 }
 

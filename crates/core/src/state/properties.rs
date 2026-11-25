@@ -95,6 +95,27 @@ pub struct Split<'a> {
 
 impl Screen {
     #[must_use]
+    pub fn entry(&self, id: &str) -> Option<(Option<Lead>, &Entry)> {
+        self.leading
+            .iter()
+            .map(|(lead, entry)| (Some(*lead), entry))
+            .chain(self.others.iter().map(|entry| (None, entry)))
+            .find(|(_, entry)| entry.id == id)
+    }
+
+    pub fn set_value(&mut self, id: &str, value: Value) {
+        if let Some(entry) = self
+            .leading
+            .iter_mut()
+            .map(|(_, entry)| entry)
+            .chain(&mut self.others)
+            .find(|entry| entry.id == id)
+        {
+            entry.value = value;
+        }
+    }
+
+    #[must_use]
     pub fn split(&self, now: i64, zone: &Zone, counted: impl Fn(&Entry) -> bool) -> Split<'_> {
         let mut split = Split::default();
         for entry in &self.others {
@@ -175,7 +196,7 @@ pub fn is_empty(value: &Value) -> bool {
     }
 }
 
-fn text_of(value: &Value, key: &str) -> Option<String> {
+pub(crate) fn text_of(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -183,7 +204,7 @@ fn text_of(value: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn object_text(value: &Value) -> Option<String> {
+pub(crate) fn object_text(value: &Value) -> Option<String> {
     ["name", "value", "displayName", "title"]
         .iter()
         .find_map(|key| text_of(value, key))

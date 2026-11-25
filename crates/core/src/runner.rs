@@ -9,7 +9,8 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, Scope, SearchPage,
+    AssignableIn, IssueContent, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError,
+    Scope, SearchPage,
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -463,14 +464,31 @@ impl Executor {
                     result,
                 });
             }
+            Cmd::SaveProperty {
+                epoch,
+                key,
+                field,
+                edit,
+            } => {
+                let result = self.send_edit(&key, &edit).await;
+                self.send(Msg::PropertySent {
+                    epoch,
+                    key,
+                    field,
+                    result,
+                });
+            }
+            Cmd::ReadProperty { epoch, key, field } => {
+                let result = self.read_back(&key, &field).await;
+                self.send(Msg::PropertyRead {
+                    epoch,
+                    key,
+                    field,
+                    result,
+                });
+            }
             Cmd::ReadContent { epoch, key, field } => {
-                let result = match self.api() {
-                    Ok(api) => {
-                        self.with_wait(Backoff::Growing, || api.read_content(&key, &field))
-                            .await
-                    }
-                    Err(error) => Err(error),
-                };
+                let result = self.read_back(&key, &field).await;
                 self.send(Msg::ContentRead {
                     epoch,
                     key,
@@ -708,6 +726,7 @@ impl Executor {
                 statuses,
                 types: standard,
                 epics: HashMap::new(),
+                epic_types,
                 page: IssuesPage {
                     rows: Vec::new(),
                     next: None,
@@ -723,6 +742,7 @@ impl Executor {
             statuses,
             types: standard,
             epics,
+            epic_types,
             page: issues_page_of(page, &query),
         })
     }
@@ -829,6 +849,12 @@ impl Executor {
         token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         self.with_wait(Backoff::AsAsked, || api.search_page(query, token))
+            .await
+    }
+
+    async fn read_back(&self, key: &str, field: &str) -> Result<IssueContent, JiraError> {
+        let api = self.api()?;
+        self.with_wait(Backoff::Growing, || api.read_content(key, field))
             .await
     }
 

@@ -7,7 +7,8 @@ use super::{answer, detail, groups, main, page, pane, select, select_issue, send
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    ContentControl, ContentView, EditorView, Intent, OpenedBy, PaneBody, Screen, Tab, TitleControl,
+    ContentControl, ContentView, EditorView, Intent, OpenedBy, PaneBody, RowView, Screen, Tab,
+    TitleControl,
 };
 use crate::test_support::content_blocks;
 
@@ -217,16 +218,16 @@ fn message(model: &AppModel) -> Option<String> {
     model.snapshot().message.map(|message| message.text)
 }
 
-fn row_age(model: &AppModel) -> String {
+fn row(model: &AppModel) -> RowView {
     groups(model)
         .into_iter()
         .flat_map(|group| group.rows)
         .find(|row| row.key == KEY)
-        .map(|row| {
-            assert!(!row.saving, "a content save marks no row");
-            row.age
-        })
         .unwrap()
+}
+
+fn row_age(model: &AppModel) -> String {
+    row(model).age
 }
 
 fn count_line(model: &AppModel) -> Option<String> {
@@ -440,6 +441,7 @@ fn a_changed_text_sends_the_one_field_and_shows_it_with_the_mark() {
     let saving = block(&model, DESCRIPTION);
     assert_eq!(saving.view, shows("New words"));
     assert_eq!(saving.control, ContentControl::Saving { add: false });
+    assert!(row(&model).saving, "the row carries the issue's mark");
     assert!(start(&mut model, DESCRIPTION).is_empty());
     assert!(submit(&mut model, DESCRIPTION, "Other").is_empty());
     assert_eq!(

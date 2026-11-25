@@ -221,6 +221,7 @@ impl AppModel {
             statuses,
             types,
             epics,
+            epic_types,
             page,
         } = opened;
         let visible = !(page.rows.is_empty() && page.next.is_some());
@@ -230,6 +231,7 @@ impl AppModel {
         );
         let mut cmds = if skeleton {
             let mut memory = ProjectMemory::new(StatusBook::new(&statuses), epics, types);
+            memory.epic_types = epic_types;
             let appended = memory.open.append(page, 0);
             let mut listing = Listing::fresh();
             listing.open_paging = Paging::of(&appended);
@@ -240,9 +242,10 @@ impl AppModel {
             self.after_append(appended)
         } else {
             let appended = {
-                let Some((listing, _)) = self.listing() else {
+                let Some((listing, memory)) = self.listing() else {
                     return Vec::new();
                 };
+                memory.epic_types = epic_types;
                 let Some(refresh) = listing.refresh.as_mut() else {
                     return Vec::new();
                 };
@@ -311,6 +314,7 @@ impl AppModel {
         memory.open_capped = capped;
         listing.open_paging = Paging::resting(capped);
         if refreshed {
+            self.filters.pinned.clear();
             self.drop_unoffered_type();
         }
         self.after_open(refreshed)
@@ -682,7 +686,7 @@ impl AppModel {
         let Some((_, memory)) = self.shown_memory() else {
             return Vec::new();
         };
-        visible_groups(memory, &self.filters)
+        self.visible_groups(memory)
             .into_iter()
             .filter(|group| !memory.collapsed.contains(&group.id))
             .flat_map(|group| group.rows.into_iter().map(|row| row.key.clone()))
@@ -710,6 +714,9 @@ impl AppModel {
             editor: None,
             ended_content: HashMap::new(),
             reread_content: HashSet::new(),
+            control: None,
+            ended_props: HashMap::new(),
+            reread_props: HashSet::new(),
             key: row.key.clone(),
             crumb: Crumb {
                 project,
@@ -784,7 +791,7 @@ impl AppModel {
         selected: Option<&str>,
     ) -> (ToolbarView, Shown) {
         let on = memory.show_done == ShowDone::On;
-        let groups = visible_groups(memory, &self.filters);
+        let groups = self.visible_groups(memory);
         let displayed: usize = groups.iter().map(|group| group.rows.len()).sum();
         let in_flight = listing.open_busy()
             || listing.done_busy()
@@ -942,13 +949,47 @@ impl AppModel {
         }
     }
 
+    pub(super) fn row_matches(&self, key: &str) -> bool {
+        let needle = self.filters.needle();
+        self.listed_row(key).is_some_and(|row| {
+            self.filters
+                .matches_with(&self.shown_row(&row), needle.as_deref())
+        })
+    }
+
+    fn visible_groups<'a>(&self, memory: &'a ProjectMemory) -> Vec<Group<'a>> {
+        let needle = self.filters.needle();
+        let listed = |row: &&IssueRow| self.filters.lists(&self.shown_row(row), needle.as_deref());
+        let open = memory.open.rows().iter().filter(listed);
+        let done: Vec<&IssueRow> = if memory.show_done == ShowDone::On {
+            let open_keys: HashSet<&str> = memory
+                .open
+                .rows()
+                .iter()
+                .map(|row| row.key.as_str())
+                .collect();
+            memory
+                .done
+                .rows()
+                .iter()
+                .filter(|row| !open_keys.contains(row.key.as_str()))
+                .filter(listed)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        group(open, done, &memory.statuses)
+    }
+
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {
+        let shown = self.shown_row(row);
+        let row = shown.as_ref();
         RowView {
             key: row.key.clone(),
-            summary: self.shown_summary(&row.key, &row.fields.summary),
+            summary: row.fields.summary.clone(),
             status: self.shown_status(&row.key, &row.fields.status),
             selected: selected == Some(row.key.as_str()),
-            saving: self.changes.contains(&row.key) || self.title_saves.contains(&row.key),
+            saving: self.issue_saving(&row.key),
             priority: row
                 .fields
                 .priority
@@ -982,34 +1023,6 @@ fn all_types_chip(selected: bool) -> TypeChip {
         letter: "A".to_string(),
         selected,
     }
-}
-
-fn visible_groups<'a>(memory: &'a ProjectMemory, filters: &Filters) -> Vec<Group<'a>> {
-    let needle = filters.needle();
-    let needle = needle.as_deref();
-    let open = memory
-        .open
-        .rows()
-        .iter()
-        .filter(|row| filters.matches_with(row, needle));
-    let done: Vec<&IssueRow> = if memory.show_done == ShowDone::On {
-        let open_keys: HashSet<&str> = memory
-            .open
-            .rows()
-            .iter()
-            .map(|row| row.key.as_str())
-            .collect();
-        memory
-            .done
-            .rows()
-            .iter()
-            .filter(|row| !open_keys.contains(row.key.as_str()))
-            .filter(|row| filters.matches_with(row, needle))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    group(open, done, &memory.statuses)
 }
 
 pub(super) fn scoped_rows(memory: &ProjectMemory) -> impl Iterator<Item = &IssueRow> {

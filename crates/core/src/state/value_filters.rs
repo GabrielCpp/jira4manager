@@ -196,6 +196,11 @@ pub struct ValueFilters {
 
 impl ValueFilters {
     #[must_use]
+    pub fn selection(&self) -> ([Vec<ValueKey>; 5], LabelMode) {
+        (self.ticks.clone(), self.label_mode)
+    }
+
+    #[must_use]
     pub fn ticked(&self, pill: Pill) -> &[ValueKey] {
         &self.ticks[pill.index()]
     }

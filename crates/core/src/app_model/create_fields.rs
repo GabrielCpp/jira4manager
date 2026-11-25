@@ -139,12 +139,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
         }
         (Entry::Text(text), FieldKind::Paragraph) => FieldControl::Paragraph { text: text.clone() },
         (Entry::Text(text), _) => FieldControl::Line {
-            kind: match kind {
-                FieldKind::Number => LineKind::Number,
-                FieldKind::Date => LineKind::Date,
-                FieldKind::Url => LineKind::Url,
-                _ => LineKind::Text,
-            },
+            kind: LineKind::of(kind),
             text: text.clone(),
         },
     }

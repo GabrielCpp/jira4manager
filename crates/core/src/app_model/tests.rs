@@ -24,6 +24,7 @@ mod create_values;
 mod filters;
 mod pills;
 mod properties;
+mod property_edit;
 mod title;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
@@ -102,6 +103,7 @@ fn opened(page: IssuesPage) -> Opened {
         statuses: flow(),
         types: Some(vec![kind("1", "Task")]),
         epics: HashMap::new(),
+        epic_types: Vec::new(),
         page,
     }
 }

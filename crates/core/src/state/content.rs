@@ -1,6 +1,7 @@
 use adf::{DescriptionView, Held, plain_lines, to_markdown, to_view};
 use serde_json::{Value, json};
 
+use super::in_flight::Confirm;
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -148,6 +149,12 @@ pub struct ContentSave {
     pub markdown: String,
     pub pane_generation: u64,
     pub confirmed_at: Option<i64>,
+}
+
+impl Confirm for ContentSave {
+    fn confirm(&mut self, at: i64) {
+        self.confirmed_at = Some(at);
+    }
 }
 
 impl ContentSave {

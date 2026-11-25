@@ -1,9 +1,13 @@
-use jira_api::{IssueEdit, IssueSummary, JiraError, format_jira_time};
+use std::borrow::Cow;
+
+use jira_api::{IssueEdit, IssueRow, IssueSummary, JiraError, format_jira_time};
 
 use super::{AppModel, Cmd, Place};
 use crate::copy;
 use crate::snapshot::TitleControl;
 use crate::state::detail::{Pane, ReadState};
+use crate::state::in_flight::Sent;
+use crate::state::issues::{RowPatch, RowValue};
 use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
 
 const SUMMARY_ID: &str = "summary";
@@ -47,6 +51,7 @@ impl AppModel {
         if !editable || pane.retitle.edit.is_some() {
             return;
         }
+        pane.control = None;
         pane.retitle.edit = Some(TitleEdit {
             revision,
             required: false,
@@ -118,24 +123,21 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        let now = self.now;
-        let error = match result {
-            Ok(()) => {
-                let Some(save) = self.title_saves.get_mut(key) else {
-                    return Vec::new();
-                };
-                save.confirmed_at = Some(now);
+        let (save, error) = match self.title_saves.sent(key, result, self.now) {
+            Sent::Confirmed => {
                 return vec![Cmd::ReadTitle {
                     epoch,
                     key: key.to_string(),
                 }];
             }
-            Err(error) => error,
+            Sent::Refused(save, error) => (save, error),
+            Sent::Gone => return Vec::new(),
         };
-        let Some(save) = self.title_saves.end(key) else {
-            return Vec::new();
+        let prior = RowPatch {
+            summary: Some(save.prior.clone()),
+            ..RowPatch::default()
         };
-        self.write_saved(key, Some(&save.prior), None);
+        self.write_row(key, &prior);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(save.prior);
             pane.retitle.kept = false;
@@ -143,6 +145,10 @@ impl AppModel {
         let Some(text) = copy::not_saved(key, SUMMARY_ID, copy::SUMMARY, &error) else {
             return Vec::new();
         };
+        self.save_failed(text)
+    }
+
+    pub(super) fn save_failed(&mut self, text: String) -> Vec<Cmd> {
         let (generation, duration) = self
             .messages
             .show_dismissable(text, copy::SAVE_FAILURE_TIME);
@@ -168,7 +174,12 @@ impl AppModel {
         let confirmed = read.is_some();
         let title = read.unwrap_or(save.pending);
         let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
-        self.keep(key, Some(title.clone()), updated);
+        let patch = RowPatch {
+            summary: Some(title.clone()),
+            updated: Some(updated),
+            ..RowPatch::default()
+        };
+        self.keep(key, patch);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(title);
             pane.retitle.kept = true;
@@ -189,11 +200,10 @@ impl AppModel {
         self.kept = kept;
     }
 
-    pub(super) fn keep(&mut self, key: &str, title: Option<String>, updated: String) {
+    pub(super) fn keep(&mut self, key: &str, patch: RowPatch) {
         let mut ends = self.kept.remove(key).unwrap_or_default();
         ends.push(Kept {
-            title,
-            updated,
+            patch,
             after: self.generation,
         });
         self.write_kept(key, &ends);
@@ -201,23 +211,41 @@ impl AppModel {
     }
 
     fn write_kept(&mut self, key: &str, ends: &[Kept]) {
-        let title = ends.iter().rev().find_map(|end| end.title.as_deref());
-        let updated = ends.iter().map(|end| end.updated.as_str()).max();
-        self.write_saved(key, title, updated);
+        let mut patch = RowPatch::default();
+        for end in ends {
+            patch.merge(&end.patch);
+        }
+        self.write_row(key, &patch);
     }
 
-    pub(super) fn shown_summary(&self, key: &str, real: &str) -> String {
-        self.title_saves
-            .get(key)
-            .map_or_else(|| real.to_string(), |save| save.pending.clone())
-    }
-
-    fn write_saved(&mut self, key: &str, title: Option<&str>, updated: Option<&str>) {
+    fn write_row(&mut self, key: &str, patch: &RowPatch) {
         for memory in self.memories.values_mut() {
-            memory.set_saved(key, title, updated);
+            memory.set_saved(key, patch);
         }
         if let Some(load) = self.issues.as_mut() {
-            load.state.set_saved(key, title, updated);
+            load.state.set_saved(key, patch);
         }
+    }
+
+    pub(super) fn shown_row<'a>(&self, row: &'a IssueRow) -> Cow<'a, IssueRow> {
+        let title = self.title_saves.get(&row.key);
+        let mut properties = self
+            .property_saves
+            .iter()
+            .filter(|(at, _)| at.issue == row.key)
+            .peekable();
+        if title.is_none() && properties.peek().is_none() {
+            return Cow::Borrowed(row);
+        }
+        let mut shown = row.clone();
+        if let Some(save) = title {
+            shown.fields.summary.clone_from(&save.pending);
+        }
+        for (at, save) in properties {
+            if let Some(value) = RowValue::of(&at.field, &save.pending) {
+                value.write_row(&mut shown);
+            }
+        }
+        Cow::Owned(shown)
     }
 }

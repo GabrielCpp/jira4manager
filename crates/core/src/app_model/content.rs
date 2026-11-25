@@ -10,7 +10,8 @@ use crate::state::content::{
     judge_content,
 };
 use crate::state::detail::{DESCRIPTION_ID, Pane, ReadState};
-use crate::state::in_flight::InFlight;
+use crate::state::in_flight::{InFlight, Sent};
+use crate::state::issues::RowPatch;
 use crate::state::properties::Entry;
 
 pub(super) fn counted<'a>(
@@ -105,6 +106,7 @@ impl AppModel {
         };
         let editor = opened_over(content, revision, OpenedBy::ByButton);
         pane.retitle.edit = None;
+        pane.control = None;
         pane.editor = Some(editor);
         self.editor_revision = revision;
     }
@@ -192,36 +194,22 @@ impl AppModel {
             return Vec::new();
         }
         let at = SaveKey::new(key, field);
-        let error = match result {
-            Ok(()) => {
-                let now = self.now;
-                let Some(save) = self.content_saves.get_mut(&at) else {
-                    return Vec::new();
-                };
-                save.confirmed_at = Some(now);
+        let (save, error) = match self.content_saves.sent(&at, result, self.now) {
+            Sent::Confirmed => {
                 return vec![Cmd::ReadContent {
                     epoch,
                     key: key.to_owned(),
                     field: field.to_owned(),
                 }];
             }
-            Err(error) => error,
-        };
-        let Some(save) = self.content_saves.end(&at) else {
-            return Vec::new();
+            Sent::Refused(save, error) => (save, error),
+            Sent::Gone => return Vec::new(),
         };
         let Some(reason) = copy::failure_reason(field, &error, OtherFields::Ignored) else {
             return Vec::new();
         };
         self.restore_content(key, field, &save, &reason);
-        let text = copy::content_not_saved(key, &save.name, &reason);
-        let (generation, duration) = self
-            .messages
-            .show_dismissable(text, copy::SAVE_FAILURE_TIME);
-        vec![Cmd::StartTimer {
-            generation,
-            duration,
-        }]
+        self.save_failed(copy::content_not_saved(key, &save.name, &reason))
     }
 
     fn restore_content(&mut self, key: &str, field: &str, save: &ContentSave, reason: &str) {
@@ -245,6 +233,7 @@ impl AppModel {
         if pane.generation != save.pane_generation
             || pane.editor.is_some()
             || pane.retitle.edit.is_some()
+            || pane.control.is_some()
         {
             return;
         }
@@ -278,7 +267,11 @@ impl AppModel {
             Err(_) => save.pending,
         };
         let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
-        self.keep(key, None, updated);
+        let patch = RowPatch {
+            updated: Some(updated),
+            ..RowPatch::default()
+        };
+        self.keep(key, patch);
         if let Some(pane) = self.pane_on(key) {
             match &mut pane.read {
                 ReadState::Done(loaded) => loaded.set_content(field, doc.as_ref()),

@@ -1,7 +1,8 @@
+use crate::state::field_kind::FieldKind;
 use adf::DescriptionView;
 
 pub use crate::state::content::{OpenedBy, Tab};
-pub use crate::state::properties::Reading;
+pub use crate::state::properties::{Lead, Reading};
 
 pub use crate::state::groups::Category;
 pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
@@ -109,6 +110,18 @@ pub enum LineKind {
     Date,
     Text,
     Url,
+}
+
+impl LineKind {
+    #[must_use]
+    pub const fn of(kind: FieldKind) -> Self {
+        match kind {
+            FieldKind::Number => Self::Number,
+            FieldKind::Date => Self::Date,
+            FieldKind::Url => Self::Url,
+            _ => Self::Text,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,6 +476,7 @@ pub struct EditorView {
 pub struct PropertiesView {
     pub rows: Vec<PropertyRow>,
     pub line: Option<EmptyLine>,
+    pub list: Option<Box<ListView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,6 +486,31 @@ pub struct PropertyRow {
     pub value: Reading,
     pub leading: bool,
     pub locked: bool,
+    pub control: PropertyControl,
+    pub style: ValueStyle,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PropertyControl {
+    None,
+    Pick,
+    Input,
+    Open {
+        revision: u64,
+        text: String,
+        kind: LineKind,
+        message: Option<String>,
+    },
+    Saving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueStyle {
+    Plain,
+    Muted,
+    Chip,
+    Person { empty: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -649,6 +688,38 @@ pub enum Intent {
     ChooseCreateListHighlight,
     ChooseCreateListRow {
         token: String,
+    },
+    OpenProperty {
+        key: String,
+        field: String,
+    },
+    OpenLead {
+        lead: Lead,
+    },
+    SetPropertySearch {
+        text: String,
+    },
+    MovePropertyHighlight {
+        down: bool,
+    },
+    ChoosePropertyHighlight,
+    ChoosePropertyRow {
+        token: String,
+    },
+    RetryPropertyList,
+    ClosePropertyControl,
+    SetPropertyText {
+        key: String,
+        field: String,
+    },
+    SubmitProperty {
+        key: String,
+        field: String,
+        text: String,
+    },
+    CancelProperty {
+        key: String,
+        field: String,
     },
     SubmitCreate,
     RetryCreateRead,

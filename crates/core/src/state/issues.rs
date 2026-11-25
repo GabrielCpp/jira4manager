@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, IssueType, Scope, Status};
+use jira_api::{IssueRow, IssueType, Myself, ParentRef, Priority, Scope, Status};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::app_model::{IssuesPage, PageRequest};
 use crate::state::groups::StatusBook;
@@ -71,9 +73,9 @@ impl IssueList {
         }
     }
 
-    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
+    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         for row in self.rows_of(issue_key) {
-            write_saved(row, title, updated);
+            patch.write_row(row);
         }
     }
 
@@ -82,12 +84,66 @@ impl IssueList {
     }
 }
 
-fn write_saved(row: &mut IssueRow, title: Option<&str>, updated: Option<&str>) {
-    if let Some(title) = title {
-        title.clone_into(&mut row.fields.summary);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowValue {
+    Priority(Option<Priority>),
+    Assignee(Option<Myself>),
+    Parent(Option<ParentRef>),
+    Labels(Vec<String>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowPatch {
+    pub summary: Option<String>,
+    pub updated: Option<String>,
+    pub values: Vec<RowValue>,
+}
+
+fn read_as<T: DeserializeOwned>(value: &Value) -> Option<T> {
+    T::deserialize(value).ok()
+}
+
+impl RowValue {
+    #[must_use]
+    pub fn of(field: &str, value: &Value) -> Option<Self> {
+        Some(match field {
+            "priority" => Self::Priority(read_as(value)),
+            "assignee" => Self::Assignee(read_as(value)),
+            "parent" => Self::Parent(read_as(value)),
+            "labels" => Self::Labels(read_as(value).unwrap_or_default()),
+            _ => return None,
+        })
     }
-    if let Some(updated) = updated {
-        updated.clone_into(&mut row.fields.updated);
+
+    pub fn write_row(&self, row: &mut IssueRow) {
+        let fields = &mut row.fields;
+        match self {
+            Self::Priority(priority) => fields.priority.clone_from(priority),
+            Self::Assignee(assignee) => fields.assignee.clone_from(assignee),
+            Self::Parent(parent) => fields.parent.clone_from(parent),
+            Self::Labels(labels) => fields.labels.clone_from(labels),
+        }
+    }
+}
+
+impl RowPatch {
+    pub fn merge(&mut self, later: &Self) {
+        let later = later.clone();
+        self.summary = later.summary.or(self.summary.take());
+        self.updated = later.updated.max(self.updated.take());
+        self.values.extend(later.values);
+    }
+
+    pub fn write_row(&self, row: &mut IssueRow) {
+        if let Some(summary) = &self.summary {
+            row.fields.summary.clone_from(summary);
+        }
+        if let Some(updated) = &self.updated {
+            row.fields.updated.clone_from(updated);
+        }
+        for value in &self.values {
+            value.write_row(row);
+        }
     }
 }
 
@@ -133,6 +189,7 @@ pub struct ProjectMemory {
     pub collapsed: HashSet<String>,
     pub show_done: ShowDone,
     pub done_loaded: bool,
+    pub epic_types: Vec<String>,
 }
 
 impl ProjectMemory {
@@ -152,6 +209,7 @@ impl ProjectMemory {
             done_capped: false,
             collapsed: HashSet::new(),
             show_done: ShowDone::Off,
+            epic_types: Vec::new(),
             done_loaded: false,
         }
     }
@@ -170,9 +228,9 @@ impl ProjectMemory {
         self.done.set_status(issue_key, status);
     }
 
-    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
-        self.open.set_saved(issue_key, title, updated);
-        self.done.set_saved(issue_key, title, updated);
+    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
+        self.open.set_saved(issue_key, patch);
+        self.done.set_saved(issue_key, patch);
     }
 }
 
@@ -197,10 +255,10 @@ impl Refresh {
         }
     }
 
-    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
-        self.list.set_saved(issue_key, title, updated);
+    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
+        self.list.set_saved(issue_key, patch);
         for row in self.created.iter_mut().filter(|row| row.key == issue_key) {
-            write_saved(row, title, updated);
+            patch.write_row(row);
         }
     }
 
@@ -297,16 +355,16 @@ pub enum IssuesState {
 }
 
 impl IssuesState {
-    pub fn set_saved(&mut self, issue_key: &str, title: Option<&str>, updated: Option<&str>) {
+    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         let listing = match self {
             Self::Skeleton | Self::Failed(_) => return,
             Self::Listing(listing) => listing,
         };
         if let Some(refresh) = listing.refresh.as_mut() {
-            refresh.set_saved(issue_key, title, updated);
+            refresh.set_saved(issue_key, patch);
         }
         if let Some(list) = listing.done_refresh.as_mut() {
-            list.set_saved(issue_key, title, updated);
+            list.set_saved(issue_key, patch);
         }
     }
 }

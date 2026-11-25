@@ -14,6 +14,7 @@ pub mod pick_list;
 pub mod picker;
 pub mod projects;
 pub mod properties;
+pub mod property_edit;
 pub mod session;
 pub mod status_change;
 pub mod title_save;

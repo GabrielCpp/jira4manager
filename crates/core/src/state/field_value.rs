@@ -110,6 +110,16 @@ impl Held {
     }
 }
 
+pub(crate) fn flipped<T: Clone>(list: &[T], item: T, same: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    let mut flipped = list.to_vec();
+    if let Some(at) = flipped.iter().position(|own| same(own, &item)) {
+        flipped.remove(at);
+    } else {
+        flipped.push(item);
+    }
+    flipped
+}
+
 pub(crate) fn pick_of(kind: FieldKind, value: &Value) -> Option<Pick> {
     match kind {
         FieldKind::Person | FieldKind::People => {

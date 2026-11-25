@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueDetail, Status};
+use jira_api::{EditField, IssueDetail, Status};
 use serde_json::Value;
 
 use super::content::{Content, ContentEditor, EndedContent};
 use super::picker::PickerState;
 use super::properties::Screen;
+use super::property_edit::PaneControl;
 use super::title_save::PaneTitle;
 use crate::copy;
 
@@ -24,6 +25,7 @@ pub struct Loaded {
     pub paragraphs: Vec<Content>,
     pub screen: Screen,
     pub title_editable: bool,
+    pub editmeta: Vec<EditField>,
 }
 
 impl Loaded {
@@ -51,7 +53,13 @@ impl Loaded {
             paragraphs,
             screen,
             title_editable: on_screen("summary").is_some(),
+            editmeta: detail.editmeta.fields.clone(),
         }
+    }
+
+    #[must_use]
+    pub fn edit_field(&self, id: &str) -> Option<&EditField> {
+        self.editmeta.iter().find(|field| field.id == id)
     }
 
     #[must_use]
@@ -101,4 +109,23 @@ pub struct Pane {
     pub editor: Option<ContentEditor>,
     pub ended_content: HashMap<String, EndedContent>,
     pub reread_content: HashSet<String>,
+    pub control: Option<PaneControl>,
+    pub ended_props: HashMap<String, Value>,
+    pub reread_props: HashSet<String>,
+}
+
+impl Pane {
+    #[must_use]
+    pub fn hides_its_input(&self) -> bool {
+        let (Some(PaneControl::Input(input)), ReadState::Done(loaded)) =
+            (&self.control, &self.read)
+        else {
+            return false;
+        };
+        loaded
+            .screen
+            .others
+            .iter()
+            .any(|entry| entry.id == input.field && entry.is_empty())
+    }
 }

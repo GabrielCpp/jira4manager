@@ -7,7 +7,7 @@ use jira_api::{
 
 use crate::copy;
 use crate::state::field_kind::{FieldKind, RANK_SCHEMA, is_assignee, kind_of};
-use crate::state::field_value::{Entry, Held, Pick, reconcile, valid_date, valid_number};
+use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
 use crate::state::option_list::{
     Clearing, ListField, ListRow, NONE_TOKEN, OptionList, ReadScope, clearing_label,
@@ -593,16 +593,8 @@ impl CreateDialog {
         if !kind.is_set() || !field.allowed_values.iter().any(|value| value.id == option) {
             return;
         }
-        let mut ids = self
-            .values
-            .get(id)
-            .map(|held| held.ticked().to_vec())
-            .unwrap_or_default();
-        if let Some(at) = ids.iter().position(|own| own == option) {
-            ids.remove(at);
-        } else {
-            ids.push(option.to_owned());
-        }
+        let ticked = self.values.get(id).map(Held::ticked).unwrap_or_default();
+        let ids = flipped(ticked, option.to_owned(), String::eq);
         self.values.insert(
             id.to_owned(),
             Held {
@@ -739,15 +731,11 @@ impl CreateDialog {
         if !kind.is_many() {
             return;
         }
-        let mut picks: Vec<Pick> = self
+        let picks: Vec<Pick> = self
             .held(id)
             .map(|held| held.picked().into_iter().cloned().collect())
             .unwrap_or_default();
-        if let Some(at) = picks.iter().position(|own| own.token == pick.token) {
-            picks.remove(at);
-        } else {
-            picks.push(pick);
-        }
+        let picks = flipped(&picks, pick, |own, other| own.token == other.token);
         self.values.insert(
             id.to_owned(),
             Held {
@@ -800,10 +788,7 @@ impl CreateDialog {
             self.choose_pick(&id, row.pick.clone());
             self.list = None;
         } else if kind.is_many() {
-            let follow = row
-                .pick
-                .as_ref()
-                .map_or_else(|| token.to_owned(), |pick| pick.token.clone());
+            let follow = row.followed().to_owned();
             if let Some(pick) = row.pick.clone() {
                 self.toggle_pick(&id, pick);
             }

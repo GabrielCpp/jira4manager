@@ -48,6 +48,7 @@ fn answered_with(
             statuses: flow(),
             types,
             epics: HashMap::new(),
+            epic_types: Vec::new(),
             page,
         }),
     })

@@ -1,6 +1,8 @@
+use std::collections::HashSet;
+
 use jira_api::{IssueRow, IssueType};
 
-use super::value_filters::{Pill, ValueFilters, quote};
+use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey, quote};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const DONE_OFF: &str = "statusCategory != Done";
@@ -12,6 +14,14 @@ pub struct Filters {
     pub text: String,
     pub values: ValueFilters,
     pub revision: u64,
+    pub pinned: HashSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    type_id: Option<String>,
+    text: String,
+    values: ([Vec<ValueKey>; 5], LabelMode),
 }
 
 #[must_use]
@@ -45,6 +55,7 @@ impl Filters {
         self.text.clear();
         self.values.reset();
         self.revision += 1;
+        self.pinned.clear();
     }
 
     #[must_use]
@@ -61,6 +72,20 @@ impl Filters {
     #[must_use]
     pub fn matches_with(&self, row: &IssueRow, needle: Option<&str>) -> bool {
         self.matches_except(row, needle, None)
+    }
+
+    #[must_use]
+    pub fn lists(&self, row: &IssueRow, needle: Option<&str>) -> bool {
+        self.pinned.contains(&row.key) || self.matches_with(row, needle)
+    }
+
+    #[must_use]
+    pub fn selection(&self) -> Selection {
+        Selection {
+            type_id: self.type_id.clone(),
+            text: self.text.clone(),
+            values: self.values.selection(),
+        }
     }
 
     #[must_use]
@@ -223,6 +248,7 @@ mod tests {
             text: "login".to_string(),
             revision: 0,
             values: ValueFilters::default(),
+            ..Filters::default()
         };
 
         assert_eq!(shown(&both, &rows), ["CASE-1"]);
@@ -245,6 +271,7 @@ mod tests {
             text: "x".to_string(),
             values: ValueFilters::default(),
             revision: 4,
+            ..Filters::default()
         };
         filters
             .values
