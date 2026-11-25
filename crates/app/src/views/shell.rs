@@ -12,8 +12,9 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ContentControl, ContentView, CreateView, EditorView, FilterBarView, MainView, MessageKind,
-    OpenedBy, PaneBody, PaneView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl,
+    ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, MainView,
+    MessageKind, OpenedBy, PaneBody, PaneView, Pill, PillList, ProjectsView, Screen, Tab,
+    TitleControl,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -24,9 +25,11 @@ use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
-use crate::views::detail_pane::{PaneFields, TitleField};
+use crate::views::detail_pane::PaneFields;
+use crate::views::inline_input::InlineInput;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::option_list;
+use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{detail_pane, header, issues_list, send, sidebar, sign_in};
@@ -58,9 +61,8 @@ pub struct Shell {
     scrolled_to: Option<String>,
     pane_reveal: Reveal,
     revealed: Option<String>,
-    title: Entity<InputState>,
-    title_revision: Option<u64>,
-    title_pressed_out: Rc<Cell<bool>>,
+    title: InlineInput<u64>,
+    properties: PropertyControls,
     content_editor: Entity<TextareaState>,
     editor_preview: FocusHandle,
     synced_editor: Option<SyncedEditor>,
@@ -120,6 +122,8 @@ impl Shell {
         let create_inputs = CreateInputs::new(&handle, window, cx);
         let title = cx.new(|cx| InputState::new(window, cx));
         subscriptions.push(Self::subscribe_title(&title, window, cx));
+        let (properties, property_subscriptions) = PropertyControls::new(&handle, window, cx);
+        subscriptions.extend(property_subscriptions);
         let content_editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 20));
         subscriptions.push(Self::subscribe_content(&content_editor, window, cx));
         let focus = cx.focus_handle();
@@ -155,9 +159,8 @@ impl Shell {
             scrolled_to: None,
             pane_reveal: Reveal::default(),
             revealed: None,
-            title,
-            title_revision: None,
-            title_pressed_out: Rc::default(),
+            title: InlineInput::new(title),
+            properties,
             content_editor,
             editor_preview: cx.focus_handle(),
             synced_editor: None,
@@ -336,7 +339,7 @@ impl Shell {
             })
     }
 
-    fn pane(&self) -> Option<&PaneView> {
+    pub(crate) fn pane(&self) -> Option<&PaneView> {
         match &self.snapshot.screen {
             Screen::Main(main) => main.pane.as_ref(),
             _ => None,
@@ -407,7 +410,17 @@ impl Shell {
 
     #[must_use]
     pub fn title(&self) -> &Entity<InputState> {
-        &self.title
+        &self.title.state
+    }
+
+    #[must_use]
+    pub fn property_line(&self) -> &Entity<InputState> {
+        &self.properties.line.state
+    }
+
+    #[must_use]
+    pub fn property_search(&self) -> &Entity<InputState> {
+        &self.properties.search.state
     }
 
     #[must_use]
@@ -460,10 +473,7 @@ impl Shell {
     }
 
     fn follow_title_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_title().is_some()
-            && !self.title_pressed_out.get()
-            && !self.title.read(cx).has_selection_focus(window, cx)
-        {
+        if self.open_title().is_some() && self.title.was_left(window, cx) {
             self.send_for_pane(|key| Intent::CancelTitleEdit { key });
         }
     }
@@ -472,21 +482,82 @@ impl Shell {
         let open = self
             .open_title()
             .map(|(revision, text)| (revision, text.to_owned()));
-        let focus = self.title.read(cx).focus_handle(cx);
-        let Some((revision, text)) = open else {
-            self.title_pressed_out.set(false);
-            if focus.is_focused(window) {
-                window.focus(&self.list_focus, cx);
-            }
-            return;
-        };
-        if self.title_revision != Some(revision) {
-            self.title_revision = Some(revision);
-            self.title_pressed_out.set(false);
-            self.title
-                .update(cx, |state, cx| state.set_value(text, window, cx));
-            window.focus(&focus, cx);
+        self.title.sync(open, window, cx);
+        if self.open_title().is_none() && self.title.focus_handle(cx).is_focused(window) {
+            window.focus(&self.list_focus, cx);
         }
+    }
+
+    fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = property_controls::open_input(self.pane())
+            && self.properties.line.was_left(window, cx)
+        {
+            self.handle.send(Intent::CancelProperty {
+                key: open.key.to_owned(),
+                field: open.field.to_owned(),
+            });
+        }
+    }
+
+    fn key_routes(&self, shell: &WeakEntity<Shell>, cx: &gpui::App) -> ([Pasting; 3], Keys) {
+        let filter_focus = self.filter.read(cx).focus_handle(cx);
+        let title_focus = self.title.focus_handle(cx);
+        let line_focus = self.properties.line.focus_handle(cx);
+        let one_line = |focus: &FocusHandle, field: &Entity<InputState>| Pasting {
+            focus: focus.clone(),
+            field: field.clone(),
+            breaks: &['\n', '\r'],
+            blank: "",
+        };
+        let pastes = [
+            Pasting {
+                focus: filter_focus.clone(),
+                field: self.filter.clone(),
+                breaks: &['\n', '\r', '\t'],
+                blank: " ",
+            },
+            one_line(&title_focus, &self.title.state),
+            one_line(&line_focus, &self.properties.line.state),
+        ];
+        let inline = [
+            InlineKeys {
+                focus: title_focus,
+                cancel: self.pane().map(|pane| Intent::CancelTitleEdit {
+                    key: pane.key.clone(),
+                }),
+            },
+            InlineKeys {
+                focus: line_focus,
+                cancel: property_controls::open_input(self.pane()).map(|open| {
+                    Intent::CancelProperty {
+                        key: open.key.to_owned(),
+                        field: open.field.to_owned(),
+                    }
+                }),
+            },
+        ];
+        let keys = Keys {
+            handle: Rc::clone(&self.handle),
+            focus: self.focus.clone(),
+            list_focus: self.list_focus.clone(),
+            filter_focus,
+            count_focus: self.count_focus.clone(),
+            status_focus: self.properties.status_focus.clone(),
+            inline,
+            editor: self.open_editor().map(|open| EditorKeys {
+                key: open.key.to_owned(),
+                field: open.content.field.clone(),
+                prefix: open.content.prefix.clone(),
+                text: self.content_editor.clone(),
+            }),
+            shell: shell.clone(),
+            pane: PaneKeys::of(self.pane()),
+            in_main: matches!(self.snapshot.screen, Screen::Main(_)),
+            create: self.create().cloned(),
+            filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
+            tip_shown: self.count_tip.shown(),
+        };
+        (pastes, keys)
     }
 
     fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -580,7 +651,7 @@ impl Shell {
         }
         if focused
             .as_deref()
-            .is_some_and(|id| self.pane_reveal.show(id))
+            .is_some_and(|id| self.pane_reveal.show(id) || self.properties.reveal.show(id))
         {
             cx.notify();
         }
@@ -723,7 +794,11 @@ impl Shell {
         let entering_main = matches!(snapshot.screen, Screen::Main(_))
             && !matches!(self.snapshot.screen, Screen::Main(_));
         let pane_was_open = self.pane_open();
+        let list_before = self.snapshot_list();
         self.snapshot = snapshot;
+        if self.snapshot_list() != list_before {
+            self.revealed = None;
+        }
         self.reveal_due |= !pane_was_open && self.pane_open();
         if entering_main {
             window.focus(&self.focus, cx);
@@ -734,6 +809,11 @@ impl Shell {
         self.sync_create(window, cx);
         self.sync_title(window, cx);
         self.sync_editor(window, cx);
+        let pane = match &self.snapshot.screen {
+            Screen::Main(main) => main.pane.as_ref(),
+            _ => None,
+        };
+        self.properties.sync(pane, &self.focus, window, cx);
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
         self.follow_value_highlight();
@@ -741,6 +821,10 @@ impl Shell {
         self.sync_rows();
         self.follow_highlight();
         cx.notify();
+    }
+
+    fn snapshot_list(&self) -> Option<(bool, usize)> {
+        property_controls::open_list(self.pane()).map(|list| (list.loading, list.rows.len()))
     }
 
     fn sync_rows(&self) {
@@ -919,14 +1003,12 @@ impl Shell {
             );
         if let Some(pane) = &main.pane {
             let fields = PaneFields {
-                title: TitleField {
-                    state: &self.title,
-                    pressed_out: &self.title_pressed_out,
-                },
+                title: &self.title,
                 editor: EditorParts {
                     field: &self.content_editor,
                     preview: &self.editor_preview,
                 },
+                properties: &self.properties,
             };
             layout = layout.child(detail_pane::render(
                 pane,
@@ -1050,17 +1132,39 @@ impl Pasting {
     }
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneKeys {
+    Closed,
+    Open,
+    Listing,
+}
+
+impl PaneKeys {
+    fn of(pane: Option<&PaneView>) -> Self {
+        match pane {
+            None => Self::Closed,
+            Some(_) if property_controls::open_list(pane).is_some() => Self::Listing,
+            Some(_) => Self::Open,
+        }
+    }
+}
+
+struct InlineKeys {
+    focus: FocusHandle,
+    cancel: Option<Intent>,
+}
+
 struct Keys {
     handle: Rc<CoreHandle>,
     focus: FocusHandle,
     list_focus: FocusHandle,
     filter_focus: FocusHandle,
     count_focus: FocusHandle,
-    title_focus: FocusHandle,
+    status_focus: FocusHandle,
+    inline: [InlineKeys; 2],
     editor: Option<EditorKeys>,
     shell: WeakEntity<Shell>,
-    pane_key: Option<String>,
+    pane: PaneKeys,
     in_main: bool,
     create: Option<CreateView>,
     filters_enabled: bool,
@@ -1084,14 +1188,18 @@ impl Keys {
             }
             return;
         }
-        if self.title_focus.is_focused(window) {
+        if let Some(inline) = self
+            .inline
+            .iter()
+            .find(|inline| inline.focus.is_focused(window))
+        {
             if modified {
                 return;
             }
             if keystroke.key == "escape"
-                && let Some(key) = self.pane_key.clone()
+                && let Some(cancel) = inline.cancel.clone()
             {
-                self.handle.send(Intent::CancelTitleEdit { key });
+                self.handle.send(cancel);
             }
             if matches!(keystroke.key.as_str(), "escape" | "enter") {
                 cx.stop_propagation();
@@ -1214,9 +1322,34 @@ impl Keys {
                 dismiss_tip(&self.shell, cx);
                 cx.stop_propagation();
             }
-            "escape" if self.pane_key.is_some() => self.handle.send(Intent::ClosePane),
+            "escape" if self.pane == PaneKeys::Listing => {
+                self.handle.send(Intent::ClosePropertyControl);
+                cx.stop_propagation();
+            }
+            "escape" if self.pane != PaneKeys::Closed => self.handle.send(Intent::ClosePane),
+            "s" if self.pane != PaneKeys::Closed => {
+                window.focus(&self.status_focus, cx);
+                cx.stop_propagation();
+            }
+            key if self.pane != PaneKeys::Closed => {
+                if let Some(lead) = lead_for(key) {
+                    self.handle.send(Intent::OpenLead { lead });
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
             _ => {}
         }
+    }
+}
+
+fn lead_for(key: &str) -> Option<Lead> {
+    match key {
+        "a" => Some(Lead::Assignee),
+        "p" => Some(Lead::Priority),
+        "e" => Some(Lead::Epic),
+        "l" => Some(Lead::Labels),
+        _ => None,
     }
 }
 
@@ -1241,43 +1374,8 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        let filter_focus = self.filter.read(cx).focus_handle(cx);
-        let title_focus = self.title.read(cx).focus_handle(cx);
-        let pastes = [
-            Pasting {
-                focus: filter_focus.clone(),
-                field: self.filter.clone(),
-                breaks: &['\n', '\r', '\t'],
-                blank: " ",
-            },
-            Pasting {
-                focus: title_focus.clone(),
-                field: self.title.clone(),
-                breaks: &['\n', '\r'],
-                blank: "",
-            },
-        ];
         let shell = cx.weak_entity();
-        let keys = Keys {
-            handle: Rc::clone(&self.handle),
-            focus: self.focus.clone(),
-            list_focus: self.list_focus.clone(),
-            filter_focus: filter_focus.clone(),
-            count_focus: self.count_focus.clone(),
-            title_focus,
-            editor: self.open_editor().map(|open| EditorKeys {
-                key: open.key.to_owned(),
-                field: open.content.field.clone(),
-                prefix: open.content.prefix.clone(),
-                text: self.content_editor.clone(),
-            }),
-            shell: shell.clone(),
-            pane_key: self.pane().map(|pane| pane.key.clone()),
-            in_main: matches!(self.snapshot.screen, Screen::Main(_)),
-            create: self.create().cloned(),
-            filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
-            tip_shown: self.count_tip.shown(),
-        };
+        let (pastes, keys) = self.key_routes(&shell, cx);
         let focus_after_frame = (self.focus_due.get()
             || self.open_list().is_some()
             || self.create().is_some_and(|view| view.fields.is_some())
@@ -1286,6 +1384,13 @@ impl Render for Shell {
         let title_after_frame = self
             .open_title()
             .map(|_| after_prepaint(&shell, Shell::follow_title_focus));
+        let input_after_frame = property_controls::open_input(self.pane())
+            .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
+        let value_after_frame = self.properties.has_due_focus().then(|| {
+            after_prepaint(&shell, |shell, window, cx| {
+                shell.properties.focus_due(&shell.list_focus, window, cx);
+            })
+        });
         let reveal_after_frame = self
             .reveal_due
             .then(|| after_prepaint(&shell, |shell, _, cx| shell.reveal_cut_off_highlight(cx)));
@@ -1310,6 +1415,8 @@ impl Render for Shell {
             .child(body)
             .children(focus_after_frame)
             .children(title_after_frame)
+            .children(input_after_frame)
+            .children(value_after_frame)
             .children(reveal_after_frame)
             .children(pane_reveal_after_frame)
     }

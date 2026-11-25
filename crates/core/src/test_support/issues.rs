@@ -40,3 +40,17 @@ pub fn open_issue_order(jira: &FakeJira) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+#[must_use]
+pub fn labelled_world(first: (&str, &str), second: (&str, &str)) -> FakeJira {
+    let jira = FakeJira::mockup_world();
+    scenarios::with_create_people(&jira);
+    jira.with_world(|world| {
+        for (key, label) in [first, second] {
+            if let Some(issue) = world.issue_mut(key) {
+                issue.labels = vec![label.to_owned()];
+            }
+        }
+    });
+    jira
+}

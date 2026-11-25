@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -159,7 +160,7 @@ pub fn panel(
     search: &Entity<InputState>,
     handle: &Rc<CoreHandle>,
     cx: &App,
-) -> AnyElement {
+) -> Stateful<Div> {
     let mut panel = popover_panel(cx).id(prefix).child(text_input(
         &search_id(prefix),
         &list.search_label,
@@ -213,8 +214,5 @@ pub fn panel(
     let step: Rc<dyn Fn(bool)> = Rc::new(move |down| step_handle.send((actions.step)(down)));
     let close_handle = Rc::clone(handle);
     let close: Rc<dyn Fn()> = Rc::new(move || close_handle.send(actions.close.clone()));
-    let out_handle = Rc::clone(handle);
     list_moves(panel, step, close)
-        .on_mouse_down_out(move |_, _, _| out_handle.send(actions.close.clone()))
-        .into_any_element()
 }

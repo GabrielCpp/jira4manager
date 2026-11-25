@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Entity, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Styled as _, div,
+};
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
@@ -263,14 +266,18 @@ pub fn row(
         row = row.child(control);
     }
     if let Some(open) = list.filter(|list| list.field == field.id) {
-        row = row.child(option_list::panel(
-            open,
-            LIST_PREFIX,
-            &LIST_ACTIONS,
-            controls.search,
-            handle,
-            cx,
-        ));
+        let out = Rc::clone(handle);
+        row = row.child(
+            option_list::panel(
+                open,
+                LIST_PREFIX,
+                &LIST_ACTIONS,
+                controls.search,
+                handle,
+                cx,
+            )
+            .on_mouse_down_out(move |_, _, _| out.send(LIST_ACTIONS.close.clone())),
+        );
     }
     if let Some(stop) = &field.stop {
         row = row.child(

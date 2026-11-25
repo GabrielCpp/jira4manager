@@ -2,24 +2,33 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use gpui::TestAppContext;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent,
-    IssueDetail, IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError,
-    Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition, TypeStatuses,
+    AllowedValue, AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema,
+    IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType,
+    JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, Sprint, Transition,
+    TypeStatuses,
 };
 use serde_json::{Value, json};
 
-use super::Rig;
+use super::{Rig, Setup, Ui};
 
 const FIELD_TYPE: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
+
+#[derive(Clone, Default)]
+pub struct ScreenChanges {
+    pub added: Vec<(EditField, Value)>,
+    pub removed: Vec<String>,
+    pub required: Vec<(String, bool)>,
+    pub choices: Vec<(String, Vec<AllowedValue>)>,
+}
 
 #[derive(Clone)]
 struct ExtendedJira {
     inner: FakeJira,
-    added: Vec<(EditField, Value)>,
-    removed: Vec<String>,
+    changes: ScreenChanges,
 }
 
 impl JiraConnector for ExtendedJira {
@@ -75,7 +84,22 @@ pub fn with_paragraph(rig: Rig, id: &str, value: Value) -> Rig {
 
 #[must_use]
 pub fn without_edit_field(rig: Rig, id: &str) -> Rig {
-    extended(rig, Vec::new(), vec![id.to_owned()])
+    let changes = ScreenChanges {
+        removed: vec![id.to_owned()],
+        ..ScreenChanges::default()
+    };
+    extended(rig, changes)
+}
+
+pub fn signed_in_with_screen<'c>(
+    cx: &'c mut TestAppContext,
+    fake: &FakeJira,
+    changes: ScreenChanges,
+) -> Ui<'c> {
+    let rig = extended(Setup::new().jira(fake).start(), changes);
+    let mut ui = rig.open(cx);
+    ui.sign_in();
+    ui
 }
 
 #[must_use]
@@ -105,14 +129,17 @@ fn app_field(id: &str, kind: &str, items: Option<&str>) -> EditField {
 }
 
 fn with_added(rig: Rig, added: Vec<(EditField, Value)>) -> Rig {
-    extended(rig, added, Vec::new())
+    let changes = ScreenChanges {
+        added,
+        ..ScreenChanges::default()
+    };
+    extended(rig, changes)
 }
 
-fn extended(mut rig: Rig, added: Vec<(EditField, Value)>, removed: Vec<String>) -> Rig {
+fn extended(mut rig: Rig, changes: ScreenChanges) -> Rig {
     let jira = ExtendedJira {
         inner: rig.jira.clone(),
-        added,
-        removed,
+        changes,
     };
     rig.handle = Rc::new(Core::start(Ports {
         connector: Arc::new(jira),
@@ -129,11 +156,20 @@ fn extended(mut rig: Rig, added: Vec<(EditField, Value)>, removed: Vec<String>) 
 impl JiraApi for ExtendedJira {
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
         let mut detail = self.inner.read_issue(key).await?;
+        let changes = &self.changes;
         detail
             .editmeta
             .fields
-            .retain(|field| !self.removed.contains(&field.id));
-        for (field, value) in &self.added {
+            .retain(|field| !changes.removed.contains(&field.id));
+        for field in &mut detail.editmeta.fields {
+            if let Some((_, required)) = changes.required.iter().find(|(id, _)| *id == field.id) {
+                field.required = *required;
+            }
+            if let Some((_, choices)) = changes.choices.iter().find(|(id, _)| *id == field.id) {
+                field.allowed_values.clone_from(choices);
+            }
+        }
+        for (field, value) in &changes.added {
             detail.editmeta.fields.push(field.clone());
             detail.fields.values.insert(field.id.clone(), value.clone());
         }

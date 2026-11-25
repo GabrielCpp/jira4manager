@@ -1,18 +1,17 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Canvas, DispatchPhase, Div, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseUpEvent, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, px,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, PaneBody, PaneView, TitleControl};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::views::content_editor::EditorParts;
 use crate::views::description::Reveal;
+use crate::views::inline_input::InlineInput;
+use crate::views::property_controls::PropertyControls;
 use crate::views::{description, issue_properties, send, status_picker};
 use crate::widgets::{button, danger_text, note, region, region_of, ring_color, text_input};
 use crate::{a11y, strings};
@@ -23,14 +22,10 @@ const PROPERTIES_MIN_WIDTH: f32 = 240.;
 pub const PANE_WIDTH: f32 = 660.;
 const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
-pub struct TitleField<'a> {
-    pub state: &'a Entity<InputState>,
-    pub pressed_out: &'a Rc<Cell<bool>>,
-}
-
 pub struct PaneFields<'a> {
-    pub title: TitleField<'a>,
+    pub title: &'a InlineInput<u64>,
     pub editor: EditorParts<'a>,
+    pub properties: &'a PropertyControls,
 }
 
 fn crumb_text(crumb: &CrumbView) -> String {
@@ -46,7 +41,12 @@ fn heading(text: &str) -> Stateful<Div> {
     note("pane-title", Role::Heading, text).text_lg()
 }
 
-fn title(pane: &PaneView, field: &TitleField<'_>, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+fn title(
+    pane: &PaneView,
+    field: &InlineInput<u64>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
     let text = pane.title.as_deref().unwrap_or_default();
     match &pane.title_control {
         TitleControl::Absent => region("pane-title-loading", strings::LOADING_ISSUE, Role::Status)
@@ -81,63 +81,34 @@ fn title(pane: &PaneView, field: &TitleField<'_>, handle: &Rc<CoreHandle>, cx: &
 fn title_field(
     key: &str,
     required: Option<&str>,
-    field: &TitleField<'_>,
+    field: &InlineInput<u64>,
     handle: &Rc<CoreHandle>,
     cx: &App,
-) -> impl IntoElement {
+) -> Div {
     let cancel = send(
         handle,
         Intent::CancelTitleEdit {
             key: key.to_owned(),
         },
     );
-    let pressed_out = Rc::clone(field.pressed_out);
-    let mut column = v_flex().gap_1().child(
-        div()
-            .id("pane-title-box")
-            .border_1()
-            .border_color(ring_color(cx))
-            .rounded_md()
-            .on_mouse_down_out(move |_, _, _| pressed_out.set(true))
-            .child(text_input(
-                "pane-title-field",
-                strings::TITLE_FIELD,
-                field.state,
-            )),
-    );
+    let boxed = div()
+        .id("pane-title-box")
+        .border_1()
+        .border_color(ring_color(cx))
+        .rounded_md()
+        .child(text_input(
+            "pane-title-field",
+            strings::TITLE_FIELD,
+            &field.state,
+        ));
+    let mut column = v_flex()
+        .gap_1()
+        .child(field.leave_on_press_outside(boxed, cancel));
     if let Some(message) = required {
         column = column
             .child(note("pane-title-required", Role::Alert, message).text_color(danger_text(cx)));
     }
-    column.child(on_release_outside(field, cancel))
-}
-
-fn on_release_outside(
-    field: &TitleField<'_>,
-    leave: impl Fn(&mut Window, &mut App) + 'static,
-) -> Canvas<()> {
-    let state = field.state.clone();
-    let pressed_out = Rc::clone(field.pressed_out);
-    canvas(
-        |_, _, _| (),
-        move |_, (), window, _| {
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture
-                    && pressed_out.replace(false)
-                    && !menu_focused(&state, window, cx)
-                {
-                    leave(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0()
-}
-
-fn menu_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
-    let input = state.read(cx);
-    input.has_selection_focus(window, cx) && !input.focus_handle(cx).is_focused(window)
+    column
 }
 
 fn header(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
@@ -170,7 +141,7 @@ fn columns(
 ) -> (Div, Option<AnyElement>) {
     let mut main = v_flex()
         .gap_3()
-        .child(title(pane, &fields.title, handle, cx));
+        .child(title(pane, fields.title, handle, cx));
     if let Some(text) = &pane.note {
         main = main.child(
             note("pane-title-note", Role::Status, text)
@@ -226,9 +197,16 @@ fn columns(
                     cx,
                 ));
             }
-            main = main.child(status_picker::render(&pane.key, picker, handle, cx));
+            main = main.child(status_picker::render(
+                &pane.key,
+                picker,
+                &fields.properties.status_focus,
+                handle,
+                cx,
+            ));
             side = Some(
-                issue_properties::properties(properties, &pane.key, handle, cx).into_any_element(),
+                issue_properties::properties(properties, &pane.key, fields.properties, handle, cx)
+                    .into_any_element(),
             );
         }
     }
@@ -244,6 +222,7 @@ pub fn render(
 ) -> impl IntoElement {
     let _scope = a11y::enter("pane");
     let header = header(pane, handle, cx);
+    let side_scroll = &fields.properties.reveal.scroll;
     let (main, side) = columns(pane, fields, reveal, handle, cx);
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
         region_of(
@@ -268,6 +247,7 @@ pub fn render(
                 .border_l_1()
                 .border_color(cx.theme().border)
                 .overflow_y_scroll()
+                .track_scroll(side_scroll)
                 .child(side),
         );
     }

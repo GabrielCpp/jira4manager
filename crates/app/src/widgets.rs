@@ -29,6 +29,7 @@ enum Variant {
     Link,
     InlineLink,
     Title,
+    Value,
 }
 
 #[derive(IntoElement)]
@@ -50,6 +51,7 @@ pub struct Btn {
     tab_stop: bool,
     mark: Option<SharedString>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
+    body: Option<AnyElement>,
 }
 
 fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
@@ -71,6 +73,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         tab_stop: true,
         mark: None,
         highlights: Vec::new(),
+        body: None,
     }
 }
 
@@ -186,6 +189,13 @@ impl Btn {
     #[must_use]
     pub fn title(mut self) -> Self {
         self.variant = Variant::Title;
+        self
+    }
+
+    #[must_use]
+    pub fn body(mut self, body: impl IntoElement) -> Self {
+        self.variant = Variant::Value;
+        self.body = Some(body.into_any_element());
         self
     }
 
@@ -306,6 +316,7 @@ impl Btn {
             Variant::Link => button.label(shown).link(),
             Variant::InlineLink => as_inline_link(button, shown, self.highlights, window, cx),
             Variant::Title => as_title(button, shown, cx),
+            Variant::Value => as_value(button, self.body, cx),
         };
         if self.muted {
             let theme = cx.theme();
@@ -381,15 +392,28 @@ fn as_inline_link(
     )
 }
 
-fn as_title(button: Button, text: SharedString, cx: &App) -> Button {
+fn plain_text_button(button: Button, cx: &App) -> Button {
     let theme = cx.theme();
-    button
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .foreground(theme.foreground)
-                .hover(theme.accent)
-                .active(theme.accent),
-        )
+    button.custom(
+        ButtonCustomVariant::new(cx)
+            .foreground(theme.foreground)
+            .hover(theme.accent)
+            .active(theme.accent),
+    )
+}
+
+fn as_value(button: Button, body: Option<AnyElement>, cx: &App) -> Button {
+    plain_text_button(button, cx)
+        .w_full()
+        .h_auto()
+        .min_h(px(26.))
+        .px_1()
+        .py_0()
+        .child(div().w_full().min_w_0().overflow_hidden().children(body))
+}
+
+fn as_title(button: Button, text: SharedString, cx: &App) -> Button {
+    plain_text_button(button, cx)
         .w_full()
         .h_auto()
         .p_0()
@@ -736,6 +760,33 @@ pub fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
         .bg(cx.theme().muted)
         .text_color(cx.theme().foreground)
         .text_xs()
+}
+
+#[must_use]
+pub fn avatar(id: &str, name: Option<&str>, empty: &str, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let round = |element: Stateful<Div>| element.w(px(22.)).h(px(22.)).flex_none().rounded_full();
+    let Some(name) = name else {
+        let selector = id.to_owned();
+        return round(region(id, empty, Role::Label))
+            .debug_selector(move || selector)
+            .border_1()
+            .border_color(theme.muted_foreground)
+            .bg(theme.muted);
+    };
+    let initial: String = name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default();
+    let circle = round(note(id, Role::Label, &initial))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.muted)
+        .text_color(theme.foreground)
+        .text_xs();
+    tip(id, circle, name)
 }
 
 #[must_use]

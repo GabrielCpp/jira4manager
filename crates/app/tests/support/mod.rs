@@ -736,6 +736,22 @@ impl Ui<'_> {
             .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
     }
 
+    pub fn line_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.property_line().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn search_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.property_search().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
     pub fn option_nodes(&mut self) -> Vec<Node> {
         self.nodes()
             .into_iter()
@@ -1310,6 +1326,11 @@ pub fn created(fake: &FakeJira, project: &str, kind: &str, summary: &str, extra:
     answer.body["key"].as_str().unwrap().to_owned()
 }
 
+pub fn edit_stored(fake: &FakeJira, key: &str, body: &Value) {
+    fake.with_world(|world| world.edit_issue(key, body))
+        .unwrap_or_else(|refusal| panic!("{key} refused {body}: {refusal:?}"));
+}
+
 pub fn screen_field(fake: &FakeJira, like: &str, name: &str) -> String {
     let read = stored_edit_screen(fake, like);
     let (id, _) = read
@@ -1333,4 +1354,73 @@ fn stored_edit_screen(fake: &FakeJira, key: &str) -> Vec<(String, Value)> {
 
 pub fn property_labels(ui: &mut Ui<'_>) -> Vec<String> {
     ui.labels_of("properties", Role::ListItem)
+}
+
+pub const LIST_SEARCH: &str = "prop-list-search";
+
+pub fn value_button(field: &str) -> String {
+    format!("prop-{field}-value")
+}
+
+pub fn line_input(field: &str) -> String {
+    format!("prop-{field}-input")
+}
+
+pub fn reveal_empty_fields(ui: &mut Ui<'_>) {
+    if ui
+        .find("empty-fields")
+        .is_some_and(|line| line.expanded == Some(false))
+    {
+        ui.click("empty-fields");
+    }
+}
+
+pub fn open_property(ui: &mut Ui<'_>, field: &str) {
+    reveal_empty_fields(ui);
+    ui.click(&value_button(field));
+}
+
+pub fn list_rows(ui: &mut Ui<'_>) -> Vec<Node> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with("prop-list-option-"))
+        .collect()
+}
+
+pub fn list_labels(ui: &mut Ui<'_>) -> Vec<String> {
+    list_rows(ui).into_iter().map(|row| row.label).collect()
+}
+
+pub fn ticked_labels(ui: &mut Ui<'_>) -> Vec<String> {
+    list_rows(ui)
+        .into_iter()
+        .filter(|row| row.selected)
+        .map(|row| row.label)
+        .collect()
+}
+
+pub fn pick_row(ui: &mut Ui<'_>, label: &str) {
+    let rows = list_rows(ui);
+    let row = rows
+        .iter()
+        .find(|row| row.label == label)
+        .unwrap_or_else(|| {
+            let shown: Vec<&String> = rows.iter().map(|row| &row.label).collect();
+            panic!("the list has no row {label}: {shown:?}")
+        });
+    let id = row.id.clone();
+    ui.click(&id);
+}
+
+pub fn retype_line(ui: &mut Ui<'_>, text: &str) {
+    ui.press("ctrl-a cmd-a backspace");
+    if !text.is_empty() {
+        ui.type_text(text);
+    }
+}
+
+pub fn save_line(ui: &mut Ui<'_>, field: &str, text: &str) {
+    open_property(ui, field);
+    retype_line(ui, text);
+    ui.press("enter");
 }

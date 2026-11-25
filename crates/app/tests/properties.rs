@@ -746,43 +746,44 @@ fn a_browser_that_cannot_open_shows_the_toast_from_the_lock(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_supported_row_takes_no_focus_and_adds_no_request(cx: &mut TestAppContext) {
+fn a_supported_row_is_a_tab_stop_and_tabbing_adds_no_request(cx: &mut TestAppContext) {
     let story = story_with(Some(criteria()));
     let mut ui = Ui::signed_in_with(cx, &story.fake);
     ui.open_issue(&story.key);
     let before = ui.rig.jira.requests().len();
-    let stops = ui.tab_stops(80);
-    assert!(stops.contains(&Some("empty-fields".to_owned())));
-    let mut inside: Vec<&String> = stops
-        .iter()
-        .flatten()
-        .filter(|id| id.starts_with("prop-") || id.starts_with("paragraph-"))
-        .collect();
-    inside.dedup();
-    assert_eq!(inside, [&format!("paragraph-{}-edit", story.criteria)]);
+    let stops: Vec<String> = ui.tab_stops(80).into_iter().flatten().collect();
+    for id in ["priority", "assignee", "parent", "labels"] {
+        assert!(stops.contains(&format!("prop-{id}-value")), "{id}");
+    }
+    assert!(stops.contains(&"empty-fields".to_owned()));
+    assert!(stops.contains(&format!("paragraph-{}-edit", story.criteria)));
+    for read_only in ["prop-status-value", "prop-reporter-value"] {
+        assert!(!stops.contains(&read_only.to_owned()), "{read_only}");
+    }
     assert_eq!(ui.opened_urls(), Vec::<String>::new());
     assert_eq!(ui.rig.jira.requests().len(), before);
 }
 
 #[gpui::test]
-fn a_click_on_a_supported_field_opens_nothing_and_sends_nothing(cx: &mut TestAppContext) {
+fn a_click_on_a_supported_field_opens_its_picker_and_writes_nothing(cx: &mut TestAppContext) {
     let story = story_with(Some(criteria()));
     let mut ui = Ui::signed_in_with(cx, &story.fake);
     ui.open_issue(&story.key);
     ui.rig.opener.refuse(true);
-    let before = ui.rig.jira.requests().len();
+    let writes = ui.writes();
     let message = ui.message();
-    for target in [
-        "prop-priority".to_owned(),
-        "prop-labels-chip-0".to_owned(),
-        format!("paragraph-{}-block-0", story.criteria),
-    ] {
-        ui.pointer_click_id(&target);
-        assert_eq!(ui.rig.opener.attempts(), Vec::<String>::new(), "{target}");
-        assert_eq!(ui.message(), message, "{target}");
-        assert!(!ui.has("message-dismiss"), "{target}");
-        assert_eq!(ui.rig.jira.requests().len(), before, "{target}");
+    for target in ["prop-priority-value", "prop-labels-chip-0"] {
+        ui.pointer_click_id(target);
+        assert!(ui.has("prop-list-search"), "{target}");
+        ui.press("escape");
+        assert!(!ui.has("prop-list-search"), "{target}");
     }
+    ui.pointer_click_id(&format!("paragraph-{}-block-0", story.criteria));
+    assert!(!ui.has("prop-list-search"));
+    assert_eq!(ui.rig.opener.attempts(), Vec::<String>::new());
+    assert_eq!(ui.message(), message);
+    assert!(!ui.has("message-dismiss"));
+    assert_eq!(ui.writes(), writes);
 }
 
 #[gpui::test]

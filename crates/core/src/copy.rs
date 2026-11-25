@@ -633,6 +633,11 @@ pub fn property_label(name: &str, value: &str) -> String {
 }
 
 #[must_use]
+pub fn saving_label(label: &str) -> String {
+    format!("{label}, saving")
+}
+
+#[must_use]
 pub fn locked_label(name: &str, value: &str) -> String {
     format!("{name}: {value}, locked. Opens the issue in the browser")
 }

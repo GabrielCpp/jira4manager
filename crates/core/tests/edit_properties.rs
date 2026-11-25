@@ -10,7 +10,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::{
     ListView, PaneBody, PickerView, PropertiesView, PropertyControl, PropertyRow, Reading, Screen,
 };
-use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN, labelled_world};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use serde_json::{Value, json};
@@ -24,13 +24,7 @@ const KEY: &str = "CASE-2";
 const OTHER: &str = "CASE-4";
 
 fn world() -> FakeJira {
-    let jira = FakeJira::mockup_world();
-    scenarios::with_create_people(&jira);
-    jira.with_world(|world| {
-        for (key, label) in [(KEY, "triaged"), (OTHER, "bug")] {
-            world.issue_mut(key).unwrap().labels = vec![label.to_owned()];
-        }
-    });
+    let jira = labelled_world((KEY, "triaged"), (OTHER, "bug"));
     scenarios::with_rich_description(&jira, KEY, from_markdown("Untouched words").unwrap());
     jira
 }

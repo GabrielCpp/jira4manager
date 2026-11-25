@@ -1,28 +1,38 @@
 use std::rc::Rc;
 
-use gpui::{App, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{
+    App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _,
+    div,
+};
 use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::PickerView;
 use j4m_core::{CoreHandle, Intent};
 
 use crate::views::send;
-use crate::widgets::{button, note, select, select_option};
+use crate::widgets::{button, note, ring_color, select, select_option};
 use crate::{a11y, strings};
 
 pub fn render(
     issue_key: &str,
     picker: &PickerView,
+    focus: &FocusHandle,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("status-picker");
     let mut body = select("status-options", strings::CHANGE_STATUS)
         .gap_1()
+        .track_focus(focus)
+        .border_1()
+        .border_color(cx.theme().transparent)
+        .rounded_md()
+        .focus_visible(|style| style.border_color(ring_color(cx)))
         .on_key_down(|event, _, cx| {
             if matches!(event.keystroke.key.as_str(), "j" | "k" | "up" | "down") {
                 cx.stop_propagation();
             }
         });
+    a11y::update("status-options", |node| node.focus = Some(focus.clone()));
     match picker {
         PickerView::Loading => {
             body = body.child(note(

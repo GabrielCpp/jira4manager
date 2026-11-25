@@ -12,7 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
-use crate::widgets::{self, button, header, note, quiet_text, region, row, tip};
+use crate::widgets::{self, avatar, button, header, note, quiet_text, region, row, tip};
 
 #[derive(Clone)]
 pub enum Entry {
@@ -159,44 +159,6 @@ fn label_chip(
         )
 }
 
-fn avatar(item: &RowView, cx: &App) -> gpui::Stateful<Div> {
-    let id = format!("issue-{}-assignee", item.key);
-    let theme = cx.theme();
-    match &item.assignee {
-        Some(name) => {
-            let initial: String = name
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().collect())
-                .unwrap_or_default();
-            let circle = note(&id, Role::Label, &initial)
-                .w(px(22.))
-                .h(px(22.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme.muted)
-                .text_color(theme.foreground)
-                .text_xs();
-            tip(&id, circle, name)
-        }
-        None => region(&id, copy::UNASSIGNED, Role::Label)
-            .debug_selector({
-                let selector = id.clone();
-                move || selector
-            })
-            .w(px(22.))
-            .h(px(22.))
-            .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(theme.muted_foreground)
-            .bg(theme.muted),
-    }
-}
-
 fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpui::AnyElement {
     match text {
         Some(text) => note(id, Role::Label, text)
@@ -270,7 +232,12 @@ fn render_row(
                         .child(item.summary.clone()),
                 )
                 .child(meta)
-                .child(avatar(item, cx))
+                .child(avatar(
+                    &format!("issue-{}-assignee", item.key),
+                    item.assignee.as_deref(),
+                    copy::UNASSIGNED,
+                    cx,
+                ))
                 .child(
                     note(&format!("{id}-age"), Role::Label, &item.age)
                         .w(px(36.))

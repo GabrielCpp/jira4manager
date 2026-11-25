@@ -14,13 +14,13 @@ use image::RgbaImage;
 use j4m_app::views::description::palette;
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{danger_text, highlight_ring, quiet_text, ring_color, selected_tint};
-use j4m_core::snapshot::{IssuesState, PaneBody, PickerView, Screen, Tab};
+use j4m_core::snapshot::{IssuesState, Lead, PaneBody, PickerView, Screen, Tab};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 21] = [
+const STATES: [&str; 25] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -42,6 +42,10 @@ const STATES: [&str; 21] = [
     "editor-preview",
     "editor-saving",
     "editor-refused",
+    "property-list",
+    "property-invalid",
+    "property-saving",
+    "property-reread",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -214,6 +218,46 @@ fn reveal_properties(rig: &support::Rig) {
     rig.quiet();
 }
 
+fn edit_property(rig: &support::Rig, state: &str) -> Option<Held> {
+    let key = "CASE-2".to_owned();
+    rig.handle.send(Intent::SelectIssue { key: key.clone() });
+    rig.quiet();
+    if state == "property-invalid" {
+        let field = screen_field(&rig.jira, &key, "Story Points");
+        rig.handle.send(Intent::ToggleEmptyFields);
+        rig.handle.send(Intent::OpenProperty {
+            key: key.clone(),
+            field: field.clone(),
+        });
+        rig.handle.send(Intent::SubmitProperty {
+            key,
+            field,
+            text: "eight".to_owned(),
+        });
+        rig.quiet();
+        return None;
+    }
+    let lead = if state == "property-list" {
+        Lead::Assignee
+    } else {
+        Lead::Priority
+    };
+    rig.handle.send(Intent::OpenLead { lead });
+    rig.quiet();
+    if state == "property-list" {
+        return None;
+    }
+    let held = (state == "property-saving").then(|| rig.hold(Call::EditIssue));
+    if state == "property-reread" {
+        rig.jira.refuse_next(Call::ReadContent, 503);
+    }
+    rig.handle.send(Intent::ChoosePropertyRow {
+        token: "2".to_owned(),
+    });
+    rig.quiet();
+    held
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -242,6 +286,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "properties-revealed" {
         reveal_properties(rig);
         return None;
+    }
+    if state.starts_with("property-") {
+        return edit_property(rig, state);
     }
     let key = first_row(&rig.handle.latest());
     if state == "locked-description" {
@@ -667,8 +714,9 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
     }
 }
 
-#[test]
-fn title_edit_colours_meet_wcag_aa_in_both_themes() {
+fn assert_contrast_floors(
+    pairs_of: impl Fn(&gpui::App) -> Vec<(&'static str, gpui::Hsla, gpui::Hsla, f32)>,
+) {
     let text_system = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
@@ -677,21 +725,7 @@ fn title_edit_colours_meet_wcag_aa_in_both_themes() {
     for (name, mode) in THEMES {
         let pairs = cx.update(|app| {
             Theme::change(mode, None, app);
-            let theme = app.theme();
-            let ground = theme.background;
-            vec![
-                ("title and field text", theme.foreground, ground, 4.5),
-                (
-                    "title text under the pointer",
-                    theme.foreground,
-                    theme.accent,
-                    4.5,
-                ),
-                ("saving mark", theme.foreground, ground, 4.5),
-                ("re-read note", theme.muted_foreground, ground, 4.5),
-                ("required message and toast", danger_text(app), ground, 4.5),
-                ("field boundary", ring_color(app), ground, 3.0),
-            ]
+            pairs_of(app)
         });
         for (label, color, ground, floor) in pairs {
             let ratio = contrast(color, ground);
@@ -704,41 +738,84 @@ fn title_edit_colours_meet_wcag_aa_in_both_themes() {
 }
 
 #[test]
-fn content_editor_colours_meet_wcag_aa_in_both_themes() {
-    let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
+fn property_edit_colours_meet_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        let panel = theme.popover;
+        vec![
+            ("value text", theme.foreground, ground, 4.5),
+            (
+                "value text under the pointer",
+                theme.foreground,
+                theme.accent,
+                4.5,
+            ),
+            (
+                "empty value and re-read note",
+                theme.muted_foreground,
+                ground,
+                4.5,
+            ),
+            (
+                "chip text and avatar initial",
+                theme.foreground,
+                theme.muted,
+                4.5,
+            ),
+            ("invalid message", danger_text(app), ground, 4.5),
+            ("input boundary", ring_color(app), ground, 3.0),
+            ("status picker focus boundary", ring_color(app), ground, 3.0),
+            ("list row text", theme.popover_foreground, panel, 4.5),
+            ("list hint", theme.muted_foreground, panel, 4.5),
+            ("highlighted row text", theme.foreground, theme.accent, 4.5),
+            ("highlighted row boundary", highlight_ring(app), panel, 3.0),
+        ]
     });
-    cx.update(init);
-    for (name, mode) in THEMES {
-        let pairs = cx.update(|app| {
-            Theme::change(mode, None, app);
-            let theme = app.theme();
-            let ground = theme.background;
-            let chosen = ground.blend(theme.secondary_active);
-            vec![
-                ("editor field text", theme.foreground, ground, 4.5),
-                ("tab text", theme.secondary_foreground, ground, 4.5),
-                ("selected tab text", theme.secondary_foreground, chosen, 4.5),
-                (
-                    "saving mark, hints and re-read line",
-                    theme.muted_foreground,
-                    ground,
-                    4.5,
-                ),
-                ("editor message and toast", danger_text(app), ground, 4.5),
-                ("selected tab underline", ring_color(app), ground, 3.0),
-                ("editor box boundary", ring_color(app), ground, 3.0),
-            ]
-        });
-        for (label, color, ground, floor) in pairs {
-            let ratio = contrast(color, ground);
-            assert!(
-                ratio >= floor,
-                "{label} in the {name} theme has contrast {ratio}"
-            );
-        }
-    }
+}
+
+#[test]
+fn title_edit_colours_meet_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        vec![
+            ("title and field text", theme.foreground, ground, 4.5),
+            (
+                "title text under the pointer",
+                theme.foreground,
+                theme.accent,
+                4.5,
+            ),
+            ("saving mark", theme.foreground, ground, 4.5),
+            ("re-read note", theme.muted_foreground, ground, 4.5),
+            ("required message and toast", danger_text(app), ground, 4.5),
+            ("field boundary", ring_color(app), ground, 3.0),
+        ]
+    });
+}
+
+#[test]
+fn content_editor_colours_meet_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        let chosen = ground.blend(theme.secondary_active);
+        vec![
+            ("editor field text", theme.foreground, ground, 4.5),
+            ("tab text", theme.secondary_foreground, ground, 4.5),
+            ("selected tab text", theme.secondary_foreground, chosen, 4.5),
+            (
+                "saving mark, hints and re-read line",
+                theme.muted_foreground,
+                ground,
+                4.5,
+            ),
+            ("editor message and toast", danger_text(app), ground, 4.5),
+            ("selected tab underline", ring_color(app), ground, 3.0),
+            ("editor box boundary", ring_color(app), ground, 3.0),
+        ]
+    });
 }
 
 #[test]
