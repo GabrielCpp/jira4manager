@@ -96,7 +96,8 @@ A field with no value counts into the line "N empty fields".
 The pane's reveal flag, kept per open, lists them with "None" or "Empty".
 A confirmed or unconfirmed content save drops the flag when its end brings the line back.
 It also drops the flag when no line shows and no running save started on an empty field.
-A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue, and every row is display only.
+A kind the app does not edit shows a lock that sends `Intent::OpenInBrowser` for the issue.
+The section "Property edits" says which rows can change.
 A date-time reads in the manager's UTC offset at that instant, which the `Clock` port gives through `offset_at`, and a date reads in the zone its own day names.
 Rank is dropped by `schema.custom`, and summary, description and status by id, never by name.
 Jira Cloud lists `issuetype` on a real edit screen, so a type or project field the screen lists shows as a locked row.
@@ -161,6 +162,35 @@ Esc cancels and Ctrl+Enter saves from anywhere while an editor is open, except i
 No list shortcut runs while a control of the editor holds focus.
 A switch to Preview moves focus off the hidden input, and a switch back to Write returns it with the selection kept.
 
+## Property edits
+
+Core owns the open picker or line input, one at a time, the save of each issue and property, and the toast.
+A property has a control when the edit screen holds it, the app supports its kind, and its `operations` allow `set`, or `add` and `remove` for labels.
+Status, Reporter, Sprint, paragraph fields and locked fields get none, and status moves only through a transition.
+Number, date, text and URL fields open a single-line input, and every other kind opens the list the create dialog uses.
+The edit screen's `allowedValues` supply the choices of a list, and people, epics and labels come from their own reads, as on a create.
+The Assignee read names the issue with `issueKey`, so it lists only the people assignable to that issue.
+A pick, a tick or Enter on a changed value sends one `PUT /rest/api/3/issue/{key}` that holds that property alone.
+A cleared single value goes out as `null`, an emptied set as `[]`, a label as one `update.labels` add or remove, and No epic as `fields.parent` null.
+A one-choice list closes on the pick, and a list of several stays open and ignores ticks until the save ends.
+A required field offers no way to empty it: no clearing row, no untick of its last value, and a message on an emptied input.
+Only a 204 confirms the edit, and core then reads `<field>,updated` back and shows what Jira kept.
+A read-back that fails keeps the sent value and shows a note under the property until the manager edits it again or leaves the issue.
+Every other answer restores the value before the edit and shows `<KEY> <Field> not saved: <reason>` for four seconds.
+The reason joins Jira's messages with `; `: the edited field's first, then the general ones, then each other field's as `<field id>: <text>`.
+Retries, the 30 s rule and the 401 follow the title edit.
+A picker read retries a 429 by the same rule, four requests at most, in the pane and in the create dialog.
+While a save runs, the property shows the pending value and takes no press, and the issue's row and pane carry the saving mark.
+A custom field moves in or out of the empty-fields group only when Jira confirms, and an open or saving one stays in sight.
+A row edited since the last filter change or list refresh stays in the list even when it stops matching.
+`A`, `P`, `E` and `L` open the Assignee, Priority, Epic and Labels pickers of the open issue, and `S` focuses the status picker.
+No shortcut runs while a text field holds focus.
+The app closes a picker or cancels an input on Esc, or when a press that started outside it is released.
+The wait for the release lets the pressed control act on the same click.
+An input also cancels when it loses the keyboard focus, as the title field does.
+Focus returns to the value when a picker or an input closes while it holds the focus, and when a press on nothing closes a picker.
+When a typed space is removed from the label search, the `Create <text>` row shows at once beside `Loading…`.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
@@ -189,6 +219,14 @@ Confirmed on 2026-11-24 against the sandbox site, project `SCRUM`, by `the_sandb
 - A create that carries a label no issue has makes the label. A read of the labels with its prefix answered none before the create and listed it right after.
 - A create with the label `has space` answered 400 with a field error on `labels`, and the text says a label cannot hold spaces. The dialog refuses a space before it sends.
 - A create with no assignee key and a create with `"assignee": null` both stored no assignee.
+
+Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed), on how No epic clears a parent:
+
+- An edit with `{"update":{"parent":[{"set":{"none":true}}]}}` answered 204, kept the parent and left `updated` unchanged.
+- An edit with `{"fields":{"parent":null}}` on the same issue answered 204 and cleared the parent, so the app sends this shape.
+- `the_sandbox_clears_a_parent_with_a_null_parent_field` repeats the second check.
+- The edit screen lists `parent` with the operation `set` alone and marks it not required.
+- The sandbox holds no company-managed project, so only the team-managed style was checked.
 
 ## Unconfirmed
 

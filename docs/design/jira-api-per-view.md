@@ -81,7 +81,7 @@ Writes from the detail pane:
 | Edit the title, description, a paragraph or text field, a number, a date, a user, a select, a multi-select, priority, components or versions | `PUT /rest/api/3/issue/{key}` with `fields: {<fieldId>: <value>}`, in the value shape the field research lists. Description and paragraph fields send ADF. Answers 204. |
 | Add or remove labels | `PUT /rest/api/3/issue/{key}` with `update: {labels: [{add: "x"}]}` or `{remove: "x"}`. |
 | Set the epic | `PUT /rest/api/3/issue/{key}` with `fields: {parent: {key: "CASE-100"}}`. |
-| Clear the epic | `PUT /rest/api/3/issue/{key}` with `update: {parent: [{set: {none: true}}]}`. UNCONFIRMED: this exact shape. |
+| Clear the epic | `PUT /rest/api/3/issue/{key}` with `fields: {parent: null}`. A team-managed project answers 204 to `update: {parent: [{set: {none: true}}]}` and keeps the parent. A company-managed project is unchecked. |
 | Change status | `POST /rest/api/3/issue/{key}/transitions` with `transition: {id}`. Answers 204. A transition with a required field and no default is not sent, and the browser is offered. |
 | Pick a sprint | `POST /rest/agile/1.0/sprint/{sprintId}/issue` with `issues: [key]`, or `POST /rest/agile/1.0/backlog/issue` for Backlog. |
 | Add existing child, remove a child | `PUT /rest/api/3/issue/{childKey}` setting or clearing `parent`, one call per child. |
