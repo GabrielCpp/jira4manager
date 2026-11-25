@@ -735,11 +735,6 @@ impl Ui<'_> {
             .update(|window, app| state.read(app).focus_handle(app).is_focused(window))
     }
 
-    pub fn open_title(&mut self, key: &str) {
-        self.open_issue(key);
-        self.click("pane-title");
-    }
-
     pub fn option_nodes(&mut self) -> Vec<Node> {
         self.nodes()
             .into_iter()
