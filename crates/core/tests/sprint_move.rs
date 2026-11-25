@@ -315,6 +315,31 @@ fn backlog_stays_pickable_after_a_failed_sprint_read() {
 }
 
 #[test]
+fn other_properties_and_other_issues_stay_editable_while_a_move_saves() {
+    let harness = ready();
+    let held = harness.jira.hold_on(Call::MoveToSprint, KEY);
+    pick(&harness, SPRINT, "Sprint 15");
+
+    pick(&harness, "Priority", "High");
+    harness.settle_until(|_| !saving(&harness, "Priority"));
+    assert_eq!(count(&harness, Call::EditIssue), 1);
+    assert_eq!(value(&harness, "Priority"), text("High"));
+    assert_eq!(value(&harness, SPRINT), text("Sprint 15"));
+    assert!(saving(&harness, SPRINT));
+
+    select(&harness, OTHER);
+    harness.settle();
+    pick(&harness, SPRINT, "Sprint 16");
+    ended(&harness);
+    assert_eq!(moves(&harness), 2);
+    assert_eq!(value(&harness, SPRINT), text("Sprint 16"));
+
+    held.release();
+    harness.settle_until(|_| !row_view(&harness, KEY).saving);
+    assert!(!row_view(&harness, KEY).saving);
+}
+
+#[test]
 fn a_401_on_the_board_or_the_sprint_read_ends_the_session() {
     for call in [Call::Boards, Call::Sprints] {
         let harness = ready();
