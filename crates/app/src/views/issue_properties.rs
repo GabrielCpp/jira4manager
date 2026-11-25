@@ -209,6 +209,7 @@ fn value_of(
             .into_any_element(),
         PropertyControl::None => match &row.value {
             Reading::Text(text) if row.id == "status" => note("pane-status", Role::Label, text)
+                .px_1()
                 .min_w_0()
                 .truncate()
                 .into_any_element(),
@@ -216,6 +217,7 @@ fn value_of(
                 let selector = value_id(&row.id);
                 div()
                     .debug_selector(move || selector)
+                    .px_1()
                     .min_w_0()
                     .child(drawn(row, cx))
                     .into_any_element()
