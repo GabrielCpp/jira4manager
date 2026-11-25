@@ -3,10 +3,10 @@ use jira_api::{CreateField, IssueType, JiraError};
 use serde_json::{Value, json};
 
 use super::create::{
-    answer_screen, answer_types, created, creates, field_row, generation, press, read_of, refused,
+    answer_screen, answer_types, created, creates, field_row, generation, read_of, refused,
     sent_create, submit, switch, toast, typed, view,
 };
-use super::settled;
+use super::{send, settled};
 use crate::app_model::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{CreateView, Intent, Submit};
@@ -40,7 +40,7 @@ fn type_id(types: &[IssueType], name: &str) -> String {
 fn open_on(key: &str, name: &str) -> (AppModel, u64, Vec<CreateField>) {
     let types = world_types(key);
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (first, read) = read_of(&answer_types(&mut model, generation, types.clone()));
     answer_screen(&mut model, generation, read, world_screen(key, &first));
     let wanted = type_id(&types, name);
@@ -71,7 +71,7 @@ fn first_option(screen: &[CreateField], name: &str) -> String {
 }
 
 fn choose_severity(model: &mut AppModel, screen: &[CreateField]) {
-    press(
+    send(
         model,
         Intent::ChooseCreateOption {
             id: id_named(screen, "Severity"),
@@ -81,7 +81,7 @@ fn choose_severity(model: &mut AppModel, screen: &[CreateField]) {
 }
 
 fn set_text(model: &mut AppModel, id: &str, text: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateFieldText {
             id: id.to_owned(),
@@ -91,7 +91,7 @@ fn set_text(model: &mut AppModel, id: &str, text: &str) {
 }
 
 fn summary(model: &mut AppModel, text: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateSummary {
             text: text.to_owned(),
@@ -100,7 +100,7 @@ fn summary(model: &mut AppModel, text: &str) {
 }
 
 fn describe(model: &mut AppModel, text: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateDescription {
             text: text.to_owned(),
@@ -418,7 +418,7 @@ fn a_failed_open_shows_in_the_dialog_and_the_next_press_clears_it_first() {
     typed(&mut model, "Backups stop", "");
     let url = url_of(&submit(&mut model));
 
-    press(&mut model, Intent::BrowserFailed { url: url.clone() });
+    send(&mut model, Intent::BrowserFailed { url: url.clone() });
     let shown = view(&model);
     assert_eq!(shown.error.as_deref(), Some(copy::BROWSER_NOT_OPENED));
     assert!(shown.can_create());
@@ -432,7 +432,7 @@ fn a_failed_open_shows_in_the_dialog_and_the_next_press_clears_it_first() {
 fn a_switch_and_a_reopen_remove_the_browser_error() {
     let (mut model, generation, _) = open_on("OPS", "Bug");
     let url = url_of(&submit(&mut model));
-    press(&mut model, Intent::BrowserFailed { url });
+    send(&mut model, Intent::BrowserFailed { url });
     let types = world_types("OPS");
     let task = type_id(&types, "Task");
     switch(&mut model, generation, &task, world_screen("OPS", &task));
@@ -440,9 +440,9 @@ fn a_switch_and_a_reopen_remove_the_browser_error() {
 
     let (mut model, _, _) = open_on("OPS", "Bug");
     let url = url_of(&submit(&mut model));
-    press(&mut model, Intent::BrowserFailed { url });
-    press(&mut model, Intent::CloseCreate);
-    press(&mut model, Intent::OpenCreate);
+    send(&mut model, Intent::BrowserFailed { url });
+    send(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::OpenCreate);
     assert_eq!(view(&model).error, None);
 }
 
@@ -454,7 +454,7 @@ fn a_late_failure_for_the_type_left_shows_neither_a_dialog_error_nor_a_toast() {
     let task = type_id(&types, "Task");
     switch(&mut model, generation, &task, world_screen("OPS", &task));
 
-    press(&mut model, Intent::BrowserFailed { url });
+    send(&mut model, Intent::BrowserFailed { url });
 
     assert_eq!(view(&model).error, None);
     assert_eq!(toast(&model), None);
@@ -495,7 +495,7 @@ fn while_the_screen_is_held_or_failed_the_action_is_unavailable_and_hands_nothin
     let types = world_types("OPS");
     let bug = type_id(&types, "Bug");
 
-    let (_, read) = read_of(&press(
+    let (_, read) = read_of(&send(
         &mut model,
         Intent::ChooseCreateType { id: bug.clone() },
     ));
@@ -700,7 +700,7 @@ fn changing_a_refused_field_keeps_jiras_line_and_the_next_press_sends_one_reques
         status_400(&[], &[(&severity, "Bad severity.")]),
     );
 
-    press(
+    send(
         &mut model,
         Intent::ChooseCreateOption {
             id: severity.clone(),
@@ -779,8 +779,8 @@ fn a_type_switch_clears_marks_refusals_and_the_line_and_a_reopen_starts_clean() 
     );
     let _ = screen;
 
-    press(&mut model, Intent::CloseCreate);
-    press(&mut model, Intent::OpenCreate);
+    send(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::OpenCreate);
     let reopened = view(&model);
     assert_eq!((reopened.mark, reopened.error), (None, None));
 }

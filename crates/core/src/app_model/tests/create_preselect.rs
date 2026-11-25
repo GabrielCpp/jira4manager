@@ -2,11 +2,11 @@ use jira_api::{CreateField, FieldError, IssueRow, JiraError};
 use serde_json::{Value, json};
 
 use super::create::{
-    created, open_in, press, refused, screen_of, sent_create, submit, switch, toast, typed, view,
+    created, open_in, refused, screen_of, sent_create, submit, switch, toast, typed, view,
 };
 use super::create_picks::{answered, choose_row, epics, open_list, picked};
 use super::pills::{open as open_rows, tick, ticked, under};
-use super::{keys, row};
+use super::{keys, row, send};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{Intent, Pill};
@@ -136,13 +136,13 @@ fn an_epic_no_shown_row_names_is_still_the_preselect_and_opening_adds_no_search(
         text: "A-1".to_owned(),
     }));
 
-    let cmds = press(&mut model, Intent::OpenCreate);
+    let cmds = send(&mut model, Intent::OpenCreate);
 
     assert!(matches!(
         cmds.as_slice(),
         [Cmd::LoadCreateTypes { .. }, Cmd::LoadLanding { .. }]
     ));
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     let (model, _) = open_in(model, with_parent());
     assert_eq!(parent_text(&model), GAMMA);
 }
@@ -158,7 +158,7 @@ fn a_ticked_epic_with_no_summary_shows_its_key_alone() {
 fn the_next_open_follows_the_epic_filter_and_no_other_filter() {
     let (mut model, _) = started(&[ALPHA], with_parent());
     assert_eq!(parent_text(&model), ALPHA);
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
 
     tick(&mut model, Pill::Epic, ALPHA);
     tick(&mut model, Pill::Epic, GAMMA);
@@ -337,7 +337,7 @@ fn closing_and_opening_again_starts_again_with_the_epic_and_no_typed_value() {
     choose_other(&mut model);
     typed(&mut model, "Fix login", "text");
 
-    let cmds = press(&mut model, Intent::CloseCreate);
+    let cmds = send(&mut model, Intent::CloseCreate);
 
     assert!(cmds.is_empty());
     let (model, _) = open_in(model, with_parent());
@@ -349,12 +349,12 @@ fn closing_and_opening_again_starts_again_with_the_epic_and_no_typed_value() {
 #[test]
 fn removing_the_pill_or_clearing_the_filters_ends_the_preselect() {
     let mut model = filtered(&[ALPHA]);
-    press(&mut model, Intent::RemovePill { pill: Pill::Epic });
+    send(&mut model, Intent::RemovePill { pill: Pill::Epic });
     let (model, _) = open_in(model, with_parent());
     assert_eq!(parent_text(&model), copy::NO_EPIC);
 
     let mut model = filtered(&[ALPHA]);
-    press(&mut model, Intent::ClearFilters);
+    send(&mut model, Intent::ClearFilters);
     let (model, _) = open_in(model, with_parent());
     assert_eq!(parent_text(&model), copy::NO_EPIC);
 }
@@ -362,13 +362,13 @@ fn removing_the_pill_or_clearing_the_filters_ends_the_preselect() {
 #[test]
 fn another_project_clears_the_epic_before_its_dialog_opens() {
     let mut model = filtered(&[ALPHA]);
-    press(
+    send(
         &mut model,
         Intent::SelectProject {
             key: "B".to_owned(),
         },
     );
-    press(
+    send(
         &mut model,
         Intent::SelectProject {
             key: "A".to_owned(),

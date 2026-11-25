@@ -2,11 +2,12 @@ use jira_api::{IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::json;
 
 use super::{
-    answered, detail, done_cmd, done_rows, later, main, page, paged, request, settled, toggle,
+    answered, detail, done_cmd, done_rows, later, page, paged, pane, request, select_issue, send,
+    settled, toggle,
 };
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
-use crate::snapshot::{Intent, MessageView, PaneView, RowView, Screen, TitleControl};
+use crate::snapshot::{Intent, MessageView, RowView, Screen, TitleControl};
 
 const OLD: &str = "Summary of A-1";
 const NEW: &str = "Fix login page";
@@ -21,20 +22,6 @@ fn screen_holding(key: &str, title: &str) -> IssueDetail {
     read
 }
 
-fn send(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
-    model.update(Msg::Intent(intent))
-}
-
-fn select(model: &mut AppModel, key: &str) -> u64 {
-    send(
-        model,
-        Intent::SelectIssue {
-            key: key.to_owned(),
-        },
-    );
-    model.pane.as_ref().unwrap().generation
-}
-
 fn answer_read(model: &mut AppModel, generation: u64, result: Result<IssueDetail, JiraError>) {
     model.update(Msg::IssueRead {
         epoch: model.epoch,
@@ -44,7 +31,7 @@ fn answer_read(model: &mut AppModel, generation: u64, result: Result<IssueDetail
 }
 
 fn open(model: &mut AppModel, key: &str, title: &str) {
-    let generation = select(model, key);
+    let generation = select_issue(model, key);
     answer_read(model, generation, Ok(screen_holding(key, title)));
 }
 
@@ -116,10 +103,6 @@ fn confirm(model: &mut AppModel, key: &str, title: &str) {
     read_back(model, key, Ok(summary_of(key, Some(title))));
 }
 
-fn pane(model: &AppModel) -> PaneView {
-    main(model).pane.unwrap()
-}
-
 fn row(model: &AppModel, key: &str) -> RowView {
     super::groups(model)
         .into_iter()
@@ -147,7 +130,7 @@ fn server_error() -> JiraError {
 fn a_title_off_the_edit_screen_is_plain_and_no_edit_starts() {
     for editmeta in [json!({"fields": {}}), json!({})] {
         let mut model = settled(&["A-1"]);
-        let generation = select(&mut model, "A-1");
+        let generation = select_issue(&mut model, "A-1");
         let mut read = detail("A-1", OLD);
         read.editmeta = serde_json::from_value(editmeta).unwrap();
         answer_read(&mut model, generation, Ok(read));
@@ -163,7 +146,7 @@ fn a_title_off_the_edit_screen_is_plain_and_no_edit_starts() {
 #[test]
 fn a_title_is_absent_while_loading_then_editable() {
     let mut model = settled(&["A-1"]);
-    let generation = select(&mut model, "A-1");
+    let generation = select_issue(&mut model, "A-1");
     assert_eq!(pane(&model).title_control, TitleControl::Absent);
 
     start(&mut model, "A-1");
@@ -314,8 +297,8 @@ fn the_read_back_title_replaces_the_pending_one_with_now_and_no_toast() {
 #[test]
 fn a_pane_read_asked_before_the_end_never_replaces_the_confirmed_title() {
     let mut model = saving();
-    select(&mut model, "A-2");
-    let generation = select(&mut model, "A-1");
+    select_issue(&mut model, "A-2");
+    let generation = select_issue(&mut model, "A-1");
     confirm(&mut model, "A-1", "Kept");
     assert_eq!(pane(&model).title_control, TitleControl::Held);
 
@@ -329,7 +312,7 @@ fn a_pane_read_asked_before_the_end_never_replaces_the_confirmed_title() {
 fn a_pane_reopened_after_the_end_shows_what_its_read_answers() {
     let mut model = saving();
     confirm(&mut model, "A-1", "Kept");
-    select(&mut model, "A-2");
+    select_issue(&mut model, "A-2");
 
     open(&mut model, "A-1", "Changed again in Jira");
 
@@ -339,8 +322,8 @@ fn a_pane_reopened_after_the_end_shows_what_its_read_answers() {
 #[test]
 fn a_retried_pane_read_after_the_end_shows_what_it_answers() {
     let mut model = saving();
-    select(&mut model, "A-2");
-    let generation = select(&mut model, "A-1");
+    select_issue(&mut model, "A-2");
+    let generation = select_issue(&mut model, "A-1");
     confirm(&mut model, "A-1", "Kept");
     answer_read(&mut model, generation, Err(server_error()));
     assert_eq!(pane(&model).title_control, TitleControl::Held);
@@ -355,9 +338,9 @@ fn a_retried_pane_read_after_the_end_shows_what_it_answers() {
 #[test]
 fn a_pane_reopened_during_the_save_shows_the_pending_title_while_loading_and_failed() {
     let mut model = saving();
-    select(&mut model, "A-2");
+    select_issue(&mut model, "A-2");
 
-    let generation = select(&mut model, "A-1");
+    let generation = select_issue(&mut model, "A-1");
     assert_eq!(pane(&model).title.as_deref(), Some(NEW));
     assert_eq!(pane(&model).title_control, TitleControl::Saving);
     answer_read(&mut model, generation, Err(server_error()));
@@ -369,8 +352,8 @@ fn a_pane_reopened_during_the_save_shows_the_pending_title_while_loading_and_fai
 #[test]
 fn a_pane_read_during_the_save_keeps_the_pending_title() {
     let mut model = saving();
-    select(&mut model, "A-2");
-    let generation = select(&mut model, "A-1");
+    select_issue(&mut model, "A-2");
+    let generation = select_issue(&mut model, "A-1");
 
     answer_read(&mut model, generation, Ok(screen_holding("A-1", "Older")));
 
@@ -586,7 +569,7 @@ fn the_note_clears_when_the_field_opens_or_the_issue_is_opened_again() {
     let mut model = saving();
     sent(&mut model, "A-1", Ok(()));
     read_back(&mut model, "A-1", Err(server_error()));
-    select(&mut model, "A-2");
+    select_issue(&mut model, "A-2");
     open(&mut model, "A-1", NEW);
     assert_eq!(pane(&model).note, None);
 }

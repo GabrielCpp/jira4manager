@@ -2,10 +2,10 @@ use jira_api::{CreateField, JiraError};
 use serde_json::json;
 
 use super::create::{
-    answer_screen, created, creates, fail_with, field_row, open, press, read_of, refused,
-    screen_of, sent_create, submit, switch, typed, view,
+    answer_screen, created, creates, fail_with, field_row, open, read_of, refused, screen_of,
+    sent_create, submit, switch, typed, view,
 };
-use super::main;
+use super::{main, send};
 use crate::app_model::AppModel;
 use crate::snapshot::{CreateView, FieldControl, Intent};
 use crate::test_rows::{choice_field, create_field, scalar_field};
@@ -137,7 +137,7 @@ fn full() -> Vec<CreateField> {
 }
 
 fn text(model: &mut AppModel, id: &str, value: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateFieldText {
             id: id.to_owned(),
@@ -147,7 +147,7 @@ fn text(model: &mut AppModel, id: &str, value: &str) {
 }
 
 fn choose(model: &mut AppModel, id: &str, option: Option<&str>) {
-    press(
+    send(
         model,
         Intent::ChooseCreateOption {
             id: id.to_owned(),
@@ -157,7 +157,7 @@ fn choose(model: &mut AppModel, id: &str, option: Option<&str>) {
 }
 
 fn toggle(model: &mut AppModel, id: &str, option: &str) {
-    press(
+    send(
         model,
         Intent::ToggleCreateOption {
             id: id.to_owned(),
@@ -167,11 +167,11 @@ fn toggle(model: &mut AppModel, id: &str, option: &str) {
 }
 
 fn open_list(model: &mut AppModel, id: &str) {
-    press(model, Intent::OpenCreateList { id: id.to_owned() });
+    send(model, Intent::OpenCreateList { id: id.to_owned() });
 }
 
 fn search(model: &mut AppModel, text: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateListSearch {
             text: text.to_owned(),
@@ -473,14 +473,14 @@ fn a_list_opens_on_the_current_value_narrows_by_part_of_a_value_and_chooses_the_
     search(&mut model, "HIG");
     assert_eq!(list_labels(&view(&model)), ["Highest", "High"]);
     assert_eq!(highlighted(&view(&model)).as_deref(), Some("Highest"));
-    press(&mut model, Intent::MoveCreateListHighlight { down: true });
-    press(&mut model, Intent::MoveCreateListHighlight { down: true });
+    send(&mut model, Intent::MoveCreateListHighlight { down: true });
+    send(&mut model, Intent::MoveCreateListHighlight { down: true });
     assert_eq!(highlighted(&view(&model)).as_deref(), Some("High"));
-    press(&mut model, Intent::MoveCreateListHighlight { down: false });
-    press(&mut model, Intent::MoveCreateListHighlight { down: false });
+    send(&mut model, Intent::MoveCreateListHighlight { down: false });
+    send(&mut model, Intent::MoveCreateListHighlight { down: false });
     assert_eq!(highlighted(&view(&model)).as_deref(), Some("Highest"));
-    press(&mut model, Intent::MoveCreateListHighlight { down: true });
-    press(&mut model, Intent::ChooseCreateListHighlight);
+    send(&mut model, Intent::MoveCreateListHighlight { down: true });
+    send(&mut model, Intent::ChooseCreateListHighlight);
     assert!(view(&model).list.is_none());
     assert_eq!(picker_text(&model, "priority"), "High");
 }
@@ -511,7 +511,7 @@ fn no_match_shows_no_matches_and_enter_chooses_nothing_and_a_none_row_needs_an_e
         none.list.as_ref().unwrap().nothing.as_deref(),
         Some("No matches")
     );
-    press(&mut model, Intent::ChooseCreateListHighlight);
+    send(&mut model, Intent::ChooseCreateListHighlight);
     assert!(view(&model).list.is_some());
     assert_eq!(picker_text(&model, "priority"), "Medium");
     search(&mut model, "none");
@@ -536,8 +536,8 @@ fn no_match_shows_no_matches_and_enter_chooses_nothing_and_a_none_row_needs_an_e
 fn a_multi_list_ticks_under_the_highlight_stays_open_and_shows_every_tick() {
     let (mut model, _) = open(full());
     open_list(&mut model, "customfield_10011");
-    press(&mut model, Intent::ChooseCreateListHighlight);
-    press(
+    send(&mut model, Intent::ChooseCreateListHighlight);
+    send(
         &mut model,
         Intent::ChooseCreateListRow {
             token: "23".to_owned(),
@@ -545,7 +545,7 @@ fn a_multi_list_ticks_under_the_highlight_stays_open_and_shows_every_tick() {
     );
     assert!(view(&model).list.is_some());
     assert_eq!(picker_text(&model, "customfield_10011"), "EMEA, Nordics");
-    press(
+    send(
         &mut model,
         Intent::ChooseCreateListRow {
             token: "21".to_owned(),
@@ -568,7 +568,7 @@ fn only_one_list_is_open_and_a_close_leaves_the_values() {
     open_list(&mut model, "priority");
     open_list(&mut model, "customfield_10005");
     assert_eq!(view(&model).list.unwrap().field, "customfield_10005");
-    press(&mut model, Intent::CloseCreateList);
+    send(&mut model, Intent::CloseCreateList);
     assert!(view(&model).list.is_none());
     assert_eq!(picker_text(&model, "priority"), "Medium");
 }
@@ -604,7 +604,7 @@ fn a_create_closes_the_list_and_the_dialog_takes_no_change_while_it_is_in_flight
     assert!(view(&model).list.is_none());
     assert_eq!(line_text(&model, "customfield_10004"), "8");
     assert_eq!(picker_text(&model, "priority"), "Medium");
-    assert!(press(&mut model, Intent::ChooseCreateType { id: "2".to_owned() }).is_empty());
+    assert!(send(&mut model, Intent::ChooseCreateType { id: "2".to_owned() }).is_empty());
     refused(
         &mut model,
         generation,
@@ -677,7 +677,7 @@ fn the_number_and_date_tables_are_checked_only_on_create() {
         typed(&mut model, "Fix", "");
         let cmds = submit(&mut model);
         assert_eq!(creates(&cmds), 1, "{good}");
-        press(&mut model, Intent::CloseCreate);
+        send(&mut model, Intent::CloseCreate);
         let (next, _) = open(full());
         model = next;
     }
@@ -710,7 +710,7 @@ fn a_mark_goes_away_on_an_edit_of_that_field_and_on_any_switch() {
     text(&mut model, "customfield_10004", "5");
     assert_eq!(field_row(&model, "customfield_10004").mark, None);
     assert!(field_row(&model, "duedate").mark.is_some());
-    let (_, read) = read_of(&press(
+    let (_, read) = read_of(&send(
         &mut model,
         Intent::ChooseCreateType { id: "2".to_owned() },
     ));
@@ -806,7 +806,7 @@ fn a_kept_choice_the_new_screen_does_not_offer_is_removed_and_a_set_loses_only_t
 fn nothing_is_removed_while_a_screen_loads_or_after_its_read_failed() {
     let (mut model, generation) = open(full());
     text(&mut model, "customfield_10004", "8");
-    let (_, read) = read_of(&press(
+    let (_, read) = read_of(&send(
         &mut model,
         Intent::ChooseCreateType { id: "2".to_owned() },
     ));
@@ -902,7 +902,7 @@ fn closing_and_opening_again_starts_every_field_at_jiras_default() {
     let (mut model, _) = open(full());
     text(&mut model, "customfield_10004", "8");
     choose(&mut model, "priority", Some("1"));
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     assert!(main(&model).create.is_none());
     let (again, _) = open(full());
     assert_eq!(picker_text(&again, "priority"), "Medium");

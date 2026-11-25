@@ -6,7 +6,7 @@ use jira_api::{
 
 use super::{
     Shown, banner, done_cmd, flow, groups, keys, kind, later, model, refuse, request, row, select,
-    toggle, toolbar,
+    send, toggle, toolbar,
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, Opened};
 use crate::copy;
@@ -123,10 +123,6 @@ pub(super) fn open(rows: Vec<IssueRow>) -> AppModel {
 
 fn mix() -> AppModel {
     open(mix_rows())
-}
-
-fn send(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
-    model.update(Msg::Intent(intent))
 }
 
 fn pill(model: &AppModel, which: Pill) -> PillView {

@@ -1,10 +1,10 @@
 use jira_api::{CreateField, FieldError, JiraError, TypeStatuses};
 
 use super::create::{
-    answer_landing, answer_screen, answer_types, board, creates, fail_with, generation, press,
-    read_of, ready, refused, sent_create, submit, typed, types, view,
+    answer_landing, answer_screen, answer_types, board, creates, fail_with, generation, read_of,
+    ready, refused, sent_create, submit, typed, types, view,
 };
-use super::{flow, listed, main, settled};
+use super::{flow, listed, main, send, settled};
 use crate::app_model::{AppModel, Cmd};
 use crate::snapshot::{CreateView, Intent};
 use crate::test_rows::{create_field, rank_field};
@@ -54,7 +54,7 @@ fn fail(model: &mut AppModel, generation: u64, read: u64, code: u16) {
 }
 
 fn choose(model: &mut AppModel, id: &str) -> Vec<Cmd> {
-    press(model, Intent::ChooseCreateType { id: id.to_string() })
+    send(model, Intent::ChooseCreateType { id: id.to_string() })
 }
 
 fn row_names(view: &CreateView) -> Vec<String> {
@@ -65,7 +65,7 @@ fn row_names(view: &CreateView) -> Vec<String> {
 }
 
 fn opened(model: &mut AppModel) -> (u64, u64) {
-    let generation = generation(&press(model, Intent::OpenCreate));
+    let generation = generation(&send(model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(model, generation, types()));
     (generation, read)
 }
@@ -102,7 +102,7 @@ fn a_failed_first_read_shows_the_error_and_no_list_and_try_again_reads_the_same_
     let shown = view(&model);
     assert_eq!(shown.load_error.as_deref(), Some("Jira answered 500. Boom"));
     assert!(shown.fields.is_none() && !shown.can_create());
-    let again = press(&mut model, Intent::RetryCreateRead);
+    let again = send(&mut model, Intent::RetryCreateRead);
     assert_eq!(read_of(&again).0, "1");
     let after = view(&model);
     assert!(after.load_error.is_none() && after.loading && after.fields.is_none());
@@ -232,7 +232,7 @@ fn description_stays_hidden_while_a_later_read_loads_and_its_text_returns() {
     );
     fail(&mut model, generation, back, 500);
     assert!(!view(&model).description_visible, "kept hidden on failure");
-    let (_, retry) = read_of(&press(&mut model, Intent::RetryCreateRead));
+    let (_, retry) = read_of(&send(&mut model, Intent::RetryCreateRead));
     answer_screen(&mut model, generation, retry, sendable_bug_screen());
 
     assert!(view(&model).description_visible);
@@ -250,7 +250,7 @@ fn description_stays_shown_through_a_failed_read_and_a_later_one_in_flight() {
         view(&model).description_visible,
         "a failed first read keeps the opening state"
     );
-    let (_, retry) = read_of(&press(&mut model, Intent::RetryCreateRead));
+    let (_, retry) = read_of(&send(&mut model, Intent::RetryCreateRead));
     answer_screen(&mut model, generation, retry, bug_screen());
     assert!(view(&model).description_visible);
 
@@ -317,7 +317,7 @@ fn try_again_and_a_type_choice_each_clear_the_error_and_read() {
         "the failed type again reads nothing"
     );
     assert!(view(&model).load_error.is_some());
-    let again = press(&mut model, Intent::RetryCreateRead);
+    let again = send(&mut model, Intent::RetryCreateRead);
     assert_eq!(read_of(&again).0, "2");
     assert!(view(&model).load_error.is_none());
 

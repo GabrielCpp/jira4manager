@@ -9,8 +9,8 @@ use jira_api::{
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, PageRequest};
 use crate::copy;
 use crate::snapshot::{
-    GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, ProjectsView, Screen,
-    ToolbarView,
+    GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, PaneView,
+    ProjectsView, Screen, ToolbarView,
 };
 use crate::test_rows::{row_with, status};
 
@@ -1758,10 +1758,22 @@ fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_
     assert!(model.snapshot().message.is_none());
 }
 
-fn select_issue(model: &mut AppModel, key: &str) {
-    model.update(Msg::Intent(Intent::SelectIssue {
-        key: key.to_string(),
-    }));
+fn send(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
+    model.update(Msg::Intent(intent))
+}
+
+fn select_issue(model: &mut AppModel, key: &str) -> u64 {
+    send(
+        model,
+        Intent::SelectIssue {
+            key: key.to_string(),
+        },
+    );
+    model.pane.as_ref().unwrap().generation
+}
+
+fn pane(model: &AppModel) -> PaneView {
+    main(model).pane.unwrap()
 }
 
 fn detail(key: &str, summary: &str) -> IssueDetail {

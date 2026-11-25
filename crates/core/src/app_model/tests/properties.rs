@@ -1,12 +1,10 @@
 use jira_api::{IssueDetail, IssueStatus, JiraError, StatusFields};
 use serde_json::{Value, json};
 
-use super::{detail, main, settled};
+use super::{detail, main, pane, settled};
 use crate::app_model::{AppModel, Msg};
 use crate::copy;
-use crate::snapshot::{
-    Intent, PaneBody, PaneView, ParagraphView, PropertiesView, PropertyRow, Reading,
-};
+use crate::snapshot::{Intent, PaneBody, ParagraphView, PropertiesView, PropertyRow, Reading};
 use crate::test_rows::status;
 
 const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
@@ -72,10 +70,6 @@ fn loaded(values: &Value) -> AppModel {
     let mut model = open("A-1");
     answer(&mut model, Ok(read_of(values)));
     model
-}
-
-fn pane(model: &AppModel) -> PaneView {
-    main(model).pane.unwrap()
 }
 
 fn shown(model: &AppModel) -> (PropertiesView, Vec<ParagraphView>) {

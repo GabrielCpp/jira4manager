@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::{
     Shown, answer, answered, detail, flow, groups, keys, kind, listed, main, model, page, pane_key,
-    request, retried_refresh, row, settled, shown,
+    request, retried_refresh, row, send, settled, shown,
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
 use crate::copy;
@@ -47,10 +47,6 @@ pub(super) fn board(kind: &str) -> Vec<Board> {
         name: "board".to_string(),
         kind: kind.to_string(),
     }]
-}
-
-pub(super) fn press(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
-    model.update(Msg::Intent(intent))
 }
 
 pub(super) fn view(model: &AppModel) -> CreateView {
@@ -148,7 +144,7 @@ pub(super) fn open(fields: Vec<CreateField>) -> (AppModel, u64) {
 }
 
 pub(super) fn open_in(mut model: AppModel, fields: Vec<CreateField>) -> (AppModel, u64) {
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_screen(&mut model, generation, read, fields);
     answer_landing(&mut model, generation, Ok(board("scrum")), Ok(flow()));
@@ -156,10 +152,7 @@ pub(super) fn open_in(mut model: AppModel, fields: Vec<CreateField>) -> (AppMode
 }
 
 pub(super) fn switch(model: &mut AppModel, generation: u64, id: &str, fields: Vec<CreateField>) {
-    let (_, read) = read_of(&press(
-        model,
-        Intent::ChooseCreateType { id: id.to_owned() },
-    ));
+    let (_, read) = read_of(&send(model, Intent::ChooseCreateType { id: id.to_owned() }));
     answer_screen(model, generation, read, fields);
 }
 
@@ -174,7 +167,7 @@ pub(super) fn field_row(model: &AppModel, id: &str) -> FieldRow {
 }
 
 pub(super) fn ready(model: &mut AppModel) -> u64 {
-    let cmds = press(model, Intent::OpenCreate);
+    let cmds = send(model, Intent::OpenCreate);
     let generation = generation(&cmds);
     let cmds = answer_types(model, generation, types());
     let (_, read) = read_of(&cmds);
@@ -184,13 +177,13 @@ pub(super) fn ready(model: &mut AppModel) -> u64 {
 }
 
 pub(super) fn typed(model: &mut AppModel, summary: &str, description: &str) {
-    press(
+    send(
         model,
         Intent::SetCreateSummary {
             text: summary.to_string(),
         },
     );
-    press(
+    send(
         model,
         Intent::SetCreateDescription {
             text: description.to_string(),
@@ -199,7 +192,7 @@ pub(super) fn typed(model: &mut AppModel, summary: &str, description: &str) {
 }
 
 pub(super) fn submit(model: &mut AppModel) -> Vec<Cmd> {
-    press(model, Intent::SubmitCreate)
+    send(model, Intent::SubmitCreate)
 }
 
 pub(super) fn created(model: &mut AppModel, generation: u64, key: &str) -> Vec<Cmd> {
@@ -244,7 +237,7 @@ pub(super) fn toast(model: &AppModel) -> Option<(String, Option<String>, bool)> 
 fn opening_reads_the_types_and_the_landing_and_names_the_project_at_once() {
     let mut model = settled(&["A-1"]);
 
-    let cmds = press(&mut model, Intent::OpenCreate);
+    let cmds = send(&mut model, Intent::OpenCreate);
 
     assert!(matches!(
         cmds.as_slice(),
@@ -263,21 +256,21 @@ fn opening_reads_the_types_and_the_landing_and_names_the_project_at_once() {
 #[test]
 fn a_second_open_changes_nothing_and_opening_from_no_project_opens_nothing() {
     let mut model = settled(&["A-1"]);
-    let first = generation(&press(&mut model, Intent::OpenCreate));
+    let first = generation(&send(&mut model, Intent::OpenCreate));
 
-    let again = press(&mut model, Intent::OpenCreate);
+    let again = send(&mut model, Intent::OpenCreate);
 
     assert!(again.is_empty());
     assert_eq!(view(&model).revision, first);
     let mut bare = AppModel::new(None);
-    assert!(press(&mut bare, Intent::OpenCreate).is_empty());
+    assert!(send(&mut bare, Intent::OpenCreate).is_empty());
     assert!(matches!(bare.snapshot().screen, Screen::Checking));
 }
 
 #[test]
 fn while_the_types_read_is_out_create_is_unavailable_and_submit_sends_nothing() {
     let mut model = settled(&["A-1"]);
-    press(&mut model, Intent::OpenCreate);
+    send(&mut model, Intent::OpenCreate);
     typed(&mut model, "Fix login", "");
 
     assert!(submit(&mut model).is_empty());
@@ -287,7 +280,7 @@ fn while_the_types_read_is_out_create_is_unavailable_and_submit_sends_nothing() 
 #[test]
 fn while_the_chosen_types_fields_are_out_create_is_unavailable() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     answer_types(&mut model, generation, types());
     typed(&mut model, "Fix login", "");
 
@@ -298,7 +291,7 @@ fn while_the_chosen_types_fields_are_out_create_is_unavailable() {
 #[test]
 fn a_failed_types_read_shows_the_error_with_try_again_and_close_still_works() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     model.update(Msg::CreateTypesLoaded {
         epoch: model.epoch,
         generation,
@@ -314,19 +307,19 @@ fn a_failed_types_read_shows_the_error_with_try_again_and_close_still_works() {
     assert!(!shown.can_create());
     assert_eq!(creates(&submit(&mut model)), 0);
 
-    let again = press(&mut model, Intent::RetryCreateRead);
+    let again = send(&mut model, Intent::RetryCreateRead);
 
     assert!(matches!(again.as_slice(), [Cmd::LoadCreateTypes { .. }]));
     assert!(view(&model).loading);
     assert!(view(&model).load_error.is_none());
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     assert!(main(&model).create.is_none());
 }
 
 #[test]
 fn a_failed_fields_read_retries_with_a_new_read_and_drops_the_older_answer() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, first) = read_of(&answer_types(&mut model, generation, types()));
     fail_with(&mut model, generation, first, JiraError::Unreachable);
     assert_eq!(
@@ -334,7 +327,7 @@ fn a_failed_fields_read_retries_with_a_new_read_and_drops_the_older_answer() {
         Some("Jira could not be reached.")
     );
 
-    let again = press(&mut model, Intent::RetryCreateRead);
+    let again = send(&mut model, Intent::RetryCreateRead);
     let (id, second) = read_of(&again);
 
     assert_eq!(id, "1");
@@ -362,7 +355,7 @@ fn only_level_zero_types_are_offered_in_jiras_order_and_the_first_is_selected() 
 #[test]
 fn a_type_with_no_level_is_offered_only_when_it_is_not_a_sub_task_and_not_epic() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
 
     answer_types(
         &mut model,
@@ -384,7 +377,7 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
     let generation = ready(&mut model);
     typed(&mut model, "Fix login", "**now**");
 
-    let cmds = press(
+    let cmds = send(
         &mut model,
         Intent::ChooseCreateType {
             id: "2".to_string(),
@@ -406,7 +399,7 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
         "strong"
     );
     assert!(
-        press(
+        send(
             &mut model,
             Intent::ChooseCreateType {
                 id: "2".to_string()
@@ -416,7 +409,7 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
         "the chosen type is a no-op",
     );
     assert!(
-        press(
+        send(
             &mut model,
             Intent::ChooseCreateType {
                 id: "3".to_string()
@@ -430,7 +423,7 @@ fn choosing_another_type_moves_the_line_keeps_the_text_and_reads_its_fields() {
 #[test]
 fn a_project_with_no_standard_type_shows_the_none_text_and_no_create() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
 
     answer_types(
         &mut model,
@@ -446,14 +439,14 @@ fn a_project_with_no_standard_type_shows_the_none_text_and_no_create() {
     assert!(shown.types.is_empty() && !shown.loading && !shown.can_create());
     assert!(shown.landing.is_none());
     assert!(submit(&mut model).is_empty());
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     assert!(main(&model).create.is_none());
 }
 
 #[test]
 fn a_screen_with_no_description_hides_the_field_and_the_request_leaves_it_out() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_fields(&mut model, generation, read, false);
     assert!(!view(&model).description_visible);
@@ -468,7 +461,7 @@ fn a_screen_with_no_description_hides_the_field_and_the_request_leaves_it_out() 
 #[test]
 fn the_landing_line_follows_the_first_board_and_the_first_status_as_returned() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     assert!(view(&model).landing.is_none(), "reading shows no line");
     answer_types(&mut model, generation, types());
 
@@ -539,7 +532,7 @@ fn the_landing_line_is_left_out_when_it_cannot_name_a_place_and_create_stays_ava
     ];
     for (boards, statuses) in leave_out {
         let mut model = settled(&["A-1"]);
-        let generation = generation(&press(&mut model, Intent::OpenCreate));
+        let generation = generation(&send(&mut model, Intent::OpenCreate));
         let (_, read) = read_of(&answer_types(&mut model, generation, types()));
         answer_fields(&mut model, generation, read, true);
         answer_landing(&mut model, generation, boards, statuses);
@@ -554,7 +547,7 @@ fn the_landing_line_is_left_out_when_it_cannot_name_a_place_and_create_stays_ava
 #[test]
 fn changing_type_recomputes_the_landing_line_from_the_new_types_entry() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_fields(&mut model, generation, read, true);
     let entries = vec![
@@ -577,7 +570,7 @@ fn changing_type_recomputes_the_landing_line_from_the_new_types_entry() {
         Some("Created in A. It starts in To Do.")
     );
 
-    press(
+    send(
         &mut model,
         Intent::ChooseCreateType {
             id: "2".to_string(),
@@ -596,10 +589,10 @@ fn closing_sends_nothing_and_opening_again_starts_a_fresh_dialog() {
     let first = ready(&mut model);
     typed(&mut model, "Fix login", "text");
 
-    let closed = press(&mut model, Intent::CloseCreate);
+    let closed = send(&mut model, Intent::CloseCreate);
     assert!(closed.is_empty());
     assert!(main(&model).create.is_none());
-    let second = generation(&press(&mut model, Intent::OpenCreate));
+    let second = generation(&send(&mut model, Intent::OpenCreate));
 
     assert_ne!(first, second);
     assert!(view(&model).loading);
@@ -610,9 +603,9 @@ fn closing_sends_nothing_and_opening_again_starts_a_fresh_dialog() {
 #[test]
 fn a_late_answer_of_a_closed_or_older_dialog_changes_nothing() {
     let mut model = settled(&["A-1"]);
-    let old = generation(&press(&mut model, Intent::OpenCreate));
-    press(&mut model, Intent::CloseCreate);
-    let new = generation(&press(&mut model, Intent::OpenCreate));
+    let old = generation(&send(&mut model, Intent::OpenCreate));
+    send(&mut model, Intent::CloseCreate);
+    let new = generation(&send(&mut model, Intent::OpenCreate));
 
     let late = answer_types(&mut model, old, types());
 
@@ -688,9 +681,9 @@ fn while_sending_a_second_press_sends_nothing_and_close_does_nothing() {
     assert_eq!(creates(&submit(&mut model)), 1);
 
     assert!(submit(&mut model).is_empty());
-    assert!(press(&mut model, Intent::CloseCreate).is_empty());
+    assert!(send(&mut model, Intent::CloseCreate).is_empty());
     assert!(
-        press(
+        send(
             &mut model,
             Intent::ChooseCreateType {
                 id: "2".to_string()
@@ -713,7 +706,7 @@ fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
     let shown = view(&model);
     assert!(shown.mark.is_some());
     assert_eq!(shown.mark.as_deref(), Some("A requires Summary on a Task"));
-    press(
+    send(
         &mut model,
         Intent::SetCreateDescription {
             text: "more".to_string(),
@@ -723,7 +716,7 @@ fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
         view(&model).mark.is_some(),
         "typing in Description keeps the mark"
     );
-    let cmds = press(
+    let cmds = send(
         &mut model,
         Intent::ChooseCreateType {
             id: "2".to_string(),
@@ -740,7 +733,7 @@ fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
         view(&model).mark.as_deref(),
         Some("A requires Summary on a Story")
     );
-    press(
+    send(
         &mut model,
         Intent::SetCreateSummary {
             text: "x".to_string(),
@@ -780,7 +773,7 @@ fn the_new_row_shows_the_summary_that_was_sent_not_the_text_edited_in_flight() {
     let generation = ready(&mut model);
     typed(&mut model, "  Fix login  ", "");
     submit(&mut model);
-    press(
+    send(
         &mut model,
         Intent::SetCreateSummary {
             text: "Edited while waiting".to_string(),
@@ -851,7 +844,7 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
 fn a_collapsed_group_expands_and_a_missing_group_appears() {
     let mut model = settled(&["A-1"]);
     let id = groups(&model)[0].id.clone();
-    press(&mut model, Intent::ToggleGroup { id });
+    send(&mut model, Intent::ToggleGroup { id });
     assert!(!groups(&model)[0].expanded);
     let generation = ready(&mut model);
     typed(&mut model, "Fix login", "");
@@ -880,7 +873,7 @@ fn an_empty_project_gives_way_to_the_group_of_the_first_status() {
 #[test]
 fn a_filter_that_hides_the_new_issue_shows_the_hidden_toast_and_keeps_the_filtered_empty_state() {
     let mut model = settled(&["A-1"]);
-    press(
+    send(
         &mut model,
         Intent::SetFilterText {
             text: "A-1".to_string(),
@@ -902,7 +895,7 @@ fn a_filter_that_hides_the_new_issue_shows_the_hidden_toast_and_keeps_the_filter
 #[test]
 fn filters_hiding_every_loaded_issue_keep_the_filtered_empty_state_with_clear() {
     let mut model = settled(&["A-1"]);
-    press(
+    send(
         &mut model,
         Intent::SetFilterText {
             text: "zzz".to_string(),
@@ -921,7 +914,7 @@ fn filters_hiding_every_loaded_issue_keep_the_filtered_empty_state_with_clear() 
 #[test]
 fn a_type_with_no_statuses_entry_is_not_placed_and_the_toast_is_plain() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_fields(&mut model, generation, read, true);
     answer_landing(
@@ -945,7 +938,7 @@ fn a_type_with_no_statuses_entry_is_not_placed_and_the_toast_is_plain() {
 #[test]
 fn a_first_status_that_is_not_new_leaves_the_footer_out_and_the_row_goes_to_the_first_new_status() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_fields(&mut model, generation, read, true);
     let flow = vec![TypeStatuses {
@@ -971,7 +964,7 @@ fn a_first_status_that_is_not_new_leaves_the_footer_out_and_the_row_goes_to_the_
 #[test]
 fn the_toast_open_opens_the_pane_of_an_issue_the_filters_hide() {
     let mut model = settled(&["A-1"]);
-    press(
+    send(
         &mut model,
         Intent::SetFilterText {
             text: "A-1".to_string(),
@@ -982,7 +975,7 @@ fn the_toast_open_opens_the_pane_of_an_issue_the_filters_hide() {
     submit(&mut model);
     created(&mut model, generation, "A-9");
 
-    let cmds = press(
+    let cmds = send(
         &mut model,
         Intent::OpenCreated {
             key: "A-9".to_string(),
@@ -1000,7 +993,7 @@ fn the_toast_open_opens_the_pane_of_an_issue_the_filters_hide() {
 #[test]
 fn the_toast_open_opens_the_pane_of_an_issue_that_was_never_placed_in_the_list() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
     let (_, read) = read_of(&answer_types(&mut model, generation, types()));
     answer_fields(&mut model, generation, read, true);
     answer_landing(
@@ -1014,7 +1007,7 @@ fn the_toast_open_opens_the_pane_of_an_issue_that_was_never_placed_in_the_list()
     created(&mut model, generation, "A-9");
     assert_eq!(keys(&model), ["A-1"]);
 
-    let cmds = press(
+    let cmds = send(
         &mut model,
         Intent::OpenCreated {
             key: "A-9".to_string(),
@@ -1148,7 +1141,7 @@ fn typing_after_a_refusal_keeps_the_error_until_create_is_pressed_again() {
     submit(&mut model);
     refused(&mut model, generation, JiraError::Unreachable);
 
-    press(
+    send(
         &mut model,
         Intent::SetCreateSummary {
             text: "Fix login now".to_string(),
@@ -1156,7 +1149,7 @@ fn typing_after_a_refusal_keeps_the_error_until_create_is_pressed_again() {
     );
 
     assert!(view(&model).error.is_some());
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     assert!(main(&model).create.is_none());
 }
 
@@ -1167,7 +1160,7 @@ fn a_blank_summary_after_a_refusal_clears_the_error_and_marks_the_field() {
     typed(&mut model, "Fix login", "");
     submit(&mut model);
     refused(&mut model, generation, JiraError::Unreachable);
-    press(
+    send(
         &mut model,
         Intent::SetCreateSummary {
             text: " ".to_string(),
@@ -1203,7 +1196,7 @@ fn a_401_on_the_create_ends_the_session_like_every_other_401() {
 #[test]
 fn a_401_on_a_landing_or_types_read_ends_the_session() {
     let mut model = settled(&["A-1"]);
-    let generation = generation(&press(&mut model, Intent::OpenCreate));
+    let generation = generation(&send(&mut model, Intent::OpenCreate));
 
     answer_landing(
         &mut model,
@@ -1220,7 +1213,7 @@ fn the_dialog_is_gone_after_a_sign_out() {
     let mut model = settled(&["A-1"]);
     ready(&mut model);
 
-    press(&mut model, Intent::SignOut);
+    send(&mut model, Intent::SignOut);
 
     assert!(!matches!(model.snapshot().screen, Screen::Main(_)));
     let _ = (

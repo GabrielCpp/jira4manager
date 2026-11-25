@@ -2,10 +2,10 @@ use jira_api::{CreateField, FieldError, JiraError, Person};
 use serde_json::{Value, json};
 
 use super::create::{
-    created, creates, field_row, open, open_in, press, read_of, refused, screen_of, sent_create,
-    submit, switch, typed, view,
+    created, creates, field_row, open, open_in, read_of, refused, screen_of, sent_create, submit,
+    switch, typed, view,
 };
-use super::settled;
+use super::{send, settled};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{CreateView, FieldControl, Intent};
@@ -96,11 +96,11 @@ fn read_in(cmds: &[Cmd]) -> Option<PickRead> {
 }
 
 pub(super) fn open_list(model: &mut AppModel, id: &str) -> Option<PickRead> {
-    read_in(&press(model, Intent::OpenCreateList { id: id.to_owned() }))
+    read_in(&send(model, Intent::OpenCreateList { id: id.to_owned() }))
 }
 
 fn search(model: &mut AppModel, text: &str) -> Option<PickRead> {
-    read_in(&press(
+    read_in(&send(
         model,
         Intent::SetCreateListSearch {
             text: text.to_owned(),
@@ -109,7 +109,7 @@ fn search(model: &mut AppModel, text: &str) -> Option<PickRead> {
 }
 
 pub(super) fn choose_row(model: &mut AppModel, token: &str) {
-    press(
+    send(
         model,
         Intent::ChooseCreateListRow {
             token: token.to_owned(),
@@ -378,7 +378,7 @@ fn a_multi_list_counts_what_is_ticked_clears_it_and_stays_open() {
         copy::list_search_label("Approvers")
     );
     assert_eq!(picked(&model, APPROVERS), "Omar Haddad, Ola");
-    press(&mut model, Intent::ClearCreateList);
+    send(&mut model, Intent::ClearCreateList);
     let after = list_of(&model);
     assert_eq!(after.footer.unwrap().text, copy::PICK_ONE_OR_MORE);
     assert_eq!(picked(&model, APPROVERS), "");
@@ -455,7 +455,7 @@ fn the_sprint_list_marks_the_active_sprint_and_says_when_there_is_no_scrum_board
     let list = list_of(&model);
     assert_eq!(labels_in(&model), [copy::BACKLOG, "Sprint 14", "Sprint 15"]);
     assert_eq!(list.rows[1].detail.as_deref(), Some(copy::ACTIVE_SPRINT));
-    press(&mut model, Intent::CloseCreateList);
+    send(&mut model, Intent::CloseCreateList);
     let read = open_list(&mut model, SPRINT).unwrap();
     answered(&mut model, &read, PickAnswer::NoBoard);
     assert_eq!(labels_in(&model), [copy::BACKLOG]);
@@ -498,7 +498,7 @@ fn a_failed_read_keeps_the_chosen_rows_and_try_again_reads_with_a_new_serial() {
     let read = open_list(&mut model, "labels").unwrap();
     answered(&mut model, &read, labels(&["bug"]));
     choose_row(&mut model, "bug");
-    press(&mut model, Intent::CloseCreateList);
+    send(&mut model, Intent::CloseCreateList);
     let read = open_list(&mut model, "labels").unwrap();
     answer(
         &mut model,
@@ -509,7 +509,7 @@ fn a_failed_read_keeps_the_chosen_rows_and_try_again_reads_with_a_new_serial() {
     assert_eq!(list.error.as_deref(), Some("Jira answered 403."));
     assert_eq!(labels_in(&model), ["bug"]);
     assert!(list.rows[0].chosen);
-    let again = read_in(&press(&mut model, Intent::RetryCreateList)).unwrap();
+    let again = read_in(&send(&mut model, Intent::RetryCreateList)).unwrap();
     assert!(again.serial > read.serial);
     let list = list_of(&model);
     assert!(list.loading && list.error.is_none());
@@ -527,7 +527,7 @@ fn an_answer_for_old_text_or_a_closed_list_is_dropped() {
     );
     let list = list_of(&model);
     assert!(list.loading && list.error.is_none());
-    press(&mut model, Intent::CloseCreateList);
+    send(&mut model, Intent::CloseCreateList);
     answered(&mut model, &second, labels(&["bug"]));
     assert!(view(&model).list.is_none());
     let reopened = open_list(&mut model, "labels").unwrap();
@@ -541,7 +541,7 @@ fn reopening_after_an_answer_reads_again() {
     let (mut model, _) = open(story());
     let read = open_list(&mut model, "assignee").unwrap();
     answered(&mut model, &read, people(&[]));
-    press(&mut model, Intent::CloseCreateList);
+    send(&mut model, Intent::CloseCreateList);
     let again = open_list(&mut model, "assignee").unwrap();
     assert!(again.serial > read.serial);
 }
@@ -568,19 +568,19 @@ fn fill_every_kind(model: &mut AppModel) {
         people(&[person("acc-omar", "Omar", None)]),
         "acc-omar",
     );
-    press(model, Intent::CloseCreateList);
+    send(model, Intent::CloseCreateList);
     pick(model, "labels", "", labels(&["bug", "backend"]), "bug");
     let read = search(model, "j4m-new").unwrap();
     answered(model, &read, labels(&[]));
     choose_row(model, NEW_LABEL_TOKEN);
-    press(model, Intent::CloseCreateList);
+    send(model, Intent::CloseCreateList);
     open_list(model, "components");
     choose_row(model, "63");
     choose_row(model, "62");
-    press(model, Intent::CloseCreateList);
+    send(model, Intent::CloseCreateList);
     open_list(model, "fixVersions");
     choose_row(model, "72");
-    press(model, Intent::CloseCreateList);
+    send(model, Intent::CloseCreateList);
     pick(model, "parent", "", epics(), "CASE-3");
     pick(model, SPRINT, "", sprints(), "15");
 }
@@ -678,7 +678,7 @@ fn a_people_set_emptied_after_a_default_sends_an_empty_list_and_an_untouched_def
         field
     }]));
     open_list(&mut model, APPROVERS);
-    press(&mut model, Intent::ClearCreateList);
+    send(&mut model, Intent::ClearCreateList);
     let values = body(&mut model);
     assert_eq!(value(&values, APPROVERS), Some(&json!([])));
 }
@@ -808,7 +808,7 @@ fn the_landing_line_follows_the_sprint_the_moment_it_is_chosen_and_the_backlog_o
 fn nothing_is_removed_while_a_screen_loads_or_after_it_failed() {
     let (mut model, generation) = open(story());
     fill_every_kind(&mut model);
-    let (_, read) = read_of(&press(
+    let (_, read) = read_of(&send(
         &mut model,
         Intent::ChooseCreateType { id: "2".to_owned() },
     ));
@@ -839,7 +839,7 @@ fn while_a_create_is_in_flight_no_list_opens_and_a_refusal_keeps_every_pick_for_
     let first = body(&mut model);
     assert_eq!(open_list(&mut model, "assignee"), None);
     assert!(view(&model).list.is_none());
-    press(&mut model, Intent::ClearCreateList);
+    send(&mut model, Intent::ClearCreateList);
     assert_eq!(picked(&model, "labels"), "bug, j4m-new");
     refused(
         &mut model,
@@ -892,7 +892,7 @@ fn a_create_into_the_backlog_toasts_the_plain_text_and_shows_no_assignee() {
 fn closing_the_dialog_drops_every_pick_and_a_new_one_starts_at_the_defaults() {
     let (mut model, _) = open(story());
     fill_every_kind(&mut model);
-    press(&mut model, Intent::CloseCreate);
+    send(&mut model, Intent::CloseCreate);
     assert!(model.create.is_none());
     let (model, _) = open(story());
     assert_eq!(picked(&model, "assignee"), copy::UNASSIGNED);
@@ -917,7 +917,7 @@ fn an_unreachable_sprint_read_shows_the_error_with_the_clearing_row_and_the_chos
 #[test]
 fn a_filter_hiding_a_create_into_a_sprint_adds_the_hidden_sentence_after_the_sprint_toast() {
     let mut model = settled(&["A-1"]);
-    press(
+    send(
         &mut model,
         Intent::SetFilterText {
             text: "A-1".to_owned(),
@@ -971,6 +971,6 @@ fn a_new_label_ticked_from_its_create_row_keeps_the_highlight_on_its_own_row() {
         .map(|row| row.label)
         .collect();
     assert_eq!(highlighted, ["Bug"]);
-    press(&mut model, Intent::ChooseCreateListHighlight);
+    send(&mut model, Intent::ChooseCreateListHighlight);
     assert_eq!(picked(&model, "labels"), "");
 }
