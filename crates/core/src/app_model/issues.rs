@@ -140,10 +140,16 @@ impl AppModel {
     }
 
     fn retry_done(&mut self) -> Vec<Cmd> {
+        let asks_again = self
+            .listing()
+            .is_some_and(|(_, memory)| !memory.done_loaded);
+        if asks_again {
+            self.filters.pinned.clear();
+        }
         let Some((listing, memory)) = self.listing() else {
             return Vec::new();
         };
-        if !memory.done_loaded {
+        if asks_again {
             memory.show_done = ShowDone::Pending;
         }
         if listing.open_busy() {
@@ -551,12 +557,16 @@ impl AppModel {
         if self.place != Place::Main {
             return Vec::new();
         }
+        let listed = self
+            .listing()
+            .is_some_and(|(listing, memory)| !listing.is_skeleton(memory));
+        if !listed {
+            return Vec::new();
+        }
+        self.filters.pinned.clear();
         let Some((listing, memory)) = self.listing() else {
             return Vec::new();
         };
-        if listing.is_skeleton(memory) {
-            return Vec::new();
-        }
         let busy = listing.open_busy();
         let mut stop_done = false;
         let mut turned_on = false;
@@ -955,6 +965,12 @@ impl AppModel {
             self.filters
                 .matches_with(&self.shown_row(&row), needle.as_deref())
         })
+    }
+
+    pub(super) fn pin_listed(&mut self, key: &str, listed: bool) {
+        if listed {
+            self.filters.pinned.insert(key.to_owned());
+        }
     }
 
     fn visible_groups<'a>(&self, memory: &'a ProjectMemory) -> Vec<Group<'a>> {

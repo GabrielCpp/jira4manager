@@ -309,12 +309,6 @@ impl AppModel {
         }]
     }
 
-    fn pin_listed(&mut self, key: &str, listed: bool) {
-        if listed {
-            self.filters.pinned.insert(key.to_owned());
-        }
-    }
-
     fn input_of(&mut self, key: &str, id: &str) -> Option<&mut PropertyInput> {
         match &mut self.pane_on(key)?.control {
             Some(PaneControl::Input(input)) if input.field == id => Some(input),

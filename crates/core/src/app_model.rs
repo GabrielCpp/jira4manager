@@ -19,9 +19,9 @@ use crate::snapshot::{
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, ReadState};
-use crate::state::filters::{Filters, Selection};
+use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{IssuesLoad, ProjectMemory, ShowDone};
+use crate::state::issues::{IssuesLoad, ProjectMemory};
 use crate::state::messages::Messages;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
@@ -584,9 +584,9 @@ impl AppModel {
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
-        let selection = self.filter_selection();
+        let selection = self.filters.selection();
         let mut cmds = self.apply(msg);
-        if selection != self.filter_selection() {
+        if selection != self.filters.selection() {
             self.filters.pinned.clear();
         }
         self.retain_highlight();
@@ -720,17 +720,6 @@ impl AppModel {
             } => self.property_read(epoch, &key, &field, result),
             _ => Vec::new(),
         }
-    }
-
-    fn filter_selection(&self) -> (Selection, Option<ShowDone>) {
-        let shown = self
-            .current
-            .as_ref()
-            .and_then(|project| self.memories.get(project));
-        (
-            self.filters.selection(),
-            shown.map(|memory| memory.show_done),
-        )
     }
 
     fn next_generation(&mut self) -> u64 {

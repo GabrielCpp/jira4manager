@@ -6,10 +6,10 @@ use serde_json::{Map, Value, json};
 
 use super::pills::tick;
 use super::{
-    answer, detail, groups, later, main, opened, page, paged, pane, request, row, select,
-    select_issue, send,
+    Shown, answer, detail, done_cmd, groups, later, main, opened, page, paged, pane, request, row,
+    select, select_issue, send, toggle,
 };
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, PickOwner};
+use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, PageRequest, PickOwner};
 use crate::copy;
 use crate::snapshot::{
     ContentControl, EpicChip, Intent, LineKind, ListView, MessageView, PaneBody, PickerView,
@@ -2545,4 +2545,141 @@ fn a_list_refresh_drops_a_row_that_no_longer_matches() {
     assert_eq!(row_keys(&model), [OTHER, KEY]);
     assert_eq!(row_of(&model, KEY).assignee.as_deref(), Some("Ana"));
     assert!(model.filters.pinned.is_empty());
+}
+
+fn retitle(model: &mut AppModel, text: &str) {
+    send(
+        model,
+        Intent::StartTitleEdit {
+            key: KEY.to_owned(),
+        },
+    );
+    send(
+        model,
+        Intent::SubmitTitle {
+            key: KEY.to_owned(),
+            text: text.to_owned(),
+        },
+    );
+}
+
+fn title_sent(model: &mut AppModel, result: Result<(), JiraError>) {
+    model.update(Msg::TitleSent {
+        epoch: model.epoch,
+        key: KEY.to_owned(),
+        result,
+    });
+}
+
+fn listed_keys(model: &AppModel) -> Vec<String> {
+    match super::shown(model).1 {
+        Shown::Groups { .. } => row_keys(model),
+        _ => Vec::new(),
+    }
+}
+
+fn filtered_on_the_title() -> AppModel {
+    let mut model = ready();
+    let title = row_of(&model, KEY).summary;
+    send(&mut model, Intent::SetFilterText { text: title });
+    assert!(row_keys(&model).contains(&KEY.to_owned()));
+    model
+}
+
+#[test]
+fn a_retitled_row_stays_until_the_filter_changes() {
+    let mut model = filtered_on_the_title();
+
+    retitle(&mut model, "Renamed");
+    assert!(row_of(&model, KEY).saving);
+    title_sent(&mut model, Ok(()));
+    model.update(Msg::TitleRead {
+        epoch: model.epoch,
+        key: KEY.to_owned(),
+        result: Ok(IssueSummary {
+            key: KEY.to_owned(),
+            fields: SummaryFields {
+                summary: Some("Renamed".to_owned()),
+                updated: String::new(),
+            },
+        }),
+    });
+    assert_eq!(row_of(&model, KEY).summary, "Renamed");
+
+    let title = row_of(&model, KEY).summary;
+    send(
+        &mut model,
+        Intent::SetFilterText {
+            text: format!("{title} and more"),
+        },
+    );
+
+    assert_eq!(listed_keys(&model), Vec::<String>::new());
+}
+
+#[test]
+fn a_row_listed_by_its_pending_title_stays_after_a_refusal() {
+    let mut model = ready();
+    retitle(&mut model, "Renamed");
+    send(
+        &mut model,
+        Intent::SetFilterText {
+            text: "Renamed".to_owned(),
+        },
+    );
+    assert_eq!(row_keys(&model), [KEY]);
+
+    title_sent(&mut model, Err(server_error()));
+
+    assert_eq!(row_keys(&model), [KEY]);
+}
+
+fn edited_while_the_done_page_is_out() -> (AppModel, u64, PageRequest) {
+    let mut model = filtered_on_ana();
+    let (generation, request) = done_cmd(&toggle(&mut model));
+    assign(&mut model, "acc-ben", "Ben");
+    confirm(&mut model, "assignee", ben());
+    (model, generation, request)
+}
+
+#[test]
+fn an_edited_row_stays_when_the_done_issues_arrive_or_fail() {
+    for result in [
+        Ok(IssuesPage {
+            rows: Vec::new(),
+            next: None,
+        }),
+        Err(server_error()),
+    ] {
+        let (mut model, generation, request) = edited_while_the_done_page_is_out();
+
+        model.update(Msg::PageLoaded {
+            epoch: model.epoch,
+            project: "A".to_owned(),
+            generation,
+            request,
+            result,
+        });
+
+        assert_eq!(row_keys(&model), [KEY, OTHER]);
+    }
+}
+
+#[test]
+fn turning_show_done_off_or_retrying_it_drops_a_row_that_no_longer_matches() {
+    let (mut model, generation, request) = edited_while_the_done_page_is_out();
+    toggle(&mut model);
+    assert_eq!(row_keys(&model), [OTHER]);
+    drop((generation, request));
+
+    let (mut model, generation, request) = edited_while_the_done_page_is_out();
+    model.update(Msg::PageLoaded {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation,
+        request,
+        result: Err(server_error()),
+    });
+    send(&mut model, Intent::RetryIssues);
+    assert_eq!(row_keys(&model), [OTHER]);
 }
