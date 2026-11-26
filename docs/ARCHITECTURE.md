@@ -44,14 +44,19 @@ Fakes for the ports live behind the feature `test-support` of core.
 
 The create dialog lives in core as `CreateView`, and the app only draws it.
 A create is sent once and never retried, so a 429 or a timeout shows an error and the next press sends one new request.
-The answer holds only the new key, so core adds one row from that key and does not search again.
+The answer holds only the new key.
+For an issue, core adds one row from that key and does not search again.
+The footer line and the row rules below apply to an issue, and `## Epics` states how a new epic is listed.
 The kanban footer line names the first status of the chosen type in the order the read returns, never sorted, and only when that status has category `new`.
 When the first status has another category, the footer line is left out for that project and Create stays available.
 The row goes last in the group of the first status of the chosen type whose category is `new`.
 When no status has that category, no row is added, and the toast Open still works.
 The dialog reads the chosen type's create screen on open and on every choice, a return to a type read before included, and keeps no earlier answer.
 Only the latest read draws, and an answer or a failure of any other read is dropped.
-The field list leaves out Summary, Description, Issue Type and Project by field id, and Rank by `schema.custom`, never by name.
+The field list leaves out Summary, Description, Issue Type and Project by field id, and Rank and Epic Name by `schema.custom`, never by name.
+The Epic dialog offers no type choice and no footer line.
+It locks Parent and Sprint, because an epic create sends no field that places it on a board.
+A refused or failed create keeps the dialog open, with the error line and the Epic dialog's outcome line between the fields and the footer, so neither needs a scroll.
 Description follows the last answered screen and keeps its text while it is hidden.
 A 401 on the create ends the session, as the service decision `a-revoked-session-ends-in-the-app` says.
 The description is Markdown typed by the manager, and `adf::from_markdown` turns it into ADF.
@@ -253,6 +258,13 @@ A window 860 px wide or narrower hides the sidebar behind a menu button and lets
 Its rows drop the "n of m" text and its toolbar drops the count.
 A list narrower than 700 px draws each row on two lines, as every narrow window does.
 Closing the pane returns focus to the epic's row, scrolled into view when needed.
+New epic in the toolbar, the empty view's action and C open the Epic dialog once the types read has named a level 1 type.
+A created epic closes the dialog, and the app reads its row with `GET /rest/api/3/issue/{key}` before listing it.
+The row shows no children, sits in its status group by Jira's update time and reads "just now" under a minute old.
+Until that project's list is shown with no search out, core holds the row and merges it into the next search answer, so a search sent before the create cannot drop it.
+When the row read fails, the list refreshes instead.
+Focus returns to the control that opened the dialog.
+When that control is gone, focus goes to the new row, unless the manager moved focus first.
 
 ## Epic type discovery
 
