@@ -99,8 +99,12 @@ fn screen_ids(page: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
+        .map(id_in)
         .collect()
+}
+
+fn id_in(field: &Value) -> String {
+    field["fieldId"].as_str().unwrap().to_owned()
 }
 
 fn screen(world: &World, project: &str, name: &str) -> Vec<String> {
@@ -1553,10 +1557,7 @@ fn field_named(world: &World, project: &str, type_name: &str, name: &str) -> Val
 }
 
 fn id_of(world: &World, project: &str, type_name: &str, name: &str) -> String {
-    field_named(world, project, type_name, name)["fieldId"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    id_in(&field_named(world, project, type_name, name))
 }
 
 fn names_after(world: &World, project: &str, type_name: &str, name: &str) -> Vec<String> {
@@ -3402,28 +3403,11 @@ async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
     });
 }
 
-fn epic_screen(fake: &FakeJira, project: &str) -> Vec<Value> {
-    fake.with_world(|w| {
-        let id = type_id(w, project, "Epic");
-        body(w.create_fields(project, &id, None, Some(200)))["fields"]
-            .as_array()
-            .unwrap()
-            .clone()
-    })
-}
-
-fn listed_ids(fields: &[Value]) -> Vec<String> {
-    fields
-        .iter()
-        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
-        .collect()
-}
-
-fn required_ids(fields: &[Value]) -> Vec<String> {
-    fields
+fn required_ids(world: &World, project: &str, type_name: &str) -> Vec<String> {
+    screen_fields(world, project, type_name)
         .iter()
         .filter(|field| field["required"] == json!(true))
-        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
+        .map(id_in)
         .collect()
 }
 
@@ -3433,7 +3417,7 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
     let records = scenarios::epic_create_records(&fake);
     let name = records.epic_name_field.as_str();
 
-    let required = epic_screen(&fake, "EPN");
+    let required = fake.with_world(|w| screen_fields(w, "EPN", "Epic"));
     let named = required
         .iter()
         .find(|field| field["fieldId"] == json!(name))
@@ -3443,18 +3427,18 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
         named["schema"]["custom"],
         json!("com.pyxis.greenhopper.jira:gh-epic-label")
     );
-    let optional = epic_screen(&fake, "EPO");
-    assert!(listed_ids(&optional).contains(&name.to_owned()));
-    assert!(!required_ids(&optional).contains(&name.to_owned()));
+    let optional = fake.with_world(|w| screen(w, "EPO", "Epic"));
+    assert!(optional.contains(&name.to_owned()));
+    assert!(!fake.with_world(|w| required_ids(w, "EPO", "Epic").contains(&name.to_owned())));
     for project in ["CASE", "CASE1"] {
-        assert!(!listed_ids(&epic_screen(&fake, project)).contains(&name.to_owned()));
+        let ids = fake.with_world(|w| screen(w, project, "Epic"));
+        assert!(!ids.contains(&name.to_owned()));
     }
-    let without = listed_ids(&epic_screen(&fake, "EPD"));
+    let without = fake.with_world(|w| screen(w, "EPD", "Epic"));
     assert!(!without.contains(&"description".to_owned()));
     assert!(without.contains(&"priority".to_owned()));
-    let ordered = epic_screen(&fake, "EPR");
     assert_eq!(
-        listed_ids(&ordered),
+        fake.with_world(|w| screen(w, "EPR", "Epic")),
         [
             "summary",
             "issuetype",
@@ -3466,10 +3450,11 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
         ]
     );
     assert_eq!(
-        required_ids(&ordered),
+        fake.with_world(|w| required_ids(w, "EPR", "Epic")),
         ["summary", "issuetype", "project", "duedate"]
     );
-    assert!(required_ids(&epic_screen(&fake, "OPS")).contains(&records.affected_service_field));
+    let ops = fake.with_world(|w| required_ids(w, "OPS", "Epic"));
+    assert!(ops.contains(&records.affected_service_field));
 }
 
 #[test]
@@ -3478,8 +3463,11 @@ fn the_served_ops_epic_screen_stays_without_the_added_record() {
     let recorded = FakeJira::mockup_world();
     let records = scenarios::epic_create_records(&recorded);
 
-    assert!(!listed_ids(&epic_screen(&served, "OPS")).contains(&records.affected_service_field));
-    assert!(listed_ids(&epic_screen(&recorded, "OPS")).contains(&records.affected_service_field));
+    let plain = served.with_world(|w| screen(w, "OPS", "Epic"));
+    let added = recorded.with_world(|w| screen(w, "OPS", "Epic"));
+
+    assert!(!plain.contains(&records.affected_service_field));
+    assert!(added.contains(&records.affected_service_field));
 }
 
 #[test]
@@ -3521,10 +3509,8 @@ fn a_saga_named_project_lists_a_level_one_saga_with_the_portal_epic_fields() {
         .map(|kind| kind["name"].as_str().unwrap())
         .collect();
     assert_eq!(level_one, ["Saga"]);
-    let id = fake.with_world(|w| type_id(w, "CASE1", "Saga"));
-    let screen = fake.with_world(|w| body(w.create_fields("CASE1", &id, None, Some(200))));
     assert_eq!(
-        listed_ids(screen["fields"].as_array().unwrap())[4..],
+        fake.with_world(|w| screen(w, "CASE1", "Saga"))[4..],
         ["priority", "assignee", "labels", "duedate"]
     );
 }
@@ -3534,7 +3520,7 @@ fn the_epic_create_scenario_applies_by_name() {
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "epic-create").unwrap();
 
-    assert_eq!(epic_screen(&fake, "EPR").len(), 7);
+    assert_eq!(fake.with_world(|w| screen(w, "EPR", "Epic")).len(), 7);
 }
 
 #[tokio::test]
