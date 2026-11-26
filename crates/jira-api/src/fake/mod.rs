@@ -66,10 +66,15 @@ pub enum Call {
     MoveToSprint,
     MoveToBacklog,
     SprintIssues,
+    SearchEpicRows,
+    SearchDoneEpics,
+    SearchProgress,
+    SearchChildren,
+    ListProjectIssueTypes,
 }
 
 impl Call {
-    pub const ALL: [Call; 24] = [
+    pub const ALL: [Call; 29] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -94,6 +99,11 @@ impl Call {
         Call::MoveToSprint,
         Call::MoveToBacklog,
         Call::SprintIssues,
+        Call::SearchEpicRows,
+        Call::SearchDoneEpics,
+        Call::SearchProgress,
+        Call::SearchChildren,
+        Call::ListProjectIssueTypes,
     ];
 }
 
@@ -523,6 +533,13 @@ impl JiraApi for FakeJira {
         Ok(offered.unwrap_or(page.items))
     }
 
+    async fn project_issue_types(&self, project_id: &str) -> Result<Vec<IssueType>, JiraError> {
+        self.typed(Call::ListProjectIssueTypes, project_id, "", |w| {
+            w.project_issue_types(Some(project_id))
+        })
+        .await
+    }
+
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
         self.typed(Call::ProjectStatuses, project_key, "", |w| {
             w.project_statuses(project_key)
@@ -640,14 +657,18 @@ impl JiraApi for FakeJira {
         let jql = query.jql();
         let fields: Vec<String> = query.fields().iter().map(|f| (*f).to_owned()).collect();
         let scripted = Arc::clone(&self.scripted);
-        let epics = matches!(query.scope, Scope::Epics | Scope::OpenEpics);
+        let unscripted = !matches!(query.scope, Scope::Open | Scope::DoneRecent);
         let call = match query.scope {
             Scope::Epics => Call::SearchEpics,
             Scope::OpenEpics => Call::SearchOpenEpics,
             Scope::Open | Scope::DoneRecent => Call::Search,
+            Scope::OpenEpicRows => Call::SearchEpicRows,
+            Scope::DoneEpicRows => Call::SearchDoneEpics,
+            Scope::Progress => Call::SearchProgress,
+            Scope::Children => Call::SearchChildren,
         };
         self.typed_with_token(call, &query.project_key, &jql, next_page_token, |w| {
-            let next = if epics {
+            let next = if unscripted {
                 None
             } else {
                 scripted

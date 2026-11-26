@@ -188,6 +188,10 @@ impl JiraApi for ExtendedJira {
         self.inner.creatable_types(project_key).await
     }
 
+    async fn project_issue_types(&self, project_id: &str) -> Result<Vec<IssueType>, JiraError> {
+        self.inner.project_issue_types(project_id).await
+    }
+
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError> {
         self.inner.project_statuses(project_key).await
     }

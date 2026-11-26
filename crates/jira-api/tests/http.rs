@@ -242,6 +242,7 @@ async fn search_page_posts_the_open_issues_jql() {
         .await;
     let query = IssueQuery {
         project_key: "CASE".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec!["10004".into(), "10005".into(), "10006".into()],
     };
@@ -276,6 +277,7 @@ async fn search_page_reads_the_parents_summary_and_status_category_when_jira_sen
         .await;
     let query = IssueQuery {
         project_key: "CASE".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec![],
     };
@@ -312,6 +314,7 @@ async fn search_page_keeps_a_parent_without_fields_as_its_key_alone() {
         .await;
     let query = IssueQuery {
         project_key: "CASE".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec![],
     };
@@ -333,6 +336,7 @@ async fn search_page_an_empty_last_page_does_not_continue() {
         .await;
     let query = IssueQuery {
         project_key: "OPS".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
@@ -1066,6 +1070,7 @@ async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
         .await;
     let query = IssueQuery {
         project_key: "CASE".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
@@ -1097,6 +1102,7 @@ async fn search_page_sends_the_token_with_the_same_jql_size_and_fields() {
         .await;
     let query = IssueQuery {
         project_key: "CASE".into(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: vec!["1".into()],
     };
@@ -1153,6 +1159,7 @@ async fn a_429_carries_its_wait_only_for_a_whole_number_of_seconds_up_to_30() {
             .await;
         let query = IssueQuery {
             project_key: "CASE".into(),
+            parents: vec![],
             scope: Scope::Open,
             type_ids: vec!["1".into()],
         };
@@ -2298,4 +2305,140 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
         assert_eq!(answer.unwrap_err(), JiraError::rate_limited(Some(2)));
     }
     assert_eq!(count(&server).await, 5);
+}
+
+#[tokio::test]
+async fn project_issue_types_sends_the_numeric_project_id_and_reads_the_levels() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issuetype/project"))
+        .and(query_param("projectId", "10000"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                fixture("configuration/project-issue-types.json")["company"].clone(),
+            ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server)
+        .project_issue_types("10000")
+        .await
+        .unwrap();
+
+    let levels: Vec<_> = types
+        .iter()
+        .map(|t| (t.id.as_str(), t.name.as_str(), t.hierarchy_level))
+        .collect();
+    assert_eq!(levels, [("3", "Task", Some(0)), ("10000", "Epic", Some(1))]);
+}
+
+#[tokio::test]
+async fn project_issue_types_reads_a_team_managed_answer_with_its_scope() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issuetype/project"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(fixture("configuration/project-issue-types.json")["team"].clone()),
+        )
+        .mount(&server)
+        .await;
+
+    let types = client_for(&server)
+        .project_issue_types("10001")
+        .await
+        .unwrap();
+
+    assert_eq!(types[0].name, "Saga");
+    assert_eq!(types[0].hierarchy_level, Some(1));
+}
+
+#[tokio::test]
+async fn project_issue_types_maps_a_refusal_to_jiras_message() {
+    for (status, text) in [
+        (400, "The projectId parameter is required."),
+        (404, "No project could be found with id '1'."),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/issuetype/project"))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"errorMessages": [text], "errors": {}})),
+            )
+            .mount(&server)
+            .await;
+
+        let error = client_for(&server)
+            .project_issue_types("1")
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.status_code(), Some(status));
+        assert!(matches!(
+            error,
+            JiraError::Status { ref messages, .. } if messages == &[text.to_owned()]
+        ));
+    }
+}
+
+#[tokio::test]
+async fn each_epics_view_search_posts_its_query_and_fields_and_passes_the_token() {
+    let epics = IssueQuery::new("CASE", &["10103".to_owned()], Scope::OpenEpicRows);
+    let done = IssueQuery::new("CASE", &["10103".to_owned()], Scope::DoneEpicRows);
+    let parents = ["CASE-1".to_owned(), "CASE-2".to_owned()];
+    let progress = IssueQuery::under("CASE", &parents, Scope::Progress);
+    let children = IssueQuery::under("CASE", &parents[..1], Scope::Children);
+    let cases = [
+        (
+            epics,
+            "project = CASE AND issuetype in (10103) AND statusCategory != Done ORDER BY updated DESC",
+            json!(["summary", "status", "assignee", "updated"]),
+        ),
+        (
+            done,
+            "project = CASE AND issuetype in (10103) AND statusCategory = Done ORDER BY updated DESC",
+            json!(["summary", "status", "assignee", "updated"]),
+        ),
+        (
+            progress,
+            "project = CASE AND parent in (CASE-1, CASE-2) ORDER BY updated DESC",
+            json!(["status", "parent"]),
+        ),
+        (
+            children,
+            "project = CASE AND parent = CASE-1 ORDER BY status ASC",
+            json!(["summary", "status", "issuetype", "assignee"]),
+        ),
+    ];
+    for (query, jql, fields) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/api/3/search/jql"))
+            .and(body_json(
+                json!({"jql": jql, "maxResults": 100, "fields": fields}),
+            ))
+            .respond_with(json_answer("issues/search-empty.json"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/rest/api/3/search/jql"))
+            .and(body_json(json!({
+                "jql": jql,
+                "maxResults": 100,
+                "fields": fields,
+                "nextPageToken": "next-1",
+            })))
+            .respond_with(json_answer("issues/search-empty.json"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let jira = client_for(&server);
+
+        jira.search_page(&query, None).await.unwrap();
+        jira.search_page(&query, Some("next-1")).await.unwrap();
+    }
 }

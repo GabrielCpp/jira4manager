@@ -21,7 +21,10 @@ pub use model::{
     ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage, Status, StatusCategory,
     StatusFields, SummaryFields, Transition, Transitions, TypeStatuses,
 };
-pub use port::{AssignableIn, EPIC_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, ROW_FIELDS, Scope};
+pub use port::{
+    AssignableIn, CHILD_FIELDS, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, PAGE_SIZE,
+    PROGRESS_FIELDS, ROW_FIELDS, Scope,
+};
 pub use time::{
     civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,
 };

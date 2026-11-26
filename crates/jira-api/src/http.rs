@@ -344,6 +344,14 @@ impl JiraApi for HttpJira {
         .await
     }
 
+    async fn project_issue_types(&self, project_id: &str) -> Result<Vec<IssueType>, JiraError> {
+        self.read(
+            "/rest/api/3/issuetype/project",
+            &[("projectId", project_id.to_owned())],
+        )
+        .await
+    }
+
     async fn create_fields(
         &self,
         project_key: &str,

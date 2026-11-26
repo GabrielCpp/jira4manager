@@ -12,6 +12,8 @@ pub const MANAGER_NAME: &str = "Ana Ruiz";
 pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
 
 const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
+const ISSUE_TYPE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issuetype";
+const MISSING_PROJECT_ID: &str = "The projectId parameter is required.";
 const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
 const MISSING_SPRINT: &str = "Sprint does not exist or you do not have permission to see it.";
@@ -828,6 +830,13 @@ fn seeded_sprints() -> Vec<SprintDef> {
 }
 
 #[derive(Debug, Clone, Default)]
+struct TypeQuirks {
+    level_one_name: Option<String>,
+    unlevelled: bool,
+    withheld_level_one: bool,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct World {
     pub projects: Vec<ProjectDef>,
     pub sprints: Vec<SprintDef>,
@@ -844,6 +853,7 @@ pub struct World {
     next_token: u64,
     tokens: BTreeMap<String, (String, usize)>,
     without_summary: BTreeSet<String>,
+    type_quirks: BTreeMap<String, TypeQuirks>,
 }
 
 fn text_of(value: &Value) -> Option<&str> {
@@ -1227,7 +1237,7 @@ impl World {
         let def = self.project(&issue.project)?;
         let value = match label {
             "summary" => json!(issue.summary),
-            "issuetype" => def.issue_type(&issue.issue_type),
+            "issuetype" => self.type_value(def, &issue.issue_type),
             "project" => def.value(),
             "description" => issue.description.clone().unwrap_or(Value::Null),
             "priority" => issue
@@ -1247,7 +1257,7 @@ impl World {
                     "fields": {
                         "summary": parent.summary,
                         "status": parent_def.status(&parent.status),
-                        "issuetype": parent_def.issue_type(&parent.issue_type),
+                        "issuetype": self.type_value(parent_def, &parent.issue_type),
                     },
                 })
             }
@@ -1349,10 +1359,20 @@ impl World {
         let def = self.project(key).ok_or_else(|| missing_project(key))?;
         let start = clamp(start_at, 0, usize::MAX);
         let size = clamp(max_results, DEFAULT_PAGE, 200);
+        let quirks = self.type_quirks.get(&def.key);
         let all: Vec<Value> = TYPES
             .iter()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
-            .map(|(name, _)| def.issue_type(name))
+            .filter(|(_, level)| *level != 1 || !quirks.is_some_and(|q| q.withheld_level_one))
+            .map(|(name, _)| {
+                let mut value = self.type_value(def, name);
+                if quirks.is_some_and(|q| q.unlevelled)
+                    && let Some(object) = value.as_object_mut()
+                {
+                    object.remove("hierarchyLevel");
+                }
+                value
+            })
             .collect();
         ok(json!({
             "issueTypes": paged(&all, start, size),
@@ -1360,6 +1380,73 @@ impl World {
             "maxResults": size,
             "total": all.len(),
         }))
+    }
+
+    fn type_value(&self, def: &ProjectDef, type_name: &str) -> Value {
+        let mut value = def.issue_type(type_name);
+        let renamed = self
+            .type_quirks
+            .get(&def.key)
+            .and_then(|quirks| quirks.level_one_name.as_ref())
+            .filter(|_| value["hierarchyLevel"] == 1);
+        if let Some(name) = renamed {
+            value["name"] = json!(name);
+        }
+        value
+    }
+
+    fn quirks(&mut self, project: &str) -> &mut TypeQuirks {
+        self.type_quirks.entry(project.to_owned()).or_default()
+    }
+
+    pub fn name_level_one(&mut self, project: &str, name: &str) {
+        self.quirks(project).level_one_name = Some(name.to_owned());
+    }
+
+    pub fn unlevel_creatable(&mut self, project: &str) {
+        self.quirks(project).unlevelled = true;
+    }
+
+    pub fn withhold_level_one(&mut self, project: &str) {
+        self.quirks(project).withheld_level_one = true;
+    }
+
+    pub fn project_issue_types(&self, id: Option<&str>) -> Outcome {
+        let id = id.ok_or_else(|| Refusal::new(400, MISSING_PROJECT_ID))?;
+        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Refusal::new(400, &format!("'{id}' is not a valid ID.")));
+        }
+        let def = self.projects.iter().find(|p| p.id() == id).ok_or_else(|| {
+            Refusal::new(404, &format!("No project could be found with id '{id}'."))
+        })?;
+        let types: Vec<Value> = TYPES
+            .iter()
+            .filter(|(_, level)| *level >= 0 || self.subtasks)
+            .map(|(name, _)| self.project_type(def, name))
+            .collect();
+        ok(Value::Array(types))
+    }
+
+    fn project_type(&self, def: &ProjectDef, type_name: &str) -> Value {
+        let value = self.type_value(def, type_name);
+        let id = value["id"].as_str().unwrap_or_default().to_owned();
+        let name = value["name"].clone();
+        let mut full = json!({
+            "self": format!("{ISSUE_TYPE_BASE_URL}/{id}"),
+            "id": id,
+            "description": "",
+            "iconUrl": format!("{ISSUE_TYPE_BASE_URL}/{id}/icon"),
+            "name": name,
+            "untranslatedName": name,
+            "subtask": value["subtask"],
+            "avatarId": 10_300,
+            "hierarchyLevel": value["hierarchyLevel"],
+        });
+        if def.simplified() {
+            full["entityId"] = json!(format!("00000000-0000-4000-8000-{id:0>12}"));
+            full["scope"] = json!({"type": "PROJECT", "project": {"id": def.id()}});
+        }
+        full
     }
 
     pub fn project_statuses(&self, key: &str) -> Outcome {
@@ -1376,7 +1463,7 @@ impl World {
             .map(|(name, level)| {
                 json!({
                     "id": def.type_id(name).unwrap_or_default(),
-                    "name": name,
+                    "name": self.type_value(def, name)["name"],
                     "subtask": *level < 0,
                     "statuses": statuses,
                 })

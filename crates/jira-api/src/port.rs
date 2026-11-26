@@ -22,6 +22,12 @@ pub const ROW_FIELDS: [&str; 8] = [
 
 pub const EPIC_FIELDS: [&str; 2] = ["summary", "status"];
 
+pub const EPIC_ROW_FIELDS: [&str; 4] = ["summary", "status", "assignee", "updated"];
+
+pub const PROGRESS_FIELDS: [&str; 2] = ["status", "parent"];
+
+pub const CHILD_FIELDS: [&str; 4] = ["summary", "status", "issuetype", "assignee"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignableIn<'a> {
     Project(&'a str),
@@ -34,12 +40,17 @@ pub enum Scope {
     DoneRecent,
     Epics,
     OpenEpics,
+    OpenEpicRows,
+    DoneEpicRows,
+    Progress,
+    Children,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueQuery {
     pub project_key: String,
     pub type_ids: Vec<String>,
+    pub parents: Vec<String>,
     pub scope: Scope,
 }
 
@@ -49,7 +60,25 @@ impl IssueQuery {
         Self {
             project_key: project_key.to_owned(),
             type_ids: type_ids.to_vec(),
+            parents: Vec::new(),
             scope,
+        }
+    }
+
+    #[must_use]
+    pub fn under(project_key: &str, parents: &[String], scope: Scope) -> Self {
+        Self {
+            project_key: project_key.to_owned(),
+            type_ids: Vec::new(),
+            parents: parents.to_vec(),
+            scope,
+        }
+    }
+
+    fn parent_clause(&self) -> String {
+        match self.parents.as_slice() {
+            [only] => format!("parent = {only}"),
+            many => format!("parent in ({})", many.join(", ")),
         }
     }
 
@@ -73,6 +102,16 @@ impl IssueQuery {
             ),
             Scope::Epics => format!("{head} ORDER BY updated DESC"),
             Scope::OpenEpics => format!("{head} AND statusCategory != Done ORDER BY key ASC"),
+            Scope::OpenEpicRows => {
+                format!("{head} AND statusCategory != Done ORDER BY updated DESC")
+            }
+            Scope::DoneEpicRows => {
+                format!("{head} AND statusCategory = Done ORDER BY updated DESC")
+            }
+            Scope::Progress => format!("{head} AND {} ORDER BY updated DESC", self.parent_clause()),
+            Scope::Children => {
+                format!("{head} AND {} ORDER BY status ASC", self.parent_clause())
+            }
         }
     }
 
@@ -81,6 +120,9 @@ impl IssueQuery {
         match self.scope {
             Scope::Open | Scope::DoneRecent => &ROW_FIELDS,
             Scope::Epics | Scope::OpenEpics => &EPIC_FIELDS,
+            Scope::OpenEpicRows | Scope::DoneEpicRows => &EPIC_ROW_FIELDS,
+            Scope::Progress => &PROGRESS_FIELDS,
+            Scope::Children => &CHILD_FIELDS,
         }
     }
 }
@@ -91,6 +133,7 @@ pub trait JiraApi: Send + Sync {
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError>;
     async fn creatable_types(&self, project_key: &str) -> Result<Vec<IssueType>, JiraError>;
     async fn project_statuses(&self, project_key: &str) -> Result<Vec<TypeStatuses>, JiraError>;
+    async fn project_issue_types(&self, project_id: &str) -> Result<Vec<IssueType>, JiraError>;
     async fn create_fields(
         &self,
         project_key: &str,
@@ -176,5 +219,53 @@ mod tests {
         assert_eq!(epics.fields(), ["summary", "status"]);
         assert_eq!(query(Scope::Open).fields(), ROW_FIELDS);
         assert_eq!(query(Scope::DoneRecent).fields(), ROW_FIELDS);
+    }
+
+    #[test]
+    fn the_epics_view_searches_ask_open_and_done_apart_by_change() {
+        assert_eq!(
+            query(Scope::OpenEpicRows).jql(),
+            "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY updated DESC"
+        );
+        assert_eq!(
+            query(Scope::DoneEpicRows).jql(),
+            "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done ORDER BY updated DESC"
+        );
+        assert_eq!(query(Scope::OpenEpicRows).fields(), &EPIC_ROW_FIELDS);
+        assert_eq!(query(Scope::DoneEpicRows).fields(), &EPIC_ROW_FIELDS);
+    }
+
+    #[test]
+    fn a_progress_search_names_one_parent_with_equals_and_several_with_in() {
+        let one = IssueQuery::under("CASE", &["CASE-1".to_owned()], Scope::Progress);
+        let two = IssueQuery::under(
+            "CASE",
+            &["CASE-1".to_owned(), "CASE-2".to_owned()],
+            Scope::Progress,
+        );
+
+        assert_eq!(
+            one.jql(),
+            "project = CASE AND parent = CASE-1 ORDER BY updated DESC"
+        );
+        assert_eq!(
+            two.jql(),
+            "project = CASE AND parent in (CASE-1, CASE-2) ORDER BY updated DESC"
+        );
+        assert_eq!(two.fields(), ["status", "parent"]);
+    }
+
+    #[test]
+    fn a_children_search_orders_by_status_and_asks_for_the_row_fields() {
+        let children = IssueQuery::under("CASE", &["CASE-1".to_owned()], Scope::Children);
+
+        assert_eq!(
+            children.jql(),
+            "project = CASE AND parent = CASE-1 ORDER BY status ASC"
+        );
+        assert_eq!(
+            children.fields(),
+            ["summary", "status", "issuetype", "assignee"]
+        );
     }
 }

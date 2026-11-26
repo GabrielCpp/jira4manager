@@ -1054,6 +1054,7 @@ async fn the_port_reads_the_world() {
         .search_page(
             &IssueQuery {
                 project_key: "CASE".to_owned(),
+                parents: vec![],
                 scope: Scope::Open,
                 type_ids: ids,
             },
@@ -1186,6 +1187,7 @@ fn open_query(fake: &FakeJira) -> IssueQuery {
     scenarios::with_open_issues(fake, "CASE", 250);
     IssueQuery {
         project_key: "CASE".to_owned(),
+        parents: vec![],
         scope: Scope::Open,
         type_ids: fake.with_world(|world| {
             body(world.creatable_types("CASE", None, None))["issueTypes"]
@@ -3299,4 +3301,79 @@ async fn the_port_moves_are_recorded_and_can_be_refused() {
             r#"{"issues":["CASE-1"]}"#.to_owned()
         )
     );
+}
+
+#[tokio::test]
+async fn a_renamed_level_one_type_shows_its_name_and_keeps_its_id() {
+    let fake = FakeJira::mockup_world();
+    let epic = scenarios::saga_project(&fake);
+
+    let types = fake.creatable_types("CASE1").await.unwrap();
+    let saga = types.iter().find(|t| t.hierarchy_level == Some(1)).unwrap();
+    let rows = fake
+        .search_page(
+            &IssueQuery::new("CASE1", std::slice::from_ref(&saga.id), Scope::OpenEpicRows),
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(saga.name, "Saga");
+    let mut keys: Vec<String> = rows.issues.into_iter().map(|row| row.key).collect();
+    keys.sort();
+    let mut expected = vec![epic.open, epic.with_children];
+    expected.sort();
+    assert_eq!(keys, expected);
+}
+
+#[tokio::test]
+async fn unlevelled_creatable_types_keep_their_levels_in_the_project_types() {
+    let fake = FakeJira::mockup_world();
+    scenarios::unlevelled_types(&fake, "CASE");
+
+    let creatable = fake.creatable_types("CASE").await.unwrap();
+    let levels = fake.project_issue_types("10000").await.unwrap();
+
+    assert!(creatable.iter().all(|t| t.hierarchy_level.is_none()));
+    assert_eq!(
+        levels
+            .iter()
+            .filter(|t| t.hierarchy_level == Some(1))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_withheld_level_one_type_is_still_a_type_of_the_project() {
+    let fake = FakeJira::mockup_world();
+    scenarios::no_epic_type(&fake, "CASE");
+
+    let creatable = fake.creatable_types("CASE").await.unwrap();
+    let all = fake.project_issue_types("10000").await.unwrap();
+
+    assert!(creatable.iter().all(|t| t.hierarchy_level != Some(1)));
+    assert!(all.iter().any(|t| t.hierarchy_level == Some(1)));
+}
+
+#[tokio::test]
+async fn the_epic_scenario_counts_a_foreign_child_out_of_its_project() {
+    let fake = FakeJira::mockup_world();
+    let epics = scenarios::epics_in_case(&fake);
+    let query = IssueQuery::under(
+        "CASE",
+        std::slice::from_ref(&epics.with_children),
+        Scope::Progress,
+    );
+
+    let page = fake.search_page(&query, None).await.unwrap();
+
+    let mut keys: Vec<String> = page.issues.iter().map(|row| row.key.clone()).collect();
+    keys.sort();
+    let mut expected = epics.children.to_vec();
+    expected.sort();
+    assert_eq!(keys, expected);
+    assert!(page.issues.iter().all(|row| {
+        row.fields.parent.as_ref().map(|p| p.key.as_str()) == Some(epics.with_children.as_str())
+    }));
 }

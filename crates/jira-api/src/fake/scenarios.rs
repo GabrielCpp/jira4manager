@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, generated_project};
+use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, World, generated_project};
 use super::{FakeJira, descriptions};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -484,6 +484,176 @@ fn issue<'a>(fake: &FakeJira, name: &str, arg: Option<&'a str>) -> Result<&'a st
         key,
         fake.with_world(|world| world.issue(key).is_some()),
     )
+}
+
+const SAGA: &str = "Saga";
+const DONE: &str = "Done";
+
+#[derive(Debug, Clone)]
+pub struct CaseEpics {
+    pub with_children: String,
+    pub childless: String,
+    pub to_do: String,
+    pub in_progress: String,
+    pub in_review: String,
+    pub done: [String; 2],
+    pub children: [String; 3],
+    pub standard: [String; 4],
+    pub other_project_epic: String,
+    pub foreign_child: String,
+}
+
+fn child(world: &mut World, project: &str, parent: &str, summary: &str, status: &str) -> String {
+    let key = world.add_issue(project, "Task", summary, status, "Medium");
+    if let Some(issue) = world.issue_mut(&key) {
+        issue.parent = Some(parent.to_owned());
+    }
+    key
+}
+
+fn epic(world: &mut World, project: &str, summary: &str, status: &str) -> String {
+    world.add_issue(project, "Epic", summary, status, "Medium")
+}
+
+#[must_use]
+pub fn epics_in_case(fake: &FakeJira) -> CaseEpics {
+    fake.with_world(|world| {
+        world.subtasks = true;
+        world.remove_project_issues("CASE");
+        world.remove_project_issues("OPS");
+        let done = [
+            epic(world, "CASE", "Fax retirement", DONE),
+            epic(world, "CASE", "Paper archive", DONE),
+        ];
+        let to_do = epic(world, "CASE", "Review queue", "To Do");
+        let in_progress = epic(world, "CASE", "Claims intake", "In Progress");
+        let in_review = epic(world, "CASE", "Audit trail", "In Review");
+        let childless = epic(world, "CASE", "Attachments", "To Do");
+        let with_children = epic(world, "CASE", "Intake form v3", "In Progress");
+        let children = [
+            child(world, "CASE", &with_children, "Look up a claimant", "To Do"),
+            child(
+                world,
+                "CASE",
+                &with_children,
+                "Write the checklist",
+                "In Progress",
+            ),
+            child(world, "CASE", &with_children, "Retire the fax intake", DONE),
+        ];
+        let standard = [
+            world.add_issue("CASE", "Bug", "Login fails on Safari", "To Do", "High"),
+            world.add_issue("CASE", "Story", "Show the audit trail", "To Do", "Medium"),
+            world.add_issue("CASE", "Task", "Archive closed cases", "To Do", "Low"),
+            child(world, "CASE", &children[0], "Draft a sub step", "To Do"),
+        ];
+        if let Some(issue) = world.issue_mut(&standard[3]) {
+            "Sub-task".clone_into(&mut issue.issue_type);
+        }
+        let other_project_epic = epic(world, "OPS", "Database failover", "To Do");
+        let foreign_child = child(
+            world,
+            "OPS",
+            &with_children,
+            "Rotate the intake keys",
+            "To Do",
+        );
+        CaseEpics {
+            with_children,
+            childless,
+            to_do,
+            in_progress,
+            in_review,
+            done,
+            children,
+            standard,
+            other_project_epic,
+            foreign_child,
+        }
+    })
+}
+
+#[must_use]
+pub fn epic_with_children(fake: &FakeJira, project: &str, count: usize) -> String {
+    fake.with_world(|world| {
+        let initial = world.initial_status(project);
+        let parent = epic(world, project, "Bulk migration", initial);
+        for at in 1..=count {
+            let status = if at % 4 == 0 { DONE } else { initial };
+            child(world, project, &parent, &format!("Child {at}"), status);
+        }
+        parent
+    })
+}
+
+#[must_use]
+pub fn open_epics(fake: &FakeJira, project: &str, count: usize) -> Vec<String> {
+    fake.with_world(|world| {
+        world.remove_project_issues(project);
+        let initial = world.initial_status(project);
+        (1..=count)
+            .map(|at| {
+                let parent = epic(world, project, &format!("Epic {at}"), initial);
+                let status = if at % 2 == 0 { DONE } else { initial };
+                child(world, project, &parent, &format!("Work for {at}"), status);
+                parent
+            })
+            .collect()
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct SagaEpics {
+    pub open: String,
+    pub done: String,
+    pub with_children: String,
+    pub story: String,
+}
+
+#[must_use]
+pub fn saga_project(fake: &FakeJira) -> SagaEpics {
+    fake.with_world(|world| {
+        world.name_level_one("CASE1", SAGA);
+        world.remove_project_issues("CASE1");
+        let done = epic(world, "CASE1", "Legacy portal", DONE);
+        let open = epic(world, "CASE1", "Status page", "To Do");
+        let with_children = epic(world, "CASE1", "Portal sign-in", "In Progress");
+        child(world, "CASE1", &with_children, "Reset a password", "To Do");
+        child(
+            world,
+            "CASE1",
+            &with_children,
+            "Remember a device",
+            "In Progress",
+        );
+        child(world, "CASE1", &with_children, "Time out", DONE);
+        let story = world.add_issue("CASE1", "Story", "Reassign a case", "To Do", "Medium");
+        SagaEpics {
+            open,
+            done,
+            with_children,
+            story,
+        }
+    })
+}
+
+pub fn no_epic_type(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| world.withhold_level_one(project));
+}
+
+pub fn unlevelled_types(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| world.unlevel_creatable(project));
+}
+
+#[must_use]
+pub fn second_project_epics(fake: &FakeJira) -> Vec<String> {
+    fake.with_world(|world| {
+        world.remove_project_issues("OPS");
+        ["Backups", "Databases"]
+            .iter()
+            .map(|name| epic(world, "OPS", name, "To Do"))
+            .collect()
+    })
 }
 
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {

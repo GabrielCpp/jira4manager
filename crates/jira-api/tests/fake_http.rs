@@ -755,3 +755,135 @@ async fn the_move_routes_and_the_software_sprint_list_answer_over_http() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_project_issue_types_of_a_company_managed_project_carry_their_levels() {
+    let (_, app) = app();
+
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issuetype/project?projectId=10000",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let items = body.as_array().unwrap();
+    let levels: Vec<(&str, i64)> = items
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap(),
+                t["hierarchyLevel"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(levels, [("Bug", 0), ("Story", 0), ("Task", 0), ("Epic", 1)]);
+    assert_eq!(items[0]["id"], json!("10100"));
+    assert_eq!(items[0].get("scope"), None);
+    assert_eq!(items[0].get("entityId"), None);
+}
+
+#[tokio::test]
+async fn the_project_issue_types_of_a_team_managed_project_name_their_project() {
+    let (_, app) = app();
+
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issuetype/project?projectId=10001",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body[0]["scope"],
+        json!({"type": "PROJECT", "project": {"id": "10001"}})
+    );
+    assert!(body[0]["entityId"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn project_issue_types_refuses_a_missing_a_lettered_and_an_unknown_id() {
+    let (_, app) = app();
+    for (uri, status, text) in [
+        (
+            "/rest/api/3/issuetype/project",
+            StatusCode::BAD_REQUEST,
+            "The projectId parameter is required.",
+        ),
+        (
+            "/rest/api/3/issuetype/project?projectId=abc",
+            StatusCode::BAD_REQUEST,
+            "'abc' is not a valid ID.",
+        ),
+        (
+            "/rest/api/3/issuetype/project?projectId=999999999",
+            StatusCode::NOT_FOUND,
+            "No project could be found with id '999999999'.",
+        ),
+    ] {
+        let (answered, body) = send(&app, "GET", uri, None).await;
+
+        assert_eq!(answered, status, "{uri}");
+        assert_eq!(body["errorMessages"], json!([text]), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn project_issue_types_refuses_another_token() {
+    let (_, app) = app();
+
+    let (status, text) = send_with(
+        &app,
+        Some(basic("another-token")),
+        "GET",
+        "/rest/api/3/issuetype/project?projectId=10000",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(text, "");
+}
+
+#[tokio::test]
+async fn each_search_shape_is_logged_under_its_own_call() {
+    let (fake, app) = app();
+    let head = "project = CASE AND issuetype in (10103)";
+    for jql in [
+        format!("{head} AND statusCategory != Done ORDER BY updated DESC"),
+        format!("{head} AND statusCategory = Done ORDER BY updated DESC"),
+        "project = CASE AND parent in (CASE-1) ORDER BY updated DESC".to_owned(),
+        "project = CASE AND parent = CASE-1 ORDER BY status ASC".to_owned(),
+        "project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC".to_owned(),
+        format!("{head} AND statusCategory != Done ORDER BY key ASC"),
+        format!("{head} ORDER BY updated DESC"),
+    ] {
+        let (status, _) = send(
+            &app,
+            "POST",
+            "/rest/api/3/search/jql",
+            Some(json!({"jql": jql})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{jql}");
+    }
+
+    let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
+
+    assert_eq!(
+        calls,
+        [
+            Call::SearchEpicRows,
+            Call::SearchDoneEpics,
+            Call::SearchProgress,
+            Call::SearchChildren,
+            Call::Search,
+            Call::SearchOpenEpics,
+            Call::SearchEpics,
+        ]
+    );
+}

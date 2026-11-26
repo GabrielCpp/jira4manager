@@ -165,6 +165,30 @@ fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
     })
 }
 
+fn search_call(text: &str) -> Call {
+    let by_parent =
+        jql::parse(text).is_ok_and(|query| query.filters.iter().any(|f| f.field == Field::Parent));
+    if by_parent {
+        return if text.ends_with("ORDER BY status ASC") {
+            Call::SearchChildren
+        } else {
+            Call::SearchProgress
+        };
+    }
+    if !text.contains("statusCategory") {
+        return Call::SearchEpics;
+    }
+    if text.ends_with("ORDER BY key ASC") {
+        Call::SearchOpenEpics
+    } else if !text.ends_with("ORDER BY updated DESC") {
+        Call::Search
+    } else if text.contains("statusCategory = Done") {
+        Call::SearchDoneEpics
+    } else {
+        Call::SearchEpicRows
+    }
+}
+
 fn project_of(text: &str) -> String {
     jql::parse(text)
         .ok()
@@ -229,6 +253,17 @@ async fn route(
                 Err(bad_payload())
             }
         }
+        ("GET", ["rest", "api", "3", "issuetype", "project"]) => {
+            let id = param(query, "projectId");
+            fake.run(
+                Some(Call::ListProjectIssueTypes),
+                id.unwrap_or_default(),
+                raw_query,
+                false,
+                |w| w.project_issue_types(id),
+            )
+            .await
+        }
         ("GET", ["rest", "api", "3", "project", key, "statuses"]) => {
             fake.run(Some(Call::ProjectStatuses), key, raw_query, false, |w| {
                 w.project_statuses(key)
@@ -270,15 +305,7 @@ async fn route(
                 Err(refusal) => return Some(Err(refusal)),
             };
             let target = project_of(&args.jql);
-            let call = if args.jql.contains("statusCategory") {
-                if args.jql.ends_with("ORDER BY key ASC") {
-                    Call::SearchOpenEpics
-                } else {
-                    Call::Search
-                }
-            } else {
-                Call::SearchEpics
-            };
+            let call = search_call(&args.jql);
             fake.run(Some(call), &target, &args.jql, false, |w| {
                 w.search(
                     &args.jql,

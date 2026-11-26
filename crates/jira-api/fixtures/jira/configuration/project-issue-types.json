@@ -1,0 +1,41 @@
+{
+  "company": [
+    {
+      "self": "https://your-domain.atlassian.net/rest/api/3/issuetype/3",
+      "id": "3",
+      "description": "A task that needs to be done.",
+      "iconUrl": "https://your-domain.atlassian.net/secure/viewavatar?size=xsmall&avatarId=10299&avatarType=issuetype",
+      "name": "Task",
+      "untranslatedName": "Task",
+      "subtask": false,
+      "avatarId": 10299,
+      "hierarchyLevel": 0
+    },
+    {
+      "self": "https://your-domain.atlassian.net/rest/api/3/issuetype/10000",
+      "id": "10000",
+      "description": "A big user story that needs to be broken down.",
+      "iconUrl": "https://your-domain.atlassian.net/images/icons/issuetypes/epic.svg",
+      "name": "Epic",
+      "untranslatedName": "Epic",
+      "subtask": false,
+      "avatarId": 10300,
+      "hierarchyLevel": 1
+    }
+  ],
+  "team": [
+    {
+      "self": "https://your-domain.atlassian.net/rest/api/3/issuetype/10105",
+      "id": "10105",
+      "description": "",
+      "iconUrl": "https://your-domain.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10315?size=medium",
+      "name": "Saga",
+      "untranslatedName": "Saga",
+      "subtask": false,
+      "avatarId": 10315,
+      "entityId": "9d7dd6f7-e8b6-4247-954b-7b2c9b2a5ba2",
+      "hierarchyLevel": 1,
+      "scope": {"type": "PROJECT", "project": {"id": "10001"}}
+    }
+  ]
+}
