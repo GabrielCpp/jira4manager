@@ -5,12 +5,13 @@ use gpui::{
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::issues_toolbar::CountControls;
+use crate::views::list_states::{self, Failure, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{issue_filters, issues_toolbar, send};
 use crate::widgets::{button, focus_ring, note, region, ring_color, select};
@@ -73,26 +74,15 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
     else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    if *cap_notice {
-        out.push(Entry::Cap);
-    }
-    if let Some(message) = banner {
-        out.push(Entry::Banner(message.clone()));
-    }
-    out.extend(
-        issue_groups::entries(
-            groups
-                .iter()
-                .map(|group| (&group.head, group.rows.as_slice())),
-        )
-        .into_iter()
-        .map(|entry| Entry::Group(Box::new(entry))),
-    );
-    if *loading_more {
-        out.push(Entry::More);
-    }
-    out
+    let banner = banner.clone().map(Entry::Banner);
+    issue_groups::listed(
+        cap_notice.then_some(Entry::Cap).into_iter().chain(banner),
+        groups
+            .iter()
+            .map(|group| (&group.head, group.rows.as_slice())),
+        Entry::Group,
+        loading_more.then_some(Entry::More),
+    )
 }
 
 #[must_use]
@@ -226,7 +216,13 @@ pub fn render(
             }
         }
         IssuesState::Failed(message) => {
-            list = failure(list, message, handle, cx);
+            let failed = Failure {
+                prefix: "issues",
+                heading: copy::ISSUES_FAILED,
+                line: message,
+                retry: Intent::RetryIssues,
+            };
+            list = list_states::failure(list, failed, handle, cx);
         }
     }
     let ring = controls.list_focused.then(|| focus_ring(ring_color(cx)));
@@ -247,56 +243,8 @@ pub fn render(
 }
 
 fn banner_line(message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
-    region("issues-banner", message, Role::Alert)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .border_1()
-        .border_color(cx.theme().danger)
-        .rounded_md()
-        .text_color(cx.theme().foreground)
-        .child(message.to_owned())
-        .child(
-            button("issues-retry", strings::TRY_AGAIN).on_click(send(handle, Intent::RetryIssues)),
-        )
-}
-
-fn glyph(mark: &'static str, color: gpui::Hsla) -> Div {
-    div()
-        .w(px(28.))
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(color)
-        .text_color(color)
-        .child(mark)
-}
-
-fn placeholders(cx: &App) -> Div {
-    let mut bars = v_flex().gap_1();
-    for _ in 0..9 {
-        bars = bars.child(
-            h_flex()
-                .h(px(32.))
-                .px_2()
-                .gap_3()
-                .items_center()
-                .child(
-                    div()
-                        .w(px(90.))
-                        .h(px(10.))
-                        .rounded_sm()
-                        .bg(cx.theme().muted),
-                )
-                .child(div().flex_1().h(px(10.)).rounded_sm().bg(cx.theme().muted)),
-        );
-    }
-    bars
+    let retry = retry_button("issues", Intent::RetryIssues, handle);
+    list_states::banner("issues-banner", message, retry, cx)
 }
 
 fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
@@ -331,26 +279,4 @@ fn no_match(line: &str, pending: &Pending, handle: &Rc<CoreHandle>, cx: &App) ->
             button("issues-no-match-clear", copy::CLEAR_FILTERS)
                 .on_click(issue_filters::clear_and_focus(handle, pending)),
         )
-}
-
-fn failure(list: Stateful<Div>, line: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
-    let label = format!("{}. {line}", copy::ISSUES_FAILED);
-    let alert = region("issues-error", &label, Role::Alert)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .py_6()
-        .child(glyph("!", cx.theme().danger))
-        .child(
-            note("issues-error-heading", Role::Heading, copy::ISSUES_FAILED)
-                .text_color(cx.theme().foreground),
-        )
-        .child(
-            note("issues-error-line", Role::Paragraph, line)
-                .text_color(cx.theme().muted_foreground),
-        );
-    list.child(alert).child(
-        button("issues-retry", strings::TRY_AGAIN).on_click(send(handle, Intent::RetryIssues)),
-    )
 }

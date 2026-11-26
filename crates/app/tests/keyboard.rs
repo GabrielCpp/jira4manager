@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use gpui::TestAppContext;
+use gpui::{Role, TestAppContext};
 use j4m_core::test_support::jira_with_open_issues;
 use support::Ui;
 
@@ -13,11 +13,11 @@ fn ids(items: &[&str]) -> Vec<Option<String>> {
 #[gpui::test]
 fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
-    let mut expected: Vec<String> = ui
-        .projects()
-        .into_iter()
-        .map(|key| format!("project-{key}"))
-        .collect();
+    let mut expected = ui.ids_of("sidebar", Role::ListItem);
+    assert_eq!(
+        expected[..3],
+        ["project-CASE", "project-CASE-issues", "project-CASE-epics"]
+    );
     expected.push("sign-out".to_string());
     expected.push("issues-show-done".to_string());
     expected.push("issues-new-issue".to_string());

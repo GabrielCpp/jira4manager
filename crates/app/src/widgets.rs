@@ -628,6 +628,11 @@ impl RenderOnce for Row {
 const ACCENT: u32 = 0x007c_6cf0;
 
 #[must_use]
+pub fn accent_color() -> Hsla {
+    gpui::rgb(ACCENT).into()
+}
+
+#[must_use]
 pub fn selected_tint(cx: &App) -> Hsla {
     if cx.theme().is_dark() {
         gpui::rgb(0x0024_242b).into()
@@ -653,7 +658,7 @@ fn accent_bar() -> Div {
         .bottom_0()
         .left_0()
         .w(px(2.))
-        .bg(gpui::rgb(ACCENT))
+        .bg(accent_color())
 }
 
 #[must_use]

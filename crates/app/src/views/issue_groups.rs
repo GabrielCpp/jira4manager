@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
@@ -21,7 +21,7 @@ pub enum Entry<R = RowView> {
 }
 
 #[must_use]
-pub fn entries<'a, R: Clone + 'a>(
+fn entries<'a, R: Clone + 'a>(
     groups: impl IntoIterator<Item = (&'a GroupHead, &'a [R])>,
 ) -> Vec<Entry<R>> {
     let mut out = Vec::new();
@@ -33,6 +33,23 @@ pub fn entries<'a, R: Clone + 'a>(
         out.extend(rows.iter().cloned().map(Entry::Row));
     }
     out
+}
+
+pub fn listed<'a, R: Clone + 'a, E>(
+    before: impl IntoIterator<Item = E>,
+    groups: impl IntoIterator<Item = (&'a GroupHead, &'a [R])>,
+    wrap: fn(Box<Entry<R>>) -> E,
+    after: impl IntoIterator<Item = E>,
+) -> Vec<E> {
+    before
+        .into_iter()
+        .chain(
+            entries(groups)
+                .into_iter()
+                .map(|entry| wrap(Box::new(entry))),
+        )
+        .chain(after)
+        .collect()
 }
 
 pub fn render(
@@ -93,7 +110,11 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                         .w(px(14.))
                         .child(glyph),
                 )
-                .child(icon(head, cx))
+                .child(category_icon(
+                    &format!("{}-icon", head.id),
+                    head.category,
+                    cx,
+                ))
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -107,17 +128,17 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
         )
 }
 
-fn icon(head: &GroupHead, cx: &App) -> impl IntoElement {
-    let id = format!("{}-icon", head.id);
-    let label = copy::category_label(head.category);
+pub fn category_icon(id: &str, category: Category, cx: &App) -> Stateful<Div> {
+    let label = copy::category_label(category);
     let theme = cx.theme();
-    let base = region(&id, label, Role::Status)
+    let base = region(id, label, Role::Status)
         .w(px(18.))
         .h(px(18.))
         .flex()
+        .flex_none()
         .items_center()
         .justify_center();
-    match head.category {
+    match category {
         Category::InProgress => base.text_color(theme.foreground).child("◐"),
         Category::ToDo => base.text_color(theme.foreground).child("○"),
         Category::Unknown => base.text_color(theme.muted_foreground).child("◌"),
@@ -130,7 +151,7 @@ fn icon(head: &GroupHead, cx: &App) -> impl IntoElement {
     }
 }
 
-fn chip(id: &str, text: &str, cx: &App) -> gpui::Stateful<Div> {
+fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
     widgets::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
 }
 

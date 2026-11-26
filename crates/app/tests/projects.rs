@@ -376,7 +376,9 @@ fn projects_the_current_mark_moves_on_select(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn projects_a_row_is_flat_and_switches_the_project(cx: &mut TestAppContext) {
+fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_project(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::signed_in(cx);
     let nodes: Vec<(String, Role)> = ui
         .within("sidebar")
@@ -388,7 +390,16 @@ fn projects_a_row_is_flat_and_switches_the_project(cx: &mut TestAppContext) {
         .filter(|(_, role)| *role == Role::ListItem)
         .map(|(id, _)| id.as_str())
         .collect();
-    assert_eq!(rows, ["project-CASE", "project-CASE1", "project-OPS"]);
+    assert_eq!(
+        rows,
+        [
+            "project-CASE",
+            "project-CASE-issues",
+            "project-CASE-epics",
+            "project-CASE1",
+            "project-OPS"
+        ]
+    );
     for (id, _) in &nodes {
         assert!(
             id.starts_with("project-") || ["sidebar-list", "sign-out"].contains(&id.as_str()),
@@ -400,12 +411,10 @@ fn projects_a_row_is_flat_and_switches_the_project(cx: &mut TestAppContext) {
         .into_iter()
         .map(|node| node.label)
         .collect();
-    for word in ["Issues", "Epics", "Board"] {
-        assert!(
-            !labels.iter().any(|label| label == word),
-            "{word} in the sidebar"
-        );
-    }
+    assert!(
+        !labels.iter().any(|label| label == "Board"),
+        "Board in the sidebar"
+    );
     ui.click("project-OPS");
     ui.only_issues_of("OPS");
 }
@@ -562,7 +571,7 @@ fn projects_a_switch_sends_no_write_and_leaves_the_token_where_it_was(cx: &mut T
 #[gpui::test]
 fn projects_rows_and_try_again_carry_a_role_a_label_and_an_id(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
-    let rows = ui.by_role("sidebar", Role::ListItem);
+    let rows = ui.project_rows();
     assert_eq!(rows.len(), 3);
     for (node, label) in
         rows.iter()

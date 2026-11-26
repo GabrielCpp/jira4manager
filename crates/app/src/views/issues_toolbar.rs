@@ -7,13 +7,13 @@ use gpui::{
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
-use j4m_core::snapshot::{Indicator, ToolbarView};
+use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::value_pills::PillControls;
 use crate::views::{issue_filters, send};
-use crate::widgets::{button, focus_ring, region, ring_color};
+use crate::widgets::{Btn, button, focus_ring, region, ring_color};
 
 pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -32,12 +32,7 @@ pub fn render(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
-    let switch = button("issues-show-done", &toolbar.show_done.label)
-        .role(Role::Switch)
-        .selected(toolbar.show_done.on)
-        .disabled(!toolbar.show_done.enabled)
-        .pending(toolbar.show_done.pending)
-        .on_click(send(handle, Intent::ToggleShowDone));
+    let switch = show_done_toggle("issues-show-done", &toolbar.show_done, handle);
     let mut bar = h_flex()
         .flex_wrap()
         .gap_3()
@@ -63,6 +58,15 @@ pub fn render(
         handle,
         cx,
     ))
+}
+
+pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) -> Btn {
+    button(id, &toggle.label)
+        .role(Role::Switch)
+        .selected(toggle.on)
+        .disabled(!toggle.enabled)
+        .pending(toggle.pending)
+        .on_click(send(handle, Intent::ToggleShowDone))
 }
 
 fn count_stop(text: &str, count: &CountControls, cx: &App) -> impl IntoElement {
@@ -118,11 +122,24 @@ fn glyph(state: Indicator) -> Glyph {
 }
 
 fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
-    let text = match state {
-        Indicator::Refreshing => copy::REFRESHING,
+    let text = sync_text(state, copy::REFRESHING);
+    sync_mark("issues-indicator", text, state, cx)
+}
+
+fn sync_text(state: Indicator, refreshing: &'static str) -> &'static str {
+    match state {
+        Indicator::Refreshing => refreshing,
         Indicator::RefreshFailed => copy::REFRESH_FAILED,
         Indicator::Updated => copy::UPDATED_JUST_NOW,
-    };
+    }
+}
+
+pub fn refresh_status(state: Indicator, cx: &App) -> impl IntoElement {
+    let text = sync_text(state, copy::SYNC_REFRESHING);
+    sync_mark("refresh-status", text, state, cx)
+}
+
+fn sync_mark(id: &'static str, text: &'static str, state: Indicator, cx: &App) -> impl IntoElement {
     let color = cx.theme().muted_foreground;
     let glyph = match glyph(state) {
         Glyph::Spinner => Spinner::new()
@@ -132,8 +149,8 @@ fn indicator(state: Indicator, cx: &App) -> impl IntoElement {
         Glyph::Failed => div().child("!").into_any_element(),
         Glyph::Updated => div().child("✓").into_any_element(),
     };
-    region("issues-indicator", text, Role::Status)
-        .debug_selector(|| "issues-indicator".to_owned())
+    region(id, text, Role::Status)
+        .debug_selector(move || id.to_owned())
         .flex()
         .items_center()
         .gap_1()

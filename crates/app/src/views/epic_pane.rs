@@ -1,0 +1,265 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use j4m_core::snapshot::{ChildRowView, ChildrenView, EpicBody, EpicPaneView};
+use j4m_core::{CoreHandle, Intent, copy};
+
+use crate::views::description::{self, Reveal};
+use crate::views::detail_pane::{PANE_WIDTH, crumb_text};
+use crate::views::issue_groups::category_icon;
+use crate::views::list_states::loading;
+use crate::views::progress_bar::Look;
+use crate::views::{progress_bar, send};
+use crate::widgets::{
+    avatar, button, danger_text, focus_ring, note, region, region_of, ring_color,
+};
+use crate::{a11y, strings};
+
+const MIN_WIDTH: f32 = 240.;
+
+pub struct Controls<'a> {
+    pub focus: &'a FocusHandle,
+    pub focused: bool,
+    pub reveal: &'a Reveal,
+    pub narrow: bool,
+}
+
+fn tracked(
+    id: &str,
+    label: &str,
+    intent: Intent,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+) -> Div {
+    controls.reveal.track(
+        id.to_owned(),
+        button(id, label).on_click(send(handle, intent)),
+    )
+}
+
+fn header(pane: &EpicPaneView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+    let mut bar = h_flex().gap_2().p_3().items_center();
+    if controls.narrow {
+        bar = bar.child(
+            button("epic-pane-back", copy::BACK_TO_EPICS).on_click(send(handle, Intent::ClosePane)),
+        );
+    }
+    bar.child(
+        note("epic-crumb", Role::Label, &crumb_text(&pane.crumb))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(cx.theme().muted_foreground),
+    )
+    .child(button("epic-pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)))
+}
+
+fn sub_heading(id: &str, text: &str) -> Stateful<Div> {
+    note(id, Role::Heading, text).font_weight(gpui::FontWeight::SEMIBOLD)
+}
+
+fn body(pane: &EpicPaneView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    match &pane.body {
+        EpicBody::Loading => loading("epic-loading", strings::LOADING_EPIC, cx).into_any_element(),
+        EpicBody::Failed(line) => v_flex()
+            .gap_2()
+            .items_start()
+            .child(note("epic-pane-error", Role::Alert, line).text_color(danger_text(cx)))
+            .child(tracked(
+                "epic-pane-retry",
+                strings::TRY_AGAIN,
+                Intent::RetryEpic,
+                controls,
+                handle,
+            ))
+            .into_any_element(),
+        EpicBody::Shown(view) => v_flex()
+            .gap_2()
+            .child(sub_heading("epic-description-heading", copy::DESCRIPTION))
+            .child(description::render_view(
+                "epic-description",
+                view,
+                copy::NO_DESCRIPTION,
+                &pane.key,
+                controls.reveal,
+                handle,
+                cx,
+            ))
+            .into_any_element(),
+    }
+}
+
+fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
+    let id = format!("epic-child-{}", child.key);
+    let kind = child.issue_type.as_deref().unwrap_or_default();
+    let label = format!("{kind} {} {} {}", child.key, child.summary, child.status);
+    let quiet = cx.theme().muted_foreground;
+    let selector = id.clone();
+    region(&id, label.trim_start(), Role::ListItem)
+        .debug_selector(move || selector)
+        .flex()
+        .gap_2()
+        .items_center()
+        .py_1()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(
+            note(&format!("{id}-type"), Role::Label, kind)
+                .w(px(44.))
+                .flex_none()
+                .truncate()
+                .text_color(quiet),
+        )
+        .child(div().w(px(72.)).flex_none().child(child.key.clone()))
+        .child(category_icon(&format!("{id}-icon"), child.category, cx))
+        .child(
+            note(&format!("{id}-status"), Role::Label, &child.status)
+                .w(px(84.))
+                .flex_none()
+                .truncate()
+                .text_color(quiet),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(child.summary.clone()),
+        )
+        .child(avatar(
+            &format!("{id}-assignee"),
+            child.assignee.as_deref(),
+            copy::UNASSIGNED,
+            cx,
+        ))
+}
+
+fn children(
+    view: &ChildrenView,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Stateful<Div> {
+    let mut section = region("epic-children", copy::CHILD_ISSUES, Role::Group)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(sub_heading("epic-children-heading", copy::CHILD_ISSUES));
+    match view {
+        ChildrenView::Loading => {
+            section = section.child(loading(
+                "epic-children-loading",
+                strings::LOADING_CHILDREN,
+                cx,
+            ));
+        }
+        ChildrenView::Failed(line) => {
+            let text = format!("{}. {line}", copy::CHILDREN_FAILED);
+            section = section
+                .child(note("epic-children-error", Role::Alert, &text).text_color(danger_text(cx)))
+                .child(h_flex().child(tracked(
+                    "epic-children-retry",
+                    strings::TRY_AGAIN,
+                    Intent::RetryEpicChildren,
+                    controls,
+                    handle,
+                )));
+        }
+        ChildrenView::Empty(text) => {
+            section = section.child(
+                note("epic-children-empty", Role::Paragraph, text)
+                    .text_color(cx.theme().muted_foreground),
+            );
+        }
+        ChildrenView::Listed {
+            progress,
+            rows,
+            notice,
+        } => {
+            if let Some(progress) = progress {
+                let look = Look {
+                    counted_text: !controls.narrow,
+                    text: cx.theme().muted_foreground,
+                    text_width: None,
+                };
+                section = section.child(div().max_w(px(360.)).child(progress_bar::render(
+                    "epic-children",
+                    progress,
+                    &look,
+                    cx,
+                )));
+            }
+            if let Some(notice) = notice {
+                section = section.child(
+                    note("epic-children-notice", Role::Status, notice)
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
+            let mut list = region("epic-children-list", copy::CHILD_ISSUES, Role::List)
+                .flex()
+                .flex_col();
+            for child in rows {
+                list = list.child(child_row(child, cx));
+            }
+            section = section.child(list);
+        }
+    }
+    section
+}
+
+pub fn render(
+    pane: &EpicPaneView,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let _scope = a11y::enter("epic-pane");
+    let header = header(pane, controls, handle, cx);
+    let main = v_flex()
+        .gap_3()
+        .child(note("epic-summary", Role::Heading, &pane.summary).text_lg())
+        .child(body(pane, controls, handle, cx))
+        .child(children(&pane.children, controls, handle, cx));
+    let focus = controls.focus.clone().tab_stop(false);
+    let stored = focus.clone();
+    let panel = region(
+        "epic-pane",
+        &format!("{} {}", strings::EPIC_PANE, pane.key),
+        Role::Complementary,
+    )
+    .debug_selector(|| "epic-pane".to_owned())
+    .relative()
+    .track_focus(&focus);
+    a11y::update("epic-pane", |node| node.focus = Some(stored));
+    let panel = if controls.narrow {
+        panel.flex_1().min_w_0()
+    } else {
+        panel
+            .w(px(PANE_WIDTH))
+            .min_w(px(MIN_WIDTH))
+            .border_l_1()
+            .border_color(cx.theme().border)
+    };
+    panel
+        .h_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(
+            region_of(
+                main.flex_1().min_h_0().p_3(),
+                "epic-pane-main",
+                strings::PANE_EPIC_MAIN,
+                Role::Group,
+            )
+            .debug_selector(|| "epic-pane-main".to_owned())
+            .overflow_y_scroll()
+            .track_scroll(&controls.reveal.scroll),
+        )
+        .children(controls.focused.then(|| focus_ring(ring_color(cx))))
+}

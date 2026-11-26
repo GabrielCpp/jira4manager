@@ -492,6 +492,16 @@ impl Ui<'_> {
         self.redraw();
     }
 
+    pub fn scroll_epics_to(&mut self, item: usize) {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.epic_rows().scroll_to(gpui::ListOffset {
+                item_ix: item,
+                offset_in_item: gpui::px(0.),
+            });
+        });
+        self.redraw();
+    }
+
     pub fn groups(&mut self) -> Vec<String> {
         self.ids_of("issues", Role::Button)
             .into_iter()
@@ -548,15 +558,22 @@ impl Ui<'_> {
             .collect()
     }
 
-    pub fn projects(&mut self) -> Vec<String> {
-        self.ids_of("sidebar", Role::ListItem)
+    pub fn project_rows(&mut self) -> Vec<Node> {
+        self.by_role("sidebar", Role::ListItem)
             .into_iter()
-            .map(|id| id.trim_start_matches("project-").to_string())
+            .filter(|node| !node.id.ends_with("-issues") && !node.id.ends_with("-epics"))
+            .collect()
+    }
+
+    pub fn projects(&mut self) -> Vec<String> {
+        self.project_rows()
+            .into_iter()
+            .map(|node| node.id.trim_start_matches("project-").to_string())
             .collect()
     }
 
     pub fn current_projects(&mut self) -> Vec<String> {
-        self.by_role("sidebar", Role::ListItem)
+        self.project_rows()
             .into_iter()
             .filter(|node| node.selected)
             .map(|node| node.id.trim_start_matches("project-").to_string())
@@ -957,6 +974,38 @@ impl Ui<'_> {
         ui
     }
 
+    pub fn signed_in_to_epics<'c>(cx: &'c mut TestAppContext, jira: &FakeJira) -> Ui<'c> {
+        let mut ui = Ui::signed_in_with(cx, jira);
+        ui.show_epics("CASE");
+        ui
+    }
+
+    pub fn show_epics(&mut self, project: &str) {
+        self.click(&format!("project-{project}-epics"));
+    }
+
+    pub fn epic_rows(&mut self) -> Vec<String> {
+        self.ids_of("epics", Role::ListItem)
+            .into_iter()
+            .map(|id| id.trim_start_matches("epic-").to_string())
+            .collect()
+    }
+
+    pub fn selected_epics(&mut self) -> Vec<String> {
+        self.by_role("epics", Role::ListItem)
+            .into_iter()
+            .filter(|node| node.selected)
+            .map(|node| node.id.trim_start_matches("epic-").to_string())
+            .collect()
+    }
+
+    pub fn epic_groups(&mut self) -> Vec<String> {
+        self.ids_of("epics", Role::Button)
+            .into_iter()
+            .filter(|id| id.starts_with("group-"))
+            .collect()
+    }
+
     pub fn row_label(&mut self, key: &str) -> String {
         self.label(&format!("issue-{key}"))
     }
@@ -1015,7 +1064,10 @@ impl Ui<'_> {
     }
 
     pub fn project_labels(&mut self) -> Vec<String> {
-        self.labels_of("sidebar", Role::ListItem)
+        self.project_rows()
+            .into_iter()
+            .map(|node| node.label)
+            .collect()
     }
 
     pub fn ids_labelled(&mut self, label: &str) -> Vec<String> {

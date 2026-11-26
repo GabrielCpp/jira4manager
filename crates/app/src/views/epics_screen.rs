@@ -1,0 +1,179 @@
+use gpui::{Context, FocusHandle, ListAlignment, ListOffset, ListState, Pixels, Window, point, px};
+use j4m_core::snapshot::{MainView, ViewKind};
+
+use crate::a11y;
+use crate::views::description::Reveal;
+use crate::views::header::MENU_ID;
+use crate::views::{epics_list, issues_list, sidebar};
+
+pub const NARROW_MAX: f32 = 860.;
+const FOCUS_TRIES: u8 = 3;
+const PANE_PREFIXES: [&str; 4] = [
+    "epic-pane",
+    "epic-child-",
+    "epic-children",
+    "epic-description",
+];
+
+#[must_use]
+pub fn is_narrow(main: &MainView, width: Pixels) -> bool {
+    main.view == ViewKind::Epics && width <= px(NARROW_MAX)
+}
+
+fn shown_project(main: &MainView) -> Option<&str> {
+    main.epics.as_ref().map(|epics| epics.project_key.as_str())
+}
+
+fn selected_row(main: &MainView) -> Option<(String, usize)> {
+    main.epics.as_ref().and_then(epics_list::selected)
+}
+
+pub struct EpicsScreen {
+    pub rows: ListState,
+    pub pane_focus: FocusHandle,
+    pub reveal: Reveal,
+    nav_open: bool,
+    nav_due: bool,
+    highlighted: Option<String>,
+    pane_key: Option<String>,
+    returning: Option<(String, u8)>,
+    held: Option<String>,
+}
+
+impl EpicsScreen {
+    #[must_use]
+    pub fn new(pane_focus: FocusHandle) -> Self {
+        Self {
+            rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
+            pane_focus,
+            reveal: Reveal::default(),
+            nav_open: false,
+            nav_due: false,
+            highlighted: None,
+            pane_key: None,
+            returning: None,
+            held: None,
+        }
+    }
+
+    #[must_use]
+    pub fn nav_open(&self) -> bool {
+        self.nav_open
+    }
+
+    pub fn toggle_nav(&mut self) {
+        self.nav_open = !self.nav_open;
+        self.nav_due = self.nav_open;
+    }
+
+    pub fn close_nav(&mut self) {
+        self.nav_open = false;
+        self.nav_due = false;
+    }
+
+    pub fn dismiss_nav(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        self.close_nav();
+        a11y::focus(MENU_ID, window, cx);
+    }
+
+    pub fn apply(
+        &mut self,
+        before: Option<&MainView>,
+        after: Option<&MainView>,
+        held: Option<String>,
+    ) {
+        let pane_key = after
+            .and_then(|main| main.epic_pane.as_ref())
+            .map(|pane| pane.key.clone());
+        if pane_key != self.pane_key {
+            self.reveal.scroll.set_offset(point(px(0.), px(0.)));
+            self.pane_key = pane_key;
+        }
+        let Some(after) = after.filter(|main| main.view == ViewKind::Epics) else {
+            self.close_nav();
+            self.returning = None;
+            self.held = None;
+            return;
+        };
+        self.held = held;
+        let closed = before.is_some_and(|before| {
+            before.epic_pane.is_some()
+                && after.epic_pane.is_none()
+                && shown_project(before) == shown_project(after)
+        });
+        if closed {
+            self.returning = selected_row(after).map(|(key, _)| (key, FOCUS_TRIES));
+        } else if after.epic_pane.is_some() {
+            self.returning = None;
+        }
+        let selected = selected_row(after);
+        let key = selected.as_ref().map(|(key, _)| key.clone());
+        if key != self.highlighted {
+            if let Some((_, at)) = selected {
+                self.rows.scroll_to_reveal_item(at);
+            }
+            self.highlighted = key;
+        }
+    }
+
+    #[must_use]
+    pub fn needs_focus(&self, main: &MainView, narrow: bool) -> bool {
+        main.view == ViewKind::Epics
+            && (self.nav_due
+                || self.returning.is_some()
+                || self.held.is_some()
+                || (narrow && main.epic_pane.is_some()))
+    }
+
+    pub fn settle_focus<T: 'static>(
+        &mut self,
+        main: &MainView,
+        narrow: bool,
+        list_focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        if std::mem::take(&mut self.nav_due)
+            && let Some(project) = shown_project(main)
+        {
+            a11y::focus(&sidebar::view_id(project, main.view), window, cx);
+        }
+        let held = self.held.take();
+        if let Some((key, tries)) = self.returning.take() {
+            if a11y::focus(&epics_list::row_id(&key), window, cx) {
+                return;
+            }
+            match selected_row(main) {
+                Some((_, at)) if tries > 0 => {
+                    self.rows.scroll_to(ListOffset {
+                        item_ix: at.saturating_sub(1),
+                        offset_in_item: px(0.),
+                    });
+                    self.returning = Some((key, tries - 1));
+                    cx.notify();
+                }
+                _ => window.focus(list_focus, cx),
+            }
+            return;
+        }
+        if a11y::focused_id(window).is_some() || self.pane_focus.is_focused(window) {
+            return;
+        }
+        let pane_open = main.epic_pane.is_some();
+        if narrow && pane_open {
+            window.focus(&self.pane_focus, cx);
+            return;
+        }
+        let Some(held) = held else {
+            return;
+        };
+        if list_focus.is_focused(window) {
+            return;
+        }
+        if pane_open && PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)) {
+            window.focus(&self.pane_focus, cx);
+        } else {
+            window.focus(list_focus, cx);
+        }
+    }
+}

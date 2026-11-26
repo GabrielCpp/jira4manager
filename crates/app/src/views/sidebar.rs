@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
-use gpui::App;
-use gpui::{IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, Window, div};
 use gpui_component::{ActiveTheme as _, v_flex};
-use j4m_core::snapshot::ProjectsView;
+use j4m_core::snapshot::{ProjectsView, ViewKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::send;
@@ -12,12 +11,46 @@ use crate::{a11y, strings};
 
 pub const WIDTH: f32 = 240.;
 
-pub fn render(
-    projects: &ProjectsView,
-    signing_out: bool,
+pub type Chosen = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct Sidebar<'a> {
+    pub projects: &'a ProjectsView,
+    pub view: ViewKind,
+    pub signing_out: bool,
+    pub chosen: Option<Chosen>,
+}
+
+fn choose(
     handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+    chosen: Option<&Chosen>,
+    intent: Intent,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let send = send(handle, intent);
+    let chosen = chosen.map(Rc::clone);
+    move |window, cx| {
+        send(window, cx);
+        if let Some(chosen) = &chosen {
+            chosen(window, cx);
+        }
+    }
+}
+
+#[must_use]
+pub fn view_id(key: &str, view: ViewKind) -> String {
+    let name = match view {
+        ViewKind::Issues => "issues",
+        ViewKind::Epics => "epics",
+    };
+    format!("project-{key}-{name}")
+}
+
+pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+    let Sidebar {
+        projects,
+        view,
+        signing_out,
+        chosen,
+    } = sidebar;
     let _scope = a11y::enter("sidebar");
     let mut list = select("project-list", strings::PROJECT_LIST).gap_1();
     match projects {
@@ -34,8 +67,9 @@ pub fn render(
                 let label = format!("{} {}", entry.name, entry.key);
                 let item = row(&id, &label)
                     .selected(entry.current)
-                    .on_click(send(
+                    .on_click(choose(
                         handle,
+                        chosen.as_ref(),
                         Intent::SelectProject {
                             key: entry.key.clone(),
                         },
@@ -51,6 +85,22 @@ pub fn render(
                             .child(entry.key.clone()),
                     );
                 list = list.child(item);
+                if entry.current {
+                    for kind in ViewKind::ALL {
+                        let item = row(&view_id(&entry.key, kind), kind.name())
+                            .selected(kind == view)
+                            .on_click(choose(
+                                handle,
+                                chosen.as_ref(),
+                                Intent::ShowView { view: kind },
+                            ))
+                            .pl_6()
+                            .pr_2()
+                            .py_1()
+                            .child(kind.name());
+                        list = list.child(item);
+                    }
+                }
             }
         }
         ProjectsView::Failed(message) => {
@@ -86,6 +136,6 @@ pub fn render(
                     strings::SIGN_OUT
                 })
                 .disabled(signing_out)
-                .on_click(send(handle, Intent::SignOut)),
+                .on_click(choose(handle, chosen.as_ref(), Intent::SignOut)),
         )
 }

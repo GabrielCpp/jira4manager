@@ -28,7 +28,7 @@ pub struct PaneFields<'a> {
     pub properties: &'a PropertyControls,
 }
 
-fn crumb_text(crumb: &CrumbView) -> String {
+pub(super) fn crumb_text(crumb: &CrumbView) -> String {
     let mut parts = vec![crumb.project.as_str()];
     if let Some(kind) = &crumb.issue_type {
         parts.push(kind);

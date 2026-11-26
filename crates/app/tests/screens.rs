@@ -12,17 +12,20 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::views::description::palette;
+use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{
     danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
 };
-use j4m_core::snapshot::{IssuesState, Lead, PaneBody, PickerView, Screen, Tab};
+use j4m_core::snapshot::{
+    EpicsContent, IssuesState, Lead, PaneBody, PickerView, Screen, Tab, ViewKind,
+};
 use j4m_core::{Intent, Snapshot};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 32] = [
+const STATES: [&str; 46] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -55,6 +58,20 @@ const STATES: [&str; 32] = [
     "sprint-saving",
     "sprint-reread",
     "sprint-toast",
+    "epics-list",
+    "epics-loading",
+    "epics-empty-open",
+    "epics-empty-all",
+    "epics-no-type",
+    "epics-failed",
+    "epics-progress-loading",
+    "epics-progress-failed",
+    "epics-done-loading",
+    "epic-children",
+    "epic-children-loading",
+    "epic-no-children",
+    "epic-children-failed",
+    "epic-children-capped",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -300,6 +317,73 @@ fn move_sprint(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn epic_world(fake: &FakeJira, state: &str) {
+    match state {
+        "epics-empty-open" | "epics-empty-all" => {
+            fake.with_world(|world| world.remove_project_issues("CASE"));
+        }
+        "epics-no-type" => scenarios::no_epic_type(fake, "CASE"),
+        _ => {
+            let _ = scenarios::epics_in_case(fake);
+        }
+    }
+    match state {
+        "epics-failed" => fake.refuse_next(Call::SearchEpicRows, 503),
+        "epics-progress-failed" => fake.refuse_next(Call::SearchProgress, 503),
+        "epic-children-failed" => fake.refuse_next(Call::SearchChildren, 503),
+        "epic-children-capped" => {
+            let _ = scenarios::epic_with_children(fake, "CASE", 1200);
+        }
+        _ => {}
+    }
+}
+
+fn epic_named(snapshot: &Snapshot, summary: &str) -> String {
+    let Screen::Main(main) = &snapshot.screen else {
+        panic!("expected the main screen");
+    };
+    let Some(EpicsContent::Groups { groups, .. }) = main.epics.as_ref().map(|view| &view.content)
+    else {
+        panic!("expected the epic groups");
+    };
+    groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.summary == summary)
+        .unwrap()
+        .key
+        .clone()
+}
+
+fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
+    let loading = match state {
+        "epics-loading" => Some(rig.hold(Call::SearchEpicRows)),
+        "epics-progress-loading" => Some(rig.hold(Call::SearchProgress)),
+        _ => None,
+    };
+    rig.handle.send(Intent::ShowView {
+        view: ViewKind::Epics,
+    });
+    rig.quiet();
+    if matches!(state, "epics-empty-all" | "epics-done-loading") {
+        let held = (state == "epics-done-loading").then(|| rig.hold(Call::SearchDoneEpics));
+        rig.handle.send(Intent::ToggleShowDone);
+        rig.quiet();
+        return held;
+    }
+    let summary = match state {
+        "epic-children" | "epic-children-loading" | "epic-children-failed" => "Intake form v3",
+        "epic-no-children" => "Attachments",
+        "epic-children-capped" => "Bulk migration",
+        _ => return loading,
+    };
+    let key = epic_named(&rig.handle.latest(), summary);
+    let held = (state == "epic-children-loading").then(|| rig.hold(Call::SearchChildren));
+    rig.handle.send(Intent::SelectEpic { key });
+    rig.quiet();
+    held
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -313,6 +397,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     rig.quiet();
     if loading.is_some() {
         return loading;
+    }
+    if state.starts_with("epic") {
+        return show_epics(rig, state);
     }
     if matches!(state, "issues-empty" | "issues-failed" | "list-focused") {
         return None;
@@ -416,6 +503,7 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
         "properties-revealed" => bug_with_root_cause(&fake),
+        epics if epics.starts_with("epic") => epic_world(&fake, epics),
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
@@ -805,6 +893,43 @@ fn assert_contrast_floors(
             );
         }
     }
+}
+
+#[test]
+fn epic_progress_and_error_colours_meet_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        let track = track_color(app);
+        vec![
+            ("done segment on the track", done_color(), track, 3.0),
+            (
+                "in-progress segment on the track",
+                in_progress_color(app),
+                track,
+                3.0,
+            ),
+            (
+                "progress text on the list",
+                quiet_text(false, app),
+                ground,
+                4.5,
+            ),
+            (
+                "progress text on the selected row",
+                quiet_text(true, app),
+                selected_tint(app),
+                4.5,
+            ),
+            (
+                "progress text in the pane",
+                theme.muted_foreground,
+                ground,
+                4.5,
+            ),
+            ("pane and children errors", danger_text(app), ground, 4.5),
+        ]
+    });
 }
 
 #[test]
