@@ -834,6 +834,56 @@ fn an_epic_change_saved_from_a_childs_pane_recounts_both_epic_rows() {
 }
 
 #[test]
+fn an_epic_change_confirmed_while_either_epic_shows_reads_its_children_again() {
+    for shows_the_new_epic in [true, false] {
+        let walk = walk();
+        let harness = &walk.harness;
+        let long = walk.case().long_epic.clone();
+        on_the_child_in_epics(&walk);
+        let held = walk.fake.hold_on(Call::EditIssue, &walk.child());
+        choose_parent(harness, &long);
+        let shown = if shows_the_new_epic {
+            long
+        } else {
+            walk.epic()
+        };
+        choose_epic(harness, &shown);
+        harness.settle_until(|_| matches!(children(harness), ChildrenView::Listed { .. }));
+        assert_eq!(
+            child_keys(harness).contains(&walk.child()),
+            !shows_the_new_epic
+        );
+
+        held.release();
+
+        let lists_it = || child_keys(harness).contains(&walk.child());
+        harness.settle_until(|_| lists_it() == shows_the_new_epic);
+        assert_eq!(lists_it(), shows_the_new_epic);
+    }
+}
+
+#[test]
+fn a_listed_childs_property_save_reads_the_children_again() {
+    let walk = walk();
+    let harness = &walk.harness;
+    walk.to_child();
+    let held = walk.fake.hold_on(Call::EditIssue, &walk.child());
+    open_field(harness, "Priority");
+    choose(harness, "High");
+    header_chip(harness);
+    assert!(child_keys(harness).contains(&walk.child()));
+    let searches = requests_to(&walk.fake, Call::SearchChildren).len();
+
+    held.release();
+
+    harness.settle_until(|_| requests_to(&walk.fake, Call::SearchChildren).len() > searches);
+    assert_eq!(
+        requests_to(&walk.fake, Call::SearchChildren).len(),
+        searches + 1
+    );
+}
+
+#[test]
 fn a_walk_through_navigation_sends_reads_of_the_selected_project_alone() {
     for project in ["CASE", "CASE1"] {
         let walk = walk_in(project);
