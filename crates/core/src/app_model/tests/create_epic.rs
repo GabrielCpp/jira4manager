@@ -1,5 +1,8 @@
-use jira_api::{Created, IssueRow, IssueType, JiraError};
+use jira_api::{IssueRow, IssueType, JiraError};
 
+use super::create::{
+    answer_screen, created, level, read_of, refused, sent_create, submit, typed, view,
+};
 use super::{main, model, select, send, server_error, sign_in};
 use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
 use crate::copy;
@@ -14,12 +17,7 @@ const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
 const LATER: &str = "2026-01-02T10:00:00.000+0000";
 
 fn level_one(id: &str, name: &str) -> IssueType {
-    IssueType {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        hierarchy_level: Some(1),
-        subtask: false,
-    }
+    level(id, name, Some(1), false)
 }
 
 fn epic(key: &str, updated: &str) -> IssueRow {
@@ -135,52 +133,13 @@ fn new_row(model: &mut AppModel, project: &str) -> Vec<Cmd> {
 
 fn sent(model: &mut AppModel) -> u64 {
     let cmds = open(model, "epics-new-epic");
-    let [
-        Cmd::LoadCreateFields {
-            generation, read, ..
-        },
-    ] = cmds.as_slice()
-    else {
-        panic!("expected one screen read");
-    };
-    let (generation, read) = (*generation, *read);
-    model.update(Msg::CreateFieldsLoaded {
-        epoch: model.epoch,
-        generation,
-        read,
-        result: Ok(Vec::new()),
-    });
-    send(
-        model,
-        Intent::SetCreateSummary {
-            text: "Checkout".to_owned(),
-        },
-    );
-    let cmds = send(model, Intent::SubmitCreate);
-    assert!(matches!(cmds.as_slice(), [Cmd::CreateIssue { .. }]));
+    assert!(matches!(cmds.as_slice(), [Cmd::LoadCreateFields { .. }]));
+    let (_, read) = read_of(&cmds);
+    let generation = view(model).revision;
+    answer_screen(model, generation, read, Vec::new());
+    typed(model, "Checkout", "");
+    sent_create(&submit(model));
     generation
-}
-
-fn create_answered(
-    model: &mut AppModel,
-    generation: u64,
-    result: Result<Created, JiraError>,
-) -> Vec<Cmd> {
-    model.update(Msg::IssueCreated {
-        epoch: model.epoch,
-        generation,
-        result,
-    })
-}
-
-fn made(model: &mut AppModel, generation: u64) -> Vec<Cmd> {
-    create_answered(
-        model,
-        generation,
-        Ok(Created {
-            key: "A-9".to_owned(),
-        }),
-    )
 }
 
 #[test]
@@ -261,14 +220,14 @@ fn the_dialog_opens_on_the_first_level_one_type_with_one_screen_read() {
         cmds.as_slice(),
         [Cmd::LoadCreateFields { project, type_id, .. }] if project == "A" && type_id == "7"
     ));
-    let dialog = main(&model).create.unwrap();
+    let dialog = view(&model);
     assert_eq!(dialog.heading, "Alpha › New epic");
     assert_eq!(dialog.line, "A · Initiative");
     assert_eq!(dialog.types, vec![]);
     assert_eq!(dialog.landing, None);
     assert_eq!(dialog.outcome, None);
     assert!(open(&mut model, "epics-empty-new-epic").is_empty());
-    assert_eq!(main(&model).create.unwrap().revision, dialog.revision);
+    assert_eq!(view(&model).revision, dialog.revision);
 }
 
 #[test]
@@ -307,7 +266,7 @@ fn an_epic_made_here_closes_the_dialog_toasts_and_reads_the_row_before_listing_i
     let mut model = listed_epics(&["A-1"]);
     let generation = sent(&mut model);
 
-    let cmds = made(&mut model, generation);
+    let cmds = created(&mut model, generation, "A-9");
 
     assert!(matches!(
         cmds.as_slice(),
@@ -336,7 +295,7 @@ fn an_epic_answered_after_the_user_left_names_its_project_and_returns_nowhere() 
     let generation = sent(&mut model);
     select(&mut model, "B");
 
-    made(&mut model, generation);
+    created(&mut model, generation, "A-9");
 
     assert_eq!(model.snapshot().message.unwrap().text, "Created A-9 in A.");
     let serial = main(&model).create_return.as_ref().unwrap().serial;
@@ -546,10 +505,10 @@ fn an_unreadable_success_leaves_the_outcome_unknown_and_a_status_means_nothing_w
         let mut model = listed_epics(&["A-1"]);
         let generation = sent(&mut model);
 
-        let cmds = create_answered(&mut model, generation, Err(error.clone()));
+        let cmds = refused(&mut model, generation, error.clone());
 
         assert!(cmds.is_empty(), "{error:?}");
-        let dialog = main(&model).create.unwrap();
+        let dialog = view(&model);
         assert_eq!(dialog.outcome.as_deref(), Some(outcome), "{error:?}");
         assert!(dialog.error.is_some(), "{error:?}");
         assert!(dialog.can_create(), "{error:?}");
@@ -562,7 +521,7 @@ fn an_unreadable_success_leaves_the_outcome_unknown_and_a_status_means_nothing_w
 fn open_on_the_toast_shows_the_epic_in_the_pane_before_its_row_is_listed() {
     let mut model = listed_epics(&["A-1"]);
     let generation = sent(&mut model);
-    made(&mut model, generation);
+    created(&mut model, generation, "A-9");
 
     let cmds = send(
         &mut model,
@@ -591,7 +550,7 @@ fn open_on_the_toast_from_another_projects_issues_selects_the_project_and_shows_
             view: ViewKind::Issues,
         },
     );
-    made(&mut model, generation);
+    created(&mut model, generation, "A-9");
     new_row(&mut model, "A");
 
     send(

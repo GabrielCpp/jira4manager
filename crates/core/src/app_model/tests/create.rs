@@ -10,7 +10,7 @@ use crate::copy;
 use crate::snapshot::{CreateView, FieldRow, Intent, Opens, Screen};
 use crate::test_rows::create_field;
 
-fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
+pub(super) fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
     IssueType {
         id: id.to_string(),
         name: name.to_string(),
@@ -205,12 +205,12 @@ pub(super) fn created(model: &mut AppModel, generation: u64, key: &str) -> Vec<C
     })
 }
 
-pub(super) fn refused(model: &mut AppModel, generation: u64, error: JiraError) {
+pub(super) fn refused(model: &mut AppModel, generation: u64, error: JiraError) -> Vec<Cmd> {
     model.update(Msg::IssueCreated {
         epoch: model.epoch,
         generation,
         result: Err(error),
-    });
+    })
 }
 
 pub(super) fn sent_create(cmds: &[Cmd]) -> &jira_api::NewIssue {
