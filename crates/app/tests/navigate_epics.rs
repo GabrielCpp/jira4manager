@@ -901,3 +901,34 @@ fn a_child_retry_in_issues_keeps_focus_in_the_pane(cx: &mut TestAppContext) {
         focus_is(&mut open.ui, "epic-pane");
     }
 }
+
+#[gpui::test]
+fn closing_shows_an_origin_chip_scrolled_just_out_of_sight(cx: &mut TestAppContext) {
+    for above in [20., 60., 120.] {
+        let mut open = open_with(cx, |fake, _| add_issues(fake, 60, "Lowest"));
+        open.ui.resize(1280., 400.);
+        let chip = open
+            .ui
+            .rows()
+            .into_iter()
+            .map(|key| format!("issue-{key}-epic"))
+            .find(|id| open.ui.has(id))
+            .unwrap();
+        open.ui.click(&chip);
+        let row = drawn(&mut open.ui, chip.trim_end_matches("-epic"));
+        let list = open.ui.rows_viewport();
+        open.ui
+            .scroll_rows_by(row.bottom() - list.top() + px(above));
+
+        open.ui.click("epic-pane-close");
+        open.ui.settle();
+
+        focus_is(&mut open.ui, &chip);
+        let shown = drawn(&mut open.ui, &chip);
+        let list = open.ui.rows_viewport();
+        assert!(
+            shown.top() >= list.top() && shown.bottom() <= list.bottom(),
+            "{above}: {shown:?} outside {list:?}"
+        );
+    }
+}

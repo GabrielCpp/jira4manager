@@ -500,6 +500,18 @@ impl Ui<'_> {
         self.redraw();
     }
 
+    pub fn scroll_rows_by(&mut self, distance: gpui::Pixels) {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.rows().scroll_by(distance);
+        });
+        self.redraw();
+    }
+
+    pub fn rows_viewport(&mut self) -> gpui::Bounds<gpui::Pixels> {
+        self.cx
+            .read_entity(&self.shell, |shell, _| shell.rows().viewport_bounds())
+    }
+
     pub fn scroll_epics_to(&mut self, item: usize) {
         self.cx.read_entity(&self.shell, |shell, _| {
             shell.epic_rows().scroll_to(gpui::ListOffset {

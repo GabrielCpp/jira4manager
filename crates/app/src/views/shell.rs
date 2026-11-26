@@ -33,7 +33,7 @@ use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::option_list;
-use crate::views::pane_focus::{Homes, PaneFocus};
+use crate::views::pane_focus::{Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
@@ -985,11 +985,7 @@ impl Shell {
         let Some(at) = at else {
             return;
         };
-        let view = rows.viewport_bounds();
-        let whole = rows
-            .bounds_for_item(at)
-            .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom());
-        if !whole {
+        if !shows_whole(rows, at) {
             rows.scroll_to_reveal_item(at);
             cx.notify();
         }

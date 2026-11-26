@@ -56,23 +56,36 @@ pub fn return_to<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> Option<u8> {
-    if a11y::focus(control, window, cx) {
+    let in_sight = row.is_none_or(|at| shows_whole(rows, at));
+    if in_sight && a11y::focus(control, window, cx) {
         return None;
     }
     match row {
         Some(at) if tries > 0 => {
-            rows.scroll_to(ListOffset {
-                item_ix: at.saturating_sub(1),
-                offset_in_item: px(0.),
-            });
+            if rows.bounds_for_item(at).is_some() {
+                rows.scroll_to_reveal_item(at);
+            } else {
+                rows.scroll_to(ListOffset {
+                    item_ix: at.saturating_sub(1),
+                    offset_in_item: px(0.),
+                });
+            }
             cx.notify();
             Some(tries - 1)
         }
         _ => {
-            window.focus(list_focus, cx);
+            if !a11y::focus(control, window, cx) {
+                window.focus(list_focus, cx);
+            }
             None
         }
     }
+}
+
+pub fn shows_whole(rows: &ListState, at: usize) -> bool {
+    let view = rows.viewport_bounds();
+    rows.bounds_for_item(at)
+        .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
 }
 
 enum Due {
