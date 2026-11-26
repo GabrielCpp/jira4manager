@@ -8,10 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, AssetSource, HeadlessAppContext, px, size};
+use gpui_component::Root;
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
-use gpui_component::{Root, init};
 use image::RgbaImage;
 use j4m_app::assets::AppAssets;
+use j4m_app::theme::init;
 use j4m_app::views::description::palette;
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
@@ -1106,6 +1107,12 @@ fn epic_navigation_text_and_focus_rings_meet_the_contrast_floors_in_both_themes(
             ("ring around a child row", ring_color(app), ground, 3.0),
             ("ring around the pane header", ring_color(app), ground, 3.0),
             ("ring around the header chip", ring_color(app), ground, 3.0),
+            (
+                "ring around Try again, Back and Close",
+                theme.ring,
+                ground,
+                3.0,
+            ),
             ("navigation error", danger_text(app), ground, 4.5),
         ]
     });

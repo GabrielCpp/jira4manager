@@ -13,7 +13,7 @@ pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
     gpui_platform::application()
         .with_assets(crate::assets::AppAssets)
         .run(move |cx| {
-            gpui_component::init(cx);
+            crate::theme::init(cx);
             cx.spawn(async move |cx| {
                 let window = cx.open_window(WindowOptions::default(), |window, cx| {
                     let shell = cx.new(|cx| Shell::new(handle, opener, window, cx));

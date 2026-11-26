@@ -4,6 +4,7 @@ pub mod assets;
 pub mod compose;
 pub mod opener;
 pub mod strings;
+pub mod theme;
 pub mod views;
 pub mod widgets;
 
