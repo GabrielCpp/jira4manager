@@ -2,6 +2,7 @@ use adf::DescriptionView;
 use jira_api::{IssueDetail, IssueRow, JiraError};
 use serde_json::Value;
 
+use super::issues::assignee_of;
 use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, Place};
 use crate::copy;
 use crate::snapshot::{
@@ -880,10 +881,7 @@ impl AppModel {
             category,
             progress: progress_view(memory.progress_of(&row.key)),
             assignee: assignee_of(row),
-            age: row
-                .fields
-                .updated_at()
-                .map_or_else(String::new, |updated| copy::age(updated, self.now)),
+            age: self.age_of(row),
             selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
         }
     }
@@ -929,13 +927,6 @@ fn description_of(detail: &IssueDetail) -> DescriptionView {
         false,
     )
     .view
-}
-
-fn assignee_of(row: &IssueRow) -> Option<String> {
-    row.fields
-        .assignee
-        .as_ref()
-        .map(|assignee| assignee.display_name.clone())
 }
 
 fn progress_view(progress: RowProgress) -> ProgressView {

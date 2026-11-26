@@ -1032,17 +1032,23 @@ impl AppModel {
                     .filter(|summary| !summary.is_empty())
                     .unwrap_or_else(|| parent.key.clone()),
             }),
-            assignee: row
-                .fields
-                .assignee
-                .as_ref()
-                .map(|assignee| assignee.display_name.clone()),
-            age: row
-                .fields
-                .updated_at()
-                .map_or_else(String::new, |updated| copy::age(updated, self.now)),
+            assignee: assignee_of(row),
+            age: self.age_of(row),
         }
     }
+
+    pub(super) fn age_of(&self, row: &IssueRow) -> String {
+        row.fields
+            .updated_at()
+            .map_or_else(String::new, |updated| copy::age(updated, self.now))
+    }
+}
+
+pub(super) fn assignee_of(row: &IssueRow) -> Option<String> {
+    row.fields
+        .assignee
+        .as_ref()
+        .map(|assignee| assignee.display_name.clone())
 }
 
 fn all_types_chip(selected: bool) -> TypeChip {
