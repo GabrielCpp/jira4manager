@@ -23,12 +23,13 @@ use j4m_core::snapshot::{
     EpicsContent, IssuesState, Lead, PaneBody, PickerView, Screen, Tab, ViewKind,
 };
 use j4m_core::{Intent, Snapshot};
+use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, NavigationKeys};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 54] = [
+const STATES: [&str; 65] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -83,6 +84,17 @@ const STATES: [&str; 54] = [
     "pane-navigation-error",
     "pane-narrow-back",
     "nav-close-focused",
+    "epic-dialog",
+    "epic-dialog-loading",
+    "epic-dialog-field-error",
+    "epic-dialog-general-error",
+    "epic-dialog-unknown",
+    "epic-dialog-sending",
+    "epic-dialog-required",
+    "epic-dialog-browser",
+    "epics-empty-new-epic",
+    "epics-toolbar-new-epic",
+    "epic-created-toast",
 ];
 const NAV_STATES: [&str; 8] = [
     "issues-epic-chip",
@@ -340,10 +352,13 @@ fn move_sprint(rig: &support::Rig, state: &str) -> Option<Held> {
 
 fn epic_world(fake: &FakeJira, state: &str) {
     match state {
-        "epics-empty-open" | "epics-empty-all" => {
+        "epics-empty-open" | "epics-empty-all" | "epics-empty-new-epic" => {
             fake.with_world(|world| world.remove_project_issues("CASE"));
         }
         "epics-no-type" => scenarios::no_epic_type(fake, "CASE"),
+        "epic-dialog-browser" => {
+            scenarios::epic_create_records(fake);
+        }
         _ => {
             let _ = scenarios::epics_in_case(fake);
         }
@@ -376,6 +391,47 @@ fn epic_named(snapshot: &Snapshot, summary: &str) -> String {
         .clone()
 }
 
+fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
+    if state == "epic-dialog-browser" {
+        rig.handle.send(Intent::SelectProject {
+            key: "OPS".to_owned(),
+        });
+        rig.quiet();
+    }
+    let loading = (state == "epic-dialog-loading").then(|| rig.hold(Call::CreateFields));
+    rig.handle.send(Intent::OpenEpicCreate { opener: None });
+    rig.quiet();
+    if state != "epic-dialog-required" {
+        rig.handle.send(Intent::SetCreateSummary {
+            text: "Checkout in one step".to_owned(),
+        });
+    }
+    let refusal = match state {
+        "epic-dialog-field-error" => Some(status_400(
+            &["Check the dates"],
+            &[("duedate", "That day has passed")],
+        )),
+        "epic-dialog-general-error" => Some(JiraError::status(
+            500,
+            vec!["The index is offline".to_owned()],
+        )),
+        "epic-dialog-unknown" => Some(JiraError::Unreachable),
+        _ => None,
+    };
+    if let Some(error) = refusal {
+        rig.jira.fail_next(Call::CreateIssue, error);
+    }
+    let sending = (state == "epic-dialog-sending").then(|| rig.hold(Call::CreateIssue));
+    if !matches!(
+        state,
+        "epic-dialog" | "epic-dialog-loading" | "epic-dialog-browser"
+    ) {
+        rig.handle.send(Intent::SubmitCreate);
+    }
+    rig.quiet();
+    loading.or(sending)
+}
+
 fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     let loading = match state {
         "epics-loading" => Some(rig.hold(Call::SearchEpicRows)),
@@ -386,6 +442,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
         view: ViewKind::Epics,
     });
     rig.quiet();
+    if state.starts_with("epic-dialog") || state == "epic-created-toast" {
+        return create_epic(rig, state);
+    }
     if matches!(state, "epics-empty-all" | "epics-done-loading") {
         let held = (state == "epics-done-loading").then(|| rig.hold(Call::SearchDoneEpics));
         rig.handle.send(Intent::ToggleShowDone);
@@ -430,6 +489,9 @@ fn navigate(rig: &support::Rig, state: &str, keys: &NavigationKeys) -> Option<He
 fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
     if state == "list-focused" {
         return Some("issue-list".to_owned());
+    }
+    if state == "epics-toolbar-new-epic" {
+        return Some("epics-new-epic".to_owned());
     }
     let child = &keys?.case.children[0];
     match state {
@@ -585,10 +647,10 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     });
     let handle = Rc::clone(&rig.handle);
     let opener = Arc::clone(&rig.opener);
-    let width = if state == "pane-narrow-back" {
-        700.0
-    } else {
-        1100.0
+    let width = match state {
+        "pane-narrow-back" => 700.0,
+        "epics-toolbar-new-epic" => 860.0,
+        _ => 1100.0,
     };
     let window = cx
         .open_window(size(px(width), px(720.0)), |window, app| {

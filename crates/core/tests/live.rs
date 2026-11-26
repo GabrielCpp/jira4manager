@@ -3,8 +3,9 @@
 
 use j4m_core::JiraConnector;
 use j4m_core::adapters::HttpConnector;
-use jira_api::{Credentials, LoopbackHttp, Site, Token};
-use tokio::runtime::Builder;
+use j4m_core::test_support::epic_request;
+use jira_api::{Credentials, IssueType, LoopbackHttp, Site, Token};
+use tokio::runtime::{Builder, Runtime};
 
 fn variable(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set to run the live test"))
@@ -407,6 +408,41 @@ fn the_sandbox_clears_a_parent_with_a_null_parent_field() {
     assert_ne!(checked, Vec::<Option<String>>::new());
 }
 
+fn level_one_types(
+    api: &std::sync::Arc<dyn jira_api::JiraApi>,
+    runtime: &Runtime,
+    project: &str,
+    types: &[IssueType],
+) -> Vec<IssueType> {
+    use std::io::Write as _;
+
+    let fallback = types.iter().any(|kind| kind.hierarchy_level.is_none());
+    let levels = if fallback {
+        let page = runtime.block_on(api.projects_page(0)).unwrap();
+        let found = page.values.iter().find(|held| held.key == project).unwrap();
+        runtime
+            .block_on(api.project_issue_types(&found.id))
+            .unwrap()
+    } else {
+        Vec::new()
+    };
+    let mut report = std::io::stderr();
+    writeln!(report, "{project} used issuetype/project: {fallback}").unwrap();
+    types
+        .iter()
+        .filter(|kind| {
+            let level = kind.hierarchy_level.or_else(|| {
+                levels
+                    .iter()
+                    .find(|held| held.id == kind.id)
+                    .and_then(|held| held.hierarchy_level)
+            });
+            level == Some(1)
+        })
+        .cloned()
+        .collect()
+}
+
 #[test]
 #[ignore = "reads the epics of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
 fn the_sandbox_lists_the_epics_of_the_project() {
@@ -426,29 +462,9 @@ fn the_sandbox_lists_the_epics_of_the_project() {
         )
         .unwrap();
     }
-    let fallback = types.iter().any(|kind| kind.hierarchy_level.is_none());
-    let levels = if fallback {
-        let page = runtime.block_on(api.projects_page(0)).unwrap();
-        let found = page.values.iter().find(|held| held.key == project).unwrap();
-        runtime
-            .block_on(api.project_issue_types(&found.id))
-            .unwrap()
-    } else {
-        Vec::new()
-    };
-    writeln!(report, "{project} used issuetype/project: {fallback}").unwrap();
-    let epic_ids: Vec<String> = types
-        .iter()
-        .filter(|kind| {
-            let level = kind.hierarchy_level.or_else(|| {
-                levels
-                    .iter()
-                    .find(|held| held.id == kind.id)
-                    .and_then(|held| held.hierarchy_level)
-            });
-            level == Some(1)
-        })
-        .map(|kind| kind.id.clone())
+    let epic_ids: Vec<String> = level_one_types(&api, &runtime, &project, &types)
+        .into_iter()
+        .map(|kind| kind.id)
         .collect();
     assert_ne!(epic_ids, Vec::<String>::new());
 
@@ -492,4 +508,63 @@ fn the_sandbox_lists_the_epics_of_the_project() {
         children.issues.len()
     )
     .unwrap();
+}
+
+#[test]
+#[ignore = "creates one epic in the project named by JIRA4MANAGER_PROJECT"]
+fn the_sandbox_creates_an_epic_through_the_epic_screen() {
+    use std::io::Write as _;
+
+    let project = variable("JIRA4MANAGER_PROJECT");
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    let kind = level_one_types(&api, &runtime, &project, &types)
+        .into_iter()
+        .next()
+        .unwrap();
+    let screen = runtime
+        .block_on(api.create_fields(&project, &kind.id))
+        .unwrap();
+    for field in &screen {
+        writeln!(
+            report,
+            "{project} {} field={} name={} required={} default={} custom={:?}",
+            kind.name,
+            field.field_id,
+            field.name,
+            field.required,
+            field.has_default_value,
+            field.schema.custom
+        )
+        .unwrap();
+    }
+    let epic_name: Vec<(&str, bool)> = screen
+        .iter()
+        .filter(|field| {
+            field
+                .schema
+                .custom
+                .as_deref()
+                .is_some_and(|custom| custom.ends_with(":gh-epic-label"))
+        })
+        .map(|field| (field.field_id.as_str(), field.required))
+        .collect();
+    writeln!(report, "{project} gh-epic-label fields {epic_name:?}").unwrap();
+
+    let summary = "j4m live new epic";
+    let request = epic_request(&project, kind.clone(), &screen, summary).unwrap();
+    let sent: Vec<&str> = request.values.iter().map(|(id, _)| id.as_str()).collect();
+    writeln!(report, "{project} {} sends {sent:?}", kind.name).unwrap();
+    let created = runtime.block_on(api.create_issue(&request)).unwrap();
+    let row = runtime.block_on(api.read_epic_row(&created.key)).unwrap();
+    writeln!(
+        report,
+        "created {} with status {}",
+        row.key, row.fields.status.name
+    )
+    .unwrap();
+    assert_eq!(row.fields.summary, summary);
 }
