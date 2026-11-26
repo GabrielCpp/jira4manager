@@ -21,6 +21,14 @@ use crate::state::highlight;
 use crate::state::issues::ShowDone;
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 
+struct LiveEpics<'a> {
+    epoch: u64,
+    project: &'a str,
+    generation: u64,
+    activity: &'a mut Activity,
+    memory: &'a mut EpicsMemory,
+}
+
 pub(super) fn takes(intent: &Intent) -> bool {
     matches!(
         intent,
@@ -250,13 +258,24 @@ impl AppModel {
                 .is_some_and(|load| load.project == project && load.generation == generation)
     }
 
-    fn live_epics(&mut self) -> Option<(&mut Activity, &mut EpicsMemory)> {
+    fn live_load(&mut self) -> Option<LiveEpics<'_>> {
+        let epoch = self.epoch;
         let load = self.epics.as_mut()?;
         let memory = self.epic_memories.get_mut(&load.project)?;
         match &mut load.state {
-            EpicsState::Shown(activity) => Some((activity, memory)),
+            EpicsState::Shown(activity) => Some(LiveEpics {
+                epoch,
+                project: &load.project,
+                generation: load.generation,
+                activity,
+                memory,
+            }),
             EpicsState::FirstLoad | EpicsState::Failed(_) => None,
         }
+    }
+
+    fn live_epics(&mut self) -> Option<(&mut Activity, &mut EpicsMemory)> {
+        self.live_load().map(|live| (live.activity, live.memory))
     }
 
     fn shown_epics(&self) -> Option<&EpicsMemory> {
@@ -348,27 +367,19 @@ impl AppModel {
     }
 
     fn load_done_epics(&mut self) -> Vec<Cmd> {
-        let epoch = self.epoch;
-        let Some((project, generation)) = self
-            .epics
-            .as_ref()
-            .map(|load| (load.project.clone(), load.generation))
-        else {
+        let Some(live) = self.live_load() else {
             return Vec::new();
         };
-        let Some((activity, memory)) = self.live_epics() else {
-            return Vec::new();
-        };
-        let TypeSet::Found(type_ids) = &memory.types else {
+        let TypeSet::Found(type_ids) = &live.memory.types else {
             return Vec::new();
         };
         vec![Cmd::LoadDoneEpics {
-            epoch,
-            project,
-            generation,
-            serial: activity.start_done_read(),
+            epoch: live.epoch,
+            project: live.project.to_owned(),
+            generation: live.generation,
+            serial: live.activity.start_done_read(),
             type_ids: type_ids.clone(),
-            taken: memory.open.len(),
+            taken: live.memory.open.len(),
         }]
     }
 
@@ -461,26 +472,18 @@ impl AppModel {
     }
 
     fn ask_progress(&mut self, mut keys: Vec<String>) -> Vec<Cmd> {
-        let epoch = self.epoch;
-        let Some((project, generation)) = self
-            .epics
-            .as_ref()
-            .map(|load| (load.project.clone(), load.generation))
-        else {
+        let Some(live) = self.live_load() else {
             return Vec::new();
         };
-        let Some((activity, memory)) = self.live_epics() else {
-            return Vec::new();
-        };
-        keys.retain(|key| !activity.counting(key));
-        memory.start_progress(&keys);
+        keys.retain(|key| !live.activity.counting(key));
+        live.memory.start_progress(&keys);
         batches(&keys)
             .into_iter()
             .map(|keys| Cmd::CountProgress {
-                epoch,
-                project: project.clone(),
-                generation,
-                serial: activity.start_query(keys.clone()),
+                epoch: live.epoch,
+                project: live.project.to_owned(),
+                generation: live.generation,
+                serial: live.activity.start_query(keys.clone()),
                 keys,
             })
             .collect()
