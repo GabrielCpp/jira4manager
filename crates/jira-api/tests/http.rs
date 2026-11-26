@@ -696,6 +696,50 @@ async fn read_summary_a_429_is_sent_once_and_returned_with_its_wait() {
 }
 
 #[tokio::test]
+async fn read_epic_row_asks_for_the_row_fields_and_decodes_the_row() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/SCRUM-18"))
+        .and(query_param("fields", "summary,status,assignee,updated"))
+        .respond_with(json_answer("issues/read-epic-row.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let row = client_for(&server).read_epic_row("SCRUM-18").await.unwrap();
+
+    assert_eq!(row.key, "SCRUM-18");
+    assert_eq!(row.fields.summary, "j4m live parent");
+    assert_eq!(row.fields.status.name, "À faire");
+    assert_eq!(row.fields.assignee, None);
+    assert!(row.fields.updated_at().is_some());
+}
+
+#[tokio::test]
+async fn create_issue_a_201_with_no_key_is_a_plain_answer_under_its_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(ResponseTemplate::new(201).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        JiraError::Plain {
+            code: 201,
+            line: "{}".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
 async fn transitions_lists_each_with_its_target_and_screen_flag() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

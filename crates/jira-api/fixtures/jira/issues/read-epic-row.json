@@ -1,0 +1,25 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10017",
+  "self": "https://example.atlassian.net/rest/api/3/issue/10017",
+  "key": "SCRUM-18",
+  "fields": {
+    "summary": "j4m live parent",
+    "assignee": null,
+    "updated": "2026-11-25T14:08:48.456-0500",
+    "status": {
+      "self": "https://example.atlassian.net/rest/api/3/status/10000",
+      "description": "",
+      "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+      "name": "À faire",
+      "id": "10000",
+      "statusCategory": {
+        "self": "https://example.atlassian.net/rest/api/3/statuscategory/2",
+        "id": 2,
+        "key": "new",
+        "colorName": "blue-gray",
+        "name": "A faire"
+      }
+    }
+  }
+}

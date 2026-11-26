@@ -9,11 +9,11 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
-    IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
+    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueRow,
+    IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
-use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE, Scope};
+use crate::port::{AssignableIn, EPIC_ROW_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
 pub mod descriptions;
 pub mod http;
@@ -71,10 +71,11 @@ pub enum Call {
     SearchProgress,
     SearchChildren,
     ListProjectIssueTypes,
+    ReadRow,
 }
 
 impl Call {
-    pub const ALL: [Call; 29] = [
+    pub const ALL: [Call; 30] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -104,6 +105,7 @@ impl Call {
         Call::SearchProgress,
         Call::SearchChildren,
         Call::ListProjectIssueTypes,
+        Call::ReadRow,
     ];
 }
 
@@ -146,6 +148,7 @@ struct State {
     log: Vec<Recorded>,
     refusals: Vec<Refuse>,
     failures: Vec<Failure>,
+    lost: Vec<Call>,
     holds: Vec<Hold>,
     writes: Option<u16>,
     revoked: bool,
@@ -200,6 +203,7 @@ impl FakeJira {
                 log: Vec::new(),
                 refusals: Vec::new(),
                 failures: Vec::new(),
+                lost: Vec::new(),
                 holds: Vec::new(),
                 writes: None,
                 revoked: false,
@@ -272,6 +276,10 @@ impl FakeJira {
             detail: Some(detail.to_owned()),
             error,
         });
+    }
+
+    pub fn lose_next(&self, call: Call) {
+        self.lock().lost.push(call);
     }
 
     pub fn answer_next_search(&self, keys: &[&str], is_last: Option<bool>, token: Option<&str>) {
@@ -382,6 +390,11 @@ impl FakeJira {
                     })
                 })
                 .map(|at| state.failures.remove(at).error);
+            let lost = call
+                .filter(|_| failures)
+                .and_then(|c| state.lost.iter().position(|held| *held == c))
+                .map(|at| state.lost.remove(at))
+                .is_some();
             let planned = if state.revoked {
                 Some(401)
             } else if let Some(at) = call.and_then(|c| {
@@ -399,6 +412,7 @@ impl FakeJira {
             let admission = match (failure, planned) {
                 (Some(error), _) => Admission::Fail(error),
                 (None, Some(status)) => Admission::Refuse(status),
+                (None, None) if lost => Admission::Lose,
                 (None, None) => Admission::Go,
             };
             state.holds.retain(|h| !*h.gate.borrow());
@@ -440,7 +454,7 @@ impl FakeJira {
     {
         match self.admit(call, target, detail, None, write, false).await {
             Admission::Refuse(status) => Err(refusal_for(status)),
-            Admission::Fail(_) | Admission::Go => op(&mut self.lock().world),
+            Admission::Fail(_) | Admission::Go | Admission::Lose => op(&mut self.lock().world),
         }
     }
 
@@ -484,6 +498,10 @@ impl FakeJira {
             Admission::Fail(error) => return Err(error),
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Go => op(&mut self.lock().world),
+            Admission::Lose => {
+                drop(op(&mut self.lock().world));
+                return Err(JiraError::Unreachable);
+            }
         }
         .map_err(|refusal| into_error(&refusal))
     }
@@ -491,6 +509,7 @@ impl FakeJira {
 
 enum Admission {
     Go,
+    Lose,
     Refuse(u16),
     Fail(JiraError),
 }
@@ -694,6 +713,14 @@ impl JiraApi for FakeJira {
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {
         self.typed(Call::ReadStatus, key, "", |w| {
             w.read_issue(key, Some("status,updated"), None)
+        })
+        .await
+    }
+
+    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError> {
+        let fields = EPIC_ROW_FIELDS.join(",");
+        self.typed(Call::ReadRow, key, &fields, |w| {
+            w.read_issue(key, Some(&fields), None)
         })
         .await
     }

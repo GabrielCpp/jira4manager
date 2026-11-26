@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::jql::{self, Field};
 use super::world::{MANAGER_EMAIL, Outcome, Refusal};
 use super::{Call, FakeJira};
+use crate::port::EPIC_ROW_FIELDS;
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -341,6 +342,7 @@ async fn route(
             let call = match fields.map(str::trim) {
                 None | Some("*all") => Call::ReadIssue,
                 Some("summary,updated") => Call::ReadSummary,
+                Some(list) if list == EPIC_ROW_FIELDS.join(",") => Call::ReadRow,
                 Some(list) if reads_content(list) => Call::ReadContent,
                 Some(_) => Call::ReadStatus,
             };

@@ -15,11 +15,11 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueStatus,
-    IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage, SearchPage,
-    SprintPage, Transition, Transitions, TypeStatuses,
+    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueRow,
+    IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage,
+    SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
-use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE};
+use crate::port::{AssignableIn, EPIC_ROW_FIELDS, IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
@@ -508,6 +508,10 @@ impl JiraApi for HttpJira {
             &[("fields", "status,updated".to_owned())],
         )
         .await
+    }
+
+    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError> {
+        self.read_fields(key, EPIC_ROW_FIELDS.join(",")).await
     }
 
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError> {

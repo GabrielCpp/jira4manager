@@ -3401,3 +3401,175 @@ async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
         assert_eq!(world.issue(kept).unwrap().parent.as_ref(), Some(epic));
     });
 }
+
+fn epic_screen(fake: &FakeJira, project: &str) -> Vec<Value> {
+    fake.with_world(|w| {
+        let id = type_id(w, project, "Epic");
+        body(w.create_fields(project, &id, None, Some(200)))["fields"]
+            .as_array()
+            .unwrap()
+            .clone()
+    })
+}
+
+fn listed_ids(fields: &[Value]) -> Vec<String> {
+    fields
+        .iter()
+        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn required_ids(fields: &[Value]) -> Vec<String> {
+    fields
+        .iter()
+        .filter(|field| field["required"] == json!(true))
+        .map(|field| field["fieldId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_story() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::epic_create_records(&fake);
+    let name = records.epic_name_field.as_str();
+
+    let required = epic_screen(&fake, "EPN");
+    let named = required
+        .iter()
+        .find(|field| field["fieldId"] == json!(name))
+        .unwrap();
+    assert_eq!(named["required"], json!(true));
+    assert_eq!(
+        named["schema"]["custom"],
+        json!("com.pyxis.greenhopper.jira:gh-epic-label")
+    );
+    let optional = epic_screen(&fake, "EPO");
+    assert!(listed_ids(&optional).contains(&name.to_owned()));
+    assert!(!required_ids(&optional).contains(&name.to_owned()));
+    for project in ["CASE", "CASE1"] {
+        assert!(!listed_ids(&epic_screen(&fake, project)).contains(&name.to_owned()));
+    }
+    let without = listed_ids(&epic_screen(&fake, "EPD"));
+    assert!(!without.contains(&"description".to_owned()));
+    assert!(without.contains(&"priority".to_owned()));
+    let ordered = epic_screen(&fake, "EPR");
+    assert_eq!(
+        listed_ids(&ordered),
+        [
+            "summary",
+            "issuetype",
+            "project",
+            "description",
+            "duedate",
+            "priority",
+            "labels"
+        ]
+    );
+    assert_eq!(
+        required_ids(&ordered),
+        ["summary", "issuetype", "project", "duedate"]
+    );
+    assert!(required_ids(&epic_screen(&fake, "OPS")).contains(&records.affected_service_field));
+}
+
+#[test]
+fn the_served_ops_epic_screen_stays_without_the_added_record() {
+    let served = FakeJira::mockup_world();
+    let recorded = FakeJira::mockup_world();
+    let records = scenarios::epic_create_records(&recorded);
+
+    assert!(!listed_ids(&epic_screen(&served, "OPS")).contains(&records.affected_service_field));
+    assert!(listed_ids(&epic_screen(&recorded, "OPS")).contains(&records.affected_service_field));
+}
+
+#[test]
+fn an_epic_without_a_required_epic_name_is_refused_under_its_id() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::epic_create_records(&fake);
+    let make = |extra: Option<(&str, &str)>| {
+        let mut fields =
+            json!({"project": {"key": "EPN"}, "issuetype": {"name": "Epic"}, "summary": "Named"});
+        if let Some((id, value)) = extra {
+            fields[id] = json!(value);
+        }
+        fake.with_world(|w| w.create_issue(&json!({ "fields": fields })))
+    };
+
+    let refusal = make(None).unwrap_err();
+
+    assert_eq!(refusal.status, 400);
+    assert_eq!(refusal.fields()[0].0, records.epic_name_field);
+    assert_eq!(
+        make(Some((&records.epic_name_field, "Named")))
+            .unwrap()
+            .status,
+        201
+    );
+}
+
+#[test]
+fn a_saga_named_project_lists_a_level_one_saga_with_the_portal_epic_fields() {
+    let fake = FakeJira::mockup_world();
+    scenarios::saga_named(&fake);
+
+    let types = fake.with_world(|w| body(w.creatable_types("CASE1", None, None)));
+    let level_one: Vec<&str> = types["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|kind| kind["hierarchyLevel"] == json!(1))
+        .map(|kind| kind["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(level_one, ["Saga"]);
+    let id = fake.with_world(|w| type_id(w, "CASE1", "Saga"));
+    let screen = fake.with_world(|w| body(w.create_fields("CASE1", &id, None, Some(200))));
+    assert_eq!(
+        listed_ids(screen["fields"].as_array().unwrap())[4..],
+        ["priority", "assignee", "labels", "duedate"]
+    );
+}
+
+#[test]
+fn the_epic_create_scenario_applies_by_name() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "epic-create").unwrap();
+
+    assert_eq!(epic_screen(&fake, "EPR").len(), 7);
+}
+
+#[tokio::test]
+async fn a_lost_create_makes_the_issue_and_answers_unreachable_once() {
+    let fake = FakeJira::mockup_world();
+    let mut issue = creating("Made then dropped");
+    issue.type_id = task_id(&fake, "CASE").await;
+    let before = fake.with_world(|w| w.issues.len());
+    fake.lose_next(Call::CreateIssue);
+
+    let error = fake.create_issue(&issue).await.unwrap_err();
+
+    assert_eq!(error, JiraError::Unreachable);
+    assert_eq!(fake.with_world(|w| w.issues.len()), before + 1);
+    assert!(fake.create_issue(&issue).await.is_ok());
+    assert_eq!(fake.with_world(|w| w.issues.len()), before + 2);
+}
+
+#[tokio::test]
+async fn the_epic_row_read_is_its_own_call_with_the_row_fields() {
+    let fake = FakeJira::mockup_world();
+    fake.clear_requests();
+
+    let row = fake.read_epic_row("CASE-1").await.unwrap();
+
+    assert_eq!(row.key, "CASE-1");
+    assert_eq!(row.fields.status.name, "To Do");
+    assert_ne!(row.fields.updated, "");
+    let seen: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.detail))
+        .collect();
+    assert_eq!(
+        seen,
+        [(Call::ReadRow, "summary,status,assignee,updated".to_owned())]
+    );
+}

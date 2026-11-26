@@ -7,9 +7,9 @@ use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
     AllowedValue, AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema,
-    IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueStatus, IssueSummary, IssueType,
-    JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage, Transition,
-    TypeStatuses,
+    IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary,
+    IssueType, JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage,
+    Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -178,6 +178,10 @@ impl JiraApi for ExtendedJira {
 
     async fn myself(&self) -> Result<Myself, JiraError> {
         self.inner.myself().await
+    }
+
+    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError> {
+        self.inner.read_epic_row(key).await
     }
 
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {

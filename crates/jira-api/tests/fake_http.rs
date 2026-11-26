@@ -895,3 +895,22 @@ async fn each_search_shape_is_logged_under_its_own_call() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_epic_row_read_over_http_is_recorded_apart_from_the_other_issue_reads() {
+    let (fake, app) = app();
+    fake.clear_requests();
+
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-1?fields=summary,status,assignee,updated",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["key"], json!("CASE-1"));
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(calls, [Call::ReadRow]);
+}

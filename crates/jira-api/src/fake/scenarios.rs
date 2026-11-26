@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
-use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, World, generated_project};
+use super::world::{
+    LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id, generated_project,
+};
 use super::{Call, FakeJira, descriptions};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -8,7 +10,7 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-value-mix=<project>, create-people, alpha-to-zulu, omega";
+value-mix=<project>, create-people, epic-create, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -746,6 +748,75 @@ pub fn unlevelled_types(fake: &FakeJira, project: &str) {
     fake.with_world(|world| world.unlevel_creatable(project));
 }
 
+#[derive(Debug, Clone)]
+pub struct EpicCreateRecords {
+    pub epic_name_field: String,
+    pub affected_service_field: String,
+}
+
+const EPIC_NAME: &str = "cf[Epic Name]";
+const AFFECTED_SERVICE: &str = "cf[Affected service]";
+
+pub fn epic_create_records(fake: &FakeJira) -> EpicCreateRecords {
+    fake.with_world(|world| {
+        let projects = [
+            ("EPN", "Epic Name Required", 3),
+            ("EPO", "Epic Name Optional", 4),
+            ("EPD", "Epic Without Description", 5),
+            ("EPR", "Epic With Required Field", 6),
+        ];
+        for (key, name, ordinal) in projects {
+            world
+                .projects
+                .push(ProjectDef::new(key, name, ordinal, Profile::Case));
+        }
+        let case_fields = [
+            "priority",
+            "assignee",
+            "labels",
+            "components",
+            "fixVersions",
+            "duedate",
+        ];
+        let with = |extra: &[&'static str], fields: &[&'static str]| -> Vec<&'static str> {
+            LEADING.iter().chain(extra).chain(fields).copied().collect()
+        };
+        world.set_screen("EPN", "Epic", &with(&["cf[Epic Name]!"], &case_fields));
+        world.set_screen("EPO", "Epic", &with(&["cf[Epic Name]"], &case_fields));
+        let no_description: Vec<&'static str> =
+            LEADING[..3].iter().chain(&case_fields).copied().collect();
+        world.set_screen("EPD", "Epic", &no_description);
+        world.set_screen(
+            "EPR",
+            "Epic",
+            &with(&[], &["duedate!", "priority", "labels"]),
+        );
+        world.set_screen(
+            "OPS",
+            "Epic",
+            &with(
+                &[],
+                &[
+                    "priority",
+                    "assignee",
+                    "labels",
+                    "duedate",
+                    "cf[Escalation]!",
+                    "cf[Affected service]!",
+                ],
+            ),
+        );
+    });
+    EpicCreateRecords {
+        epic_name_field: field_id(EPIC_NAME),
+        affected_service_field: field_id(AFFECTED_SERVICE),
+    }
+}
+
+pub fn saga_named(fake: &FakeJira) {
+    fake.with_world(|world| world.name_level_one("CASE1", SAGA));
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -760,6 +831,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "create-people" => {
             bare(name, arg)?;
             with_create_people(fake);
+        }
+        "epic-create" => {
+            bare(name, arg)?;
+            epic_create_records(fake);
         }
         "alpha-to-zulu" => {
             bare(name, arg)?;

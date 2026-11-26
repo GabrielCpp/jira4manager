@@ -69,7 +69,7 @@ const OPS_FLOW: [(&str, &str); 3] = [
     ("Done", "done"),
 ];
 
-const LEADING: [&str; 4] = ["summary!", "issuetype!", "project!", "description"];
+pub(super) const LEADING: [&str; 4] = ["summary!", "issuetype!", "project!", "description"];
 
 struct Kind {
     label: &'static str,
@@ -123,7 +123,7 @@ const NONE: &[&str] = &[];
 const ADD_SET_REMOVE: &[&str] = &["add", "set", "remove"];
 const SET_ADD_REMOVE: &[&str] = &["set", "add", "remove"];
 
-const KINDS: [Kind; 30] = [
+const KINDS: [Kind; 31] = [
     system("summary", "Summary", "string", None, SET),
     system("issuetype", "Issue Type", "issuetype", None, NONE),
     system("project", "Project", "project", None, SET),
@@ -291,6 +291,14 @@ const KINDS: [Kind; 30] = [
         "com.atlassian.jira.plugin.system.customfieldtypes:multiuserpicker",
         ADD_SET_REMOVE,
     ),
+    custom(
+        "cf[Epic Name]",
+        "Epic Name",
+        "string",
+        None,
+        "com.pyxis.greenhopper.jira:gh-epic-label",
+        SET,
+    ),
 ];
 
 const CUSTOM_BASE: usize = 10_000;
@@ -299,7 +307,7 @@ fn kind(label: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.label == label)
 }
 
-fn field_id(label: &str) -> String {
+pub(super) fn field_id(label: &str) -> String {
     match KINDS
         .iter()
         .filter(|k| k.custom.is_some())
@@ -853,6 +861,7 @@ pub struct World {
     tokens: BTreeMap<String, (String, usize)>,
     without_summary: BTreeSet<String>,
     type_quirks: BTreeMap<String, TypeQuirks>,
+    screen_overrides: BTreeMap<(String, String), Vec<&'static str>>,
 }
 
 fn text_of(value: &Value) -> Option<&str> {
@@ -1225,13 +1234,28 @@ impl World {
         self.issues.retain(|issue| issue.key != key);
     }
 
-    fn screen(issue_project: &ProjectDef, type_name: &str) -> Vec<(&'static str, bool)> {
-        LEADING
-            .iter()
-            .chain(issue_project.profile.screen(type_name))
+    pub fn set_screen(&mut self, project: &str, type_name: &str, entries: &[&'static str]) {
+        self.screen_overrides
+            .insert((project.to_owned(), type_name.to_owned()), entries.to_vec());
+    }
+
+    fn screen_of(&self, issue_project: &ProjectDef, type_name: &str) -> Vec<(&'static str, bool)> {
+        let held = self
+            .screen_overrides
+            .get(&(issue_project.key.clone(), type_name.to_owned()));
+        let entries: Vec<&'static str> = match held {
+            Some(entries) => entries.clone(),
+            None => LEADING
+                .iter()
+                .chain(issue_project.profile.screen(type_name))
+                .copied()
+                .collect(),
+        };
+        entries
+            .into_iter()
             .map(|entry| match entry.strip_suffix('!') {
                 Some(label) => (label, true),
-                None => (*entry, false),
+                None => (entry, false),
             })
             .collect()
     }
@@ -1290,7 +1314,7 @@ impl World {
         let wanted: Vec<String> = if everything {
             let screen = self
                 .project(&issue.project)
-                .map(|def| Self::screen(def, &issue.issue_type))
+                .map(|def| self.screen_of(def, &issue.issue_type))
                 .unwrap_or_default();
             let mut list: Vec<String> = screen.iter().map(|(label, _)| field_id(label)).collect();
             list.extend(
@@ -1522,7 +1546,7 @@ impl World {
     fn edit_meta(&self, issue: &IssueRec) -> Value {
         let mut fields = Map::new();
         if let Some(def) = self.project(&issue.project) {
-            for (label, required) in Self::screen(def, &issue.issue_type) {
+            for (label, required) in self.screen_of(def, &issue.issue_type) {
                 if matches!(label, "issuetype" | "project") || self.lacks_summary(&issue.key, label)
                 {
                     continue;
@@ -1564,7 +1588,8 @@ impl World {
         let type_name = def
             .type_with_id(type_id)
             .ok_or_else(|| Refusal::empty(404))?;
-        let entries: Vec<Value> = Self::screen(def, type_name)
+        let entries: Vec<Value> = self
+            .screen_of(def, type_name)
             .into_iter()
             .filter_map(|(label, required)| {
                 let mut map = Self::field_meta(def, label, required)?;
@@ -1946,7 +1971,7 @@ impl World {
         if let Some(refusal) = summary_refusal(summary) {
             return Err(refusal);
         }
-        let screen = Self::screen(&def, type_name);
+        let screen = self.screen_of(&def, type_name);
         for key in fields.keys() {
             let allowed = label_for(key).is_some_and(|l| screen.iter().any(|(s, _)| *s == l));
             if !allowed {
@@ -2014,7 +2039,7 @@ impl World {
             None => Map::new(),
             Some(value) => value.as_object().ok_or_else(bad_payload)?.clone(),
         };
-        let screen = Self::screen(&def, &current.issue_type);
+        let screen = self.screen_of(&def, &current.issue_type);
         for name in fields.keys().chain(update.keys()) {
             let allowed = label_for(name).is_some_and(|l| {
                 !self.lacks_summary(key, l) && screen.iter().any(|(s, _)| *s == l)
