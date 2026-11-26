@@ -266,6 +266,13 @@ What each project of the sandbox showed, checked on 2026-11-25 by `the_sandbox_l
 - `SCRUM` (team-managed): every creatable type carried `hierarchyLevel`, which was Epic 1, Tâche 0, Story 0 and Subtask -1. The `issuetype/project` fallback was not used.
 - Company-managed: unconfirmed, because the sandbox holds no company-managed project.
 
+New epic opens the shared create dialog on the first creatable level 1 type.
+A required field of schema `com.pyxis.greenhopper.jira:gh-epic-label` takes the summary and shows no row.
+Checked on 2026-11-26 by `the_sandbox_creates_an_epic_through_the_epic_screen`:
+
+- `SCRUM` (team-managed): the Epic create screen holds no `gh-epic-label` field, so nothing marked Epic Name required. The app sent `assignee`, the create answered with a key, and the row read answered with the same summary.
+- Company-managed: unconfirmed, so no live site has shown whether Epic Name is marked required or whether the schema finds it.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
