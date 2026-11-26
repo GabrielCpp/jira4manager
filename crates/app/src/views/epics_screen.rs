@@ -35,6 +35,7 @@ struct AfterCreate {
     opener: Option<String>,
     created: Option<String>,
     fresh: bool,
+    placed: Option<FocusHandle>,
     tries: u8,
 }
 
@@ -154,6 +155,7 @@ impl EpicsScreen {
                 opener: back.opener.clone(),
                 created: back.created.clone(),
                 fresh: true,
+                placed: None,
                 tries: FOCUS_TRIES,
             });
         }
@@ -205,13 +207,17 @@ impl EpicsScreen {
             return false;
         };
         let fresh = std::mem::take(&mut due.fresh);
-        if fresh
-            && !due
+        if fresh {
+            if !due
                 .opener
                 .as_deref()
                 .is_some_and(|id| a11y::focus(id, window, cx))
-        {
-            window.focus(&homes.list, cx);
+            {
+                window.focus(&homes.list, cx);
+            }
+            due.placed = window.focused(cx);
+        } else if window.focused(cx) != due.placed {
+            return false;
         }
         let Some(key) = due.created.clone() else {
             return fresh;

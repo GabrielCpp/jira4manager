@@ -546,6 +546,39 @@ fn the_first_epic_replaces_the_empty_view(cx: &mut TestAppContext) {
     focus_is(&mut ui, &row(&key));
 }
 
+fn assert_a_late_row_keeps_focus(cx: &mut TestAppContext, move_focus: impl Fn(&mut Ui<'_>)) {
+    let fake = empty_world();
+    let mut ui = epics_of(cx, &fake);
+    ui.resize(1280., 800.);
+    open_dialog(&mut ui, EMPTY_NEW_EPIC);
+    type_summary(&mut ui, SUMMARY);
+    let held = fake.hold(Call::ReadRow);
+    ui.click("create-submit");
+    move_focus(&mut ui);
+    let moved = ui.focused_id();
+    some(moved.iter());
+
+    held.release();
+    ui.settle();
+
+    some(ui.epic_rows().iter());
+    assert_eq!(ui.focused_id(), moved);
+}
+
+#[gpui::test]
+fn a_late_row_leaves_focus_on_the_control_the_manager_moved_to(cx: &mut TestAppContext) {
+    assert_a_late_row_keeps_focus(cx, |ui| ui.focus_node("refresh"));
+}
+
+#[gpui::test]
+fn a_late_row_leaves_focus_in_the_pane_the_toast_opened(cx: &mut TestAppContext) {
+    assert_a_late_row_keeps_focus(cx, |ui| {
+        ui.focus_node("message-open");
+        ui.activate("enter");
+        some(ui.find("epic-pane"));
+    });
+}
+
 #[gpui::test]
 fn focus_returns_to_whatever_opened_the_dialog(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
