@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    ChildrenView, CreateView, EpicsContent, NewEpic, Opens, ProgressView, Screen, ViewKind,
+    ChildrenView, EpicsContent, NewEpic, Opens, ProgressView, Screen, ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, epic_request, epics_open};
 use j4m_core::{Intent, copy};
@@ -11,10 +11,12 @@ use jira_api::fake::world::IssueRec;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{JiraApi, JiraError};
 use serde_json::{Value, json};
+use support::create::{dialog, type_summary};
 use support::epics::{
     await_listed, children, choose_epic, content, count_text, epic_keys, epic_pane, epic_row,
     epics_view, refresh, show,
 };
+use support::property::stored;
 use support::{
     MILLI, issues_view, main_view, message_text, requests_to, row_keys, select_project,
     sign_in_view,
@@ -23,12 +25,6 @@ use support::{
 mod support;
 
 const SUMMARY: &str = "Checkout in one step";
-
-fn dialog(harness: &CoreHarness) -> CreateView {
-    main_view(harness)
-        .create
-        .unwrap_or_else(|| panic!("expected an open dialog"))
-}
 
 fn dialog_open(harness: &CoreHarness) -> bool {
     main_view(harness).create.is_some()
@@ -54,19 +50,13 @@ fn open_ready(harness: &CoreHarness) {
     harness.settle_until(|_| dialog(harness).can_create());
 }
 
-fn summary(harness: &CoreHarness, text: &str) {
-    harness.send(Intent::SetCreateSummary {
-        text: text.to_owned(),
-    });
-}
-
 fn submit(harness: &CoreHarness) {
     harness.send(Intent::SubmitCreate);
 }
 
 fn create(harness: &CoreHarness, text: &str) {
     open_ready(harness);
-    summary(harness, text);
+    type_summary(harness, text);
     submit(harness);
     harness.settle_until(|_| !dialog_open(harness));
     harness.settle();
@@ -87,16 +77,6 @@ fn made_once(fake: &FakeJira, project: &str, text: &str) -> IssueRec {
     let mut issues = made(fake, project, text);
     assert_eq!(issues.len(), 1, "{project} {text}");
     issues.remove(0)
-}
-
-fn read_value(fake: &FakeJira, key: &str, field: &str) -> Value {
-    futures::executor::block_on(fake.read_issue(key))
-        .unwrap()
-        .fields
-        .values
-        .get(field)
-        .cloned()
-        .unwrap_or(Value::Null)
 }
 
 fn level_one_id(fake: &FakeJira, project: &str) -> String {
@@ -168,7 +148,7 @@ fn description_is_drawn_and_sent_only_when_the_screen_holds_it() {
     held.release();
     harness.settle();
     assert!(!dialog(&harness).description_visible);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     submit(&harness);
     harness.settle();
     assert_eq!(made_once(&fake, "EPD", SUMMARY).description, None);
@@ -176,7 +156,7 @@ fn description_is_drawn_and_sent_only_when_the_screen_holds_it() {
     select_project(&harness, "CASE");
     harness.settle();
     open_ready(&harness);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     harness.send(Intent::SetCreateDescription {
         text: "  \n ".to_owned(),
     });
@@ -198,7 +178,7 @@ fn epic_name_takes_the_summary_where_it_is_required_and_nothing_elsewhere() {
         create(&harness, SUMMARY);
 
         let issue = made_once(&fake, project, SUMMARY);
-        let epic_name = read_value(&fake, &issue.key, &records.epic_name_field);
+        let epic_name = stored(&harness, &issue.key, &records.epic_name_field);
         let expected = if project == "EPN" {
             json!(SUMMARY)
         } else {
@@ -268,7 +248,7 @@ fn the_new_row_is_read_once_and_shows_first_in_its_group() {
 fn a_late_create_lists_the_epic_in_its_own_project_and_open_goes_there() {
     let (fake, harness) = case_epics();
     open_ready(&harness);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     let held = fake.hold(Call::CreateIssue);
     submit(&harness);
     select_project(&harness, "CASE1");
@@ -306,7 +286,7 @@ fn a_late_create_lists_the_epic_in_its_own_project_and_open_goes_there() {
 fn coming_back_before_the_answer_lists_the_epic_here() {
     let (fake, harness) = case_epics();
     open_ready(&harness);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     let held = fake.hold(Call::CreateIssue);
     submit(&harness);
     select_project(&harness, "CASE1");
@@ -355,7 +335,7 @@ fn no_answer_leaves_the_outcome_unknown_and_sends_no_second_create() {
     for drops in [true, false] {
         let (fake, harness) = case_epics();
         open_ready(&harness);
-        summary(&harness, SUMMARY);
+        type_summary(&harness, SUMMARY);
         let held = (!drops).then(|| fake.hold(Call::CreateIssue));
         if drops {
             fake.fail_next(Call::CreateIssue, JiraError::Unreachable);
@@ -380,7 +360,7 @@ fn an_answer_after_thirty_seconds_changes_nothing() {
     let (fake, harness) = case_epics();
     let before = epic_keys(&harness);
     open_ready(&harness);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     let held = fake.hold(Call::CreateIssue);
     submit(&harness);
     harness.advance(Duration::from_secs(30) + MILLI);
@@ -400,7 +380,7 @@ fn an_answer_after_thirty_seconds_changes_nothing() {
 fn an_epic_made_behind_a_dropped_answer_shows_once_after_refresh() {
     let (fake, harness) = case_epics();
     open_ready(&harness);
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     fake.lose_next(Call::CreateIssue);
     submit(&harness);
     harness.settle_until(|_| dialog(&harness).can_create());
@@ -428,14 +408,14 @@ fn a_corrected_resubmit_clears_the_refusal_and_makes_one_epic() {
     let (fake, harness) = case_epics();
     let long = "x".repeat(256);
     open_ready(&harness);
-    summary(&harness, &long);
+    type_summary(&harness, &long);
     submit(&harness);
     harness.settle_until(|_| dialog(&harness).can_create());
     let refused = dialog(&harness);
     assert!(refused.mark.is_some());
     assert_eq!(refused.outcome.as_deref(), Some(copy::NOTHING_CREATED));
 
-    summary(&harness, SUMMARY);
+    type_summary(&harness, SUMMARY);
     let held = fake.hold(Call::CreateIssue);
     submit(&harness);
     let sending = dialog(&harness);
@@ -465,7 +445,7 @@ fn a_revoked_token_on_any_epic_create_call_returns_to_sign_in() {
         new_epic(&harness);
         if call != Call::CreateFields {
             harness.settle_until(|_| dialog(&harness).can_create());
-            summary(&harness, SUMMARY);
+            type_summary(&harness, SUMMARY);
             submit(&harness);
         }
         harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
@@ -489,18 +469,18 @@ fn the_manager_creates_an_epic_in_both_project_styles() {
         opener: Some("epics-empty-new-epic".to_owned()),
     });
     harness.settle_until(|_| dialog(&harness).can_create());
-    summary(&harness, "Portal sign-in");
+    type_summary(&harness, "Portal sign-in");
     submit(&harness);
     await_listed(&harness, 1);
     let saga = made_once(&fake, "CASE1", "Portal sign-in");
-    assert_eq!(read_value(&fake, &saga.key, "issuetype")["name"], "Saga");
+    assert_eq!(stored(&harness, &saga.key, "issuetype")["name"], "Saga");
     assert_eq!(epic_keys(&harness), std::slice::from_ref(&saga.key));
 
     select_project(&harness, "CASE");
     harness.settle();
     create(&harness, SUMMARY);
     let epic = made_once(&fake, "CASE", SUMMARY);
-    assert_eq!(read_value(&fake, &epic.key, "issuetype")["name"], "Epic");
+    assert_eq!(stored(&harness, &epic.key, "issuetype")["name"], "Epic");
     assert_eq!(epic.priority.as_deref(), Some("Medium"));
     assert_eq!(epic.parent, None);
     assert_eq!(

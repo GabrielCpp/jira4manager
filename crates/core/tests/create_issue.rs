@@ -10,11 +10,8 @@ use j4m_core::snapshot::{CreateView, Opens, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::fake::Call;
-use support::{main_view, rate_limited, ready_with, requests_of, row_keys, signed_in};
-
-fn dialog(harness: &CoreHarness) -> CreateView {
-    main_view(harness).create.unwrap()
-}
+use support::create::{dialog, type_summary};
+use support::{rate_limited, ready_with, requests_of, row_keys, signed_in};
 
 fn open_ready(harness: &CoreHarness) -> CreateView {
     harness.send(Intent::OpenCreate);
@@ -30,12 +27,6 @@ fn open_on_task(harness: &CoreHarness) {
     });
     harness
         .settle_until(|_| dialog(harness).can_create() && dialog(harness).line.ends_with("Task"));
-}
-
-fn type_summary(harness: &CoreHarness, text: &str) {
-    harness.send(Intent::SetCreateSummary {
-        text: text.to_string(),
-    });
 }
 
 fn creates(harness: &CoreHarness) -> usize {
