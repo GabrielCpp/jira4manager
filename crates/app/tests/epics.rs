@@ -805,3 +805,43 @@ fn a_narrow_row_shows_the_summary_on_its_own_line(cx: &mut TestAppContext) {
         none(ui.find(&format!("{id}-progress-text")));
     }
 }
+
+fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str) {
+    let id = row(key);
+    assert_eq!(ui.label(&format!("{id}-progress-text")), words);
+    for width in [390., 480., 700., 860., 861., 1100., 1600.] {
+        ui.resize(width, 800.);
+        let whole = ui.bounds(&id);
+        let [summary, column, text, assignee] =
+            ["summary", "progress", "progress-text", "assignee"]
+                .map(|part| ui.bounds(&format!("{id}-{part}")));
+        assert!(
+            text.left() >= column.left() && text.right() <= column.right(),
+            "{words} at {width}: {text:?} outside {column:?}"
+        );
+        assert!(
+            column.right() <= whole.right(),
+            "{words} at {width}: {column:?} outside {whole:?}"
+        );
+        assert!(!text.intersects(&assignee), "{words} at {width}: {text:?}");
+        assert!(
+            summary.right() <= column.left(),
+            "{words} at {width}: {summary:?} {column:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_words_in_place_of_a_count_stay_inside_their_column(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let capped = scenarios::epic_with_children(&fake, "CASE", 1200);
+    fake.refuse_next(Call::SearchProgress, 503);
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::PROGRESS_UNAVAILABLE);
+
+    ui.click("epics-progress-retry");
+    ui.await_has(&format!("{}-progress-text", row(&capped)));
+
+    assert_progress_words_stay_clear(&mut ui, &capped, copy::COUNT_UNAVAILABLE);
+    assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::NO_ISSUES);
+}

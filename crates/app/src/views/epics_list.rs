@@ -145,7 +145,7 @@ fn render_row(
         .child(item.summary.clone());
     let progress = div()
         .flex_none()
-        .w(px(if density == Density::Narrow {
+        .min_w(px(if density == Density::Narrow {
             90.
         } else {
             160.
