@@ -109,7 +109,7 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
         .child(
             note(&format!("{id}-type"), Role::Label, kind)
                 .w(px(44.))
-                .flex_none()
+                .min_w_0()
                 .truncate()
                 .text_color(quiet),
         )
@@ -125,7 +125,7 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
         .child(
             note(&format!("{id}-status"), Role::Label, &child.status)
                 .w(px(84.))
-                .min_w_0()
+                .flex_none()
                 .truncate()
                 .text_color(quiet),
         );

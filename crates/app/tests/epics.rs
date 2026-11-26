@@ -863,11 +863,13 @@ fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext)
         ui.resize(width, 800.);
         let pane = ui.bounds("epic-pane");
         for id in [&id, &unassigned] {
-            let [key, status, summary, assignee] = ["key", "status", "summary", "assignee"]
-                .map(|part| ui.bounds(&format!("{id}-{part}")));
+            let [kind, key, status, summary, assignee] =
+                ["type", "key", "status", "summary", "assignee"]
+                    .map(|part| ui.bounds(&format!("{id}-{part}")));
             for (part, bounds, least) in [
+                ("type", kind, 36.),
                 ("key", key, 72.),
-                ("status", status, 70.),
+                ("status", status, 84.),
                 ("summary", summary, 120.),
                 ("assignee", assignee, 22.),
             ] {
