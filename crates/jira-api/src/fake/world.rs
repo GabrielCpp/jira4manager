@@ -1221,6 +1221,10 @@ impl World {
         self.counters.insert(project.to_owned(), 0);
     }
 
+    pub fn forget_issue(&mut self, key: &str) {
+        self.issues.retain(|issue| issue.key != key);
+    }
+
     fn screen(issue_project: &ProjectDef, type_name: &str) -> Vec<(&'static str, bool)> {
         LEADING
             .iter()

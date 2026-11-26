@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::world::{MANAGER_ID, Offer, Profile, ProjectDef, World, generated_project};
-use super::{FakeJira, descriptions};
+use super::{Call, FakeJira, descriptions};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
@@ -635,6 +635,107 @@ pub fn saga_project(fake: &FakeJira) -> SagaEpics {
             story,
         }
     })
+}
+
+#[derive(Debug, Clone)]
+pub struct NavigationProject {
+    pub no_epic: String,
+    pub with_children: String,
+    pub children: Vec<String>,
+    pub done_epic: String,
+    pub done_epic_child: String,
+    pub childless: String,
+    pub long_epic: String,
+    pub long_epic_child: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NavigationKeys {
+    pub case: NavigationProject,
+    pub case1: NavigationProject,
+    pub foreign_child: String,
+}
+
+struct Delivered {
+    no_epic: String,
+    with_children: String,
+    done_epic: String,
+    childless: String,
+}
+
+fn navigation_project(world: &mut World, project: &str, delivered: Delivered) -> NavigationProject {
+    let Delivered {
+        no_epic,
+        with_children,
+        done_epic,
+        childless,
+    } = delivered;
+    let children = world
+        .issues
+        .iter()
+        .filter(|issue| issue.parent.as_deref() == Some(with_children.as_str()))
+        .filter(|issue| issue.project == project)
+        .map(|issue| issue.key.clone())
+        .collect();
+    let done_epic_child = child(world, project, &done_epic, "Close the old queue", "To Do");
+    let long = format!("{:.<255}", "Consolidate every intake channel ");
+    let long_epic = epic(world, project, &long, "To Do");
+    let long_epic_child = child(world, project, &long_epic, "Map the channels", "To Do");
+    NavigationProject {
+        no_epic,
+        with_children,
+        children,
+        done_epic,
+        done_epic_child,
+        childless,
+        long_epic,
+        long_epic_child,
+    }
+}
+
+#[must_use]
+pub fn navigation_records(fake: &FakeJira) -> NavigationKeys {
+    let case = epics_in_case(fake);
+    let saga = saga_project(fake);
+    let [done, _] = case.done;
+    let [bug, ..] = case.standard;
+    fake.with_world(|world| NavigationKeys {
+        case: navigation_project(
+            world,
+            "CASE",
+            Delivered {
+                no_epic: bug,
+                with_children: case.with_children,
+                done_epic: done,
+                childless: case.childless,
+            },
+        ),
+        case1: navigation_project(
+            world,
+            "CASE1",
+            Delivered {
+                no_epic: saga.story,
+                with_children: saga.with_children,
+                done_epic: saga.done,
+                childless: saga.open,
+            },
+        ),
+        foreign_child: case.foreign_child,
+    })
+}
+
+pub fn refuse_epic_read(fake: &FakeJira, key: &str, status: u16, times: usize) {
+    for _ in 0..times {
+        fake.refuse_next_on(Call::ReadIssue, key, status);
+    }
+}
+
+pub fn refuse_child_read(fake: &FakeJira, key: &str, times: usize) {
+    refuse_epic_read(fake, key, 500, times);
+}
+
+pub fn forget_epic(fake: &FakeJira, key: &str) {
+    fake.with_world(|world| world.forget_issue(key));
 }
 
 pub fn no_epic_type(fake: &FakeJira, project: &str) {

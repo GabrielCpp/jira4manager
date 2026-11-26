@@ -3377,3 +3377,27 @@ async fn the_epic_scenario_counts_a_foreign_child_out_of_its_project() {
         row.fields.parent.as_ref().map(|p| p.key.as_str()) == Some(epics.with_children.as_str())
     }));
 }
+
+#[tokio::test]
+async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
+    let fake = FakeJira::mockup_world();
+    let keys = scenarios::navigation_records(&fake).case;
+    let (epic, gone, kept) = (&keys.with_children, &keys.children[0], &keys.children[1]);
+
+    scenarios::forget_epic(&fake, gone);
+    let under = IssueQuery::under("CASE", std::slice::from_ref(epic), Scope::Children);
+    let listed = fake.search_page(&under, None).await.unwrap();
+    assert!(listed.issues.iter().all(|row| &row.key != gone));
+    assert!(listed.issues.iter().any(|row| &row.key == kept));
+
+    scenarios::forget_epic(&fake, epic);
+    let refusal = fake.with_world(|world| world.read_issue(epic, None, None).unwrap_err());
+    assert_eq!(refusal.status, 404);
+    assert_eq!(
+        refusal.messages(),
+        ["Issue does not exist or you do not have permission to see it."]
+    );
+    fake.with_world(|world| {
+        assert_eq!(world.issue(kept).unwrap().parent.as_ref(), Some(epic));
+    });
+}
