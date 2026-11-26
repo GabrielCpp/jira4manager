@@ -21,6 +21,7 @@ use crate::{a11y, strings};
 
 const MIN_WIDTH: f32 = 240.;
 const SUMMARY_MIN_WIDTH: f32 = 120.;
+const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
 
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
@@ -131,6 +132,7 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
         );
     let title = h_flex()
         .flex_1()
+        .min_w(px(TITLE_MIN_WIDTH))
         .gap_2()
         .items_center()
         .child({

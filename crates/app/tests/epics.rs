@@ -852,7 +852,9 @@ fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext)
     let (fake, epics) = case_world();
     let child = epics.children[1].clone();
     fake.with_world(|world| {
-        world.issue_mut(&child).unwrap().assignee = Some(MANAGER_ID.to_owned());
+        let issue = world.issue_mut(&child).unwrap();
+        issue.assignee = Some(MANAGER_ID.to_owned());
+        issue.summary = "Look up a claimant by name, case number or claim date".repeat(3);
     });
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     open_epic(&mut ui, &epics.with_children);
