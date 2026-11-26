@@ -800,3 +800,27 @@ fn a_failed_refresh_still_reads_the_done_epics_that_were_asked_for() {
     assert_eq!(sorted_epic_keys(&harness), all_keys(&epics));
     assert_eq!(sync(&harness), Some(Indicator::RefreshFailed));
 }
+
+#[test]
+fn show_done_turned_off_and_on_waits_for_the_second_read_only() {
+    let (fake, epics) = case_epics();
+    let harness = epics_open(&fake, "CASE");
+    fake.fail_next(Call::SearchDoneEpics, JiraError::status(503, Vec::new()));
+    let first = fake.hold(Call::SearchDoneEpics);
+    toggle_done(&harness);
+    harness.settle();
+    toggle_done(&harness);
+    let second = fake.hold(Call::SearchDoneEpics);
+    toggle_done(&harness);
+    harness.settle();
+
+    first.release();
+    harness.settle();
+
+    assert_eq!(done_line(&harness), DoneLine::Loading);
+    second.release();
+    harness.settle();
+    assert_eq!(done_line(&harness), DoneLine::None);
+    assert_eq!(sorted_epic_keys(&harness), all_keys(&epics));
+    assert_eq!(sync(&harness), Some(Indicator::Updated));
+}

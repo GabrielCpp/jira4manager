@@ -146,6 +146,7 @@ pub struct Activity {
     pub failed: Vec<Vec<String>>,
     pub failure: Option<String>,
     pub next_serial: u64,
+    pub awaited_done: u64,
     pub owes_open: bool,
 }
 
@@ -160,6 +161,7 @@ impl Activity {
             failed: Vec::new(),
             failure: None,
             next_serial: 0,
+            awaited_done: 0,
             owes_open: false,
         }
     }
@@ -170,8 +172,18 @@ impl Activity {
     }
 
     pub fn start_query(&mut self, keys: Vec<String>) -> u64 {
+        let serial = self.take_serial();
+        self.running.insert(serial, keys);
+        serial
+    }
+
+    pub fn start_done_read(&mut self) -> u64 {
+        self.awaited_done = self.take_serial();
+        self.awaited_done
+    }
+
+    fn take_serial(&mut self) -> u64 {
         self.next_serial += 1;
-        self.running.insert(self.next_serial, keys);
         self.next_serial
     }
 

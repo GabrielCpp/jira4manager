@@ -215,6 +215,7 @@ pub enum Msg {
         epoch: u64,
         project: String,
         generation: u64,
+        serial: u64,
         result: Result<Gathered, JiraError>,
     },
     ProgressCounted {
@@ -540,6 +541,7 @@ pub enum Cmd {
         epoch: u64,
         project: String,
         generation: u64,
+        serial: u64,
         type_ids: Vec<String>,
         taken: usize,
     },

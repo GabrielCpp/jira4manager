@@ -619,6 +619,7 @@ impl Executor {
                 epoch,
                 project,
                 generation,
+                serial,
                 type_ids,
                 taken,
             } => {
@@ -628,6 +629,7 @@ impl Executor {
                     epoch,
                     project,
                     generation,
+                    serial,
                     result,
                 });
             }

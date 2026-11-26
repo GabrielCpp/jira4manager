@@ -75,8 +75,11 @@ impl AppModel {
                 epoch,
                 project,
                 generation,
+                serial,
                 result,
-            } if self.answers_epics(epoch, &project, generation) => self.done_epics_loaded(result),
+            } if self.answers_epics(epoch, &project, generation) => {
+                self.done_epics_loaded(serial, result)
+            }
             Msg::ProgressCounted {
                 epoch,
                 project,
@@ -340,20 +343,26 @@ impl AppModel {
         cmds
     }
 
-    fn load_done_epics(&self) -> Vec<Cmd> {
-        let Some(load) = &self.epics else {
+    fn load_done_epics(&mut self) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some((project, generation)) = self
+            .epics
+            .as_ref()
+            .map(|load| (load.project.clone(), load.generation))
+        else {
             return Vec::new();
         };
-        let Some(memory) = self.epic_memories.get(&load.project) else {
+        let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
         let TypeSet::Found(type_ids) = &memory.types else {
             return Vec::new();
         };
         vec![Cmd::LoadDoneEpics {
-            epoch: self.epoch,
-            project: load.project.clone(),
-            generation: load.generation,
+            epoch,
+            project,
+            generation,
+            serial: activity.start_done_read(),
             type_ids: type_ids.clone(),
             taken: memory.open.len(),
         }]
@@ -411,11 +420,12 @@ impl AppModel {
         }
     }
 
-    fn done_epics_loaded(&mut self, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
+    fn done_epics_loaded(&mut self, serial: u64, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
         let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
-        if activity.done != DoneRead::Loading || memory.show_done == ShowDone::Off {
+        let awaited = activity.done == DoneRead::Loading && activity.awaited_done == serial;
+        if !awaited || memory.show_done == ShowDone::Off {
             return Vec::new();
         }
         memory.show_done = ShowDone::On;
