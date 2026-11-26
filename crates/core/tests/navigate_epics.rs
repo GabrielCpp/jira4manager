@@ -884,6 +884,27 @@ fn a_listed_childs_property_save_reads_the_children_again() {
 }
 
 #[test]
+fn a_save_that_ended_while_away_leaves_the_next_refusal_where_it_was_delivered() {
+    let walk = walk();
+    let harness = &walk.harness;
+    walk.to_child();
+    let held = walk.fake.hold_on(Call::EditIssue, &walk.child());
+    submit_title(harness, &walk.child(), NEW_TITLE);
+    header_chip(harness);
+    held.release();
+    harness.settle_until(|_| child_titles(harness).contains(&NEW_TITLE.to_owned()));
+    assert!(child_titles(harness).contains(&NEW_TITLE.to_owned()));
+    open_child(harness, &walk.child());
+    walk.fake
+        .refuse_next_on(Call::EditIssue, &walk.child(), 400);
+
+    submit_title(harness, &walk.child(), "Look up a claimant by name");
+    await_toast(harness, &walk.child());
+
+    assert_eq!(pane_view(harness).failures, Vec::<String>::new());
+}
+
+#[test]
 fn a_walk_through_navigation_sends_reads_of_the_selected_project_alone() {
     for project in ["CASE", "CASE1"] {
         let walk = walk_in(project);
