@@ -781,28 +781,36 @@ async fn the_project_issue_types_of_a_company_managed_project_carry_their_levels
         .collect();
     assert_eq!(levels, [("Bug", 0), ("Story", 0), ("Task", 0), ("Epic", 1)]);
     assert_eq!(items[0]["id"], json!("10100"));
-    assert_eq!(items[0].get("scope"), None);
-    assert_eq!(items[0].get("entityId"), None);
 }
 
 #[tokio::test]
-async fn the_project_issue_types_of_a_team_managed_project_name_their_project() {
+async fn project_issue_types_carry_only_the_id_name_level_and_subtask_flag() {
     let (_, app) = app();
+    for (id, key) in [("10000", "CASE"), ("10001", "CASE1")] {
+        let uri = format!("/rest/api/3/issuetype/project?projectId={id}");
+        let creatable = format!("/rest/api/3/issue/createmeta/{key}/issuetypes");
 
-    let (status, body) = send(
-        &app,
-        "GET",
-        "/rest/api/3/issuetype/project?projectId=10001",
-        None,
-    )
-    .await;
+        let (_, body) = send(&app, "GET", &uri, None).await;
+        let (_, listed) = send(&app, "GET", &creatable, None).await;
 
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body[0]["scope"],
-        json!({"type": "PROJECT", "project": {"id": "10001"}})
-    );
-    assert!(body[0]["entityId"].as_str().is_some());
+        let items = body.as_array().unwrap();
+        for item in items {
+            let mut names: Vec<&str> = item
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            names.sort_unstable();
+            assert_eq!(names, ["hierarchyLevel", "id", "name", "subtask"], "{key}");
+        }
+        let ids = |types: &[Value]| types.iter().map(|t| t["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(items),
+            ids(listed["issueTypes"].as_array().unwrap()),
+            "{key}"
+        );
+    }
 }
 
 #[tokio::test]

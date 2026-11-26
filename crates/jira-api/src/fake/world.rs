@@ -12,7 +12,6 @@ pub const MANAGER_NAME: &str = "Ana Ruiz";
 pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
 
 const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
-const ISSUE_TYPE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issuetype";
 const MISSING_PROJECT_ID: &str = "The projectId parameter is required.";
 const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
@@ -1422,31 +1421,9 @@ impl World {
         let types: Vec<Value> = TYPES
             .iter()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
-            .map(|(name, _)| self.project_type(def, name))
+            .map(|(name, _)| self.type_value(def, name))
             .collect();
         ok(Value::Array(types))
-    }
-
-    fn project_type(&self, def: &ProjectDef, type_name: &str) -> Value {
-        let value = self.type_value(def, type_name);
-        let id = value["id"].as_str().unwrap_or_default().to_owned();
-        let name = value["name"].clone();
-        let mut full = json!({
-            "self": format!("{ISSUE_TYPE_BASE_URL}/{id}"),
-            "id": id,
-            "description": "",
-            "iconUrl": format!("{ISSUE_TYPE_BASE_URL}/{id}/icon"),
-            "name": name,
-            "untranslatedName": name,
-            "subtask": value["subtask"],
-            "avatarId": 10_300,
-            "hierarchyLevel": value["hierarchyLevel"],
-        });
-        if def.simplified() {
-            full["entityId"] = json!(format!("00000000-0000-4000-8000-{id:0>12}"));
-            full["scope"] = json!({"type": "PROJECT", "project": {"id": def.id()}});
-        }
-        full
     }
 
     pub fn project_statuses(&self, key: &str) -> Outcome {
