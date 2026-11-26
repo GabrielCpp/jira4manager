@@ -441,7 +441,7 @@ timeout 20 "${xdo[@]}" key Right
 sleep 3
 shot 08a-create-arrow-story
 
-timeout 20 "${xdo[@]}" mousemove 640 238 click 1
+timeout 20 "${xdo[@]}" mousemove 640 204 click 1
 timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
 sleep 1
 shot 08b-create-typed
