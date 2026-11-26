@@ -305,7 +305,10 @@ impl AppModel {
         activity.refreshing = false;
         let mut cmds = match opened {
             EpicsOpened::NoType => {
-                load.state = EpicsState::Shown(activity);
+                load.state = EpicsState::Shown(Activity {
+                    refreshing: false,
+                    ..Activity::reading()
+                });
                 self.epic_memories
                     .insert(project.clone(), EpicsMemory::new(TypeSet::None));
                 self.epic_pane = None;

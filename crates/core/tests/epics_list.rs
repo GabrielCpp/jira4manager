@@ -824,3 +824,19 @@ fn show_done_turned_off_and_on_waits_for_the_second_read_only() {
     assert_eq!(sorted_epic_keys(&harness), all_keys(&epics));
     assert_eq!(sync(&harness), Some(Indicator::Updated));
 }
+
+#[test]
+fn a_refresh_that_finds_no_epic_type_stops_waiting_for_the_done_epics() {
+    let (fake, _) = case_epics();
+    let harness = epics_open(&fake, "CASE");
+    scenarios::no_epic_type(&fake, "CASE");
+    let held = fake.hold(Call::CreatableTypes);
+    refresh(&harness);
+    toggle_done(&harness);
+
+    held.release();
+    harness.settle();
+
+    assert_eq!(content(&harness), EpicsContent::NoType);
+    assert_eq!(sync(&harness), Some(Indicator::Updated));
+}
