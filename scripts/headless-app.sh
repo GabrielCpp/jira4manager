@@ -558,6 +558,27 @@ if missing:
   shot 09c-back-on-epic
   timeout 20 "${xdo[@]}" key Escape
   shows --gone epic-pane
+
+  click_id project-CASE-epics
+  shows epics-new-epic epic-CASE-9
+  timeout 20 "${xdo[@]}" key c
+  shows create-dialog create-fields
+  timeout 20 "${xdo[@]}" type --delay 20 "Smoke epic"
+  sleep 1
+  shot 02o7a-new-epic-dialog
+  timeout 20 "${xdo[@]}" key ctrl+Return
+  shows --gone create-dialog
+  shows epic-CASE-12 message-open
+  sleep 1
+  shot 02o7-new-epic
+  made="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-12?fields=summary,issuetype")"
+  extra="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -u ana.ruiz@acme-labs.test:fake-jira-token \
+    "http://127.0.0.1:18788/rest/api/3/issue/CASE-13?fields=summary")"
+  if ! printf '%s' "$made" | grep -q '"summary":"Smoke epic"' ||
+    ! printf '%s' "$made" | grep -q '"name":"Epic"' || [ "$extra" != "404" ]; then
+    echo "the fake does not hold one new epic: $made, CASE-13 answered $extra" >&2
+    exit 1
+  fi
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
