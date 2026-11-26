@@ -6,8 +6,8 @@ use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, status_400};
 use support::{
-    THEMES, Ui, assert_no_token, choose, click_option, created_key, creates, field_id, open_as,
-    open_list, theme,
+    THEMES, Ui, assert_no_token, choose, click_option, create_screen_address, created_key, creates,
+    field_id, open_as, open_list, theme,
 };
 
 mod support;
@@ -215,21 +215,7 @@ fn the_ops_bug_offers_create_in_the_browser_and_hands_over_one_address_per_press
     assert_eq!(creates(&ui), 0);
     let urls = ui.opened_urls();
     assert_eq!(urls.len(), 2);
-    let (pid, kind) = fake.with_world(|world| {
-        let pid = world.project("OPS").unwrap().id();
-        let body = world.creatable_types("OPS", None, None).unwrap().body;
-        let kind = body["issueTypes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|kind| kind["name"] == "Bug")
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        (pid, kind)
-    });
-    let address = format!("/secure/CreateIssueDetails!init.jspa?pid={pid}&issuetype={kind}");
+    let address = create_screen_address(&fake, "OPS", "Bug");
     for url in &urls {
         assert!(url.ends_with(&address), "{url}");
     }

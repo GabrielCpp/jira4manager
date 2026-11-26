@@ -9,7 +9,8 @@ use jira_api::JiraError;
 use jira_api::fake::scenarios;
 use jira_api::fake::{Call, FakeJira, status_400};
 use support::{
-    Ui, assert_no_token, created_key, creates, field_id, field_input, none, screen_reads, some,
+    Ui, assert_no_token, create_screen_address, created_key, creates, field_id, field_input, none,
+    screen_reads, some,
 };
 
 use support::epics::{case_world, focus_is, row};
@@ -168,6 +169,29 @@ fn c_stays_a_letter_in_an_editor_and_does_nothing_elsewhere(cx: &mut TestAppCont
     ui.press("s");
     ui.press("enter");
     some(ui.options());
+    ui.press("c");
+    none(ui.find("create-dialog"));
+    ui.press("escape");
+    ui.press("escape");
+
+    ui.click(&row(&epics.with_children));
+    ui.click(&format!("epic-child-{}", epics.children[0]));
+    for lead in ["p", "a", "e", "l"] {
+        ui.press(lead);
+        some(ui.find("prop-list-search"));
+        ui.press("c");
+        none(ui.find("create-dialog"));
+        ui.press("escape");
+        none(ui.find("prop-list-search"));
+    }
+    ui.press("escape");
+
+    ui.click(&row(&epics.with_children));
+    ui.click(&format!("epic-child-{}", epics.children[0]));
+    fake.refuse_next(Call::AssignablePeople, 500);
+    ui.press("a");
+    ui.press("tab");
+    focus_is(&mut ui, "prop-list-retry");
     ui.press("c");
     none(ui.find("create-dialog"));
     ui.press("escape");
@@ -372,9 +396,10 @@ fn a_required_field_the_app_cannot_fill_goes_to_the_browser(cx: &mut TestAppCont
 
     let opened = ui.opened_urls();
     assert_eq!(opened.len(), 2, "{opened:?}");
-    assert!(opened[0].contains("pid="), "{opened:?}");
-    assert!(opened[0].contains("issuetype="), "{opened:?}");
-    assert_eq!(opened[0], opened[1]);
+    let address = create_screen_address(&fake, "OPS", "Epic");
+    for url in &opened {
+        assert!(url.ends_with(&address), "{url}");
+    }
 
     ui.rig.opener.refuse(true);
     ui.click("create-submit");

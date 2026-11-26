@@ -1338,6 +1338,24 @@ pub fn screen_reads(ui: &Ui<'_>) -> usize {
     ui.rig.requests_of(Call::CreateFields).len()
 }
 
+pub fn create_screen_address(fake: &FakeJira, project: &str, type_name: &str) -> String {
+    let (pid, kind) = fake.with_world(|world| {
+        let pid = world.project(project).unwrap().id();
+        let body = world.creatable_types(project, None, None).unwrap().body;
+        let kind = body["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|kind| kind["name"] == type_name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (pid, kind)
+    });
+    format!("/secure/CreateIssueDetails!init.jspa?pid={pid}&issuetype={kind}")
+}
+
 pub fn picker(ui: &mut Ui<'_>, name: &str) -> String {
     format!("create-field-{}-picker", field_id(ui, name))
 }
