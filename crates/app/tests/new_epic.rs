@@ -8,7 +8,7 @@ use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::scenarios;
 use jira_api::fake::{Call, FakeJira, status_400};
-use support::{Ui, created_key, creates, field_id, none, some};
+use support::{Ui, assert_no_token, created_key, creates, field_id, none, some};
 
 use support::epics::{case_world, focus_is, row};
 
@@ -694,6 +694,7 @@ fn a_status_answer_names_the_status_and_nothing_was_created(cx: &mut TestAppCont
         ui.click("create-submit");
 
         assert_refused(&mut ui, line);
+        assert_no_token(&mut ui);
         assert_eq!(creates(&ui), at + 1);
         assert_eq!(ui.epic_rows(), rows);
     }
