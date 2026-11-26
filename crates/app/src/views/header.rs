@@ -37,6 +37,8 @@ pub fn render(
             bar.child(
                 button(MENU_ID, strings::PROJECTS)
                     .selected(menu.open)
+                    .expanded(menu.open)
+                    .toggled(menu.open)
                     .on_click(move |window, cx| (menu.toggle)(window, cx)),
             )
         });

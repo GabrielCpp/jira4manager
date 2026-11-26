@@ -44,6 +44,7 @@ pub struct Btn {
     pending: bool,
     muted: bool,
     toggled: Option<bool>,
+    expanded: Option<bool>,
     text: Option<SharedString>,
     handler: Option<Handler>,
     target: Option<SharedString>,
@@ -66,6 +67,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         pending: false,
         muted: false,
         toggled: None,
+        expanded: None,
         text: None,
         handler: None,
         target: None,
@@ -228,7 +230,8 @@ impl Btn {
     }
 
     #[must_use]
-    pub fn expanded(self, expanded: bool) -> Self {
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         a11y::update(&self.id, |node| node.expanded = Some(expanded));
         self
     }
@@ -335,6 +338,9 @@ impl Btn {
         } else if let Some(path) = &self.mark {
             a11y::update(&self.id, |node| node.mark = Some(path.to_string()));
             button = button.icon(Icon::empty().path(path.clone()));
+        }
+        if let Some(expanded) = self.expanded {
+            button = Aria(button).aria_expanded(expanded).0;
         }
         if let Some(role) = self.role {
             button = button.role(role);
@@ -841,23 +847,26 @@ mod tests {
 
     type Written = Arc<Mutex<Vec<Option<bool>>>>;
 
-    struct Pair(fn(&str) -> Btn, Written);
+    type Kind = fn(&str, bool) -> Btn;
+    type Read = fn(&accesskit::Node) -> Option<bool>;
+
+    struct Pair(Kind, Read, Written);
 
     impl Render for Pair {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let Pair(kind, written) = self;
-            let (kind, written) = (*kind, written.clone());
+            let Pair(kind, read, written) = self;
+            let (kind, read, written) = (*kind, *read, written.clone());
             canvas(
                 move |_, window, cx| {
                     *written.lock().unwrap() = [("first", true), ("second", false)]
-                        .map(|(id, selected)| {
-                            let drawn = kind(id).selected(selected);
+                        .map(|(id, on)| {
+                            let drawn = kind(id, on);
                             let mut control = drawn.control(window, cx);
                             let mut element = div();
                             std::mem::swap(element.interactivity(), control.interactivity());
                             let mut node = accesskit::Node::new(Role::Tab);
                             element.write_a11y_info(&mut node);
-                            node.is_selected()
+                            read(&node)
                         })
                         .to_vec();
                 },
@@ -866,18 +875,22 @@ mod tests {
         }
     }
 
-    fn selected_states(cx: &mut TestAppContext, kind: fn(&str) -> Btn) -> Vec<Option<bool>> {
+    fn written_states(cx: &mut TestAppContext, kind: Kind, read: Read) -> Vec<Option<bool>> {
         cx.update(gpui_component::init);
         let written = Written::default();
         let pair = written.clone();
-        let (_, cx) = cx.add_window_view(move |_, _| Pair(kind, pair));
+        let (_, cx) = cx.add_window_view(move |_, _| Pair(kind, read, pair));
         cx.update(|window, app| window.draw(app).clear(app));
         written.lock().unwrap().clone()
     }
 
     #[gpui::test]
     fn a_tab_tells_assistive_technology_whether_it_is_selected(cx: &mut TestAppContext) {
-        let written = selected_states(cx, |id| button(id, id).role(Role::Tab).ghost());
+        let written = written_states(
+            cx,
+            |id, on| button(id, id).role(Role::Tab).ghost().selected(on),
+            accesskit::Node::is_selected,
+        );
 
         assert_eq!(written, [Some(true), Some(false)]);
     }
@@ -886,7 +899,22 @@ mod tests {
     fn a_list_box_option_tells_assistive_technology_whether_it_is_selected(
         cx: &mut TestAppContext,
     ) {
-        let written = selected_states(cx, |id| select_option(id, id));
+        let written = written_states(
+            cx,
+            |id, on| select_option(id, id).selected(on),
+            accesskit::Node::is_selected,
+        );
+
+        assert_eq!(written, [Some(true), Some(false)]);
+    }
+
+    #[gpui::test]
+    fn a_disclosure_tells_assistive_technology_whether_it_is_open(cx: &mut TestAppContext) {
+        let written = written_states(
+            cx,
+            |id, on| button(id, id).expanded(on),
+            accesskit::Node::is_expanded,
+        );
 
         assert_eq!(written, [Some(true), Some(false)]);
     }

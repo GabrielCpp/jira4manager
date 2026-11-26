@@ -1009,3 +1009,23 @@ fn opening_an_epic_closes_the_narrow_menu(cx: &mut TestAppContext) {
     none(ui.find("epic-pane"));
     none(ui.within("sidebar"));
 }
+
+#[gpui::test]
+fn the_menu_button_says_whether_the_menu_is_open(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.resize(700., 800.);
+    let states = |ui: &mut Ui<'_>| {
+        let menu = ui.node("sidebar-menu");
+        (menu.expanded, menu.toggled)
+    };
+    assert_eq!(states(&mut ui), (Some(false), Some(false)));
+
+    ui.click("sidebar-menu");
+
+    assert_eq!(states(&mut ui), (Some(true), Some(true)));
+
+    ui.press("escape");
+
+    assert_eq!(states(&mut ui), (Some(false), Some(false)));
+}
