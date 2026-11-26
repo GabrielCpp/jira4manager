@@ -62,6 +62,7 @@ A view test names its journey and state, as in `manage_issues__required_field_em
 `app/tests/screens.rs` is a test target with `test = false`, so a plain `cargo test` skips it. It opens each view on `HeadlessAppContext` with `gpui_platform::current_headless_renderer`, which needs `test-support` on `gpui-pre-platform`. `capture_screenshot` returns the window as an image. The test writes `target/screens/<journey>/<state>-<theme>.png` and asserts a few pixels in code, such as the theme's background and the accent colour of the selected row.
 
 - Linux renders through wgpu on Mesa's lavapipe, a software Vulkan driver. It needs `mesa-vulkan-drivers` and no display server.
+- Linux draws text through `gpui_wgpu::CosmicTextSystem`, because the headless platform draws none without a display feature.
 - macOS renders through Metal.
 - Windows has no headless renderer, so the target skips there.
 

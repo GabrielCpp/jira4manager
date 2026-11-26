@@ -43,6 +43,9 @@ Fakes for the ports live behind the feature `test-support` of core.
 ## Create
 
 The create dialog lives in core as `CreateView`, and the app only draws it.
+The app hangs the dialog 12% down the window and gives it at most 84% of the window's height.
+The field rows sit in two columns in a window wider than 640 px, and in one column otherwise.
+The explanation of a field the app cannot fill follows the last row and offers Create in the browser.
 A create is sent once and never retried, so a 429 or a timeout shows an error and the next press sends one new request.
 The answer holds only the new key.
 For an issue, core adds one row from that key and does not search again.
@@ -224,6 +227,7 @@ While a move runs, the row shows the destination and takes no press, and the iss
 ## Toasts
 
 One slot shows one toast.
+The slot floats at the bottom centre of the window, above an open dialog, and moves nothing under it.
 A failure is a refused, failed or unconfirmed save, status change or move, a screen-blocked change, a browser that cannot open and a keychain removal that failed.
 A confirmation is a confirmed move, and a notice is signed in, signed out or created.
 A new toast replaces a visible confirmation or notice at once.
@@ -252,17 +256,19 @@ The pane's description is read-only, and its child rows take no press.
 A failed pane read shows Jira's status and message, as the Issues pane does.
 Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
 It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
+The header keeps that line at every width, because it is the only sign of a failed refresh.
 A return to Epics, or to a project read before, shows the kept rows at once and refreshes them.
 Every list read carries the load's generation and every pane read the pane's, so a late answer for a left view, project or epic is dropped.
 A window 860 px wide or narrower hides the sidebar behind a menu button and lets the pane cover the window with Back to epics.
 Its rows drop the "n of m" text and its toolbar drops the count.
 A list narrower than 700 px draws each row on two lines, as every narrow window does.
 Closing the pane returns focus to the epic's row, scrolled into view when needed.
-New epic in the toolbar, the empty view's action and C open the Epic dialog once the types read has named a level 1 type.
+New epic in the top bar, the empty view's action and C open the Epic dialog once the types read has named a level 1 type.
 A created epic closes the dialog, and the app reads its row with `GET /rest/api/3/issue/{key}` before listing it.
 The row shows no children, sits in its status group by Jira's update time and reads "just now" under a minute old.
 Until that project's list is shown with no search out, core holds the row and merges it into the next search answer, so a search sent before the create cannot drop it.
 When the row read fails, the list refreshes instead.
+At 860 px or less the top bar's New epic shows its icon alone.
 Focus returns to the control that opened the dialog.
 When that control is gone, focus goes to the new row, unless the manager moved focus first.
 
