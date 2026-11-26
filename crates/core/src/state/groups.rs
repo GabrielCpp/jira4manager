@@ -106,7 +106,7 @@ pub fn epic_groups<'a>(
     groups
 }
 
-fn open_then_done<'a>(
+pub(crate) fn open_then_done<'a>(
     open: impl IntoIterator<Item = &'a IssueRow>,
     done: impl IntoIterator<Item = &'a IssueRow>,
 ) -> impl Iterator<Item = (&'a IssueRow, bool)> {

@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use adf::DescriptionView;
 use jira_api::IssueRow;
 
+use crate::state::groups::open_then_done;
 use crate::state::issues::{IssueList, ShowDone};
 use crate::state::progress::Tally;
 
@@ -60,15 +61,8 @@ impl EpicsMemory {
 
     #[must_use]
     pub fn listed_keys(&self) -> Vec<String> {
-        let open = self.open.rows();
-        let open_keys: HashSet<&str> = open.iter().map(|row| row.key.as_str()).collect();
-        open.iter()
-            .chain(
-                self.done_rows()
-                    .iter()
-                    .filter(|row| !open_keys.contains(row.key.as_str())),
-            )
-            .map(|row| row.key.clone())
+        open_then_done(self.open.rows(), self.done_rows())
+            .map(|(row, _)| row.key.clone())
             .collect()
     }
 
