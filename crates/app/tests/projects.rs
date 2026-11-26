@@ -495,6 +495,36 @@ fn projects_a_failed_refresh_shows_the_banner_and_the_project_stays_visited(
 }
 
 #[gpui::test]
+fn projects_the_refresh_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    let key = ui.rows()[0].clone();
+    ui.click("project-CASE1");
+    fake.refuse_next_on(Call::Search, "CASE", 500);
+    ui.click("project-CASE");
+
+    for open in [false, true] {
+        if open {
+            ui.open_issue(&key);
+        }
+        for width in [861., 1100., 1600.] {
+            ui.resize(width, 800.);
+            let right = if open {
+                ui.bounds("issue-pane").left()
+            } else {
+                gpui::px(width)
+            };
+            let (banner, retry) = (ui.bounds("issues-banner"), ui.bounds("issues-retry"));
+            assert!(banner.right() <= right, "{open} {width}: {banner:?}");
+            assert!(
+                retry.left() >= banner.left() && retry.right() <= banner.right(),
+                "{open} {width}: {retry:?} outside {banner:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn projects_the_switch_journey_shows_each_projects_issues_under_its_header(
     cx: &mut TestAppContext,
 ) {

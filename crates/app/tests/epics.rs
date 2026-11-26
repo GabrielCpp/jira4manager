@@ -709,3 +709,64 @@ fn an_open_pane_wraps_the_rows_only_when_the_list_is_squeezed(cx: &mut TestAppCo
     ui.resize(1600., 800.);
     assert!(!wraps(&mut ui));
 }
+
+fn assert_retry_inside(ui: &mut Ui<'_>, banner: &str, left: f32, right: gpui::Pixels, at: f32) {
+    let retry = banner.replace("-error", "-retry");
+    let (area, button) = (ui.bounds(banner), ui.bounds(&retry));
+    assert!(
+        area.left() >= gpui::px(left) && area.right() <= right,
+        "{banner} at {at}: {area:?} outside {left}..{right:?}"
+    );
+    assert!(
+        button.left() >= area.left() && button.right() <= area.right(),
+        "{retry} at {at}: {button:?} outside {area:?}"
+    );
+    assert!(
+        button.top() >= area.top() && button.bottom() <= area.bottom(),
+        "{retry} at {at}: {button:?} outside {area:?}"
+    );
+}
+
+#[gpui::test]
+fn every_failure_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    fake.refuse_next(Call::SearchProgress, 503);
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    fake.refuse_next(Call::SearchDoneEpics, 503);
+    ui.click("epics-show-done");
+    ui.resize(1600., 900.);
+    let banners = ["epics-progress-error", "epics-done-error"];
+    let natural = ["epics-progress-retry", "epics-done-retry"].map(|id| ui.bounds(id).size.width);
+
+    let one_line = banners.map(|id| ui.bounds(id).size.height);
+    ui.resize(390., 900.);
+    for (banner, one_line) in banners.iter().zip(one_line) {
+        let height = ui.bounds(banner).size.height;
+        assert!(height > one_line, "{banner} text does not wrap: {height}");
+    }
+
+    for open in [false, true] {
+        if open {
+            ui.resize(1600., 900.);
+            open_epic(&mut ui, &epics.with_children);
+        }
+        for width in [1600., 1100., 861., 860., 420., 390.] {
+            if open && width <= 860. {
+                continue;
+            }
+            ui.resize(width, 900.);
+            let left = if width > 860. { 240. } else { 0. };
+            let right = if open {
+                ui.bounds("epic-pane").left()
+            } else {
+                gpui::px(width)
+            };
+            for (banner, natural) in banners.iter().zip(natural) {
+                assert_retry_inside(&mut ui, banner, left, right, width);
+                let retry = banner.replace("-error", "-retry");
+                let drawn = ui.bounds(Box::leak(retry.into_boxed_str())).size.width;
+                assert_eq!(drawn, natural, "{banner} at {width}");
+            }
+        }
+    }
+}

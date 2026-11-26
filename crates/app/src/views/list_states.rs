@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{App, Div, IntoElement, ParentElement as _, Role, Stateful, Styled as _, div, px};
+use gpui::{
+    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
+    Styled as _, div, px,
+};
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::{CoreHandle, Intent};
@@ -55,7 +58,9 @@ pub fn retry_button(prefix: &str, retry: Intent, handle: &Rc<CoreHandle>) -> imp
 }
 
 pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Stateful<Div> {
+    let selector = id.to_owned();
     region(id, text, Role::Alert)
+        .debug_selector(move || selector)
         .flex()
         .items_center()
         .gap_2()
@@ -65,8 +70,8 @@ pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Statef
         .border_color(cx.theme().danger)
         .rounded_md()
         .text_color(cx.theme().foreground)
-        .child(text.to_owned())
-        .child(retry)
+        .child(div().min_w_0().child(text.to_owned()))
+        .child(div().flex_none().child(retry))
 }
 
 pub fn centered(id: &str, heading: &str) -> Stateful<Div> {
