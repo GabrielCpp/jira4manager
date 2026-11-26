@@ -845,3 +845,50 @@ fn the_words_in_place_of_a_count_stay_inside_their_column(cx: &mut TestAppContex
     assert_progress_words_stay_clear(&mut ui, &capped, copy::COUNT_UNAVAILABLE);
     assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::NO_ISSUES);
 }
+
+#[gpui::test]
+fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let child = epics.children[1].clone();
+    fake.with_world(|world| {
+        world.issue_mut(&child).unwrap().assignee = Some(MANAGER_ID.to_owned());
+    });
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    open_epic(&mut ui, &epics.with_children);
+    let id = format!("epic-child-{child}");
+    let unassigned = format!("epic-child-{}", epics.children[0]);
+
+    for width in [390., 700., 860., 861., 880., 905., 1000., 1100., 1600.] {
+        ui.resize(width, 800.);
+        let pane = ui.bounds("epic-pane");
+        for id in [&id, &unassigned] {
+            let [key, status, summary, assignee] = ["key", "status", "summary", "assignee"]
+                .map(|part| ui.bounds(&format!("{id}-{part}")));
+            for (part, bounds, least) in [
+                ("key", key, 72.),
+                ("status", status, 70.),
+                ("summary", summary, 120.),
+                ("assignee", assignee, 22.),
+            ] {
+                assert!(
+                    bounds.size.width >= gpui::px(least),
+                    "{part} at {width}: {bounds:?}"
+                );
+                assert!(
+                    bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+                    "{part} at {width}: {bounds:?} outside {pane:?}"
+                );
+            }
+            assert!(!summary.intersects(&assignee), "{width}: {summary:?}");
+            assert!(!summary.intersects(&status), "{width}: {summary:?}");
+            assert!(!summary.intersects(&key), "{width}: {summary:?}");
+        }
+    }
+    let wraps = |ui: &mut Ui<'_>| {
+        let key = ui.bounds(&format!("{id}-key"));
+        ui.bounds(&format!("{id}-summary")).top() >= key.bottom()
+    };
+    assert!(!wraps(&mut ui));
+    ui.resize(861., 800.);
+    assert!(wraps(&mut ui));
+}

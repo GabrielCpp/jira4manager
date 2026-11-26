@@ -20,6 +20,7 @@ use crate::widgets::{
 use crate::{a11y, strings};
 
 const MIN_WIDTH: f32 = 240.;
+const SUMMARY_MIN_WIDTH: f32 = 120.;
 
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
@@ -99,14 +100,10 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
     let label = format!("{kind} {} {} {}", child.key, child.summary, child.status);
     let quiet = cx.theme().muted_foreground;
     let selector = id.clone();
-    region(&id, label.trim_start(), Role::ListItem)
-        .debug_selector(move || selector)
-        .flex()
+    let identity = h_flex()
         .gap_2()
+        .max_w_full()
         .items_center()
-        .py_1()
-        .border_t_1()
-        .border_color(cx.theme().border)
         .child(
             note(&format!("{id}-type"), Role::Label, kind)
                 .w(px(44.))
@@ -114,28 +111,52 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
                 .truncate()
                 .text_color(quiet),
         )
-        .child(div().w(px(72.)).flex_none().child(child.key.clone()))
+        .child({
+            let selector = format!("{id}-key");
+            div()
+                .debug_selector(move || selector)
+                .w(px(72.))
+                .flex_none()
+                .child(child.key.clone())
+        })
         .child(category_icon(&format!("{id}-icon"), child.category, cx))
         .child(
             note(&format!("{id}-status"), Role::Label, &child.status)
                 .w(px(84.))
-                .flex_none()
-                .truncate()
-                .text_color(quiet),
-        )
-        .child(
-            div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(child.summary.clone()),
-        )
+                .text_color(quiet),
+        );
+    let title = h_flex()
+        .flex_1()
+        .gap_2()
+        .items_center()
+        .child({
+            let selector = format!("{id}-summary");
+            div()
+                .debug_selector(move || selector)
+                .flex_1()
+                .min_w(px(SUMMARY_MIN_WIDTH))
+                .truncate()
+                .child(child.summary.clone())
+        })
         .child(avatar(
             &format!("{id}-assignee"),
             child.assignee.as_deref(),
             copy::UNASSIGNED,
             cx,
-        ))
+        ));
+    region(&id, label.trim_start(), Role::ListItem)
+        .debug_selector(move || selector)
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .py_1()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(identity)
+        .child(title)
 }
 
 fn children(
