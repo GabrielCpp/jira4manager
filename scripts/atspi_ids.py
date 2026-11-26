@@ -60,12 +60,26 @@ def centre_of(wanted, seconds=20):
         time.sleep(0.5)
 
 
+def gone(wanted, seconds=20):
+    deadline = time.monotonic() + seconds
+    while find(Atspi.get_desktop(0), wanted) is not None:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("ids", nargs="*")
     parser.add_argument("--no-button", action="append", default=[])
     parser.add_argument("--bounds")
+    parser.add_argument("--gone")
     asked = parser.parse_args()
+    if asked.gone:
+        if not gone(asked.gone):
+            sys.exit("AT-SPI still holds " + asked.gone)
+        sys.exit(0)
     if asked.bounds:
         centre = centre_of(asked.bounds)
         if centre is None:

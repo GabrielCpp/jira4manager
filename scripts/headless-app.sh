@@ -303,6 +303,7 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     exit 1
   fi
 
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" --gone message-dismiss || exit 1
   epics_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-epics)" || exit 1
   read -r epics_x epics_y <<<"$epics_at"
   timeout 20 "${xdo[@]}" mousemove "$epics_x" "$epics_y" click 1
