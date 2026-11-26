@@ -754,10 +754,12 @@ pub struct EpicCreateRecords {
     pub affected_service_field: String,
 }
 
-const EPIC_NAME: &str = "cf[Epic Name]";
-const AFFECTED_SERVICE: &str = "cf[Affected service]";
+const REQUIRED_EPIC_NAME: &str = "cf[Epic Name]!";
+const REQUIRED_AFFECTED_SERVICE: &str = "cf[Affected service]!";
 
 pub fn epic_create_records(fake: &FakeJira) -> EpicCreateRecords {
+    let epic_name = REQUIRED_EPIC_NAME.trim_end_matches('!');
+    let affected_service = REQUIRED_AFFECTED_SERVICE.trim_end_matches('!');
     fake.with_world(|world| {
         let projects = [
             ("EPN", "Epic Name Required", 3),
@@ -770,46 +772,30 @@ pub fn epic_create_records(fake: &FakeJira) -> EpicCreateRecords {
                 .projects
                 .push(ProjectDef::new(key, name, ordinal, Profile::Case));
         }
-        let case_fields = [
-            "priority",
-            "assignee",
-            "labels",
-            "components",
-            "fixVersions",
-            "duedate",
-        ];
-        let with = |extra: &[&'static str], fields: &[&'static str]| -> Vec<&'static str> {
-            LEADING.iter().chain(extra).chain(fields).copied().collect()
+        let case_fields = Profile::Case.screen("Epic");
+        let with = |first: &[&'static str], then: &[&'static str]| -> Vec<&'static str> {
+            LEADING.iter().chain(first).chain(then).copied().collect()
         };
-        world.set_screen("EPN", "Epic", &with(&["cf[Epic Name]!"], &case_fields));
-        world.set_screen("EPO", "Epic", &with(&["cf[Epic Name]"], &case_fields));
+        world.set_screen("EPN", "Epic", &with(&[REQUIRED_EPIC_NAME], case_fields));
+        world.set_screen("EPO", "Epic", &with(&[epic_name], case_fields));
         let no_description: Vec<&'static str> =
-            LEADING[..3].iter().chain(&case_fields).copied().collect();
+            LEADING[..3].iter().chain(case_fields).copied().collect();
         world.set_screen("EPD", "Epic", &no_description);
         world.set_screen(
             "EPR",
             "Epic",
             &with(&[], &["duedate!", "priority", "labels"]),
         );
+        let ops_fields = Profile::Ops.screen("Epic");
         world.set_screen(
             "OPS",
             "Epic",
-            &with(
-                &[],
-                &[
-                    "priority",
-                    "assignee",
-                    "labels",
-                    "duedate",
-                    "cf[Escalation]!",
-                    "cf[Affected service]!",
-                ],
-            ),
+            &with(ops_fields, &[REQUIRED_AFFECTED_SERVICE]),
         );
     });
     EpicCreateRecords {
-        epic_name_field: field_id(EPIC_NAME),
-        affected_service_field: field_id(AFFECTED_SERVICE),
+        epic_name_field: field_id(epic_name),
+        affected_service_field: field_id(affected_service),
     }
 }
 

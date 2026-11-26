@@ -499,7 +499,7 @@ impl Profile {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn screen(self, type_name: &str) -> &'static [&'static str] {
+    pub(super) fn screen(self, type_name: &str) -> &'static [&'static str] {
         match (self, type_name) {
             (Self::Case, "Bug") => &[
                 "cf[Severity]!",
