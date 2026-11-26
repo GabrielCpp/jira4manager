@@ -3,9 +3,10 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, HighlightStyle, Hsla,
-    InteractiveElement, Interactivity, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText, Window, div, px,
+    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement, Interactivity, IntoElement, ParentElement, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText,
+    Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -52,6 +53,7 @@ pub struct Btn {
     tab_stop: bool,
     mark: Option<SharedString>,
     bare: bool,
+    height: Option<Pixels>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     body: Option<AnyElement>,
     tooltip: Option<SharedString>,
@@ -77,6 +79,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         tab_stop: true,
         mark: None,
         bare: false,
+        height: None,
         highlights: Vec::new(),
         body: None,
         tooltip: None,
@@ -189,6 +192,18 @@ impl Btn {
     #[must_use]
     pub fn ghost(mut self) -> Self {
         self.variant = Variant::Ghost;
+        self
+    }
+
+    #[must_use]
+    pub fn linked(mut self) -> Self {
+        self.variant = Variant::Link;
+        self
+    }
+
+    #[must_use]
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(px(height));
         self
     }
 
@@ -329,16 +344,25 @@ impl Btn {
             .disabled(self.disabled)
             .selected(self.selected)
             .tab_stop(self.tab_stop);
+        let bare = self.bare;
+        let labelled = |button: Button, shown: SharedString| {
+            if bare { button } else { button.label(shown) }
+        };
         button = match self.variant {
-            Variant::Plain if self.bare => button,
-            Variant::Plain => button.label(shown),
-            Variant::Primary => button.label(shown).primary(),
-            Variant::Ghost => button.label(shown).ghost(),
-            Variant::Link => button.label(shown).link(),
+            Variant::Plain => labelled(button, shown),
+            Variant::Primary => labelled(button, shown).primary(),
+            Variant::Ghost => labelled(button, shown).ghost(),
+            Variant::Link => labelled(button, shown).link(),
             Variant::InlineLink => as_inline_link(button, shown, self.highlights, window, cx),
             Variant::Title => as_title(button, shown, cx),
             Variant::Value => as_value(button, self.body, cx),
         };
+        if let Some(height) = self.height {
+            button = button.h(height);
+            if bare {
+                button = button.w(height);
+            }
+        }
         if self.muted {
             let theme = cx.theme();
             button = button.custom(
@@ -463,6 +487,15 @@ pub struct TextField {
     disabled: bool,
     readonly: bool,
     tab_index: Option<isize>,
+    look: Look,
+}
+
+#[derive(Clone, Copy)]
+enum Look {
+    Boxed,
+    Compact,
+    Heading,
+    Open(Pixels),
 }
 
 #[must_use]
@@ -486,6 +519,7 @@ fn field(id: &str, label: &str, entry: Entry) -> TextField {
         disabled: false,
         readonly: false,
         tab_index: None,
+        look: Look::Boxed,
     }
 }
 
@@ -506,6 +540,24 @@ impl TextField {
     }
 
     #[must_use]
+    pub fn compact(mut self) -> Self {
+        self.look = Look::Compact;
+        self
+    }
+
+    #[must_use]
+    pub fn heading(mut self) -> Self {
+        self.look = Look::Heading;
+        self
+    }
+
+    #[must_use]
+    pub fn open(mut self, height: f32) -> Self {
+        self.look = Look::Open(px(height));
+        self
+    }
+
+    #[must_use]
     pub fn password(mut self) -> Self {
         self.password = true;
         a11y::update(&self.id, |node| node.role = Role::PasswordInput);
@@ -520,13 +572,32 @@ impl TextField {
 }
 
 impl RenderOnce for TextField {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = match &self.entry {
             Entry::Line(state) => state.read(cx).focus_handle(cx),
             Entry::Area(state) => state.read(cx).focus_handle(cx),
         }
         .tab_stop(!self.disabled);
-        a11y::update(&self.id, |node| node.focus = Some(focus));
+        let borderless = matches!(self.look, Look::Heading | Look::Open(_));
+        let underline = (borderless && focus.is_focused(window)).then(|| {
+            let selector = format!("{}-focus", self.id);
+            div()
+                .debug_selector(move || selector)
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(2.))
+                .bg(cx.theme().ring)
+        });
+        let placeholder = match &self.entry {
+            Entry::Line(state) => state.read(cx).presentation().placeholder().to_string(),
+            Entry::Area(state) => state.read(cx).presentation().placeholder().to_string(),
+        };
+        a11y::update(&self.id, |node| {
+            node.focus = Some(focus);
+            node.placeholder = Some(placeholder).filter(|text| !text.is_empty());
+        });
         let input = match &self.entry {
             Entry::Line(state) => {
                 let mut input = Input::new(state)
@@ -541,7 +612,16 @@ impl RenderOnce for TextField {
                 if let Some(index) = self.tab_index {
                     input = input.tab_index(index);
                 }
-                input.into_any_element()
+                match self.look {
+                    Look::Compact => input.with_size(Size::Small),
+                    Look::Heading => input
+                        .appearance(false)
+                        .px_0()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD),
+                    Look::Boxed | Look::Open(_) => input,
+                }
+                .into_any_element()
             }
             Entry::Area(state) => {
                 let mut input = Textarea::new(state)
@@ -552,7 +632,16 @@ impl RenderOnce for TextField {
                 if let Some(index) = self.tab_index {
                     input = input.tab_index(index);
                 }
-                input.into_any_element()
+                if let Look::Open(height) = self.look {
+                    let selector = format!("{}-text", self.id);
+                    div()
+                        .debug_selector(move || selector)
+                        .mx(-Size::default().input_px())
+                        .child(input.appearance(false).min_h(height))
+                        .into_any_element()
+                } else {
+                    input.into_any_element()
+                }
             }
         };
         let danger = cx.theme().danger;
@@ -562,6 +651,8 @@ impl RenderOnce for TextField {
             .debug_selector(move || selector)
             .role(Role::Group)
             .aria_label(self.label)
+            .relative()
+            .when(self.invalid && borderless, |this| this.px(px(6.)))
             .when(self.invalid, |this| {
                 this.aria_description(strings::INVALID)
                     .border_1()
@@ -569,6 +660,7 @@ impl RenderOnce for TextField {
                     .rounded_md()
             })
             .child(input)
+            .children(underline)
     }
 }
 
@@ -822,7 +914,9 @@ pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
 #[must_use]
 pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> {
     a11y::register(Node::new(id, role, label));
+    let selector = id.to_owned();
     base.id(SharedString::from(id.to_owned()))
+        .debug_selector(move || selector)
         .accessibility_id(SharedString::from(id.to_owned()))
         .role(role)
         .aria_label(SharedString::from(label.to_owned()))
@@ -830,19 +924,36 @@ pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> 
 
 #[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
-    let selector = id.to_owned();
-    region(id, text, role)
-        .debug_selector(move || selector)
-        .child(SharedString::from(text.to_owned()))
+    region(id, text, role).child(SharedString::from(text.to_owned()))
+}
+
+#[must_use]
+pub fn project_dot(name: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(theme.primary)
+        .text_color(theme.primary_foreground)
+        .text_size(px(9.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initial(name))
+}
+
+fn initial(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
 }
 
 #[must_use]
 pub fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
     note(id, Role::Label, text)
-        .debug_selector({
-            let selector = id.to_owned();
-            move || selector
-        })
         .px_2()
         .rounded_full()
         .bg(cx.theme().muted)
@@ -855,19 +966,12 @@ pub fn avatar(id: &str, name: Option<&str>, empty: &str, cx: &App) -> Stateful<D
     let theme = cx.theme();
     let round = |element: Stateful<Div>| element.w(px(22.)).h(px(22.)).flex_none().rounded_full();
     let Some(name) = name else {
-        let selector = id.to_owned();
         return round(region(id, empty, Role::Label))
-            .debug_selector(move || selector)
             .border_1()
             .border_color(theme.muted_foreground)
             .bg(theme.muted);
     };
-    let initial: String = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    let circle = round(note(id, Role::Label, &initial))
+    let circle = round(note(id, Role::Label, &initial(name)))
         .flex()
         .items_center()
         .justify_center()

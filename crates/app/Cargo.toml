@@ -45,5 +45,8 @@ serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_wgpu.workspace = true
+
 [lints]
 workspace = true

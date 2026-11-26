@@ -7,7 +7,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _,
-    Subscription, WeakEntity, Window, canvas, div, px,
+    Subscription, WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -49,6 +49,8 @@ const LIST_MIN_WIDTH: f32 = 360.;
 const OPEN_LIST_WIDTH: f32 = 560.;
 const FULL_ROWS_WIDTH: f32 = 620.;
 const FULL_EPIC_ROWS_WIDTH: f32 = 700.;
+const TOAST_BOTTOM: f32 = 18.;
+const TOAST_PRIORITY: usize = 3;
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -115,8 +117,12 @@ impl Shell {
             window,
             cx,
         ));
-        let create_summary = cx.new(|cx| InputState::new(window, cx));
-        let create_description = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10));
+        let create_summary = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SUMMARY));
+        let create_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 10)
+                .placeholder(strings::markdown_hint(strings::DESCRIPTION))
+        });
         subscriptions.push(Self::subscribe_text(
             &create_summary,
             &handle,
@@ -1010,34 +1016,35 @@ impl Shell {
                     MessageKind::Failure => danger_text(cx),
                 };
                 let text = note("message", role, &message.text)
-                    .px_3()
-                    .py_1()
+                    .min_w_0()
                     .text_color(color);
-                if message.browse.is_none() && !message.dismiss && message.open.is_none() {
-                    text.into_any_element()
-                } else {
-                    let mut line = h_flex().child(text);
-                    if let Some(key) = &message.browse {
-                        line = line.child(
-                            button("message-open-in-browser", strings::OPEN_IN_BROWSER).on_click(
-                                send(&self.handle, Intent::OpenInBrowser { key: key.clone() }),
-                            ),
-                        );
-                    }
-                    if let Some(opens) = &message.open {
-                        line = line.child(
-                            button("message-open", strings::OPEN)
-                                .on_click(send(&self.handle, open_intent(opens))),
-                        );
-                    }
-                    if message.dismiss {
-                        line = line.child(
-                            button("message-dismiss", strings::DISMISS)
-                                .on_click(send(&self.handle, Intent::DismissMessage)),
-                        );
-                    }
-                    line.into_any_element()
+                let mut line = toast(cx).child(text);
+                if let Some(key) = &message.browse {
+                    line = line.child(
+                        button("message-open-in-browser", strings::OPEN_IN_BROWSER)
+                            .height(26.)
+                            .on_click(send(
+                                &self.handle,
+                                Intent::OpenInBrowser { key: key.clone() },
+                            )),
+                    );
                 }
+                if let Some(opens) = &message.open {
+                    line = line.child(
+                        button("message-open", strings::OPEN)
+                            .linked()
+                            .height(26.)
+                            .on_click(send(&self.handle, open_intent(opens))),
+                    );
+                }
+                if message.dismiss {
+                    line = line.child(
+                        button("message-dismiss", strings::DISMISS)
+                            .height(26.)
+                            .on_click(send(&self.handle, Intent::DismissMessage)),
+                    );
+                }
+                line.into_any_element()
             }
             None => region("message", strings::MESSAGE_SLOT, Role::Status).into_any_element(),
         }
@@ -1164,7 +1171,14 @@ impl Shell {
             .when(pane_open, |list| list.flex_basis(px(OPEN_LIST_WIDTH)))
             .h_full()
             .min_h_0()
-            .child(header::render(main.header.as_ref(), menu, &self.handle, cx))
+            .child(header::render(
+                main.header.as_ref(),
+                menu,
+                narrow,
+                main.epics.as_ref().map(|epics| epics.new_epic),
+                &self.handle,
+                cx,
+            ))
             .child(
                 self.main_area(main, window, cx)
                     .relative()
@@ -1261,6 +1275,7 @@ impl Shell {
                 list_scroll: &self.create_inputs.list_scroll.handle,
                 scroll: &self.create_inputs.scroll,
                 rows: &self.create_inputs.rows,
+                viewport: window.viewport_size(),
             };
             layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
         }
@@ -1352,6 +1367,37 @@ impl EditorKeys {
         cx.stop_propagation();
         true
     }
+}
+
+fn toast(cx: &gpui::App) -> Div {
+    h_flex()
+        .debug_selector(|| "message-toast".to_owned())
+        .occlude()
+        .min_w_0()
+        .gap_2()
+        .px(px(14.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background)
+        .text_size(px(13.))
+        .shadow_lg()
+}
+
+fn floating(message: gpui::AnyElement) -> impl IntoElement {
+    deferred(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(TOAST_BOTTOM))
+            .flex()
+            .justify_center()
+            .px_4()
+            .child(message),
+    )
+    .with_priority(TOAST_PRIORITY)
 }
 
 fn open_intent(opens: &Opens) -> Intent {
@@ -1811,7 +1857,7 @@ impl Render for Shell {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(message)
+            .child(floating(message))
             .child(body)
             .children(focus_after_frame)
             .children(title_after_frame)

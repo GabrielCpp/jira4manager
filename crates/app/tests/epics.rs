@@ -130,7 +130,7 @@ fn the_keys_move_the_selection_and_enter_or_a_click_opens(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn the_toolbar_holds_the_toggle_the_new_epic_button_and_the_count(cx: &mut TestAppContext) {
+fn the_toolbar_holds_the_toggle_and_the_count_under_the_top_bar(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
@@ -140,10 +140,9 @@ fn the_toolbar_holds_the_toggle_the_new_epic_button_and_the_count(cx: &mut TestA
         .map(|node| node.id)
         .take_while(|id| id != "epic-list")
         .collect();
-    assert_eq!(
-        toolbar,
-        ["epics-show-done", "epics-new-epic", "epics-count"]
-    );
+    assert_eq!(toolbar, ["epics-show-done", "epics-count"]);
+    let new_epic = ui.bounds("epics-new-epic");
+    assert!(new_epic.bottom() <= ui.bounds("epics-show-done").top());
     none(
         ui.nodes()
             .into_iter()
@@ -494,6 +493,23 @@ fn a_failed_refresh_keeps_the_rows_and_says_so(cx: &mut TestAppContext) {
     assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
     assert_eq!(ui.epic_rows().len(), 5);
     none(ui.find("epics-error"));
+}
+
+#[gpui::test]
+fn a_narrow_top_bar_still_says_the_refresh_failed(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.resize(860., 800.);
+    fake.refuse_next(Call::SearchEpicRows, 503);
+
+    ui.click("refresh");
+
+    assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
+    let status = ui.bounds("refresh-status");
+    let bar = ui.bounds("header");
+    assert!(status.size.width > gpui::px(0.), "{status:?}");
+    assert!(bar.contains(&status.center()), "{status:?} {bar:?}");
+    assert!(status.right() <= ui.bounds("refresh").left(), "{status:?}");
 }
 
 #[gpui::test]

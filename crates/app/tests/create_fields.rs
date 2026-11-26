@@ -263,10 +263,12 @@ fn tab_scrolls_a_field_below_the_fold_into_the_dialog_and_back_up_to_summary(
     cx: &mut TestAppContext,
 ) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.resize(1280., 480.);
     open_as(&mut ui, "Task");
     let runbook = field_input(&mut ui, "Runbook");
     let footer = ui.bounds("create-submit");
     let summary_top = ui.bounds("create-summary").top();
+    assert!(ui.bounds(&runbook).bottom() > footer.top());
 
     tab_to(&mut ui, &runbook);
 
@@ -290,6 +292,7 @@ fn tab_scrolls_a_field_below_the_fold_into_the_dialog_and_back_up_to_summary(
 #[gpui::test]
 fn a_mouse_scroll_of_the_dialog_stays_where_the_wheel_left_it(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.resize(1280., 480.);
     open_as(&mut ui, "Task");
     ui.focus_node("create-summary");
     let top = ui.bounds("create-summary").top();

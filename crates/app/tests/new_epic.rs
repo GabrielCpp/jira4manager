@@ -13,36 +13,14 @@ use support::{
     screen_reads, some,
 };
 
-use support::epics::{case_world, focus_is, row};
+use support::epics::{
+    EMPTY_NEW_EPIC, NEW_EPIC, case_world, empty_world, epics_of, focus_is, go_epics, open_dialog,
+    row,
+};
 
 mod support;
 
 const SUMMARY: &str = "Checkout in one step";
-const NEW_EPIC: &str = "epics-new-epic";
-const EMPTY_NEW_EPIC: &str = "epics-empty-new-epic";
-
-fn empty_world() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 0);
-    fake
-}
-
-fn epics_of<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
-    let mut ui = Ui::signed_in_to_epics(cx, fake);
-    ui.advance(Duration::from_secs(5));
-    ui
-}
-
-fn go_epics(ui: &mut Ui<'_>, project: &str) {
-    ui.click(&format!("project-{project}"));
-    ui.show_epics(project);
-}
-
-fn open_dialog(ui: &mut Ui<'_>, opener: &str) {
-    ui.click(opener);
-    ui.await_has("create-fields");
-    ui.settle();
-}
 
 fn field_names(ui: &mut Ui<'_>) -> Vec<String> {
     ui.nodes()
@@ -75,7 +53,7 @@ fn assert_refused(ui: &mut Ui<'_>, error: &str) {
 }
 
 #[gpui::test]
-fn the_toolbar_button_keeps_its_name_and_loses_its_text_at_860(cx: &mut TestAppContext) {
+fn the_top_bar_button_keeps_its_name_and_loses_its_text_at_860(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = epics_of(cx, &fake);
     ui.resize(1200., 800.);
@@ -101,7 +79,7 @@ fn the_toolbar_button_keeps_its_name_and_loses_its_text_at_860(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_empty_action_opens_the_same_dialog_as_the_toolbar(cx: &mut TestAppContext) {
+fn the_empty_action_opens_the_same_dialog_as_the_top_bar(cx: &mut TestAppContext) {
     let mut ui = epics_of(cx, &empty_world());
     for width in [860., 1200.] {
         ui.resize(width, 800.);
@@ -747,12 +725,28 @@ fn a_status_answer_names_the_status_and_nothing_was_created(cx: &mut TestAppCont
     }
 }
 
+fn assert_body_overflows(ui: &mut Ui<'_>) {
+    let last = ui
+        .nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::ListItem && node.id.starts_with("create-field-"))
+        .map(|node| node.id)
+        .next_back()
+        .unwrap();
+    let bottom = ui.bounds(&last).bottom();
+    let footer = ui.bounds("create-submit").top();
+    assert!(
+        bottom > footer,
+        "{last} ends at {bottom:?} above {footer:?}"
+    );
+}
+
 #[gpui::test]
 fn every_failure_line_is_shown_above_the_footer_without_scrolling(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = epics_of(cx, &fake);
 
-    for (width, height) in [(1280., 800.), (860., 700.)] {
+    for (width, height) in [(1280., 420.), (860., 400.)] {
         ui.resize(width, height);
         fake.refuse_next(Call::CreateFields, 500);
         ui.click(NEW_EPIC);
@@ -761,6 +755,7 @@ fn every_failure_line_is_shown_above_the_footer_without_scrolling(cx: &mut TestA
         ui.assert_shown_in_dialog("create-retry");
         ui.click("create-retry");
         ui.await_has("create-fields");
+        assert_body_overflows(&mut ui);
 
         ui.click("create-submit");
         ui.assert_shown_in_dialog("create-error");
@@ -797,7 +792,9 @@ fn the_browser_failure_line_is_shown_above_the_footer(cx: &mut TestAppContext) {
     scenarios::epic_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "OPS");
+    ui.resize(1280., 440.);
     open_dialog(&mut ui, NEW_EPIC);
+    assert_body_overflows(&mut ui);
     ui.rig.opener.refuse(true);
 
     ui.click("create-submit");

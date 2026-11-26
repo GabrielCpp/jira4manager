@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    ScrollHandle, Styled as _, div,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    ScrollHandle, Styled as _, div, px,
 };
 use gpui_component::input::{InputState, TextareaState};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use j4m_core::snapshot::{
     CreateView, DESCRIPTION_TARGET, FieldControl, FieldRow, ListView, OptionView, SUBMIT_TARGET,
     SUMMARY_TARGET,
@@ -14,12 +14,15 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::assets::lock_icon;
 use crate::strings;
 use crate::views::option_list::{self, ListActions};
 use crate::views::send;
 use crate::widgets::{button, note, region, text_area, text_input, tick_glyph};
 
 pub const LIST_PREFIX: &str = "create-list";
+const LABEL_WIDTH: f32 = 112.;
+const LABEL_GAP: f32 = 6.;
 
 pub const LIST_ACTIONS: ListActions = ListActions {
     search: |text| Intent::SetCreateListSearch { text },
@@ -98,11 +101,13 @@ fn choice_group(
         group_role,
     )
     .flex()
-    .flex_col()
+    .flex_row()
+    .flex_wrap()
     .gap_1();
     for option in options {
         let id = option_id(&field.id, &option.token);
         let mut choice = button(&id, &option.label)
+            .height(26.)
             .role(role)
             .invalid(field.mark.is_some())
             .selected(option.chosen)
@@ -130,7 +135,7 @@ fn choice_group(
                 option.label
             ));
         }
-        group = group.child(choice);
+        group = group.child(div().max_w_full().min_w_0().child(choice));
     }
     group.into_any_element()
 }
@@ -156,8 +161,12 @@ fn picker(
     if let Some(detail) = detail {
         label = format!("{label}, {detail}");
     }
+    let mut value = div().w_full().truncate().text_size(px(12.5));
+    if text.is_empty() {
+        value = value.text_color(cx.theme().muted_foreground);
+    }
     let button = button(&picker_id(&field.id), &label)
-        .text(shown)
+        .body(value.child(shown.to_owned()))
         .role(Role::ComboBox)
         .invalid(field.mark.is_some())
         .expanded(open)
@@ -167,6 +176,11 @@ fn picker(
                 id: field.id.clone(),
             },
         ));
+    let mut boxed = div().rounded_md();
+    if field.mark.is_some() {
+        boxed = boxed.border_1().border_color(cx.theme().danger);
+    }
+    let button = boxed.child(button);
     let Some(detail) = detail else {
         return button.into_any_element();
     };
@@ -178,8 +192,8 @@ fn picker(
                 Role::Label,
                 detail,
             )
-            .text_center()
-            .text_xs()
+            .px_1()
+            .text_size(px(11.5))
             .text_color(cx.theme().muted_foreground),
         )
         .into_any_element()
@@ -200,8 +214,14 @@ fn control(
                 copy::SET_IN_BROWSER,
                 Role::Label,
             )
+            .flex()
+            .items_center()
+            .gap(px(LABEL_GAP))
+            .px_1()
+            .text_size(px(12.5))
             .text_color(cx.theme().muted_foreground)
-            .child(format!("🔒 {}", copy::SET_IN_BROWSER))
+            .child(Icon::empty().path(lock_icon()))
+            .child(copy::SET_IN_BROWSER)
             .into_any_element(),
         ),
         FieldControl::Picker {
@@ -218,6 +238,7 @@ fn control(
             match controls.inputs.get(&field.id)? {
                 FieldInput::Line(state) => Some(
                     text_input(&id, &field.name, state)
+                        .compact()
                         .invalid(invalid)
                         .readonly(controls.busy)
                         .into_any_element(),
@@ -233,6 +254,14 @@ fn control(
     }
 }
 
+fn name_text(field: &FieldRow) -> Div {
+    let selector = format!("create-field-{}-name", field.id);
+    div()
+        .debug_selector(move || selector)
+        .min_w_0()
+        .child(field.name.clone())
+}
+
 pub fn row(
     list: Option<&ListView>,
     field: &FieldRow,
@@ -246,7 +275,12 @@ pub fn row(
     } else {
         field.name.clone()
     };
-    let mut head = h_flex().gap_1().child(field.name.clone());
+    let mut head = h_flex()
+        .flex_none()
+        .gap(px(2.))
+        .text_size(px(12.))
+        .text_color(cx.theme().muted_foreground)
+        .child(name_text(field));
     if field.required {
         head = head.child(
             div()
@@ -254,17 +288,30 @@ pub fn row(
                 .child(copy::REQUIRED_MARK),
         );
     }
-    let mut row = region(
+    let paragraph = matches!(field.control, FieldControl::Paragraph { .. });
+    let row = region(
         &format!("create-field-{}", field.id),
         &label,
         Role::ListItem,
     )
     .flex()
     .flex_col()
-    .gap_1()
-    .child(head);
-    if let Some(control) = control(field, controls, handle, cx) {
-        row = row.child(control);
+    .min_w_0()
+    .gap(px(2.));
+    let value = control(field, controls, handle, cx);
+    let line = if paragraph {
+        v_flex().gap_1().pt(px(6.)).child(head).children(value)
+    } else {
+        h_flex()
+            .gap(px(LABEL_GAP))
+            .min_h(px(30.))
+            .items_center()
+            .child(head.w(px(LABEL_WIDTH)))
+            .child(div().flex_1().min_w_0().children(value))
+    };
+    let mut row = row.child(line);
+    if paragraph {
+        row = row.col_span_full();
     }
     if let Some(open) = list.filter(|list| list.field == field.id) {
         let out = Rc::clone(handle);
@@ -281,25 +328,65 @@ pub fn row(
             .on_mouse_down_out(move |_, _, _| out.send(LIST_ACTIONS.close.clone())),
         );
     }
-    if let Some(stop) = &field.stop {
-        row = row.child(
-            note(
-                &format!("create-field-{}-stop", field.id),
-                Role::Status,
-                stop,
-            )
-            .text_color(cx.theme().muted_foreground),
-        );
-    }
     if let Some(mark) = &field.mark {
+        let indent = if paragraph {
+            0.
+        } else {
+            LABEL_WIDTH + LABEL_GAP
+        };
         row = row.child(
             note(
                 &format!("create-field-{}-mark", field.id),
                 Role::Alert,
                 mark,
             )
+            .pl(px(indent))
+            .text_size(px(11.5))
             .text_color(cx.theme().danger),
         );
     }
     row.into_any_element()
+}
+
+pub fn stop(
+    field: &FieldRow,
+    disabled: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let stop = field.stop.as_ref()?;
+    let _scope = a11y::enter(&format!("create-field-{}", field.id));
+    let explanation = note(
+        &format!("create-field-{}-stop", field.id),
+        Role::Status,
+        stop,
+    )
+    .flex_1()
+    .min_w_0();
+    let browser = button(
+        &format!("create-field-{}-browser", field.id),
+        strings::CREATE_IN_BROWSER,
+    )
+    .linked()
+    .height(22.)
+    .disabled(disabled)
+    .on_click(send(handle, Intent::SubmitCreate));
+    Some(
+        h_flex()
+            .col_span_full()
+            .gap(px(10.))
+            .mt_2()
+            .px_3()
+            .py(px(10.))
+            .rounded(px(8.))
+            .border_1()
+            .border_dashed()
+            .border_color(cx.theme().border)
+            .text_size(px(12.5))
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::empty().path(lock_icon()))
+            .child(explanation)
+            .child(browser)
+            .into_any_element(),
+    )
 }

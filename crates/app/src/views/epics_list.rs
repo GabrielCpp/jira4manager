@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ListState,
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView, NewEpic};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -227,17 +227,35 @@ fn render_row(
         .child(body)
 }
 
-fn explained(id: &str, heading: &str, line: &str, mark: &'static str, cx: &App) -> Stateful<Div> {
+fn explained(
+    id: &str,
+    heading: &str,
+    mark: impl IntoElement,
+    line: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
     centered(id, heading)
-        .child(glyph(mark, cx.theme().muted_foreground))
+        .child(mark)
         .child(
             note(&format!("{id}-heading"), Role::Heading, heading)
                 .text_color(cx.theme().foreground),
         )
+        .child(line)
+}
+
+fn explanation_line(id: &str, line: &str, cx: &App) -> Stateful<Div> {
+    note(&format!("{id}-line"), Role::Paragraph, line)
+        .text_center()
+        .text_color(cx.theme().muted_foreground)
+}
+
+fn empty_mark(cx: &App) -> Div {
+    div()
+        .debug_selector(|| "epics-empty-icon".to_owned())
         .child(
-            note(&format!("{id}-line"), Role::Paragraph, line)
-                .px_4()
-                .text_center()
+            Icon::empty()
+                .path(EMPTY_ICON)
+                .size(px(28.))
                 .text_color(cx.theme().muted_foreground),
         )
 }
@@ -251,10 +269,15 @@ fn new_epic(id: &str, handle: &Rc<CoreHandle>) -> Btn {
     ))
 }
 
-fn toolbar_new_epic(state: NewEpic, density: Density, handle: &Rc<CoreHandle>) -> Option<Btn> {
+pub const EMPTY_ICON: &str = "icons/circle-check.svg";
+
+pub fn top_bar_new_epic(state: NewEpic, narrow: bool, handle: &Rc<CoreHandle>) -> Option<Btn> {
     (state != NewEpic::Absent).then(|| {
-        let action = new_epic("epics-new-epic", handle).disabled(state == NewEpic::Disabled);
-        if density == Density::Narrow {
+        let action = new_epic("epics-new-epic", handle)
+            .primary()
+            .height(28.)
+            .disabled(state == NewEpic::Disabled);
+        if narrow {
             action.icon_only(NEW_EPIC_ICON)
         } else {
             action.mark(NEW_EPIC_ICON)
@@ -268,16 +291,16 @@ fn toolbar(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
-    let mut bar = h_flex()
-        .flex_wrap()
-        .gap_3()
-        .items_center()
-        .child(issues_toolbar::show_done_toggle(
-            "epics-show-done",
-            &epics.show_done,
-            handle,
-        ))
-        .children(toolbar_new_epic(epics.new_epic, density, handle));
+    let mut bar =
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .child(issues_toolbar::show_done_toggle(
+                "epics-show-done",
+                &epics.show_done,
+                handle,
+            ));
     if let Some(count) = &epics.count
         && density != Density::Narrow
     {
@@ -338,15 +361,22 @@ pub fn render(
             list = list.child(explained(
                 "epics-no-type",
                 copy::NO_EPIC_TYPE,
-                copy::NO_EPIC_TYPE_LINE,
-                "∅",
+                glyph("∅", cx.theme().muted_foreground),
+                explanation_line("epics-no-type", copy::NO_EPIC_TYPE_LINE, cx).px_4(),
                 cx,
             ));
         }
         EpicsContent::Empty { heading, done } => {
-            let explanation = explained("epics-empty", heading, copy::EPICS_EXPLAIN, "✓", cx)
+            let line = explanation_line("epics-empty", copy::EPICS_EXPLAIN, cx).max_w(px(380.));
+            let explanation = explained("epics-empty", heading, empty_mark(cx), line, cx)
+                .pt(px(80.))
+                .gap(px(10.))
                 .when(epics.new_epic == NewEpic::Enabled, |explanation| {
-                    explanation.child(new_epic("epics-empty-new-epic", handle))
+                    explanation.child(
+                        new_epic("epics-empty-new-epic", handle)
+                            .height(28.)
+                            .mark(NEW_EPIC_ICON),
+                    )
                 });
             list = list
                 .child(explanation)

@@ -6,8 +6,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::sync::LazyLock;
+use std::time::Duration;
 
-use gpui::{AppContext as _, AssetSource, HeadlessAppContext, px, size};
+use gpui::{AppContext as _, AssetSource, HeadlessAppContext, PlatformTextSystem, px, size};
 use gpui_component::Root;
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use image::RgbaImage;
@@ -106,7 +109,22 @@ const NAV_STATES: [&str; 8] = [
     "pane-narrow-back",
     "nav-close-focused",
 ];
+const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
+const ISSUE_SUMMARY: &str = "Login fails on Safari";
+const EPIC_SUMMARY: &str = "Checkout in one step";
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
+
+#[cfg(target_os = "linux")]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    static FONTS: LazyLock<Arc<gpui_wgpu::CosmicTextSystem>> =
+        LazyLock::new(|| Arc::new(gpui_wgpu::CosmicTextSystem::new("IBM Plex Sans")));
+    FONTS.clone()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    gpui_platform::current_platform(true).text_system()
+}
 
 fn out_dir() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -256,7 +274,7 @@ fn create_dialog(rig: &support::Rig, state: &str) {
     rig.handle.send(Intent::ChooseCreateType { id });
     rig.quiet();
     rig.handle.send(Intent::SetCreateSummary {
-        text: "Login fails on Safari".to_owned(),
+        text: ISSUE_SUMMARY.to_owned(),
     });
     if state == "create-required" {
         rig.handle.send(Intent::SubmitCreate);
@@ -418,7 +436,7 @@ fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
     rig.quiet();
     if state != "epic-dialog-required" {
         rig.handle.send(Intent::SetCreateSummary {
-            text: "Checkout in one step".to_owned(),
+            text: EPIC_SUMMARY.to_owned(),
         });
     }
     let refusal = match state {
@@ -533,6 +551,8 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if loading.is_some() {
         return loading;
     }
+    rig.clock.advance(SIGN_IN_TOAST);
+    rig.quiet();
     if state.starts_with("epic") {
         return show_epics(rig, state);
     }
@@ -634,6 +654,28 @@ fn edit_content(rig: &support::Rig, state: &str, key: String) -> Option<Held> {
     held
 }
 
+fn typed_summary(state: &str) -> Option<&'static str> {
+    match state {
+        "epic-dialog-required" => None,
+        epic if epic.starts_with("epic-dialog") => Some(EPIC_SUMMARY),
+        issue if issue.starts_with("create-") => Some(ISSUE_SUMMARY),
+        _ => None,
+    }
+}
+
+fn show_summary(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    shell: &gpui::Entity<Shell>,
+    text: &'static str,
+) {
+    cx.update_window(window, |_, window, app| {
+        let input = shell.read(app).create_summary().clone();
+        input.update(app, |input, cx| input.set_value(text, window, cx));
+    })
+    .unwrap();
+}
+
 fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     capture_with(Arc::new(AppAssets), state, theme)
 }
@@ -651,7 +693,7 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, assets, || {
         gpui_platform::current_headless_renderer()
     });
@@ -667,13 +709,19 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         "epics-toolbar-new-epic" => 860.0,
         _ => 1100.0,
     };
+    let mut shell = None;
     let window = cx
         .open_window(size(px(width), px(720.0)), |window, app| {
-            let shell = app.new(|cx| Shell::new(handle, opener, window, cx));
-            app.new(|cx| Root::new(shell, window, cx))
+            let view = app.new(|cx| Shell::new(handle, opener, window, cx));
+            shell = Some(view.clone());
+            app.new(|cx| Root::new(view, window, cx))
         })
         .unwrap();
     let mut held = reach(&rig, state);
+    if let Some(text) = typed_summary(state) {
+        draw(&mut cx, window.into());
+        show_summary(&mut cx, window.into(), &shell.unwrap(), text);
+    }
     if state == "filter-tooltip" {
         focus_count(&mut cx, window.into());
     }
@@ -693,7 +741,10 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     });
     let image = draw(&mut cx, window.into());
     if let Some(top) = top {
-        assert!(image != top, "{state} did not scroll to its locked field");
+        assert!(
+            image == top,
+            "{state} hides part of the dialog below the fold"
+        );
     }
     drop(held);
     image
@@ -775,7 +826,7 @@ fn each_epic_dialog_state_draws_its_own_screen() {
 }
 
 fn ring_pixel(mode: ThemeMode) -> [u8; 3] {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -820,7 +871,7 @@ fn contrast(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
 
 #[test]
 fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -850,7 +901,7 @@ fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
 
 #[test]
 fn list_state_text_meets_wcag_aa_in_both_themes() {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -955,7 +1006,7 @@ fn list_state_text_meets_wcag_aa_in_both_themes() {
 
 #[test]
 fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -1083,7 +1134,7 @@ fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
 fn assert_contrast_floors(
     pairs_of: impl Fn(&gpui::App) -> Vec<(&'static str, gpui::Hsla, gpui::Hsla, f32)>,
 ) {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });
@@ -1270,7 +1321,7 @@ fn content_editor_colours_meet_wcag_aa_in_both_themes() {
 
 #[test]
 fn description_colours_meet_wcag_aa_in_both_themes() {
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
     });

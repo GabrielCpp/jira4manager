@@ -61,3 +61,9 @@ pub const TITLE_FIELD: &str = "Title";
 pub const ISSUE_TYPE: &str = "issue type";
 pub const LOADING_CREATE: &str = "Loading the create screen";
 pub const CHOOSE: &str = "Choose";
+pub const DATE_HINT: &str = "YYYY-MM-DD";
+
+#[must_use]
+pub fn markdown_hint(name: &str) -> String {
+    format!("{name}, in Markdown")
+}

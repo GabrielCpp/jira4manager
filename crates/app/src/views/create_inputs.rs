@@ -7,10 +7,11 @@ use gpui::{
     Window, point,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use j4m_core::snapshot::{CreateView, FieldControl};
+use j4m_core::snapshot::{CreateView, FieldControl, FieldRow, LineKind};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
+use crate::strings;
 use crate::views::create_fields::{FieldInput, LIST_ACTIONS, LIST_PREFIX, focus_id, picker_id};
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::option_list;
@@ -164,17 +165,37 @@ impl CreateInputs {
         )
     }
 
-    fn ensure(&mut self, id: &str, paragraph: bool, window: &mut Window, cx: &mut Context<Shell>) {
+    fn ensure(&mut self, row: &FieldRow, window: &mut Window, cx: &mut Context<Shell>) {
+        let id = row.id.as_str();
         if self.inputs.contains_key(id) {
             return;
         }
-        let (input, subscription) = if paragraph {
-            let state = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8));
+        let (input, subscription) = if matches!(row.control, FieldControl::Paragraph { .. }) {
+            let hint = strings::markdown_hint(&row.name);
+            let state = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(3, 8)
+                    .placeholder(hint)
+            });
             let subscription =
                 Self::watch(&state, id, |state| state.value().to_string(), window, cx);
             (FieldInput::Area(state), subscription)
         } else {
-            let state = cx.new(|cx| InputState::new(window, cx));
+            let dated = matches!(
+                row.control,
+                FieldControl::Line {
+                    kind: LineKind::Date,
+                    ..
+                }
+            );
+            let state = cx.new(|cx| {
+                let state = InputState::new(window, cx);
+                if dated {
+                    state.placeholder(strings::DATE_HINT)
+                } else {
+                    state
+                }
+            });
             let subscription =
                 Self::watch(&state, id, |state| state.value().to_string(), window, cx);
             (FieldInput::Line(state), subscription)
@@ -207,12 +228,11 @@ impl CreateInputs {
         self.inputs.retain(|id, _| wanted.contains(id));
         self.subscriptions.retain(|id, _| wanted.contains(id));
         for row in rows {
-            let (text, paragraph) = match row.control {
-                FieldControl::Line { text, .. } => (text, false),
-                FieldControl::Paragraph { text } => (text, true),
+            let text = match &row.control {
+                FieldControl::Line { text, .. } | FieldControl::Paragraph { text } => text.clone(),
                 _ => continue,
             };
-            self.ensure(&row.id, paragraph, window, cx);
+            self.ensure(&row, window, cx);
             match self.inputs.get(&row.id) {
                 Some(FieldInput::Line(state)) => {
                     state.update(cx, |state, cx| state.set_value(text, window, cx));

@@ -18,6 +18,7 @@ The licence comes from the crate manifest in the cargo registry.
 | gpui (package gpui-pre, pinned `=0.3.12`) | 0.3.12 | Apache-2.0 | UI framework for the app crate. |
 | gpui-component (pinned `=0.10.0`) | 0.10.0 | Apache-2.0 | Widget set on top of GPUI. |
 | gpui_platform (package gpui-pre-platform, pinned `=0.3.12`) | 0.3.12 | Apache-2.0 | Builds the native platform and the application object for the app binary. |
+| gpui_wgpu (dev-dependency of app on Linux, package gpui-pre-wgpu, pinned `=0.3.12`) | 0.3.12 | Apache-2.0 | Draws the text in the screenshots that `tests/screens.rs` captures on Linux. |
 | image (dev-dependency of app, `0.25`, png only) | 0.25.10 | MIT OR Apache-2.0 | Holds and writes the screenshots that `tests/screens.rs` captures. |
 | http-body-util | 0.1.5 | MIT | Reads response bodies in jira-api tests. |
 | keyring | 3.6.3 | MIT OR Apache-2.0 | Stores the API token in the OS credential store. |
