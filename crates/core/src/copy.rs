@@ -170,12 +170,7 @@ fn held_part(held: &adf::Held) -> String {
         adf::Held::Formatting => "formatting".to_string(),
         adf::Held::Kind(name) => {
             let name = name.to_lowercase();
-            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                "an"
-            } else {
-                "a"
-            };
-            format!("{article} {name}")
+            format!("{} {name}", a_or_an(&name))
         }
     }
 }
