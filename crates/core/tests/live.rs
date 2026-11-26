@@ -406,3 +406,90 @@ fn the_sandbox_clears_a_parent_with_a_null_parent_field() {
     writeln!(report, "styles checked: {checked:?}").unwrap();
     assert_ne!(checked, Vec::<Option<String>>::new());
 }
+
+#[test]
+#[ignore = "reads the epics of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+fn the_sandbox_lists_the_epics_of_the_project() {
+    use std::io::Write as _;
+
+    let project = variable("JIRA4MANAGER_PROJECT");
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+
+    let types = runtime.block_on(api.creatable_types(&project)).unwrap();
+    for kind in &types {
+        writeln!(
+            report,
+            "{project} creatable type {} id={} hierarchyLevel={:?}",
+            kind.name, kind.id, kind.hierarchy_level
+        )
+        .unwrap();
+    }
+    let fallback = types.iter().any(|kind| kind.hierarchy_level.is_none());
+    let levels = if fallback {
+        let page = runtime.block_on(api.projects_page(0)).unwrap();
+        let found = page.values.iter().find(|held| held.key == project).unwrap();
+        runtime
+            .block_on(api.project_issue_types(&found.id))
+            .unwrap()
+    } else {
+        Vec::new()
+    };
+    writeln!(report, "{project} used issuetype/project: {fallback}").unwrap();
+    let epic_ids: Vec<String> = types
+        .iter()
+        .filter(|kind| {
+            let level = kind.hierarchy_level.or_else(|| {
+                levels
+                    .iter()
+                    .find(|held| held.id == kind.id)
+                    .and_then(|held| held.hierarchy_level)
+            });
+            level == Some(1)
+        })
+        .map(|kind| kind.id.clone())
+        .collect();
+    assert_ne!(epic_ids, Vec::<String>::new());
+
+    let open = jira_api::IssueQuery::new(&project, &epic_ids, jira_api::Scope::OpenEpicRows);
+    let epics = runtime.block_on(api.search_page(&open, None)).unwrap();
+    for row in &epics.issues {
+        writeln!(report, "{project} open epic {}", row.key).unwrap();
+    }
+    let keys: Vec<String> = epics.issues.iter().map(|row| row.key.clone()).collect();
+    writeln!(
+        report,
+        "{project} open epics on the first page: {}",
+        keys.len()
+    )
+    .unwrap();
+    if keys.is_empty() {
+        return;
+    }
+    let asked = &keys[..keys.len().min(100)];
+    let progress = jira_api::IssueQuery::under(&project, asked, jira_api::Scope::Progress);
+    let children = runtime.block_on(api.search_page(&progress, None)).unwrap();
+    for row in &children.issues {
+        let parent = row.fields.parent.as_ref().map(|held| held.key.as_str());
+        let category = row
+            .fields
+            .status
+            .status_category
+            .as_ref()
+            .map(|held| held.key.as_str());
+        writeln!(
+            report,
+            "{} parent={parent:?} category={category:?}",
+            row.key
+        )
+        .unwrap();
+        assert!(parent.is_some_and(|key| asked.iter().any(|asked| asked == key)));
+    }
+    writeln!(
+        report,
+        "{project} children on the first progress page: {}",
+        children.issues.len()
+    )
+    .unwrap();
+}
