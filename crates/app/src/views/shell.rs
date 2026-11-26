@@ -905,7 +905,10 @@ impl Shell {
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
-        self.reveal_due |= !pane_was_open && self.pane_open();
+        let navigated = main_of(&self.snapshot)
+            .and_then(|main| main.nav.as_ref())
+            .is_some_and(|nav| nav.navigated);
+        self.reveal_due |= !pane_was_open && self.pane_open() && !navigated;
         if entering_main {
             window.focus(&self.focus, cx);
         }

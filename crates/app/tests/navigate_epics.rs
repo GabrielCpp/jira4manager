@@ -932,3 +932,29 @@ fn closing_shows_an_origin_chip_scrolled_just_out_of_sight(cx: &mut TestAppConte
         );
     }
 }
+
+#[gpui::test]
+fn a_chip_leaves_the_list_where_a_selected_row_is_out_of_sight(cx: &mut TestAppContext) {
+    let mut open = open_with(cx, |fake, _| add_issues(fake, 40, "Highest"));
+    open.ui.resize(1280., 400.);
+    open.ui.press("j");
+    open.ui.press("escape");
+    assert_eq!(open.ui.selected_rows().len(), 1);
+    open.ui.scroll_to_end();
+    let before = open.ui.scroll_top().item_ix;
+    let chip = open
+        .ui
+        .rows()
+        .into_iter()
+        .map(|key| format!("issue-{key}-epic"))
+        .find(|id| open.ui.has(id))
+        .unwrap();
+
+    open.ui.click(&chip);
+
+    some(open.ui.find("epic-pane"));
+    assert_eq!(open.ui.scroll_top().item_ix, before);
+    open.ui.click("epic-pane-close");
+    closed(&mut open.ui);
+    assert_eq!(open.ui.scroll_top().item_ix, before);
+}
