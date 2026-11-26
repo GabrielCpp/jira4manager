@@ -7,10 +7,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, HeadlessAppContext, px, size};
+use gpui::{AppContext as _, AssetSource, HeadlessAppContext, px, size};
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_component::{Root, init};
 use image::RgbaImage;
+use j4m_app::assets::AppAssets;
 use j4m_app::views::description::palette;
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
@@ -498,6 +499,10 @@ fn edit_content(rig: &support::Rig, state: &str, key: String) -> Option<Held> {
 }
 
 fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
+    capture_with(Arc::new(AppAssets), state, theme)
+}
+
+fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     let fake = FakeJira::mockup_world();
     match state {
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
@@ -508,7 +513,7 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     }
     let rig = Setup::new().jira(&fake).start();
     let text_system = gpui_platform::current_platform(true).text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+    let mut cx = HeadlessAppContext::with_platform(text_system, assets, || {
         gpui_platform::current_headless_renderer()
     });
     cx.allow_parking();
@@ -534,6 +539,31 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     let image = draw(&mut cx, window.into());
     drop(held);
     image
+}
+
+fn below_the_toolbar(image: &RgbaImage) -> RgbaImage {
+    let (width, height) = image.dimensions();
+    let (left, top) = (width * 252 / 1100, height * 134 / 720);
+    image::imageops::crop_imm(image, left, top, width - left, height - top).to_image()
+}
+
+#[test]
+fn each_epic_loading_screen_draws_its_mark() {
+    for state in [
+        "epics-progress-loading",
+        "epics-done-loading",
+        "epic-children-loading",
+    ] {
+        for theme in THEMES {
+            let drawn = below_the_toolbar(&capture(state, theme));
+            let bare = below_the_toolbar(&capture_with(Arc::new(()), state, theme));
+            assert!(
+                drawn != bare,
+                "{state} draws no loading mark in the {} theme",
+                theme.0
+            );
+        }
+    }
 }
 
 #[test]
