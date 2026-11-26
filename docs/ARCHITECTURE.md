@@ -251,7 +251,7 @@ A return to Epics, or to a project read before, shows the kept rows at once and 
 Every list read carries the load's generation and every pane read the pane's, so a late answer for a left view, project or epic is dropped.
 A window 860 px wide or narrower hides the sidebar behind a menu button and lets the pane cover the window with Back to epics.
 Its rows drop the "n of m" text and its toolbar drops the count.
-In a wider window an open pane that squeezes the list draws each row on two lines.
+A list narrower than 700 px draws each row on two lines, as every narrow window does.
 Closing the pane returns focus to the epic's row, scrolled into view when needed.
 
 ## Epic type discovery

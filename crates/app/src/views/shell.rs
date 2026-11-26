@@ -47,6 +47,7 @@ use crate::{a11y, strings};
 const LIST_MIN_WIDTH: f32 = 360.;
 const OPEN_LIST_WIDTH: f32 = 560.;
 const FULL_ROWS_WIDTH: f32 = 620.;
+const FULL_EPIC_ROWS_WIDTH: f32 = 700.;
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -1066,10 +1067,13 @@ impl Shell {
                 }
                 if let Some(epics) = &main.epics {
                     let width = window.viewport_size().width;
-                    let beside_pane = sidebar::WIDTH + FULL_ROWS_WIDTH + detail_pane::PANE_WIDTH;
+                    let pane = main
+                        .epic_pane
+                        .as_ref()
+                        .map_or(0., |_| detail_pane::PANE_WIDTH);
                     let density = if epics_screen::is_narrow(main, width) {
                         Density::Narrow
-                    } else if main.epic_pane.is_some() && width < px(beside_pane) {
+                    } else if width < px(sidebar::WIDTH + FULL_EPIC_ROWS_WIDTH + pane) {
                         Density::Compact
                     } else {
                         Density::Full

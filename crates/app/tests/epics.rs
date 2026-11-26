@@ -1089,3 +1089,24 @@ fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut Test
     none(ui.find("epic-children-progress-text"));
     assert_no_bar(&mut ui, "epic-children-progress");
 }
+
+#[gpui::test]
+fn a_wide_window_that_squeezes_the_list_keeps_each_summary_readable(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    let summary = format!("{}-summary", row(&epics.with_children));
+
+    for width in [861., 900., 939., 940., 1000., 1100.] {
+        ui.resize(width, 800.);
+        let shown = ui.bounds(&summary).size.width;
+        assert!(shown >= gpui::px(120.), "closed at {width}: {shown:?}");
+    }
+
+    open_epic(&mut ui, &epics.with_children);
+
+    for width in [1100., 1520., 1599., 1600.] {
+        ui.resize(width, 800.);
+        let shown = ui.bounds(&summary).size.width;
+        assert!(shown >= gpui::px(100.), "open at {width}: {shown:?}");
+    }
+}
