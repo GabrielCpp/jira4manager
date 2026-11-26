@@ -680,10 +680,17 @@ impl AppModel {
         shown_keys(listed_groups(memory), &memory.collapsed)
     }
 
-    pub(super) fn retain_epic_highlight(&mut self) {
-        if self.epic_pane.is_none()
-            && let Some(key) = &self.epic_highlight
-            && !self.visible_epic_keys().contains(key)
+    pub(super) fn selected_epic_in_sight(&self) -> Option<String> {
+        self.epic_highlight
+            .clone()
+            .filter(|key| self.epic_pane.is_none() && self.visible_epic_keys().contains(key))
+    }
+
+    pub(super) fn drop_hidden_epic_selection(&mut self, was_in_sight: Option<&str>) {
+        if was_in_sight.is_some()
+            && self.epic_pane.is_none()
+            && self.epic_highlight.as_deref() == was_in_sight
+            && self.selected_epic_in_sight().is_none()
         {
             self.epic_highlight = None;
         }
@@ -711,7 +718,12 @@ impl AppModel {
     }
 
     fn open_epic_highlight(&mut self) -> Vec<Cmd> {
-        let Some(key) = self.epic_highlight.clone() else {
+        let visible = self.visible_epic_keys();
+        let Some(key) = self
+            .epic_highlight
+            .clone()
+            .filter(|key| visible.contains(key))
+        else {
             return Vec::new();
         };
         self.open_epic(&key)

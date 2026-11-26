@@ -87,6 +87,57 @@ fn collapsing_the_selected_epics_group_clears_the_selection() {
     );
 }
 
+fn to_do_group(harness: &CoreHarness) -> String {
+    support::epics::groups(harness)
+        .into_iter()
+        .find(|group| group.head.category == Category::ToDo)
+        .unwrap()
+        .head
+        .id
+}
+
+#[test]
+fn closing_the_pane_over_a_collapsed_group_keeps_the_selection() {
+    let (_fake, epics, harness) = open_case();
+    choose_epic(&harness, &epics.to_do);
+    let group = to_do_group(&harness);
+    harness.send(Intent::ToggleGroup { id: group.clone() });
+
+    harness.send(Intent::ClosePane);
+    harness.send(Intent::OpenHighlighted);
+    assert!(main_view(&harness).epic_pane.is_none());
+    refresh(&harness);
+    harness.send(Intent::ToggleGroup { id: group });
+
+    assert_eq!(selected_epic(&harness), Some(epics.to_do));
+}
+
+#[test]
+fn closing_the_pane_of_a_hidden_done_epic_keeps_the_selection() {
+    let (_fake, epics, harness) = open_case();
+    toggle_done(&harness);
+    choose_epic(&harness, &epics.done[0]);
+    toggle_done(&harness);
+
+    harness.send(Intent::ClosePane);
+    toggle_done(&harness);
+
+    assert_eq!(selected_epic(&harness), Some(epics.done[0].clone()));
+}
+
+#[test]
+fn hiding_the_selected_done_epic_with_the_pane_closed_clears_the_selection() {
+    let (_fake, epics, harness) = open_case();
+    toggle_done(&harness);
+    choose_epic(&harness, &epics.done[0]);
+    harness.send(Intent::ClosePane);
+
+    toggle_done(&harness);
+    toggle_done(&harness);
+
+    assert_eq!(selected_epic(&harness), None);
+}
+
 #[test]
 fn the_highlight_moves_through_the_rows_and_enter_opens_the_selected_one() {
     let (_fake, _, harness) = open_case();

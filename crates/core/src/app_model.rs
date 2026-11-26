@@ -726,12 +726,13 @@ impl AppModel {
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
         let selection = self.filters.selection();
+        let epic_in_sight = self.selected_epic_in_sight();
         let mut cmds = self.apply(msg);
         if selection != self.filters.selection() {
             self.filters.pinned.clear();
         }
         self.retain_highlight();
-        self.retain_epic_highlight();
+        self.drop_hidden_epic_selection(epic_in_sight.as_deref());
         self.close_unoffered_sprint_picker();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
