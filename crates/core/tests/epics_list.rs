@@ -719,6 +719,21 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
         epic_pane(&harness).body,
         EpicBody::Failed("400 No access for [token hidden].".to_string())
     );
+
+    fake.fail_next(
+        Call::ReadIssue,
+        JiraError::RateLimited {
+            retry_after: None,
+            messages: vec![format!("Slow down, {TEST_TOKEN}.")],
+            fields: Vec::new(),
+        },
+    );
+    harness.send(Intent::RetryEpic);
+    harness.settle();
+    assert_eq!(
+        epic_pane(&harness).body,
+        EpicBody::Failed("429 Slow down, [token hidden].".to_string())
+    );
 }
 
 #[test]

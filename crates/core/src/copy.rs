@@ -243,43 +243,37 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 #[must_use]
 pub fn epics_failure_line(error: &JiraError) -> String {
     let status = issues_failure_line(error);
-    let explained = match error {
-        JiraError::Status {
-            messages, fields, ..
-        }
-        | JiraError::RateLimited {
-            messages, fields, ..
-        } => first_text(
-            messages
-                .iter()
-                .chain(fields.iter().map(|field| &field.text)),
-        ),
-        _ => None,
-    };
-    match explained {
+    match jiras_message(error) {
         Some(text) => format!("{status}: {text}"),
         None => status,
     }
 }
 
-fn first_text<'a>(texts: impl IntoIterator<Item = &'a String>) -> Option<&'a str> {
-    texts
-        .into_iter()
-        .map(|text| text.trim())
-        .find(|text| !text.is_empty())
+fn jiras_message(error: &JiraError) -> Option<&str> {
+    match error {
+        JiraError::Status {
+            messages, fields, ..
+        }
+        | JiraError::RateLimited {
+            messages, fields, ..
+        } => messages
+            .iter()
+            .chain(fields.iter().map(|field| &field.text))
+            .map(|text| text.trim())
+            .find(|text| !text.is_empty()),
+        _ => None,
+    }
 }
 
 #[must_use]
 pub fn issue_failure_line(error: &JiraError) -> String {
-    match error {
-        JiraError::Unreachable | JiraError::NoSuchHost => ISSUES_NOT_REACHED.to_string(),
-        JiraError::Status { code, messages, .. } => {
-            let text = first_text(messages).unwrap_or(ISSUE_NOT_LOADED);
+    match (error, error.status_code()) {
+        (JiraError::Unreachable | JiraError::NoSuchHost, _) => ISSUES_NOT_REACHED.to_string(),
+        (_, Some(code)) => {
+            let text = jiras_message(error).unwrap_or(ISSUE_NOT_LOADED);
             format!("{code} {text}")
         }
-        JiraError::Plain { code, .. } => format!("{code} {ISSUE_NOT_LOADED}"),
-        JiraError::RateLimited { .. } => format!("429 {ISSUE_NOT_LOADED}"),
-        JiraError::Decode(_) => ISSUE_NOT_LOADED.to_string(),
+        (_, None) => ISSUE_NOT_LOADED.to_string(),
     }
 }
 
@@ -1090,6 +1084,16 @@ mod tests {
         assert_eq!(
             issue_failure_line(&not_found),
             "404 Issue does not exist or you do not have permission to see it."
+        );
+        let limited = JiraError::RateLimited {
+            retry_after: None,
+            messages: vec!["Too many requests.".to_string()],
+            fields: Vec::new(),
+        };
+        assert_eq!(issue_failure_line(&limited), "429 Too many requests.");
+        assert_eq!(
+            issue_failure_line(&refused(400, &[], &[("jql", "Bad query.")])),
+            "400 Bad query."
         );
     }
 

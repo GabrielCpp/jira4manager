@@ -106,9 +106,7 @@ impl AppModel {
                 generation,
                 result,
             } => {
-                let result =
-                    result.map_err(|error| self.without_token(copy::issue_failure_line(&error)));
-                self.epic_read(epoch, &key, generation, result);
+                self.epic_read(epoch, &key, generation, self.read_shown(result));
                 Vec::new()
             }
             Msg::ChildrenLoaded {
@@ -292,15 +290,6 @@ impl AppModel {
 
     fn listed_epic(&self, key: &str) -> Option<&IssueRow> {
         self.shown_epics()?.row(key)
-    }
-
-    fn without_token(&self, line: String) -> String {
-        match &self.session {
-            Some(session) if !session.token.is_blank() => {
-                line.replace(session.token.expose(), copy::TOKEN_HIDDEN)
-            }
-            _ => line,
-        }
     }
 
     fn explained<T>(&self, result: Result<T, JiraError>) -> Result<T, String> {

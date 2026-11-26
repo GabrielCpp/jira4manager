@@ -8,7 +8,8 @@ use adf::{Block, Description, DescriptionView, Held as HeldKind, Inline, Link, M
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
-use j4m_core::test_support::CoreHarness;
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
+use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
 use support::{
@@ -168,6 +169,25 @@ fn a_refused_read_shows_the_status_and_retry_loads_the_issue() {
     harness.settle();
     assert_eq!(description(&harness), DescriptionView::Empty);
     assert_eq!(requests_of(&harness, Call::ReadIssue).len(), 2);
+}
+
+#[test]
+fn a_rate_limited_read_shows_jiras_message_without_the_token() {
+    let harness = ready();
+    harness.jira.fail_next(
+        Call::ReadIssue,
+        JiraError::RateLimited {
+            retry_after: None,
+            messages: vec![format!("Slow down, {TEST_TOKEN}.")],
+            fields: Vec::new(),
+        },
+    );
+    select(&harness, "CASE-3");
+    harness.settle_until(|_| matches!(pane_view(&harness).body, PaneBody::Failed(_)));
+    assert_eq!(
+        pane_view(&harness).body,
+        PaneBody::Failed("429 Slow down, [token hidden].".to_string())
+    );
 }
 
 #[test]

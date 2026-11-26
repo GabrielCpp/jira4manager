@@ -786,7 +786,7 @@ impl AppModel {
                 epoch,
                 generation,
                 result,
-            } => self.issue_read(epoch, generation, result),
+            } => self.issue_read(epoch, generation, self.read_shown(result)),
             Msg::TransitionsLoaded {
                 epoch,
                 generation,
@@ -1478,11 +1478,24 @@ impl AppModel {
         }
     }
 
+    fn without_token(&self, line: String) -> String {
+        match &self.session {
+            Some(session) if !session.token.is_blank() => {
+                line.replace(session.token.expose(), copy::TOKEN_HIDDEN)
+            }
+            _ => line,
+        }
+    }
+
+    fn read_shown<T>(&self, result: Result<T, JiraError>) -> Result<T, String> {
+        result.map_err(|error| self.without_token(copy::issue_failure_line(&error)))
+    }
+
     fn issue_read(
         &mut self,
         epoch: u64,
         generation: u64,
-        result: Result<IssueDetail, JiraError>,
+        result: Result<IssueDetail, String>,
     ) -> Vec<Cmd> {
         let Some(pane) = self.live_pane(epoch, generation) else {
             return Vec::new();
@@ -1506,7 +1519,7 @@ impl AppModel {
                 }
                 pane.read = ReadState::Done(Box::new(loaded));
             }
-            Err(error) => pane.read = ReadState::Failed(copy::issue_failure_line(&error)),
+            Err(line) => pane.read = ReadState::Failed(line),
         }
         Vec::new()
     }
