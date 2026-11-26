@@ -645,17 +645,6 @@ pub fn unlevelled_types(fake: &FakeJira, project: &str) {
     fake.with_world(|world| world.unlevel_creatable(project));
 }
 
-#[must_use]
-pub fn second_project_epics(fake: &FakeJira) -> Vec<String> {
-    fake.with_world(|world| {
-        world.remove_project_issues("OPS");
-        ["Backups", "Databases"]
-            .iter()
-            .map(|name| epic(world, "OPS", name, "To Do"))
-            .collect()
-    })
-}
-
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
