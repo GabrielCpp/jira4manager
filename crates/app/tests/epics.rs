@@ -837,6 +837,7 @@ fn the_words_in_place_of_a_count_stay_inside_their_column(cx: &mut TestAppContex
     let capped = scenarios::epic_with_children(&fake, "CASE", 1200);
     fake.refuse_next(Call::SearchProgress, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.await_has(&format!("{}-progress-text", row(&epics.childless)));
     assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::PROGRESS_UNAVAILABLE);
 
     ui.click("epics-progress-retry");
@@ -1028,4 +1029,61 @@ fn the_menu_button_says_whether_the_menu_is_open(cx: &mut TestAppContext) {
     ui.press("escape");
 
     assert_eq!(states(&mut ui), (Some(false), Some(false)));
+}
+
+fn assert_drawn(ui: &mut Ui<'_>, id: &str, words: &str) {
+    assert_eq!(ui.label(id), words);
+    let bounds = ui.bounds(id);
+    assert!(bounds.size.width > gpui::px(0.), "{id}: {bounds:?}");
+}
+
+fn assert_no_bar(ui: &mut Ui<'_>, progress: &str) {
+    let track: &'static str = Box::leak(format!("{progress}-track").into_boxed_str());
+    assert_eq!(ui.cx.debug_bounds(track), None, "{track}");
+}
+
+#[gpui::test]
+fn more_than_a_thousand_epics_are_said_to_be_cut_off(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let _ = scenarios::open_epics(&fake, "CASE", 1100);
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+
+    ui.await_has("epics-count");
+
+    assert_drawn(
+        &mut ui,
+        "epics-cap-notice",
+        "Showing the first 1,000 epics. Open Jira to see the rest.",
+    );
+    assert_eq!(ui.label("epics-count"), "1,000+ epics");
+}
+
+#[gpui::test]
+fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    let capped = scenarios::epic_with_children(&fake, "CASE", 1200);
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    let progress = format!("{}-progress", row(&capped));
+    ui.await_has(&format!("{progress}-text"));
+
+    assert_drawn(&mut ui, &format!("{progress}-text"), "Count unavailable");
+    assert_no_bar(&mut ui, &progress);
+
+    open_epic(&mut ui, &capped);
+    ui.await_has("epic-children-list");
+
+    assert_drawn(
+        &mut ui,
+        "epic-children-notice",
+        "Showing the first 1,000 children. Open Jira to see the rest.",
+    );
+    let listed = ui
+        .nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with("epic-child-") && node.role == Role::ListItem)
+        .count();
+    assert_eq!(listed, 1000);
+    none(ui.find("epic-children-progress"));
+    none(ui.find("epic-children-progress-text"));
+    assert_no_bar(&mut ui, "epic-children-progress");
 }
