@@ -792,3 +792,33 @@ fn in_issues_an_epic_pane_scrolls_ignores_the_leads_and_closes_on_esc(cx: &mut T
 
     closed(&mut open.ui);
 }
+
+#[gpui::test]
+fn back_by_keyboard_returns_focus_to_the_chip(cx: &mut TestAppContext) {
+    let mut open = open(cx);
+    let chip = open.chip();
+    open.ui.resize(700., 800.);
+    for (child, back, key) in [
+        (true, "pane-back", "enter"),
+        (true, "pane-back", "space"),
+        (true, "pane-back", "escape"),
+        (false, "epic-pane-back", "enter"),
+        (false, "epic-pane-back", "escape"),
+    ] {
+        open.open_epic();
+        if child {
+            let row = open.child_row();
+            open.ui.click(&row);
+        }
+        open.ui.tab_to(back);
+
+        if key == "escape" {
+            open.ui.press(key);
+        } else {
+            open.ui.activate(key);
+        }
+
+        closed(&mut open.ui);
+        focus_is(&mut open.ui, &chip);
+    }
+}

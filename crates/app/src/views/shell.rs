@@ -1696,8 +1696,9 @@ fn lead_for(key: &str) -> Option<Lead> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let fills =
-            main_of(&self.snapshot).is_some_and(|main| epics_screen::pane_fills(main, width));
+        let fills = main_of(&self.snapshot)
+            .filter(|main| main.nav.is_some())
+            .map(|main| epics_screen::pane_fills(main, width));
         self.pane_focus
             .resized(fills, a11y::focused_id(window).as_deref());
         a11y::begin_frame(window);

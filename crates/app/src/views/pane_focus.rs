@@ -68,7 +68,7 @@ fn stayed_in_issues(before: &MainView, after: &MainView) -> bool {
 #[derive(Default)]
 pub struct PaneFocus {
     due: Option<Due>,
-    filled: bool,
+    filled: Option<bool>,
 }
 
 impl PaneFocus {
@@ -108,8 +108,12 @@ impl PaneFocus {
         }
     }
 
-    pub fn resized(&mut self, filled: bool, held: Option<&str>) {
-        if std::mem::replace(&mut self.filled, filled) == filled {
+    pub fn resized(&mut self, filled: Option<bool>, held: Option<&str>) {
+        let before = std::mem::replace(&mut self.filled, filled);
+        let (Some(before), Some(filled)) = (before, filled) else {
+            return;
+        };
+        if before == filled {
             return;
         }
         let arriving = SWAPS.iter().find_map(|(close, back)| {
