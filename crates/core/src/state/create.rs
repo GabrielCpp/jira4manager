@@ -194,7 +194,9 @@ impl CreateDialog {
     #[must_use]
     pub fn field_kind(&self, field: &CreateField) -> FieldKind {
         match kind_of(&field.schema) {
-            FieldKind::Parent if self.purpose == Purpose::Epic => FieldKind::Locked,
+            FieldKind::Parent | FieldKind::Sprint if self.purpose == Purpose::Epic => {
+                FieldKind::Locked
+            }
             kind => kind,
         }
     }
@@ -1032,7 +1034,7 @@ mod tests {
     use jira_api::FieldSchema;
 
     use super::*;
-    use crate::test_rows::{create_field, rank_field};
+    use crate::test_rows::{create_field, parent_field, rank_field, sprint_field};
 
     fn ids(rows: Option<Vec<&CreateField>>) -> Vec<String> {
         rows.unwrap_or_default()
@@ -1119,23 +1121,20 @@ mod tests {
     }
 
     #[test]
-    fn a_parent_is_locked_on_an_epic_and_a_required_one_goes_to_the_browser() {
-        let parent = CreateField {
-            required: true,
-            schema: FieldSchema {
-                system: Some("parent".to_owned()),
-                kind: Some("issuelink".to_owned()),
-                ..FieldSchema::default()
-            },
-            ..create_field("parent", "Parent", true)
-        };
+    fn a_parent_and_a_sprint_are_locked_on_an_epic_and_a_required_one_goes_to_the_browser() {
+        for (field, kind) in [
+            (parent_field(true), FieldKind::Parent),
+            (sprint_field(true), FieldKind::Sprint),
+        ] {
+            let id = field.field_id.clone();
 
-        let epic = epic_dialog(std::slice::from_ref(&parent));
-        let issue = dialog_with(std::slice::from_ref(&parent));
+            let epic = epic_dialog(std::slice::from_ref(&field));
+            let issue = dialog_with(std::slice::from_ref(&field));
 
-        assert_eq!(epic.field_kind(&parent), FieldKind::Locked);
-        assert_eq!(epic.route(), Route::Browser);
-        assert_eq!(issue.field_kind(&parent), FieldKind::Parent);
+            assert_eq!(epic.field_kind(&field), FieldKind::Locked, "{id}");
+            assert_eq!(epic.route(), Route::Browser, "{id}");
+            assert_eq!(issue.field_kind(&field), kind, "{id}");
+        }
     }
 
     #[test]
