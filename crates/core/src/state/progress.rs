@@ -1,10 +1,10 @@
 use std::borrow::Borrow;
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Status};
 
 use crate::state::groups::Category;
+use crate::state::value_filters::key_order;
 
 pub const PROGRESS_BATCH: usize = 100;
 
@@ -70,21 +70,8 @@ pub fn order_children<R: Borrow<IssueRow>>(rows: &mut [R]) {
         let (a, b) = (a.borrow(), b.borrow());
         Category::of(&a.fields.status)
             .cmp(&Category::of(&b.fields.status))
-            .then_with(|| by_number(&a.key, &b.key))
+            .then_with(|| key_order(&a.key, &b.key))
     });
-}
-
-fn by_number(a: &str, b: &str) -> Ordering {
-    match (number(a), number(b)) {
-        (Some(left), Some(right)) => left.cmp(&right).then_with(|| a.cmp(b)),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => a.cmp(b),
-    }
-}
-
-fn number(key: &str) -> Option<u64> {
-    key.rsplit_once('-')?.1.parse().ok()
 }
 
 #[cfg(test)]

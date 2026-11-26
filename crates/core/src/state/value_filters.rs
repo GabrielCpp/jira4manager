@@ -147,7 +147,7 @@ fn text_order(left: &str, right: &str) -> Ordering {
         .then_with(|| left.cmp(right))
 }
 
-fn key_order(left: &str, right: &str) -> Ordering {
+pub(crate) fn key_order(left: &str, right: &str) -> Ordering {
     let split = |key: &str| -> (String, Option<u64>) {
         match key.rsplit_once('-') {
             Some((project, number)) => (project.to_string(), number.parse().ok()),
