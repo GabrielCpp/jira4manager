@@ -182,7 +182,7 @@ impl Shell {
             rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
             highlighted: None,
             reveal_due: false,
-            epics: EpicsScreen::new(cx.focus_handle()),
+            epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),
             _subscriptions: subscriptions,
         };
         shell.sync_form(window, cx);
@@ -570,6 +570,7 @@ impl Shell {
             list_focus: self.list_focus.clone(),
             filter_focus,
             count_focus: self.count_focus.clone(),
+            epic_main: self.epics.main_focus.clone(),
             status_focus: self.properties.status_focus.clone(),
             inline,
             editor: self.open_editor().map(|open| EditorKeys {
@@ -1188,6 +1189,8 @@ impl Shell {
             let controls = epic_pane::Controls {
                 focus: &self.epics.pane_focus,
                 focused: self.epics.pane_focus.is_focused(window),
+                main_focus: &self.epics.main_focus,
+                main_focused: self.epics.main_focus.is_focused(window),
                 reveal: &self.epics.reveal,
                 narrow,
             };
@@ -1380,6 +1383,7 @@ struct Keys {
     list_focus: FocusHandle,
     filter_focus: FocusHandle,
     count_focus: FocusHandle,
+    epic_main: FocusHandle,
     status_focus: FocusHandle,
     inline: [InlineKeys; 2],
     editor: Option<EditorKeys>,
@@ -1454,6 +1458,10 @@ impl Keys {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        if epics.pane_open && self.scroll_epic_pane(keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         match keystroke.key.as_str() {
             "escape" if epics.nav_open => {
                 self.shell
@@ -1467,6 +1475,25 @@ impl Keys {
             "escape" if epics.pane_open => self.handle.send(Intent::ClosePane),
             _ => self.move_or_open(keystroke, window),
         }
+    }
+
+    fn scroll_epic_pane(
+        &self,
+        keystroke: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        self.epic_main.contains_focused(window, cx)
+            && self
+                .shell
+                .update(cx, |shell, cx| {
+                    let scrolled = shell.epics.scroll_pane(&keystroke.key);
+                    if scrolled {
+                        cx.notify();
+                    }
+                    scrolled
+                })
+                .unwrap_or(false)
     }
 
     fn move_or_open(&self, keystroke: &gpui::Keystroke, window: &Window) {

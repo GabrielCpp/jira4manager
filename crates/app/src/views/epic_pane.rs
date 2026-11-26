@@ -25,6 +25,8 @@ const SUMMARY_MIN_WIDTH: f32 = 120.;
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
     pub focused: bool,
+    pub main_focus: &'a FocusHandle,
+    pub main_focused: bool,
     pub reveal: &'a Reveal,
     pub narrow: bool,
 }
@@ -257,6 +259,27 @@ pub fn render(
     .relative()
     .track_focus(&focus);
     a11y::update("epic-pane", |node| node.focus = Some(stored));
+    let main_focus = controls.main_focus.clone().tab_index(0).tab_stop(true);
+    let stored = main_focus.clone();
+    let main = region_of(
+        main.flex_1().min_h_0().p_3(),
+        "epic-pane-main",
+        strings::PANE_EPIC_MAIN,
+        Role::Group,
+    )
+    .debug_selector(|| "epic-pane-main".to_owned())
+    .overflow_y_scroll()
+    .track_scroll(&controls.reveal.scroll)
+    .track_focus(&main_focus);
+    a11y::update("epic-pane-main", |node| node.focus = Some(stored));
+    let main_ring = controls.main_focused.then(|| {
+        focus_ring(ring_color(cx))
+            .debug_selector(|| "epic-pane-main-ring".to_owned())
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+    });
     let panel = if controls.narrow {
         panel.flex_1().min_w_0()
     } else {
@@ -273,15 +296,12 @@ pub fn render(
         .flex_col()
         .child(header)
         .child(
-            region_of(
-                main.flex_1().min_h_0().p_3(),
-                "epic-pane-main",
-                strings::PANE_EPIC_MAIN,
-                Role::Group,
-            )
-            .debug_selector(|| "epic-pane-main".to_owned())
-            .overflow_y_scroll()
-            .track_scroll(&controls.reveal.scroll),
+            v_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(main)
+                .children(main_ring),
         )
         .children(controls.focused.then(|| focus_ring(ring_color(cx))))
 }

@@ -8,6 +8,7 @@ use crate::views::{epics_list, issues_list, sidebar};
 
 pub const NARROW_MAX: f32 = 860.;
 const FOCUS_TRIES: u8 = 3;
+const LINE_STEP: f32 = 40.;
 const PANE_PREFIXES: [&str; 4] = [
     "epic-pane",
     "epic-child-",
@@ -31,6 +32,7 @@ fn selected_row(main: &MainView) -> Option<(String, usize)> {
 pub struct EpicsScreen {
     pub rows: ListState,
     pub pane_focus: FocusHandle,
+    pub main_focus: FocusHandle,
     pub reveal: Reveal,
     nav_open: bool,
     nav_due: bool,
@@ -42,10 +44,11 @@ pub struct EpicsScreen {
 
 impl EpicsScreen {
     #[must_use]
-    pub fn new(pane_focus: FocusHandle) -> Self {
+    pub fn new(pane_focus: FocusHandle, main_focus: FocusHandle) -> Self {
         Self {
             rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
             pane_focus,
+            main_focus,
             reveal: Reveal::default(),
             nav_open: false,
             nav_due: false,
@@ -74,6 +77,23 @@ impl EpicsScreen {
     pub fn dismiss_nav(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.close_nav();
         a11y::focus(MENU_ID, window, cx);
+    }
+
+    #[must_use]
+    pub fn scroll_pane(&self, key: &str) -> bool {
+        let scroll = &self.reveal.scroll;
+        let page = scroll.bounds().size.height;
+        let step = match key {
+            "up" => px(LINE_STEP),
+            "down" => px(-LINE_STEP),
+            "pageup" => page,
+            "pagedown" => -page,
+            _ => return false,
+        };
+        let offset = scroll.offset();
+        let y = (offset.y + step).max(-scroll.max_offset().y).min(px(0.));
+        scroll.set_offset(point(offset.x, y));
+        true
     }
 
     pub fn apply(

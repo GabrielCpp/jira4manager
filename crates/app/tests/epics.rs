@@ -892,3 +892,85 @@ fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext)
     ui.resize(861., 800.);
     assert!(wraps(&mut ui));
 }
+
+fn assert_the_keys_scroll_the_pane(ui: &mut Ui<'_>, epic: &str, first: &str, last: &str) {
+    let top = |ui: &mut Ui<'_>| ui.bounds(first).top();
+    open_epic(ui, epic);
+    let opened = pane_label(ui);
+    ui.tab_to("epic-pane-main");
+    let (main, ring) = (
+        ui.bounds("epic-pane-main"),
+        ui.bounds("epic-pane-main-ring"),
+    );
+    assert_eq!(ring, main);
+    let start = top(ui);
+
+    ui.press("down");
+    let line = start - top(ui);
+    assert!(line > gpui::px(0.), "down did not scroll");
+    ui.press("up");
+    assert_eq!(top(ui), start);
+    ui.press("up");
+    assert_eq!(top(ui), start);
+
+    ui.press("pagedown");
+    let page = start - top(ui);
+    assert!(page > line, "{page} after pagedown, {line} after down");
+    ui.press("pageup");
+    assert_eq!(top(ui), start);
+
+    for _ in 0..20 {
+        ui.press("pagedown");
+    }
+    let end = ui.bounds(last).bottom();
+    assert!(end <= main.bottom(), "{end} below {main:?}");
+    assert!(end >= main.bottom() - gpui::px(20.), "{end} above {main:?}");
+    ui.press("up");
+    assert_eq!(ui.bounds(last).bottom(), end + line);
+    assert_eq!(pane_label(ui), opened);
+}
+
+#[gpui::test]
+fn the_keyboard_scrolls_the_epic_pane_wide_and_narrow(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    let long = scenarios::epic_with_children(&fake, "CASE", 40);
+    let number: usize = long.strip_prefix("CASE-").unwrap().parse().unwrap();
+    let [first, last] = [1, 40].map(|at| format!("epic-child-CASE-{}", number + at));
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+
+    for width in [1100., 700.] {
+        ui.resize(width, 600.);
+        assert_the_keys_scroll_the_pane(&mut ui, &long, &first, &last);
+
+        let opened = pane_label(&mut ui);
+        ui.press("j");
+        assert_ne!(pane_label(&mut ui), opened, "{width}");
+        ui.press("k");
+        assert_eq!(pane_label(&mut ui), opened, "{width}");
+        focus_is(&mut ui, "epic-pane-main");
+
+        ui.press("escape");
+        none(ui.find("epic-pane"));
+        focus_is(&mut ui, &row(&long));
+    }
+}
+
+#[gpui::test]
+fn the_arrows_stay_in_the_pane_from_a_control_inside_it(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    fake.refuse_next(Call::SearchChildren, 503);
+    open_epic(&mut ui, &epics.with_children);
+    let opened = pane_label(&mut ui);
+    ui.tab_to("epic-children-retry");
+
+    for key in ["down", "up", "pagedown", "pageup"] {
+        ui.press(key);
+        assert_eq!(pane_label(&mut ui), opened, "{key}");
+    }
+
+    ui.tab_to("epic-pane-close");
+    ui.press("down");
+
+    assert_ne!(pane_label(&mut ui), opened);
+}
