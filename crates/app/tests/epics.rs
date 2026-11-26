@@ -770,3 +770,38 @@ fn every_failure_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext)
         }
     }
 }
+
+#[gpui::test]
+fn a_narrow_row_shows_the_summary_on_its_own_line(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    fake.with_world(|world| {
+        world.issue_mut(&epics.with_children).unwrap().assignee = Some(MANAGER_ID.to_owned());
+    });
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    let id = row(&epics.with_children);
+
+    for width in [390., 480., 700., 860.] {
+        ui.resize(width, 800.);
+        let whole = ui.bounds(&id);
+        let [status, summary, track, assignee, age] =
+            ["status", "summary", "progress-track", "assignee", "age"]
+                .map(|part| ui.bounds(&format!("{id}-{part}")));
+        for (part, bounds) in [
+            ("status", status),
+            ("summary", summary),
+            ("progress", track),
+            ("assignee", assignee),
+            ("age", age),
+        ] {
+            assert!(bounds.size.width > gpui::px(0.), "{part} at {width}");
+            assert!(
+                bounds.left() >= whole.left() && bounds.right() <= whole.right(),
+                "{part} at {width}: {bounds:?} outside {whole:?}"
+            );
+        }
+        assert!(summary.size.width >= gpui::px(150.), "{width}: {summary:?}");
+        assert!(summary.top() >= status.bottom(), "{width}: {summary:?}");
+        assert!(track.left() >= summary.right(), "{width}: {track:?}");
+        none(ui.find(&format!("{id}-progress-text")));
+    }
+}

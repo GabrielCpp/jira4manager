@@ -173,8 +173,18 @@ fn render_row(
         .text_color(quiet)
         .text_xs();
     let line = || h_flex().gap_3().items_center();
-    let body = if density == Density::Compact {
-        v_flex()
+    let body = match density {
+        Density::Full => v_flex().child(
+            line()
+                .child(key)
+                .child(icon)
+                .child(status)
+                .child(summary)
+                .child(progress)
+                .child(assignee)
+                .child(age),
+        ),
+        Density::Compact | Density::Narrow => v_flex()
             .gap_1()
             .child(
                 line()
@@ -184,18 +194,7 @@ fn render_row(
                     .child(assignee)
                     .child(age),
             )
-            .child(line().child(summary).child(progress))
-    } else {
-        v_flex().child(
-            line()
-                .child(key)
-                .child(icon)
-                .child(status)
-                .child(summary)
-                .child(progress)
-                .child(assignee)
-                .child(age),
-        )
+            .child(line().child(summary).child(progress)),
     };
     row(&id, &label)
         .selected(item.selected)
