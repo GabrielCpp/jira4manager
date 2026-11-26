@@ -685,11 +685,16 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     if let Some(target) = focus_target(state, keys.as_ref()) {
         tab_to(&mut cx, window.into(), &target);
     }
-    if state == "epic-dialog-browser" {
+    let top = (state == "epic-dialog-browser").then(|| {
         draw(&mut cx, window.into());
+        let top = draw(&mut cx, window.into());
         wheel_to_the_end(&mut cx, window.into());
-    }
+        top
+    });
     let image = draw(&mut cx, window.into());
+    if let Some(top) = top {
+        assert!(image != top, "{state} did not scroll to its locked field");
+    }
     drop(held);
     image
 }
