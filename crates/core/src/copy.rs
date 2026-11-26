@@ -34,6 +34,7 @@ pub const SIGN_OUT_REFUSED: &str =
 pub const NO_PROJECT: &str = "There is no project to browse.";
 pub const ISSUES_FAILED: &str = "Issues could not be loaded";
 pub const ISSUES_NOT_REACHED: &str = "Jira could not be reached";
+pub const TOKEN_HIDDEN: &str = "[token hidden]";
 pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const SHOW_DONE: &str = "Show done issues";
 pub const SHOWING_DONE: &str = "Showing done issues";
@@ -240,15 +241,40 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 }
 
 #[must_use]
+pub fn epics_failure_line(error: &JiraError) -> String {
+    let status = issues_failure_line(error);
+    let explained = match error {
+        JiraError::Status {
+            messages, fields, ..
+        }
+        | JiraError::RateLimited {
+            messages, fields, ..
+        } => first_text(
+            messages
+                .iter()
+                .chain(fields.iter().map(|field| &field.text)),
+        ),
+        _ => None,
+    };
+    match explained {
+        Some(text) => format!("{status}: {text}"),
+        None => status,
+    }
+}
+
+fn first_text<'a>(texts: impl IntoIterator<Item = &'a String>) -> Option<&'a str> {
+    texts
+        .into_iter()
+        .map(|text| text.trim())
+        .find(|text| !text.is_empty())
+}
+
+#[must_use]
 pub fn issue_failure_line(error: &JiraError) -> String {
     match error {
         JiraError::Unreachable | JiraError::NoSuchHost => ISSUES_NOT_REACHED.to_string(),
         JiraError::Status { code, messages, .. } => {
-            let text = messages
-                .iter()
-                .map(|message| message.trim())
-                .find(|message| !message.is_empty())
-                .unwrap_or(ISSUE_NOT_LOADED);
+            let text = first_text(messages).unwrap_or(ISSUE_NOT_LOADED);
             format!("{code} {text}")
         }
         JiraError::Plain { code, .. } => format!("{code} {ISSUE_NOT_LOADED}"),
@@ -766,8 +792,9 @@ mod tests {
 
     use super::{
         ISSUES_NOT_REACHED, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
-        done_banner, incomplete_banner, issue_count, issue_failure_line, issues_failure_line,
-        lock_note, not_saved, not_shown, not_shown_label, refresh_banner, requires_fields,
+        done_banner, epics_failure_line, incomplete_banner, issue_count, issue_failure_line,
+        issues_failure_line, lock_note, not_saved, not_shown, not_shown_label, refresh_banner,
+        requires_fields,
     };
     use super::{
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
@@ -971,6 +998,46 @@ mod tests {
             done_banner(&issues_failure_line(&JiraError::Unreachable)),
             "Done issues could not be loaded. Jira could not be reached."
         );
+    }
+
+    #[test]
+    fn the_epics_failure_line_adds_jiras_first_message_to_the_status() {
+        let limited = JiraError::RateLimited {
+            retry_after: None,
+            messages: vec!["Too many requests.".to_string()],
+            fields: Vec::new(),
+        };
+        let cases = [
+            (
+                refused(
+                    400,
+                    &["  ", " No such project. ", "Second."],
+                    &[("jql", "Bad query.")],
+                ),
+                "Jira answered with 400 Bad Request: No such project.",
+            ),
+            (
+                refused(400, &[], &[("jql", "Bad query.")]),
+                "Jira answered with 400 Bad Request: Bad query.",
+            ),
+            (
+                refused(400, &[" "], &[]),
+                "Jira answered with 400 Bad Request",
+            ),
+            (
+                limited,
+                "Jira answered with 429 Too Many Requests: Too many requests.",
+            ),
+            (
+                JiraError::Decode("<html></html>".to_string()),
+                ISSUES_NOT_REACHED,
+            ),
+            (JiraError::Unreachable, ISSUES_NOT_REACHED),
+            (JiraError::NoSuchHost, ISSUES_NOT_REACHED),
+        ];
+        for (error, line) in cases {
+            assert_eq!(epics_failure_line(&error), line, "{error:?}");
+        }
     }
 
     #[test]

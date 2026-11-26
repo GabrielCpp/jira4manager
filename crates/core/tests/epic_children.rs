@@ -259,7 +259,10 @@ fn a_failed_children_read_keeps_the_description_and_try_again_reads_it_again() {
     let (fake, epics, harness) = open_case();
     fake.refuse_next(Call::SearchChildren, 500);
     choose_epic(&harness, &epics.with_children);
-    let failed = ChildrenView::Failed("Jira answered with 500 Internal Server Error".to_string());
+    let failed = ChildrenView::Failed(
+        "Jira answered with 500 Internal Server Error: The fake refused this call with 500."
+            .to_string(),
+    );
     assert_eq!(children(&harness), failed);
     assert!(description_shown(&harness));
     fake.refuse_next(Call::SearchChildren, 500);

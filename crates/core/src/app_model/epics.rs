@@ -79,7 +79,9 @@ impl AppModel {
                 project,
                 generation,
                 result,
-            } if self.answers_epics(epoch, &project, generation) => self.epics_opened(result),
+            } if self.answers_epics(epoch, &project, generation) => {
+                self.epics_opened(self.explained(result))
+            }
             Msg::DoneEpicsLoaded {
                 epoch,
                 project,
@@ -87,7 +89,7 @@ impl AppModel {
                 serial,
                 result,
             } if self.answers_epics(epoch, &project, generation) => {
-                self.done_epics_loaded(serial, result)
+                self.done_epics_loaded(serial, self.explained(result))
             }
             Msg::ProgressCounted {
                 epoch,
@@ -96,7 +98,7 @@ impl AppModel {
                 serial,
                 result,
             } if self.answers_epics(epoch, &project, generation) => {
-                self.progress_counted(serial, result)
+                self.progress_counted(serial, self.explained(result))
             }
             Msg::EpicRead {
                 epoch,
@@ -104,6 +106,8 @@ impl AppModel {
                 generation,
                 result,
             } => {
+                let result =
+                    result.map_err(|error| self.without_token(copy::issue_failure_line(&error)));
                 self.epic_read(epoch, &key, generation, result);
                 Vec::new()
             }
@@ -118,7 +122,7 @@ impl AppModel {
                 .as_ref()
                 .is_some_and(|load| load.project == project) =>
             {
-                self.children_loaded(epoch, &key, generation, result);
+                self.children_loaded(epoch, &key, generation, self.explained(result));
                 Vec::new()
             }
             _ => Vec::new(),
@@ -290,14 +294,27 @@ impl AppModel {
         self.shown_epics()?.row(key)
     }
 
-    fn epics_opened(&mut self, result: Result<EpicsOpened, JiraError>) -> Vec<Cmd> {
+    fn without_token(&self, line: String) -> String {
+        match &self.session {
+            Some(session) if !session.token.is_blank() => {
+                line.replace(session.token.expose(), copy::TOKEN_HIDDEN)
+            }
+            _ => line,
+        }
+    }
+
+    fn explained<T>(&self, result: Result<T, JiraError>) -> Result<T, String> {
+        result.map_err(|error| self.without_token(copy::epics_failure_line(&error)))
+    }
+
+    fn epics_opened(&mut self, result: Result<EpicsOpened, String>) -> Vec<Cmd> {
         let Some(load) = self.epics.as_mut() else {
             return Vec::new();
         };
         let project = load.project.clone();
         let opened = match result {
             Ok(opened) => opened,
-            Err(error) => {
+            Err(line) => {
                 let done_waits = match &mut load.state {
                     EpicsState::Shown(activity) => {
                         activity.refreshing = false;
@@ -305,7 +322,7 @@ impl AppModel {
                         activity.done == DoneRead::Loading
                     }
                     EpicsState::FirstLoad | EpicsState::Failed(_) => {
-                        load.state = EpicsState::Failed(copy::issues_failure_line(&error));
+                        load.state = EpicsState::Failed(line);
                         return Vec::new();
                     }
                 };
@@ -435,7 +452,7 @@ impl AppModel {
         }
     }
 
-    fn done_epics_loaded(&mut self, serial: u64, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
+    fn done_epics_loaded(&mut self, serial: u64, result: Result<Gathered, String>) -> Vec<Cmd> {
         let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
@@ -458,8 +475,8 @@ impl AppModel {
                     keys.split_off(memory.open.len())
                 }
             }
-            Err(error) => {
-                activity.done = DoneRead::Failed(copy::issues_failure_line(&error));
+            Err(line) => {
+                activity.done = DoneRead::Failed(line);
                 activity.failed_since_start = true;
                 if owes_open {
                     memory.listed_keys()
@@ -498,7 +515,7 @@ impl AppModel {
         self.ask_progress(keys)
     }
 
-    fn progress_counted(&mut self, serial: u64, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
+    fn progress_counted(&mut self, serial: u64, result: Result<Gathered, String>) -> Vec<Cmd> {
         let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
@@ -506,11 +523,11 @@ impl AppModel {
             return Vec::new();
         };
         match result {
-            Err(error) => {
+            Err(line) => {
                 activity.failed_since_start = true;
                 if memory.fail_progress(&keys) {
                     activity.failed.push(keys);
-                    activity.failure = Some(copy::issues_failure_line(&error));
+                    activity.failure = Some(line);
                 }
                 Vec::new()
             }
@@ -631,7 +648,7 @@ impl AppModel {
         epoch: u64,
         key: &str,
         generation: u64,
-        result: Result<IssueDetail, JiraError>,
+        result: Result<IssueDetail, String>,
     ) {
         let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
             return;
@@ -651,7 +668,7 @@ impl AppModel {
                 pane.summary = detail.fields.summary;
                 read
             }
-            Err(error) => PaneRead::Failed(copy::issue_failure_line(&error)),
+            Err(line) => PaneRead::Failed(line),
         };
     }
 
@@ -660,15 +677,15 @@ impl AppModel {
         epoch: u64,
         key: &str,
         generation: u64,
-        result: Result<Gathered, JiraError>,
+        result: Result<Gathered, String>,
     ) {
         let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
             return;
         };
         let rereading = std::mem::take(&mut pane.rereading);
         match result {
-            Err(error) if !rereading => {
-                pane.children = Children::Failed(copy::issues_failure_line(&error));
+            Err(line) if !rereading => {
+                pane.children = Children::Failed(line);
             }
             Err(_) => {
                 if let Some((activity, _)) = self.live_epics() {

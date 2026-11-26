@@ -3,6 +3,7 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
+use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, CaseEpics};
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
@@ -768,6 +769,84 @@ fn every_failure_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext)
                 assert_eq!(drawn, natural, "{banner} at {width}");
             }
         }
+    }
+}
+
+const LONG_MESSAGE: &str = "The value 'CASE' does not exist for the field 'project', or you \
+do not have permission to see it. Ask the administrator of this Jira site to check the project \
+key and the permission scheme.";
+
+fn long_refusal() -> JiraError {
+    JiraError::status(400, vec![LONG_MESSAGE.to_owned()])
+}
+
+fn assert_inside(ui: &mut Ui<'_>, id: &str, left: gpui::Pixels, right: gpui::Pixels, at: f32) {
+    let drawn = ui.bounds(id);
+    assert!(
+        drawn.left() >= left && drawn.right() <= right,
+        "{id} at {at}: {drawn:?} outside {left:?}..{right:?}"
+    );
+}
+
+#[gpui::test]
+fn a_long_jira_message_wraps_inside_the_epics_error(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    fake.fail_next(Call::SearchEpicRows, long_refusal());
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+
+    assert_eq!(
+        ui.label("epics-error-line"),
+        format!("Jira answered with 400 Bad Request: {LONG_MESSAGE}")
+    );
+    ui.resize(1600., 900.);
+    let wide = ui.bounds("epics-error-line").size.height;
+    for width in [1600., 861., 860., 390.] {
+        ui.resize(width, 900.);
+        let left = if width > 860. { 240. } else { 0. };
+        assert_inside(
+            &mut ui,
+            "epics-error-line",
+            gpui::px(left),
+            gpui::px(width),
+            width,
+        );
+    }
+    assert!(ui.bounds("epics-error-line").size.height > wide);
+}
+
+#[gpui::test]
+fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    fake.fail_next(Call::SearchProgress, long_refusal());
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    fake.fail_next(Call::SearchDoneEpics, long_refusal());
+    ui.click("epics-show-done");
+    fake.fail_next(Call::SearchChildren, long_refusal());
+    fake.fail_next(Call::ReadIssue, long_refusal());
+    ui.resize(1600., 2000.);
+    open_epic(&mut ui, &epics.with_children);
+
+    for width in [1600., 1100., 861.] {
+        ui.resize(width, 2000.);
+        let pane = ui.bounds("epic-pane");
+        for banner in ["epics-progress-error", "epics-done-error"] {
+            assert!(ui.label(banner).contains(LONG_MESSAGE), "{banner}");
+            assert_retry_inside(&mut ui, banner, 240., pane.left(), width);
+        }
+        for id in ["epic-pane-error", "epic-children-error"] {
+            assert!(ui.label(id).contains(LONG_MESSAGE), "{id}");
+            assert_inside(&mut ui, id, pane.left(), pane.right(), width);
+        }
+    }
+    for width in [860., 390.] {
+        ui.resize(width, 2000.);
+        for id in ["epic-pane-error", "epic-children-error"] {
+            assert_inside(&mut ui, id, gpui::px(0.), gpui::px(width), width);
+        }
+    }
+    ui.click("epic-pane-back");
+    for banner in ["epics-progress-error", "epics-done-error"] {
+        assert_retry_inside(&mut ui, banner, 0., gpui::px(390.), 390.);
     }
 }
 

@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use j4m_core::snapshot::{
-    Category, ChildrenView, DoneLine, EpicsContent, Indicator, ProgressView, Screen, ViewKind,
+    Category, ChildrenView, DoneLine, EpicBody, EpicsContent, Indicator, ProgressView, Screen,
+    ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
 use j4m_core::{Intent, copy};
@@ -674,6 +675,52 @@ fn leaving_epics_clears_the_selection_and_the_pane() {
     assert_eq!(support::epics::selected_epic(&harness), None);
 }
 
+fn epics_error(harness: &CoreHarness) -> String {
+    match content(harness) {
+        EpicsContent::Failed(line) => line,
+        other => panic!("expected the epics error, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
+    let refused = || JiraError::status(400, vec![format!("No access for {TEST_TOKEN}.")]);
+    let line = "Jira answered with 400 Bad Request: No access for [token hidden].";
+    for call in [
+        Call::CreatableTypes,
+        Call::ListProjectIssueTypes,
+        Call::SearchEpicRows,
+    ] {
+        let (fake, _) = case_epics();
+        scenarios::unlevelled_types(&fake, "CASE");
+        let harness = CoreHarness::builder().jira(fake.clone()).start();
+        harness.sign_in();
+        fake.fail_next(call, refused());
+        show(&harness, ViewKind::Epics);
+        assert_eq!(epics_error(&harness), line, "{call:?}");
+    }
+    let (fake, epics) = case_epics();
+    fake.fail_next(Call::SearchProgress, refused());
+    let harness = epics_open(&fake, "CASE");
+    assert_eq!(progress_failure(&harness).as_deref(), Some(line));
+
+    fake.fail_next(Call::SearchDoneEpics, refused());
+    toggle_done(&harness);
+    assert_eq!(done_line(&harness), DoneLine::Failed(line.to_string()));
+
+    fake.fail_next(Call::SearchChildren, refused());
+    fake.fail_next(Call::ReadIssue, refused());
+    harness.send(Intent::SelectEpic { key: epics.to_do });
+    assert_eq!(
+        epic_pane(&harness).children,
+        ChildrenView::Failed(line.to_string())
+    );
+    assert_eq!(
+        epic_pane(&harness).body,
+        EpicBody::Failed("400 No access for [token hidden].".to_string())
+    );
+}
+
 #[test]
 fn an_error_that_echoes_the_token_never_shows_it() {
     let echo = || JiraError::status(400, vec![format!("bad token {TEST_TOKEN}")]);
@@ -686,6 +733,7 @@ fn an_error_that_echoes_the_token_never_shows_it() {
     fake.fail_next(Call::SearchDoneEpics, echo());
     toggle_done(&harness);
     fake.fail_next(Call::SearchChildren, echo());
+    fake.fail_next(Call::ReadIssue, echo());
     harness.send(Intent::SelectEpic {
         key: epics.to_do.clone(),
     });
