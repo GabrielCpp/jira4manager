@@ -1031,8 +1031,6 @@ pub fn board_kind(boards: &[jira_api::Board]) -> Option<BoardKind> {
 
 #[cfg(test)]
 mod tests {
-    use jira_api::FieldSchema;
-
     use super::*;
     use crate::test_rows::{create_field, parent_field, rank_field, sprint_field};
 
