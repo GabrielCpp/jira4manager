@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-architecture
-description: "Architecture rules for a Rust workspace: which crate may depend on which, feature modules inside the core crate, newtype domain values that parse at the boundary, one thiserror enum per feature with anyhow kept in the hosts, record types that keep serde out of the domain, and host crates split into a library and a thin main. The concrete mechanics behind hexagonal-architecture and code-structure for this stack. Load when adding a crate, a feature module, a domain type or an error variant, when a dependency points the wrong way, or when deciding where a type belongs."
+description: "Rust workspace architecture: crate dependency direction, feature modules, newtype domain values, thiserror and anyhow, serde records. Load when adding a crate, feature module, domain type or error variant, or deciding where a type belongs."
 metadata:
   name: rust-architecture
   generated_by: farrier

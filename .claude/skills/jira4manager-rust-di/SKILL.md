@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-di
-description: "Dependency injection rules for Rust: ports as Send + Sync traits with async_trait, services that hold Arc<dyn Port> and take them in new, one hand-written composition root per host with no container, config parsed once from an injectable lookup, lifetimes expressed by where a value is built, and fakes shipped from the core crate behind a test-support feature. The concrete mechanics behind the ports and composition root of hexagonal-architecture for this stack. Load when adding a port, a service or an adapter, when wiring a host, when a trait object fails to compile, or when a test needs a fake."
+description: "Rust dependency injection: Send + Sync ports, async_trait, Arc<dyn Port>, composition root, config, test-support fakes. Load when adding a port, service or adapter, wiring a host, a trait object fails to compile, or a test needs fakes."
 metadata:
   name: rust-di
   generated_by: farrier

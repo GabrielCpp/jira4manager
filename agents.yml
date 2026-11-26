@@ -36,7 +36,7 @@ packs:
 
 # Individual selections ADDED on top of what the packs pull in (globs allowed).
 skills:
-  - repo/commit
+  - method/commit
 # skills:
 #   - planning/*
 # prompts:

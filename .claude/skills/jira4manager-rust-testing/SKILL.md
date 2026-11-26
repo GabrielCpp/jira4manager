@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-testing
-description: "Test rules for a Rust workspace: unit tests beside the code in a cfg(test) module, integration tests in a crate's tests folder, hand-written fakes from the core test-support feature instead of a mocking crate, tokio async tests with a fixed clock, API tests that send a request through the router in process, CLI tests that run the built binary with assert_cmd, adapter tests on a temp directory, and the clippy allowances a test file needs. The concrete mechanics behind testing-design and testing-component for this stack. Load when adding or changing a test, a fake or a harness, when clippy rejects unwrap in a test file, or when choosing which test proves a change."
+description: "Rust tests: cfg(test) unit tests, integration tests, fakes, tokio async tests, axum router tests, assert_cmd CLI tests. Load when adding or changing a test, fake or harness, clippy rejects unwrap in a test file, or choosing a proving test."
 metadata:
   name: rust-testing
   generated_by: farrier

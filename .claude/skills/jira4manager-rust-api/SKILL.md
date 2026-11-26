@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-api
-description: "HTTP API rules for Rust with axum 0.8 on tokio: a router function that takes the state, handlers that extract, call one service and map the result, request and response types kept apart from the domain, one ApiError that renders RFC 9457 problem+json for domain errors and for extractor rejections, strict JSON bodies, and a main with graceful shutdown. The concrete mechanics behind http-design for this stack. Load when adding or changing a route, a handler, a request or response type, an error mapping or middleware, or when an axum handler fails to compile."
+description: "Rust HTTP API with axum 0.8 on tokio: router, handlers, request and response types, ApiError, problem+json, graceful shutdown. Load when adding or changing a route, handler, error mapping or middleware, or an axum handler fails to compile."
 metadata:
   name: rust-api
   generated_by: farrier
