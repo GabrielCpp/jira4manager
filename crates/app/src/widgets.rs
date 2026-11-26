@@ -562,6 +562,7 @@ fn focusable(id: &str, label: &str, role: Role) -> Row {
         role,
         base: div()
             .id(SharedString::from(id.to_owned()))
+            .accessibility_id(SharedString::from(id.to_owned()))
             .role(role)
             .aria_label(SharedString::from(label.to_owned())),
         selected: false,
