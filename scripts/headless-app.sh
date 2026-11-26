@@ -295,6 +295,34 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
     exit 1
   fi
 
+  parented="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -u ana.ruiz@acme-labs.test:fake-jira-token \
+    -X PUT -H 'Content-Type: application/json' -d '{"fields":{"parent":{"key":"CASE-9"}}}' \
+    "http://127.0.0.1:18788/rest/api/3/issue/CASE-2")"
+  if [ "$parented" != "204" ]; then
+    echo "the fake did not put CASE-2 under CASE-9: $parented" >&2
+    exit 1
+  fi
+
+  epics_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-epics)" || exit 1
+  read -r epics_x epics_y <<<"$epics_at"
+  timeout 20 "${xdo[@]}" mousemove "$epics_x" "$epics_y" click 1
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" epic-CASE-9 || exit 1
+  sleep 2
+  shot 02o5-epics
+  epic_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds epic-CASE-9)" || exit 1
+  read -r epic_x epic_y <<<"$epic_at"
+  timeout 20 "${xdo[@]}" mousemove "$epic_x" "$epic_y" click 1
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" epic-pane epic-summary epic-child-CASE-2 || exit 1
+  sleep 2
+  shot 02o6-epic-pane
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
+  issues_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-issues)" || exit 1
+  read -r issues_x issues_y <<<"$issues_at"
+  timeout 20 "${xdo[@]}" mousemove "$issues_x" "$issues_y" click 1
+  sleep 3
+  shot 02o7-issues-again
+
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   timeout 20 "${xdo[@]}" key slash
@@ -317,9 +345,10 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   timeout 20 "${xdo[@]}" type --delay 20 "CASE-1"
   sleep 1
   timeout 20 "${xdo[@]}" key Escape
-  timeout 20 "${xdo[@]}" key j
   sleep 1
-  timeout 20 "${xdo[@]}" key Return
+  first_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds issue-CASE-1)" || exit 1
+  read -r first_x first_y <<<"$first_at"
+  timeout 20 "${xdo[@]}" mousemove "$first_x" "$first_y" click 1
   sleep 3
   edit_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds description-edit)" || exit 1
   read -r edit_x edit_y <<<"$edit_at"
