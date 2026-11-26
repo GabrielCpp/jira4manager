@@ -79,6 +79,16 @@ pub struct MainView {
     pub epic_pane: Option<EpicPaneView>,
     pub create: Option<CreateView>,
     pub signing_out: bool,
+    pub nav: Option<NavView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavView {
+    pub serial: u64,
+    pub navigated: bool,
+    pub origin_id: String,
+    pub origin_row: String,
+    pub back: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,9 +496,9 @@ pub struct EpicRowView {
 pub struct EpicPaneView {
     pub key: String,
     pub crumb: CrumbView,
-    pub summary: String,
+    pub summary: Option<String>,
     pub body: EpicBody,
-    pub children: ChildrenView,
+    pub children: Option<ChildrenView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -524,6 +534,7 @@ pub struct ChildRowView {
 pub struct EpicChip {
     pub key: String,
     pub summary: String,
+    pub opens: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,6 +570,8 @@ pub struct PaneView {
     pub saving: bool,
     pub held: Vec<ContentView>,
     pub body: PaneBody,
+    pub epic: Option<EpicChip>,
+    pub failures: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -686,6 +699,16 @@ pub struct PickerOption {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
+    OpenRowEpic {
+        row: String,
+        epic: String,
+    },
+    OpenPaneEpic {
+        epic: String,
+    },
+    OpenChild {
+        key: String,
+    },
     SignIn {
         site: String,
         email: String,

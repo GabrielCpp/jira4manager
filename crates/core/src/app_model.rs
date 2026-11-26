@@ -10,7 +10,7 @@ use jira_api::{
 
 use crate::check::CheckFailure;
 use crate::config::DebugSession;
-use crate::copy;
+use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption,
@@ -18,12 +18,14 @@ use crate::snapshot::{
 };
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
-use crate::state::detail::{Loaded, Pane, ReadState};
+use crate::state::detail::{Loaded, Pane, ReadState, issue_type_of};
 use crate::state::epics::{EpicPane, EpicsLoad, EpicsMemory};
 use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
 use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory};
-use crate::state::messages::{Messages, Timer, Toast};
+use crate::state::left_saves::LeftSaves;
+use crate::state::messages::{Messages as Toasts, Timer, Toast};
+use crate::state::navigation::Navigation;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -32,6 +34,8 @@ use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
 use crate::state::when::Zone;
+
+const STATUS_ID: &str = "status";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -657,6 +661,8 @@ pub struct AppModel {
     epic_memories: HashMap<String, EpicsMemory>,
     epic_highlight: Option<String>,
     epic_pane: Option<EpicPane>,
+    nav: Option<Navigation>,
+    left: LeftSaves,
     filters: Filters,
     changes: InFlight<Change>,
     title_saves: InFlight<TitleSave>,
@@ -666,7 +672,7 @@ pub struct AppModel {
     editor_revision: u64,
     property_saves: InFlight<PropertySave, SaveKey>,
     control_serial: u64,
-    messages: Messages,
+    messages: Toasts,
 }
 
 impl AppModel {
@@ -704,6 +710,8 @@ impl AppModel {
             epic_memories: HashMap::new(),
             epic_highlight: None,
             epic_pane: None,
+            nav: None,
+            left: LeftSaves::default(),
             filters: Filters::default(),
             changes: InFlight::default(),
             title_saves: InFlight::default(),
@@ -713,7 +721,7 @@ impl AppModel {
             editor_revision: 0,
             property_saves: InFlight::default(),
             control_serial: 0,
-            messages: Messages::default(),
+            messages: Toasts::default(),
         }
     }
 
@@ -961,6 +969,7 @@ impl AppModel {
         self.epic_memories.clear();
         self.epic_highlight = None;
         self.epic_pane = None;
+        self.nav = None;
     }
 
     fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
@@ -984,6 +993,7 @@ impl AppModel {
         self.content_saves.clear();
         self.property_saves.clear();
         self.kept.clear();
+        self.left.clear();
     }
 
     fn refuse_site(&mut self, error: SiteError, typed: &str) {
@@ -1246,6 +1256,9 @@ impl AppModel {
             | Intent::SelectEpic { .. }
             | Intent::RetryEpic
             | Intent::RetryEpicChildren) => self.epics_intent(intent),
+            Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
+            Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
+            Intent::OpenChild { key } => self.open_child(&key),
             Intent::SignIn { site, email, token } => self.sign_in(&site, &email, &token),
             Intent::OpenTokenLink => vec![Cmd::OpenUrl(copy::TOKEN_URL.to_string())],
             Intent::SelectProject { key } => self.choose_project(&key),
@@ -1271,7 +1284,7 @@ impl AppModel {
             Intent::HighlightNext => self.move_highlight(true),
             Intent::HighlightPrevious => self.move_highlight(false),
             Intent::OpenHighlighted => self.open_highlighted(),
-            Intent::ClosePane => self.close_pane().into_iter().collect(),
+            Intent::ClosePane => self.clear_detail(),
             Intent::RetryIssue => self.retry_issue(),
             Intent::ToggleEmptyFields => {
                 self.toggle_empty_fields();
@@ -1488,7 +1501,7 @@ impl AppModel {
     }
 
     fn read_shown<T>(&self, result: Result<T, JiraError>) -> Result<T, String> {
-        result.map_err(|error| self.without_token(copy::issue_failure_line(&error)))
+        result.map_err(|error| self.without_token(copy::http_line(&error, Messages::First)))
     }
 
     fn issue_read(
@@ -1497,11 +1510,25 @@ impl AppModel {
         generation: u64,
         result: Result<IssueDetail, String>,
     ) -> Vec<Cmd> {
+        let Some(key) = self
+            .live_pane(epoch, generation)
+            .map(|pane| pane.key.clone())
+        else {
+            return Vec::new();
+        };
+        let unseen = match result {
+            Ok(_) => self.left.take(&key),
+            Err(_) => Vec::new(),
+        };
         let Some(pane) = self.live_pane(epoch, generation) else {
             return Vec::new();
         };
         match result {
             Ok(detail) => {
+                pane.failures.extend(unseen);
+                if let Some(kind) = issue_type_of(&detail) {
+                    pane.crumb.issue_type = Some(kind);
+                }
                 if !pane.retitle.kept {
                     pane.title = Some(detail.fields.summary.clone());
                 }
@@ -1515,7 +1542,7 @@ impl AppModel {
                     }
                 }
                 for (field, value) in &pane.ended_props {
-                    loaded.screen.set_value(field, value.clone());
+                    loaded.set_value(field, value.clone());
                 }
                 pane.read = ReadState::Done(Box::new(loaded));
             }
@@ -1538,11 +1565,13 @@ impl AppModel {
         pane.ended_content.clear();
         pane.control = None;
         pane.ended_props.clear();
-        vec![Cmd::ReadIssue {
+        let read = Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
             generation: pane.generation,
-        }]
+        };
+        self.bump_navigated();
+        vec![read]
     }
 
     fn toggle_empty_fields(&mut self) {
@@ -1619,6 +1648,7 @@ impl AppModel {
         if !self.changes.begin(key, change) {
             return Vec::new();
         }
+        self.restart_save(key, STATUS_ID);
         vec![Cmd::RunTransition {
             epoch: self.epoch,
             key: key.to_string(),
@@ -1639,6 +1669,8 @@ impl AppModel {
             Ok(()) => vec![Cmd::ReadStatus { epoch, key }],
             Err(error) => {
                 let change = self.changes.end(&key);
+                self.refused_save(&key, STATUS_ID, copy::STATUS_LABEL, &error, Messages::First);
+                self.settle_left(&key);
                 let mut cmds = match (change, &error) {
                     (
                         Some(change),
@@ -1724,7 +1756,9 @@ impl AppModel {
             return Vec::new();
         }
         self.changes.end(key);
-        match result {
+        self.settle_left(key);
+        let mut reread = self.reread_children_after(key, STATUS_ID);
+        let cmds = match result {
             Err(error) => {
                 let mut cmds = self.toast(copy::unconfirmed(key, &error), MessageKind::Failure);
                 cmds.extend(self.reload_offer(key));
@@ -1741,7 +1775,9 @@ impl AppModel {
                 }
                 self.reload_offer(key)
             }
-        }
+        };
+        reread.extend(cmds);
+        reread
     }
 
     fn shown_status(&self, key: &str, real: &jira_api::Status) -> String {
@@ -1823,6 +1859,7 @@ impl AppModel {
             .epic_pane
             .as_ref()
             .map(|pane| self.epic_pane_view(pane));
+        let nav = self.nav_view();
         let header = match (&self.projects, self.current.as_deref()) {
             (ProjectsState::Loaded(list), Some(key)) => list
                 .iter()
@@ -1845,6 +1882,7 @@ impl AppModel {
             epic_pane,
             create: self.create.as_ref().map(Self::create_view),
             signing_out: self.signing_out,
+            nav,
         }
     }
 
@@ -1899,6 +1937,15 @@ impl AppModel {
             status: self.shown_status(&pane.key, &pane.status),
             saving,
             held: self.held_content(pane),
+            epic: match &pane.read {
+                ReadState::Done(loaded) => self.pane_epic(pane, loaded),
+                ReadState::Loading | ReadState::Failed(_) => None,
+            },
+            failures: pane
+                .failures
+                .iter()
+                .map(|failure| failure.line.clone())
+                .collect(),
             body,
         }
     }
@@ -1909,6 +1956,7 @@ mod create;
 mod create_fields;
 mod epics;
 mod issues;
+mod navigate;
 mod option_list;
 mod pills;
 mod properties;

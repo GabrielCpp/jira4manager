@@ -3,7 +3,7 @@ use jira_api::{IssueContent, IssueEdit, JiraError, format_jira_time};
 use serde_json::Value;
 
 use super::{AppModel, Cmd};
-use crate::copy::{self, OtherFields};
+use crate::copy::{self, Messages, OtherFields};
 use crate::snapshot::{ContentControl, ContentView, EditorView};
 use crate::state::content::{
     Content, ContentEditor, ContentSave, EditorMessage, EndedContent, OpenedBy, Save, SaveKey, Tab,
@@ -164,6 +164,7 @@ impl AppModel {
         pane.editor = None;
         pane.reread_content.remove(field);
         let edit = IssueEdit::content(field, pending.clone());
+        self.restart_save(key, field);
         self.content_saves.begin(
             SaveKey::new(key, field),
             ContentSave {
@@ -205,6 +206,8 @@ impl AppModel {
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
+        self.refused_save(key, field, &save.name, &error, Messages::First);
+        self.settle_left(key);
         let Some(reason) = copy::failure_reason(field, &error, OtherFields::Ignored) else {
             return Vec::new();
         };
@@ -296,7 +299,8 @@ impl AppModel {
         if let Some(pane) = self.pane_on(key) {
             pane.reveal &= stays_revealed;
         }
-        Vec::new()
+        self.settle_left(key);
+        self.reread_children_after(key, field)
     }
 
     pub(super) fn content_view(&self, pane: &Pane, content: &Content) -> ContentView {

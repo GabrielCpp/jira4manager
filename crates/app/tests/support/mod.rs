@@ -468,6 +468,14 @@ impl Ui<'_> {
             .collect()
     }
 
+    pub fn issues_view(&self) -> j4m_core::snapshot::IssuesView {
+        let snapshot = self.rig.handle.latest();
+        let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
+            panic!("the main screen is not shown");
+        };
+        main.issues.unwrap()
+    }
+
     pub fn filter_text_in_snapshot(&self) -> String {
         let snapshot = self.rig.handle.latest();
         let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
@@ -1037,7 +1045,9 @@ impl Ui<'_> {
         let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
             return None;
         };
-        let at = j4m_app::views::issues_list::row_index(main.issues.as_ref()?)?;
+        let issues = main.issues.as_ref()?;
+        let key = j4m_app::views::issues_list::highlighted(issues)?;
+        let at = j4m_app::views::issues_list::row_index(issues, &key)?;
         self.cx.read_entity(&self.shell, |shell, _| {
             let rows = shell.rows();
             Some((rows.viewport_bounds(), rows.bounds_for_item(at)?))

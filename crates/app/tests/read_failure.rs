@@ -20,10 +20,7 @@ fn a_status_with_no_message_names_the_code_alone(cx: &mut TestAppContext) {
     fake.fail_next(Call::ReadIssue, http_error(500));
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-3");
-    assert_eq!(
-        ui.label("pane-error"),
-        format!("500 {}", copy::ISSUE_NOT_LOADED)
-    );
+    assert_eq!(ui.label("pane-error"), "HTTP 500");
     buttons_operable(&mut ui);
 }
 
@@ -51,10 +48,7 @@ fn try_again_clears_the_message_shows_the_skeleton_and_ends_in_a_title_or_a_fres
 
     ui.click("pane-retry");
     assert_eq!(ui.read_count(), 2);
-    assert_eq!(
-        ui.label("pane-error"),
-        format!("500 {}", copy::ISSUE_NOT_LOADED)
-    );
+    assert_eq!(ui.label("pane-error"), "HTTP 500");
 
     let held = ui.rig.hold(Call::ReadIssue);
     ui.click("pane-retry");

@@ -11,7 +11,7 @@ use crate::snapshot::{
     ViewKind,
 };
 use crate::state::content::Content;
-use crate::state::detail::DESCRIPTION_ID;
+use crate::state::detail::{DESCRIPTION_ID, issue_type_of};
 use crate::state::epics::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, PaneRead,
     RowProgress, TypeSet,
@@ -19,6 +19,7 @@ use crate::state::epics::{
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
 use crate::state::issues::ShowDone;
+use crate::state::navigation::Start;
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 
 struct LiveEpics<'a> {
@@ -37,7 +38,6 @@ pub(super) fn takes(intent: &Intent) -> bool {
             | Intent::HighlightNext
             | Intent::HighlightPrevious
             | Intent::OpenHighlighted
-            | Intent::ClosePane
             | Intent::OpenCreate
     )
 }
@@ -64,10 +64,6 @@ impl AppModel {
             Intent::HighlightNext => self.move_epic_highlight(true),
             Intent::HighlightPrevious => self.move_epic_highlight(false),
             Intent::OpenHighlighted => self.open_epic_highlight(),
-            Intent::ClosePane => {
-                self.epic_pane = None;
-                Vec::new()
-            }
             _ => Vec::new(),
         }
     }
@@ -115,11 +111,7 @@ impl AppModel {
                 key,
                 generation,
                 result,
-            } if self
-                .epics
-                .as_ref()
-                .is_some_and(|load| load.project == project) =>
-            {
+            } if self.current.as_deref() == Some(project.as_str()) => {
                 self.children_loaded(epoch, &key, generation, self.explained(result));
                 Vec::new()
             }
@@ -131,12 +123,11 @@ impl AppModel {
         let Some(project) = self.current.clone().filter(|_| self.view != view) else {
             return Vec::new();
         };
-        let mut cmds = Vec::new();
+        let mut cmds = self.clear_detail();
         match view {
             ViewKind::Epics => {
                 self.leave_project();
                 self.filters.values.close_list();
-                cmds.extend(self.close_pane());
                 self.highlight = None;
                 self.issues = None;
                 cmds.push(Cmd::StopIssues);
@@ -155,7 +146,6 @@ impl AppModel {
         {
             memory.show_done = ShowDone::Off;
         }
-        self.epic_pane = None;
         self.epic_highlight = None;
     }
 
@@ -234,6 +224,10 @@ impl AppModel {
         if !open {
             return Vec::new();
         }
+        self.reread_children()
+    }
+
+    pub(super) fn reread_children(&mut self) -> Vec<Cmd> {
         let generation = self.next_generation();
         let Some(pane) = self.epic_pane.as_mut() else {
             return Vec::new();
@@ -337,9 +331,13 @@ impl AppModel {
                 });
                 self.epic_memories
                     .insert(project.clone(), EpicsMemory::new(TypeSet::None));
-                self.epic_pane = None;
+                let cmds = if self.epic_pane.is_some() {
+                    self.clear_detail()
+                } else {
+                    Vec::new()
+                };
                 self.epic_highlight = None;
-                Vec::new()
+                cmds
             }
             EpicsOpened::Listed { type_ids, gathered } => {
                 let memory = self
@@ -351,8 +349,9 @@ impl AppModel {
                 memory.open_capped = gathered.capped;
                 if let Some(pane) = self.epic_pane.as_mut()
                     && let Some(row) = memory.row(&pane.key)
+                    && pane.summary.is_some()
                 {
-                    pane.summary.clone_from(&row.fields.summary);
+                    pane.summary = Some(row.fields.summary.clone());
                 }
                 let done_wanted = memory.show_done != ShowDone::Off;
                 if done_wanted {
@@ -558,6 +557,7 @@ impl AppModel {
 
     fn open_epic(&mut self, key: &str) -> Vec<Cmd> {
         if self.epic_pane.as_ref().is_some_and(|pane| pane.key == key) {
+            self.restart_from(Start::EpicRow(key.to_owned()));
             let mut cmds = self.retry_epic();
             cmds.extend(self.retry_epic_children());
             return cmds;
@@ -565,21 +565,10 @@ impl AppModel {
         let Some(summary) = self.listed_epic(key).map(|row| row.fields.summary.clone()) else {
             return Vec::new();
         };
-        let generation = self.next_generation();
-        self.epic_pane = Some(EpicPane {
-            key: key.to_string(),
-            generation,
-            summary,
-            read: PaneRead::Loading,
-            children: Children::Loading,
-            rereading: false,
-        });
-        std::iter::once(self.read_epic(key.to_string(), generation))
-            .chain(self.load_children(key.to_string(), generation))
-            .collect()
+        self.open_epic_pane(key, Some(summary), Start::EpicRow(key.to_owned()), false)
     }
 
-    fn read_epic(&self, key: String, generation: u64) -> Cmd {
+    pub(super) fn read_epic(&self, key: String, generation: u64) -> Cmd {
         Cmd::ReadEpic {
             epoch: self.epoch,
             key,
@@ -587,17 +576,16 @@ impl AppModel {
         }
     }
 
-    fn load_children(&self, key: String, generation: u64) -> Option<Cmd> {
-        let load = self.epics.as_ref()?;
+    pub(super) fn load_children(&self, key: String, generation: u64) -> Option<Cmd> {
         Some(Cmd::LoadChildren {
             epoch: self.epoch,
-            project: load.project.clone(),
+            project: self.current.clone()?,
             key,
             generation,
         })
     }
 
-    fn retry_epic(&mut self) -> Vec<Cmd> {
+    pub(super) fn retry_epic(&mut self) -> Vec<Cmd> {
         let Some(pane) = self
             .epic_pane
             .as_mut()
@@ -607,10 +595,11 @@ impl AppModel {
         };
         pane.read = PaneRead::Loading;
         let (key, generation) = (pane.key.clone(), pane.generation);
+        self.bump_navigated();
         vec![self.read_epic(key, generation)]
     }
 
-    fn retry_epic_children(&mut self) -> Vec<Cmd> {
+    pub(super) fn retry_epic_children(&mut self) -> Vec<Cmd> {
         let Some(pane) = self
             .epic_pane
             .as_mut()
@@ -646,15 +635,9 @@ impl AppModel {
             Ok(detail) => {
                 let read = PaneRead::Shown {
                     description: description_of(&detail),
-                    issue_type: detail
-                        .fields
-                        .values
-                        .get("issuetype")
-                        .and_then(|kind| kind.get("name"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    issue_type: issue_type_of(&detail),
                 };
-                pane.summary = detail.fields.summary;
+                pane.summary = Some(detail.fields.summary);
                 read
             }
             Err(line) => PaneRead::Failed(line),
@@ -706,12 +689,12 @@ impl AppModel {
     pub(super) fn selected_epic_in_sight(&self) -> Option<String> {
         self.epic_highlight
             .clone()
-            .filter(|key| self.epic_pane.is_none() && self.visible_epic_keys().contains(key))
+            .filter(|key| self.nav.is_none() && self.visible_epic_keys().contains(key))
     }
 
     pub(super) fn drop_hidden_epic_selection(&mut self, was_in_sight: Option<&str>) {
         if was_in_sight.is_some()
-            && self.epic_pane.is_none()
+            && self.nav.is_none()
             && self.epic_highlight.as_deref() == was_in_sight
             && self.selected_epic_in_sight().is_none()
         {
@@ -733,7 +716,8 @@ impl AppModel {
             return Vec::new();
         };
         self.epic_highlight = Some(next.clone());
-        if self.epic_pane.as_ref().is_some_and(|pane| pane.key != next) {
+        let shows_next = self.epic_pane.as_ref().is_some_and(|pane| pane.key == next);
+        if self.nav.is_some() && !shows_next {
             self.open_epic(&next)
         } else {
             Vec::new()
@@ -896,11 +880,7 @@ impl AppModel {
     }
 
     pub(super) fn epic_pane_view(&self, pane: &EpicPane) -> EpicPaneView {
-        let project = self
-            .epics
-            .as_ref()
-            .map(|load| self.project_name(&load.project))
-            .unwrap_or_default();
+        let hidden = self.navigated() && !matches!(pane.read, PaneRead::Shown { .. });
         let (issue_type, body) = match &pane.read {
             PaneRead::Loading => (None, EpicBody::Loading),
             PaneRead::Failed(text) => (None, EpicBody::Failed(text.clone())),
@@ -912,13 +892,13 @@ impl AppModel {
         EpicPaneView {
             key: pane.key.clone(),
             crumb: CrumbView {
-                project,
+                project: self.selected_project_name(),
                 issue_type,
                 key: pane.key.clone(),
             },
-            summary: pane.summary.clone(),
+            summary: pane.summary.clone().filter(|_| !hidden),
             body,
-            children: children_view(&pane.children),
+            children: (!hidden).then(|| children_view(&pane.children)),
         }
     }
 }

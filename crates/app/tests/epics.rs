@@ -249,13 +249,9 @@ fn choosing_an_epic_opens_and_replaces_the_pane(cx: &mut TestAppContext) {
     assert!(ui.label("epic-crumb").ends_with(&epics.with_children));
     for child in &epics.children {
         let node = ui.node(&format!("epic-child-{child}"));
-        assert_eq!(node.role, Role::ListItem);
-        assert!(
-            node.label.starts_with(&format!("Task {child} ")),
-            "{}",
-            node.label
-        );
-        assert!(node.handler.is_none());
+        assert_eq!(node.role, Role::Button);
+        assert_eq!(node.label, copy::open_child_label(child), "{}", node.label);
+        assert!(node.handler.is_some());
     }
     assert_eq!(
         ui.label("epic-children-progress"),
@@ -1089,7 +1085,7 @@ fn opening_an_epic_closes_the_narrow_menu(cx: &mut TestAppContext) {
     ui.resize(700., 800.);
     let id = row(&epics.with_children);
 
-    for leave in ["escape", "back", "close"] {
+    for leave in ["escape", "back"] {
         ui.click("sidebar-menu");
         some(ui.within("sidebar"));
 
@@ -1099,8 +1095,7 @@ fn opening_an_epic_closes_the_narrow_menu(cx: &mut TestAppContext) {
         none(ui.within("sidebar"));
         match leave {
             "escape" => ui.press("escape"),
-            "back" => ui.click("epic-pane-back"),
-            _ => ui.click("epic-pane-close"),
+            _ => ui.click("epic-pane-back"),
         }
         none(ui.find("epic-pane"));
         none(ui.within("sidebar"));
@@ -1186,7 +1181,7 @@ fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut Test
     let listed = ui
         .nodes()
         .into_iter()
-        .filter(|node| node.id.starts_with("epic-child-") && node.role == Role::ListItem)
+        .filter(|node| node.id.starts_with("epic-child-") && node.role == Role::Button)
         .count();
     assert_eq!(listed, 1000);
     none(ui.find("epic-children-progress"));

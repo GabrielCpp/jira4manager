@@ -1731,7 +1731,7 @@ fn a_failed_read_shows_the_failure_line_and_retry_loads_again() {
     });
     match main(&model).pane.unwrap().body {
         crate::snapshot::PaneBody::Failed(line) => {
-            assert_eq!(line, "404 Issue does not exist");
+            assert_eq!(line, "HTTP 404: Issue does not exist");
         }
         other => panic!("expected a failed body, got {other:?}"),
     }

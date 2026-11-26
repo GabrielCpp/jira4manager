@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use jira_api::{IssueEdit, IssueRow, IssueSummary, JiraError, format_jira_time};
 
 use super::{AppModel, Cmd, Place};
-use crate::copy;
+use crate::copy::{self, Messages};
 use crate::snapshot::{Intent, TitleControl};
 use crate::state::detail::{Pane, ReadState};
 use crate::state::in_flight::Sent;
@@ -121,6 +121,7 @@ impl AppModel {
             },
         );
         self.pin_listed(key, listed);
+        self.restart_save(key, SUMMARY_ID);
         vec![Cmd::SaveTitle {
             epoch: self.epoch,
             key: key.to_string(),
@@ -158,6 +159,8 @@ impl AppModel {
             pane.title = Some(save.prior);
             pane.retitle.kept = false;
         }
+        self.refused_save(key, SUMMARY_ID, copy::TITLE_LABEL, &error, Messages::First);
+        self.settle_left(key);
         let Some(text) = copy::not_saved(key, SUMMARY_ID, copy::SUMMARY, &error) else {
             return Vec::new();
         };
@@ -197,7 +200,8 @@ impl AppModel {
             pane.retitle.kept = true;
             pane.retitle.reread = !confirmed;
         }
-        Vec::new()
+        self.settle_left(key);
+        self.reread_children_after(key, SUMMARY_ID)
     }
 
     pub(super) fn settle_kept(&mut self, answered: u64) {

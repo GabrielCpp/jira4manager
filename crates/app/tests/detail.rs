@@ -44,7 +44,7 @@ fn detail_read_error_offers_retry(cx: &mut TestAppContext) {
     let (_, mut ui) = support::open_case_3_with_its_read_refused(cx);
     assert_eq!(
         ui.label("pane-error"),
-        "404 The fake refused this call with 404."
+        "HTTP 404: The fake refused this call with 404."
     );
     assert_eq!(ui.label("pane-retry"), strings::TRY_AGAIN);
     assert!(!ui.has("status-options"));

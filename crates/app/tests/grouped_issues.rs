@@ -89,8 +89,9 @@ fn grouped_row_shows_labels_epic_chip_avatar_and_age(cx: &mut TestAppContext) {
     assert_eq!(ui.label("issue-CASE-4-label-1"), "Filter by label beta");
     assert!(!ui.has("issue-CASE-4-label-2"));
     let chip = ui.node("issue-CASE-4-epic");
-    assert_eq!(chip.label, "Case intake overhaul");
-    assert_eq!(chip.tooltip.as_deref(), Some(epic.as_str()));
+    assert_eq!(chip.role, Role::Button);
+    assert_eq!(chip.label, copy::open_epic_label(&epic));
+    assert_eq!(chip.tooltip, Some(format!("{epic} Case intake overhaul")));
     let avatar = ui.node("issue-CASE-4-assignee");
     assert_eq!(avatar.label, "A");
     assert_eq!(avatar.tooltip.as_deref(), Some("Ana Ruiz"));

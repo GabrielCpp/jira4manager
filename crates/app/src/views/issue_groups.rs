@@ -3,16 +3,20 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{Category, GroupHead, RowView};
+use j4m_core::snapshot::{Category, EpicChip, GroupHead, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
-use crate::widgets::{self, avatar, button, header, note, quiet_text, region, row, tip};
+use crate::widgets::{
+    self, avatar, button, chip_button, header, note, quiet_text, region, row, tip,
+};
+
+const EPIC_CHIP_MAX: f32 = 240.;
 
 #[derive(Clone)]
 pub enum Entry<R = RowView> {
@@ -155,6 +159,46 @@ fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
     widgets::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
 }
 
+fn epic_chip(
+    row_id: &str,
+    row: &str,
+    epic: &EpicChip,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let id = format!("{row_id}-epic");
+    if !epic.opens {
+        let label = chip(&id, &epic.summary, cx)
+            .max_w(px(EPIC_CHIP_MAX))
+            .truncate();
+        return tip(&id, label, &epic.key).into_any_element();
+    }
+    let intent = Intent::OpenRowEpic {
+        row: row.to_owned(),
+        epic: epic.key.clone(),
+    };
+    chip_button(
+        &id,
+        &copy::open_epic_label(&epic.key),
+        &copy::epic_chip_text(&epic.key, &epic.summary),
+        None,
+        &epic.summary,
+        cx,
+    )
+    .on_click(alone(handle, intent))
+    .flex_none()
+    .max_w(px(EPIC_CHIP_MAX))
+    .into_any_element()
+}
+
+fn alone(handle: &Rc<CoreHandle>, intent: Intent) -> impl Fn(&mut Window, &mut App) + 'static {
+    let sent = send(handle, intent);
+    move |window, app| {
+        app.stop_propagation();
+        sent(window, app);
+    }
+}
+
 fn label_chip(
     id: &str,
     text: &str,
@@ -165,7 +209,6 @@ fn label_chip(
     let intent = Intent::TickLabel {
         label: text.to_owned(),
     };
-    let tick = send(handle, intent);
     div()
         .debug_selector(|| id.to_owned())
         .capture_any_mouse_down(own_press(press))
@@ -173,10 +216,7 @@ fn label_chip(
             button(id, &name)
                 .text(text)
                 .ghost()
-                .on_click(move |window, app| {
-                    app.stop_propagation();
-                    tick(window, app);
-                }),
+                .on_click(alone(handle, intent)),
         )
 }
 
@@ -205,8 +245,7 @@ fn render_row(
         meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle, press));
     }
     if let Some(epic) = &item.epic {
-        let epic_id = format!("{id}-epic");
-        meta = meta.child(tip(&epic_id, chip(&epic_id, &epic.summary, cx), &epic.key));
+        meta = meta.child(epic_chip(&id, &item.key, epic, handle, cx));
     }
     let mut line = row(&id, &label)
         .selected(item.selected)

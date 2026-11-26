@@ -497,8 +497,8 @@ fn assert_epic_chips(ui: &mut Ui<'_>, epic: &str) {
         format!("{epic} Audit trail")
     );
     let row = ui.node("issue-CASE-2-epic");
-    assert_eq!(row.label, "Audit trail");
-    assert_eq!(row.tooltip.as_deref(), Some(epic));
+    assert_eq!(row.label, copy::open_epic_label(epic));
+    assert_eq!(row.tooltip, Some(format!("{epic} Audit trail")));
 }
 
 fn assert_no_epic_chips(ui: &mut Ui<'_>) {

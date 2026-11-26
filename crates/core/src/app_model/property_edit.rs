@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::option_list::list_view;
 use super::{AppModel, Cmd, PickOwner, Place};
-use crate::copy::{self, OtherFields};
+use crate::copy::{self, Messages, OtherFields};
 use crate::snapshot::{Intent, LineKind, ListView, PropertyControl, ValueStyle};
 use crate::state::content::SaveKey;
 use crate::state::detail::{Loaded, Pane, ReadState};
@@ -341,6 +341,7 @@ impl AppModel {
 
     pub(super) fn begin_save(&mut self, key: &str, id: &str, save: PropertySave) {
         let listed = self.row_matches(key);
+        self.restart_save(key, id);
         if let Some(pane) = self.pane_on(key) {
             pane.reread_props.remove(id);
         }
@@ -435,6 +436,8 @@ impl AppModel {
         } else {
             OtherFields::Joined
         };
+        self.refused_save(&at.issue, &at.field, &save.name, &error, Messages::All);
+        self.settle_left(&at.issue);
         let Some(reason) = copy::failure_reason(&at.field, &error, others) else {
             return Vec::new();
         };
@@ -470,7 +473,7 @@ impl AppModel {
         self.pin_listed(key, listed);
         if let Some(pane) = self.pane_on(key) {
             match &mut pane.read {
-                ReadState::Done(loaded) => loaded.screen.set_value(id, value),
+                ReadState::Done(loaded) => loaded.set_value(id, value),
                 ReadState::Loading | ReadState::Failed(_) => {
                     pane.ended_props.insert(id.to_owned(), value);
                 }
@@ -480,8 +483,12 @@ impl AppModel {
             }
         }
         self.settle_property_list();
-        save.confirmation
-            .map_or_else(Vec::new, |text| self.post(Toast::moved(text)))
+        self.settle_left(key);
+        let mut cmds = self.reread_children_after(key, id);
+        if let Some(text) = save.confirmation {
+            cmds.extend(self.post(Toast::moved(text)));
+        }
+        cmds
     }
 
     pub(super) fn property_saving(&self, key: &str) -> bool {

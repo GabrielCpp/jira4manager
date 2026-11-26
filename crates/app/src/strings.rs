@@ -22,6 +22,7 @@ pub const RETRY: &str = "Retry";
 pub const SAVING: &str = "Saving";
 pub const LOADING_ISSUE: &str = "Loading the issue";
 pub const CLOSE: &str = "Close";
+pub const CLOSE_TIP: &str = "Close (Esc)";
 pub const BULLET_LIST: &str = "Bulleted list";
 pub const NUMBERED_LIST: &str = "Numbered list";
 pub const TASK_LIST: &str = "Task list";

@@ -224,7 +224,7 @@ pub enum Children {
 pub struct EpicPane {
     pub key: String,
     pub generation: u64,
-    pub summary: String,
+    pub summary: Option<String>,
     pub read: PaneRead,
     pub children: Children,
     pub rereading: bool,

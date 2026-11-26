@@ -133,7 +133,9 @@ pub fn epic_pane(harness: &CoreHarness) -> EpicPaneView {
 }
 
 pub fn children(harness: &CoreHarness) -> ChildrenView {
-    epic_pane(harness).children
+    epic_pane(harness)
+        .children
+        .unwrap_or_else(|| panic!("expected a child area"))
 }
 
 pub fn child_rows(harness: &CoreHarness) -> Vec<ChildRowView> {

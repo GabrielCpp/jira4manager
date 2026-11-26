@@ -3,13 +3,15 @@ mod content;
 mod epics;
 mod harness;
 mod issues;
+mod navigate;
 mod stores;
 
 pub use clock::{GatedClock, ManualClock};
 pub use content::content_blocks;
-pub use epics::epics_open;
+pub use epics::{epics_open, project_open};
 pub use harness::{CoreHarness, FakeConnector, HarnessBuilder, start_core};
 pub use issues::{jira_with_open_issues, labelled_world, open_issue_order, requests_of, searches};
+pub use navigate::navigation_open;
 pub use stores::{
     FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall, StoreHold, StoreOp, arranged_stores,
 };

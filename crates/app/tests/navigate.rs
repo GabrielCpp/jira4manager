@@ -107,7 +107,6 @@ fn a_row_click_highlights_and_opens_and_a_chip_click_leaves_the_highlight_and_th
         assert!(ui.has(chip), "{chip}");
     }
     ui.pointer_click("issue-CASE-5-label-0");
-    ui.pointer_click("issue-CASE-5-epic");
     assert_eq!(ui.selected_rows(), ["CASE-3"]);
     assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
     assert_eq!(ui.read_count(), 1);

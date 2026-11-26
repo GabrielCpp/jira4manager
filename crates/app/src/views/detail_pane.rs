@@ -5,21 +5,26 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{CrumbView, PaneBody, PaneView, TitleControl};
-use j4m_core::{CoreHandle, Intent};
+use j4m_core::snapshot::{CrumbView, EpicChip, PaneBody, PaneView, TitleControl};
+use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::content_editor::EditorParts;
 use crate::views::description::Reveal;
 use crate::views::inline_input::InlineInput;
 use crate::views::property_controls::PropertyControls;
 use crate::views::{description, issue_properties, send, status_picker};
-use crate::widgets::{button, danger_text, note, region, region_of, ring_color, text_input};
-use crate::{a11y, strings};
+use crate::widgets::{
+    Btn, button, chip_button, danger_text, focus_stop, note, region, region_of, ring_color,
+    text_input,
+};
+use crate::{a11y, strings, widgets};
 
 const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
 const PROPERTIES_MIN_WIDTH: f32 = 240.;
 pub const PANE_WIDTH: f32 = 660.;
+const CHIP_MIN_WIDTH: f32 = 110.;
+const LEADING_SHRINK: f32 = 1000.;
 const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
 pub struct PaneFields<'a> {
@@ -28,13 +33,52 @@ pub struct PaneFields<'a> {
     pub properties: &'a PropertyControls,
 }
 
-pub(super) fn crumb_text(crumb: &CrumbView) -> String {
+fn crumb_text(crumb: &CrumbView) -> String {
     let mut parts = vec![crumb.project.as_str()];
     if let Some(kind) = &crumb.issue_type {
         parts.push(kind);
     }
     parts.push(&crumb.key);
     parts.join(" › ")
+}
+
+pub(super) fn header_crumb(
+    stop_id: &str,
+    crumb_id: &str,
+    crumb: &CrumbView,
+    cx: &App,
+) -> [AnyElement; 2] {
+    let text = crumb_text(crumb);
+    let leading = text.strip_suffix(&crumb.key).unwrap_or_default();
+    let selector = |part: &str| {
+        let selector = format!("{crumb_id}{part}");
+        move || selector
+    };
+    let quiet = cx.theme().muted_foreground;
+    let line = region(crumb_id, &text, Role::Label)
+        .debug_selector(selector(""))
+        .min_w_0()
+        .flex_shrink(LEADING_SHRINK)
+        .truncate()
+        .text_color(quiet)
+        .child(leading.trim_end().to_owned());
+    let stop = focus_stop(stop_id, &text, Role::Heading)
+        .flex_none()
+        .text_color(quiet)
+        .child(
+            div()
+                .debug_selector(selector("-key"))
+                .child(crumb.key.clone()),
+        );
+    [line.into_any_element(), stop.into_any_element()]
+}
+
+pub(super) fn closing(prefix: &str, back: Option<&str>, handle: &Rc<CoreHandle>) -> Btn {
+    let control = match back {
+        Some(label) => button(&format!("{prefix}-back"), label),
+        None => button(&format!("{prefix}-close"), strings::CLOSE).tooltip(strings::CLOSE_TIP),
+    };
+    control.on_click(send(handle, Intent::ClosePane))
 }
 
 fn heading(text: &str) -> Stateful<Div> {
@@ -111,25 +155,54 @@ fn title_field(
     column
 }
 
-fn header(pane: &PaneView, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+fn epic_chip(epic: &EpicChip, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    let text = copy::epic_chip_text(&epic.key, &epic.summary);
+    if epic.opens {
+        let label = copy::open_epic_label(&epic.key);
+        chip_button(
+            "pane-epic",
+            &label,
+            &text,
+            Some(&epic.key),
+            &epic.summary,
+            cx,
+        )
+        .on_click(send(
+            handle,
+            Intent::OpenPaneEpic {
+                epic: epic.key.clone(),
+            },
+        ))
+        .min_w_0()
+        .max_w_full()
+        .into_any_element()
+    } else {
+        widgets::chip("pane-epic", &text, cx)
+            .min_w_0()
+            .max_w_full()
+            .truncate()
+            .into_any_element()
+    }
+}
+
+fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+    let chip = pane.epic.as_ref().map(|epic| epic_chip(epic, handle, cx));
+    let room = if chip.is_some() { CHIP_MIN_WIDTH } else { 0. };
     h_flex()
         .gap_2()
         .p_3()
-        .child(
-            note("pane-crumb", Role::Label, &crumb_text(&pane.crumb))
-                .flex_1()
-                .min_w_0()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
+        .items_center()
+        .children(header_crumb("pane-header", "pane-crumb", &pane.crumb, cx))
+        .child(h_flex().flex_grow(1.).min_w(px(room)).children(chip))
+        .child(div().flex_none().child(
             button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
                 handle,
                 Intent::OpenInBrowser {
                     key: pane.key.clone(),
                 },
             )),
-        )
-        .child(button("pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)))
+        ))
+        .child(div().flex_none().child(closing("pane", back, handle)))
 }
 
 fn columns(
@@ -139,9 +212,17 @@ fn columns(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> (Div, Option<AnyElement>) {
-    let mut main = v_flex()
-        .gap_3()
-        .child(title(pane, fields.title, handle, cx));
+    let mut main = v_flex().gap_3();
+    let untitled = matches!(pane.title_control, TitleControl::Absent)
+        && matches!(pane.body, PaneBody::Failed(_));
+    if !untitled {
+        main = main.child(title(pane, fields.title, handle, cx));
+    }
+    for (at, line) in pane.failures.iter().enumerate() {
+        main = main.child(
+            note(&format!("pane-save-failure-{at}"), Role::Alert, line).text_color(danger_text(cx)),
+        );
+    }
     if let Some(text) = &pane.note {
         main = main.child(
             note("pane-title-note", Role::Status, text)
@@ -217,11 +298,12 @@ pub fn render(
     pane: &PaneView,
     fields: &PaneFields<'_>,
     reveal: &Reveal,
+    back: Option<&str>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("pane");
-    let header = header(pane, handle, cx);
+    let header = header(pane, back, handle, cx);
     let side_scroll = &fields.properties.reveal.scroll;
     let (main, side) = columns(pane, fields, reveal, handle, cx);
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
@@ -251,19 +333,20 @@ pub fn render(
                 .child(side),
         );
     }
-    region(
+    let panel = region(
         "issue-pane",
         &format!("{} {}", strings::ISSUE_PANE, pane.key),
         Role::Complementary,
     )
-    .debug_selector(|| "issue-pane".to_owned())
-    .w(px(PANE_WIDTH))
-    .min_w(px(PANE_MIN_WIDTH))
-    .h_full()
-    .flex()
-    .flex_col()
-    .border_l_1()
-    .border_color(cx.theme().border)
-    .child(header)
-    .child(body)
+    .debug_selector(|| "issue-pane".to_owned());
+    let panel = if back.is_some() {
+        panel.flex_1().min_w_0()
+    } else {
+        panel
+            .w(px(PANE_WIDTH))
+            .min_w(px(PANE_MIN_WIDTH))
+            .border_l_1()
+            .border_color(cx.theme().border)
+    };
+    panel.h_full().flex().flex_col().child(header).child(body)
 }

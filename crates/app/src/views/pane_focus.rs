@@ -1,0 +1,152 @@
+use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
+use j4m_core::snapshot::{EpicBody, MainView, PaneBody, ViewKind};
+
+use crate::a11y;
+use crate::views::issues_list;
+
+pub const FOCUS_TRIES: u8 = 3;
+const SWAPS: [(&str, &str); 2] = [
+    ("pane-close", "pane-back"),
+    ("epic-pane-close", "epic-pane-back"),
+];
+
+pub fn return_to<T: 'static>(
+    rows: &ListState,
+    control: &str,
+    row: Option<usize>,
+    tries: u8,
+    list_focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Option<u8> {
+    if a11y::focus(control, window, cx) {
+        return None;
+    }
+    match row {
+        Some(at) if tries > 0 => {
+            rows.scroll_to(ListOffset {
+                item_ix: at.saturating_sub(1),
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+            Some(tries - 1)
+        }
+        _ => {
+            window.focus(list_focus, cx);
+            None
+        }
+    }
+}
+
+enum Due {
+    Control(&'static str),
+    Origin { id: String, row: String, tries: u8 },
+}
+
+fn failed(main: &MainView) -> bool {
+    let issue = main.pane.as_ref().map(|pane| &pane.body);
+    let epic = main.epic_pane.as_ref().map(|pane| &pane.body);
+    matches!(issue, Some(PaneBody::Failed(_))) || matches!(epic, Some(EpicBody::Failed(_)))
+}
+
+fn control(main: &MainView, issue: &'static str, epic: &'static str) -> &'static str {
+    if main.pane.is_some() { issue } else { epic }
+}
+
+fn issues_project(main: &MainView) -> Option<&str> {
+    main.issues
+        .as_ref()
+        .map(|issues| issues.project_key.as_str())
+}
+
+fn stayed_in_issues(before: &MainView, after: &MainView) -> bool {
+    before.view == ViewKind::Issues
+        && after.view == ViewKind::Issues
+        && issues_project(before) == issues_project(after)
+}
+
+#[derive(Default)]
+pub struct PaneFocus {
+    due: Option<Due>,
+    filled: bool,
+}
+
+impl PaneFocus {
+    pub fn apply(&mut self, before: Option<&MainView>, after: Option<&MainView>) {
+        let Some(after) = after else {
+            self.due = None;
+            return;
+        };
+        let held = before.and_then(|main| main.nav.as_ref());
+        match &after.nav {
+            Some(nav) if nav.navigated => {
+                let chosen = held.is_none_or(|held| held.serial != nav.serial);
+                if failed(after) && (chosen || !before.is_some_and(failed)) {
+                    self.due = Some(Due::Control(control(
+                        after,
+                        "pane-retry",
+                        "epic-pane-retry",
+                    )));
+                } else if chosen {
+                    let header = control(after, "pane-header", "epic-pane-header");
+                    self.due = Some(Due::Control(header));
+                }
+            }
+            Some(_) => self.due = None,
+            None => {
+                if let Some(origin) = held
+                    .filter(|held| held.navigated)
+                    .filter(|_| before.is_some_and(|before| stayed_in_issues(before, after)))
+                {
+                    self.due = Some(Due::Origin {
+                        id: origin.origin_id.clone(),
+                        row: origin.origin_row.clone(),
+                        tries: FOCUS_TRIES,
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn resized(&mut self, filled: bool, held: Option<&str>) {
+        if std::mem::replace(&mut self.filled, filled) == filled {
+            return;
+        }
+        let arriving = SWAPS.iter().find_map(|(close, back)| {
+            let (leaving, arriving) = if filled { (close, back) } else { (back, close) };
+            (held == Some(*leaving)).then_some(*arriving)
+        });
+        if let Some(arriving) = arriving {
+            self.due = Some(Due::Control(arriving));
+        }
+    }
+
+    #[must_use]
+    pub fn is_due(&self) -> bool {
+        self.due.is_some()
+    }
+
+    pub fn settle<T: 'static>(
+        &mut self,
+        main: &MainView,
+        rows: &ListState,
+        list_focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        match self.due.take() {
+            Some(Due::Control(id)) => {
+                a11y::focus(id, window, cx);
+            }
+            Some(Due::Origin { id, row, tries }) => {
+                let at = main
+                    .issues
+                    .as_ref()
+                    .and_then(|issues| issues_list::row_index(issues, &row));
+                self.due = return_to(rows, &id, at, tries, list_focus, window, cx)
+                    .map(|tries| Due::Origin { id, row, tries });
+            }
+            None => {}
+        }
+    }
+}

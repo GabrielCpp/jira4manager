@@ -186,7 +186,7 @@ fn a_rate_limited_read_shows_jiras_message_without_the_token() {
     harness.settle_until(|_| matches!(pane_view(&harness).body, PaneBody::Failed(_)));
     assert_eq!(
         pane_view(&harness).body,
-        PaneBody::Failed("429 Slow down, [token hidden].".to_string())
+        PaneBody::Failed("HTTP 429: Slow down, [token hidden].".to_string())
     );
 }
 

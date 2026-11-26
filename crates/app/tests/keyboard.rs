@@ -55,8 +55,10 @@ fn keyboard_tab_goes_from_the_list_to_the_pane_controls(cx: &mut TestAppContext)
     ui.open_issue("CASE-3");
     let last = ui.rows().pop().unwrap();
     ui.tab_to(&format!("issue-{last}"));
-    ui.press("tab");
-    assert_eq!(ui.focused_id().as_deref(), Some("pane-open-in-browser"));
+    for id in ["pane-header", "pane-open-in-browser"] {
+        ui.press("tab");
+        assert_eq!(ui.focused_id().as_deref(), Some(id));
+    }
     ui.press("tab");
     assert_eq!(ui.focused_id().as_deref(), Some("pane-close"));
 }

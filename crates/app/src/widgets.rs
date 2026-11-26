@@ -53,6 +53,7 @@ pub struct Btn {
     mark: Option<SharedString>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     body: Option<AnyElement>,
+    tooltip: Option<SharedString>,
 }
 
 fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
@@ -76,6 +77,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         mark: None,
         highlights: Vec::new(),
         body: None,
+        tooltip: None,
     }
 }
 
@@ -269,6 +271,13 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn tooltip(mut self, text: &str) -> Self {
+        self.tooltip = Some(SharedString::from(text.to_owned()));
+        a11y::update(&self.id, |node| node.tooltip = Some(text.to_owned()));
+        self
+    }
+
+    #[must_use]
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
         self
@@ -350,6 +359,9 @@ impl Btn {
         }
         if let Some(index) = self.tab_index {
             button = button.tab_index(index);
+        }
+        if let Some(text) = self.tooltip {
+            button = Aria(button).aria_description(text.clone()).0.tooltip(text);
         }
         if let Some(handler) = self.handler {
             button = button.on_click(move |_, window, app| handler(window, app));
@@ -583,6 +595,49 @@ pub fn row(id: &str, label: &str) -> Row {
 }
 
 #[must_use]
+pub fn pressable(id: &str, label: &str) -> Row {
+    focusable(id, label, Role::Button)
+}
+
+#[must_use]
+pub fn focus_stop(id: &str, label: &str, role: Role) -> Row {
+    focusable(id, label, role)
+}
+
+#[must_use]
+pub fn chip_button(
+    id: &str,
+    label: &str,
+    tooltip: &str,
+    key: Option<&str>,
+    summary: &str,
+    cx: &App,
+) -> Row {
+    let part = |name: &str| {
+        let selector = format!("{id}-{name}");
+        div().debug_selector(move || selector)
+    };
+    pressable(id, label)
+        .tip(tooltip)
+        .flex()
+        .gap_1()
+        .px_2()
+        .rounded_full()
+        .bg(cx.theme().muted)
+        .text_color(cx.theme().foreground)
+        .text_xs()
+        .when_some(key, |chip, key| {
+            chip.child(part("key").flex_none().child(key.to_owned()))
+        })
+        .child(
+            part("summary")
+                .min_w_0()
+                .truncate()
+                .child(summary.to_owned()),
+        )
+}
+
+#[must_use]
 pub fn header(id: &str, label: &str, expanded: bool) -> Row {
     let mut header = focusable(id, label, Role::Button);
     header.expanded = Some(expanded);
@@ -591,6 +646,12 @@ pub fn header(id: &str, label: &str, expanded: bool) -> Row {
 
 impl Row {
     activation_builders!();
+
+    #[must_use]
+    pub fn tip(mut self, text: &str) -> Self {
+        self.base = tip(&self.id, self.base, text);
+        self
+    }
 }
 
 impl ParentElement for Row {
@@ -622,7 +683,7 @@ impl RenderOnce for Row {
                 self.expanded,
                 gpui::StatefulInteractiveElement::aria_expanded,
             )
-            .cursor_pointer()
+            .when(self.handler.is_some(), gpui::Styled::cursor_pointer)
             .when(self.selected, |this| this.bg(tint))
             .when(self.selected && is_row, |this| this.child(accent_bar()))
             .when_some(self.handler, |this, handler| {

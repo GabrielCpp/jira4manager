@@ -43,13 +43,13 @@ fn choosing_an_epic_opens_it_and_another_replaces_it() {
     choose_epic(&harness, &epics.with_children);
 
     let pane = epic_pane(&harness);
-    assert_eq!(pane.summary, "Intake form v3");
+    assert_eq!(pane.summary.as_deref(), Some("Intake form v3"));
     assert_eq!(pane.crumb.project, "Case Platform");
     assert_eq!(pane.crumb.issue_type.as_deref(), Some("Epic"));
     assert!(description_shown(&harness));
     assert_eq!(selected_epic(&harness), Some(epics.with_children.clone()));
     choose_epic(&harness, &epics.to_do);
-    assert_eq!(epic_pane(&harness).summary, "Review queue");
+    assert_eq!(epic_pane(&harness).summary.as_deref(), Some("Review queue"));
     assert_eq!(main_view(&harness).view, ViewKind::Epics);
     assert!(main_view(&harness).pane.is_none());
 }
@@ -236,7 +236,7 @@ fn more_than_a_thousand_children_are_capped_with_no_bar() {
         matches!(
             &snapshot.screen,
             j4m_core::snapshot::Screen::Main(main)
-                if main.epic_pane.as_ref().is_some_and(|pane| pane.children != ChildrenView::Loading)
+                if main.epic_pane.as_ref().is_some_and(|pane| pane.children != Some(ChildrenView::Loading))
         )
     });
 
@@ -304,9 +304,12 @@ fn a_failed_epic_read_shows_jiras_message_and_try_again_reads_it() {
     choose_epic(&harness, &epics.with_children);
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("404 Issue does not exist.".to_string())
+        EpicBody::Failed("HTTP 404: Issue does not exist.".to_string())
     );
-    assert_eq!(epic_pane(&harness).summary, "Intake form v3");
+    assert_eq!(
+        epic_pane(&harness).summary.as_deref(),
+        Some("Intake form v3")
+    );
     assert_eq!(child_rows(&harness).len(), 3);
 
     harness.send(Intent::RetryEpic);
@@ -326,7 +329,7 @@ fn a_late_pane_answer_does_not_replace_the_next_epic() {
     rows.release();
     harness.settle();
 
-    assert_eq!(epic_pane(&harness).summary, "Review queue");
+    assert_eq!(epic_pane(&harness).summary.as_deref(), Some("Review queue"));
     assert_eq!(
         children(&harness),
         ChildrenView::Empty(copy::NO_CHILDREN.to_string())

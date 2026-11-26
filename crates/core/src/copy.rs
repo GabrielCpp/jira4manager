@@ -15,6 +15,7 @@ pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
 pub const MOVE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const SUMMARY: &str = "Summary";
 pub const TITLE_REQUIRED: &str = "A title is required.";
+pub const TITLE_LABEL: &str = "Title";
 pub const REREAD: &str = "Saved, but could not be re-read from Jira";
 
 pub const REJECTED: &str = "Jira rejected the email and token.";
@@ -81,6 +82,7 @@ pub const SYNC_REFRESHING: &str = "Refreshing…";
 pub const CHILDREN_FAILED: &str = "Couldn't load child issues";
 pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
 pub const BACK_TO_EPICS: &str = "Back to epics";
+pub const BACK_TO_ISSUES: &str = "Back to issues";
 pub const REFRESH: &str = "Refresh";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
@@ -103,7 +105,6 @@ pub const HIDE_EMPTY_FIELDS: &str = "Hide empty fields";
 pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
-pub const ISSUE_NOT_LOADED: &str = "The issue could not be loaded.";
 
 #[must_use]
 pub fn edit_label(name: &str) -> String {
@@ -250,31 +251,74 @@ pub fn epics_failure_line(error: &JiraError) -> String {
 }
 
 fn jiras_message(error: &JiraError) -> Option<&str> {
-    match error {
+    jiras_messages(error).next()
+}
+
+fn jiras_messages(error: &JiraError) -> impl Iterator<Item = &str> {
+    let (messages, fields): (&[String], &[FieldError]) = match error {
         JiraError::Status {
             messages, fields, ..
         }
         | JiraError::RateLimited {
             messages, fields, ..
-        } => messages
-            .iter()
-            .chain(fields.iter().map(|field| &field.text))
-            .map(|text| text.trim())
-            .find(|text| !text.is_empty()),
-        _ => None,
+        } => (messages, fields),
+        JiraError::Plain { .. }
+        | JiraError::Unreachable
+        | JiraError::NoSuchHost
+        | JiraError::Decode(_) => (&[], &[]),
+    };
+    messages
+        .iter()
+        .chain(fields.iter().map(|field| &field.text))
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Messages {
+    First,
+    All,
+}
+
+#[must_use]
+pub fn http_line(error: &JiraError, messages: Messages) -> String {
+    let code = match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => {
+            return ISSUES_NOT_REACHED.to_string();
+        }
+        JiraError::Decode(_) => 200,
+        JiraError::Status { code, .. } | JiraError::Plain { code, .. } => *code,
+        JiraError::RateLimited { .. } => 429,
+    };
+    let text = match messages {
+        Messages::First => jiras_message(error).map(str::to_string),
+        Messages::All => Some(jiras_messages(error).collect::<Vec<_>>().join("; "))
+            .filter(|joined| !joined.is_empty()),
+    };
+    match text {
+        Some(text) => format!("HTTP {code}: {text}"),
+        None => format!("HTTP {code}"),
     }
 }
 
 #[must_use]
-pub fn issue_failure_line(error: &JiraError) -> String {
-    match (error, error.status_code()) {
-        (JiraError::Unreachable | JiraError::NoSuchHost, _) => ISSUES_NOT_REACHED.to_string(),
-        (_, Some(code)) => {
-            let text = jiras_message(error).unwrap_or(ISSUE_NOT_LOADED);
-            format!("{code} {text}")
-        }
-        (_, None) => ISSUE_NOT_LOADED.to_string(),
-    }
+pub fn left_failure_line(field: &str, error: &JiraError, messages: Messages) -> String {
+    format!("{field} not saved: {}", http_line(error, messages))
+}
+
+#[must_use]
+pub fn open_epic_label(key: &str) -> String {
+    format!("Open epic {key}")
+}
+
+#[must_use]
+pub fn open_child_label(key: &str) -> String {
+    format!("Open {key}")
+}
+
+#[must_use]
+pub fn epic_chip_text(key: &str, summary: &str) -> String {
+    format!("{key} {summary}").trim_end().to_string()
 }
 
 #[must_use]
@@ -785,10 +829,10 @@ mod tests {
     use jira_api::JiraError;
 
     use super::{
-        ISSUES_NOT_REACHED, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
-        done_banner, epics_failure_line, incomplete_banner, issue_count, issue_failure_line,
-        issues_failure_line, lock_note, not_saved, not_shown, not_shown_label, refresh_banner,
-        requires_fields,
+        ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
+        done_banner, epic_chip_text, epics_failure_line, http_line, incomplete_banner, issue_count,
+        issues_failure_line, left_failure_line, lock_note, not_saved, not_shown, not_shown_label,
+        refresh_banner, requires_fields,
     };
     use super::{
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
@@ -1076,57 +1120,86 @@ mod tests {
     }
 
     #[test]
-    fn the_issue_failure_line_names_the_code_and_jiras_first_message() {
+    fn the_http_line_names_the_code_and_jiras_first_message() {
         let not_found = JiraError::status(
             404,
             vec!["Issue does not exist or you do not have permission to see it.".to_string()],
         );
         assert_eq!(
-            issue_failure_line(&not_found),
-            "404 Issue does not exist or you do not have permission to see it."
+            http_line(&not_found, Messages::First),
+            "HTTP 404: Issue does not exist or you do not have permission to see it."
         );
         let limited = JiraError::RateLimited {
             retry_after: None,
             messages: vec!["Too many requests.".to_string()],
             fields: Vec::new(),
         };
-        assert_eq!(issue_failure_line(&limited), "429 Too many requests.");
         assert_eq!(
-            issue_failure_line(&refused(400, &[], &[("jql", "Bad query.")])),
-            "400 Bad query."
+            http_line(&limited, Messages::First),
+            "HTTP 429: Too many requests."
+        );
+        assert_eq!(
+            http_line(
+                &refused(400, &[], &[("jql", "Bad query.")]),
+                Messages::First
+            ),
+            "HTTP 400: Bad query."
         );
     }
 
     #[test]
-    fn the_issue_failure_line_falls_back_when_jira_gave_no_readable_message() {
+    fn the_http_line_joins_every_message_only_when_asked() {
+        let two = refused(400, &["One."], &[("summary", "Two.")]);
+
+        assert_eq!(http_line(&two, Messages::First), "HTTP 400: One.");
+        assert_eq!(http_line(&two, Messages::All), "HTTP 400: One.; Two.");
+    }
+
+    #[test]
+    fn the_http_line_is_the_code_alone_when_jira_gave_no_readable_message() {
+        for (error, line) in [
+            (JiraError::status(500, Vec::new()), "HTTP 500"),
+            (JiraError::status(502, vec!["  ".to_string()]), "HTTP 502"),
+            (JiraError::rate_limited(Some(1)), "HTTP 429"),
+            (
+                JiraError::Decode("<html>secret-token</html>".to_string()),
+                "HTTP 200",
+            ),
+        ] {
+            assert_eq!(http_line(&error, Messages::First), line);
+            assert_eq!(http_line(&error, Messages::All), line);
+        }
+    }
+
+    #[test]
+    fn the_http_line_says_jira_could_not_be_reached_with_no_code() {
         assert_eq!(
-            issue_failure_line(&JiraError::status(500, Vec::new())),
-            "500 The issue could not be loaded."
+            http_line(&JiraError::Unreachable, Messages::First),
+            ISSUES_NOT_REACHED
         );
         assert_eq!(
-            issue_failure_line(&JiraError::status(502, vec!["  ".to_string()])),
-            "502 The issue could not be loaded."
-        );
-        assert_eq!(
-            issue_failure_line(&JiraError::rate_limited(Some(1))),
-            "429 The issue could not be loaded."
-        );
-        assert_eq!(
-            issue_failure_line(&JiraError::Decode("<html>secret-token</html>".to_string())),
-            "The issue could not be loaded."
+            http_line(&JiraError::NoSuchHost, Messages::All),
+            ISSUES_NOT_REACHED
         );
     }
 
     #[test]
-    fn the_issue_failure_line_says_jira_could_not_be_reached_with_no_code() {
+    fn a_left_save_line_names_the_field_before_the_http_line() {
+        let error = refused(400, &[], &[("summary", "Summary must be less than 255.")]);
+
         assert_eq!(
-            issue_failure_line(&JiraError::Unreachable),
-            ISSUES_NOT_REACHED
+            left_failure_line("Title", &error, Messages::First),
+            "Title not saved: HTTP 400: Summary must be less than 255."
         );
+    }
+
+    #[test]
+    fn the_chip_text_joins_the_key_and_summary() {
         assert_eq!(
-            issue_failure_line(&JiraError::NoSuchHost),
-            ISSUES_NOT_REACHED
+            epic_chip_text("CASE-12", "Intake revamp"),
+            "CASE-12 Intake revamp"
         );
+        assert_eq!(epic_chip_text("CASE-12", ""), "CASE-12");
     }
 
     #[test]

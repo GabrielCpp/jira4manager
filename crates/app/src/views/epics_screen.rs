@@ -1,24 +1,34 @@
-use gpui::{Context, FocusHandle, ListAlignment, ListOffset, ListState, Pixels, Window, point, px};
+use gpui::{Context, FocusHandle, ListAlignment, ListState, Pixels, Window, point, px};
 use j4m_core::snapshot::{MainView, ViewKind};
 
 use crate::a11y;
 use crate::views::description::Reveal;
 use crate::views::header::MENU_ID;
+use crate::views::pane_focus::{FOCUS_TRIES, return_to};
 use crate::views::{epics_list, issues_list, sidebar};
 
 pub const NARROW_MAX: f32 = 860.;
-const FOCUS_TRIES: u8 = 3;
 const LINE_STEP: f32 = 40.;
-const PANE_PREFIXES: [&str; 4] = [
+const PANE_PREFIXES: [&str; 5] = [
     "epic-pane",
     "epic-child-",
     "epic-children",
     "epic-description",
+    "pane-",
 ];
 
 #[must_use]
 pub fn is_narrow(main: &MainView, width: Pixels) -> bool {
     main.view == ViewKind::Epics && width <= px(NARROW_MAX)
+}
+
+#[must_use]
+pub fn pane_fills(main: &MainView, width: Pixels) -> bool {
+    width <= px(NARROW_MAX)
+        && main
+            .nav
+            .as_ref()
+            .is_some_and(|nav| main.view == ViewKind::Epics || nav.navigated)
 }
 
 fn shown_project(main: &MainView) -> Option<&str> {
@@ -117,13 +127,13 @@ impl EpicsScreen {
         };
         self.held = held;
         let closed = before.is_some_and(|before| {
-            before.epic_pane.is_some()
-                && after.epic_pane.is_none()
+            before.nav.is_some()
+                && after.nav.is_none()
                 && shown_project(before) == shown_project(after)
         });
         if closed {
             self.returning = selected_row(after).map(|(key, _)| (key, FOCUS_TRIES));
-        } else if after.epic_pane.is_some() {
+        } else if after.nav.is_some() {
             self.returning = None;
         }
         let selected = selected_row(after);
@@ -142,7 +152,7 @@ impl EpicsScreen {
             && (self.nav_due
                 || self.returning.is_some()
                 || self.held.is_some()
-                || (narrow && main.epic_pane.is_some()))
+                || (narrow && main.nav.is_some()))
     }
 
     pub fn settle_focus<T: 'static>(
@@ -160,28 +170,18 @@ impl EpicsScreen {
         }
         let held = self.held.take();
         if let Some((key, tries)) = self.returning.take() {
-            if a11y::focus(&epics_list::row_id(&key), window, cx) {
-                return;
-            }
-            match selected_row(main) {
-                Some((_, at)) if tries > 0 => {
-                    self.rows.scroll_to(ListOffset {
-                        item_ix: at.saturating_sub(1),
-                        offset_in_item: px(0.),
-                    });
-                    self.returning = Some((key, tries - 1));
-                    cx.notify();
-                }
-                _ => window.focus(list_focus, cx),
-            }
+            let at = selected_row(main).map(|(_, at)| at);
+            let control = epics_list::row_id(&key);
+            self.returning = return_to(&self.rows, &control, at, tries, list_focus, window, cx)
+                .map(|tries| (key, tries));
             return;
         }
         if a11y::focused_id(window).is_some() || self.pane_focus.is_focused(window) {
             return;
         }
-        let pane_open = main.epic_pane.is_some();
+        let pane_open = main.nav.is_some();
         if narrow && pane_open {
-            window.focus(&self.pane_focus, cx);
+            self.focus_pane(main, window, cx);
             return;
         }
         let Some(held) = held else {
@@ -191,9 +191,17 @@ impl EpicsScreen {
             return;
         }
         if pane_open && PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)) {
-            window.focus(&self.pane_focus, cx);
+            self.focus_pane(main, window, cx);
         } else {
             window.focus(list_focus, cx);
+        }
+    }
+
+    fn focus_pane(&self, main: &MainView, window: &mut Window, cx: &mut gpui::App) {
+        if main.pane.is_some() {
+            a11y::focus("pane-header", window, cx);
+        } else {
+            window.focus(&self.pane_focus, cx);
         }
     }
 }

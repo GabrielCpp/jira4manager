@@ -117,11 +117,14 @@ fn a_story_and_a_task_are_stored_under_the_epic_and_shown_under_its_chip(cx: &mu
         let toast = ui.message().unwrap();
         assert_eq!(toast, copy::created_toast(&key));
         assert!(ui.rows().contains(&key), "{key} is not listed");
-        assert_eq!(ui.label(&format!("issue-{key}-epic")), ALPHA);
         let stored = stored_issue(&fake, &key);
         let sibling = stored_issue(&fake, &epic);
         assert_eq!(parent_key(&stored), parent_key(&sibling));
-        assert!(parent_key(&stored).is_some());
+        let parent = parent_key(&stored).unwrap();
+        assert_eq!(
+            ui.node(&format!("issue-{key}-epic")).tooltip,
+            Some(format!("{parent} {ALPHA}"))
+        );
     }
     assert_eq!(creates(&ui), 2);
     assert!(ui.node(&pill_id("epic")).selected);

@@ -713,11 +713,11 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
     harness.send(Intent::SelectEpic { key: epics.to_do });
     assert_eq!(
         epic_pane(&harness).children,
-        ChildrenView::Failed(line.to_string())
+        Some(ChildrenView::Failed(line.to_string()))
     );
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("400 No access for [token hidden].".to_string())
+        EpicBody::Failed("HTTP 400: No access for [token hidden].".to_string())
     );
 
     fake.fail_next(
@@ -732,7 +732,7 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
     harness.settle();
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("429 Slow down, [token hidden].".to_string())
+        EpicBody::Failed("HTTP 429: Slow down, [token hidden].".to_string())
     );
 }
 
@@ -759,7 +759,7 @@ fn an_error_that_echoes_the_token_never_shows_it() {
     assert!(progress_failure(&harness).is_some());
     assert!(matches!(
         epic_pane(&harness).children,
-        ChildrenView::Failed(_)
+        Some(ChildrenView::Failed(_))
     ));
     assert!(!shown.contains(TEST_TOKEN), "{shown}");
 }

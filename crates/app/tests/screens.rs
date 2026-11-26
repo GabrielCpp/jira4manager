@@ -22,11 +22,12 @@ use j4m_core::snapshot::{
     EpicsContent, IssuesState, Lead, PaneBody, PickerView, Screen, Tab, ViewKind,
 };
 use j4m_core::{Intent, Snapshot};
-use jira_api::fake::{Call, FakeJira, Held, descriptions, scenarios, status_400};
+use jira_api::fake::scenarios::{self, NavigationKeys};
+use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 46] = [
+const STATES: [&str; 54] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -73,6 +74,24 @@ const STATES: [&str; 46] = [
     "epic-no-children",
     "epic-children-failed",
     "epic-children-capped",
+    "issues-epic-chip",
+    "issues-epic-chip-focused",
+    "nav-child-row-focused",
+    "child-pane-header-chip",
+    "pane-navigating",
+    "pane-navigation-error",
+    "pane-narrow-back",
+    "nav-close-focused",
+];
+const NAV_STATES: [&str; 8] = [
+    "issues-epic-chip",
+    "issues-epic-chip-focused",
+    "nav-child-row-focused",
+    "child-pane-header-chip",
+    "pane-navigating",
+    "pane-navigation-error",
+    "pane-narrow-back",
+    "nav-close-focused",
 ];
 const THEMES: [(&str, ThemeMode); 2] = [("light", ThemeMode::Light), ("dark", ThemeMode::Dark)];
 
@@ -160,7 +179,7 @@ fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
     panic!("shift-tab never opened the count tooltip");
 }
 
-fn focus_list(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+fn tab_to(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, target: &str) {
     let id = window.window_id();
     for _ in 0..40 {
         cx.update_window(window, |_, window, app| {
@@ -168,7 +187,7 @@ fn focus_list(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
         })
         .unwrap();
         draw(cx, window);
-        let focused = j4m_app::a11y::query::find(id, "issue-list")
+        let focused = j4m_app::a11y::query::find(id, target)
             .and_then(|node| node.focus)
             .is_some_and(|handle| {
                 cx.update_window(window, |_, window, _| handle.is_focused(window))
@@ -178,7 +197,7 @@ fn focus_list(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
             return;
         }
     }
-    panic!("tab never reached the issue list");
+    panic!("tab never reached {target}");
 }
 
 fn type_named(snapshot: &Snapshot, name: &str) -> String {
@@ -385,6 +404,43 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn navigate(rig: &support::Rig, state: &str, keys: &NavigationKeys) -> Option<Held> {
+    if state.starts_with("issues-epic-chip") {
+        return None;
+    }
+    let (epic, child) = (&keys.case.with_children, &keys.case.children[0]);
+    rig.handle.send(Intent::OpenRowEpic {
+        row: child.clone(),
+        epic: epic.clone(),
+    });
+    rig.quiet();
+    if state == "nav-child-row-focused" {
+        return None;
+    }
+    let held = (state == "pane-navigating").then(|| rig.hold(Call::ReadIssue));
+    if state == "pane-navigation-error" {
+        scenarios::refuse_child_read(&rig.jira, child, 1);
+    }
+    rig.handle.send(Intent::OpenChild { key: child.clone() });
+    rig.quiet();
+    held
+}
+
+fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
+    if state == "list-focused" {
+        return Some("issue-list".to_owned());
+    }
+    let child = &keys?.case.children[0];
+    match state {
+        "issues-epic-chip-focused" => Some(format!("issue-{child}-epic")),
+        "nav-child-row-focused" => Some(format!("epic-child-{child}")),
+        "child-pane-header-chip" => Some("pane-epic".to_owned()),
+        "pane-narrow-back" => Some("pane-back".to_owned()),
+        "nav-close-focused" => Some("pane-close".to_owned()),
+        _ => None,
+    }
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -402,7 +458,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("epic") {
         return show_epics(rig, state);
     }
-    if matches!(state, "issues-empty" | "issues-failed" | "list-focused") {
+    if NAV_STATES.contains(&state)
+        || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
+    {
         return None;
     }
     if state.starts_with("filter-") {
@@ -504,6 +562,9 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
 
 fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     let fake = FakeJira::mockup_world();
+    let keys = NAV_STATES
+        .contains(&state)
+        .then(|| scenarios::navigation_records(&fake));
     match state {
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
@@ -523,18 +584,28 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     });
     let handle = Rc::clone(&rig.handle);
     let opener = Arc::clone(&rig.opener);
+    let width = if state == "pane-narrow-back" {
+        700.0
+    } else {
+        1100.0
+    };
     let window = cx
-        .open_window(size(px(1100.0), px(720.0)), |window, app| {
+        .open_window(size(px(width), px(720.0)), |window, app| {
             let shell = app.new(|cx| Shell::new(handle, opener, window, cx));
             app.new(|cx| Root::new(shell, window, cx))
         })
         .unwrap();
-    let held = reach(&rig, state);
+    let mut held = reach(&rig, state);
     if state == "filter-tooltip" {
         focus_count(&mut cx, window.into());
     }
-    if state == "list-focused" {
-        focus_list(&mut cx, window.into());
+    if let Some(keys) = &keys {
+        draw(&mut cx, window.into());
+        held = navigate(&rig, state, keys);
+        draw(&mut cx, window.into());
+    }
+    if let Some(target) = focus_target(state, keys.as_ref()) {
+        tab_to(&mut cx, window.into(), &target);
     }
     let image = draw(&mut cx, window.into());
     drop(held);
@@ -1014,6 +1085,28 @@ fn property_edit_colours_meet_wcag_aa_in_both_themes() {
             ("list hint", theme.muted_foreground, panel, 4.5),
             ("highlighted row text", theme.foreground, theme.accent, 4.5),
             ("highlighted row boundary", highlight_ring(app), panel, 3.0),
+        ]
+    });
+}
+
+#[test]
+fn epic_navigation_text_and_focus_rings_meet_the_contrast_floors_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        vec![
+            ("epic chip text", theme.foreground, theme.muted, 4.5),
+            ("ring around a chip in a row", ring_color(app), ground, 3.0),
+            (
+                "ring around a chip in the selected row",
+                ring_color(app),
+                selected_tint(app),
+                3.0,
+            ),
+            ("ring around a child row", ring_color(app), ground, 3.0),
+            ("ring around the pane header", ring_color(app), ground, 3.0),
+            ("ring around the header chip", ring_color(app), ground, 3.0),
+            ("navigation error", danger_text(app), ground, 4.5),
         ]
     });
 }

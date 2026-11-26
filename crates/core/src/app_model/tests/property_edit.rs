@@ -2411,6 +2411,7 @@ fn the_row_shows_the_pending_labels_two_at_most_and_the_new_epic() {
         Some(EpicChip {
             key: "A-8".to_owned(),
             summary: "New epic".to_owned(),
+            opens: true,
         })
     );
 }

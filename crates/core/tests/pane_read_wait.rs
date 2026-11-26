@@ -4,7 +4,6 @@ mod support;
 
 use std::time::Duration;
 
-use j4m_core::copy;
 use j4m_core::snapshot::PaneBody;
 use j4m_core::test_support::CoreHarness;
 use jira_api::fake::Call;
@@ -58,7 +57,7 @@ fn four_attempts_of_a_429_then_the_pane_names_429() {
     harness.settle_until(|_| matches!(pane_view(&harness).body, PaneBody::Failed(_)));
     assert_eq!(
         pane_view(&harness).body,
-        PaneBody::Failed(format!("429 {}", copy::ISSUE_NOT_LOADED))
+        PaneBody::Failed("HTTP 429".to_string())
     );
     assert_eq!(reads(&harness), 4);
     harness.advance(Duration::from_secs(60));

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
@@ -9,28 +9,23 @@ use crate::snapshot::{
     ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
     IssuesView, RowView, ToggleView, ToolbarView, TypeChip, ViewKind,
 };
-use crate::state::detail::{Crumb, Pane, ReadState};
 use crate::state::filters::Filters;
 use crate::state::groups::{Group, StatusBook, group, shown_keys};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
     ProjectMemory, Refresh, ShowDone,
 };
-use crate::state::picker::PickerState;
-use crate::state::title_save::PaneTitle;
+use crate::state::navigation::Start;
 
 impl AppModel {
-    pub(super) fn close_pane(&mut self) -> Option<Cmd> {
-        let pane = self.pane.take()?;
-        matches!(pane.read, ReadState::Loading).then_some(Cmd::StopRead)
-    }
-
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
+        let mut cmds = self.clear_detail();
         self.leave_project();
         self.leave_epics();
         self.current = Some(key.to_string());
         self.filters.reset();
-        self.open_view(key)
+        cmds.extend(self.open_view(key));
+        cmds
     }
 
     pub(super) fn open_view(&mut self, key: &str) -> Vec<Cmd> {
@@ -42,7 +37,7 @@ impl AppModel {
 
     fn open_issues_view(&mut self, key: &str) -> Vec<Cmd> {
         let generation = self.next_generation();
-        let stop = self.close_pane();
+        let stop = self.clear_detail();
         self.highlight = None;
         let state = match self.memories.get(key) {
             Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
@@ -115,7 +110,7 @@ impl AppModel {
         if matches!(load.state, IssuesState::Failed(_)) {
             load.state = IssuesState::Skeleton;
             self.filters.values.close_list();
-            let stop = self.close_pane();
+            let stop = self.clear_detail();
             self.highlight = None;
             let generation = self.restamp();
             return stop
@@ -665,7 +660,7 @@ impl AppModel {
         };
         let key = keys[next].clone();
         self.highlight = Some(key.clone());
-        if self.pane.is_some() {
+        if self.nav.is_some() {
             self.open_issue(&key)
         } else {
             Vec::new()
@@ -682,7 +677,7 @@ impl AppModel {
         }
     }
 
-    fn listed_row(&self, key: &str) -> Option<IssueRow> {
+    pub(super) fn listed_row(&self, key: &str) -> Option<IssueRow> {
         let (_, memory) = self.shown_memory()?;
         memory
             .open
@@ -713,6 +708,7 @@ impl AppModel {
 
     pub(super) fn open_issue(&mut self, key: &str) -> Vec<Cmd> {
         if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
+            self.restart_from(Start::IssueRow(key.to_owned()));
             return Vec::new();
         }
         let Some(row) = self.listed_row(key).or_else(|| {
@@ -722,45 +718,12 @@ impl AppModel {
         }) else {
             return Vec::new();
         };
-        let project = self
-            .issues
-            .as_ref()
-            .map(|load| self.project_name(&load.project))
-            .unwrap_or_default();
-        let generation = self.next_generation();
-        self.pane = Some(Pane {
-            editor: None,
-            ended_content: HashMap::new(),
-            reread_content: HashSet::new(),
-            control: None,
-            ended_props: HashMap::new(),
-            reread_props: HashSet::new(),
-            key: row.key.clone(),
-            crumb: Crumb {
-                project,
-                issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
-            },
-            title: None,
-            status: row.fields.status.clone(),
-            generation,
-            read: ReadState::Loading,
-            reveal: false,
-            status_confirmed: false,
-            picker: PickerState::Loading,
-            retitle: PaneTitle::default(),
-        });
-        vec![
-            Cmd::ReadIssue {
-                epoch: self.epoch,
-                key: row.key.clone(),
-                generation,
-            },
-            Cmd::LoadTransitions {
-                epoch: self.epoch,
-                key: row.key,
-                generation,
-            },
-        ]
+        self.open_issue_pane(
+            &row.key,
+            Some(&row),
+            Start::IssueRow(row.key.clone()),
+            false,
+        )
     }
 
     pub(super) fn issues_view(&self, load: &IssuesLoad) -> IssuesView {
@@ -1027,6 +990,7 @@ impl AppModel {
             issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
             labels: row.fields.labels.iter().take(2).cloned().collect(),
             epic: row.fields.parent.as_ref().map(|parent| EpicChip {
+                opens: self.in_selected_project(&parent.key),
                 key: parent.key.clone(),
                 summary: Some(epic_summary(parent, &memory.epics))
                     .filter(|summary| !summary.is_empty())

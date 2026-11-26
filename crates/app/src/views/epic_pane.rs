@@ -9,13 +9,13 @@ use j4m_core::snapshot::{ChildRowView, ChildrenView, EpicBody, EpicPaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::description::{self, Reveal};
-use crate::views::detail_pane::{PANE_WIDTH, crumb_text};
+use crate::views::detail_pane::{PANE_WIDTH, closing, header_crumb};
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
 use crate::views::{progress_bar, send};
 use crate::widgets::{
-    avatar, button, danger_text, focus_ring, note, region, region_of, ring_color,
+    Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of, ring_color,
 };
 use crate::{a11y, strings};
 
@@ -29,7 +29,7 @@ pub struct Controls<'a> {
     pub main_focus: &'a FocusHandle,
     pub main_focused: bool,
     pub reveal: &'a Reveal,
-    pub narrow: bool,
+    pub back: Option<&'a str>,
 }
 
 fn tracked(
@@ -46,20 +46,18 @@ fn tracked(
 }
 
 fn header(pane: &EpicPaneView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
-    let mut bar = h_flex().gap_2().p_3().items_center();
-    if controls.narrow {
-        bar = bar.child(
-            button("epic-pane-back", copy::BACK_TO_EPICS).on_click(send(handle, Intent::ClosePane)),
-        );
-    }
-    bar.child(
-        note("epic-crumb", Role::Label, &crumb_text(&pane.crumb))
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(cx.theme().muted_foreground),
-    )
-    .child(button("epic-pane-close", strings::CLOSE).on_click(send(handle, Intent::ClosePane)))
+    h_flex()
+        .gap_2()
+        .p_3()
+        .items_center()
+        .children(header_crumb(
+            "epic-pane-header",
+            "epic-crumb",
+            &pane.crumb,
+            cx,
+        ))
+        .child(div().flex_1())
+        .child(closing("epic-pane", controls.back, handle))
 }
 
 fn sub_heading(id: &str, text: &str) -> Stateful<Div> {
@@ -97,12 +95,10 @@ fn body(pane: &EpicPaneView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &
     }
 }
 
-fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
+fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
     let id = format!("epic-child-{}", child.key);
     let kind = child.issue_type.as_deref().unwrap_or_default();
-    let label = format!("{kind} {} {} {}", child.key, child.summary, child.status);
     let quiet = cx.theme().muted_foreground;
-    let selector = id.clone();
     let identity = h_flex()
         .gap_2()
         .max_w_full()
@@ -150,8 +146,13 @@ fn child_row(child: &ChildRowView, cx: &App) -> Stateful<Div> {
             copy::UNASSIGNED,
             cx,
         ));
-    region(&id, label.trim_start(), Role::ListItem)
-        .debug_selector(move || selector)
+    pressable(&id, &copy::open_child_label(&child.key))
+        .on_click(send(
+            handle,
+            Intent::OpenChild {
+                key: child.key.clone(),
+            },
+        ))
         .flex()
         .flex_wrap()
         .gap_2()
@@ -229,7 +230,10 @@ fn children(
                 .flex()
                 .flex_col();
             for child in rows {
-                list = list.child(child_row(child, cx));
+                list = list.child(controls.reveal.track(
+                    format!("epic-child-{}", child.key),
+                    child_row(child, handle, cx),
+                ));
             }
             section = section.child(list);
         }
@@ -245,11 +249,19 @@ pub fn render(
 ) -> impl IntoElement {
     let _scope = a11y::enter("epic-pane");
     let header = header(pane, controls, handle, cx);
+    let summary = pane
+        .summary
+        .as_ref()
+        .map(|summary| note("epic-summary", Role::Heading, summary).text_lg());
+    let section = pane
+        .children
+        .as_ref()
+        .map(|view| children(view, controls, handle, cx));
     let main = v_flex()
         .gap_3()
-        .child(note("epic-summary", Role::Heading, &pane.summary).text_lg())
+        .children(summary)
         .child(body(pane, controls, handle, cx))
-        .child(children(&pane.children, controls, handle, cx));
+        .children(section);
     let focus = controls.focus.clone().tab_stop(false);
     let stored = focus.clone();
     let panel = region(
@@ -282,7 +294,7 @@ pub fn render(
             .right_0()
             .bottom_0()
     });
-    let panel = if controls.narrow {
+    let panel = if controls.back.is_some() {
         panel.flex_1().min_w_0()
     } else {
         panel

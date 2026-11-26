@@ -613,7 +613,10 @@ fn a_row_shows_two_labels_and_loses_its_epic_and_assignee(cx: &mut TestAppContex
         }}),
     );
     let mut ui = opened_issue(cx, &fake, KEY);
-    assert_eq!(row_text(&mut ui, KEY, "epic"), "Audit trail");
+    assert_eq!(
+        ui.node(&format!("issue-{KEY}-epic")).tooltip,
+        Some(format!("{epic} Audit trail"))
+    );
 
     pick(&mut ui, "parent", copy::NO_EPIC);
     pick(&mut ui, "assignee", copy::UNASSIGNED);

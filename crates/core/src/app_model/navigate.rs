@@ -1,0 +1,278 @@
+use jira_api::{IssueRow, JiraError};
+
+use super::{AppModel, Cmd, Place};
+use crate::copy::{self, Messages};
+use crate::snapshot::{EpicChip, NavView, ViewKind};
+use crate::state::content::SaveKey;
+use crate::state::detail::{Crumb, Loaded, PARENT_ID, Pane, ReadState, parent_of};
+use crate::state::epics::{Children, EpicPane, PaneRead};
+use crate::state::left_saves::LeftFailure;
+use crate::state::navigation::{Navigation, Start, project_of};
+use crate::state::picker::PickerState;
+use crate::state::title_save::PaneTitle;
+
+impl AppModel {
+    pub(super) fn clear_detail(&mut self) -> Vec<Cmd> {
+        let mut cmds = Vec::new();
+        if let Some(pane) = self.pane.take() {
+            let saving = self.saves_running(&pane.key);
+            self.left.leave(&pane.key, saving);
+            if matches!(pane.read, ReadState::Loading) {
+                cmds.push(Cmd::StopRead);
+            }
+        }
+        self.epic_pane = None;
+        self.nav = None;
+        cmds
+    }
+
+    pub(super) fn in_selected_project(&self, key: &str) -> bool {
+        project_of(key).is_some_and(|project| self.current.as_deref() == Some(project))
+    }
+
+    pub(super) fn open_row_epic(&mut self, row: &str, epic: &str) -> Vec<Cmd> {
+        if self.place != Place::Main
+            || self.view != ViewKind::Issues
+            || self.listed_row(row).is_none()
+            || !self.in_selected_project(epic)
+        {
+            return Vec::new();
+        }
+        self.navigate_to_epic(epic, Start::RowChip(row.to_owned()))
+    }
+
+    pub(super) fn open_pane_epic(&mut self, epic: &str) -> Vec<Cmd> {
+        let Some(start) = self.start_towards(epic, self.pane.is_some()) else {
+            return Vec::new();
+        };
+        self.navigate_to_epic(epic, start)
+    }
+
+    pub(super) fn open_child(&mut self, key: &str) -> Vec<Cmd> {
+        let Some(start) = self.start_towards(key, self.lists_child(key)) else {
+            return Vec::new();
+        };
+        self.open_issue_pane(key, None, start, true)
+    }
+
+    fn start_towards(&self, key: &str, offered: bool) -> Option<Start> {
+        let allowed = self.place == Place::Main && offered && self.in_selected_project(key);
+        self.nav
+            .as_ref()
+            .filter(|_| allowed)
+            .map(|nav| nav.start.clone())
+    }
+
+    fn lists_child(&self, key: &str) -> bool {
+        self.epic_pane.as_ref().is_some_and(|pane| {
+            matches!(&pane.children, Children::Listed { list, .. }
+                if list.rows().iter().any(|row| row.key == key))
+        })
+    }
+
+    fn navigate_to_epic(&mut self, epic: &str, start: Start) -> Vec<Cmd> {
+        if self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic) {
+            self.set_nav(start, true);
+            let mut cmds = self.retry_epic();
+            cmds.extend(self.retry_epic_children());
+            return cmds;
+        }
+        self.open_epic_pane(epic, None, start, true)
+    }
+
+    fn set_nav(&mut self, start: Start, navigated: bool) {
+        let serial = if navigated { self.next_generation() } else { 0 };
+        self.nav = Some(Navigation {
+            start,
+            navigated,
+            serial,
+        });
+    }
+
+    pub(super) fn restart_from(&mut self, start: Start) {
+        if let Some(nav) = self.nav.as_mut() {
+            nav.start = start;
+        }
+    }
+
+    pub(super) fn bump_navigated(&mut self) {
+        if self.nav.as_ref().is_some_and(|nav| nav.navigated) {
+            let serial = self.next_generation();
+            if let Some(nav) = self.nav.as_mut() {
+                nav.serial = serial;
+            }
+        }
+    }
+
+    pub(super) fn navigated(&self) -> bool {
+        self.nav.as_ref().is_some_and(|nav| nav.navigated)
+    }
+
+    pub(super) fn open_issue_pane(
+        &mut self,
+        key: &str,
+        row: Option<&IssueRow>,
+        start: Start,
+        navigated: bool,
+    ) -> Vec<Cmd> {
+        let mut cmds = self.clear_detail();
+        let generation = self.next_generation();
+        self.pane = Some(Pane {
+            editor: None,
+            ended_content: std::collections::HashMap::new(),
+            reread_content: std::collections::HashSet::new(),
+            control: None,
+            ended_props: std::collections::HashMap::new(),
+            reread_props: std::collections::HashSet::new(),
+            failures: Vec::new(),
+            key: key.to_owned(),
+            crumb: Crumb {
+                project: self.selected_project_name(),
+                issue_type: row
+                    .and_then(|row| row.fields.issuetype.as_ref())
+                    .map(|kind| kind.name.clone()),
+            },
+            title: None,
+            status: row.map(|row| row.fields.status.clone()).unwrap_or_default(),
+            generation,
+            read: ReadState::Loading,
+            reveal: false,
+            status_confirmed: false,
+            picker: PickerState::Loading,
+            retitle: PaneTitle::default(),
+        });
+        self.set_nav(start, navigated);
+        cmds.extend([
+            Cmd::ReadIssue {
+                epoch: self.epoch,
+                key: key.to_owned(),
+                generation,
+            },
+            Cmd::LoadTransitions {
+                epoch: self.epoch,
+                key: key.to_owned(),
+                generation,
+            },
+        ]);
+        cmds
+    }
+
+    pub(super) fn open_epic_pane(
+        &mut self,
+        key: &str,
+        summary: Option<String>,
+        start: Start,
+        navigated: bool,
+    ) -> Vec<Cmd> {
+        let mut cmds = self.clear_detail();
+        let generation = self.next_generation();
+        self.epic_pane = Some(EpicPane {
+            key: key.to_owned(),
+            generation,
+            summary,
+            read: PaneRead::Loading,
+            children: Children::Loading,
+            rereading: false,
+        });
+        self.set_nav(start, navigated);
+        cmds.push(self.read_epic(key.to_owned(), generation));
+        cmds.extend(self.load_children(key.to_owned(), generation));
+        cmds
+    }
+
+    pub(super) fn selected_project_name(&self) -> String {
+        self.current
+            .as_deref()
+            .map(|key| self.project_name(key))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn nav_view(&self) -> Option<NavView> {
+        let nav = self.nav.as_ref()?;
+        let back = match self.view {
+            ViewKind::Issues => copy::BACK_TO_ISSUES,
+            ViewKind::Epics => copy::BACK_TO_EPICS,
+        };
+        Some(NavView {
+            serial: nav.serial,
+            navigated: nav.navigated,
+            origin_id: nav.start.control_id(),
+            origin_row: nav.start.row().to_owned(),
+            back: back.to_owned(),
+        })
+    }
+
+    pub(super) fn pane_epic(&self, pane: &Pane, loaded: &Loaded) -> Option<EpicChip> {
+        let save = self.property_saves.get(&SaveKey::new(&pane.key, PARENT_ID));
+        let parent = match save {
+            Some(save) => parent_of(&save.pending),
+            None => loaded.parent.clone(),
+        }?;
+        Some(EpicChip {
+            summary: parent
+                .fields
+                .as_ref()
+                .map(|fields| fields.summary.clone())
+                .unwrap_or_default(),
+            opens: self.in_selected_project(&parent.key),
+            key: parent.key,
+        })
+    }
+
+    pub(super) fn saves_running(&self, key: &str) -> bool {
+        self.issue_saving(key) || self.content_saves.iter().any(|(at, _)| at.issue == key)
+    }
+
+    pub(super) fn restart_save(&mut self, key: &str, field: &str) {
+        self.left.restart(key, field);
+        if let Some(pane) = self.pane_on(key) {
+            pane.failures.retain(|failure| failure.field != field);
+        }
+    }
+
+    pub(super) fn refused_save(
+        &mut self,
+        key: &str,
+        field: &str,
+        name: &str,
+        error: &JiraError,
+        messages: Messages,
+    ) {
+        if !self.left.was_left(key) {
+            return;
+        }
+        let failure = LeftFailure {
+            field: field.to_owned(),
+            line: self.without_token(copy::left_failure_line(name, error, messages)),
+        };
+        match self
+            .pane_on(key)
+            .filter(|pane| matches!(pane.read, ReadState::Done(_)))
+        {
+            Some(pane) => pane.failures.push(failure),
+            None => self.left.keep(key, failure),
+        }
+    }
+
+    pub(super) fn settle_left(&mut self, key: &str) {
+        let saving = self.saves_running(key);
+        self.left.settle(key, saving);
+    }
+
+    pub(super) fn reread_children_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {
+        let stale = self
+            .epic_pane
+            .as_ref()
+            .is_some_and(|pane| match &pane.children {
+                Children::Listed { list, .. } => {
+                    field == PARENT_ID || list.rows().iter().any(|row| row.key == key)
+                }
+                Children::Loading | Children::Failed(_) => true,
+            });
+        if stale {
+            self.reread_children()
+        } else {
+            Vec::new()
+        }
+    }
+}

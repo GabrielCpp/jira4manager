@@ -30,7 +30,7 @@ pub fn highlighted(issues: &IssuesView) -> Option<String> {
 }
 
 #[must_use]
-pub fn row_index(issues: &IssuesView) -> Option<usize> {
+pub fn row_index(issues: &IssuesView, key: &str) -> Option<usize> {
     let IssuesState::Groups {
         groups,
         cap_notice,
@@ -44,7 +44,7 @@ pub fn row_index(issues: &IssuesView) -> Option<usize> {
     for group in groups {
         at += 1;
         for row in &group.rows {
-            if row.selected {
+            if row.key == key {
                 return Some(at);
             }
             at += 1;
