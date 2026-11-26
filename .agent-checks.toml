@@ -18,3 +18,10 @@ reasons = [
   "the create dialog error test's import block names the create dialog's copy, the fake's 400 builder and the support helpers a refusal test drives, so it changes when the dialog gains or drops a mark or an error line",
   "the projects test's import block names the project list's copy, the fake's scenarios and the setup helpers a project list test drives, so it changes when the project list gains or drops a state",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/detail_pane.rs", "crates/app/src/views/issue_groups.rs"]
+reasons = [
+  "the issue pane's import block names the pane snapshot types and the editor, property and status helpers the pane draws with, so it changes when the pane gains or drops a part",
+  "the grouped rows' import block names the group head and row snapshot types and the helpers a group header and row draw with, so it changes when the grouped list gains or drops a row part",
+]
