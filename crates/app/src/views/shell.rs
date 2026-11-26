@@ -1638,7 +1638,9 @@ impl Render for Shell {
         a11y::begin_frame(window);
         let narrow = main_of(&self.snapshot)
             .is_some_and(|main| epics_screen::is_narrow(main, window.viewport_size().width));
-        if !narrow {
+        let menu_has_a_column =
+            narrow && main_of(&self.snapshot).is_some_and(|main| main.epic_pane.is_none());
+        if !menu_has_a_column {
             self.epics.close_nav();
         }
         let shell = cx.weak_entity();

@@ -974,3 +974,38 @@ fn the_arrows_stay_in_the_pane_from_a_control_inside_it(cx: &mut TestAppContext)
 
     assert_ne!(pane_label(&mut ui), opened);
 }
+
+#[gpui::test]
+fn opening_an_epic_closes_the_narrow_menu(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.resize(700., 800.);
+    let id = row(&epics.with_children);
+
+    for leave in ["escape", "back", "close"] {
+        ui.click("sidebar-menu");
+        some(ui.within("sidebar"));
+
+        ui.pointer_click_id(&id);
+
+        assert!(ui.has("epic-pane"), "{leave}");
+        none(ui.within("sidebar"));
+        match leave {
+            "escape" => ui.press("escape"),
+            "back" => ui.click("epic-pane-back"),
+            _ => ui.click("epic-pane-close"),
+        }
+        none(ui.find("epic-pane"));
+        none(ui.within("sidebar"));
+        assert!(!ui.node("sidebar-menu").selected, "{leave}");
+        focus_is(&mut ui, &id);
+    }
+
+    ui.click("sidebar-menu");
+    ui.tab_to(&id);
+    ui.activate("enter");
+    ui.press("escape");
+
+    none(ui.find("epic-pane"));
+    none(ui.within("sidebar"));
+}
