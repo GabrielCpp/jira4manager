@@ -76,6 +76,17 @@ shot() {
   timeout 20 import -window root "$out/$1.png"
 }
 
+shows() {
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" "$@" || exit 1
+}
+
+click_id() {
+  local at x y
+  at="$(shows --bounds "$1")" || exit 1
+  read -r x y <<<"$at"
+  timeout 20 "${xdo[@]}" mousemove "$x" "$y" click 1
+}
+
 default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3"
 J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
@@ -525,6 +536,28 @@ if missing:
     echo "the smoke issue read back wrong: $created" >&2
     exit 1
   fi
+
+  timeout 20 "${xdo[@]}" key Escape
+  sleep 1
+  timeout 20 "${xdo[@]}" key slash
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "CASE-11"
+  sleep 1
+  timeout 20 "${xdo[@]}" key Escape
+  click_id issue-CASE-11-epic
+  shows epic-pane-header epic-child-CASE-11
+  sleep 1
+  shot 09a-chip-to-epic
+  click_id epic-child-CASE-11
+  shows pane-header pane-epic prop-priority
+  sleep 1
+  shot 09b-child-from-epic
+  click_id pane-epic
+  shows epic-pane-header epic-child-CASE-11
+  sleep 1
+  shot 09c-back-on-epic
+  timeout 20 "${xdo[@]}" key Escape
+  shows --gone epic-pane
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
