@@ -213,6 +213,21 @@ fn tab_to(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, target: &s
     panic!("tab never reached {target}");
 }
 
+fn wheel_to_the_end(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    cx.update_window(window, |_, window, app| {
+        let centre = window.viewport_size();
+        window.dispatch_event(
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: gpui::point(centre.width / 2., centre.height / 2.),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+                ..Default::default()
+            }),
+            app,
+        );
+    })
+    .unwrap();
+}
+
 fn type_named(snapshot: &Snapshot, name: &str) -> String {
     let Screen::Main(main) = &snapshot.screen else {
         panic!("not signed in");
@@ -670,6 +685,10 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     if let Some(target) = focus_target(state, keys.as_ref()) {
         tab_to(&mut cx, window.into(), &target);
     }
+    if state == "epic-dialog-browser" {
+        draw(&mut cx, window.into());
+        wheel_to_the_end(&mut cx, window.into());
+    }
     let image = draw(&mut cx, window.into());
     drop(held);
     image
@@ -727,6 +746,26 @@ fn screens_are_written_in_both_themes() {
             .find(|(t, s, _)| s == state && t != theme)
             .unwrap();
         assert_ne!(pixel, &other.2, "{state} looks the same in both themes");
+    }
+}
+
+#[test]
+fn each_epic_dialog_state_draws_its_own_screen() {
+    for theme in THEMES {
+        let drawn: Vec<(&str, RgbaImage)> = STATES
+            .into_iter()
+            .filter(|state| state.starts_with("epic-dialog"))
+            .map(|state| (state, capture(state, theme)))
+            .collect();
+        for (at, (state, image)) in drawn.iter().enumerate() {
+            for (other, earlier) in &drawn[..at] {
+                assert!(
+                    image != earlier,
+                    "{state} and {other} look the same in the {} theme",
+                    theme.0
+                );
+            }
+        }
     }
 }
 
