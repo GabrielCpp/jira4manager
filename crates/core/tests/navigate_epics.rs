@@ -1,16 +1,18 @@
 #![allow(clippy::unwrap_used)]
 
-use j4m_core::snapshot::{ChildrenView, EpicBody, NavView, PaneBody, TitleControl, ViewKind};
+use j4m_core::snapshot::{
+    ChildrenView, EpicBody, NavView, PaneBody, PickerView, ProgressView, TitleControl, ViewKind,
+};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, navigation_open};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{NavigationKeys, NavigationProject};
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::epics::{child_rows, children, choose_epic, epic_pane, selected_epic, show};
+use support::epics::{child_rows, children, choose_epic, epic_pane, progress, selected_epic, show};
 use support::property::{choose, done, list_labels, named, open_field, text};
 use support::{
     IN_PROGRESS, current_projects, issues_view, main_view, message_text, pane_view, pick_status,
-    requests_to, row_view, select, select_project,
+    picker, requests_to, row_view, select, select_project,
 };
 
 mod support;
@@ -748,6 +750,87 @@ fn a_confirmed_status_change_reads_the_children_again_and_keeps_the_rows() {
         .find(|row| row.key == walk.child())
         .unwrap();
     assert_eq!(row.status, "In Progress");
+}
+
+fn pick_done(harness: &CoreHarness, key: &str) {
+    harness.settle_until(|_| matches!(picker(harness), PickerView::Ready { .. }));
+    let PickerView::Ready { options, .. } = picker(harness) else {
+        panic!("no status options");
+    };
+    let done = options
+        .into_iter()
+        .find(|option| option.name == "Done")
+        .unwrap();
+    pick_status(harness, key, &done.status_id);
+}
+
+fn choose_parent(harness: &CoreHarness, epic: &str) {
+    open_field(harness, "Epic");
+    let label = list_labels(harness)
+        .into_iter()
+        .find(|label| label.starts_with(&format!("{epic} ")))
+        .unwrap();
+    choose(harness, &label);
+}
+
+fn tally(harness: &CoreHarness, epic: &str) -> (usize, usize) {
+    match progress(harness, epic) {
+        ProgressView::Counted { done, total, .. } => (done, total),
+        other => panic!("{epic} is not counted: {other:?}"),
+    }
+}
+
+fn on_the_child_in_epics(walk: &Walk) {
+    show(&walk.harness, ViewKind::Epics);
+    walk.harness.settle();
+    choose_epic(&walk.harness, &walk.epic());
+    open_child(&walk.harness, &walk.child());
+}
+
+#[test]
+fn a_status_saved_from_a_childs_pane_recounts_its_epics_row() {
+    for leave_before_the_answer in [false, true] {
+        let walk = walk();
+        let harness = &walk.harness;
+        on_the_child_in_epics(&walk);
+        let (done, total) = tally(harness, &walk.epic());
+        let held = walk.fake.hold_on(Call::RunTransition, &walk.child());
+        pick_done(harness, &walk.child());
+        if leave_before_the_answer {
+            harness.send(Intent::ClosePane);
+            held.release();
+        } else {
+            held.release();
+            harness.settle();
+            harness.send(Intent::ClosePane);
+        }
+
+        harness.settle_until(|_| tally(harness, &walk.epic()) == (done + 1, total));
+        assert_eq!(tally(harness, &walk.epic()), (done + 1, total));
+    }
+}
+
+#[test]
+fn an_epic_change_saved_from_a_childs_pane_recounts_both_epic_rows() {
+    for leave_through_the_chip in [false, true] {
+        let walk = walk();
+        let harness = &walk.harness;
+        let long = walk.case().long_epic.clone();
+        on_the_child_in_epics(&walk);
+        let old = tally(harness, &walk.epic());
+        let new = tally(harness, &long);
+
+        choose_parent(harness, &long);
+        done(harness, "Epic");
+        if leave_through_the_chip {
+            header_chip(harness);
+        }
+        harness.send(Intent::ClosePane);
+
+        let totals = || (tally(harness, &walk.epic()).1, tally(harness, &long).1);
+        harness.settle_until(|_| totals() == (old.1 - 1, new.1 + 1));
+        assert_eq!(totals(), (old.1 - 1, new.1 + 1));
+    }
 }
 
 #[test]

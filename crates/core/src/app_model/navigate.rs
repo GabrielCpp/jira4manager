@@ -1,6 +1,6 @@
 use jira_api::{IssueRow, JiraError};
 
-use super::{AppModel, Cmd, Place};
+use super::{AppModel, Cmd, Place, STATUS_ID};
 use crate::copy::{self, Messages};
 use crate::snapshot::{EpicChip, NavView, ViewKind};
 use crate::state::content::SaveKey;
@@ -259,7 +259,12 @@ impl AppModel {
         self.left.settle(key, saving);
     }
 
-    pub(super) fn reread_children_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {
+    pub(super) fn reread_epics_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {
+        let mut cmds = if field == STATUS_ID || field == PARENT_ID {
+            self.recount_epics()
+        } else {
+            Vec::new()
+        };
         let stale = self
             .epic_pane
             .as_ref()
@@ -270,9 +275,8 @@ impl AppModel {
                 Children::Loading | Children::Failed(_) => true,
             });
         if stale {
-            self.reread_children()
-        } else {
-            Vec::new()
+            cmds.extend(self.reread_children());
         }
+        cmds
     }
 }

@@ -201,7 +201,7 @@ impl AppModel {
             pane.retitle.reread = !confirmed;
         }
         self.settle_left(key);
-        self.reread_children_after(key, SUMMARY_ID)
+        self.reread_epics_after(key, SUMMARY_ID)
     }
 
     pub(super) fn settle_kept(&mut self, answered: u64) {

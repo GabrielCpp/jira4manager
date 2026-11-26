@@ -300,7 +300,7 @@ impl AppModel {
             pane.reveal &= stays_revealed;
         }
         self.settle_left(key);
-        self.reread_children_after(key, field)
+        self.reread_epics_after(key, field)
     }
 
     pub(super) fn content_view(&self, pane: &Pane, content: &Content) -> ContentView {

@@ -536,6 +536,18 @@ impl AppModel {
         }
     }
 
+    pub(super) fn recount_epics(&mut self) -> Vec<Cmd> {
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        activity.running.clear();
+        activity.failed.clear();
+        activity.failure = None;
+        let keys = memory.listed_keys();
+        memory.progress.retain(|key, _| keys.contains(key));
+        self.ask_progress(keys)
+    }
+
     fn retry_epic_progress(&mut self) -> Vec<Cmd> {
         let Some((activity, _)) = self.live_epics() else {
             return Vec::new();

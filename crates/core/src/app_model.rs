@@ -1757,7 +1757,7 @@ impl AppModel {
         }
         self.changes.end(key);
         self.settle_left(key);
-        let mut reread = self.reread_children_after(key, STATUS_ID);
+        let mut reread = self.reread_epics_after(key, STATUS_ID);
         let cmds = match result {
             Err(error) => {
                 let mut cmds = self.toast(copy::unconfirmed(key, &error), MessageKind::Failure);
