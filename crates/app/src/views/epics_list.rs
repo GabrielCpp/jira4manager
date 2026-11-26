@@ -152,6 +152,7 @@ fn render_row(
             &id,
             &item.progress,
             &Look {
+                selected: item.selected,
                 counted_text: density != Density::Narrow,
                 text: quiet,
                 text_width: (density != Density::Narrow).then_some(px(COUNT_WIDTH)),

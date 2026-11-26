@@ -900,7 +900,8 @@ fn epic_progress_and_error_colours_meet_wcag_aa_in_both_themes() {
     assert_contrast_floors(|app| {
         let theme = app.theme();
         let ground = theme.background;
-        let track = track_color(app);
+        let track = track_color(false, app);
+        let selected_track = track_color(true, app);
         vec![
             ("done segment on the track", done_color(), track, 3.0),
             (
@@ -908,6 +909,24 @@ fn epic_progress_and_error_colours_meet_wcag_aa_in_both_themes() {
                 in_progress_color(app),
                 track,
                 3.0,
+            ),
+            (
+                "done segment on the selected row's track",
+                done_color(),
+                selected_track,
+                3.0,
+            ),
+            (
+                "in-progress segment on the selected row's track",
+                in_progress_color(app),
+                selected_track,
+                3.0,
+            ),
+            (
+                "bar track on the selected row",
+                selected_track,
+                selected_tint(app),
+                1.15,
             ),
             (
                 "progress text on the list",

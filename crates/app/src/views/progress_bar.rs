@@ -14,8 +14,12 @@ const AMBER_ON_LIGHT: u32 = 0x00a1_6207;
 const TRACK_HEIGHT: f32 = 6.;
 
 #[must_use]
-pub fn track_color(cx: &App) -> Hsla {
-    cx.theme().muted
+pub fn track_color(selected: bool, cx: &App) -> Hsla {
+    if selected {
+        cx.theme().background
+    } else {
+        cx.theme().muted
+    }
 }
 
 #[must_use]
@@ -49,7 +53,7 @@ fn segment(id: String, width: f32, color: Hsla) -> Div {
         .bg(color)
 }
 
-fn track(id: &str, done: f32, in_progress: f32, cx: &App) -> Div {
+fn track(id: &str, done: f32, in_progress: f32, selected: bool, cx: &App) -> Div {
     let selector = format!("{id}-track");
     h_flex()
         .debug_selector(move || selector)
@@ -60,7 +64,7 @@ fn track(id: &str, done: f32, in_progress: f32, cx: &App) -> Div {
         .overflow_hidden()
         .border_1()
         .border_color(cx.theme().border)
-        .bg(track_color(cx))
+        .bg(track_color(selected, cx))
         .child(segment(format!("{id}-done"), done, done_color()))
         .child(segment(
             format!("{id}-in-progress"),
@@ -87,6 +91,7 @@ fn line(id: &str, label: &str, role: Role) -> Stateful<Div> {
 }
 
 pub struct Look {
+    pub selected: bool,
     pub counted_text: bool,
     pub text: Hsla,
     pub text_width: Option<Pixels>,
@@ -122,6 +127,7 @@ pub fn render(prefix: &str, view: &ProgressView, look: &Look, cx: &App) -> AnyEl
                 &id,
                 share(*done, *total),
                 share(*in_progress, *total),
+                look.selected,
                 cx,
             ));
             if look.counted_text {
@@ -130,7 +136,7 @@ pub fn render(prefix: &str, view: &ProgressView, look: &Look, cx: &App) -> AnyEl
             bar.into_any_element()
         }
         ProgressView::NoIssues => line(&id, copy::NO_ISSUES, Role::ProgressIndicator)
-            .child(track(&id, 0., 0., cx))
+            .child(track(&id, 0., 0., look.selected, cx))
             .child(look.column(words(&id, copy::NO_ISSUES, look.text)))
             .into_any_element(),
         ProgressView::CountUnavailable => line(&id, copy::COUNT_UNAVAILABLE, Role::Status)
