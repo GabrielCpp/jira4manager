@@ -227,6 +227,40 @@ When the visible toast's time passes or Dismiss clears it, the oldest waiting on
 The end of the session drops the visible and the waiting toasts.
 The create toast's Open dismisses it, so a waiting toast shows next.
 
+## Epics
+
+The sidebar shows an Issues and an Epics entry under the current project, and core owns which view shows.
+Epics reads nothing the Issues view holds, and each view keeps its own list, highlight and open pane state.
+An open of Epics reads the project's creatable types, then searches the level 1 issues that are not done, by `updated`, newest first.
+Show done adds a second search for the done ones, and the first answer is kept for the project until a refresh.
+Both lists page by token through the runner's one pager, drop a key already listed and share a cap of 1,000 epics.
+A capped list shows "Showing the first 1,000 epics. Open Jira to see the rest.", and the count reads "1,000+ epics".
+Groups follow the status name and category of each row, and rows inside a group are the newest first.
+Progress comes from `parent in (…)` searches of 100 epics each, asked after the list shows.
+Each row shows its own loading mark until its batch answers.
+A batch that passes 1,000 children is asked again one epic at a time, and an epic that still passes it reads "Count unavailable".
+A failed batch marks its rows "Progress unavailable", and one Try again asks every failed batch again.
+The pane makes two reads, the issue read the Issues pane makes and a `parent =` search by status.
+The child rows are ordered by status category, then key number.
+A complete child read also corrects the row's progress, and a capped one shows no bar and says so.
+The pane's description is read-only, and its child rows take no press.
+A failed pane read shows Jira's status and message, as the Issues pane does.
+Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
+It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
+A return to Epics, or to a project read before, shows the kept rows at once and refreshes them.
+Every list read carries the load's generation and every pane read the pane's, so a late answer for a left view, project or epic is dropped.
+A window 860 px wide or narrower hides the sidebar behind a menu button and lets the pane cover the window with Back to epics.
+Its rows drop the "n of m" text and its toolbar drops the count.
+In a wider window an open pane that squeezes the list draws each row on two lines.
+Closing the pane returns focus to the epic's row, scrolled into view when needed.
+
+## Epic type discovery
+
+An epic type is a type of hierarchy level 1, never a type named Epic.
+The app reads the creatable types of the project, which carry `hierarchyLevel`.
+When one of them lacks it, the app also reads `GET /rest/api/3/issuetype/project` and takes the levels from there by type id.
+A project with no creatable level 1 type shows "No epic type available" and searches nothing.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
@@ -264,6 +298,12 @@ Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed)
 - The edit screen lists `parent` with the operation `set` alone and marks it not required.
 - The sandbox holds no company-managed project, so only the team-managed style was checked.
 
+Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed), by `the_sandbox_lists_the_epics_of_the_project`:
+
+- Every creatable type carried `hierarchyLevel`: Epic 1, Tâche 0, Story 0 and Subtask -1. The app did not need `issuetype/project`.
+- The open epics search by the level 1 type id answered five epics.
+- The progress search with `parent in` over those five answered 200 and no child.
+
 ## Unconfirmed
 
 The address of Create in the browser, `/secure/CreateIssueDetails!init.jspa?pid=<project id>&issuetype=<type id>`, is the direct link Atlassian documents for Jira Cloud.
@@ -283,7 +323,13 @@ Two answers stay open until `cargo xtask seed-sandbox` has built them:
 A Task with no assignee key stored no assignee on `SCRUM`, so its default assignee is Unassigned and the `null` case did not differ from it.
 Whether `null` keeps a project whose default assignee is a person unassigned is not observed here, and the book decision `an-empty-single-person-is-sent-as-null` rests on Atlassian's documentation.
 The fixtures `assignable-people.json`, `user-search.json`, `labels-page.json` and `board-sprints.json` are written from Atlassian's response examples. The port returns typed values, so the live test prints the answers and does not capture raw bodies.
-`SCRUM` is team-managed and has no scrum board with sprints, so the active and future sprint read, the open-epics search and the assignable and site people reads were not run against the sandbox.
+`SCRUM` is team-managed and has no scrum board with sprints, so the active and future sprint read, the Epic picker's open-epics search and the assignable and site people reads were not run against the sandbox.
 
 The live test is `crates/core/tests/live.rs`, behind the feature `live`, and it is ignored.
 It runs on request with `JIRA4MANAGER_PROJECT` naming the project to check, and it makes one Task.
+The epics check writes nothing.
+
+The sandbox holds no company-managed project, so the epic type discovery of one is unconfirmed.
+No live answer lacked `hierarchyLevel`, so the fixture `project-issue-types.json` is written from Atlassian's response example and `GET /rest/api/3/issuetype/project` was not run.
+The `SCRUM` epics held no child, so the shape of a child that a `parent` search answers is not observed.
+The Epics view was not compared with Jira's web view, because no browser login for the sandbox is stored.
