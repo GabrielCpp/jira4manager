@@ -39,11 +39,6 @@ fn parent(ui: &mut Ui<'_>) -> String {
     ui.label(&id)
 }
 
-fn summary(ui: &mut Ui<'_>, text: &str) {
-    ui.focus_node("create-summary");
-    ui.type_text(text);
-}
-
 fn parent_key(stored: &serde_json::Value) -> Option<String> {
     stored["fields"]["parent"]["key"]
         .as_str()
@@ -110,7 +105,7 @@ fn a_story_and_a_task_are_stored_under_the_epic_and_shown_under_its_chip(cx: &mu
         .expect("the filtered list holds a row");
     for kind in ["Story", "Task"] {
         open_dialog(&mut ui, kind);
-        summary(&mut ui, &format!("A new {kind}"));
+        ui.type_summary(&format!("A new {kind}"));
         ui.press("ctrl-enter");
         assert!(!ui.has("create-dialog"));
         let key = created_key(&mut ui);
@@ -137,7 +132,7 @@ fn a_done_epic_is_preselected_sent_and_still_clearable(cx: &mut TestAppContext) 
     tick_epic(&mut ui, RETIRED);
     open_dialog(&mut ui, "Story");
     assert!(parent(&mut ui).ends_with(RETIRED));
-    summary(&mut ui, "Archive the fax queue");
+    ui.type_summary("Archive the fax queue");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     let stored = stored_issue(&fake, &key);
@@ -161,7 +156,7 @@ fn a_type_filter_that_hides_the_task_gives_the_hidden_toast(cx: &mut TestAppCont
     let bug = ui.chip("Bug");
     ui.click(&bug);
     open_dialog(&mut ui, "Task");
-    summary(&mut ui, "Hidden by the type filter");
+    ui.type_summary("Hidden by the type filter");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert_eq!(ui.message().unwrap(), copy::created_hidden(&key));
@@ -182,7 +177,7 @@ fn a_cleared_or_changed_parent_gives_the_hidden_toast_and_the_chosen_parent(
     open_dialog(&mut ui, "Task");
     open_list(&mut ui, "Parent");
     click_option(&mut ui, copy::NO_EPIC);
-    summary(&mut ui, "Without an epic");
+    ui.type_summary("Without an epic");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert_eq!(ui.message().unwrap(), copy::created_hidden(&key));
@@ -199,7 +194,7 @@ fn a_cleared_or_changed_parent_gives_the_hidden_toast_and_the_chosen_parent(
         .expect("another epic is offered");
     click_option(&mut ui, &other);
     assert_eq!(ui.label(&id), format!("Parent: {other}"));
-    summary(&mut ui, "Under another epic");
+    ui.type_summary("Under another epic");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert_eq!(ui.message().unwrap(), copy::created_hidden(&key));
@@ -215,7 +210,7 @@ fn a_refused_create_keeps_the_preselected_epic_and_every_value(cx: &mut TestAppC
     open_dialog(&mut ui, "Task");
     let before = parent(&mut ui);
     assert!(before.ends_with(ALPHA), "{before}");
-    summary(&mut ui, "Refused once");
+    ui.type_summary("Refused once");
     fake.fail_next(
         Call::CreateIssue,
         status_400(&[], &[("summary", "Jira says no.")]),
@@ -241,7 +236,7 @@ fn esc_and_cancel_send_nothing_and_the_next_open_starts_again(cx: &mut TestAppCo
     open_dialog(&mut ui, "Task");
     let before = parent(&mut ui);
     assert!(before.ends_with(ALPHA), "{before}");
-    summary(&mut ui, "Typed then dropped");
+    ui.type_summary("Typed then dropped");
     ui.press("escape");
     assert!(!ui.has("create-dialog"));
     assert_eq!(creates(&ui), 0);

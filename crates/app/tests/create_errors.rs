@@ -103,8 +103,7 @@ fn filling_clears_the_mark_and_name_at_once_and_one_create_makes_the_bug(cx: &mu
         ui.node("create-error").label,
         "CASE requires Summary on a Bug"
     );
-    ui.focus_node("create-summary");
-    ui.type_text("Login fails on Safari");
+    ui.type_summary("Login fails on Safari");
     assert!(!ui.has("create-mark"));
     assert!(!ui.has("create-error"));
 
@@ -123,8 +122,7 @@ fn filling_clears_the_mark_and_name_at_once_and_one_create_makes_the_bug(cx: &mu
 fn the_bug_journey_completes_from_the_keyboard_alone(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Bug");
-    ui.focus_node("create-summary");
-    ui.type_text("Login fails on Safari");
+    ui.type_summary("Login fails on Safari");
     ui.press("ctrl-enter");
     let severity = field_id(&mut ui, "Severity");
     let picker_id = format!("create-field-{severity}-picker");
@@ -639,8 +637,7 @@ fn a_switch_after_a_mark_or_a_refusal_clears_everything_and_a_reopen_starts_clea
 
     choose(&mut ui, "Bug");
     ui.settle();
-    ui.focus_node("create-summary");
-    ui.type_text("Login fails");
+    ui.type_summary("Login fails");
     choose_severity(&mut ui);
     fake.fail_next(Call::CreateIssue, JiraError::Unreachable);
     ui.click("create-submit");
@@ -692,8 +689,7 @@ fn marks_and_the_browser_action_are_accessible_in_both_themes(cx: &mut TestAppCo
         assert_eq!(ui.node("create-error").role, Role::Alert);
         ui.assert_unique_ids();
 
-        ui.focus_node("create-summary");
-        ui.type_text("Login fails on Safari");
+        ui.type_summary("Login fails on Safari");
         choose_severity(&mut ui);
         fake.fail_next(
             Call::CreateIssue,
@@ -759,8 +755,7 @@ fn a_refusal_is_recovered_from_the_keyboard_alone(cx: &mut TestAppContext) {
     open_as(&mut ui, "Bug");
     let severity = field_id(&mut ui, "Severity");
     let picker_id = format!("create-field-{severity}-picker");
-    ui.focus_node("create-summary");
-    ui.type_text("Login fails on Safari");
+    ui.type_summary("Login fails on Safari");
     ui.press("ctrl-enter");
     assert_eq!(ui.focused_id().as_deref(), Some(picker_id.as_str()));
     ui.press("down");

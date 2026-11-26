@@ -6,19 +6,11 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira};
 use support::{
-    THEMES, Ui, choose, created_key, creates, field_id, open_as, picker, stored_issue, theme,
+    THEMES, Ui, choose, created_key, creates, field_id, field_input, open_as, picker, stored_issue,
+    theme,
 };
 
 mod support;
-
-fn input(ui: &mut Ui<'_>, name: &str) -> String {
-    format!("create-field-{}-input", field_id(ui, name))
-}
-
-fn type_in(ui: &mut Ui<'_>, id: &str, text: &str) {
-    ui.focus_node(id);
-    ui.type_text(text);
-}
 
 fn open_by_click(ui: &mut Ui<'_>, name: &str) -> String {
     let id = picker(ui, name);
@@ -57,7 +49,7 @@ fn a_story_draws_a_control_per_kind_and_a_picker_for_each_person_and_reference_r
     assert_eq!(ui.node(&priority).role, Role::ComboBox);
     assert_eq!(ui.label(&priority), "Priority: Medium");
     for name in ["Story Points", "Due date", "Acceptance criteria"] {
-        let id = input(&mut ui, name);
+        let id = field_input(&mut ui, name);
         assert_eq!(ui.node(&id).role, Role::TextInput, "{name}");
         assert_eq!(ui.label(&id), name);
     }
@@ -272,7 +264,7 @@ fn tab_scrolls_a_field_below_the_fold_into_the_dialog_and_back_up_to_summary(
 ) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Task");
-    let runbook = input(&mut ui, "Runbook");
+    let runbook = field_input(&mut ui, "Runbook");
     let footer = ui.bounds("create-submit");
     let summary_top = ui.bounds("create-summary").top();
 
@@ -317,8 +309,7 @@ fn a_mouse_scroll_of_the_dialog_stays_where_the_wheel_left_it(cx: &mut TestAppCo
 fn opening_a_list_closes_the_other_and_ctrl_enter_inside_one_creates(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Task");
-    ui.focus_node("create-summary");
-    ui.type_text("Fix login");
+    ui.type_summary("Fix login");
     open_by_click(&mut ui, "Priority");
     let regions = picker(&mut ui, "Regions");
     ui.click(&regions);
@@ -338,15 +329,14 @@ fn opening_a_list_closes_the_other_and_ctrl_enter_inside_one_creates(cx: &mut Te
 fn enter_in_a_line_sends_nothing_and_in_a_paragraph_adds_a_line_break(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Fix login");
-    let points = input(&mut ui, "Story Points");
-    type_in(&mut ui, &points, "8");
+    ui.type_summary("Fix login");
+    let points = field_input(&mut ui, "Story Points");
+    ui.type_into(&points, "8");
     ui.press("enter");
     assert_eq!(creates(&ui), 0);
     assert_eq!(ui.field_text(&points), "8");
-    let criteria = input(&mut ui, "Acceptance criteria");
-    type_in(&mut ui, &criteria, "a");
+    let criteria = field_input(&mut ui, "Acceptance criteria");
+    ui.type_into(&criteria, "a");
     ui.press("enter");
     ui.type_text("b");
     assert_eq!(ui.field_text(&criteria), "a\nb");
@@ -359,12 +349,11 @@ fn enter_in_a_line_sends_nothing_and_in_a_paragraph_adds_a_line_break(cx: &mut T
 fn an_invalid_number_and_date_are_marked_together_with_no_request(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Fix login");
-    let points = input(&mut ui, "Story Points");
-    let due = input(&mut ui, "Due date");
-    type_in(&mut ui, &points, "1e5");
-    type_in(&mut ui, &due, "2023-02-29");
+    ui.type_summary("Fix login");
+    let points = field_input(&mut ui, "Story Points");
+    let due = field_input(&mut ui, "Due date");
+    ui.type_into(&points, "1e5");
+    ui.type_into(&due, "2023-02-29");
     assert!(!ui.has(&points.replace("-input", "-mark")));
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 0);
@@ -389,18 +378,17 @@ fn the_values_chosen_are_on_the_issue_jira_stored(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Estimate the lookup");
+    ui.type_summary("Estimate the lookup");
     let id = open_by_click(&mut ui, "Priority");
     ui.type_text("highest");
     ui.press("enter");
     assert_eq!(ui.label(&id), "Priority: Highest");
-    let points = input(&mut ui, "Story Points");
-    type_in(&mut ui, &points, "  -7.5 ");
-    let due = input(&mut ui, "Due date");
-    type_in(&mut ui, &due, "2024-02-29");
-    let criteria = input(&mut ui, "Acceptance criteria");
-    type_in(&mut ui, &criteria, "# Done when\n\n- it ships");
+    let points = field_input(&mut ui, "Story Points");
+    ui.type_into(&points, "  -7.5 ");
+    let due = field_input(&mut ui, "Due date");
+    ui.type_into(&due, "2024-02-29");
+    let criteria = field_input(&mut ui, "Acceptance criteria");
+    ui.type_into(&criteria, "# Done when\n\n- it ships");
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 1);
     assert!(!ui.has("create-dialog"));
@@ -425,8 +413,7 @@ fn a_priority_default_is_sent_and_the_new_row_shows_the_priority_sent(cx: &mut T
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Default priority");
+    ui.type_summary("Default priority");
     ui.press("ctrl-enter");
     assert!(!ui.has("create-dialog"));
     let key = created_key(&mut ui);
@@ -442,15 +429,14 @@ fn controls_refuse_changes_while_a_create_is_in_flight_and_take_them_again_after
     fake.refuse_next(Call::CreateIssue, 400);
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Fix login");
-    let points = input(&mut ui, "Story Points");
-    type_in(&mut ui, &points, "8");
+    ui.type_summary("Fix login");
+    let points = field_input(&mut ui, "Story Points");
+    ui.type_into(&points, "8");
     let priority = picker(&mut ui, "Priority");
     ui.focus_node("create-description");
     ui.type_text("Why");
-    let criteria = input(&mut ui, "Acceptance criteria");
-    type_in(&mut ui, &criteria, "Done when");
+    let criteria = field_input(&mut ui, "Acceptance criteria");
+    ui.type_into(&criteria, "Done when");
     let chosen_type = |ui: &mut Ui<'_>| {
         ui.nodes()
             .into_iter()
@@ -502,8 +488,7 @@ fn a_radio_and_a_checkbox_refuse_a_click_while_a_create_is_in_flight(cx: &mut Te
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-OPS");
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Page the on-call");
+    ui.type_summary("Page the on-call");
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 1);
 
@@ -524,8 +509,8 @@ fn a_switch_keeps_the_value_of_a_shared_field_and_forgets_one_the_screen_lacks(
     let id = open_by_click(&mut ui, "Priority");
     ui.type_text("low");
     ui.press("enter");
-    let criteria = input(&mut ui, "Acceptance criteria");
-    type_in(&mut ui, &criteria, "Remember me");
+    let criteria = field_input(&mut ui, "Acceptance criteria");
+    ui.type_into(&criteria, "Remember me");
     choose(&mut ui, "Task");
     ui.await_has(&id);
     ui.settle();
@@ -533,7 +518,7 @@ fn a_switch_keeps_the_value_of_a_shared_field_and_forgets_one_the_screen_lacks(
     choose(&mut ui, "Story");
     ui.await_has(&id);
     ui.settle();
-    let criteria = input(&mut ui, "Acceptance criteria");
+    let criteria = field_input(&mut ui, "Acceptance criteria");
     assert_eq!(ui.field_text(&criteria), "");
     assert_eq!(ui.label(&id), "Priority: Low");
 }
@@ -603,10 +588,9 @@ fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
 
     ui.press("escape");
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Count the cases");
-    let points = input(&mut ui, "Story Points");
-    type_in(&mut ui, &points, "1e5");
+    ui.type_summary("Count the cases");
+    let points = field_input(&mut ui, "Story Points");
+    ui.type_into(&points, "1e5");
     ui.press("ctrl-enter");
     open_by_click(&mut ui, "Priority");
     for mode in THEMES {
@@ -640,10 +624,9 @@ fn the_whole_create_works_by_keyboard_alone(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    ui.focus_node("create-summary");
-    ui.type_text("Keyboard only");
+    ui.type_summary("Keyboard only");
     let id = picker(&mut ui, "Priority");
-    let points = input(&mut ui, "Story Points");
+    let points = field_input(&mut ui, "Story Points");
     tab_to(&mut ui, &id);
     ui.activate("enter");
     ui.type_text("lowest");

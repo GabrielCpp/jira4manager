@@ -841,6 +841,15 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn type_into(&mut self, id: &str, text: &str) {
+        self.focus_node(id);
+        self.type_text(text);
+    }
+
+    pub fn type_summary(&mut self, text: &str) {
+        self.type_into("create-summary", text);
+    }
+
     pub fn field_text(&mut self, id: &str) -> String {
         let id = id
             .strip_prefix("create-field-")
@@ -1319,6 +1328,14 @@ pub fn field_id(ui: &mut Ui<'_>, name: &str) -> String {
         .find(|node| node.label == name || node.label == format!("{name}, required"))
         .and_then(|node| node.id.strip_prefix("create-field-").map(str::to_owned))
         .unwrap_or_else(|| panic!("{name} has no row"))
+}
+
+pub fn field_input(ui: &mut Ui<'_>, name: &str) -> String {
+    format!("create-field-{}-input", field_id(ui, name))
+}
+
+pub fn screen_reads(ui: &Ui<'_>) -> usize {
+    ui.rig.requests_of(Call::CreateFields).len()
 }
 
 pub fn picker(ui: &mut Ui<'_>, name: &str) -> String {

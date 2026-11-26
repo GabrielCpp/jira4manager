@@ -8,7 +8,9 @@ use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::fake::scenarios;
 use jira_api::fake::{Call, FakeJira, status_400};
-use support::{Ui, assert_no_token, created_key, creates, field_id, none, some};
+use support::{
+    Ui, assert_no_token, created_key, creates, field_id, field_input, none, screen_reads, some,
+};
 
 use support::epics::{case_world, focus_is, row};
 
@@ -39,21 +41,6 @@ fn open_dialog(ui: &mut Ui<'_>, opener: &str) {
     ui.click(opener);
     ui.await_has("create-fields");
     ui.settle();
-}
-
-fn type_summary(ui: &mut Ui<'_>, text: &str) {
-    ui.focus_node("create-summary");
-    ui.type_text(text);
-}
-
-fn type_field(ui: &mut Ui<'_>, name: &str, text: &str) {
-    let input = format!("create-field-{}-input", field_id(ui, name));
-    ui.focus_node(&input);
-    ui.type_text(text);
-}
-
-fn screen_reads(ui: &Ui<'_>) -> usize {
-    ui.rig.requests_of(Call::CreateFields).len()
 }
 
 fn field_names(ui: &mut Ui<'_>) -> Vec<String> {
@@ -311,7 +298,7 @@ fn the_screen_read_shows_loading_then_failure_then_the_fields(cx: &mut TestAppCo
     let held = fake.hold(Call::CreateFields);
 
     ui.click(NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.press("ctrl-enter");
 
     some(ui.find("create-loading"));
@@ -358,7 +345,7 @@ fn missing_required_fields_are_named_and_nothing_is_sent(cx: &mut TestAppContext
         &mut ui,
         "EPR requires Summary and Due date on an Epic"
     ));
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.click("create-submit");
     assert!(says(&mut ui, "EPR requires Due date on an Epic"));
     let due = field_id(&mut ui, "Due date");
@@ -373,7 +360,7 @@ fn a_required_field_the_app_cannot_fill_goes_to_the_browser(cx: &mut TestAppCont
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "OPS");
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
 
     assert!(says(
         &mut ui,
@@ -410,8 +397,9 @@ fn a_resubmit_clears_every_mark_and_line_first(cx: &mut TestAppContext) {
     open_dialog(&mut ui, NEW_EPIC);
     ui.click("create-submit");
     some(ui.find("create-mark"));
-    type_summary(&mut ui, SUMMARY);
-    type_field(&mut ui, "Due date", "2026-12-01");
+    ui.type_summary(SUMMARY);
+    let input = field_input(&mut ui, "Due date");
+    ui.type_into(&input, "2026-12-01");
     fake.fail_next(
         Call::CreateIssue,
         status_400(&["Check the dates"], &[("duedate", "That day has passed")]),
@@ -437,7 +425,7 @@ fn one_press_sends_one_create_and_locks_the_dialog(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = epics_of(cx, &fake);
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     let held = fake.hold(Call::CreateIssue);
 
     ui.click("create-submit");
@@ -466,7 +454,7 @@ fn nothing_is_listed_before_jira_returns_the_key(cx: &mut TestAppContext) {
     let rows = ui.epic_rows();
     let count = ui.label("epics-count");
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     let held = fake.hold(Call::CreateIssue);
     fake.refuse_next(Call::CreateIssue, 500);
 
@@ -493,7 +481,7 @@ fn the_new_epic_shows_first_in_its_status_group_as_just_now(cx: &mut TestAppCont
     let mut ui = epics_of(cx, &fake);
     assert_eq!(ui.label("epics-count"), "5 epics");
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
 
     ui.click("create-submit");
 
@@ -534,7 +522,7 @@ fn the_first_epic_replaces_the_empty_view(cx: &mut TestAppContext) {
     let mut ui = epics_of(cx, &empty_world());
     assert!(!ui.node("epics-show-done").selected);
     open_dialog(&mut ui, EMPTY_NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
 
     ui.click("create-submit");
 
@@ -551,7 +539,7 @@ fn assert_a_late_row_keeps_focus(cx: &mut TestAppContext, move_focus: impl Fn(&m
     let mut ui = epics_of(cx, &fake);
     ui.resize(1280., 800.);
     open_dialog(&mut ui, EMPTY_NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     let held = fake.hold(Call::ReadRow);
     ui.click("create-submit");
     move_focus(&mut ui);
@@ -585,7 +573,7 @@ fn focus_returns_to_whatever_opened_the_dialog(cx: &mut TestAppContext) {
     let mut ui = epics_of(cx, &fake);
 
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.click("create-submit");
     none(ui.find("create-dialog"));
     focus_is(&mut ui, NEW_EPIC);
@@ -595,7 +583,7 @@ fn focus_returns_to_whatever_opened_the_dialog(cx: &mut TestAppContext) {
     focus_is(&mut ui, &row(&epics.to_do));
     ui.press("c");
     ui.await_has("create-fields");
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.press("ctrl-enter");
     none(ui.find("create-dialog"));
     focus_is(&mut ui, &row(&epics.to_do));
@@ -611,7 +599,7 @@ fn the_toast_names_the_key_opens_the_epic_and_leaves_after_four_seconds(cx: &mut
     let mut ui = epics_of(cx, &fake);
     let create = |ui: &mut Ui<'_>| {
         open_dialog(ui, NEW_EPIC);
-        type_summary(ui, SUMMARY);
+        ui.type_summary(SUMMARY);
         ui.click("create-submit");
         created_key(ui)
     };
@@ -651,8 +639,9 @@ fn a_field_refusal_stays_with_the_dialog_and_focuses_the_field(cx: &mut TestAppC
     let mut ui = epics_of(cx, &fake);
     let rows = ui.epic_rows();
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
-    type_field(&mut ui, "Due date", "2026-12-01");
+    ui.type_summary(SUMMARY);
+    let input = field_input(&mut ui, "Due date");
+    ui.type_into(&input, "2026-12-01");
     fake.fail_next(
         Call::CreateIssue,
         status_400(&["Check the dates"], &[("duedate", "That day has passed")]),
@@ -677,7 +666,7 @@ fn a_refusal_for_a_field_not_shown_goes_to_the_error_line(cx: &mut TestAppContex
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "EPN");
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     for field in [records.epic_name_field.as_str(), "customfield_99999"] {
         fake.fail_next(Call::CreateIssue, status_400(&[], &[(field, "Not that")]));
 
@@ -697,7 +686,7 @@ fn a_refusal_for_a_field_not_shown_goes_to_the_error_line(cx: &mut TestAppContex
 
     go_epics(&mut ui, "EPD");
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     fake.fail_next(
         Call::CreateIssue,
         status_400(&[], &[("description", "Not here")]),
@@ -712,7 +701,7 @@ fn a_status_answer_names_the_status_and_nothing_was_created(cx: &mut TestAppCont
     let mut ui = epics_of(cx, &fake);
     let rows = ui.epic_rows();
     open_dialog(&mut ui, NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     let answers = [
         (
             JiraError::status(500, vec!["The index is offline".to_owned()]),
@@ -751,7 +740,7 @@ fn every_failure_line_is_shown_above_the_footer_without_scrolling(cx: &mut TestA
         ui.click("create-submit");
         ui.assert_shown_in_dialog("create-error");
 
-        type_summary(&mut ui, SUMMARY);
+        ui.type_summary(SUMMARY);
         for answer in [
             status_400(&["Check the dates"], &[("duedate", "That day has passed")]),
             JiraError::status(500, vec!["The index is offline".to_owned()]),
@@ -798,7 +787,7 @@ fn the_window_takes_input_while_the_dialog_waits(cx: &mut TestAppContext) {
     let mut ui = epics_of(cx, &fake);
     let screen = fake.hold(Call::CreateFields);
     ui.click(NEW_EPIC);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.redraw();
     assert_eq!(ui.create_summary_value(), SUMMARY);
     some(ui.find("create-loading"));
@@ -849,7 +838,7 @@ fn each_new_control_is_named_once_and_the_dialog_keeps_focus(cx: &mut TestAppCon
         let stop = stop.as_deref().unwrap();
         assert!(stop.starts_with("create-"), "{stops:?}");
     }
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     ui.click("create-submit");
     ui.assert_unique_ids();
     ui.tab_to("message-open");
@@ -878,7 +867,7 @@ fn the_issues_dialog_is_unchanged(cx: &mut TestAppContext) {
     assert!(ui.label("create-title").ends_with("New issue"));
     some(ui.find("create-landing"));
     assert_eq!(ui.label("create-submit"), strings::CREATE);
-    type_summary(&mut ui, SUMMARY);
+    ui.type_summary(SUMMARY);
     fake.refuse_next(Call::CreateIssue, 500);
     ui.click("create-submit");
     ui.assert_shown_in_dialog("create-error");

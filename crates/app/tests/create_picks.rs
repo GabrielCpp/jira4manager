@@ -28,11 +28,6 @@ fn options(ui: &mut Ui<'_>) -> Vec<String> {
         .collect()
 }
 
-fn summary(ui: &mut Ui<'_>, text: &str) {
-    ui.focus_node("create-summary");
-    ui.type_text(text);
-}
-
 #[gpui::test]
 fn the_assignee_list_shows_loading_while_the_read_is_out_and_search_stays_usable(
     cx: &mut TestAppContext,
@@ -73,7 +68,7 @@ fn two_people_with_one_name_are_two_rows_and_the_chosen_one_is_created(cx: &mut 
     assert_eq!(ui.focused_id().as_deref(), Some(reviewer.as_str()));
     let detail = reviewer.replace("-picker", "-detail");
     assert_eq!(ui.label(&detail), "acc-dana");
-    summary(&mut ui, "Two Danas");
+    ui.type_summary("Two Danas");
     ui.press("ctrl-enter");
     assert!(!ui.has("create-dialog"));
     let key = created_key(&mut ui);
@@ -96,7 +91,7 @@ fn a_new_label_is_offered_ticked_kept_and_made_by_the_create(cx: &mut TestAppCon
     assert_eq!(ui.label(&labels), "Labels: j4m-new");
     assert_eq!(options(&mut ui), ["j4m-new"]);
     ui.press("escape");
-    summary(&mut ui, "Labelled");
+    ui.type_summary("Labelled");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert!(stored_issue(&fake, &key).to_string().contains("j4m-new"));
@@ -212,7 +207,7 @@ fn the_parent_list_holds_the_open_epics_and_the_new_row_shows_the_one_sent(
     assert_eq!(shown[0], copy::NO_EPIC);
     assert!(shown[1].ends_with("Case intake overhaul"), "{shown:?}");
     click_option(&mut ui, &shown[1]);
-    summary(&mut ui, "Under the epic");
+    ui.type_summary("Under the epic");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert!(
@@ -246,7 +241,7 @@ fn the_sprint_list_marks_the_active_sprint_and_the_footer_and_toast_name_the_cho
         ui.label("create-landing"),
         copy::landing_sprint("CASE", "Sprint 15")
     );
-    summary(&mut ui, "Into the sprint");
+    ui.type_summary("Into the sprint");
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert_eq!(
@@ -293,7 +288,7 @@ fn a_picker_opens_no_list_while_its_create_is_held(cx: &mut TestAppContext) {
     let held = fake.hold(Call::CreateIssue);
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    summary(&mut ui, "Locked");
+    ui.type_summary("Locked");
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 1);
     let labels = picker(&mut ui, "Labels");
@@ -368,7 +363,7 @@ fn a_keyboard_only_walk_fills_a_person_a_label_and_a_sprint_and_creates(cx: &mut
     let fake = world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    summary(&mut ui, "By keyboard");
+    ui.type_summary("By keyboard");
     let assignee = picker(&mut ui, "Assignee");
     ui.focus_node(&assignee);
     ui.press("down");

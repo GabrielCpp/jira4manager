@@ -7,7 +7,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, choose, creates};
+use support::{Ui, choose, creates, screen_reads};
 
 mod support;
 
@@ -412,10 +412,6 @@ fn field_ids(ui: &mut Ui<'_>) -> Vec<String> {
         .collect()
 }
 
-fn reads(ui: &Ui<'_>) -> usize {
-    ui.rig.requests_of(Call::CreateFields).len()
-}
-
 #[gpui::test]
 fn the_first_types_screen_draws_with_its_header_and_required_marks(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
@@ -477,13 +473,13 @@ fn a_switch_keeps_summary_and_description_and_reads_again_on_each_choice(cx: &mu
     ui.type_text("Fix login");
     ui.focus_create_description();
     ui.type_text("Steps");
-    let first = reads(&ui);
+    let first = screen_reads(&ui);
 
     choose(&mut ui, "Task");
     choose(&mut ui, "Bug");
     choose(&mut ui, "Bug");
 
-    assert_eq!(reads(&ui), first + 2);
+    assert_eq!(screen_reads(&ui), first + 2);
     assert_eq!(ui.create_summary_value(), "Fix login");
     assert_eq!(ui.create_description_value(), "Steps");
     assert_eq!(creates(&ui), 0);
@@ -528,10 +524,10 @@ fn a_failed_read_shows_the_error_and_try_again_reads_the_same_type(cx: &mut Test
     assert!(ui.has("create-load-error"));
     assert!(!ui.has("create-fields"));
     assert!(ui.node("create-submit").disabled);
-    let before = reads(&ui);
+    let before = screen_reads(&ui);
     ui.click("create-retry");
     ui.settle();
-    assert_eq!(reads(&ui), before + 1);
+    assert_eq!(screen_reads(&ui), before + 1);
     assert!(!ui.has("create-load-error"));
     assert_eq!(ui.label("create-line"), "CASE · Story");
     assert!(ui.has("create-fields"));
@@ -546,7 +542,7 @@ fn arrow_keys_on_the_type_choice_choose_at_once_wrap_and_keep_focus(cx: &mut Tes
     let story = type_id(&mut ui, "Story");
     let task = type_id(&mut ui, "Task");
     ui.tab_to(&bug);
-    let start = reads(&ui);
+    let start = screen_reads(&ui);
 
     ui.press("right");
     assert_eq!(ui.label("create-line"), "CASE · Story");
@@ -563,7 +559,7 @@ fn arrow_keys_on_the_type_choice_choose_at_once_wrap_and_keep_focus(cx: &mut Tes
     assert_eq!(ui.label("create-line"), "CASE · Story");
     ui.settle();
 
-    assert_eq!(reads(&ui), start + 5);
+    assert_eq!(screen_reads(&ui), start + 5);
     assert_eq!(ui.focused_id().as_deref(), Some(story.as_str()));
     assert!(ui.has("create-fields"));
 }
@@ -573,13 +569,13 @@ fn arrow_keys_in_summary_choose_nothing(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     ui.press("c");
     ui.await_has("create-fields");
-    let before = reads(&ui);
+    let before = screen_reads(&ui);
 
     ui.press("right");
     ui.press("down");
 
     assert_eq!(ui.label("create-line"), "CASE · Bug");
-    assert_eq!(reads(&ui), before);
+    assert_eq!(screen_reads(&ui), before);
 }
 
 #[gpui::test]
@@ -592,14 +588,14 @@ fn a_choice_while_a_create_is_in_flight_does_nothing(cx: &mut TestAppContext) {
     ui.type_text("Held");
     let task = type_id(&mut ui, "Task");
     ui.click("create-submit");
-    let before = reads(&ui);
+    let before = screen_reads(&ui);
     assert!(ui.node(&task).disabled);
 
     let story = type_id(&mut ui, "Story");
     assert!(!ui.click_without_settling(&story));
 
     assert_eq!(ui.label("create-line"), "CASE · Task");
-    assert_eq!(reads(&ui), before);
+    assert_eq!(screen_reads(&ui), before);
     held.release();
     ui.settle();
 }
