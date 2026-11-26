@@ -261,6 +261,11 @@ The app reads the creatable types of the project, which carry `hierarchyLevel`.
 When one of them lacks it, the app also reads `GET /rest/api/3/issuetype/project` and takes the levels from there by type id.
 A project with no creatable level 1 type shows "No epic type available" and searches nothing.
 
+What each project of the sandbox showed, checked on 2026-11-25 by `the_sandbox_lists_the_epics_of_the_project`:
+
+- `SCRUM` (team-managed): every creatable type carried `hierarchyLevel`, which was Epic 1, Tâche 0, Story 0 and Subtask -1. The `issuetype/project` fallback was not used.
+- Company-managed: unconfirmed, because the sandbox holds no company-managed project.
+
 ## Confirmed on the sandbox
 
 Confirmed on 2026-11-24 against the sandbox site, project `SCRUM` (team-managed):
@@ -300,7 +305,6 @@ Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed)
 
 Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed), by `the_sandbox_lists_the_epics_of_the_project`:
 
-- Every creatable type carried `hierarchyLevel`: Epic 1, Tâche 0, Story 0 and Subtask -1. The app did not need `issuetype/project`.
 - The open epics search by the level 1 type id answered five epics.
 - The progress search with `parent in` over those five answered 200 and no child.
 
@@ -329,7 +333,6 @@ The live test is `crates/core/tests/live.rs`, behind the feature `live`, and it 
 It runs on request with `JIRA4MANAGER_PROJECT` naming the project to check, and it makes one Task.
 The epics check writes nothing.
 
-The sandbox holds no company-managed project, so the epic type discovery of one is unconfirmed.
 No live answer lacked `hierarchyLevel`, so the fixture `project-issue-types.json` is written from Atlassian's response example and `GET /rest/api/3/issuetype/project` was not run.
 The `SCRUM` epics held no child, so the shape of a child that a `parent` search answers is not observed.
 The Epics view was not compared with Jira's web view, because no browser login for the sandbox is stored.
