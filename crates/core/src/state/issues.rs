@@ -117,7 +117,7 @@ pub struct RowPatch {
     pub values: Vec<RowValue>,
 }
 
-fn read_as<T: DeserializeOwned>(value: &Value) -> Option<T> {
+pub(crate) fn read_as<T: DeserializeOwned>(value: &Value) -> Option<T> {
     T::deserialize(value).ok()
 }
 

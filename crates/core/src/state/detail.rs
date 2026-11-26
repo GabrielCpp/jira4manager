@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use jira_api::{EditField, IssueDetail, ParentRef, Status};
-use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::content::{Content, ContentEditor, EndedContent};
+use super::issues::read_as;
 use super::left_saves::LeftFailure;
 use super::picker::PickerState;
 use super::properties::Screen;
@@ -24,11 +24,6 @@ pub fn issue_type_of(detail: &IssueDetail) -> Option<String> {
         .and_then(|kind| kind.get("name"))
         .and_then(Value::as_str)
         .map(str::to_owned)
-}
-
-#[must_use]
-pub fn parent_of(value: &Value) -> Option<ParentRef> {
-    ParentRef::deserialize(value).ok()
 }
 
 #[derive(Debug, Clone)]
@@ -74,13 +69,13 @@ impl Loaded {
             screen,
             title_editable: on_screen("summary").is_some(),
             editmeta: detail.editmeta.fields.clone(),
-            parent: detail.fields.values.get(PARENT_ID).and_then(parent_of),
+            parent: detail.fields.values.get(PARENT_ID).and_then(read_as),
         }
     }
 
     pub fn set_value(&mut self, id: &str, value: Value) {
         if id == PARENT_ID {
-            self.parent = parent_of(&value);
+            self.parent = read_as(&value);
         }
         self.screen.set_value(id, value);
     }

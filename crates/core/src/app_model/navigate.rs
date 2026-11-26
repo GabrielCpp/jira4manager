@@ -4,8 +4,9 @@ use super::{AppModel, Cmd, Place, STATUS_ID};
 use crate::copy::{self, Messages};
 use crate::snapshot::{EpicChip, NavView, ViewKind};
 use crate::state::content::SaveKey;
-use crate::state::detail::{Crumb, Loaded, PARENT_ID, Pane, ReadState, parent_of};
+use crate::state::detail::{Crumb, Loaded, PARENT_ID, Pane, ReadState};
 use crate::state::epics::{Children, EpicPane, PaneRead};
+use crate::state::issues::read_as;
 use crate::state::left_saves::LeftFailure;
 use crate::state::navigation::{Navigation, Start, project_of};
 use crate::state::picker::PickerState;
@@ -205,7 +206,7 @@ impl AppModel {
     pub(super) fn pane_epic(&self, pane: &Pane, loaded: &Loaded) -> Option<EpicChip> {
         let save = self.property_saves.get(&SaveKey::new(&pane.key, PARENT_ID));
         let parent = match save {
-            Some(save) => parent_of(&save.pending),
+            Some(save) => read_as(&save.pending),
             None => loaded.parent.clone(),
         }?;
         Some(EpicChip {
