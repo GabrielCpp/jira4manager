@@ -641,6 +641,19 @@ impl Ui<'_> {
             .unwrap_or_else(|| panic!("{id} has no recorded bounds"))
     }
 
+    pub fn assert_shown_in_dialog(&mut self, id: &str) {
+        let card = self.bounds("create-dialog");
+        let footer = self.bounds("create-submit").top();
+        let found = self.bounds(id);
+        assert!(
+            found.top() >= card.top() && found.bottom() <= footer,
+            "{id} spans {:?} to {:?}, outside {:?} to the footer at {footer:?}",
+            found.top(),
+            found.bottom(),
+            card.top()
+        );
+    }
+
     pub fn pointer_click_id(&mut self, id: &str) {
         self.pointer_click(Box::leak(id.to_owned().into_boxed_str()));
     }

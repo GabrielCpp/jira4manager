@@ -701,6 +701,65 @@ fn a_status_answer_names_the_status_and_nothing_was_created(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn every_failure_line_is_shown_above_the_footer_without_scrolling(cx: &mut TestAppContext) {
+    let (fake, _) = case_world();
+    let mut ui = epics_of(cx, &fake);
+
+    for (width, height) in [(1280., 800.), (860., 700.)] {
+        ui.resize(width, height);
+        fake.refuse_next(Call::CreateFields, 500);
+        ui.click(NEW_EPIC);
+        ui.await_has("create-load-error");
+        ui.assert_shown_in_dialog("create-load-error");
+        ui.assert_shown_in_dialog("create-retry");
+        ui.click("create-retry");
+        ui.await_has("create-fields");
+
+        ui.click("create-submit");
+        ui.assert_shown_in_dialog("create-error");
+
+        type_summary(&mut ui, SUMMARY);
+        for answer in [
+            status_400(&["Check the dates"], &[("duedate", "That day has passed")]),
+            JiraError::status(500, vec!["The index is offline".to_owned()]),
+            JiraError::Unreachable,
+        ] {
+            fake.fail_next(Call::CreateIssue, answer);
+
+            ui.click("create-submit");
+
+            ui.assert_shown_in_dialog("create-error");
+            ui.assert_shown_in_dialog("create-outcome");
+        }
+
+        let long = (0..40).map(|at| format!("Rule {at} refused it")).collect();
+        fake.fail_next(Call::CreateIssue, JiraError::status(500, long));
+        ui.click("create-submit");
+        ui.assert_shown_in_dialog("create-outcome");
+        let card = ui.bounds("create-dialog");
+        assert!(ui.bounds("create-submit").bottom() <= card.bottom());
+        assert!(ui.bounds("create-summary").top() < ui.bounds("create-outcome").top());
+
+        ui.press("escape");
+    }
+}
+
+#[gpui::test]
+fn the_browser_failure_line_is_shown_above_the_footer(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    scenarios::epic_create_records(&fake);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    go_epics(&mut ui, "OPS");
+    open_dialog(&mut ui, NEW_EPIC);
+    ui.rig.opener.refuse(true);
+
+    ui.click("create-submit");
+    ui.settle();
+
+    ui.assert_shown_in_dialog("create-error");
+}
+
+#[gpui::test]
 fn the_window_takes_input_while_the_dialog_waits(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = epics_of(cx, &fake);
@@ -789,6 +848,6 @@ fn the_issues_dialog_is_unchanged(cx: &mut TestAppContext) {
     type_summary(&mut ui, SUMMARY);
     fake.refuse_next(Call::CreateIssue, 500);
     ui.click("create-submit");
-    some(ui.find("create-error"));
+    ui.assert_shown_in_dialog("create-error");
     none(ui.find("create-outcome"));
 }

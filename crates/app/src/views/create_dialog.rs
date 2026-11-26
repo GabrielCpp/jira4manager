@@ -175,17 +175,33 @@ fn body(
             ),
         );
     }
-    if let Some(error) = &view.error {
-        column = column.child(failure("create-error", error, cx));
-    }
-    if let Some(outcome) = &view.outcome {
-        column = column.child(note("create-outcome", Role::Status, outcome));
-    }
     column.into_any_element()
 }
 
+fn result_lines(view: &CreateView, cx: &App) -> Option<gpui::AnyElement> {
+    if view.error.is_none() && view.outcome.is_none() {
+        return None;
+    }
+    let mut lines = v_flex().gap_2().flex_none();
+    if let Some(error) = &view.error {
+        lines = lines.child(
+            div()
+                .id("create-error-scroll")
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .child(failure("create-error", error, cx)),
+        );
+    }
+    if let Some(outcome) = &view.outcome {
+        lines = lines.child(note("create-outcome", Role::Status, outcome));
+    }
+    Some(lines.into_any_element())
+}
+
 fn failure(id: &str, text: &str, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let selector = id.to_owned();
     region(id, text, Role::Alert)
+        .debug_selector(move || selector)
         .flex()
         .flex_col()
         .gap_2()
@@ -230,6 +246,7 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let card = region("create-dialog", &view.heading, Role::Dialog)
+        .debug_selector(|| "create-dialog".to_owned())
         .flex()
         .flex_col()
         .w(px(680.))
@@ -244,6 +261,7 @@ pub fn render(
         .shadow_lg()
         .child(note("create-title", Role::Heading, &view.heading).text_lg())
         .child(body(view, controls, handle, cx))
+        .children(result_lines(view, cx))
         .child(footer(view, handle, cx))
         .focus_trap("create-trap", controls.focus);
     deferred(
