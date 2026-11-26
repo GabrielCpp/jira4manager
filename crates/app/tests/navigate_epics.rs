@@ -345,6 +345,23 @@ fn the_keys_open_the_highlighted_row_after_a_navigated_close(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn in_epics_the_keys_open_the_selected_row_after_a_navigated_close(cx: &mut TestAppContext) {
+    let mut open = open(cx);
+    open.ui.show_epics("CASE");
+    open.open_child_from_epics();
+    let first = format!("epic-{}", open.epic());
+    open.ui.press("escape");
+    focus_is(&mut open.ui, &first);
+
+    open.ui.press("j");
+    let next = open.ui.selected_epics()[0].clone();
+    assert_ne!(format!("epic-{next}"), first);
+    open.ui.activate("enter");
+
+    shows_epic(&mut open.ui, &next);
+}
+
+#[gpui::test]
 fn an_issue_in_no_epic_has_no_header_chip(cx: &mut TestAppContext) {
     let mut open = open(cx);
     let key = open.keys.case.no_epic.clone();

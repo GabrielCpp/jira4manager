@@ -1506,7 +1506,7 @@ impl Keys {
                 cx.stop_propagation();
             }
             "escape" if epics.pane_open => self.handle.send(Intent::ClosePane),
-            _ => self.move_or_open(keystroke, window),
+            _ => self.move_or_open(keystroke, window, cx),
         }
     }
 
@@ -1529,15 +1529,22 @@ impl Keys {
                 .unwrap_or(false)
     }
 
-    fn move_or_open(&self, keystroke: &gpui::Keystroke, window: &Window) {
+    fn move_or_open(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
         match keystroke.key.as_str() {
-            "j" | "down" => self.handle.send(Intent::HighlightNext),
-            "k" | "up" => self.handle.send(Intent::HighlightPrevious),
+            "j" | "down" => self.move_highlight(Intent::HighlightNext, window, cx),
+            "k" | "up" => self.move_highlight(Intent::HighlightPrevious, window, cx),
             "enter" if self.focus.is_focused(window) || self.list_focus.is_focused(window) => {
                 self.handle.send(Intent::OpenHighlighted);
             }
             _ => {}
         }
+    }
+
+    fn move_highlight(&self, intent: Intent, window: &mut Window, cx: &mut gpui::App) {
+        if self.list_focus.contains_focused(window, cx) {
+            window.focus(&self.list_focus, cx);
+        }
+        self.handle.send(intent);
     }
 
     fn press_in_dialog(
@@ -1634,13 +1641,7 @@ impl Keys {
                 self.handle.send(Intent::OpenCreate);
                 cx.stop_propagation();
             }
-            "j" | "down" | "k" | "up" => {
-                if self.list_focus.contains_focused(window, cx) {
-                    window.focus(&self.list_focus, cx);
-                }
-                self.move_or_open(keystroke, window);
-            }
-            "enter" => self.move_or_open(keystroke, window),
+            "j" | "down" | "k" | "up" | "enter" => self.move_or_open(keystroke, window, cx),
             "escape" if self.tip_shown && self.count_focus.is_focused(window) => {
                 dismiss_tip(&self.shell, cx);
                 cx.stop_propagation();
