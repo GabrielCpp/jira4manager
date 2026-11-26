@@ -45,6 +45,7 @@ pub const CAP_NOTICE: &str = "Showing the first 1,000 issues. Counts cover only 
 pub const REFRESHING: &str = "Refreshing";
 pub const REFRESH_FAILED: &str = "Refresh failed";
 pub const UPDATED_JUST_NOW: &str = "Updated just now";
+pub const JUST_NOW: &str = "just now";
 pub const ALL_TYPES: &str = "All types";
 pub const FILTER_PLACEHOLDER: &str = "Key or text";
 pub const CLEAR_FILTERS: &str = "Clear filters";
@@ -54,6 +55,10 @@ pub const NO_MATCH_INCOMPLETE: &str = "No loaded issue matches these filters.";
 pub const NO_MATCH_CAPPED: &str = "None of the first 1,000 issues matches these filters.";
 pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
 pub const NEW_ISSUE: &str = "New issue";
+pub const NEW_EPIC: &str = "New epic";
+pub const NOTHING_CREATED: &str = "Nothing was created.";
+pub const OUTCOME_UNKNOWN: &str =
+    "The outcome is unknown. Check the Epics list or Jira before creating again.";
 pub const UNASSIGNED: &str = "Unassigned";
 pub const NO_EPIC: &str = "No epic";
 pub const NO_LABEL: &str = "No label";
@@ -430,6 +435,15 @@ pub fn age(updated: i64, now: i64) -> String {
 }
 
 #[must_use]
+pub fn epic_age(updated: i64, now: i64) -> String {
+    if now.saturating_sub(updated) < 60 {
+        JUST_NOW.to_string()
+    } else {
+        age(updated, now)
+    }
+}
+
+#[must_use]
 pub fn load_failed(what: &str, error: &JiraError) -> String {
     format!(
         "The {what} could not be loaded ({}).",
@@ -726,7 +740,8 @@ pub fn field_value_label(name: &str, value: &str) -> String {
 
 #[must_use]
 pub fn create_fields_header(key: &str, type_name: &str, required: bool) -> String {
-    let head = format!("Fields on the {key} create screen for a {type_name}");
+    let article = a_or_an(type_name);
+    let head = format!("Fields on the {key} create screen for {article} {type_name}");
     if required {
         format!("{head} · {REQUIRED_MARK} required")
     } else {
@@ -741,12 +756,30 @@ pub fn required_field_label(name: &str) -> String {
 
 #[must_use]
 pub fn requires_fields(key: &str, names: &[&str], issue_type: &str) -> String {
-    format!("{key} requires {} on a {issue_type}", and_list(names))
+    let article = a_or_an(issue_type);
+    format!(
+        "{key} requires {} on {article} {issue_type}",
+        and_list(names)
+    )
 }
 
 #[must_use]
 pub fn cannot_fill(name: &str, issue_type: &str, key: &str) -> String {
-    format!("{name} is required on a {issue_type} in {key}, and this app cannot fill it")
+    let article = a_or_an(issue_type);
+    format!("{name} is required on {article} {issue_type} in {key}, and this app cannot fill it")
+}
+
+fn a_or_an(word: &str) -> &'static str {
+    let vowel = word
+        .chars()
+        .next()
+        .is_some_and(|first| "aeiou".contains(first.to_ascii_lowercase()));
+    if vowel { "an" } else { "a" }
+}
+
+#[must_use]
+pub fn dialog_heading(project_name: &str, action: &str) -> String {
+    format!("{project_name} › {action}")
 }
 
 pub const BROWSER_NOT_OPENED: &str = "Jira could not be opened in the browser.";
@@ -764,6 +797,11 @@ pub fn landing_starts(key: &str, status: &str) -> String {
 #[must_use]
 pub fn created_toast(key: &str) -> String {
     format!("Created {key}.")
+}
+
+#[must_use]
+pub fn created_in_project(key: &str, project: &str) -> String {
+    format!("Created {key} in {project}.")
 }
 
 #[must_use]
@@ -830,9 +868,9 @@ mod tests {
 
     use super::{
         ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
-        done_banner, epic_chip_text, epics_failure_line, http_line, incomplete_banner, issue_count,
-        issues_failure_line, left_failure_line, lock_note, not_saved, not_shown, not_shown_label,
-        refresh_banner, requires_fields,
+        done_banner, epic_age, epic_chip_text, epics_failure_line, http_line, incomplete_banner,
+        issue_count, issues_failure_line, left_failure_line, lock_note, not_saved, not_shown,
+        not_shown_label, refresh_banner, requires_fields,
     };
     use super::{
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
@@ -852,6 +890,31 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn an_epic_updated_under_a_minute_ago_reads_just_now_and_older_ones_their_age() {
+        let now = 1_000_000;
+
+        assert_eq!(epic_age(now, now), "just now");
+        assert_eq!(epic_age(now - 59, now), "just now");
+        assert_eq!(epic_age(now - 60, now), "1m");
+    }
+
+    #[test]
+    fn a_dialog_line_takes_an_before_a_vowel_and_a_before_anything_else() {
+        assert_eq!(
+            requires_fields("EPR", &["Due date"], "Epic"),
+            "EPR requires Due date on an Epic"
+        );
+        assert_eq!(
+            requires_fields("CASE1", &["Summary"], "Saga"),
+            "CASE1 requires Summary on a Saga"
+        );
+        assert_eq!(
+            cannot_fill("Affected service", "epic", "OPS"),
+            "Affected service is required on an epic in OPS, and this app cannot fill it"
+        );
     }
 
     #[test]

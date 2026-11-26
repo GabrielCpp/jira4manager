@@ -124,6 +124,17 @@ pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
 }
 
 #[must_use]
+pub fn drawn(id: &str, window: &Window) -> bool {
+    let window = window.window_handle().window_id();
+    STATE.with_borrow(|state| {
+        state
+            .nodes
+            .get(&window)
+            .is_some_and(|nodes| nodes.iter().any(|node| node.id == id))
+    })
+}
+
+#[must_use]
 pub fn focused_id(window: &Window) -> Option<String> {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {

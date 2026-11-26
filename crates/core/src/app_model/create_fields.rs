@@ -6,7 +6,7 @@ use crate::snapshot::{
     FieldControl, FieldList, FieldRow, LineKind, ListFooter, ListView, OptionView,
 };
 use crate::state::create::CreateDialog;
-use crate::state::field_kind::{FieldKind, kind_of};
+use crate::state::field_kind::FieldKind;
 use crate::state::field_value::{Entry, start};
 use crate::state::option_list::NONE_TOKEN;
 
@@ -23,7 +23,7 @@ pub(super) fn field_list(dialog: &CreateDialog) -> Option<FieldList> {
 }
 
 fn row_of(dialog: &CreateDialog, field: &CreateField) -> FieldRow {
-    let kind = kind_of(&field.schema);
+    let kind = dialog.field_kind(field);
     let control = match kind {
         FieldKind::Locked => FieldControl::Locked,
         _ => control_of(dialog, field, kind),

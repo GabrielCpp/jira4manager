@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use adf::DescriptionView;
 use jira_api::IssueRow;
 
-use crate::state::groups::open_then_done;
+use crate::state::groups::{Category, group_id, open_then_done};
 use crate::state::issues::{IssueList, ShowDone};
 use crate::state::progress::Tally;
 
@@ -48,6 +48,20 @@ impl EpicsMemory {
             progress: HashMap::new(),
             collapsed: HashSet::new(),
         }
+    }
+
+    pub fn insert_created(&mut self, row: IssueRow) {
+        if self.types == TypeSet::None {
+            return;
+        }
+        let status = &row.fields.status;
+        self.collapsed
+            .remove(&group_id(Category::of(status), &status.name));
+        if !matches!(self.progress.get(&row.key), Some(RowProgress::Counted(_))) {
+            self.progress
+                .insert(row.key.clone(), RowProgress::Counted(Tally::default()));
+        }
+        self.open.insert_created(row);
     }
 
     #[must_use]

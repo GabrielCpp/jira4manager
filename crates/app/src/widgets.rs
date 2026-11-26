@@ -51,6 +51,7 @@ pub struct Btn {
     tab_index: Option<isize>,
     tab_stop: bool,
     mark: Option<SharedString>,
+    bare: bool,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     body: Option<AnyElement>,
     tooltip: Option<SharedString>,
@@ -75,6 +76,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         tab_index: None,
         tab_stop: true,
         mark: None,
+        bare: false,
         highlights: Vec::new(),
         body: None,
         tooltip: None,
@@ -271,6 +273,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn icon_only(mut self, icon: &str) -> Self {
+        self.bare = true;
+        self.mark(icon)
+    }
+
+    #[must_use]
     pub fn tooltip(mut self, text: &str) -> Self {
         self.tooltip = Some(SharedString::from(text.to_owned()));
         a11y::update(&self.id, |node| node.tooltip = Some(text.to_owned()));
@@ -322,6 +330,7 @@ impl Btn {
             .selected(self.selected)
             .tab_stop(self.tab_stop);
         button = match self.variant {
+            Variant::Plain if self.bare => button,
             Variant::Plain => button.label(shown),
             Variant::Primary => button.label(shown).primary(),
             Variant::Ghost => button.label(shown).ghost(),

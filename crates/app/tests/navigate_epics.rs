@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use support::epics::focus_is;
+
 mod support;
 
 use gpui::{Bounds, Pixels, Role, TestAppContext, px};
@@ -82,10 +84,6 @@ fn add_issues(fake: &FakeJira, count: usize, priority: &str) {
             );
         });
     }
-}
-
-fn focus_is(ui: &mut Ui<'_>, id: &str) {
-    assert_eq!(ui.focused_id().as_deref(), Some(id));
 }
 
 fn shows_issue(ui: &mut Ui<'_>, key: &str) {
@@ -739,7 +737,6 @@ fn in_epics_a_childs_pane_takes_the_issue_keys(cx: &mut TestAppContext) {
         open.open_child_from_epics();
         let child = open.child();
 
-        open.ui.press("c");
         open.ui.press("/");
         none(open.ui.find("create-dialog"));
         shows_issue(&mut open.ui, &child);

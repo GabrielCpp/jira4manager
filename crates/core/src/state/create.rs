@@ -4,9 +4,10 @@ use jira_api::{
     CreateField, FieldError, IssueType, JiraError, Myself, NewIssue, ParentFields, ParentRef,
     Priority, TypeStatuses,
 };
+use serde_json::Value;
 
 use crate::copy;
-use crate::state::field_kind::{FieldKind, RANK_SCHEMA, is_assignee, kind_of};
+use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
 use crate::state::option_list::{
@@ -79,8 +80,35 @@ pub enum Phase {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Issue,
+    Epic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateOutcome {
+    NothingMade,
+    Unknown,
+}
+
+fn outcome_of(error: &JiraError) -> CreateOutcome {
+    match error {
+        JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
+            CreateOutcome::Unknown
+        }
+        JiraError::Plain { code, .. } if (200..300).contains(code) => CreateOutcome::Unknown,
+        JiraError::Plain { .. } | JiraError::Status { .. } | JiraError::RateLimited { .. } => {
+            CreateOutcome::NothingMade
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateDialog {
+    pub purpose: Purpose,
+    pub opener: Option<String>,
+    pub outcome: Option<CreateOutcome>,
     pub project_key: String,
     pub project_id: String,
     pub project_name: String,
@@ -113,6 +141,9 @@ impl CreateDialog {
     #[must_use]
     pub fn open(project_key: &str, project_id: &str, project_name: &str, generation: u64) -> Self {
         Self {
+            purpose: Purpose::Issue,
+            opener: None,
+            outcome: None,
             project_key: project_key.to_owned(),
             project_id: project_id.to_owned(),
             project_name: project_name.to_owned(),
@@ -140,6 +171,57 @@ impl CreateDialog {
             epic_types: Vec::new(),
             preselect: None,
         }
+    }
+
+    #[must_use]
+    pub fn for_epic(
+        project_key: &str,
+        project_id: &str,
+        project_name: &str,
+        generation: u64,
+        kind: IssueType,
+        opener: Option<String>,
+    ) -> Self {
+        let mut dialog = Self::open(project_key, project_id, project_name, generation);
+        dialog.purpose = Purpose::Epic;
+        dialog.opener = opener;
+        dialog.chosen = Some(kind.id.clone());
+        dialog.types = Load::Ready(vec![kind]);
+        dialog.boards = Boards::Unnamed;
+        dialog
+    }
+
+    #[must_use]
+    pub fn field_kind(&self, field: &CreateField) -> FieldKind {
+        match kind_of(&field.schema) {
+            FieldKind::Parent if self.purpose == Purpose::Epic => FieldKind::Locked,
+            kind => kind,
+        }
+    }
+
+    #[must_use]
+    pub fn heading(&self) -> String {
+        let action = match self.purpose {
+            Purpose::Issue => copy::NEW_ISSUE,
+            Purpose::Epic => copy::NEW_EPIC,
+        };
+        copy::dialog_heading(&self.project_name, action)
+    }
+
+    #[must_use]
+    pub fn outcome_line(&self) -> Option<&'static str> {
+        if self.purpose != Purpose::Epic {
+            return None;
+        }
+        self.outcome.map(|outcome| match outcome {
+            CreateOutcome::NothingMade => copy::NOTHING_CREATED,
+            CreateOutcome::Unknown => copy::OUTCOME_UNKNOWN,
+        })
+    }
+
+    pub fn fail(&mut self, error: &JiraError) {
+        self.phase = Phase::Failed(copy::answer_text(error));
+        self.outcome = Some(outcome_of(error));
     }
 
     #[must_use]
@@ -187,7 +269,7 @@ impl CreateDialog {
             self.description_shown = fields.iter().any(|field| field.field_id == "description");
             let mut next = BTreeMap::new();
             for field in fields.iter().filter(|field| listed(field)) {
-                let kind = kind_of(&field.schema);
+                let kind = self.field_kind(field);
                 if kind.supported() {
                     let held = self.held_for(field, kind);
                     next.insert(field.field_id.clone(), held);
@@ -271,6 +353,7 @@ impl CreateDialog {
         self.browser_failed = false;
         self.last_address = None;
         self.list = None;
+        self.outcome = None;
         if matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Idle;
         }
@@ -307,7 +390,7 @@ impl CreateDialog {
         self.rows()
             .unwrap_or_default()
             .into_iter()
-            .filter(|field| field.required && kind_of(&field.schema) == FieldKind::Locked)
+            .filter(|field| field.required && self.field_kind(field) == FieldKind::Locked)
             .collect()
     }
 
@@ -389,7 +472,7 @@ impl CreateDialog {
     #[must_use]
     pub fn explanation(&self, field: &CreateField) -> Option<String> {
         let kind = self.chosen_type()?;
-        (field.required && kind_of(&field.schema) == FieldKind::Locked)
+        (field.required && self.field_kind(field) == FieldKind::Locked)
             .then(|| copy::cannot_fill(&field.name, &kind.name, &self.project_key))
     }
 
@@ -409,11 +492,11 @@ impl CreateDialog {
                 unplaced.push(field);
             }
         }
-        self.phase = Phase::Failed(copy::answer_text(&JiraError::Status {
+        self.fail(&JiraError::Status {
             code: 400,
             messages,
             fields: unplaced,
-        }));
+        });
         order
             .into_iter()
             .find(|target| self.marks.contains_key(target))
@@ -477,7 +560,8 @@ impl CreateDialog {
         } else {
             None
         };
-        let values = self
+        let summary = self.summary.trim().to_owned();
+        let mut values: Vec<(String, Value)> = self
             .screen()
             .iter()
             .filter(|field| listed(field))
@@ -486,10 +570,16 @@ impl CreateDialog {
                 Some((field.field_id.clone(), json))
             })
             .collect();
+        values.extend(
+            self.screen()
+                .iter()
+                .filter(|field| field.required && is_epic_name(field))
+                .map(|field| (field.field_id.clone(), Value::String(summary.clone()))),
+        );
         Some(NewIssue {
             project_key: self.project_key.clone(),
             type_id: kind.id.clone(),
-            summary: self.summary.trim().to_owned(),
+            summary,
             description,
             values,
         })
@@ -527,7 +617,7 @@ impl CreateDialog {
             .screen()
             .iter()
             .find(|field| field.field_id == id && listed(field))?;
-        let kind = kind_of(&field.schema);
+        let kind = self.field_kind(field);
         kind.supported().then_some((field, kind))
     }
 
@@ -813,7 +903,7 @@ impl CreateDialog {
             .screen()
             .iter()
             .filter(|field| listed(field))
-            .find(|field| kind_of(&field.schema) == FieldKind::Sprint)?;
+            .find(|field| self.field_kind(field) == FieldKind::Sprint)?;
         self.held(&field.field_id)?.picked().into_iter().next()
     }
 
@@ -827,7 +917,7 @@ impl CreateDialog {
         };
         let mut sent = Sent::default();
         for field in self.screen().iter().filter(|field| listed(field)) {
-            let kind = kind_of(&field.schema);
+            let kind = self.field_kind(field);
             if !carried(&field.field_id) {
                 continue;
             }
@@ -922,6 +1012,11 @@ const OWNED_FIELD_IDS: [&str; 4] = ["summary", "description", "issuetype", "proj
 pub fn listed(field: &CreateField) -> bool {
     !OWNED_FIELD_IDS.contains(&field.field_id.as_str())
         && field.schema.custom.as_deref() != Some(RANK_SCHEMA)
+        && !is_epic_name(field)
+}
+
+fn is_epic_name(field: &CreateField) -> bool {
+    field.schema.custom.as_deref() == Some(EPIC_NAME_SCHEMA)
 }
 
 pub fn board_kind(boards: &[jira_api::Board]) -> Option<BoardKind> {
@@ -934,6 +1029,8 @@ pub fn board_kind(boards: &[jira_api::Board]) -> Option<BoardKind> {
 
 #[cfg(test)]
 mod tests {
+    use jira_api::FieldSchema;
+
     use super::*;
     use crate::test_rows::{create_field, rank_field};
 
@@ -983,6 +1080,78 @@ mod tests {
         let field: CreateField = serde_json::from_value(page["fields"][0].clone()).unwrap();
         assert_eq!(field.name, "Classement");
         assert!(!listed(&field));
+    }
+
+    fn epic_dialog(fields: &[CreateField]) -> CreateDialog {
+        let kind = IssueType {
+            id: "10".to_owned(),
+            name: "Epic".to_owned(),
+            hierarchy_level: Some(1),
+            subtask: false,
+        };
+        let mut dialog = CreateDialog::for_epic("EPN", "10000", "Names", 1, kind, None);
+        let read = dialog.start_fields_read();
+        dialog.hold_fields(read, fields);
+        dialog.summary = "  Checkout  ".to_owned();
+        dialog
+    }
+
+    #[test]
+    fn epic_name_is_found_by_its_schema_and_sent_as_the_summary_only_when_required() {
+        for required in [true, false] {
+            let epic_name = CreateField {
+                required,
+                ..rank_field("customfield_10011", "Nom de l'epic", EPIC_NAME_SCHEMA)
+            };
+            let namesake = rank_field(
+                "customfield_10200",
+                "Epic Name",
+                "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+            );
+            let dialog = epic_dialog(&[epic_name, namesake]);
+
+            assert_eq!(ids(dialog.rows()), ["customfield_10200"]);
+            let sent = dialog.request().unwrap().values;
+            let expected = ("customfield_10011".to_owned(), Value::from("Checkout"));
+            assert_eq!(sent.contains(&expected), required, "{sent:?}");
+            assert_eq!(sent.len(), usize::from(required), "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_parent_is_locked_on_an_epic_and_a_required_one_goes_to_the_browser() {
+        let parent = CreateField {
+            required: true,
+            schema: FieldSchema {
+                system: Some("parent".to_owned()),
+                kind: Some("issuelink".to_owned()),
+                ..FieldSchema::default()
+            },
+            ..create_field("parent", "Parent", true)
+        };
+
+        let epic = epic_dialog(std::slice::from_ref(&parent));
+        let issue = dialog_with(std::slice::from_ref(&parent));
+
+        assert_eq!(epic.field_kind(&parent), FieldKind::Locked);
+        assert_eq!(epic.route(), Route::Browser);
+        assert_eq!(issue.field_kind(&parent), FieldKind::Parent);
+    }
+
+    #[test]
+    fn only_the_epic_dialog_says_whether_anything_was_created() {
+        let mut issue = dialog_with(&[]);
+        let mut epic = epic_dialog(&[]);
+
+        issue.fail(&JiraError::Unreachable);
+        epic.fail(&JiraError::Unreachable);
+
+        assert_eq!(issue.heading(), "Case › New issue");
+        assert_eq!(epic.heading(), "Names › New epic");
+        assert_eq!(issue.outcome_line(), None);
+        assert_eq!(epic.outcome_line(), Some(copy::OUTCOME_UNKNOWN));
+        epic.clear_notices();
+        assert_eq!(epic.outcome_line(), None);
     }
 
     #[test]

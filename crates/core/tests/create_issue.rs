@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{CreateView, Screen};
+use j4m_core::snapshot::{CreateView, Opens, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::fake::Call;
@@ -79,7 +79,7 @@ fn a_create_reads_the_screens_then_adds_the_row_once_without_a_new_search() {
     assert_eq!(requests_of(&harness, Call::Search).len(), before);
     let toast = harness.snapshot().message.unwrap();
     assert_eq!(toast.text, format!("Created {}.", new[0]));
-    assert_eq!(toast.open.as_deref(), Some(new[0].as_str()));
+    assert_eq!(toast.open, Some(Opens::Issue(new[0].clone())));
 }
 
 #[test]

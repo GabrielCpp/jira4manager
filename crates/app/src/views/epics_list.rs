@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView};
+use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView, NewEpic};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry, category_icon};
@@ -15,10 +15,13 @@ use crate::views::list_states::{
 };
 use crate::views::progress_bar::Look;
 use crate::views::{issues_toolbar, progress_bar, send};
-use crate::widgets::{avatar, focus_ring, note, quiet_text, ring_color, row, select};
+use crate::widgets::{Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, select};
 use crate::{a11y, strings};
 
 const COUNT_WIDTH: f32 = 58.;
+const AGE_WIDTH: f32 = 58.;
+const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
+const NEW_EPIC_ICON: &str = "icons/plus.svg";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Density {
@@ -71,6 +74,16 @@ pub fn selected(epics: &EpicsView) -> Option<(String, usize)> {
             },
             _ => None,
         })
+}
+
+#[must_use]
+pub fn row_index(epics: &EpicsView, key: &str) -> Option<usize> {
+    entries(&epics.content).iter().position(|entry| {
+        matches!(
+            entry,
+            Entry::Group(entry) if matches!(entry.as_ref(), GroupEntry::Row(row) if row.key == key)
+        )
+    })
 }
 
 #[must_use]
@@ -145,10 +158,10 @@ fn render_row(
         .child(item.summary.clone());
     let progress = div()
         .flex_none()
-        .min_w(px(if density == Density::Narrow {
-            90.
-        } else {
-            160.
+        .min_w(px(match density {
+            Density::Full => FULL_PROGRESS_WIDTH,
+            Density::Compact => 160.,
+            Density::Narrow => 90.,
         }))
         .child(progress_bar::render(
             &id,
@@ -168,7 +181,7 @@ fn render_row(
         cx,
     );
     let age = note(&format!("{id}-age"), Role::Label, &item.age)
-        .w(px(36.))
+        .w(px(AGE_WIDTH))
         .flex_none()
         .text_color(quiet)
         .text_xs();
@@ -229,6 +242,26 @@ fn explained(id: &str, heading: &str, line: &str, mark: &'static str, cx: &App) 
         )
 }
 
+fn new_epic(id: &str, handle: &Rc<CoreHandle>) -> Btn {
+    button(id, copy::NEW_EPIC).on_click(send(
+        handle,
+        Intent::OpenEpicCreate {
+            opener: Some(id.to_owned()),
+        },
+    ))
+}
+
+fn toolbar_new_epic(state: NewEpic, density: Density, handle: &Rc<CoreHandle>) -> Option<Btn> {
+    (state != NewEpic::Absent).then(|| {
+        let action = new_epic("epics-new-epic", handle).disabled(state == NewEpic::Disabled);
+        if density == Density::Narrow {
+            action.icon_only(NEW_EPIC_ICON)
+        } else {
+            action.mark(NEW_EPIC_ICON)
+        }
+    })
+}
+
 fn toolbar(
     epics: &EpicsView,
     density: Density,
@@ -236,6 +269,7 @@ fn toolbar(
     cx: &App,
 ) -> impl IntoElement {
     let mut bar = h_flex()
+        .flex_wrap()
         .gap_3()
         .items_center()
         .child(issues_toolbar::show_done_toggle(
@@ -243,12 +277,13 @@ fn toolbar(
             &epics.show_done,
             handle,
         ))
-        .child(div().flex_1());
+        .children(toolbar_new_epic(epics.new_epic, density, handle));
     if let Some(count) = &epics.count
         && density != Density::Narrow
     {
         bar = bar.child(
             note("epics-count", Role::Status, count)
+                .ml_auto()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground),
         );
@@ -309,14 +344,12 @@ pub fn render(
             ));
         }
         EpicsContent::Empty { heading, done } => {
+            let explanation = explained("epics-empty", heading, copy::EPICS_EXPLAIN, "✓", cx)
+                .when(epics.new_epic == NewEpic::Enabled, |explanation| {
+                    explanation.child(new_epic("epics-empty-new-epic", handle))
+                });
             list = list
-                .child(explained(
-                    "epics-empty",
-                    heading,
-                    copy::EPICS_EXPLAIN,
-                    "✓",
-                    cx,
-                ))
+                .child(explanation)
                 .children(done_line(done, handle, cx));
         }
         EpicsContent::Groups {

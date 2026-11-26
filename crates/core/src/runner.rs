@@ -25,7 +25,7 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
-use crate::state::filters::{epic_type_ids, is_standard, lacks_levels, levelled_epic_type_ids};
+use crate::state::filters::{epic_type_ids, is_standard, lacks_levels, levelled_epic_types};
 use crate::state::issues::{Appended, IssueList};
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
@@ -599,15 +599,36 @@ impl Executor {
         }
     }
 
+    async fn read_new_epic(&self, epoch: u64, project: String, key: String) {
+        let result = match self.api() {
+            Ok(api) => {
+                self.with_wait(Backoff::AsAsked, || api.read_epic_row(&key))
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        self.send(Msg::NewEpicRead {
+            epoch,
+            project,
+            key,
+            result,
+        });
+    }
+
     async fn execute_epics(&self, cmd: Cmd) {
         match cmd {
+            Cmd::ReadNewEpic {
+                epoch,
+                project,
+                key,
+            } => self.read_new_epic(epoch, project, key).await,
             Cmd::LoadEpics {
                 epoch,
                 project,
                 project_id,
                 generation,
             } => {
-                let result = self.open_epic_list(&project, &project_id).await;
+                let result = self.open_epic_list(epoch, &project, &project_id).await;
                 self.send(Msg::EpicsOpened {
                     epoch,
                     project,
@@ -894,6 +915,7 @@ impl Executor {
 
     async fn open_epic_list(
         &self,
+        epoch: u64,
         project: &str,
         project_id: &str,
     ) -> Result<EpicsOpened, JiraError> {
@@ -906,7 +928,13 @@ impl Executor {
         } else {
             None
         };
-        let type_ids = levelled_epic_type_ids(&creatable, levels.as_deref());
+        let types = levelled_epic_types(&creatable, levels.as_deref());
+        let type_ids: Vec<String> = types.iter().map(|kind| kind.id.clone()).collect();
+        self.send(Msg::EpicTypesRead {
+            epoch,
+            project: project.to_owned(),
+            types,
+        });
         if type_ids.is_empty() {
             return Ok(EpicsOpened::NoType);
         }

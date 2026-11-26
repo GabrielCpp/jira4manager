@@ -51,6 +51,7 @@ pub const FILTER_KEY_HINT: &str = "/";
 pub const LABEL_MODE: &str = "Label match";
 pub const FILTER_BY_LABEL: &str = "Filter by label";
 pub const CREATE: &str = "Create";
+pub const CREATING: &str = "Creating…";
 pub const CREATE_IN_BROWSER: &str = "Create in the browser";
 pub const CTRL_ENTER: &str = "Ctrl Enter";
 pub const CANCEL: &str = "Cancel";

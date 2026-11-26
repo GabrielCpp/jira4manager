@@ -4,6 +4,7 @@ const CFT: &str = "com.atlassian.jira.plugin.system.customfieldtypes:";
 const STORY_POINTS_KEY: &str = "com.pyxis.greenhopper.jira:jsw-story-points";
 pub const SPRINT_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-sprint";
 pub const RANK_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-lexo-rank";
+pub const EPIC_NAME_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-epic-label";
 
 const SELECT_KEY: &str = "select";
 const MULTISELECT_KEY: &str = "multiselect";

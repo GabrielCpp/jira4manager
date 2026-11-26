@@ -17,6 +17,7 @@ use crate::test_rows::{row_with, status};
 
 mod content;
 mod create;
+mod create_epic;
 mod create_errors;
 mod create_picks;
 mod create_preselect;

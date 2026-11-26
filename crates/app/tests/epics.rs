@@ -4,26 +4,14 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, CaseEpics};
+use jira_api::fake::scenarios;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
 use support::{Setup, Ui, none, some};
 
+use support::epics::{case_world, focus_is, row};
+
 mod support;
-
-fn case_world() -> (FakeJira, CaseEpics) {
-    let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
-    (fake, epics)
-}
-
-fn row(key: &str) -> String {
-    format!("epic-{key}")
-}
-
-fn focus_is(ui: &mut Ui<'_>, id: &str) {
-    assert_eq!(ui.focused_id().as_deref(), Some(id));
-}
 
 fn pane_label(ui: &mut Ui<'_>) -> String {
     ui.label("epic-pane")
@@ -142,7 +130,7 @@ fn the_keys_move_the_selection_and_enter_or_a_click_opens(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn the_toolbar_holds_the_toggle_and_the_count_only(cx: &mut TestAppContext) {
+fn the_toolbar_holds_the_toggle_the_new_epic_button_and_the_count(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
@@ -152,7 +140,10 @@ fn the_toolbar_holds_the_toggle_and_the_count_only(cx: &mut TestAppContext) {
         .map(|node| node.id)
         .take_while(|id| id != "epic-list")
         .collect();
-    assert_eq!(toolbar, ["epics-show-done", "epics-count"]);
+    assert_eq!(
+        toolbar,
+        ["epics-show-done", "epics-new-epic", "epics-count"]
+    );
     none(
         ui.nodes()
             .into_iter()
@@ -182,17 +173,16 @@ fn one_epic_is_counted_in_the_singular(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_epics_view_has_no_new_button_and_c_does_nothing(cx: &mut TestAppContext) {
+fn the_issues_keys_do_nothing_in_the_epics_view(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
-    for key in ["c", "/", "s", "a", "p", "e", "l"] {
+    for key in ["/", "s", "a", "p", "e", "l"] {
         ui.press(key);
     }
 
     none(ui.find("create-dialog"));
     none(ui.ids_labelled(copy::NEW_ISSUE));
-    none(ui.ids_labelled("New epic"));
     some(ui.epic_rows());
 }
 
@@ -715,6 +705,9 @@ fn an_open_pane_wraps_the_rows_only_when_the_list_is_squeezed(cx: &mut TestAppCo
     };
     ui.resize(1200., 800.);
     assert!(!wraps(&mut ui));
+    ui.click("epics-show-done");
+    let natural = ["epics-show-done", "epics-new-epic", "epics-count"]
+        .map(|id| (id, ui.bounds(id).size.width));
 
     open_epic(&mut ui, &epics.with_children);
 
@@ -722,8 +715,11 @@ fn an_open_pane_wraps_the_rows_only_when_the_list_is_squeezed(cx: &mut TestAppCo
     for width in [861., 1100., 1200.] {
         ui.resize(width, 800.);
         let pane = ui.bounds("epic-pane");
-        for id in ["refresh", "refresh-status", "epics-count"] {
+        for id in ["refresh", "refresh-status", "epics-new-epic", "epics-count"] {
             assert!(ui.bounds(id).right() <= pane.left(), "{id} at {width}");
+        }
+        for (id, wide) in natural {
+            assert_eq!(ui.bounds(id).size.width, wide, "{id} at {width}");
         }
     }
     ui.resize(1600., 800.);

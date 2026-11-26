@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod content;
+pub mod epics;
 pub mod screen_fields;
 
 use std::rc::Rc;

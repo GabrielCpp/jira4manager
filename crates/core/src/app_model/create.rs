@@ -5,10 +5,10 @@ use jira_api::{
 
 use super::{AppModel, Cmd, PickOwner, Place, create_fields, timer};
 use crate::copy;
-use crate::snapshot::{CreateView, Intent, Submit, TypeOption, ViewKind};
+use crate::snapshot::{CreateReturn, CreateView, Intent, Submit, TypeOption, ViewKind};
 use crate::state::create::{
-    CreateDialog, DESCRIPTION_TARGET, Load, Phase, Route, SUBMIT_TARGET, SUMMARY_TARGET, Sent,
-    board_kind, create_path,
+    CreateDialog, DESCRIPTION_TARGET, Load, Phase, Purpose, Route, SUBMIT_TARGET, SUMMARY_TARGET,
+    Sent, board_kind, create_path,
 };
 use crate::state::field_value::Pick;
 use crate::state::groups::group_id;
@@ -50,11 +50,69 @@ impl AppModel {
         ]
     }
 
+    pub(super) fn open_epic_create(&mut self, opener: Option<String>) -> Vec<Cmd> {
+        if self.create.is_some() || self.view != ViewKind::Epics {
+            return Vec::new();
+        }
+        let Some(project) = self.current.clone() else {
+            return Vec::new();
+        };
+        let Some(kind) = self.epic_kinds.get(&project).cloned().flatten() else {
+            return Vec::new();
+        };
+        let Some(id) = self.project_id(&project) else {
+            return Vec::new();
+        };
+        let name = self.project_name(&project);
+        let generation = self.next_generation();
+        let type_id = kind.id.clone();
+        let mut dialog = CreateDialog::for_epic(&project, &id, &name, generation, kind, opener);
+        let read = dialog.start_fields_read();
+        self.create = Some(dialog);
+        vec![Cmd::LoadCreateFields {
+            epoch: self.epoch,
+            project,
+            type_id,
+            generation,
+            read,
+        }]
+    }
+
     pub(super) fn close_create(&mut self) -> Vec<Cmd> {
-        if self.create.as_ref().is_some_and(|dialog| !dialog.sending()) {
-            self.create = None;
+        if let Some(dialog) = self.create.take_if(|dialog| !dialog.sending())
+            && dialog.purpose == Purpose::Epic
+        {
+            self.return_from_create(dialog.opener, None);
         }
         Vec::new()
+    }
+
+    fn return_from_create(&mut self, opener: Option<String>, created: Option<String>) {
+        let serial = self.next_generation();
+        self.create_return = Some(CreateReturn {
+            serial,
+            opener,
+            created,
+        });
+    }
+
+    fn epic_created(&mut self, dialog: CreateDialog, key: String) -> Vec<Cmd> {
+        let project = dialog.project_key;
+        let here = self.view == ViewKind::Epics && self.current.as_deref() == Some(&project);
+        self.return_from_create(dialog.opener.filter(|_| here), here.then(|| key.clone()));
+        let text = if here {
+            copy::created_toast(&key)
+        } else {
+            copy::created_in_project(&key, &project)
+        };
+        let toast = Toast::created_epic(text, &project, &key);
+        let mut cmds = vec![Cmd::ReadNewEpic {
+            epoch: self.epoch,
+            project,
+            key,
+        }];
+        cmds.extend(self.post(toast));
+        cmds
     }
 
     fn live_create(&mut self, epoch: u64, generation: u64) -> Option<&mut CreateDialog> {
@@ -375,7 +433,7 @@ impl AppModel {
                 return Vec::new();
             }
             Err(error) => {
-                dialog.phase = Phase::Failed(copy::answer_text(&error));
+                dialog.fail(&error);
                 return Vec::new();
             }
         };
@@ -385,6 +443,9 @@ impl AppModel {
         let Phase::Sending(sent) = &dialog.phase else {
             return Vec::new();
         };
+        if dialog.purpose == Purpose::Epic {
+            return self.epic_created(dialog, created.key);
+        }
         let key = created.key;
         let known = dialog.start_status().cloned();
         let extras = dialog.sent(sent);
@@ -454,9 +515,12 @@ impl AppModel {
             project_key: dialog.project_key.clone(),
             project_name: dialog.project_name.clone(),
             line: dialog.line(),
+            heading: dialog.heading(),
+            outcome: dialog.outcome_line().map(str::to_owned),
             types: dialog
                 .offered()
                 .iter()
+                .filter(|_| dialog.purpose == Purpose::Issue)
                 .map(|kind| TypeOption {
                     id: kind.id.clone(),
                     name: kind.name.clone(),

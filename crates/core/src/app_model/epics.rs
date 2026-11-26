@@ -3,12 +3,12 @@ use jira_api::{IssueDetail, IssueRow, JiraError};
 use serde_json::Value;
 
 use super::issues::assignee_of;
-use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, Place};
+use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, Place, timer};
 use crate::copy;
 use crate::snapshot::{
     ChildRowView, ChildrenView, CrumbView, DoneLine, EpicBody, EpicGroupView, EpicPaneView,
-    EpicRowView, EpicsContent, EpicsView, GroupHead, Indicator, Intent, ProgressView, ToggleView,
-    ViewKind,
+    EpicRowView, EpicsContent, EpicsView, GroupHead, Indicator, Intent, NewEpic, ProgressView,
+    ToggleView, ViewKind,
 };
 use crate::state::content::Content;
 use crate::state::detail::{DESCRIPTION_ID, issue_type_of};
@@ -18,7 +18,7 @@ use crate::state::epics::{
 };
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
-use crate::state::issues::ShowDone;
+use crate::state::issues::{ISSUE_CAP, ShowDone};
 use crate::state::navigation::Start;
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 
@@ -64,6 +64,8 @@ impl AppModel {
             Intent::HighlightNext => self.move_epic_highlight(true),
             Intent::HighlightPrevious => self.move_epic_highlight(false),
             Intent::OpenHighlighted => self.open_epic_highlight(),
+            Intent::OpenEpicCreate { opener } => self.open_epic_create(opener),
+            Intent::OpenCreatedEpic { project, key } => self.open_created_epic(&project, &key),
             _ => Vec::new(),
         }
     }
@@ -115,8 +117,79 @@ impl AppModel {
                 self.children_loaded(epoch, &key, generation, self.explained(result));
                 Vec::new()
             }
+            Msg::EpicTypesRead {
+                epoch,
+                project,
+                types,
+            } if self.in_main(epoch) => {
+                self.epic_kinds.insert(project, types.into_iter().next());
+                Vec::new()
+            }
+            Msg::NewEpicRead {
+                epoch,
+                project,
+                key,
+                result,
+            } if self.in_main(epoch) => self.new_epic_read(&project, &key, result),
             _ => Vec::new(),
         }
+    }
+
+    fn new_epic_read(
+        &mut self,
+        project: &str,
+        key: &str,
+        result: Result<IssueRow, JiraError>,
+    ) -> Vec<Cmd> {
+        let shown = self
+            .epics
+            .as_ref()
+            .is_some_and(|load| load.project == project);
+        let row = match result {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::warn!(%key, %error, "the new epic was not read");
+                return if shown {
+                    self.reload_epics()
+                } else {
+                    Vec::new()
+                };
+            }
+        };
+        let held = self.held_epics.entry(project.to_owned()).or_default();
+        held.retain(|known| known.key != row.key);
+        held.push(row);
+        if let Some(memory) = self.epic_memories.get_mut(project) {
+            for row in held.iter() {
+                memory.insert_created(row.clone());
+            }
+        }
+        match self
+            .epics
+            .as_ref()
+            .filter(|_| shown)
+            .map(|load| &load.state)
+        {
+            Some(EpicsState::Shown(activity)) if !activity.refreshing => {
+                self.held_epics.remove(project);
+                Vec::new()
+            }
+            Some(EpicsState::Failed(_)) => self.retry_epics(),
+            Some(EpicsState::Shown(_) | EpicsState::FirstLoad) | None => Vec::new(),
+        }
+    }
+
+    fn open_created_epic(&mut self, project: &str, key: &str) -> Vec<Cmd> {
+        let mut cmds = timer(self.messages.dismiss());
+        cmds.extend(self.choose_project(project));
+        cmds.extend(self.show_view(ViewKind::Epics));
+        if self.current.as_deref() != Some(project) {
+            return cmds;
+        }
+        self.epic_highlight = Some(key.to_owned());
+        let summary = self.listed_epic(key).map(|row| row.fields.summary.clone());
+        cmds.extend(self.open_epic_pane(key, summary, Start::EpicRow(key.to_owned()), false));
+        cmds
     }
 
     fn show_view(&mut self, view: ViewKind) -> Vec<Cmd> {
@@ -193,6 +266,20 @@ impl AppModel {
                 self.load_epics(project, EpicsState::FirstLoad)
             }
             _ => Vec::new(),
+        }
+    }
+
+    fn reload_epics(&mut self) -> Vec<Cmd> {
+        match &self.epics {
+            Some(EpicsLoad {
+                project,
+                state: EpicsState::FirstLoad,
+                ..
+            }) => {
+                let project = project.clone();
+                self.load_epics(project, EpicsState::FirstLoad)
+            }
+            _ => self.refresh_epics(),
         }
     }
 
@@ -347,6 +434,9 @@ impl AppModel {
                 memory.types = TypeSet::Found(type_ids);
                 memory.open = gathered.list;
                 memory.open_capped = gathered.capped;
+                for row in self.held_epics.remove(&project).unwrap_or_default() {
+                    memory.insert_created(row);
+                }
                 if let Some(pane) = self.epic_pane.as_mut()
                     && let Some(row) = memory.row(&pane.key)
                     && pane.summary.is_some()
@@ -785,7 +875,13 @@ impl AppModel {
                 (idle, None, EpicsContent::Loading)
             }
         };
+        let new_epic = match self.epic_kinds.get(&load.project) {
+            Some(Some(_)) => NewEpic::Enabled,
+            Some(None) => NewEpic::Absent,
+            None => NewEpic::Disabled,
+        };
         EpicsView {
+            new_epic,
             project_key: load.project.clone(),
             project_name: self.project_name(&load.project),
             show_done,
@@ -818,7 +914,12 @@ impl AppModel {
             DoneRead::Idle | DoneRead::Loading => DoneLine::None,
         };
         let keys = memory.listed_keys();
-        let count = copy::epic_count(keys.len(), memory.capped());
+        let listed = if memory.capped() {
+            keys.len().min(ISSUE_CAP)
+        } else {
+            keys.len()
+        };
+        let count = copy::epic_count(listed, memory.capped());
         if keys.is_empty() {
             let every = on && memory.done_loaded && !matches!(done, DoneLine::Failed(_));
             let name = self.project_name(project);
@@ -886,7 +987,7 @@ impl AppModel {
             category,
             progress: progress_view(memory.progress_of(&row.key)),
             assignee: assignee_of(row),
-            age: self.age_of(row),
+            age: self.age_of(row, copy::epic_age),
             selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
         }
     }

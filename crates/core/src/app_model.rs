@@ -13,8 +13,8 @@ use crate::config::DebugSession;
 use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption,
-    PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot, ViewKind,
+    CreateReturn, CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView,
+    PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot, ViewKind,
 };
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
@@ -242,6 +242,17 @@ pub enum Msg {
         generation: u64,
         result: Result<Gathered, JiraError>,
     },
+    EpicTypesRead {
+        epoch: u64,
+        project: String,
+        types: Vec<IssueType>,
+    },
+    NewEpicRead {
+        epoch: u64,
+        project: String,
+        key: String,
+        result: Result<IssueRow, JiraError>,
+    },
 }
 
 impl Msg {
@@ -307,6 +318,11 @@ impl Msg {
             ..
         }
         | Self::ChildrenLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::NewEpicRead {
             epoch,
             result: Err(error),
             ..
@@ -376,7 +392,8 @@ impl Msg {
             | Self::DoneEpicsLoaded { .. }
             | Self::ProgressCounted { .. }
             | Self::EpicRead { .. }
-            | Self::ChildrenLoaded { .. } => self
+            | Self::ChildrenLoaded { .. }
+            | Self::NewEpicRead { .. } => self
                 .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -409,6 +426,7 @@ impl Msg {
             | Self::PicksLoaded { .. }
             | Self::LandingLoaded { .. }
             | Self::IssueCreated { .. }
+            | Self::EpicTypesRead { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -535,6 +553,11 @@ pub enum Cmd {
         generation: u64,
         issue: NewIssue,
     },
+    ReadNewEpic {
+        epoch: u64,
+        project: String,
+        key: String,
+    },
     LoadEpics {
         epoch: u64,
         project: String,
@@ -597,7 +620,8 @@ impl Cmd {
             | Self::LoadDoneEpics { .. }
             | Self::CountProgress { .. }
             | Self::ReadEpic { .. }
-            | Self::LoadChildren { .. } => true,
+            | Self::LoadChildren { .. }
+            | Self::ReadNewEpic { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -661,6 +685,9 @@ pub struct AppModel {
     epic_memories: HashMap<String, EpicsMemory>,
     epic_highlight: Option<String>,
     epic_pane: Option<EpicPane>,
+    epic_kinds: HashMap<String, Option<IssueType>>,
+    held_epics: HashMap<String, Vec<IssueRow>>,
+    create_return: Option<CreateReturn>,
     nav: Option<Navigation>,
     left: LeftSaves,
     filters: Filters,
@@ -710,6 +737,9 @@ impl AppModel {
             epic_memories: HashMap::new(),
             epic_highlight: None,
             epic_pane: None,
+            epic_kinds: HashMap::new(),
+            held_epics: HashMap::new(),
+            create_return: None,
             nav: None,
             left: LeftSaves::default(),
             filters: Filters::default(),
@@ -840,7 +870,9 @@ impl AppModel {
             | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
             | Msg::EpicRead { .. }
-            | Msg::ChildrenLoaded { .. }) => self.epics_answered(epic),
+            | Msg::ChildrenLoaded { .. }
+            | Msg::EpicTypesRead { .. }
+            | Msg::NewEpicRead { .. }) => self.epics_answered(epic),
         }
     }
 
@@ -969,6 +1001,9 @@ impl AppModel {
         self.epic_memories.clear();
         self.epic_highlight = None;
         self.epic_pane = None;
+        self.epic_kinds.clear();
+        self.held_epics.clear();
+        self.create_return = None;
         self.nav = None;
     }
 
@@ -1255,7 +1290,9 @@ impl AppModel {
             | Intent::RetryEpicProgress
             | Intent::SelectEpic { .. }
             | Intent::RetryEpic
-            | Intent::RetryEpicChildren) => self.epics_intent(intent),
+            | Intent::RetryEpicChildren
+            | Intent::OpenEpicCreate { .. }
+            | Intent::OpenCreatedEpic { .. }) => self.epics_intent(intent),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
             Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
             Intent::OpenChild { key } => self.open_child(&key),
@@ -1881,6 +1918,7 @@ impl AppModel {
             epics,
             epic_pane,
             create: self.create.as_ref().map(Self::create_view),
+            create_return: self.create_return.clone(),
             signing_out: self.signing_out,
             nav,
         }

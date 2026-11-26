@@ -13,8 +13,8 @@ use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
     ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, MainView,
-    MessageKind, OpenedBy, PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen,
-    Tab, TitleControl, ViewKind,
+    MessageKind, NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView, Pill, PillList,
+    ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -591,6 +591,10 @@ impl Shell {
                 .map(|main| EpicKeys {
                     pane_open: main.nav.is_some(),
                     nav_open: self.epics.nav_open(),
+                    new_epic: main
+                        .epics
+                        .as_ref()
+                        .is_some_and(|epics| epics.new_epic == NewEpic::Enabled),
                 }),
             create: self.create().cloned(),
             filters_enabled: !self.pane_focus.covers_list()
@@ -1020,11 +1024,11 @@ impl Shell {
                             ),
                         );
                     }
-                    if let Some(key) = &message.open {
-                        line = line.child(button("message-open", strings::OPEN).on_click(send(
-                            &self.handle,
-                            Intent::OpenCreated { key: key.clone() },
-                        )));
+                    if let Some(opens) = &message.open {
+                        line = line.child(
+                            button("message-open", strings::OPEN)
+                                .on_click(send(&self.handle, open_intent(opens))),
+                        );
                     }
                     if message.dismiss {
                         line = line.child(
@@ -1350,6 +1354,16 @@ impl EditorKeys {
     }
 }
 
+fn open_intent(opens: &Opens) -> Intent {
+    match opens {
+        Opens::Issue(key) => Intent::OpenCreated { key: key.clone() },
+        Opens::Epic { project, key } => Intent::OpenCreatedEpic {
+            project: project.clone(),
+            key: key.clone(),
+        },
+    }
+}
+
 fn focus_within(prefix: &str, window: &Window) -> bool {
     a11y::focused_id(window).is_some_and(|id| {
         id.strip_prefix(prefix)
@@ -1407,6 +1421,7 @@ impl PaneKeys {
 struct EpicKeys {
     pane_open: bool,
     nav_open: bool,
+    new_epic: bool,
 }
 
 struct InlineKeys {
@@ -1496,6 +1511,17 @@ impl Keys {
         cx: &mut gpui::App,
     ) {
         if epics.pane_open && self.scroll_epic_pane(keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if keystroke.key == "c"
+            && epics.new_epic
+            && self.pane != PaneKeys::Listing
+            && !self.status_focus.contains_focused(window, cx)
+        {
+            self.handle.send(Intent::OpenEpicCreate {
+                opener: a11y::focused_id(window),
+            });
             cx.stop_propagation();
             return;
         }

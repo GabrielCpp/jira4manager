@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::copy::{CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, MOVE_TOAST_TIME};
-use crate::snapshot::{MessageKind, MessageView};
+use crate::snapshot::{MessageKind, MessageView, Opens};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastClass {
@@ -48,8 +48,23 @@ impl Toast {
 
     #[must_use]
     pub fn created(text: impl Into<String>, key: &str) -> Self {
+        Self::opening(text, Opens::Issue(key.to_owned()))
+    }
+
+    #[must_use]
+    pub fn created_epic(text: impl Into<String>, project: &str, key: &str) -> Self {
+        Self::opening(
+            text,
+            Opens::Epic {
+                project: project.to_owned(),
+                key: key.to_owned(),
+            },
+        )
+    }
+
+    fn opening(text: impl Into<String>, opens: Opens) -> Self {
         let mut toast = Self::plain(text, MessageKind::Confirmation);
-        toast.view.open = Some(key.to_owned());
+        toast.view.open = Some(opens);
         toast.duration = CREATE_TOAST_TIME;
         toast
     }
@@ -137,7 +152,7 @@ mod tests {
 
     use super::{Messages, Toast};
     use crate::copy::FAILURE_TIME;
-    use crate::snapshot::MessageKind;
+    use crate::snapshot::{MessageKind, Opens};
 
     fn failure(text: &str) -> Toast {
         Toast::dismissable(text, Duration::from_secs(4))
@@ -167,14 +182,17 @@ mod tests {
             .post(Toast::created("Created CASE-12.", "CASE-12"))
             .unwrap();
         let view = messages.view().unwrap();
-        assert_eq!(view.open.as_deref(), Some("CASE-12"));
+        assert_eq!(view.open, Some(Opens::Issue("CASE-12".to_owned())));
         assert!(!view.dismiss);
         assert_eq!(duration, Duration::from_secs(4));
         let (second, _) = messages
             .post(Toast::created("Created CASE-13.", "CASE-13"))
             .unwrap();
         assert_eq!(messages.expire(generation), None);
-        assert_eq!(messages.view().unwrap().open.as_deref(), Some("CASE-13"));
+        assert_eq!(
+            messages.view().unwrap().open,
+            Some(Opens::Issue("CASE-13".to_owned()))
+        );
         assert_eq!(messages.expire(second), None);
         assert!(messages.view().is_none());
     }

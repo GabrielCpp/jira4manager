@@ -46,10 +46,10 @@ pub fn lacks_levels(creatable: &[IssueType]) -> bool {
 }
 
 #[must_use]
-pub fn levelled_epic_type_ids(
+pub fn levelled_epic_types(
     creatable: &[IssueType],
     levels: Option<&[IssueType]>,
-) -> Vec<String> {
+) -> Vec<IssueType> {
     creatable
         .iter()
         .filter(|kind| {
@@ -60,7 +60,18 @@ pub fn levelled_epic_type_ids(
                     .hierarchy_level
             }) == Some(1)
         })
-        .map(|kind| kind.id.clone())
+        .cloned()
+        .collect()
+}
+
+#[must_use]
+pub fn levelled_epic_type_ids(
+    creatable: &[IssueType],
+    levels: Option<&[IssueType]>,
+) -> Vec<String> {
+    levelled_epic_types(creatable, levels)
+        .into_iter()
+        .map(|kind| kind.id)
         .collect()
 }
 

@@ -46,7 +46,20 @@ pub struct MessageView {
     pub kind: MessageKind,
     pub browse: Option<String>,
     pub dismiss: bool,
-    pub open: Option<String>,
+    pub open: Option<Opens>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    Issue(String),
+    Epic { project: String, key: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateReturn {
+    pub serial: u64,
+    pub opener: Option<String>,
+    pub created: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -78,6 +91,7 @@ pub struct MainView {
     pub epics: Option<EpicsView>,
     pub epic_pane: Option<EpicPaneView>,
     pub create: Option<CreateView>,
+    pub create_return: Option<CreateReturn>,
     pub signing_out: bool,
     pub nav: Option<NavView>,
 }
@@ -101,6 +115,8 @@ pub struct TypeOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateView {
     pub revision: u64,
+    pub heading: String,
+    pub outcome: Option<String>,
     pub project_key: String,
     pub project_name: String,
     pub line: String,
@@ -431,9 +447,17 @@ pub struct GroupView {
 pub struct EpicsView {
     pub project_key: String,
     pub project_name: String,
+    pub new_epic: NewEpic,
     pub show_done: ToggleView,
     pub count: Option<String>,
     pub content: EpicsContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewEpic {
+    Absent,
+    Disabled,
+    Enabled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -834,6 +858,9 @@ pub enum Intent {
     },
     DismissMessage,
     OpenCreate,
+    OpenEpicCreate {
+        opener: Option<String>,
+    },
     CloseCreate,
     ChooseCreateType {
         id: String,
@@ -909,6 +936,10 @@ pub enum Intent {
     OpenCreated {
         key: String,
     },
+    OpenCreatedEpic {
+        project: String,
+        key: String,
+    },
     SignOut,
 }
 
@@ -926,6 +957,8 @@ mod tests {
             revision: 1,
             project_key: "A".to_owned(),
             project_name: "A".to_owned(),
+            heading: "A › New issue".to_owned(),
+            outcome: None,
             line: "A".to_owned(),
             types: ids
                 .iter()

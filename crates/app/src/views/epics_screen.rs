@@ -1,5 +1,5 @@
 use gpui::{Context, FocusHandle, ListAlignment, ListState, Pixels, Window, point, px};
-use j4m_core::snapshot::{MainView, ViewKind};
+use j4m_core::snapshot::{CreateReturn, MainView, ViewKind};
 
 use crate::a11y;
 use crate::views::description::Reveal;
@@ -31,6 +31,28 @@ fn selected_row(main: &MainView) -> Option<(String, usize)> {
     main.epics.as_ref().and_then(epics_list::selected)
 }
 
+struct AfterCreate {
+    opener: Option<String>,
+    created: Option<String>,
+    fresh: bool,
+    tries: u8,
+}
+
+fn returned<'a>(before: Option<&MainView>, after: &'a MainView) -> Option<&'a CreateReturn> {
+    let seen = before
+        .and_then(|before| before.create_return.as_ref())
+        .map(|held| held.serial);
+    after.create_return.as_ref().filter(|held| {
+        Some(held.serial) != seen && (held.opener.is_some() || held.created.is_some())
+    })
+}
+
+fn row_at(main: &MainView, key: &str) -> Option<usize> {
+    main.epics
+        .as_ref()
+        .and_then(|epics| epics_list::row_index(epics, key))
+}
+
 pub struct EpicsScreen {
     pub rows: ListState,
     pub pane_focus: FocusHandle,
@@ -42,6 +64,7 @@ pub struct EpicsScreen {
     pane_key: Option<String>,
     returning: Option<(String, u8)>,
     held: Option<String>,
+    after_create: Option<AfterCreate>,
 }
 
 impl EpicsScreen {
@@ -58,6 +81,7 @@ impl EpicsScreen {
             pane_key: None,
             returning: None,
             held: None,
+            after_create: None,
         }
     }
 
@@ -115,9 +139,24 @@ impl EpicsScreen {
             self.close_nav();
             self.returning = None;
             self.held = None;
+            self.after_create = None;
             return;
         };
         self.held = held;
+        let left = before.is_some_and(|before| {
+            before.view != after.view || shown_project(before) != shown_project(after)
+        });
+        if left || after.create.is_some() {
+            self.after_create = None;
+        }
+        if let Some(back) = returned(before, after) {
+            self.after_create = Some(AfterCreate {
+                opener: back.opener.clone(),
+                created: back.created.clone(),
+                fresh: true,
+                tries: FOCUS_TRIES,
+            });
+        }
         let closed = before.is_some_and(|before| {
             before.nav.is_some()
                 && after.nav.is_none()
@@ -140,11 +179,68 @@ impl EpicsScreen {
 
     #[must_use]
     pub fn needs_focus(&self, main: &MainView, narrow: bool) -> bool {
+        let create_due = self.after_create.as_ref().is_some_and(|due| {
+            due.fresh
+                || due
+                    .created
+                    .as_ref()
+                    .is_some_and(|key| row_at(main, key).is_some())
+        });
         main.view == ViewKind::Epics
             && (self.nav_due
                 || self.returning.is_some()
                 || self.held.is_some()
+                || create_due
                 || (narrow && main.nav.is_some()))
+    }
+
+    fn settle_after_create<T: 'static>(
+        &mut self,
+        main: &MainView,
+        homes: &Homes,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> bool {
+        let Some(mut due) = self.after_create.take() else {
+            return false;
+        };
+        let fresh = std::mem::take(&mut due.fresh);
+        if fresh
+            && !due
+                .opener
+                .as_deref()
+                .is_some_and(|id| a11y::focus(id, window, cx))
+        {
+            window.focus(&homes.list, cx);
+        }
+        let Some(key) = due.created.clone() else {
+            return fresh;
+        };
+        let Some(at) = row_at(main, &key) else {
+            self.after_create = Some(due);
+            return fresh;
+        };
+        if due
+            .opener
+            .as_deref()
+            .is_some_and(|id| a11y::drawn(id, window))
+        {
+            return fresh;
+        }
+        let control = epics_list::row_id(&key);
+        if let Some(tries) = return_to(
+            &self.rows,
+            &control,
+            Some(at),
+            due.tries,
+            &homes.list,
+            window,
+            cx,
+        ) {
+            due.tries = tries;
+            self.after_create = Some(due);
+        }
+        true
     }
 
     pub fn settle_focus<T: 'static>(
@@ -161,6 +257,9 @@ impl EpicsScreen {
             a11y::focus(&sidebar::view_id(project, main.view), window, cx);
         }
         let held = self.held.take();
+        if self.settle_after_create(main, homes, window, cx) {
+            return;
+        }
         if let Some((key, tries)) = self.returning.take() {
             let at = selected_row(main).map(|(_, at)| at);
             let control = epics_list::row_id(&key);

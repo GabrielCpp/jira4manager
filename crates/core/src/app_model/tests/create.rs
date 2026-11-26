@@ -7,7 +7,7 @@ use super::{
 };
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
 use crate::copy;
-use crate::snapshot::{CreateView, FieldRow, Intent, Screen};
+use crate::snapshot::{CreateView, FieldRow, Intent, Opens, Screen};
 use crate::test_rows::create_field;
 
 fn level(id: &str, name: &str, level: Option<i32>, subtask: bool) -> IssueType {
@@ -226,7 +226,7 @@ pub(super) fn creates(cmds: &[Cmd]) -> usize {
         .count()
 }
 
-pub(super) fn toast(model: &AppModel) -> Option<(String, Option<String>, bool)> {
+pub(super) fn toast(model: &AppModel) -> Option<(String, Option<Opens>, bool)> {
     model
         .snapshot()
         .message
@@ -763,7 +763,11 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
     assert_eq!(added.priority, None);
     assert_eq!(
         toast(&model),
-        Some(("Created A-9.".to_string(), Some("A-9".to_string()), false))
+        Some((
+            "Created A-9.".to_string(),
+            Some(Opens::Issue("A-9".to_string())),
+            false
+        ))
     );
 }
 
@@ -1059,7 +1063,10 @@ fn a_second_toast_replaces_the_first_and_the_first_timer_no_longer_clears_it() {
     model.update(Msg::Timer {
         generation: first_timer,
     });
-    assert_eq!(toast(&model).unwrap().1.as_deref(), Some("A-9"));
+    assert_eq!(
+        toast(&model).unwrap().1,
+        Some(Opens::Issue("A-9".to_string()))
+    );
     model.update(Msg::Timer {
         generation: second_timer,
     });

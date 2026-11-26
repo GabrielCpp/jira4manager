@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_flex};
 use j4m_core::snapshot::CreateView;
-use j4m_core::{CoreHandle, Intent, copy};
+use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::strings;
@@ -178,6 +178,9 @@ fn body(
     if let Some(error) = &view.error {
         column = column.child(failure("create-error", error, cx));
     }
+    if let Some(outcome) = &view.outcome {
+        column = column.child(note("create-outcome", Role::Status, outcome));
+    }
     column.into_any_element()
 }
 
@@ -202,7 +205,9 @@ fn footer(view: &CreateView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElem
             .on_click(send(handle, Intent::CloseCreate)),
     );
     if view.none.is_none() {
-        let action = if view.browser() {
+        let action = if view.busy() {
+            button("create-submit", strings::CREATING)
+        } else if view.browser() {
             button("create-submit", strings::CREATE_IN_BROWSER)
         } else {
             button("create-submit", strings::CREATE).shortcut(strings::CTRL_ENTER)
@@ -224,8 +229,7 @@ pub fn render(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
-    let title = format!("{} › {}", view.project_name, copy::NEW_ISSUE);
-    let card = region("create-dialog", &title, Role::Dialog)
+    let card = region("create-dialog", &view.heading, Role::Dialog)
         .flex()
         .flex_col()
         .w(px(680.))
@@ -238,7 +242,7 @@ pub fn render(
         .bg(cx.theme().background)
         .text_color(cx.theme().foreground)
         .shadow_lg()
-        .child(note("create-title", Role::Heading, &title).text_lg())
+        .child(note("create-title", Role::Heading, &view.heading).text_lg())
         .child(body(view, controls, handle, cx))
         .child(footer(view, handle, cx))
         .focus_trap("create-trap", controls.focus);

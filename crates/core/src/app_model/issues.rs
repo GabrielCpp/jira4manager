@@ -997,14 +997,14 @@ impl AppModel {
                     .unwrap_or_else(|| parent.key.clone()),
             }),
             assignee: assignee_of(row),
-            age: self.age_of(row),
+            age: self.age_of(row, copy::age),
         }
     }
 
-    pub(super) fn age_of(&self, row: &IssueRow) -> String {
+    pub(super) fn age_of(&self, row: &IssueRow, wording: fn(i64, i64) -> String) -> String {
         row.fields
             .updated_at()
-            .map_or_else(String::new, |updated| copy::age(updated, self.now))
+            .map_or_else(String::new, |updated| wording(updated, self.now))
     }
 }
 
