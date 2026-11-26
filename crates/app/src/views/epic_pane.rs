@@ -208,7 +208,7 @@ fn children(
             if let Some(progress) = progress {
                 let look = Look {
                     selected: false,
-                    counted_text: !controls.narrow,
+                    counted_text: true,
                     text: cx.theme().muted_foreground,
                     text_width: None,
                 };

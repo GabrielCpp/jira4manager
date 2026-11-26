@@ -525,7 +525,7 @@ fn at_860_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppCon
     assert_eq!(ui.label("epic-pane-back"), copy::BACK_TO_EPICS);
     assert_eq!(ui.node("epic-pane-back").role, Role::Button);
     some(ui.find("epic-children-progress"));
-    none(ui.find("epic-children-progress-text"));
+    some(ui.find("epic-children-progress-text"));
     assert_named(&mut ui);
 
     ui.click("epic-pane-back");
@@ -550,6 +550,29 @@ fn at_860_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppCon
     assert!(ui.has("epic-children-progress-text"));
     some(ui.epic_rows());
     assert!(ui.bounds("epic-pane").size.width < gpui::px(861.));
+}
+
+#[gpui::test]
+fn the_child_issues_bar_keeps_the_rows_count_at_every_width(cx: &mut TestAppContext) {
+    let (fake, epics) = case_world();
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.resize(1600., 800.);
+    let counted = ui.label(&format!("{}-progress-text", row(&epics.with_children)));
+    open_epic(&mut ui, &epics.with_children);
+
+    for width in [390., 480., 700., 860., 861., 1100., 1600.] {
+        ui.resize(width, 800.);
+        assert_eq!(ui.label("epic-children-progress-text"), counted, "{width}");
+        let pane = ui.bounds("epic-pane");
+        for id in [
+            "epic-children-progress-track",
+            "epic-children-progress-text",
+        ] {
+            let drawn = ui.bounds(id);
+            assert!(drawn.size.width > gpui::px(0.), "{id} at {width}");
+            assert_inside(&mut ui, id, pane.left(), pane.right(), width);
+        }
+    }
 }
 
 #[gpui::test]
