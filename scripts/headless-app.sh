@@ -563,6 +563,10 @@ if missing:
   shows epics-new-epic epic-CASE-9
   timeout 20 "${xdo[@]}" key c
   shows create-dialog create-fields
+  timeout 20 "${xdo[@]}" key ctrl+Return
+  shows create-error
+  sleep 1
+  shot 02o7r-new-epic-required
   timeout 20 "${xdo[@]}" type --delay 20 "Smoke epic"
   sleep 1
   shot 02o7a-new-epic-dialog
