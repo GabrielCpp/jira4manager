@@ -822,3 +822,82 @@ fn back_by_keyboard_returns_focus_to_the_chip(cx: &mut TestAppContext) {
         focus_is(&mut open.ui, &chip);
     }
 }
+
+#[gpui::test]
+fn a_pane_that_covers_the_list_keeps_the_keyboard(cx: &mut TestAppContext) {
+    for way in ["title", "description", "slash", "widened list"] {
+        let mut open = open(cx);
+        if way == "widened list" {
+            open.open_epic();
+            open.ui.tab_to("issue-list");
+            open.ui.resize(700., 800.);
+            open.ui.settle();
+            focus_is(&mut open.ui, "epic-pane");
+        } else {
+            open.ui.resize(700., 800.);
+            open.open_child();
+            match way {
+                "title" => {
+                    open.ui.click("pane-title");
+                    open.ui.press("escape");
+                }
+                "description" => {
+                    open.ui.open_editor("description");
+                    open.ui.press("escape");
+                }
+                _ => open.ui.press("/"),
+            }
+            focus_is(&mut open.ui, "pane-header");
+        }
+
+        open.ui.press("tab");
+        assert!(open.ui.focused_id().is_some(), "{way}");
+        open.ui.press("escape");
+
+        closed(&mut open.ui);
+        assert!(open.ui.focused_id().is_some(), "{way}");
+    }
+}
+
+#[gpui::test]
+fn a_row_opened_by_key_over_a_pane_takes_the_focus_it_held(cx: &mut TestAppContext) {
+    for from_a_child_row in [false, true] {
+        let mut open = open(cx);
+        open.open_epic();
+        if from_a_child_row {
+            let row = open.child_row();
+            open.ui.tab_to(&row);
+        } else {
+            focus_is(&mut open.ui, "epic-pane-header");
+        }
+
+        open.ui.press("j");
+
+        some(open.ui.find("issue-pane"));
+        focus_is(&mut open.ui, "pane-header");
+        open.ui.press("escape");
+        closed(&mut open.ui);
+        assert!(open.ui.focused_id().is_some(), "{from_a_child_row}");
+    }
+}
+
+#[gpui::test]
+fn a_child_retry_in_issues_keeps_focus_in_the_pane(cx: &mut TestAppContext) {
+    for width in [1280., 700.] {
+        let mut open = open_with(cx, |fake, _| fake.refuse_next(Call::SearchChildren, 503));
+        open.ui.resize(width, 800.);
+        open.open_epic();
+        open.ui.tab_to("epic-children-retry");
+        let held = open.fake.hold_on(Call::SearchChildren, "CASE");
+
+        open.ui.activate("enter");
+
+        some(open.ui.find("epic-children-loading"));
+        focus_is(&mut open.ui, "epic-pane");
+        held.release();
+        let row = open.child_row();
+        open.ui.await_has(&row);
+        open.ui.settle();
+        focus_is(&mut open.ui, "epic-pane");
+    }
+}

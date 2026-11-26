@@ -33,7 +33,7 @@ use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::option_list;
-use crate::views::pane_focus::PaneFocus;
+use crate::views::pane_focus::{Homes, PaneFocus};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
@@ -593,7 +593,8 @@ impl Shell {
                     nav_open: self.epics.nav_open(),
                 }),
             create: self.create().cloned(),
-            filters_enabled: self.filters().is_some_and(|filters| filters.enabled),
+            filters_enabled: !self.pane_focus.covers_list()
+                && self.filters().is_some_and(|filters| filters.enabled),
             tip_shown: self.count_tip.shown(),
         };
         (pastes, keys)
@@ -799,19 +800,27 @@ impl Shell {
         }
     }
 
+    fn homes(&self) -> Homes {
+        Homes {
+            root: self.focus.clone(),
+            list: self.list_focus.clone(),
+            epic: self.epics.pane_focus.clone(),
+        }
+    }
+
     fn settle_epics_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let width = window.viewport_size().width;
+        let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
             let narrow = epics_screen::is_narrow(main, width);
-            self.epics
-                .settle_focus(main, narrow, &self.list_focus, window, cx);
+            self.epics.settle_focus(main, narrow, &homes, window, cx);
         }
     }
 
     fn settle_pane_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
-            self.pane_focus
-                .settle(main, &self.rows, &self.list_focus, window, cx);
+            self.pane_focus.settle(main, &self.rows, &homes, window, cx);
         }
     }
 
@@ -890,9 +899,9 @@ impl Shell {
         let held = a11y::focused_id(window);
         let before = std::mem::replace(&mut self.snapshot, snapshot);
         self.epics
-            .apply(main_of(&before), main_of(&self.snapshot), held);
+            .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         self.pane_focus
-            .apply(main_of(&before), main_of(&self.snapshot));
+            .apply(main_of(&before), main_of(&self.snapshot), held);
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1757,9 +1766,8 @@ impl Render for Shell {
         let pane_reveal_after_frame = self
             .pane_open()
             .then(|| after_prepaint(&shell, Shell::reveal_focused_control));
-        let pane_focus_after_frame = self
-            .pane_focus
-            .is_due()
+        let pane_focus_after_frame = main_of(&self.snapshot)
+            .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
         let epics_focus_after_frame = main_of(&self.snapshot)
             .is_some_and(|main| self.epics.needs_focus(main, narrow))

@@ -9,6 +9,43 @@ const SWAPS: [(&str, &str); 2] = [
     ("pane-close", "pane-back"),
     ("epic-pane-close", "epic-pane-back"),
 ];
+const PANE_PREFIXES: [&str; 5] = [
+    "epic-pane",
+    "epic-child-",
+    "epic-children",
+    "epic-description",
+    "pane-",
+];
+
+pub struct Homes {
+    pub root: FocusHandle,
+    pub list: FocusHandle,
+    pub epic: FocusHandle,
+}
+
+pub fn keep_focus<T: 'static>(
+    main: &MainView,
+    list_covered: bool,
+    held: Option<&str>,
+    homes: &Homes,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    if !homes.root.is_focused(window) && homes.root.contains_focused(window, cx) {
+        return;
+    }
+    let left_the_pane =
+        held.is_some_and(|held| PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)));
+    if main.nav.is_some() && (list_covered || left_the_pane) {
+        if main.pane.is_some() {
+            a11y::focus("pane-header", window, cx);
+        } else {
+            window.focus(&homes.epic, cx);
+        }
+    } else if held.is_some() {
+        window.focus(&homes.list, cx);
+    }
+}
 
 pub fn return_to<T: 'static>(
     rows: &ListState,
@@ -69,10 +106,17 @@ fn stayed_in_issues(before: &MainView, after: &MainView) -> bool {
 pub struct PaneFocus {
     due: Option<Due>,
     filled: Option<bool>,
+    held: Option<String>,
 }
 
 impl PaneFocus {
-    pub fn apply(&mut self, before: Option<&MainView>, after: Option<&MainView>) {
+    pub fn apply(
+        &mut self,
+        before: Option<&MainView>,
+        after: Option<&MainView>,
+        focused: Option<String>,
+    ) {
+        self.held = focused;
         let Some(after) = after else {
             self.due = None;
             return;
@@ -126,18 +170,25 @@ impl PaneFocus {
     }
 
     #[must_use]
-    pub fn is_due(&self) -> bool {
+    pub fn covers_list(&self) -> bool {
+        self.filled == Some(true)
+    }
+
+    #[must_use]
+    pub fn needs_focus(&self, main: &MainView) -> bool {
         self.due.is_some()
+            || (main.view == ViewKind::Issues && (self.held.is_some() || self.covers_list()))
     }
 
     pub fn settle<T: 'static>(
         &mut self,
         main: &MainView,
         rows: &ListState,
-        list_focus: &FocusHandle,
+        homes: &Homes,
         window: &mut Window,
         cx: &mut Context<T>,
     ) {
+        let held = self.held.take();
         match self.due.take() {
             Some(Due::Control(id)) => {
                 a11y::focus(id, window, cx);
@@ -147,10 +198,14 @@ impl PaneFocus {
                     .issues
                     .as_ref()
                     .and_then(|issues| issues_list::row_index(issues, &row));
-                self.due = return_to(rows, &id, at, tries, list_focus, window, cx)
+                self.due = return_to(rows, &id, at, tries, &homes.list, window, cx)
                     .map(|tries| Due::Origin { id, row, tries });
             }
             None => {}
+        }
+        if self.due.is_none() && main.view == ViewKind::Issues {
+            let covered = self.covers_list();
+            keep_focus(main, covered, held.as_deref(), homes, window, cx);
         }
     }
 }

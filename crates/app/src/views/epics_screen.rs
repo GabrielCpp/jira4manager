@@ -4,19 +4,11 @@ use j4m_core::snapshot::{MainView, ViewKind};
 use crate::a11y;
 use crate::views::description::Reveal;
 use crate::views::header::MENU_ID;
-use crate::views::pane_focus::{FOCUS_TRIES, return_to};
+use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
 use crate::views::{epics_list, issues_list, sidebar};
 
 pub const NARROW_MAX: f32 = 860.;
 const LINE_STEP: f32 = 40.;
-const PANE_PREFIXES: [&str; 5] = [
-    "epic-pane",
-    "epic-child-",
-    "epic-children",
-    "epic-description",
-    "pane-",
-];
-
 #[must_use]
 pub fn is_narrow(main: &MainView, width: Pixels) -> bool {
     main.view == ViewKind::Epics && width <= px(NARROW_MAX)
@@ -159,7 +151,7 @@ impl EpicsScreen {
         &mut self,
         main: &MainView,
         narrow: bool,
-        list_focus: &FocusHandle,
+        homes: &Homes,
         window: &mut Window,
         cx: &mut Context<T>,
     ) {
@@ -172,36 +164,10 @@ impl EpicsScreen {
         if let Some((key, tries)) = self.returning.take() {
             let at = selected_row(main).map(|(_, at)| at);
             let control = epics_list::row_id(&key);
-            self.returning = return_to(&self.rows, &control, at, tries, list_focus, window, cx)
+            self.returning = return_to(&self.rows, &control, at, tries, &homes.list, window, cx)
                 .map(|tries| (key, tries));
             return;
         }
-        if a11y::focused_id(window).is_some() || self.pane_focus.is_focused(window) {
-            return;
-        }
-        let pane_open = main.nav.is_some();
-        if narrow && pane_open {
-            self.focus_pane(main, window, cx);
-            return;
-        }
-        let Some(held) = held else {
-            return;
-        };
-        if list_focus.is_focused(window) {
-            return;
-        }
-        if pane_open && PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)) {
-            self.focus_pane(main, window, cx);
-        } else {
-            window.focus(list_focus, cx);
-        }
-    }
-
-    fn focus_pane(&self, main: &MainView, window: &mut Window, cx: &mut gpui::App) {
-        if main.pane.is_some() {
-            a11y::focus("pane-header", window, cx);
-        } else {
-            window.focus(&self.pane_focus, cx);
-        }
+        keep_focus(main, narrow, held.as_deref(), homes, window, cx);
     }
 }
