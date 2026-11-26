@@ -37,9 +37,29 @@ pub(crate) fn contains_needle(haystack: &str, needle: &str) -> bool {
 
 #[must_use]
 pub fn epic_type_ids(types: &[IssueType]) -> Vec<String> {
-    types
+    levelled_epic_type_ids(types, None)
+}
+
+#[must_use]
+pub fn lacks_levels(creatable: &[IssueType]) -> bool {
+    creatable.iter().any(|kind| kind.hierarchy_level.is_none())
+}
+
+#[must_use]
+pub fn levelled_epic_type_ids(
+    creatable: &[IssueType],
+    levels: Option<&[IssueType]>,
+) -> Vec<String> {
+    creatable
         .iter()
-        .filter(|kind| kind.hierarchy_level == Some(1))
+        .filter(|kind| {
+            kind.hierarchy_level.or_else(|| {
+                levels?
+                    .iter()
+                    .find(|known| known.id == kind.id)?
+                    .hierarchy_level
+            }) == Some(1)
+        })
         .map(|kind| kind.id.clone())
         .collect()
 }
@@ -410,6 +430,50 @@ mod tests {
                 false
             ),
             "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    fn named(id: &str, name: &str, level: Option<i32>) -> IssueType {
+        IssueType {
+            id: id.to_string(),
+            name: name.to_string(),
+            hierarchy_level: level,
+            subtask: false,
+        }
+    }
+
+    #[test]
+    fn the_epic_types_follow_the_level_and_never_the_name() {
+        let creatable = vec![
+            named("1", "Epic", Some(0)),
+            named("2", "Initiative", Some(1)),
+            named("3", "Saga", Some(1)),
+        ];
+
+        assert_eq!(levelled_epic_type_ids(&creatable, None), ["2", "3"]);
+        assert!(!lacks_levels(&creatable));
+    }
+
+    #[test]
+    fn a_type_with_no_level_takes_the_level_of_its_id_in_the_project_types() {
+        let creatable = vec![
+            named("1", "Task", None),
+            named("2", "Saga", None),
+            named("3", "Absent", None),
+            named("4", "Own", Some(0)),
+        ];
+        let levels = vec![
+            named("1", "Task", Some(0)),
+            named("2", "Saga", Some(1)),
+            named("4", "Own", Some(1)),
+            named("9", "Cannot create", Some(1)),
+        ];
+
+        assert!(lacks_levels(&creatable));
+        assert_eq!(levelled_epic_type_ids(&creatable, Some(&levels)), ["2"]);
+        assert_eq!(
+            levelled_epic_type_ids(&creatable, None),
+            Vec::<String>::new()
         );
     }
 }

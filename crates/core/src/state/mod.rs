@@ -1,6 +1,7 @@
 pub mod content;
 pub mod create;
 pub mod detail;
+pub mod epics;
 pub mod field_kind;
 pub mod field_value;
 pub mod filters;
@@ -12,6 +13,7 @@ pub mod messages;
 pub mod option_list;
 pub mod pick_list;
 pub mod picker;
+pub mod progress;
 pub mod projects;
 pub mod properties;
 pub mod property_edit;

@@ -583,7 +583,7 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
     let header = |model: &AppModel| -> Vec<(String, usize)> {
         groups(model)
             .into_iter()
-            .map(|group| (group.name, group.count))
+            .map(|group| (group.head.name, group.head.count))
             .collect()
     };
     assert_eq!(
@@ -591,7 +591,7 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
         [("In Progress".to_string(), 2), ("To Do".to_string(), 2)]
     );
     model.update(Msg::Intent(Intent::ToggleGroup {
-        id: groups(&model)[0].id.clone(),
+        id: groups(&model)[0].head.id.clone(),
     }));
 
     tick(&mut model, Pill::Label, "backend");
@@ -600,8 +600,8 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
         header(&model),
         [("In Progress".to_string(), 1), ("To Do".to_string(), 1)]
     );
-    assert!(!groups(&model)[0].expanded);
-    assert!(groups(&model)[1].expanded);
+    assert!(!groups(&model)[0].head.expanded);
+    assert!(groups(&model)[1].head.expanded);
 }
 
 #[test]

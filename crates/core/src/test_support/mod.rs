@@ -1,11 +1,13 @@
 mod clock;
 mod content;
+mod epics;
 mod harness;
 mod issues;
 mod stores;
 
 pub use clock::{GatedClock, ManualClock};
 pub use content::content_blocks;
+pub use epics::epics_open;
 pub use harness::{CoreHarness, FakeConnector, HarnessBuilder, start_core};
 pub use issues::{jira_with_open_issues, labelled_world, open_issue_order, requests_of, searches};
 pub use stores::{

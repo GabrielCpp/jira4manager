@@ -81,9 +81,13 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
         out.push(Entry::Banner(message.clone()));
     }
     out.extend(
-        issue_groups::entries(groups)
-            .into_iter()
-            .map(|entry| Entry::Group(Box::new(entry))),
+        issue_groups::entries(
+            groups
+                .iter()
+                .map(|group| (&group.head, group.rows.as_slice())),
+        )
+        .into_iter()
+        .map(|entry| Entry::Group(Box::new(entry))),
     );
     if *loading_more {
         out.push(Entry::More);

@@ -756,7 +756,7 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
     assert!(main(&model).create.is_none());
     assert_eq!(keys(&model), ["A-1", "A-2", "A-9"]);
     let group = &groups(&model)[0];
-    assert_eq!(group.count, 3);
+    assert_eq!(group.head.count, 3);
     let added = group.rows.last().unwrap();
     assert_eq!(added.summary, "Fix login");
     assert_eq!(added.issue_type.as_deref(), Some("Task"));
@@ -834,7 +834,7 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
 
     created(&mut model, generation, "A-9");
 
-    let names: Vec<String> = groups(&model).iter().map(|g| g.name.clone()).collect();
+    let names: Vec<String> = groups(&model).iter().map(|g| g.head.name.clone()).collect();
     assert_eq!(names.len(), 2);
     assert!(names.contains(&"To Do".to_string()));
     assert_eq!(keys(&model).len(), 2);
@@ -843,16 +843,16 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
 #[test]
 fn a_collapsed_group_expands_and_a_missing_group_appears() {
     let mut model = settled(&["A-1"]);
-    let id = groups(&model)[0].id.clone();
+    let id = groups(&model)[0].head.id.clone();
     send(&mut model, Intent::ToggleGroup { id });
-    assert!(!groups(&model)[0].expanded);
+    assert!(!groups(&model)[0].head.expanded);
     let generation = ready(&mut model);
     typed(&mut model, "Fix login", "");
     submit(&mut model);
 
     created(&mut model, generation, "A-9");
 
-    assert!(groups(&model)[0].expanded);
+    assert!(groups(&model)[0].head.expanded);
     assert_eq!(keys(&model), ["A-1", "A-9"]);
 }
 
@@ -867,7 +867,7 @@ fn an_empty_project_gives_way_to_the_group_of_the_first_status() {
     created(&mut model, generation, "A-9");
 
     assert_eq!(keys(&model), ["A-9"]);
-    assert_eq!(groups(&model)[0].name, "To Do");
+    assert_eq!(groups(&model)[0].head.name, "To Do");
 }
 
 #[test]

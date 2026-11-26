@@ -49,12 +49,34 @@ pub struct MessageView {
     pub open: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ViewKind {
+    #[default]
+    Issues,
+    Epics,
+}
+
+impl ViewKind {
+    pub const ALL: [ViewKind; 2] = [ViewKind::Issues, ViewKind::Epics];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Issues => crate::copy::ISSUES,
+            Self::Epics => crate::copy::EPICS,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainView {
+    pub view: ViewKind,
     pub projects: ProjectsView,
     pub header: Option<HeaderView>,
     pub issues: Option<IssuesView>,
     pub pane: Option<PaneView>,
+    pub epics: Option<EpicsView>,
+    pub epic_pane: Option<EpicPaneView>,
     pub create: Option<CreateView>,
     pub signing_out: bool,
 }
@@ -238,6 +260,8 @@ impl CreateView {
 pub struct HeaderView {
     pub key: String,
     pub name: String,
+    pub view: ViewKind,
+    pub sync: Option<Indicator>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -378,13 +402,122 @@ pub enum IssuesState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GroupView {
+pub struct GroupHead {
     pub id: String,
     pub name: String,
     pub category: Category,
     pub count: usize,
+    pub count_label: String,
     pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupView {
+    pub head: GroupHead,
     pub rows: Vec<RowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicsView {
+    pub project_key: String,
+    pub project_name: String,
+    pub show_done: ToggleView,
+    pub count: Option<String>,
+    pub content: EpicsContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpicsContent {
+    Loading,
+    Failed(String),
+    NoType,
+    Empty {
+        heading: String,
+        done: DoneLine,
+    },
+    Groups {
+        groups: Vec<EpicGroupView>,
+        cap_notice: bool,
+        done: DoneLine,
+        progress_failure: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoneLine {
+    None,
+    Loading,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicGroupView {
+    pub head: GroupHead,
+    pub rows: Vec<EpicRowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressView {
+    Loading,
+    Counted {
+        done: usize,
+        in_progress: usize,
+        total: usize,
+        text: String,
+    },
+    NoIssues,
+    CountUnavailable,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicRowView {
+    pub key: String,
+    pub summary: String,
+    pub status: String,
+    pub category: Category,
+    pub progress: ProgressView,
+    pub assignee: Option<String>,
+    pub age: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpicPaneView {
+    pub key: String,
+    pub crumb: CrumbView,
+    pub summary: String,
+    pub body: EpicBody,
+    pub children: ChildrenView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpicBody {
+    Loading,
+    Failed(String),
+    Shown(DescriptionView),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChildrenView {
+    Loading,
+    Failed(String),
+    Empty(String),
+    Listed {
+        progress: Option<ProgressView>,
+        rows: Vec<ChildRowView>,
+        notice: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildRowView {
+    pub key: String,
+    pub issue_type: Option<String>,
+    pub summary: String,
+    pub status: String,
+    pub category: Category,
+    pub assignee: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -564,6 +697,18 @@ pub enum Intent {
     },
     RetryProjects,
     RetryIssues,
+    ShowView {
+        view: ViewKind,
+    },
+    Refresh,
+    RetryEpics,
+    RetryDoneEpics,
+    RetryEpicProgress,
+    SelectEpic {
+        key: String,
+    },
+    RetryEpic,
+    RetryEpicChildren,
     ToggleShowDone,
     ChooseType {
         id: Option<String>,

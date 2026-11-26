@@ -1,0 +1,972 @@
+use adf::DescriptionView;
+use jira_api::{IssueDetail, IssueRow, JiraError};
+use serde_json::Value;
+
+use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, Place};
+use crate::copy;
+use crate::snapshot::{
+    ChildRowView, ChildrenView, CrumbView, DoneLine, EpicBody, EpicGroupView, EpicPaneView,
+    EpicRowView, EpicsContent, EpicsView, GroupHead, Indicator, Intent, ProgressView, ToggleView,
+    ViewKind,
+};
+use crate::state::content::Content;
+use crate::state::detail::DESCRIPTION_ID;
+use crate::state::epics::{
+    Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, PaneRead,
+    RowProgress, TypeSet,
+};
+use crate::state::groups::{Category, Group, epic_groups, shown_keys};
+use crate::state::highlight;
+use crate::state::issues::ShowDone;
+use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
+
+pub(super) fn takes(intent: &Intent) -> bool {
+    matches!(
+        intent,
+        Intent::ToggleShowDone
+            | Intent::ToggleGroup { .. }
+            | Intent::HighlightNext
+            | Intent::HighlightPrevious
+            | Intent::OpenHighlighted
+            | Intent::ClosePane
+            | Intent::OpenCreate
+    )
+}
+
+impl AppModel {
+    pub(super) fn epics_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        match intent {
+            Intent::ShowView { view } => self.show_view(view),
+            Intent::Refresh => self.refresh_epics(),
+            Intent::RetryEpics => self.retry_epics(),
+            Intent::RetryDoneEpics => self.retry_done_epics(),
+            Intent::RetryEpicProgress => self.retry_epic_progress(),
+            Intent::RetryEpic => self.retry_epic(),
+            Intent::RetryEpicChildren => self.retry_epic_children(),
+            Intent::SelectEpic { key } => self.select_epic(&key),
+            Intent::ToggleShowDone => self.toggle_epics_done(),
+            Intent::ToggleGroup { id } => {
+                self.toggle_epic_group(&id);
+                Vec::new()
+            }
+            Intent::HighlightNext => self.move_epic_highlight(true),
+            Intent::HighlightPrevious => self.move_epic_highlight(false),
+            Intent::OpenHighlighted => self.open_epic_highlight(),
+            Intent::ClosePane => {
+                self.epic_pane = None;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn epics_answered(&mut self, answer: Msg) -> Vec<Cmd> {
+        match answer {
+            Msg::EpicsOpened {
+                epoch,
+                project,
+                generation,
+                result,
+            } if self.answers_epics(epoch, &project, generation) => self.epics_opened(result),
+            Msg::DoneEpicsLoaded {
+                epoch,
+                project,
+                generation,
+                result,
+            } if self.answers_epics(epoch, &project, generation) => self.done_epics_loaded(result),
+            Msg::ProgressCounted {
+                epoch,
+                project,
+                generation,
+                serial,
+                result,
+            } if self.answers_epics(epoch, &project, generation) => {
+                self.progress_counted(serial, result)
+            }
+            Msg::EpicRead {
+                epoch,
+                key,
+                generation,
+                result,
+            } => {
+                self.epic_read(epoch, &key, generation, result);
+                Vec::new()
+            }
+            Msg::ChildrenLoaded {
+                epoch,
+                project,
+                key,
+                generation,
+                result,
+            } if self
+                .epics
+                .as_ref()
+                .is_some_and(|load| load.project == project) =>
+            {
+                self.children_loaded(epoch, &key, generation, result);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn show_view(&mut self, view: ViewKind) -> Vec<Cmd> {
+        let Some(project) = self.current.clone().filter(|_| self.view != view) else {
+            return Vec::new();
+        };
+        let mut cmds = Vec::new();
+        match view {
+            ViewKind::Epics => {
+                self.leave_project();
+                self.filters.values.close_list();
+                cmds.extend(self.close_pane());
+                self.highlight = None;
+                self.issues = None;
+                cmds.push(Cmd::StopIssues);
+            }
+            ViewKind::Issues => self.leave_epics(),
+        }
+        self.view = view;
+        cmds.extend(self.open_view(&project));
+        cmds
+    }
+
+    pub(super) fn leave_epics(&mut self) {
+        if let Some(load) = self.epics.take()
+            && let Some(memory) = self.epic_memories.get_mut(&load.project)
+            && !memory.done_loaded
+        {
+            memory.show_done = ShowDone::Off;
+        }
+        self.epic_pane = None;
+        self.epic_highlight = None;
+    }
+
+    pub(super) fn open_epics_view(&mut self, project: &str) -> Vec<Cmd> {
+        let state = match self.epic_memories.get_mut(project) {
+            Some(memory) => {
+                memory.forget_unfinished_progress();
+                let mut activity = Activity::reading();
+                if memory.show_done == ShowDone::Pending {
+                    activity.done = DoneRead::Loading;
+                }
+                EpicsState::Shown(activity)
+            }
+            None => EpicsState::FirstLoad,
+        };
+        self.load_epics(project.to_string(), state)
+    }
+
+    fn load_epics(&mut self, project: String, state: EpicsState) -> Vec<Cmd> {
+        let Some(project_id) = self.project_id(&project) else {
+            return Vec::new();
+        };
+        let generation = self.next_generation();
+        self.epics = Some(EpicsLoad {
+            project: project.clone(),
+            generation,
+            state,
+        });
+        vec![Cmd::LoadEpics {
+            epoch: self.epoch,
+            project,
+            project_id,
+            generation,
+        }]
+    }
+
+    fn retry_epics(&mut self) -> Vec<Cmd> {
+        match &self.epics {
+            Some(EpicsLoad {
+                project,
+                state: EpicsState::Failed(_),
+                ..
+            }) => {
+                let project = project.clone();
+                self.load_epics(project, EpicsState::FirstLoad)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn refresh_epics(&mut self) -> Vec<Cmd> {
+        let Some(load) = &self.epics else {
+            return Vec::new();
+        };
+        let project = load.project.clone();
+        let done_failed = match &load.state {
+            EpicsState::FirstLoad => return Vec::new(),
+            EpicsState::Failed(_) => return self.retry_epics(),
+            EpicsState::Shown(activity) => matches!(activity.done, DoneRead::Failed(_)),
+        };
+        if done_failed
+            && let Some(memory) = self.epic_memories.get_mut(&project)
+            && !memory.done_loaded
+        {
+            memory.show_done = ShowDone::Pending;
+        }
+        let mut cmds = self.open_epics_view(&project);
+        cmds.extend(self.reread_epic_pane());
+        cmds
+    }
+
+    fn reread_epic_pane(&mut self) -> Vec<Cmd> {
+        let open = self.epic_pane.as_ref().is_some_and(|pane| {
+            !matches!(pane.children, Children::Loading) && self.listed_epic(&pane.key).is_some()
+        });
+        if !open {
+            return Vec::new();
+        }
+        let generation = self.next_generation();
+        let Some(pane) = self.epic_pane.as_mut() else {
+            return Vec::new();
+        };
+        pane.generation = generation;
+        pane.rereading = matches!(pane.children, Children::Listed { .. });
+        if !pane.rereading {
+            pane.children = Children::Loading;
+        }
+        let reading = pane.read == PaneRead::Loading;
+        let key = pane.key.clone();
+        let read = reading.then(|| self.read_epic(key.clone(), generation));
+        self.load_children(key, generation)
+            .into_iter()
+            .chain(read)
+            .collect()
+    }
+
+    fn answers_epics(&self, epoch: u64, project: &str, generation: u64) -> bool {
+        self.in_main(epoch)
+            && self
+                .epics
+                .as_ref()
+                .is_some_and(|load| load.project == project && load.generation == generation)
+    }
+
+    fn live_epics(&mut self) -> Option<(&mut Activity, &mut EpicsMemory)> {
+        let load = self.epics.as_mut()?;
+        let memory = self.epic_memories.get_mut(&load.project)?;
+        match &mut load.state {
+            EpicsState::Shown(activity) => Some((activity, memory)),
+            EpicsState::FirstLoad | EpicsState::Failed(_) => None,
+        }
+    }
+
+    fn shown_epics(&self) -> Option<&EpicsMemory> {
+        let load = self.epics.as_ref()?;
+        match load.state {
+            EpicsState::Shown(_) => self.epic_memories.get(&load.project),
+            EpicsState::FirstLoad | EpicsState::Failed(_) => None,
+        }
+    }
+
+    fn listed_epic(&self, key: &str) -> Option<&IssueRow> {
+        self.shown_epics()?.row(key)
+    }
+
+    fn epics_opened(&mut self, result: Result<EpicsOpened, JiraError>) -> Vec<Cmd> {
+        let Some(load) = self.epics.as_mut() else {
+            return Vec::new();
+        };
+        let project = load.project.clone();
+        let opened = match result {
+            Ok(opened) => opened,
+            Err(error) => {
+                let done_waits = match &mut load.state {
+                    EpicsState::Shown(activity) => {
+                        activity.refreshing = false;
+                        activity.failed_since_start = true;
+                        activity.done == DoneRead::Loading
+                    }
+                    EpicsState::FirstLoad | EpicsState::Failed(_) => {
+                        load.state = EpicsState::Failed(copy::issues_failure_line(&error));
+                        return Vec::new();
+                    }
+                };
+                let mut cmds = if done_waits {
+                    self.load_done_epics()
+                } else {
+                    Vec::new()
+                };
+                cmds.extend(self.ask_missing_progress());
+                return cmds;
+            }
+        };
+        let mut activity = match std::mem::replace(&mut load.state, EpicsState::FirstLoad) {
+            EpicsState::Shown(activity) => activity,
+            EpicsState::FirstLoad | EpicsState::Failed(_) => Activity::reading(),
+        };
+        activity.refreshing = false;
+        let mut cmds = match opened {
+            EpicsOpened::NoType => {
+                load.state = EpicsState::Shown(activity);
+                self.epic_memories
+                    .insert(project.clone(), EpicsMemory::new(TypeSet::None));
+                self.epic_pane = None;
+                self.epic_highlight = None;
+                Vec::new()
+            }
+            EpicsOpened::Listed { type_ids, gathered } => {
+                let memory = self
+                    .epic_memories
+                    .entry(project.clone())
+                    .or_insert_with(|| EpicsMemory::new(TypeSet::None));
+                memory.types = TypeSet::Found(type_ids);
+                memory.open = gathered.list;
+                memory.open_capped = gathered.capped;
+                if let Some(pane) = self.epic_pane.as_mut()
+                    && let Some(row) = memory.row(&pane.key)
+                {
+                    pane.summary.clone_from(&row.fields.summary);
+                }
+                let done_wanted = memory.show_done != ShowDone::Off;
+                if done_wanted {
+                    activity.done = DoneRead::Loading;
+                    activity.owes_open = true;
+                }
+                let keys = memory.listed_keys();
+                load.state = EpicsState::Shown(activity);
+                if done_wanted {
+                    self.load_done_epics()
+                } else {
+                    self.ask_progress(keys)
+                }
+            }
+        };
+        cmds.extend(self.persist_choice(&project));
+        cmds
+    }
+
+    fn load_done_epics(&self) -> Vec<Cmd> {
+        let Some(load) = &self.epics else {
+            return Vec::new();
+        };
+        let Some(memory) = self.epic_memories.get(&load.project) else {
+            return Vec::new();
+        };
+        let TypeSet::Found(type_ids) = &memory.types else {
+            return Vec::new();
+        };
+        vec![Cmd::LoadDoneEpics {
+            epoch: self.epoch,
+            project: load.project.clone(),
+            generation: load.generation,
+            type_ids: type_ids.clone(),
+            taken: memory.open.len(),
+        }]
+    }
+
+    fn toggle_epics_done(&mut self) -> Vec<Cmd> {
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        if memory.types == TypeSet::None {
+            return Vec::new();
+        }
+        if memory.show_done != ShowDone::Off {
+            memory.show_done = ShowDone::Off;
+            activity.done = DoneRead::Idle;
+            if !std::mem::take(&mut activity.owes_open) {
+                return Vec::new();
+            }
+            let keys = memory.listed_keys();
+            return self.ask_progress(keys);
+        }
+        let refreshing = activity.refreshing;
+        if memory.done_loaded {
+            memory.show_done = ShowDone::On;
+            return if refreshing {
+                Vec::new()
+            } else {
+                self.ask_missing_progress()
+            };
+        }
+        memory.show_done = ShowDone::Pending;
+        activity.done = DoneRead::Loading;
+        if refreshing {
+            Vec::new()
+        } else {
+            self.load_done_epics()
+        }
+    }
+
+    fn retry_done_epics(&mut self) -> Vec<Cmd> {
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        if !matches!(activity.done, DoneRead::Failed(_)) {
+            return Vec::new();
+        }
+        if !memory.done_loaded {
+            memory.show_done = ShowDone::Pending;
+        }
+        activity.done = DoneRead::Loading;
+        if activity.refreshing {
+            Vec::new()
+        } else {
+            self.load_done_epics()
+        }
+    }
+
+    fn done_epics_loaded(&mut self, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        if activity.done != DoneRead::Loading || memory.show_done == ShowDone::Off {
+            return Vec::new();
+        }
+        memory.show_done = ShowDone::On;
+        let owes_open = std::mem::take(&mut activity.owes_open);
+        let keys = match result {
+            Ok(gathered) => {
+                activity.done = DoneRead::Idle;
+                memory.done = gathered.list;
+                memory.done_capped = gathered.capped;
+                memory.done_loaded = true;
+                let mut keys = memory.listed_keys();
+                if owes_open {
+                    keys
+                } else {
+                    keys.split_off(memory.open.len())
+                }
+            }
+            Err(error) => {
+                activity.done = DoneRead::Failed(copy::issues_failure_line(&error));
+                activity.failed_since_start = true;
+                if owes_open {
+                    memory.listed_keys()
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        self.ask_progress(keys)
+    }
+
+    fn ask_progress(&mut self, mut keys: Vec<String>) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some((project, generation)) = self
+            .epics
+            .as_ref()
+            .map(|load| (load.project.clone(), load.generation))
+        else {
+            return Vec::new();
+        };
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        keys.retain(|key| !activity.counting(key));
+        memory.start_progress(&keys);
+        batches(&keys)
+            .into_iter()
+            .map(|keys| Cmd::CountProgress {
+                epoch,
+                project: project.clone(),
+                generation,
+                serial: activity.start_query(keys.clone()),
+                keys,
+            })
+            .collect()
+    }
+
+    fn ask_missing_progress(&mut self) -> Vec<Cmd> {
+        let Some(memory) = self.shown_epics() else {
+            return Vec::new();
+        };
+        let mut keys = memory.listed_keys();
+        keys.retain(|key| memory.progress_of(key) == RowProgress::Loading);
+        self.ask_progress(keys)
+    }
+
+    fn progress_counted(&mut self, serial: u64, result: Result<Gathered, JiraError>) -> Vec<Cmd> {
+        let Some((activity, memory)) = self.live_epics() else {
+            return Vec::new();
+        };
+        let Some(keys) = activity.running.remove(&serial) else {
+            return Vec::new();
+        };
+        match result {
+            Err(error) => {
+                activity.failed_since_start = true;
+                if memory.fail_progress(&keys) {
+                    activity.failed.push(keys);
+                    activity.failure = Some(copy::issues_failure_line(&error));
+                }
+                Vec::new()
+            }
+            Ok(gathered) if !gathered.capped => {
+                memory.count_progress(tally(gathered.list.rows(), &keys));
+                Vec::new()
+            }
+            Ok(_) if keys.len() > 1 => keys
+                .into_iter()
+                .flat_map(|key| self.ask_progress(vec![key]))
+                .collect(),
+            Ok(_) => {
+                for key in keys {
+                    memory.progress.insert(key, RowProgress::Unavailable);
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn retry_epic_progress(&mut self) -> Vec<Cmd> {
+        let Some((activity, _)) = self.live_epics() else {
+            return Vec::new();
+        };
+        activity.failure = None;
+        std::mem::take(&mut activity.failed)
+            .into_iter()
+            .flat_map(|keys| self.ask_progress(keys))
+            .collect()
+    }
+
+    fn select_epic(&mut self, key: &str) -> Vec<Cmd> {
+        if self.listed_epic(key).is_none() {
+            return Vec::new();
+        }
+        self.epic_highlight = Some(key.to_string());
+        self.open_epic(key)
+    }
+
+    fn open_epic(&mut self, key: &str) -> Vec<Cmd> {
+        if self.epic_pane.as_ref().is_some_and(|pane| pane.key == key) {
+            let mut cmds = self.retry_epic();
+            cmds.extend(self.retry_epic_children());
+            return cmds;
+        }
+        let Some(summary) = self.listed_epic(key).map(|row| row.fields.summary.clone()) else {
+            return Vec::new();
+        };
+        let generation = self.next_generation();
+        self.epic_pane = Some(EpicPane {
+            key: key.to_string(),
+            generation,
+            summary,
+            read: PaneRead::Loading,
+            children: Children::Loading,
+            rereading: false,
+        });
+        std::iter::once(self.read_epic(key.to_string(), generation))
+            .chain(self.load_children(key.to_string(), generation))
+            .collect()
+    }
+
+    fn read_epic(&self, key: String, generation: u64) -> Cmd {
+        Cmd::ReadEpic {
+            epoch: self.epoch,
+            key,
+            generation,
+        }
+    }
+
+    fn load_children(&self, key: String, generation: u64) -> Option<Cmd> {
+        let load = self.epics.as_ref()?;
+        Some(Cmd::LoadChildren {
+            epoch: self.epoch,
+            project: load.project.clone(),
+            key,
+            generation,
+        })
+    }
+
+    fn retry_epic(&mut self) -> Vec<Cmd> {
+        let Some(pane) = self
+            .epic_pane
+            .as_mut()
+            .filter(|pane| matches!(pane.read, PaneRead::Failed(_)))
+        else {
+            return Vec::new();
+        };
+        pane.read = PaneRead::Loading;
+        let (key, generation) = (pane.key.clone(), pane.generation);
+        vec![self.read_epic(key, generation)]
+    }
+
+    fn retry_epic_children(&mut self) -> Vec<Cmd> {
+        let Some(pane) = self
+            .epic_pane
+            .as_mut()
+            .filter(|pane| matches!(pane.children, Children::Failed(_)))
+        else {
+            return Vec::new();
+        };
+        pane.children = Children::Loading;
+        let (key, generation) = (pane.key.clone(), pane.generation);
+        self.load_children(key, generation).into_iter().collect()
+    }
+
+    fn live_epic_pane(&mut self, epoch: u64, key: &str, generation: u64) -> Option<&mut EpicPane> {
+        if !self.in_main(epoch) {
+            return None;
+        }
+        self.epic_pane
+            .as_mut()
+            .filter(|pane| pane.key == key && pane.generation == generation)
+    }
+
+    fn epic_read(
+        &mut self,
+        epoch: u64,
+        key: &str,
+        generation: u64,
+        result: Result<IssueDetail, JiraError>,
+    ) {
+        let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
+            return;
+        };
+        pane.read = match result {
+            Ok(detail) => {
+                let read = PaneRead::Shown {
+                    description: description_of(&detail),
+                    issue_type: detail
+                        .fields
+                        .values
+                        .get("issuetype")
+                        .and_then(|kind| kind.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                };
+                pane.summary = detail.fields.summary;
+                read
+            }
+            Err(error) => PaneRead::Failed(copy::issue_failure_line(&error)),
+        };
+    }
+
+    fn children_loaded(
+        &mut self,
+        epoch: u64,
+        key: &str,
+        generation: u64,
+        result: Result<Gathered, JiraError>,
+    ) {
+        let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
+            return;
+        };
+        let rereading = std::mem::take(&mut pane.rereading);
+        match result {
+            Err(error) if !rereading => {
+                pane.children = Children::Failed(copy::issues_failure_line(&error));
+            }
+            Err(_) => {
+                if let Some((activity, _)) = self.live_epics() {
+                    activity.failed_since_start = true;
+                }
+            }
+            Ok(gathered) => {
+                let counted = (!gathered.capped).then(|| tally_of(gathered.list.rows()));
+                pane.children = Children::Listed {
+                    list: gathered.list,
+                    capped: gathered.capped,
+                };
+                if let Some(counted) = counted
+                    && let Some((_, memory)) = self.live_epics()
+                {
+                    memory.count_progress([(key.to_string(), counted)].into());
+                }
+            }
+        }
+    }
+
+    fn visible_epic_keys(&self) -> Vec<String> {
+        let Some(memory) = self.shown_epics() else {
+            return Vec::new();
+        };
+        shown_keys(listed_groups(memory), &memory.collapsed)
+    }
+
+    pub(super) fn retain_epic_highlight(&mut self) {
+        if self.epic_pane.is_none()
+            && let Some(key) = &self.epic_highlight
+            && !self.visible_epic_keys().contains(key)
+        {
+            self.epic_highlight = None;
+        }
+    }
+
+    fn toggle_epic_group(&mut self, id: &str) {
+        if let Some((_, memory)) = self.live_epics()
+            && !memory.collapsed.remove(id)
+        {
+            memory.collapsed.insert(id.to_string());
+        }
+    }
+
+    fn move_epic_highlight(&mut self, forward: bool) -> Vec<Cmd> {
+        let keys = self.visible_epic_keys();
+        let Some(next) = highlight::moved(&keys, self.epic_highlight.as_deref(), forward) else {
+            return Vec::new();
+        };
+        self.epic_highlight = Some(next.clone());
+        if self.epic_pane.as_ref().is_some_and(|pane| pane.key != next) {
+            self.open_epic(&next)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn open_epic_highlight(&mut self) -> Vec<Cmd> {
+        let Some(key) = self.epic_highlight.clone() else {
+            return Vec::new();
+        };
+        self.open_epic(&key)
+    }
+
+    pub(super) fn epics_indicator(&self) -> Option<Indicator> {
+        let load = self.epics.as_ref()?;
+        Some(match &load.state {
+            EpicsState::FirstLoad => Indicator::Refreshing,
+            EpicsState::Failed(_) => Indicator::RefreshFailed,
+            EpicsState::Shown(activity) => {
+                if activity.busy() || self.epic_pane.as_ref().is_some_and(|pane| pane.rereading) {
+                    Indicator::Refreshing
+                } else if activity.failed_since_start {
+                    Indicator::RefreshFailed
+                } else {
+                    Indicator::Updated
+                }
+            }
+        })
+    }
+
+    pub(super) fn epics_view(&self, load: &EpicsLoad) -> EpicsView {
+        let idle = ToggleView {
+            label: copy::SHOW_DONE_EPICS.to_string(),
+            on: false,
+            pending: false,
+            enabled: false,
+        };
+        let (show_done, count, content) = match (&load.state, self.epic_memories.get(&load.project))
+        {
+            (EpicsState::Failed(text), _) => (idle, None, EpicsContent::Failed(text.clone())),
+            (EpicsState::Shown(_), Some(memory)) if memory.types == TypeSet::None => {
+                (idle, None, EpicsContent::NoType)
+            }
+            (EpicsState::Shown(activity), Some(memory)) => {
+                self.epic_listing(&load.project, activity, memory)
+            }
+            (EpicsState::FirstLoad | EpicsState::Shown(_), _) => {
+                (idle, None, EpicsContent::Loading)
+            }
+        };
+        EpicsView {
+            project_key: load.project.clone(),
+            project_name: self.project_name(&load.project),
+            show_done,
+            count,
+            content,
+        }
+    }
+
+    fn epic_listing(
+        &self,
+        project: &str,
+        activity: &Activity,
+        memory: &EpicsMemory,
+    ) -> (ToggleView, Option<String>, EpicsContent) {
+        let on = memory.show_done == ShowDone::On;
+        let toggle = ToggleView {
+            label: if on {
+                copy::SHOWING_DONE_EPICS
+            } else {
+                copy::SHOW_DONE_EPICS
+            }
+            .to_string(),
+            on,
+            pending: memory.show_done == ShowDone::Pending,
+            enabled: true,
+        };
+        let done = match &activity.done {
+            _ if memory.show_done == ShowDone::Pending => DoneLine::Loading,
+            DoneRead::Failed(text) => DoneLine::Failed(text.clone()),
+            DoneRead::Idle | DoneRead::Loading => DoneLine::None,
+        };
+        let keys = memory.listed_keys();
+        let count = copy::epic_count(keys.len(), memory.capped());
+        if keys.is_empty() {
+            let every = on && memory.done_loaded && !matches!(done, DoneLine::Failed(_));
+            let name = self.project_name(project);
+            let heading = if every {
+                copy::no_epics(&name)
+            } else {
+                copy::no_open_epics(&name)
+            };
+            return (toggle, Some(count), EpicsContent::Empty { heading, done });
+        }
+        let groups = listed_groups(memory)
+            .into_iter()
+            .map(|group| self.epic_group_view(group, memory))
+            .collect();
+        let progress_failure = activity.failure.clone().filter(|_| {
+            keys.iter()
+                .any(|key| memory.progress_of(key) == RowProgress::Failed)
+        });
+        (
+            toggle,
+            Some(count),
+            EpicsContent::Groups {
+                groups,
+                cap_notice: memory.capped(),
+                done,
+                progress_failure,
+            },
+        )
+    }
+
+    fn epic_group_view(&self, group: Group<'_>, memory: &EpicsMemory) -> EpicGroupView {
+        let expanded = !memory.collapsed.contains(&group.id);
+        let rows = if expanded {
+            group
+                .rows
+                .iter()
+                .map(|row| self.epic_row_view(row, group.category, memory))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        EpicGroupView {
+            head: GroupHead {
+                count: group.rows.len(),
+                count_label: copy::epic_count(group.rows.len(), false),
+                id: group.id,
+                name: group.name,
+                category: group.category,
+                expanded,
+            },
+            rows,
+        }
+    }
+
+    fn epic_row_view(
+        &self,
+        row: &IssueRow,
+        category: Category,
+        memory: &EpicsMemory,
+    ) -> EpicRowView {
+        EpicRowView {
+            key: row.key.clone(),
+            summary: row.fields.summary.clone(),
+            status: row.fields.status.name.clone(),
+            category,
+            progress: progress_view(memory.progress_of(&row.key)),
+            assignee: assignee_of(row),
+            age: row
+                .fields
+                .updated_at()
+                .map_or_else(String::new, |updated| copy::age(updated, self.now)),
+            selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
+        }
+    }
+
+    pub(super) fn epic_pane_view(&self, pane: &EpicPane) -> EpicPaneView {
+        let project = self
+            .epics
+            .as_ref()
+            .map(|load| self.project_name(&load.project))
+            .unwrap_or_default();
+        let (issue_type, body) = match &pane.read {
+            PaneRead::Loading => (None, EpicBody::Loading),
+            PaneRead::Failed(text) => (None, EpicBody::Failed(text.clone())),
+            PaneRead::Shown {
+                description,
+                issue_type,
+            } => (issue_type.clone(), EpicBody::Shown(description.clone())),
+        };
+        EpicPaneView {
+            key: pane.key.clone(),
+            crumb: CrumbView {
+                project,
+                issue_type,
+                key: pane.key.clone(),
+            },
+            summary: pane.summary.clone(),
+            body,
+            children: children_view(&pane.children),
+        }
+    }
+}
+
+fn listed_groups(memory: &EpicsMemory) -> Vec<Group<'_>> {
+    epic_groups(memory.open.rows(), memory.done_rows())
+}
+
+fn description_of(detail: &IssueDetail) -> DescriptionView {
+    Content::read(
+        DESCRIPTION_ID,
+        copy::DESCRIPTION,
+        detail.fields.description.as_ref().unwrap_or(&Value::Null),
+        false,
+        false,
+    )
+    .view
+}
+
+fn assignee_of(row: &IssueRow) -> Option<String> {
+    row.fields
+        .assignee
+        .as_ref()
+        .map(|assignee| assignee.display_name.clone())
+}
+
+fn progress_view(progress: RowProgress) -> ProgressView {
+    match progress {
+        RowProgress::Loading => ProgressView::Loading,
+        RowProgress::Counted(counted) => counted_view(counted),
+        RowProgress::Unavailable => ProgressView::CountUnavailable,
+        RowProgress::Failed => ProgressView::Failed,
+    }
+}
+
+fn counted_view(
+    Tally {
+        done,
+        in_progress,
+        total,
+    }: Tally,
+) -> ProgressView {
+    if total == 0 {
+        ProgressView::NoIssues
+    } else {
+        ProgressView::Counted {
+            done,
+            in_progress,
+            total,
+            text: copy::progress_text(done, total),
+        }
+    }
+}
+
+fn children_view(children: &Children) -> ChildrenView {
+    match children {
+        Children::Loading => ChildrenView::Loading,
+        Children::Failed(text) => ChildrenView::Failed(text.clone()),
+        Children::Listed { list, capped } if list.is_empty() && !capped => {
+            ChildrenView::Empty(copy::NO_CHILDREN.to_string())
+        }
+        Children::Listed { list, capped } => {
+            let mut rows: Vec<&IssueRow> = list.rows().iter().collect();
+            order_children(&mut rows);
+            ChildrenView::Listed {
+                progress: (!capped).then(|| counted_view(tally_of(list.rows()))),
+                rows: rows.into_iter().map(child_view).collect(),
+                notice: capped.then(|| copy::CHILDREN_CAP_NOTICE.to_string()),
+            }
+        }
+    }
+}
+
+fn child_view(row: &IssueRow) -> ChildRowView {
+    ChildRowView {
+        key: row.key.clone(),
+        issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
+        summary: row.fields.summary.clone(),
+        status: row.fields.status.name.clone(),
+        category: Category::of(&row.fields.status),
+        assignee: assignee_of(row),
+    }
+}

@@ -1,0 +1,155 @@
+use j4m_core::snapshot::{
+    ChildRowView, ChildrenView, DoneLine, EpicBody, EpicGroupView, EpicPaneView, EpicRowView,
+    EpicsContent, EpicsView, Indicator, ProgressView, Screen, Snapshot, ViewKind,
+};
+use j4m_core::test_support::CoreHarness;
+use j4m_core::{Intent, copy};
+use jira_api::fake::Call;
+
+use super::{main_view, requests_to};
+
+pub fn show(harness: &CoreHarness, view: ViewKind) {
+    harness.send(Intent::ShowView { view });
+}
+
+pub fn refresh(harness: &CoreHarness) {
+    harness.send(Intent::Refresh);
+}
+
+pub fn await_progress_queries(harness: &CoreHarness, count: usize) {
+    harness.settle_until(|_| requests_to(&harness.jira, Call::SearchProgress).len() >= count);
+    harness.settle();
+}
+
+pub fn await_listed(harness: &CoreHarness, count: usize) {
+    harness.settle_until(|snapshot| listed(snapshot) == count);
+    harness.settle();
+}
+
+fn listed(snapshot: &Snapshot) -> usize {
+    let Screen::Main(main) = &snapshot.screen else {
+        return 0;
+    };
+    match main.epics.as_ref().map(|epics| &epics.content) {
+        Some(EpicsContent::Groups { groups, .. }) => {
+            groups.iter().map(|group| group.rows.len()).sum()
+        }
+        _ => 0,
+    }
+}
+
+pub fn toggle_done(harness: &CoreHarness) {
+    harness.send(Intent::ToggleShowDone);
+}
+
+pub fn choose_epic(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::SelectEpic {
+        key: key.to_string(),
+    });
+}
+
+pub fn epics_view(harness: &CoreHarness) -> EpicsView {
+    main_view(harness)
+        .epics
+        .unwrap_or_else(|| panic!("expected an epics view"))
+}
+
+pub fn content(harness: &CoreHarness) -> EpicsContent {
+    epics_view(harness).content
+}
+
+pub fn count_text(harness: &CoreHarness) -> Option<String> {
+    epics_view(harness).count
+}
+
+pub fn sync(harness: &CoreHarness) -> Option<Indicator> {
+    main_view(harness).header.and_then(|header| header.sync)
+}
+
+pub fn groups(harness: &CoreHarness) -> Vec<EpicGroupView> {
+    match content(harness) {
+        EpicsContent::Groups { groups, .. } => groups,
+        other => panic!("expected epic groups, got {other:?}"),
+    }
+}
+
+pub fn epic_rows(harness: &CoreHarness) -> Vec<EpicRowView> {
+    groups(harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .collect()
+}
+
+pub fn epic_keys(harness: &CoreHarness) -> Vec<String> {
+    epic_rows(harness).into_iter().map(|row| row.key).collect()
+}
+
+pub fn sorted_epic_keys(harness: &CoreHarness) -> Vec<String> {
+    let mut keys = epic_keys(harness);
+    keys.sort();
+    keys
+}
+
+pub fn epic_row(harness: &CoreHarness, key: &str) -> EpicRowView {
+    epic_rows(harness)
+        .into_iter()
+        .find(|row| row.key == key)
+        .unwrap_or_else(|| panic!("expected a row for {key}"))
+}
+
+pub fn progress(harness: &CoreHarness, key: &str) -> ProgressView {
+    epic_row(harness, key).progress
+}
+
+pub fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
+    ProgressView::Counted {
+        done,
+        in_progress,
+        total,
+        text: copy::progress_text(done, total),
+    }
+}
+
+pub fn done_line(harness: &CoreHarness) -> DoneLine {
+    match content(harness) {
+        EpicsContent::Groups { done, .. } | EpicsContent::Empty { done, .. } => done,
+        other => panic!("expected a list, got {other:?}"),
+    }
+}
+
+pub fn progress_failure(harness: &CoreHarness) -> Option<String> {
+    match content(harness) {
+        EpicsContent::Groups {
+            progress_failure, ..
+        } => progress_failure,
+        other => panic!("expected epic groups, got {other:?}"),
+    }
+}
+
+pub fn epic_pane(harness: &CoreHarness) -> EpicPaneView {
+    main_view(harness)
+        .epic_pane
+        .unwrap_or_else(|| panic!("expected an open epic pane"))
+}
+
+pub fn children(harness: &CoreHarness) -> ChildrenView {
+    epic_pane(harness).children
+}
+
+pub fn child_rows(harness: &CoreHarness) -> Vec<ChildRowView> {
+    match children(harness) {
+        ChildrenView::Listed { rows, .. } => rows,
+        other => panic!("expected child rows, got {other:?}"),
+    }
+}
+
+pub fn description_shown(harness: &CoreHarness) -> bool {
+    matches!(epic_pane(harness).body, EpicBody::Shown(_))
+}
+
+pub fn selected_epic(harness: &CoreHarness) -> Option<String> {
+    epic_rows(harness)
+        .into_iter()
+        .find(|row| row.selected)
+        .map(|row| row.key)
+}

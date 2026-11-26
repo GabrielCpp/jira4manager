@@ -6,12 +6,12 @@ use super::pills::{epic_summary, idle_pills, pills_view};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
-    ClearView, EpicChip, FilterBarView, GroupView, Indicator, IssuesState as Shown, IssuesView,
-    RowView, ToggleView, ToolbarView, TypeChip,
+    ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
+    IssuesView, RowView, ToggleView, ToolbarView, TypeChip, ViewKind,
 };
 use crate::state::detail::{Crumb, Pane, ReadState};
 use crate::state::filters::Filters;
-use crate::state::groups::{Group, StatusBook, group};
+use crate::state::groups::{Group, StatusBook, group, shown_keys};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
     ProjectMemory, Refresh, ShowDone,
@@ -27,11 +27,23 @@ impl AppModel {
 
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
         self.leave_project();
-        let generation = self.next_generation();
+        self.leave_epics();
         self.current = Some(key.to_string());
+        self.filters.reset();
+        self.open_view(key)
+    }
+
+    pub(super) fn open_view(&mut self, key: &str) -> Vec<Cmd> {
+        match self.view {
+            ViewKind::Issues => self.open_issues_view(key),
+            ViewKind::Epics => self.open_epics_view(key),
+        }
+    }
+
+    fn open_issues_view(&mut self, key: &str) -> Vec<Cmd> {
+        let generation = self.next_generation();
         let stop = self.close_pane();
         self.highlight = None;
-        self.filters.reset();
         let state = match self.memories.get(key) {
             Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
             None => IssuesState::Skeleton,
@@ -46,7 +58,7 @@ impl AppModel {
             .collect()
     }
 
-    fn leave_project(&mut self) {
+    pub(super) fn leave_project(&mut self) {
         let Some(load) = self.issues.as_ref() else {
             return;
         };
@@ -696,11 +708,7 @@ impl AppModel {
         let Some((_, memory)) = self.shown_memory() else {
             return Vec::new();
         };
-        self.visible_groups(memory)
-            .into_iter()
-            .filter(|group| !memory.collapsed.contains(&group.id))
-            .flat_map(|group| group.rows.into_iter().map(|row| row.key.clone()))
-            .collect()
+        shown_keys(self.visible_groups(memory), &memory.collapsed)
     }
 
     pub(super) fn open_issue(&mut self, key: &str) -> Vec<Cmd> {
@@ -870,11 +878,14 @@ impl AppModel {
             .map(|group| {
                 let expanded = !memory.collapsed.contains(&group.id);
                 GroupView {
-                    id: group.id.clone(),
-                    name: group.name.clone(),
-                    category: group.category,
-                    count: group.rows.len(),
-                    expanded,
+                    head: GroupHead {
+                        id: group.id.clone(),
+                        name: group.name.clone(),
+                        category: group.category,
+                        count: group.rows.len(),
+                        count_label: copy::issue_count(group.rows.len()),
+                        expanded,
+                    },
                     rows: if expanded {
                         group
                             .rows

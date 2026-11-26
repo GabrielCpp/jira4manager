@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{Category, GroupView, RowView};
+use j4m_core::snapshot::{Category, GroupHead, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
@@ -15,27 +15,22 @@ use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{self, avatar, button, header, note, quiet_text, region, row, tip};
 
 #[derive(Clone)]
-pub enum Entry {
-    Header { group: GroupView, spaced: bool },
-    Row(RowView),
+pub enum Entry<R = RowView> {
+    Header { head: GroupHead, spaced: bool },
+    Row(R),
 }
 
 #[must_use]
-pub fn entries(groups: &[GroupView]) -> Vec<Entry> {
+pub fn entries<'a, R: Clone + 'a>(
+    groups: impl IntoIterator<Item = (&'a GroupHead, &'a [R])>,
+) -> Vec<Entry<R>> {
     let mut out = Vec::new();
-    for (at, group) in groups.iter().enumerate() {
+    for (at, (head, rows)) in groups.into_iter().enumerate() {
         out.push(Entry::Header {
-            group: GroupView {
-                id: group.id.clone(),
-                name: group.name.clone(),
-                category: group.category,
-                count: group.count,
-                expanded: group.expanded,
-                rows: Vec::new(),
-            },
+            head: head.clone(),
             spaced: at > 0,
         });
-        out.extend(group.rows.iter().cloned().map(Entry::Row));
+        out.extend(rows.iter().cloned().map(Entry::Row));
     }
     out
 }
@@ -48,38 +43,43 @@ pub fn render(
     cx: &App,
 ) -> AnyElement {
     match entry {
-        Entry::Header { group, spaced } => div()
-            .when(*spaced, gpui::Styled::pt_2)
-            .child(render_header(group, handle, cx))
-            .into_any_element(),
+        Entry::Header { head, spaced } => spaced_header(head, *spaced, handle, cx),
         Entry::Row(item) => render_row(item, handle, press, compact, cx).into_any_element(),
     }
 }
 
-fn header_label(group: &GroupView) -> String {
-    let state = if group.expanded {
+pub fn spaced_header(
+    head: &GroupHead,
+    spaced: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .when(spaced, gpui::Styled::pt_2)
+        .child(render_header(head, handle, cx))
+        .into_any_element()
+}
+
+fn header_label(head: &GroupHead) -> String {
+    let state = if head.expanded {
         strings::EXPANDED
     } else {
         strings::COLLAPSED
     };
-    format!(
-        "{}, {}, {state}",
-        group.name,
-        copy::issue_count(group.count)
-    )
+    format!("{}, {}, {state}", head.name, head.count_label)
 }
 
-fn render_header(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
-    let (glyph, state) = if group.expanded {
+fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+    let (glyph, state) = if head.expanded {
         ("▾", strings::EXPANDED)
     } else {
         ("▸", strings::COLLAPSED)
     };
-    header(&group.id, &header_label(group), group.expanded)
+    header(&head.id, &header_label(head), head.expanded)
         .on_click(send(
             handle,
             Intent::ToggleGroup {
-                id: group.id.clone(),
+                id: head.id.clone(),
             },
         ))
         .px_2()
@@ -89,27 +89,27 @@ fn render_header(group: &GroupView, handle: &Rc<CoreHandle>, cx: &App) -> impl I
                 .gap_2()
                 .items_center()
                 .child(
-                    region(&format!("{}-chevron", group.id), state, Role::Status)
+                    region(&format!("{}-chevron", head.id), state, Role::Status)
                         .w(px(14.))
                         .child(glyph),
                 )
-                .child(icon(group, cx))
+                .child(icon(head, cx))
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(group.name.clone()),
+                        .child(head.name.clone()),
                 )
                 .child(
                     div()
                         .text_color(cx.theme().muted_foreground)
-                        .child(group.count.to_string()),
+                        .child(head.count.to_string()),
                 ),
         )
 }
 
-fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
-    let id = format!("{}-icon", group.id);
-    let label = copy::category_label(group.category);
+fn icon(head: &GroupHead, cx: &App) -> impl IntoElement {
+    let id = format!("{}-icon", head.id);
+    let label = copy::category_label(head.category);
     let theme = cx.theme();
     let base = region(&id, label, Role::Status)
         .w(px(18.))
@@ -117,7 +117,7 @@ fn icon(group: &GroupView, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center();
-    match group.category {
+    match head.category {
         Category::InProgress => base.text_color(theme.foreground).child("◐"),
         Category::ToDo => base.text_color(theme.foreground).child("○"),
         Category::Unknown => base.text_color(theme.muted_foreground).child("◌"),

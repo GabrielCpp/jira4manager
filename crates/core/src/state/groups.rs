@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, TypeStatuses};
+use jira_api::{IssueRow, Status, TypeStatuses};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
@@ -19,6 +20,16 @@ impl Category {
             Some("done") => Self::Done,
             _ => Self::Unknown,
         }
+    }
+
+    #[must_use]
+    pub fn of(status: &Status) -> Self {
+        Self::from_key(
+            status
+                .status_category
+                .as_ref()
+                .map(|category| category.key.as_str()),
+        )
     }
 
     #[must_use]
@@ -44,12 +55,7 @@ impl StatusBook {
         let mut book = Self::default();
         for issue_type in types {
             for status in &issue_type.statuses {
-                let category = Category::from_key(
-                    status
-                        .status_category
-                        .as_ref()
-                        .map(|category| category.key.as_str()),
-                );
+                let category = Category::of(status);
                 book.by_type
                     .entry((issue_type.id.clone(), status.name.clone()))
                     .or_insert(category);
@@ -67,6 +73,77 @@ impl StatusBook {
             .copied()
             .unwrap_or(Category::Unknown)
     }
+}
+
+#[must_use]
+pub fn shown_keys(groups: Vec<Group<'_>>, collapsed: &HashSet<String>) -> Vec<String> {
+    groups
+        .into_iter()
+        .filter(|group| !collapsed.contains(&group.id))
+        .flat_map(|group| group.rows.into_iter().map(|row| row.key.clone()))
+        .collect()
+}
+
+#[must_use]
+pub fn epic_groups<'a>(
+    open: impl IntoIterator<Item = &'a IssueRow>,
+    done: impl IntoIterator<Item = &'a IssueRow>,
+) -> Vec<Group<'a>> {
+    let rows = open_then_done(open, done).map(|(row, from_done)| {
+        let category = if from_done {
+            Category::Done
+        } else {
+            Category::of(&row.fields.status)
+        };
+        (row, category)
+    });
+    let mut groups = group_rows(rows);
+    for group in &mut groups {
+        group
+            .rows
+            .sort_by_key(|row| Reverse(row.fields.updated_at()));
+    }
+    groups
+}
+
+fn open_then_done<'a>(
+    open: impl IntoIterator<Item = &'a IssueRow>,
+    done: impl IntoIterator<Item = &'a IssueRow>,
+) -> impl Iterator<Item = (&'a IssueRow, bool)> {
+    let open: Vec<&'a IssueRow> = open.into_iter().collect();
+    let open_keys: HashSet<&'a str> = open.iter().map(|row| row.key.as_str()).collect();
+    let done: Vec<&'a IssueRow> = done
+        .into_iter()
+        .filter(|row| !open_keys.contains(row.key.as_str()))
+        .collect();
+    open.into_iter()
+        .map(|row| (row, false))
+        .chain(done.into_iter().map(|row| (row, true)))
+}
+
+fn group_rows<'a>(rows: impl IntoIterator<Item = (&'a IssueRow, Category)>) -> Vec<Group<'a>> {
+    let mut groups: Vec<Group<'a>> = Vec::new();
+    let mut at: HashMap<(String, Category), usize> = HashMap::new();
+    for (row, category) in rows {
+        let name = row.fields.status.name.clone();
+        let slot = *at.entry((name.clone(), category)).or_insert_with(|| {
+            groups.push(Group {
+                id: group_id(category, &name),
+                name,
+                category,
+                rows: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        groups[slot].rows.push(row);
+    }
+    groups.sort_by(|a, b| {
+        a.category
+            .cmp(&b.category)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    groups
 }
 
 pub struct Group<'a> {
@@ -100,18 +177,7 @@ pub fn group<'a>(
     book: &StatusBook,
     unranked: impl Fn(&str) -> bool,
 ) -> Vec<Group<'a>> {
-    let mut groups: Vec<Group<'a>> = Vec::new();
-    let mut at: HashMap<(String, Category), usize> = HashMap::new();
-    let open: Vec<&'a IssueRow> = open.into_iter().collect();
-    let open_keys: std::collections::HashSet<&str> =
-        open.iter().map(|row| row.key.as_str()).collect();
-    let rows = open.iter().map(|row| (*row, false)).chain(
-        done.into_iter()
-            .filter(|row| !open_keys.contains(row.key.as_str()))
-            .map(|row| (row, true)),
-    );
-    for (row, from_done) in rows {
-        let name = row.fields.status.name.clone();
+    let rows = open_then_done(open, done).map(|(row, from_done)| {
         let category = if from_done {
             Category::Done
         } else {
@@ -120,28 +186,14 @@ pub fn group<'a>(
                 .issuetype
                 .as_ref()
                 .map_or("", |issue_type| issue_type.id.as_str());
-            book.category(type_id, &name)
+            book.category(type_id, &row.fields.status.name)
         };
-        let slot = *at.entry((name.clone(), category)).or_insert_with(|| {
-            groups.push(Group {
-                id: group_id(category, &name),
-                name,
-                category,
-                rows: Vec::new(),
-            });
-            groups.len() - 1
-        });
-        groups[slot].rows.push(row);
-    }
+        (row, category)
+    });
+    let mut groups = group_rows(rows);
     for group in &mut groups {
         group.rows.sort_by_key(|row| unranked(&row.key));
     }
-    groups.sort_by(|a, b| {
-        a.category
-            .cmp(&b.category)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
-    });
     groups
 }
 
@@ -339,5 +391,74 @@ mod tests {
             group_id(Category::Unknown, "Blocked"),
             "group-unknown-blocked"
         );
+    }
+
+    fn epic(key: &str, name: &str, category: Option<&str>, updated: &str) -> IssueRow {
+        let mut row = row_with(key, key, name);
+        row.fields.status.status_category = category.map(|key| StatusCategory {
+            key: key.to_string(),
+        });
+        row.fields.updated = updated.to_string();
+        row
+    }
+
+    #[test]
+    fn epic_groups_run_in_progress_to_do_unknown_done_and_newest_first() {
+        let open = vec![
+            epic("A-1", "To Do", Some("new"), "2026-11-20T09:00:00.000+0000"),
+            epic("A-2", "Parked", None, "2026-11-20T09:00:00.000+0000"),
+            epic(
+                "A-3",
+                "Odd",
+                Some("mystery"),
+                "2026-11-20T09:00:00.000+0000",
+            ),
+            epic(
+                "A-4",
+                "In Review",
+                Some("indeterminate"),
+                "2026-11-20T09:00:00.000+0000",
+            ),
+            epic("A-5", "To Do", Some("new"), "2026-11-21T09:00:00.000+0000"),
+            epic("A-6", "To Do", Some("new"), ""),
+            epic(
+                "A-7",
+                "In Progress",
+                Some("indeterminate"),
+                "2026-11-20T09:00:00.000+0000",
+            ),
+        ];
+        let done = vec![epic(
+            "A-8",
+            "Done",
+            Some("done"),
+            "2026-11-22T09:00:00.000+0000",
+        )];
+
+        let groups = epic_groups(&open, &done);
+
+        assert_eq!(
+            names(&groups),
+            ["In Progress", "In Review", "To Do", "Odd", "Parked", "Done"]
+        );
+        let to_do: Vec<&str> = groups[2].rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(to_do, ["A-5", "A-1", "A-6"]);
+        assert_eq!(groups[3].category, Category::Unknown);
+        assert_eq!(groups[4].category, Category::Unknown);
+        assert_eq!(groups[5].category, Category::Done);
+    }
+
+    #[test]
+    fn an_epic_of_the_done_list_is_done_and_one_still_open_is_listed_once() {
+        let open = vec![epic("A-1", "To Do", Some("new"), "")];
+        let done = vec![
+            epic("A-1", "Done", Some("done"), ""),
+            epic("A-2", "Closed", None, ""),
+        ];
+
+        let groups = epic_groups(&open, &done);
+
+        assert_eq!(names(&groups), ["To Do", "Closed"]);
+        assert_eq!(groups[1].category, Category::Done);
     }
 }

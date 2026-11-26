@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod epics;
 pub mod property;
 
 use std::time::Duration;
@@ -92,7 +93,7 @@ pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
 pub fn group_names(harness: &CoreHarness) -> Vec<String> {
     group_views(harness)
         .into_iter()
-        .map(|group| group.name)
+        .map(|group| group.head.name)
         .collect()
 }
 

@@ -9,12 +9,15 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, IssueContent, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError,
-    Scope, SearchPage, Sprint,
+    AssignableIn, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi,
+    JiraError, Scope, SearchPage, Sprint,
 };
 use tokio::runtime::{Builder, Runtime};
 
-use crate::app_model::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, Origin, PageRequest};
+use crate::app_model::{
+    AppModel, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, Opened, Origin,
+    PageRequest,
+};
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
 use crate::ports::{
@@ -22,7 +25,8 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
-use crate::state::filters::{epic_type_ids, is_standard};
+use crate::state::filters::{epic_type_ids, is_standard, lacks_levels, levelled_epic_type_ids};
+use crate::state::issues::{Appended, IssueList};
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
 
@@ -97,7 +101,6 @@ impl Drop for CoreHandle {
 
 const WAIT_ATTEMPTS: u32 = 4;
 const JITTER_MILLIS: u64 = 1000;
-const EPIC_PAGES: usize = 10;
 const SPRINT_PAGES: usize = 20;
 
 #[derive(Debug, Clone, Copy)]
@@ -383,13 +386,7 @@ impl Executor {
                 key,
                 generation,
             } => {
-                let result = match self.api() {
-                    Ok(api) => {
-                        self.with_wait(Backoff::AsAsked, || api.read_issue(&key))
-                            .await
-                    }
-                    Err(error) => Err(error),
-                };
+                let result = self.issue_detail(&key).await;
                 self.send(Msg::IssueRead {
                     epoch,
                     generation,
@@ -598,6 +595,89 @@ impl Executor {
                     result,
                 });
             }
+            other => self.execute_epics(other).await,
+        }
+    }
+
+    async fn execute_epics(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::LoadEpics {
+                epoch,
+                project,
+                project_id,
+                generation,
+            } => {
+                let result = self.open_epic_list(&project, &project_id).await;
+                self.send(Msg::EpicsOpened {
+                    epoch,
+                    project,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::LoadDoneEpics {
+                epoch,
+                project,
+                generation,
+                type_ids,
+                taken,
+            } => {
+                let query = IssueQuery::new(&project, &type_ids, Scope::DoneEpicRows);
+                let result = self.gathered(&query, taken).await;
+                self.send(Msg::DoneEpicsLoaded {
+                    epoch,
+                    project,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::CountProgress {
+                epoch,
+                project,
+                generation,
+                serial,
+                keys,
+            } => {
+                let query = IssueQuery::under(&project, &keys, Scope::Progress);
+                let result = self.gathered(&query, 0).await;
+                self.send(Msg::ProgressCounted {
+                    epoch,
+                    project,
+                    generation,
+                    serial,
+                    result,
+                });
+            }
+            Cmd::ReadEpic {
+                epoch,
+                key,
+                generation,
+            } => {
+                let result = self.issue_detail(&key).await;
+                self.send(Msg::EpicRead {
+                    epoch,
+                    key,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::LoadChildren {
+                epoch,
+                project,
+                key,
+                generation,
+            } => {
+                let parents = std::slice::from_ref(&key);
+                let query = IssueQuery::under(&project, parents, Scope::Children);
+                let result = self.gathered(&query, 0).await;
+                self.send(Msg::ChildrenLoaded {
+                    epoch,
+                    project,
+                    key,
+                    generation,
+                    result,
+                });
+            }
             _ => {}
         }
     }
@@ -778,20 +858,65 @@ impl Executor {
         query: &IssueQuery,
         backoff: Backoff,
     ) -> Result<Vec<IssueRow>, JiraError> {
-        let mut rows = Vec::new();
+        Ok(self.gather(api, query, 0, backoff).await?.list.into_rows())
+    }
+
+    async fn gather(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &IssueQuery,
+        listed_before: usize,
+        backoff: Backoff,
+    ) -> Result<Gathered, JiraError> {
+        let mut list = IssueList::default();
         let mut token: Option<String> = None;
-        for _ in 0..EPIC_PAGES {
+        loop {
             let read = || api.search_page(query, token.as_deref());
             let page = self.with_wait(backoff, read).await?;
-            let more = page.continues();
-            let next = page.next_page_token;
-            rows.extend(page.issues);
-            match next {
-                Some(next) if more => token = Some(next),
-                _ => break,
+            match list.append(issues_page_of(page, query), listed_before) {
+                Appended::Next(next) => token = next.token,
+                done => {
+                    return Ok(Gathered {
+                        capped: done == Appended::Capped,
+                        list,
+                    });
+                }
             }
         }
-        Ok(rows)
+    }
+
+    async fn gathered(&self, query: &IssueQuery, taken: usize) -> Result<Gathered, JiraError> {
+        let api = self.api()?;
+        self.gather(&api, query, taken, Backoff::AsAsked).await
+    }
+
+    async fn open_epic_list(
+        &self,
+        project: &str,
+        project_id: &str,
+    ) -> Result<EpicsOpened, JiraError> {
+        let api = self.api()?;
+        let read = || api.creatable_types(project);
+        let creatable = self.with_wait(Backoff::Growing, read).await?;
+        let levels = if lacks_levels(&creatable) {
+            let read = || api.project_issue_types(project_id);
+            Some(self.with_wait(Backoff::Growing, read).await?)
+        } else {
+            None
+        };
+        let type_ids = levelled_epic_type_ids(&creatable, levels.as_deref());
+        if type_ids.is_empty() {
+            return Ok(EpicsOpened::NoType);
+        }
+        let query = IssueQuery::new(project, &type_ids, Scope::OpenEpicRows);
+        let gathered = self.gather(&api, &query, 0, Backoff::AsAsked).await?;
+        Ok(EpicsOpened::Listed { type_ids, gathered })
+    }
+
+    async fn issue_detail(&self, key: &str) -> Result<IssueDetail, JiraError> {
+        let api = self.api()?;
+        self.with_wait(Backoff::AsAsked, || api.read_issue(key))
+            .await
     }
 
     async fn read_picks(
@@ -947,7 +1072,7 @@ fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
         None
     };
     let mut rows = page.issues;
-    if query.type_ids.is_empty() {
+    if query.type_ids.is_empty() && matches!(query.scope, Scope::Open | Scope::DoneRecent) {
         rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
     }
     IssuesPage { rows, next }

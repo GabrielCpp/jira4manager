@@ -5,7 +5,7 @@ use jira_api::{
 
 use super::{AppModel, Cmd, PickOwner, Place, create_fields, timer};
 use crate::copy;
-use crate::snapshot::{CreateView, Submit, TypeOption};
+use crate::snapshot::{CreateView, Intent, Submit, TypeOption, ViewKind};
 use crate::state::create::{
     CreateDialog, DESCRIPTION_TARGET, Load, Phase, Route, SUBMIT_TARGET, SUMMARY_TARGET, Sent,
     board_kind, create_path,
@@ -409,6 +409,9 @@ impl AppModel {
             return Vec::new();
         }
         let mut cmds = timer(self.messages.dismiss());
+        cmds.extend(self.epics_intent(Intent::ShowView {
+            view: ViewKind::Issues,
+        }));
         cmds.extend(self.open_issue(key));
         cmds
     }

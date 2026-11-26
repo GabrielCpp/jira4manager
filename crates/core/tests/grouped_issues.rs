@@ -96,12 +96,12 @@ fn show_done_adds_done_groups_after_the_open_ones_in_one_extra_search() {
     let groups = group_views(&harness);
     let done: Vec<&str> = groups
         .iter()
-        .filter(|group| group.category == Category::Done)
-        .map(|group| group.name.as_str())
+        .filter(|group| group.head.category == Category::Done)
+        .map(|group| group.head.name.as_str())
         .collect();
     assert_eq!(done, ["Done", "Won't do"]);
     assert_eq!(
-        groups.last().map(|group| group.category),
+        groups.last().map(|group| group.head.category),
         Some(Category::Done)
     );
     assert!(toolbar_view(&harness).show_done.on);
@@ -205,13 +205,19 @@ fn a_blocked_status_the_read_hides_groups_between_to_do_and_done() {
     toggle(&harness);
     harness.settle();
     let groups = group_views(&harness);
-    let categories: Vec<Category> = groups.iter().map(|group| group.category).collect();
+    let categories: Vec<Category> = groups.iter().map(|group| group.head.category).collect();
     let mut sorted = categories.clone();
     sorted.sort();
     assert_eq!(categories, sorted);
-    let blocked = groups.iter().find(|group| group.name == "Blocked").unwrap();
-    assert_eq!(blocked.category, Category::Unknown);
-    assert_eq!(groups.last().map(|group| group.name.as_str()), Some("Done"));
+    let blocked = groups
+        .iter()
+        .find(|group| group.head.name == "Blocked")
+        .unwrap();
+    assert_eq!(blocked.head.category, Category::Unknown);
+    assert_eq!(
+        groups.last().map(|group| group.head.name.as_str()),
+        Some("Done")
+    );
 }
 
 #[test]
@@ -219,12 +225,15 @@ fn team_managed_backlog_and_to_do_are_two_groups_of_one_category() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to_case1_with_a_triage_task(&fake);
     let groups = group_views(&harness);
-    let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+    let names: Vec<&str> = groups
+        .iter()
+        .map(|group| group.head.name.as_str())
+        .collect();
     let backlog = names.iter().position(|name| *name == "Backlog").unwrap();
     let todo = names.iter().position(|name| *name == "To Do").unwrap();
     assert!(backlog < todo);
-    assert_eq!(groups[backlog].category, Category::ToDo);
-    assert_eq!(groups[todo].category, Category::ToDo);
+    assert_eq!(groups[backlog].head.category, Category::ToDo);
+    assert_eq!(groups[todo].head.category, Category::ToDo);
 }
 
 #[test]
@@ -333,20 +342,24 @@ fn collapsed_groups_and_show_done_are_kept_per_project() {
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
-    let id = group_views(&harness)[0].id.clone();
+    let id = group_views(&harness)[0].head.id.clone();
     harness.send(Intent::ToggleGroup { id: id.clone() });
     select_project(&harness, "OPS");
     harness.settle();
     assert!(!toolbar_view(&harness).show_done.on);
-    assert!(group_views(&harness).iter().all(|group| group.expanded));
+    assert!(
+        group_views(&harness)
+            .iter()
+            .all(|group| group.head.expanded)
+    );
     select_project(&harness, "CASE");
     harness.settle();
     assert!(toolbar_view(&harness).show_done.on);
     let groups = group_views(&harness);
-    let first = groups.iter().find(|group| group.id == id).unwrap();
-    assert!(!first.expanded);
+    let first = groups.iter().find(|group| group.head.id == id).unwrap();
+    assert!(!first.head.expanded);
     assert_eq!(first.rows, Vec::new());
-    assert!(first.count > 0);
+    assert!(first.head.count > 0);
 }
 
 #[test]
@@ -418,7 +431,7 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
     let done_rows = |harness: &CoreHarness| {
         group_views(harness)
             .into_iter()
-            .filter(|group| group.category == Category::Done)
+            .filter(|group| group.head.category == Category::Done)
             .map(|group| group.rows.len())
             .sum::<usize>()
     };
@@ -532,7 +545,7 @@ fn every_request_is_a_read_for_the_selected_project() {
 fn open_keys(harness: &CoreHarness) -> Vec<String> {
     group_views(harness)
         .into_iter()
-        .filter(|group| group.category != Category::Done)
+        .filter(|group| group.head.category != Category::Done)
         .flat_map(|group| group.rows)
         .map(|row| row.key)
         .collect()
@@ -541,7 +554,7 @@ fn open_keys(harness: &CoreHarness) -> Vec<String> {
 fn done_keys(harness: &CoreHarness) -> Vec<String> {
     group_views(harness)
         .into_iter()
-        .filter(|group| group.category == Category::Done)
+        .filter(|group| group.head.category == Category::Done)
         .flat_map(|group| group.rows)
         .map(|row| row.key)
         .collect()

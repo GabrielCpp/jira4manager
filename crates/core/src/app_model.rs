@@ -14,14 +14,15 @@ use crate::copy;
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView, PickerOption,
-    PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
+    PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot, ViewKind,
 };
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, ReadState};
+use crate::state::epics::{EpicPane, EpicsLoad, EpicsMemory};
 use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{IssuesLoad, ProjectMemory};
+use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory};
 use crate::state::messages::{Messages, Timer, Toast};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{PickerState, options};
@@ -55,6 +56,21 @@ pub struct PageRequest {
 pub struct IssuesPage {
     pub rows: Vec<IssueRow>,
     pub next: Option<PageRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gathered {
+    pub list: IssueList,
+    pub capped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpicsOpened {
+    NoType,
+    Listed {
+        type_ids: Vec<String>,
+        gathered: Gathered,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,10 +205,42 @@ pub enum Msg {
         generation: u64,
         result: Result<Created, JiraError>,
     },
+    EpicsOpened {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        result: Result<EpicsOpened, JiraError>,
+    },
+    DoneEpicsLoaded {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        result: Result<Gathered, JiraError>,
+    },
+    ProgressCounted {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        serial: u64,
+        result: Result<Gathered, JiraError>,
+    },
+    EpicRead {
+        epoch: u64,
+        key: String,
+        generation: u64,
+        result: Result<IssueDetail, JiraError>,
+    },
+    ChildrenLoaded {
+        epoch: u64,
+        project: String,
+        key: String,
+        generation: u64,
+        result: Result<Gathered, JiraError>,
+    },
 }
 
 impl Msg {
-    fn failed_change(&self) -> Option<(u64, &JiraError)> {
+    fn failed_answer(&self) -> Option<(u64, &JiraError)> {
         if let Self::TransitionRan {
             epoch,
             result: Err(error),
@@ -229,6 +277,31 @@ impl Msg {
             ..
         }
         | Self::PropertyRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::EpicsOpened {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::DoneEpicsLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::ProgressCounted {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::EpicRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::ChildrenLoaded {
             epoch,
             result: Err(error),
             ..
@@ -293,8 +366,13 @@ impl Msg {
             | Self::ContentSent { .. }
             | Self::ContentRead { .. }
             | Self::PropertySent { .. }
-            | Self::PropertyRead { .. } => self
-                .failed_change()
+            | Self::PropertyRead { .. }
+            | Self::EpicsOpened { .. }
+            | Self::DoneEpicsLoaded { .. }
+            | Self::ProgressCounted { .. }
+            | Self::EpicRead { .. }
+            | Self::ChildrenLoaded { .. } => self
+                .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
             Self::LandingLoaded {
@@ -452,6 +530,37 @@ pub enum Cmd {
         generation: u64,
         issue: NewIssue,
     },
+    LoadEpics {
+        epoch: u64,
+        project: String,
+        project_id: String,
+        generation: u64,
+    },
+    LoadDoneEpics {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        type_ids: Vec<String>,
+        taken: usize,
+    },
+    CountProgress {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        serial: u64,
+        keys: Vec<String>,
+    },
+    ReadEpic {
+        epoch: u64,
+        key: String,
+        generation: u64,
+    },
+    LoadChildren {
+        epoch: u64,
+        project: String,
+        key: String,
+        generation: u64,
+    },
 }
 
 impl Cmd {
@@ -477,7 +586,12 @@ impl Cmd {
             | Self::SaveProperty { .. }
             | Self::MoveIssue { .. }
             | Self::ReadProperty { .. }
-            | Self::CreateIssue { .. } => true,
+            | Self::CreateIssue { .. }
+            | Self::LoadEpics { .. }
+            | Self::LoadDoneEpics { .. }
+            | Self::CountProgress { .. }
+            | Self::ReadEpic { .. }
+            | Self::LoadChildren { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -536,6 +650,11 @@ pub struct AppModel {
     create: Option<CreateDialog>,
     last_created: Option<IssueRow>,
     highlight: Option<String>,
+    view: ViewKind,
+    epics: Option<EpicsLoad>,
+    epic_memories: HashMap<String, EpicsMemory>,
+    epic_highlight: Option<String>,
+    epic_pane: Option<EpicPane>,
     filters: Filters,
     changes: InFlight<Change>,
     title_saves: InFlight<TitleSave>,
@@ -578,6 +697,11 @@ impl AppModel {
             create: None,
             last_created: None,
             highlight: None,
+            view: ViewKind::default(),
+            epics: None,
+            epic_memories: HashMap::new(),
+            epic_highlight: None,
+            epic_pane: None,
             filters: Filters::default(),
             changes: InFlight::default(),
             title_saves: InFlight::default(),
@@ -607,6 +731,7 @@ impl AppModel {
             self.filters.pinned.clear();
         }
         self.retain_highlight();
+        self.retain_epic_highlight();
         self.close_unoffered_sprint_picker();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
@@ -700,6 +825,11 @@ impl AppModel {
                 generation,
                 result,
             } => self.issue_created(epoch, generation, result),
+            epic @ (Msg::EpicsOpened { .. }
+            | Msg::DoneEpicsLoaded { .. }
+            | Msg::ProgressCounted { .. }
+            | Msg::EpicRead { .. }
+            | Msg::ChildrenLoaded { .. }) => self.epics_answered(epic),
         }
     }
 
@@ -823,6 +953,11 @@ impl AppModel {
         self.create = None;
         self.last_created = None;
         self.highlight = None;
+        self.view = ViewKind::default();
+        self.epics = None;
+        self.epic_memories.clear();
+        self.epic_highlight = None;
+        self.epic_pane = None;
     }
 
     fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
@@ -1096,7 +1231,18 @@ impl AppModel {
     }
 
     fn intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        if self.view == ViewKind::Epics && epics::takes(&intent) {
+            return self.epics_intent(intent);
+        }
         match intent {
+            intent @ (Intent::ShowView { .. }
+            | Intent::Refresh
+            | Intent::RetryEpics
+            | Intent::RetryDoneEpics
+            | Intent::RetryEpicProgress
+            | Intent::SelectEpic { .. }
+            | Intent::RetryEpic
+            | Intent::RetryEpicChildren) => self.epics_intent(intent),
             Intent::SignIn { site, email, token } => self.sign_in(&site, &email, &token),
             Intent::OpenTokenLink => vec![Cmd::OpenUrl(copy::TOKEN_URL.to_string())],
             Intent::SelectProject { key } => self.choose_project(&key),
@@ -1128,19 +1274,10 @@ impl AppModel {
                 self.toggle_empty_fields();
                 Vec::new()
             }
-            Intent::StartTitleEdit { key } => {
-                self.start_title_edit(&key);
-                Vec::new()
-            }
-            Intent::SetTitleText { key } => {
-                self.set_title_text(&key);
-                Vec::new()
-            }
-            Intent::SubmitTitle { key, text } => self.submit_title(&key, &text),
-            Intent::CancelTitleEdit { key } => {
-                self.cancel_title_edit(&key);
-                Vec::new()
-            }
+            intent @ (Intent::StartTitleEdit { .. }
+            | Intent::SetTitleText { .. }
+            | Intent::SubmitTitle { .. }
+            | Intent::CancelTitleEdit { .. }) => self.title_intent(intent),
             intent @ (Intent::StartContentEdit { .. }
             | Intent::SetContentText { .. }
             | Intent::ChooseContentTab { .. }
@@ -1661,6 +1798,15 @@ impl AppModel {
             .filter(|_| listed)
             .map(|load| self.issues_view(load));
         let pane = self.pane.as_ref().map(|pane| self.pane_view(pane));
+        let epics = self
+            .epics
+            .as_ref()
+            .filter(|_| listed)
+            .map(|load| self.epics_view(load));
+        let epic_pane = self
+            .epic_pane
+            .as_ref()
+            .map(|pane| self.epic_pane_view(pane));
         let header = match (&self.projects, self.current.as_deref()) {
             (ProjectsState::Loaded(list), Some(key)) => list
                 .iter()
@@ -1668,14 +1814,19 @@ impl AppModel {
                 .map(|project| HeaderView {
                     key: project.key.clone(),
                     name: project.name.clone(),
+                    view: self.view,
+                    sync: self.epics_indicator(),
                 }),
             _ => None,
         };
         MainView {
+            view: self.view,
             projects,
             header,
             issues,
             pane,
+            epics,
+            epic_pane,
             create: self.create.as_ref().map(Self::create_view),
             signing_out: self.signing_out,
         }
@@ -1740,6 +1891,7 @@ impl AppModel {
 mod content;
 mod create;
 mod create_fields;
+mod epics;
 mod issues;
 mod option_list;
 mod pills;

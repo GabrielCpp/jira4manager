@@ -4,7 +4,7 @@ use jira_api::{IssueEdit, IssueRow, IssueSummary, JiraError, format_jira_time};
 
 use super::{AppModel, Cmd, Place};
 use crate::copy;
-use crate::snapshot::TitleControl;
+use crate::snapshot::{Intent, TitleControl};
 use crate::state::detail::{Pane, ReadState};
 use crate::state::in_flight::Sent;
 use crate::state::issues::{RowPatch, RowValue};
@@ -40,7 +40,18 @@ impl AppModel {
         self.pane.as_mut().filter(|pane| pane.key == key)
     }
 
-    pub(super) fn start_title_edit(&mut self, key: &str) {
+    pub(super) fn title_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::StartTitleEdit { key } => self.start_title_edit(&key),
+            Intent::SetTitleText { key } => self.set_title_text(&key),
+            Intent::SubmitTitle { key, text } => return self.submit_title(&key, &text),
+            Intent::CancelTitleEdit { key } => self.cancel_title_edit(&key),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn start_title_edit(&mut self, key: &str) {
         if self.title_saves.contains(key) {
             return;
         }
@@ -61,7 +72,7 @@ impl AppModel {
         self.title_revision = revision;
     }
 
-    pub(super) fn set_title_text(&mut self, key: &str) {
+    fn set_title_text(&mut self, key: &str) {
         if let Some(edit) = self
             .pane_on(key)
             .and_then(|pane| pane.retitle.edit.as_mut())
@@ -70,13 +81,13 @@ impl AppModel {
         }
     }
 
-    pub(super) fn cancel_title_edit(&mut self, key: &str) {
+    fn cancel_title_edit(&mut self, key: &str) {
         if let Some(pane) = self.pane_on(key) {
             pane.retitle.edit = None;
         }
     }
 
-    pub(super) fn submit_title(&mut self, key: &str, text: &str) -> Vec<Cmd> {
+    fn submit_title(&mut self, key: &str, text: &str) -> Vec<Cmd> {
         if self.title_saves.contains(key) {
             return Vec::new();
         }

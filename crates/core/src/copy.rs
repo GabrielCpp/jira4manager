@@ -37,6 +37,8 @@ pub const ISSUES_NOT_REACHED: &str = "Jira could not be reached";
 pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const SHOW_DONE: &str = "Show done issues";
 pub const SHOWING_DONE: &str = "Showing done issues";
+pub const SHOW_DONE_EPICS: &str = "Show done epics";
+pub const SHOWING_DONE_EPICS: &str = "Showing done epics";
 pub const CAP_NOTICE: &str = "Showing the first 1,000 issues. Counts cover only these issues.";
 pub const REFRESHING: &str = "Refreshing";
 pub const REFRESH_FAILED: &str = "Refresh failed";
@@ -58,6 +60,27 @@ pub const CLEAR_PILL: &str = "Clear";
 pub const OPEN_EPICS: &str = "Open epics";
 pub const DONE_EPICS: &str = "Done epics";
 pub const PILL_KEY_HINT: &str = "↑ ↓ Enter toggles";
+pub const ISSUES: &str = "Issues";
+pub const EPICS: &str = "Epics";
+pub const EPICS_FAILED: &str = "Couldn't load epics";
+pub const NO_EPIC_TYPE: &str = "No epic type available";
+pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
+pub const EPICS_EXPLAIN: &str =
+    "An epic groups the Bugs, Stories and Tasks that deliver one larger piece of work.";
+pub const EPICS_CAP_NOTICE: &str = "Showing the first 1,000 epics. Open Jira to see the rest.";
+pub const CHILDREN_CAP_NOTICE: &str =
+    "Showing the first 1,000 children. Open Jira to see the rest.";
+pub const CHILD_ISSUES: &str = "Child issues";
+pub const NO_CHILDREN: &str = "No issues in this epic yet.";
+pub const NO_ISSUES: &str = "No issues";
+pub const COUNT_UNAVAILABLE: &str = "Count unavailable";
+pub const PROGRESS_UNAVAILABLE: &str = "Progress unavailable";
+pub const PROGRESS_LOADING: &str = "Loading progress";
+pub const SYNC_REFRESHING: &str = "Refreshing…";
+pub const CHILDREN_FAILED: &str = "Couldn't load child issues";
+pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
+pub const BACK_TO_EPICS: &str = "Back to epics";
+pub const REFRESH: &str = "Refresh";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
 pub const STATUS_LABEL: &str = "Status";
@@ -252,6 +275,51 @@ pub fn refresh_banner(line: &str) -> String {
 #[must_use]
 pub fn done_banner(line: &str) -> String {
     format!("Done issues could not be loaded. {line}.")
+}
+
+#[must_use]
+pub fn no_open_epics(project: &str) -> String {
+    format!("No open epics in {project}")
+}
+
+#[must_use]
+pub fn no_epics(project: &str) -> String {
+    format!("No epics in {project}")
+}
+
+fn grouped(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+#[must_use]
+pub fn epic_count(count: usize, capped: bool) -> String {
+    let number = grouped(count);
+    if capped {
+        format!("{number}+ epics")
+    } else if count == 1 {
+        format!("{number} epic")
+    } else {
+        format!("{number} epics")
+    }
+}
+
+#[must_use]
+pub fn progress_text(done: usize, total: usize) -> String {
+    format!("{done} of {total}")
+}
+
+#[must_use]
+pub fn progress_label(done: usize, in_progress: usize, total: usize) -> String {
+    let waiting = total.saturating_sub(done).saturating_sub(in_progress);
+    format!("{done} done, {in_progress} in progress, {waiting} to do")
 }
 
 #[must_use]
@@ -719,6 +787,25 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn the_epic_count_names_one_apart_and_groups_thousands() {
+        assert_eq!(super::epic_count(0, false), "0 epics");
+        assert_eq!(super::epic_count(1, false), "1 epic");
+        assert_eq!(super::epic_count(2, false), "2 epics");
+        assert_eq!(super::epic_count(1000, false), "1,000 epics");
+        assert_eq!(super::epic_count(1000, true), "1,000+ epics");
+        assert_eq!(super::epic_count(1_234_567, false), "1,234,567 epics");
+    }
+
+    #[test]
+    fn the_progress_texts_count_done_out_of_all() {
+        assert_eq!(super::progress_text(1, 3), "1 of 3");
+        assert_eq!(
+            super::progress_label(1, 1, 4),
+            "1 done, 1 in progress, 2 to do"
+        );
     }
 
     #[test]

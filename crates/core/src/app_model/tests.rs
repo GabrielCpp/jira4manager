@@ -8,6 +8,7 @@ use jira_api::{
 
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, PageRequest};
 use crate::copy;
+use crate::snapshot::ViewKind;
 use crate::snapshot::{
     GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, PaneView,
     ProjectsView, Screen, ToolbarView,
@@ -260,7 +261,10 @@ fn groups(model: &AppModel) -> Vec<GroupView> {
 }
 
 fn group_names(model: &AppModel) -> Vec<String> {
-    groups(model).into_iter().map(|group| group.name).collect()
+    groups(model)
+        .into_iter()
+        .map(|group| group.head.name)
+        .collect()
 }
 
 fn keys(model: &AppModel) -> Vec<String> {
@@ -342,6 +346,8 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
         Some(HeaderView {
             key: "A".to_string(),
             name: "Alpha".to_string(),
+            view: ViewKind::Issues,
+            sync: None,
         })
     );
     assert!(loaded.issues.is_some());
@@ -597,7 +603,10 @@ fn an_error_after_the_first_page_keeps_the_rows_and_shows_the_banner() {
             loading_more,
             banner,
         } => {
-            assert_eq!(groups.iter().map(|group| group.count).sum::<usize>(), 2);
+            assert_eq!(
+                groups.iter().map(|group| group.head.count).sum::<usize>(),
+                2
+            );
             assert!(!cap_notice);
             assert!(!loading_more);
             assert_eq!(banner, Some(copy::incomplete_banner(&failure_line(500))));
@@ -721,7 +730,10 @@ fn the_page_after_an_empty_first_page_decides_the_state() {
             loading_more,
             ..
         } => {
-            assert_eq!(groups.iter().map(|group| group.count).sum::<usize>(), 2);
+            assert_eq!(
+                groups.iter().map(|group| group.head.count).sum::<usize>(),
+                2
+            );
             assert!(loading_more);
         }
         other => panic!("expected groups, got {other:?}"),
@@ -823,7 +835,7 @@ fn rows_group_by_status_in_the_category_order() {
     assert!(
         groups(&model)
             .iter()
-            .all(|group| group.count == 1 && group.expanded)
+            .all(|group| group.head.count == 1 && group.head.expanded)
     );
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(4)));
 }
@@ -937,21 +949,21 @@ fn a_failed_done_read_turns_the_toggle_off_and_trying_again_reads_it_again() {
 #[test]
 fn a_group_collapses_keeping_its_count_and_stays_collapsed_on_the_next_visit() {
     let mut model = settled(&["A-1", "A-2"]);
-    let id = groups(&model)[0].id.clone();
+    let id = groups(&model)[0].head.id.clone();
 
     model.update(Msg::Intent(Intent::ToggleGroup { id: id.clone() }));
     let collapsed = groups(&model);
-    assert!(!collapsed[0].expanded);
-    assert_eq!(collapsed[0].count, 2);
+    assert!(!collapsed[0].head.expanded);
+    assert_eq!(collapsed[0].head.count, 2);
     assert_eq!(collapsed[0].rows, Vec::new());
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
 
     select(&mut model, "B");
     select(&mut model, "A");
-    assert!(!groups(&model)[0].expanded);
+    assert!(!groups(&model)[0].head.expanded);
 
     model.update(Msg::Intent(Intent::ToggleGroup { id }));
-    assert!(groups(&model)[0].expanded);
+    assert!(groups(&model)[0].head.expanded);
     assert_eq!(groups(&model)[0].rows.len(), 2);
 }
 
@@ -1488,7 +1500,7 @@ fn a_move_with_no_visible_rows_does_nothing() {
 #[test]
 fn a_move_skips_the_rows_of_a_collapsed_group() {
     let mut model = mixed();
-    let first = groups(&model)[0].id.clone();
+    let first = groups(&model)[0].head.id.clone();
     model.update(Msg::Intent(Intent::ToggleGroup { id: first }));
     assert_eq!(keys(&model), ["A-1", "A-3"]);
 
@@ -1599,7 +1611,7 @@ fn clicking_a_row_highlights_it_and_a_move_continues_from_there() {
 fn collapsing_the_highlighted_rows_group_drops_the_highlight_and_keeps_the_pane() {
     let mut model = mixed();
     select_issue(&mut model, "A-2");
-    let id = groups(&model)[0].id.clone();
+    let id = groups(&model)[0].head.id.clone();
 
     model.update(Msg::Intent(Intent::ToggleGroup { id }));
 

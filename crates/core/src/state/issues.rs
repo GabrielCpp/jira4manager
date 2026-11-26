@@ -51,6 +51,11 @@ impl IssueList {
     }
 
     #[must_use]
+    pub fn into_rows(self) -> Vec<IssueRow> {
+        self.rows
+    }
+
+    #[must_use]
     pub fn len(&self) -> usize {
         self.rows.len()
     }

@@ -273,7 +273,10 @@ fn type_and_text_combine_with_and_and_empty_groups_vanish() {
     type_text(&mut model, "login");
 
     assert_eq!(keys(&model), ["A-3"]);
-    let names: Vec<String> = groups(&model).into_iter().map(|group| group.name).collect();
+    let names: Vec<String> = groups(&model)
+        .into_iter()
+        .map(|group| group.head.name)
+        .collect();
     assert_eq!(names, ["To Do"]);
 }
 
