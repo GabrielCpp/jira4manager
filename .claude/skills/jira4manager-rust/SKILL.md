@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust
-description: "Entry point for Rust work: one Cargo workspace with a core crate and thin API, CLI and desktop hosts. Holds the crate map, the language rules that a C++ or C# habit gets wrong (ownership, errors, enums, async), the workspace lint set, the sibling skill hierarchy and the cargo closing commands. Siblings cover architecture, di, api, cli, desktop and testing. Load when starting any Rust task, before the sibling that matches the files you touch."
+description: "Entry point for Rust work: Cargo workspace with core crate and API, CLI and desktop hosts, ownership and error rules, lints, cargo closing commands. Load when starting any Rust task, before the sibling matching the files you touch."
 metadata:
   name: rust
   generated_by: farrier

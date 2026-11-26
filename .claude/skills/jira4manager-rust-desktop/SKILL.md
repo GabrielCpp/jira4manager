@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-desktop
-description: "Native desktop app rules for Rust with Slint 1.x: markup in .slint files compiled by a build script, a presenter in plain Rust that turns an action into a view state, a view module that renders the state and wires callbacks, service calls that run on the tokio runtime and return to the UI thread, design tokens in a Slint global, accessible labels on controls and errors, headless tests through the Slint testing backend, and the Slint licence choice. The concrete mechanics behind ui-design-system, ui-accessibility and ui-context-ownership for this stack. Load when adding or changing a window, a component, a callback, a property or a UI test, when the UI freezes during a call, or when starting a desktop crate."
+description: "Rust desktop apps with Slint 1.x: .slint markup, presenter, tokio calls, design tokens, accessible labels, headless tests. Load when adding or changing a window, component, callback, property or UI test, or the UI freezes during a call."
 metadata:
   name: rust-desktop
   generated_by: farrier

@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-cli
-description: "Command line rules for Rust with clap 4 derive: one Cli struct with global flags and a Command enum, arguments parsed straight into domain types, a run function that takes the service and a Write handle, a main that owns the runtime and the exit code, data on stdout and errors on stderr, a --format flag for JSON and a --dry-run flag on destructive commands. Load when adding or changing a subcommand, a flag, an output format or an exit code, or when starting a CLI crate."
+description: "Rust command line with clap 4 derive: Cli struct, Command enum, run function, exit codes, stdout and stderr, --format and --dry-run flags. Load when adding or changing a subcommand, flag, output format or exit code, or starting a CLI crate."
 metadata:
   name: rust-cli
   generated_by: farrier
