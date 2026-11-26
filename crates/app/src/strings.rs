@@ -1,4 +1,4 @@
-pub use j4m_core::copy::{DESCRIPTION, OPEN_IN_BROWSER};
+pub use j4m_core::copy::{DESCRIPTION, ISSUES, OPEN_IN_BROWSER};
 
 pub const CHECKING_SESSION: &str = "Checking your saved session";
 pub const SIGN_IN_TITLE: &str = "Sign in to Jira";
@@ -36,7 +36,6 @@ pub const PANE_MAIN: &str = "Issue content";
 pub const PROPERTIES: &str = "Properties";
 pub const DISMISS: &str = "Dismiss";
 pub const MESSAGE_SLOT: &str = "Message";
-pub const ISSUES: &str = "Issues";
 pub const EPIC_LIST: &str = "Epics";
 pub const LOADING_EPICS: &str = "Loading epics";
 pub const LOADING_DONE_EPICS: &str = "Loading done epics";
