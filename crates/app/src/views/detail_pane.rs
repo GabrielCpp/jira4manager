@@ -177,11 +177,11 @@ fn epic_chip(epic: &EpicChip, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
         .max_w_full()
         .into_any_element()
     } else {
-        widgets::chip("pane-epic", &text, cx)
+        let label = widgets::chip("pane-epic", &text, cx)
             .min_w_0()
             .max_w_full()
-            .truncate()
-            .into_any_element()
+            .truncate();
+        widgets::tip("pane-epic", label, &text).into_any_element()
     }
 }
 

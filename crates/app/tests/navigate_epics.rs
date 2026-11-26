@@ -958,3 +958,32 @@ fn a_chip_leaves_the_list_where_a_selected_row_is_out_of_sight(cx: &mut TestAppC
     closed(&mut open.ui);
     assert_eq!(open.ui.scroll_top().item_ix, before);
 }
+
+#[gpui::test]
+fn another_projects_epic_chip_is_a_label_with_its_tip(cx: &mut TestAppContext) {
+    let mut open = open(cx);
+    let (child, epic) = (open.keys.foreign_child.clone(), open.epic());
+    open.ui.click("project-OPS");
+    let row_chip = format!("issue-{child}-epic");
+    let full = format!("{epic} Intake form v3");
+    let reads = open.ui.read_count();
+
+    for (chip, tooltip) in [(row_chip.as_str(), epic.clone()), ("pane-epic", full)] {
+        if chip == "pane-epic" {
+            open.ui.click(&format!("issue-{child}"));
+        }
+        let reads = open.ui.read_count();
+
+        let node = open.ui.node(chip);
+
+        assert_eq!(node.role, Role::Label, "{chip}");
+        assert_eq!(node.tooltip, Some(tooltip), "{chip}");
+        assert!(node.focus.is_none() && node.handler.is_none(), "{chip}");
+        open.ui.pointer_click_id(chip);
+        none(open.ui.find("epic-pane"));
+        if chip == "pane-epic" {
+            assert_eq!(open.ui.read_count(), reads);
+        }
+    }
+    assert!(open.ui.read_count() > reads);
+}
