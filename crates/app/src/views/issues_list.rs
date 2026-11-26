@@ -11,10 +11,10 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::issues_toolbar::CountControls;
-use crate::views::list_states::{self, Failure, glyph, placeholders, retry_button};
+use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{issue_filters, issues_toolbar, send};
-use crate::widgets::{button, focus_ring, note, region, ring_color, select};
+use crate::widgets::{button, focus_ring, note, ring_color, select};
 use crate::{a11y, strings};
 
 #[must_use]
@@ -249,12 +249,7 @@ fn banner_line(message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div
 
 fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
     let heading = copy::no_open_issues_in(name);
-    region("issues-empty", &heading, Role::Status)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .py_6()
+    centered("issues-empty", &heading)
         .child(glyph("✓", cx.theme().muted_foreground))
         .child(
             note("issues-empty-heading", Role::Heading, &heading).text_color(cx.theme().foreground),
@@ -263,12 +258,7 @@ fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
 }
 
 fn no_match(line: &str, pending: &Pending, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
-    region("issues-no-match", line, Role::Status)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .py_6()
+    centered("issues-no-match", line)
         .child(glyph("∅", cx.theme().muted_foreground))
         .child(note("issues-no-match-line", Role::Heading, line).text_color(cx.theme().foreground))
         .child(

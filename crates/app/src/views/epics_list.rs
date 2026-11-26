@@ -10,10 +10,12 @@ use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry, category_icon};
-use crate::views::list_states::{self, Failure, glyph, loading, placeholders, retry_button};
+use crate::views::list_states::{
+    self, Failure, centered, glyph, loading, placeholders, retry_button,
+};
 use crate::views::progress_bar::Look;
 use crate::views::{issues_toolbar, progress_bar, send};
-use crate::widgets::{avatar, focus_ring, note, quiet_text, region, ring_color, row, select};
+use crate::widgets::{avatar, focus_ring, note, quiet_text, ring_color, row, select};
 use crate::{a11y, strings};
 
 const COUNT_WIDTH: f32 = 58.;
@@ -211,15 +213,6 @@ fn render_row(
         .pr_2()
         .py_1()
         .child(body)
-}
-
-fn centered(id: &str, heading: &str) -> Stateful<Div> {
-    region(id, heading, Role::Status)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .py_6()
 }
 
 fn explained(id: &str, heading: &str, line: &str, mark: &'static str, cx: &App) -> Stateful<Div> {

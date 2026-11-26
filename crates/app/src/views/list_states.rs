@@ -69,6 +69,15 @@ pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Statef
         .child(retry)
 }
 
+pub fn centered(id: &str, heading: &str) -> Stateful<Div> {
+    region(id, heading, Role::Status)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .py_6()
+}
+
 pub fn glyph(mark: &'static str, color: gpui::Hsla) -> Div {
     div()
         .w(px(28.))
