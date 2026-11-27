@@ -5,9 +5,9 @@ use std::time::Duration;
 use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
-use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
+use jira_api::{IssueType, JiraError};
 use support::epics::{
     child_rows, children, choose_epic, counted, epic_parts, open_epic, progress, refresh, show,
 };
@@ -686,6 +686,109 @@ fn an_epic_opened_from_a_chip_reads_the_types_before_it_searches() {
     assert!(offered(&harness).contains(&records.loose[0]));
     add_existing(&harness);
     assert_eq!(count(&harness, Call::CreatableTypes), 1);
+}
+
+fn served_types(fake: &FakeJira) -> Vec<IssueType> {
+    let answer = fake
+        .with_world(|world| world.creatable_types("CASE", None, None))
+        .ok()
+        .unwrap();
+    serde_json::from_value(answer.body["issueTypes"].clone()).unwrap()
+}
+
+fn retyped(served: &[IssueType], id_of: &str, name: &str, level: Option<i32>) -> IssueType {
+    let mut kind = served
+        .iter()
+        .find(|kind| kind.name == id_of)
+        .unwrap()
+        .clone();
+    name.clone_into(&mut kind.name);
+    kind.hierarchy_level = level;
+    kind
+}
+
+fn picker_over_types(from_chip: bool, types: Vec<IssueType>) -> (FakeJira, CoreHarness) {
+    let (fake, records) = attach_world();
+    let records = records.case;
+    let harness = if from_chip {
+        let harness = project_open(&fake, "CASE");
+        harness.settle();
+        harness.send(Intent::OpenRowEpic {
+            row: records.first_children[0].clone(),
+            epic: records.first.clone(),
+        });
+        harness.settle();
+        fake.offer_types("CASE", types);
+        harness
+    } else {
+        fake.offer_types("CASE", types);
+        open_epic(&fake, "CASE", &records.first)
+    };
+    fake.clear_requests();
+    add_existing(&harness);
+    (fake, harness)
+}
+
+#[test]
+fn the_search_names_the_level_zero_ids_whatever_the_types_are_called() {
+    for from_chip in [false, true] {
+        let served = served_types(&attach_world().0);
+        let zero = retyped(&served, "Bug", "Epic", Some(0));
+        let unlevelled_zero = retyped(&served, "Story", "Initiative", None);
+        let mut unknown = retyped(&served, "Task", "Bug", None);
+        "999".clone_into(&mut unknown.id);
+        let types = vec![
+            zero.clone(),
+            retyped(&served, "Task", "Task", Some(1)),
+            unlevelled_zero.clone(),
+            retyped(&served, "Epic", "Story", None),
+            unknown,
+        ];
+
+        let (fake, harness) = picker_over_types(from_chip, types);
+
+        let searches = requests_to(&fake, Call::SearchCandidates);
+        assert_eq!(searches.len(), 1, "{from_chip}");
+        assert_eq!(
+            searches[0].detail,
+            format!(
+                "project = CASE AND issuetype in ({}, {}) AND statusCategory != Done \
+                 ORDER BY key ASC",
+                zero.id, unlevelled_zero.id
+            ),
+            "{from_chip}"
+        );
+        assert_ne!(offered(&harness).len(), 0, "{from_chip}");
+        let reads = usize::from(from_chip);
+        assert_eq!(count(&harness, Call::CreatableTypes), reads);
+        assert_eq!(count(&harness, Call::ListProjectIssueTypes), reads);
+    }
+}
+
+#[test]
+fn a_project_with_no_level_zero_type_searches_nothing_and_says_so() {
+    for from_chip in [false, true] {
+        let served = served_types(&attach_world().0);
+        let types = vec![
+            retyped(&served, "Task", "Task", Some(1)),
+            retyped(&served, "Epic", "Story", None),
+        ];
+
+        let (fake, harness) = picker_over_types(from_chip, types);
+
+        assert_eq!(
+            requests_to(&fake, Call::SearchCandidates),
+            [],
+            "{from_chip}"
+        );
+        let view = picker(&harness).unwrap();
+        assert_eq!(view.nothing.as_deref(), Some(copy::NO_OPEN_ISSUE_TO_ADD));
+        assert_eq!(
+            (view.loading, view.rows.len(), view.error),
+            (false, 0, None)
+        );
+        assert_eq!(count(&harness, Call::ListProjectIssueTypes), 1);
+    }
 }
 
 #[test]
