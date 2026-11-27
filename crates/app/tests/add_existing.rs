@@ -2,7 +2,7 @@
 
 use gpui::{AppContext as _, Role, TestAppContext, px};
 use j4m_app::strings;
-use j4m_core::copy;
+use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
@@ -482,6 +482,17 @@ fn tabbing_away_closes_the_picker_and_focus_stays_where_it_went(cx: &mut TestApp
 
     closed(&mut ui);
     focus_is(&mut ui, "epic-new-child");
+}
+
+#[gpui::test]
+fn a_picker_opened_again_before_a_draw_keeps_the_keyboard_in_its_search(cx: &mut TestAppContext) {
+    let (_, _, mut ui) = open_first(cx);
+    open_picker(&mut ui);
+
+    ui.apply_before_a_draw([Intent::CloseAttachPicker, Intent::OpenAttachPicker]);
+
+    some(ui.find(OPTIONS));
+    focus_is(&mut ui, SEARCH);
 }
 
 #[gpui::test]

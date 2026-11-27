@@ -6,6 +6,7 @@ pub mod create_fields;
 pub mod create_inputs;
 pub mod description;
 pub mod detail_pane;
+pub mod due_focus;
 pub mod epic_pane;
 pub mod epics_list;
 pub mod epics_screen;

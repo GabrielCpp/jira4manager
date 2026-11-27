@@ -7,6 +7,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::views::description::Reveal;
+use crate::views::due_focus::DueFocus;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::shell::Shell;
@@ -48,18 +49,13 @@ pub fn open_list(pane: Option<&PaneView>) -> Option<&ListView> {
     properties(pane?)?.list.as_deref()
 }
 
-struct DueFocus {
-    value: String,
-    holder: Option<FocusHandle>,
-}
-
 pub struct PropertyControls {
     pub search: InlineInput<(String, String)>,
     pub line: InlineInput<(u64, String)>,
     pub reveal: Reveal,
     pub list_scroll: HighlightScroll,
     pub status_focus: FocusHandle,
-    value_due: Option<DueFocus>,
+    pub value_focus: DueFocus,
 }
 
 impl PropertyControls {
@@ -93,7 +89,7 @@ impl PropertyControls {
             reveal: Reveal::default(),
             list_scroll: HighlightScroll::default(),
             status_focus: cx.focus_handle(),
-            value_due: None,
+            value_focus: DueFocus::default(),
         };
         (controls, subscriptions)
     }
@@ -119,7 +115,7 @@ impl PropertyControls {
         let list_closed = self.search.sync(list, window, cx);
         let input_closed = self.line.sync(input, window, cx);
         if opened {
-            self.value_due = None;
+            self.value_focus.forget();
             return;
         }
         let left = list_closed
@@ -127,32 +123,8 @@ impl PropertyControls {
             .map(|(_, field)| field)
             .or_else(|| input_closed.filter(|_| in_input).map(|(_, field)| field));
         if let Some(field) = left {
-            self.value_due = Some(DueFocus {
-                value: issue_properties::value_id(&field),
-                holder: window.focused(cx),
-            });
-        }
-    }
-
-    #[must_use]
-    pub fn has_due_focus(&self) -> bool {
-        self.value_due.is_some()
-    }
-
-    pub fn focus_due(
-        &mut self,
-        nowhere: &FocusHandle,
-        fallback: &FocusHandle,
-        window: &mut Window,
-        cx: &mut Context<Shell>,
-    ) {
-        if let Some(due) = self.value_due.take()
-            && window
-                .focused(cx)
-                .is_none_or(|now| now == *nowhere || Some(&now) == due.holder.as_ref())
-            && !a11y::focus(&due.value, window, cx)
-        {
-            window.focus(fallback, cx);
+            let value = issue_properties::value_id(&field);
+            self.value_focus.owe(value, window, cx);
         }
     }
 }

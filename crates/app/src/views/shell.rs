@@ -548,6 +548,22 @@ impl Shell {
         }
     }
 
+    fn returns_after_frame(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 2] {
+        let button = self.attach.button_focus.is_due().then(|| {
+            after_prepaint(shell, |shell, window, cx| {
+                let due = &mut shell.attach.button_focus;
+                due.pay(&shell.focus, &shell.epics.main_focus, window, cx);
+            })
+        });
+        let value = self.properties.value_focus.is_due().then(|| {
+            after_prepaint(shell, |shell, window, cx| {
+                let due = &mut shell.properties.value_focus;
+                due.pay(&shell.focus, &shell.list_focus, window, cx);
+            })
+        });
+        [button, value]
+    }
+
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = property_controls::open_input(self.pane())
             && self.properties.line.was_left(window, cx)
@@ -1929,23 +1945,10 @@ impl Render for Shell {
         let list_after_frame = self
             .pane_list()
             .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
-        let button_after_frame = self.attach.has_due_focus().then(|| {
-            after_prepaint(&shell, |shell, window, cx| {
-                shell
-                    .attach
-                    .focus_due(&shell.focus, &shell.epics.main_focus, window, cx);
-            })
-        });
         let highlight_after_frame = self
             .lists_to_follow()
             .then(|| after_prepaint(&shell, Shell::follow_list_highlights));
-        let value_after_frame = self.properties.has_due_focus().then(|| {
-            after_prepaint(&shell, |shell, window, cx| {
-                shell
-                    .properties
-                    .focus_due(&shell.focus, &shell.list_focus, window, cx);
-            })
-        });
+        let returns_after_frame = self.returns_after_frame(&shell);
         let reveal_after_frame = self
             .reveal_due
             .then(|| after_prepaint(&shell, |shell, _, cx| shell.reveal_cut_off_highlight(cx)));
@@ -1978,9 +1981,8 @@ impl Render for Shell {
             .children(title_after_frame)
             .children(input_after_frame)
             .children(list_after_frame)
-            .children(button_after_frame)
             .children(highlight_after_frame)
-            .children(value_after_frame)
+            .children(returns_after_frame.into_iter().flatten())
             .children(reveal_after_frame)
             .children(pane_reveal_after_frame)
             .children(pane_focus_after_frame)
