@@ -6,7 +6,7 @@ use super::create_child::{
     queried, query_of, refresh_children, section, section_keys, section_progress, selected,
 };
 use super::create_epic::{listing as epics_answer, load_of as epics_load};
-use super::members::{OTHER, marked_epics, membership, toast, under};
+use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Candidates, Cmd, Msg};
 use crate::copy;
@@ -414,6 +414,7 @@ fn a_pick_moves_the_issue_at_once_and_marks_it_and_both_epics() {
     );
     assert_eq!(marked(&model), [MOVED]);
     assert_eq!(marked_epics(&model), [EPIC, OTHER]);
+    assert_eq!(dimmed_epics(&model), Vec::<String>::new());
     assert!(toast(&model).is_none());
 }
 

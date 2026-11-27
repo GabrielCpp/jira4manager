@@ -28,6 +28,14 @@ pub(super) fn marked_epics(model: &AppModel) -> Vec<String> {
         .collect()
 }
 
+pub(super) fn dimmed_epics(model: &AppModel) -> Vec<String> {
+    rows(model)
+        .into_iter()
+        .filter(|row| row.dimmed)
+        .map(|row| row.key)
+        .collect()
+}
+
 pub(super) fn membership(
     model: &AppModel,
 ) -> (Vec<String>, Option<ProgressView>, [ProgressView; 2]) {

@@ -547,6 +547,7 @@ pub struct EpicRowView {
     pub age: String,
     pub selected: bool,
     pub saving: bool,
+    pub dimmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

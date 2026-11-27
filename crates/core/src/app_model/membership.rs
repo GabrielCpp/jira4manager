@@ -56,6 +56,12 @@ impl AppModel {
             .any(|moving| moving.touches(epic))
     }
 
+    pub(super) fn removal_leaves(&self, epic: &str) -> bool {
+        self.parent_moves
+            .values()
+            .any(|moving| moving.to.is_none() && moving.touches(epic))
+    }
+
     pub(super) fn epic_ref(&self, pane: &Pane) -> ParentRef {
         let status = self
             .changes

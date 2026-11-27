@@ -6,7 +6,7 @@ use super::create_child::{
     gathered, offered, pane_generation, pane_open, pane_with, progress_of, refresh_children,
     section, section_keys, section_progress, selected,
 };
-use super::members::{OTHER, marked_epics, membership, toast, under};
+use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
@@ -234,6 +234,28 @@ fn a_removal_takes_the_row_and_its_count_at_once_and_sends_one_clear() {
     assert!(rows_of(&model).iter().all(|row| !row.saving));
     assert_eq!(toast(&model), None);
     assert!(remove(&mut model, DOING).is_empty());
+}
+
+#[test]
+fn a_removal_dims_the_row_of_the_epic_it_leaves_until_it_ends() {
+    for refused in [false, true] {
+        let mut model = opened();
+        assert_eq!(dimmed_epics(&model), Vec::<String>::new());
+
+        remove(&mut model, DOING);
+        remove(&mut model, TO_DO);
+        assert_eq!(dimmed_epics(&model), [EPIC]);
+        confirm(&mut model, TO_DO);
+        assert_eq!(dimmed_epics(&model), [EPIC]);
+
+        if refused {
+            refuse(&mut model, DOING);
+        } else {
+            confirm(&mut model, DOING);
+        }
+
+        assert_eq!(dimmed_epics(&model), Vec::<String>::new(), "{refused}");
+    }
 }
 
 #[test]

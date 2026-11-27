@@ -46,6 +46,10 @@ fn drawn(ui: &mut Ui<'_>, key: &str) -> bool {
     ui.shown(&format!("{}-drawn", action(key)))
 }
 
+fn dimmed(ui: &mut Ui<'_>, epic: &str) -> bool {
+    ui.shown(&format!("{}-dimmed", row(epic)))
+}
+
 fn actions(ui: &mut Ui<'_>) -> Vec<String> {
     ui.nodes()
         .into_iter()
@@ -273,6 +277,8 @@ fn the_mark_shows_on_the_epic_row_and_the_issues_row_and_on_no_child_row(cx: &mu
         strings::SAVING,
     );
     none(ui.find(&format!("{}-saving", child(&stays))));
+    assert!(dimmed(&mut ui, &records.pair));
+    assert!(!dimmed(&mut ui, &records.single));
     let reload = fake.hold(Call::Search);
     ui.click("project-CASE-issues");
     assert_role(
@@ -296,6 +302,7 @@ fn the_mark_shows_on_the_epic_row_and_the_issues_row_and_on_no_child_row(cx: &mu
     none(ui.find(&format!("issue-{gone}")));
     ui.show_epics("CASE");
     none(ui.find(&row_mark(&records.pair)));
+    assert!(!dimmed(&mut ui, &records.pair));
 }
 
 #[gpui::test]

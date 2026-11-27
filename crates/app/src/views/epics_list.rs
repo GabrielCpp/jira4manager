@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ListState,
+    AnyElement, App, Div, FocusHandle, Hsla, InteractiveElement as _, IntoElement, ListState,
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, h_flex, v_flex};
@@ -23,6 +23,7 @@ use crate::{a11y, strings};
 const COUNT_WIDTH: f32 = 58.;
 const AGE_WIDTH: f32 = 58.;
 const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
+const DIMMED_GRAPHIC: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Density {
@@ -132,6 +133,17 @@ fn render_entry(entry: &Entry, density: Density, handle: &Rc<CoreHandle>, cx: &A
     }
 }
 
+fn key_cell(item: &EpicRowView, id: &str, quiet: Hsla) -> Div {
+    div()
+        .w(px(90.))
+        .flex_none()
+        .child(item.key.clone())
+        .when(item.dimmed, |key| {
+            let selector = format!("{id}-dimmed");
+            key.text_color(quiet).debug_selector(move || selector)
+        })
+}
+
 fn render_row(
     item: &EpicRowView,
     density: Density,
@@ -141,8 +153,9 @@ fn render_row(
     let quiet = quiet_text(item.selected, cx);
     let id = row_id(&item.key);
     let label = format!("{} {} {}", item.key, item.summary, item.status);
-    let key = div().w(px(90.)).flex_none().child(item.key.clone());
-    let icon = category_icon(&format!("{id}-icon"), item.category, cx);
+    let key = key_cell(item, &id, quiet);
+    let icon = category_icon(&format!("{id}-icon"), item.category, cx)
+        .when(item.dimmed, |icon| icon.opacity(DIMMED_GRAPHIC));
     let status = note(&format!("{id}-status"), Role::Label, &item.status)
         .w(px(110.))
         .flex_none()
@@ -156,7 +169,8 @@ fn render_row(
         .flex_1()
         .min_w_0()
         .truncate()
-        .child(item.summary.clone());
+        .child(item.summary.clone())
+        .when(item.dimmed, |summary| summary.text_color(quiet));
     let progress = div()
         .flex_none()
         .min_w(px(match density {
@@ -180,7 +194,8 @@ fn render_row(
         item.assignee.as_deref(),
         copy::UNASSIGNED,
         cx,
-    );
+    )
+    .when(item.dimmed, |assignee| assignee.opacity(DIMMED_GRAPHIC));
     let age = note(&format!("{id}-age"), Role::Label, &item.age)
         .w(px(AGE_WIDTH))
         .flex_none()

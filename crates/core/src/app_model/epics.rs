@@ -1301,6 +1301,7 @@ impl AppModel {
             age: self.age_of(row, copy::epic_age),
             selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
             saving: self.saves_running(&row.key) || self.move_touches(&row.key),
+            dimmed: self.removal_leaves(&row.key),
         }
     }
 
