@@ -4,7 +4,7 @@
 use j4m_core::JiraConnector;
 use j4m_core::adapters::HttpConnector;
 use j4m_core::test_support::epic_request;
-use jira_api::{Credentials, IssueType, LoopbackHttp, Site, Token};
+use jira_api::{Credentials, EPIC_ROW_FIELDS, IssueType, LoopbackHttp, Site, Token};
 use tokio::runtime::{Builder, Runtime};
 
 fn variable(name: &str) -> String {
@@ -559,7 +559,9 @@ fn the_sandbox_creates_an_epic_through_the_epic_screen() {
     let sent: Vec<&str> = request.values.iter().map(|(id, _)| id.as_str()).collect();
     writeln!(report, "{project} {} sends {sent:?}", kind.name).unwrap();
     let created = runtime.block_on(api.create_issue(&request)).unwrap();
-    let row = runtime.block_on(api.read_epic_row(&created.key)).unwrap();
+    let row = runtime
+        .block_on(api.read_row(&created.key, &EPIC_ROW_FIELDS))
+        .unwrap();
     writeln!(
         report,
         "created {} with status {}",
