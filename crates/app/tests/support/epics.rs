@@ -111,13 +111,3 @@ pub fn rows_in_group(ui: &mut Ui<'_>, name: &str) -> Vec<String> {
     }
     keys
 }
-
-pub fn epic_toast_clears_at_four_seconds(ui: &mut Ui<'_>) {
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(3900));
-    assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(100));
-    assert!(!ui.has("message-dismiss"));
-    assert_eq!(ui.message(), None);
-    assert!(ui.has("epic-pane"));
-}

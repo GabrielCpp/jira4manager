@@ -880,7 +880,7 @@ fn the_toast_lasts_four_seconds_under_hover_and_focus(cx: &mut TestAppContext) {
             ui.hover("message");
         }
 
-        assert_toast_clears_at_four_seconds(&mut ui);
+        assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
     }
 }
 

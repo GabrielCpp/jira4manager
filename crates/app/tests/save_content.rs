@@ -385,7 +385,7 @@ fn the_failure_toast_clears_at_four_seconds_and_a_second_waits_for_it(cx: &mut T
     let mut ui = opened(cx, &story.fake);
     story.fake.fail_next(Call::EditIssue, refusal());
     ui.save_content(DESCRIPTION, "New words");
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
     ui.click(CANCEL);
 
     story.fake.fail_next(Call::EditIssue, refusal());

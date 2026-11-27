@@ -743,7 +743,7 @@ fn a_browser_that_cannot_open_shows_the_toast_from_the_lock(cx: &mut TestAppCont
     let url = format!("{BROWSE}{}", bug.key);
     ui.settle();
     assert_eq!(ui.label("message"), copy::browser_failed(&url));
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
 }
 
 #[gpui::test]

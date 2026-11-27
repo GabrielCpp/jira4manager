@@ -352,7 +352,7 @@ fn a_link_whose_browser_cannot_open_shows_the_toast_with_its_address(cx: &mut Te
     ui.click(&link.id);
     ui.settle();
     assert_eq!(ui.label("message"), copy::browser_failed(RUNBOOK));
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
 }
 
 #[gpui::test]
@@ -748,7 +748,7 @@ fn a_failed_launch_from_a_placeholder_shows_the_panes_toast(cx: &mut TestAppCont
     ui.click("description-placeholder-0-open");
     ui.settle();
     assert_eq!(ui.label("message"), copy::browser_failed(CASE_3_URL));
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
     ui.click(LOCK_OPEN);
     ui.settle();
     assert_eq!(ui.label("message"), copy::browser_failed(CASE_3_URL));

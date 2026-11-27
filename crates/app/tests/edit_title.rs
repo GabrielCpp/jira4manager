@@ -514,7 +514,7 @@ fn a_refused_title_is_restored_with_jiras_words_in_a_four_second_toast(cx: &mut 
     ui.assert_unique_ids();
     assert_no_token(&mut ui);
     ui.hover("message");
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
     ui.click("pane-title");
     assert_eq!(ui.title_value(), title);
 }

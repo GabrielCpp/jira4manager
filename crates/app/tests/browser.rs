@@ -106,7 +106,7 @@ fn a_browser_that_cannot_open_shows_a_toast_for_four_seconds(cx: &mut TestAppCon
     assert!(!ui.has("message-open-in-browser"));
     assert!(ui.has("issue-pane"));
     ui.tab_to("message-dismiss");
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
 }
 
 #[gpui::test]
@@ -128,7 +128,7 @@ fn dismiss_clears_the_toast_and_a_second_failure_waits_for_the_first(cx: &mut Te
         ui.label("message"),
         copy::browser_failed("https://acme-labs.atlassian.net/browse/CASE-4")
     );
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
 }
 
 #[gpui::test]

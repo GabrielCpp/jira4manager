@@ -1440,13 +1440,14 @@ pub fn assert_named(ui: &mut Ui<'_>) {
     }
 }
 
-pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>) {
+pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>, pane: &str) {
     assert!(ui.has("message-dismiss"));
     ui.advance(Duration::from_millis(3900));
     assert!(ui.has("message-dismiss"));
     ui.advance(Duration::from_millis(100));
     assert!(!ui.has("message-dismiss"));
-    assert!(ui.has("issue-pane"));
+    assert_eq!(ui.message(), None);
+    assert!(ui.has(pane));
 }
 
 pub fn open_case_3_with_its_read_refused(cx: &mut TestAppContext) -> (FakeJira, Ui<'_>) {

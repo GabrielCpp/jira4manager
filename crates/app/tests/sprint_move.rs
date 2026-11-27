@@ -172,7 +172,7 @@ fn assert_keyboard_alone_moves(cx: &mut TestAppContext, mode: ThemeMode) {
     ui.assert_unique_ids();
     assert_eq!(stored(&fake, &field)[0]["name"], "Sprint 15");
     ui.tab_to("message-dismiss");
-    assert_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
     assert_eq!(moves(&ui), 1);
 }
 

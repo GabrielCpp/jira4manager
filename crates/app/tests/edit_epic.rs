@@ -12,13 +12,13 @@ use jira_api::fake::{Call, FakeJira, ScreenKind, status_400};
 use serde_json::{Value, json};
 use support::epics::{
     assert_epic_marked, assert_epic_unmarked, await_gone, edit_world, editing, empty_world,
-    epic_toast_clears_at_four_seconds, focus_is, row, row_mark, rows_in_group,
+    focus_is, row, row_mark, rows_in_group,
 };
 use support::{
     LIST_SEARCH, SITE, TOKEN, Ui, assert_named, assert_no_token, assert_saving, assert_settled,
-    edit_stored, line_input, list_labels, list_rows, none, open_property, pick_row, retype_line,
-    retype_title, reveal_empty_fields, save_line, save_title, screen_field, stored_field,
-    value_button,
+    assert_toast_clears_at_four_seconds, edit_stored, line_input, list_labels, list_rows, none,
+    open_property, pick_row, retype_line, retype_title, reveal_empty_fields, save_line, save_title,
+    screen_field, stored_field, value_button,
 };
 
 mod support;
@@ -500,7 +500,7 @@ fn a_blocking_screen_sends_nothing_and_its_toast_lasts_four_seconds(cx: &mut Tes
     assert_eq!(ui.label("pane-status"), "In Progress");
     assert_eq!((ui.epic_rows(), count(&mut ui)), (rows, shown));
     assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 0);
-    epic_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
     assert!(!ui.has("message-open-in-browser"));
 }
 
@@ -580,7 +580,7 @@ fn a_refused_transition_puts_the_row_back_in_its_place(cx: &mut TestAppContext) 
             text.contains(&key) && text.contains("HTTP 500"),
             "{target}: {text}"
         );
-        epic_toast_clears_at_four_seconds(&mut ui);
+        assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
         ui.advance(Duration::from_secs(60));
         assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1, "{target}");
     }
@@ -918,7 +918,7 @@ fn refusal_toasts_name_the_epic_and_each_lasts_four_seconds(cx: &mut TestAppCont
     assert_eq!(ui.label(&value_button("duedate")), due);
     assert_eq!(row_text(&mut ui, &key), row_before);
     assert_epic_unmarked(&mut ui, &key);
-    epic_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
 
     fake.fail_next(Call::EditIssue, JiraError::status(500, Vec::new()));
     open_property(&mut ui, "priority");
@@ -931,7 +931,7 @@ fn refusal_toasts_name_the_epic_and_each_lasts_four_seconds(cx: &mut TestAppCont
     assert_eq!(ui.label(&value_button("priority")), priority);
     assert_eq!(row_text(&mut ui, &key), row_before);
     assert_epic_unmarked(&mut ui, &key);
-    epic_toast_clears_at_four_seconds(&mut ui);
+    assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
 }
 
 #[gpui::test]
