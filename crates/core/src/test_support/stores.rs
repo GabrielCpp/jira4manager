@@ -171,6 +171,7 @@ struct Memory {
     unreadable: bool,
     unwritable: bool,
     saves: Vec<Config>,
+    load_holds: Vec<Receiver<()>>,
 }
 
 #[derive(Default)]
@@ -209,10 +210,21 @@ impl MemoryConfig {
     pub fn saves(&self) -> Vec<Config> {
         self.lock().saves.clone()
     }
+
+    #[must_use]
+    pub fn hold_load(&self) -> StoreHold {
+        let (gate, receiver) = channel();
+        self.lock().load_holds.push(receiver);
+        StoreHold { gate }
+    }
 }
 
 impl ConfigStore for MemoryConfig {
     fn load(&self) -> Result<Option<Config>, ConfigError> {
+        let held = self.lock().load_holds.pop();
+        if let Some(gate) = held {
+            let _ = gate.recv();
+        }
         let inner = self.lock();
         if inner.unreadable {
             return Err(ConfigError::Unreadable(

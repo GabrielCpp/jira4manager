@@ -13,7 +13,7 @@ use super::{
 use crate::config::{DebugOverrides, DebugSession};
 use crate::ports::{Config, JiraConnector};
 use crate::runner::{Core, CoreHandle, Ports};
-use crate::snapshot::{CoreEvent, Intent, Snapshot};
+use crate::snapshot::{CoreEvent, Intent, Screen, Snapshot};
 use jira_api::Token;
 
 pub struct FakeConnector {
@@ -279,11 +279,14 @@ impl CoreHarness {
     }
 
     pub fn send(&self, intent: Intent) {
-        self.handle.send(intent);
+        self.send_without_settling(intent);
         self.settle();
     }
 
     pub fn send_without_settling(&self, intent: Intent) {
+        if matches!(intent, Intent::SignIn { .. }) {
+            self.settle_until(|snapshot| !matches!(snapshot.screen, Screen::Checking));
+        }
         self.handle.send(intent);
     }
 

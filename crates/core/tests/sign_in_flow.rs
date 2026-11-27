@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use std::thread::{sleep, spawn};
 use std::time::Duration;
 
 use j4m_core::snapshot::{MessageKind, MessageView, Screen};
@@ -28,6 +29,23 @@ fn boot_without_a_saved_account_shows_an_empty_sign_in() {
     assert_eq!(view.error, None);
     assert_idle_unmarked_and_silent(&harness, &view);
     assert_eq!(harness.keychain.entries(), Vec::<String>::new());
+}
+
+#[test]
+fn a_sign_in_waits_for_a_config_read_that_answers_late() {
+    let first = CoreHarness::builder().start();
+    let held = first.config.hold_load();
+    let harness = first.relaunch();
+    let release = spawn(move || {
+        sleep(Duration::from_millis(500));
+        held.release();
+    });
+
+    harness.sign_in();
+
+    release.join().unwrap();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
 }
 
 #[test]
