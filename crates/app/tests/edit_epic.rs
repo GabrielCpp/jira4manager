@@ -1157,6 +1157,34 @@ fn widening_a_scrolled_pane_never_moves_the_main_column_for_a_column_control(
 }
 
 #[gpui::test]
+fn crossing_the_narrow_width_keeps_the_focused_control(cx: &mut TestAppContext) {
+    let (fake, epics) = edit_world();
+    let mut ui = editing(cx, &fake, &epics.full);
+
+    for id in ["prop-priority-value", "prop-assignee-value"] {
+        ui.resize(1280., 800.);
+        ui.tab_to(id);
+
+        for width in [860., 861.] {
+            ui.resize(width, 800.);
+
+            focus_is(&mut ui, id);
+        }
+    }
+    ui.press("s");
+    for width in [860., 861.] {
+        ui.resize(width, 800.);
+
+        focus_is(&mut ui, "status-options");
+    }
+    ui.tab_to("prop-labels-value");
+
+    ui.resize(860., 800.);
+
+    focus_is(&mut ui, "epic-pane");
+}
+
+#[gpui::test]
 fn back_from_the_narrow_pane_shows_the_edited_epic_selected(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = narrow(cx);
     let key = epics.full.clone();

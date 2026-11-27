@@ -11,6 +11,7 @@ const SWAPS: [(&str, &str); 2] = [
     ("pane-close", "pane-back"),
     ("epic-pane-close", "epic-pane-back"),
 ];
+const MOVED_BY_WIDTH: [&str; 2] = ["prop-", "status-"];
 const PANE_PREFIXES: [&str; 9] = [
     "epic-pane",
     "epic-child-",
@@ -112,7 +113,7 @@ pub fn shows_whole(rows: &ListState, at: usize) -> bool {
 }
 
 enum Due {
-    Control(&'static str),
+    Control(String),
     Origin { id: String, row: String, tries: u8 },
 }
 
@@ -143,6 +144,7 @@ fn stayed_in_issues(before: &MainView, after: &MainView) -> bool {
 pub struct PaneFocus {
     due: Option<Due>,
     filled: Option<bool>,
+    narrow: Option<bool>,
     held: Option<String>,
 }
 
@@ -163,14 +165,14 @@ impl PaneFocus {
             Some(nav) if nav.navigated => {
                 let chosen = held.is_none_or(|held| held.serial != nav.serial);
                 if failed(after) && (chosen || !before.is_some_and(failed)) {
-                    self.due = Some(Due::Control("pane-retry"));
+                    self.due = Some(Due::Control("pane-retry".to_owned()));
                 } else if chosen {
                     let header = if issue_pane(after).is_some() {
                         "pane-header"
                     } else {
                         "epic-pane-header"
                     };
-                    self.due = Some(Due::Control(header));
+                    self.due = Some(Due::Control(header.to_owned()));
                 }
             }
             Some(_) => self.due = None,
@@ -189,7 +191,13 @@ impl PaneFocus {
         }
     }
 
-    pub fn resized(&mut self, filled: Option<bool>, held: Option<&str>) {
+    pub fn resized(&mut self, filled: Option<bool>, narrow: bool, held: Option<&str>) {
+        let crossed = self.narrow.replace(narrow).is_some_and(|was| was != narrow);
+        let moved = held
+            .filter(|held| crossed && MOVED_BY_WIDTH.iter().any(|prefix| held.starts_with(prefix)));
+        if let Some(moved) = moved {
+            self.due = Some(Due::Control(moved.to_owned()));
+        }
         let before = std::mem::replace(&mut self.filled, filled);
         let (Some(before), Some(filled)) = (before, filled) else {
             return;
@@ -202,7 +210,7 @@ impl PaneFocus {
             (held == Some(*leaving)).then_some(*arriving)
         });
         if let Some(arriving) = arriving {
-            self.due = Some(Due::Control(arriving));
+            self.due = Some(Due::Control(arriving.to_owned()));
         }
     }
 
@@ -228,7 +236,7 @@ impl PaneFocus {
         let held = self.held.take();
         match self.due.take() {
             Some(Due::Control(id)) => {
-                a11y::focus(id, window, cx);
+                a11y::focus(&id, window, cx);
             }
             Some(Due::Origin { id, row, tries }) => {
                 let at = main

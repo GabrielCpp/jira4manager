@@ -1825,8 +1825,11 @@ impl Render for Shell {
         let fills = main_of(&self.snapshot)
             .filter(|main| main.nav.is_some())
             .map(|main| epics_screen::pane_fills(main, width));
-        self.pane_focus
-            .resized(fills, a11y::focused_id(window).as_deref());
+        self.pane_focus.resized(
+            fills,
+            epics_screen::narrow_width(width),
+            a11y::focused_id(window).as_deref(),
+        );
         for reveal in [
             &self.pane_reveal,
             &self.properties.reveal,

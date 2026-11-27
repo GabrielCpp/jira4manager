@@ -789,6 +789,26 @@ fn in_issues_an_epic_pane_scrolls_ignores_the_epic_lead_and_closes_on_esc(cx: &m
 }
 
 #[gpui::test]
+fn in_issues_an_epic_pane_fits_and_keeps_its_focus_around_the_narrow_width(
+    cx: &mut TestAppContext,
+) {
+    let mut open = open(cx);
+    open.open_epic();
+    open.ui.await_has("properties");
+    open.ui.settle();
+
+    open.ui.resize(861., 800.);
+
+    assert!(drawn(&mut open.ui, "epic-pane").right() <= gpui::px(861.));
+    open.ui.tab_to("prop-priority-value");
+    for width in [860., 861.] {
+        open.ui.resize(width, 800.);
+
+        assert_eq!(open.ui.focused_id().as_deref(), Some("prop-priority-value"));
+    }
+}
+
+#[gpui::test]
 fn back_by_keyboard_returns_focus_to_the_chip(cx: &mut TestAppContext) {
     let mut open = open(cx);
     let chip = open.chip();
