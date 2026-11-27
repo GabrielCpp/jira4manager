@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use gpui::{Role, TestAppContext, px};
+use gpui::{AppContext as _, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
@@ -132,6 +132,269 @@ fn shown_epic(ui: &mut Ui<'_>) -> Option<String> {
 fn closed(ui: &mut Ui<'_>) {
     none(ui.find(SEARCH));
     none(listed(ui));
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PaneFrom {
+    EpicsRow,
+    IssuesChip,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Control {
+    Search,
+    Retry,
+    Row,
+}
+
+fn pane_from<'c>(
+    cx: &'c mut TestAppContext,
+    fake: &FakeJira,
+    case: &AttachProject,
+    from: PaneFrom,
+) -> Ui<'c> {
+    match from {
+        PaneFrom::EpicsRow => {
+            let mut ui = open_epic(cx, fake, &case.first);
+            ui.resize(1280., 800.);
+            ui
+        }
+        PaneFrom::IssuesChip => {
+            let mut ui = Ui::signed_in_with(cx, fake);
+            ui.resize(1280., 800.);
+            ui.click(&format!("issue-{}-epic", case.first_children[0]));
+            ui.await_has(ADD);
+            ui
+        }
+    }
+}
+
+fn open_on(ui: &mut Ui<'_>, fake: &FakeJira, case: &AttachProject, control: Control) -> String {
+    if matches!(control, Control::Retry) {
+        fake.refuse_next(Call::SearchCandidates, 500);
+    }
+    open_picker(ui);
+    let id = match control {
+        Control::Search => SEARCH.to_owned(),
+        Control::Retry => "epic-add-existing-retry".to_owned(),
+        Control::Row => option(&case.loose[0]),
+    };
+    match control {
+        Control::Search => {}
+        Control::Retry => ui.tab_to(&id),
+        Control::Row => ui.focus_node(&id),
+    }
+    focus_is(ui, &id);
+    id
+}
+
+fn assert_escape_closes_only_the_picker(cx: &mut TestAppContext, from: PaneFrom) {
+    let (fake, records) = attach_world();
+    let case = records.case;
+    let mut ui = pane_from(cx, &fake, &case, from);
+
+    for control in [Control::Search, Control::Retry, Control::Row] {
+        open_on(&mut ui, &fake, &case, control);
+
+        ui.press("escape");
+
+        assert_eq!(shown_epic(&mut ui), Some(case.first.clone()), "{control:?}");
+        closed(&mut ui);
+        focus_is(&mut ui, ADD);
+    }
+    assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
+    ui.press("escape");
+    none(ui.find("epic-pane"));
+}
+
+#[gpui::test]
+fn escape_closes_only_the_picker_from_each_control_in_the_epics_view(cx: &mut TestAppContext) {
+    assert_escape_closes_only_the_picker(cx, PaneFrom::EpicsRow);
+}
+
+#[gpui::test]
+fn escape_closes_only_the_picker_from_each_control_beside_the_issues(cx: &mut TestAppContext) {
+    assert_escape_closes_only_the_picker(cx, PaneFrom::IssuesChip);
+}
+
+#[gpui::test]
+fn escape_closes_only_the_picker_while_the_epic_itself_is_unread(cx: &mut TestAppContext) {
+    let (fake, records) = attach_world();
+    let case = records.case;
+    fake.refuse_next(Call::ReadIssue, 500);
+    let mut ui = open_epic(cx, &fake, &case.first);
+    none(ui.find("status-options"));
+
+    for control in [Control::Retry, Control::Row] {
+        open_on(&mut ui, &fake, &case, control);
+
+        ui.press("c");
+
+        none(ui.find("create-dialog"));
+        ui.press("escape");
+        assert_eq!(shown_epic(&mut ui), Some(case.first.clone()), "{control:?}");
+        closed(&mut ui);
+    }
+}
+
+fn assert_shortcuts_that_leave_the_picker_open(
+    ui: &mut Ui<'_>,
+    case: &AttachProject,
+    focused: &str,
+    keys: &[&str],
+) {
+    for key in keys {
+        ui.press(key);
+
+        assert!(ui.has(SEARCH), "{key} from {focused}");
+        assert_eq!(
+            shown_epic(ui),
+            Some(case.first.clone()),
+            "{key} from {focused}"
+        );
+        none(ui.find("create-dialog"));
+        none(ui.find("prop-list-search"));
+        assert_eq!(
+            ui.focused_id().as_deref(),
+            Some(focused),
+            "{key} from {focused}"
+        );
+    }
+}
+
+const SCROLL_KEYS: [&str; 5] = ["e", "up", "down", "pageup", "pagedown"];
+
+fn assert_pane_shortcuts_replace_the_picker(
+    ui: &mut Ui<'_>,
+    fake: &FakeJira,
+    case: &AttachProject,
+    control: Control,
+) {
+    for (key, lands) in [
+        ("s", "status-options"),
+        ("a", "prop-list-search"),
+        ("p", "prop-list-search"),
+        ("l", "prop-list-search"),
+    ] {
+        open_on(ui, fake, case, control);
+
+        ui.press(key);
+
+        closed(ui);
+        assert_eq!(shown_epic(ui), Some(case.first.clone()), "{key}");
+        assert_eq!(ui.focused_id().as_deref(), Some(lands), "{key}");
+        if lands == "prop-list-search" {
+            ui.press("escape");
+            none(ui.find("prop-list-search"));
+        }
+    }
+}
+
+#[gpui::test]
+fn the_search_box_takes_each_shortcut_letter_as_text(cx: &mut TestAppContext) {
+    for from in [PaneFrom::EpicsRow, PaneFrom::IssuesChip] {
+        let (fake, records) = attach_world();
+        let case = records.case;
+        let mut ui = pane_from(cx, &fake, &case, from);
+        open_on(&mut ui, &fake, &case, Control::Search);
+
+        assert_shortcuts_that_leave_the_picker_open(
+            &mut ui,
+            &case,
+            SEARCH,
+            &["c", "s", "a", "p", "e", "l", "/", "j", "k"],
+        );
+
+        let state = ui
+            .cx
+            .read_entity(&ui.shell, |shell, _| shell.attach_search().clone());
+        let typed = ui
+            .cx
+            .read_entity(&state, |state, _| state.value().to_string());
+        assert_eq!(typed, "csapel/jk", "{from:?}");
+        ui.relaunch();
+    }
+}
+
+#[gpui::test]
+fn the_epics_view_opens_no_new_epic_over_the_picker(cx: &mut TestAppContext) {
+    let (fake, records) = attach_world();
+    let case = records.case;
+    let mut ui = pane_from(cx, &fake, &case, PaneFrom::EpicsRow);
+
+    for control in [Control::Retry, Control::Row] {
+        let focused = open_on(&mut ui, &fake, &case, control);
+
+        assert_shortcuts_that_leave_the_picker_open(&mut ui, &case, &focused, &["c", "/", "j"]);
+        assert_shortcuts_that_leave_the_picker_open(&mut ui, &case, &focused, &SCROLL_KEYS);
+        ui.press("k");
+        closed(&mut ui);
+        assert_ne!(shown_epic(&mut ui), Some(case.first.clone()), "{control:?}");
+        ui.click(&row(&case.first));
+
+        assert_pane_shortcuts_replace_the_picker(&mut ui, &fake, &case, control);
+    }
+    assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
+}
+
+#[gpui::test]
+fn the_issues_shortcuts_take_the_keyboard_from_the_picker(cx: &mut TestAppContext) {
+    let (fake, records) = attach_world();
+    let case = records.case;
+    let mut ui = pane_from(cx, &fake, &case, PaneFrom::IssuesChip);
+
+    for control in [Control::Retry, Control::Row] {
+        let focused = open_on(&mut ui, &fake, &case, control);
+
+        assert_shortcuts_that_leave_the_picker_open(&mut ui, &case, &focused, &SCROLL_KEYS);
+        ui.press("/");
+        closed(&mut ui);
+        focus_is(&mut ui, "issues-filter-text");
+        ui.press("escape");
+
+        open_on(&mut ui, &fake, &case, control);
+        ui.press("c");
+        some(ui.find("create-dialog"));
+        closed(&mut ui);
+        ui.press("escape");
+        none(ui.find("create-dialog"));
+
+        assert_pane_shortcuts_replace_the_picker(&mut ui, &fake, &case, control);
+
+        for key in ["j", "k"] {
+            open_on(&mut ui, &fake, &case, control);
+
+            ui.press(key);
+
+            closed(&mut ui);
+            none(ui.find("epic-pane"));
+            some(ui.find("issue-pane"));
+            ui.click(&format!("issue-{}-epic", case.first_children[0]));
+            ui.await_has(ADD);
+        }
+    }
+    assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
+}
+
+#[gpui::test]
+fn enter_and_space_on_try_again_read_the_candidates_again(cx: &mut TestAppContext) {
+    for from in [PaneFrom::EpicsRow, PaneFrom::IssuesChip] {
+        let (fake, records) = attach_world();
+        let case = records.case;
+        let mut ui = pane_from(cx, &fake, &case, from);
+
+        for key in ["enter", "space"] {
+            open_on(&mut ui, &fake, &case, Control::Retry);
+
+            ui.activate(key);
+
+            some(ui.find(&option(&case.loose[0])));
+            focus_is(&mut ui, SEARCH);
+            ui.press("escape");
+        }
+        assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
+        ui.relaunch();
+    }
 }
 
 #[gpui::test]

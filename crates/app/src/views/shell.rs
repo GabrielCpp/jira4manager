@@ -12,14 +12,14 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, MainView,
+    ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, ListView, MainView,
     MessageKind, NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView, Pill, PillList,
     ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
-use crate::views::attach_picker::{self, ATTACH_PREFIX, AttachControls};
+use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
@@ -34,7 +34,7 @@ use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::issues_toolbar::{CountControls, HoverFn};
-use crate::views::option_list;
+use crate::views::option_list::{self, ListActions};
 use crate::views::pane_focus::{Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
@@ -521,28 +521,30 @@ impl Shell {
         }
     }
 
-    fn follow_list_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = &self.properties.search;
-        if property_controls::open_list(self.pane()).is_some()
-            && search.was_left(window, cx)
-            && !option_list::keeps_keyboard(
-                issue_properties::LIST_PREFIX,
-                &search.state,
-                window,
-                cx,
-            )
-        {
-            self.handle.send(Intent::ClosePropertyControl);
-        }
+    fn pane_list(&self) -> Option<PaneList<'_>> {
+        let pane = self.pane();
+        let property = property_controls::open_list(pane).map(|view| PaneList {
+            view,
+            prefix: issue_properties::LIST_PREFIX,
+            actions: &issue_properties::LIST_ACTIONS,
+            search: &self.properties.search,
+        });
+        property.or_else(|| {
+            attach_picker::open_list(pane).map(|view| PaneList {
+                view,
+                prefix: ATTACH_PREFIX,
+                actions: &ATTACH_ACTIONS,
+                search: &self.attach.search,
+            })
+        })
     }
 
-    fn follow_attach_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = &self.attach.search;
-        if attach_picker::open_list(self.pane()).is_some()
-            && search.was_left(window, cx)
-            && !option_list::keeps_keyboard(ATTACH_PREFIX, &search.state, window, cx)
+    fn follow_list_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.pane_list()
+            && open.search.was_left(window, cx)
+            && !option_list::keeps_keyboard(open.prefix, &open.search.state, window, cx)
         {
-            self.handle.send(Intent::CloseAttachPicker);
+            self.handle.send(open.actions.close.clone());
         }
     }
 
@@ -611,6 +613,7 @@ impl Shell {
             }),
             shell: shell.clone(),
             pane: PaneKeys::of(main_of(&self.snapshot)),
+            listing: self.pane_list().map(|open| open.actions.close.clone()),
             subject: if self.epic_pane_open() {
                 Subject::Epic
             } else {
@@ -744,9 +747,8 @@ impl Shell {
 
     fn lists_to_follow(&self) -> bool {
         self.open_list().is_some()
-            || property_controls::open_list(self.pane()).is_some()
+            || self.pane_list().is_some()
             || self.create_list_field().is_some()
-            || attach_picker::open_list(self.pane()).is_some()
             || [
                 &self.pill_scroll,
                 &self.attach.scroll,
@@ -1012,9 +1014,8 @@ impl Shell {
     }
 
     fn snapshot_list(&self) -> Option<(bool, usize)> {
-        property_controls::open_list(self.pane())
-            .or_else(|| attach_picker::open_list(self.pane()))
-            .map(|list| (list.loading, list.rows.len()))
+        self.pane_list()
+            .map(|open| (open.view.loading, open.view.rows.len()))
     }
 
     fn sync_rows(&self) {
@@ -1411,6 +1412,13 @@ fn after_prepaint(
     .size_0()
 }
 
+struct PaneList<'a> {
+    view: &'a ListView,
+    prefix: &'static str,
+    actions: &'static ListActions,
+    search: &'a InlineInput<(String, String)>,
+}
+
 struct SyncedEditor {
     prefix: String,
     revision: u64,
@@ -1541,7 +1549,6 @@ enum PaneKeys {
     Closed,
     Unread,
     Shown,
-    Listing,
 }
 
 impl PaneKeys {
@@ -1549,9 +1556,6 @@ impl PaneKeys {
         let pane = main.and_then(|main| main.pane.as_ref());
         match pane.map(|pane| &pane.body) {
             None => Self::Closed,
-            Some(PaneBody::Shown { .. }) if property_controls::open_list(pane).is_some() => {
-                Self::Listing
-            }
             Some(PaneBody::Shown { .. }) => Self::Shown,
             Some(_) => Self::Unread,
         }
@@ -1588,6 +1592,7 @@ struct Keys {
     editor: Option<EditorKeys>,
     shell: WeakEntity<Shell>,
     pane: PaneKeys,
+    listing: Option<Intent>,
     subject: Subject,
     in_main: bool,
     epics: Option<EpicKeys>,
@@ -1664,7 +1669,7 @@ impl Keys {
         }
         if keystroke.key == "c"
             && epics.new_epic
-            && self.pane != PaneKeys::Listing
+            && self.listing.is_none()
             && !self.status_focus.contains_focused(window, cx)
         {
             self.handle.send(Intent::OpenEpicCreate {
@@ -1843,13 +1848,16 @@ impl Keys {
         let hidden = (self.subject == Subject::Epic
             && epics_screen::narrow_width(window.viewport_size().width))
         .then_some(Lead::Labels);
+        if keystroke.key == "escape"
+            && let Some(close) = &self.listing
+        {
+            self.handle.send(close.clone());
+            cx.stop_propagation();
+            return true;
+        }
         match keystroke.key.as_str() {
-            "escape" if self.pane == PaneKeys::Listing => {
-                self.handle.send(Intent::ClosePropertyControl);
-                cx.stop_propagation();
-            }
             "escape" if self.pane != PaneKeys::Closed => self.handle.send(Intent::ClosePane),
-            "s" if matches!(self.pane, PaneKeys::Shown | PaneKeys::Listing) => {
+            "s" if self.pane == PaneKeys::Shown => {
                 window.focus(&self.status_focus, cx);
                 cx.stop_propagation();
             }
@@ -1918,10 +1926,9 @@ impl Render for Shell {
             .map(|_| after_prepaint(&shell, Shell::follow_title_focus));
         let input_after_frame = property_controls::open_input(self.pane())
             .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
-        let list_after_frame = property_controls::open_list(self.pane())
+        let list_after_frame = self
+            .pane_list()
             .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
-        let attach_after_frame = attach_picker::open_list(self.pane())
-            .map(|_| after_prepaint(&shell, Shell::follow_attach_focus));
         let button_after_frame = self.attach.has_due_focus().then(|| {
             after_prepaint(&shell, |shell, window, cx| {
                 shell
@@ -1971,7 +1978,6 @@ impl Render for Shell {
             .children(title_after_frame)
             .children(input_after_frame)
             .children(list_after_frame)
-            .children(attach_after_frame)
             .children(button_after_frame)
             .children(highlight_after_frame)
             .children(value_after_frame)
