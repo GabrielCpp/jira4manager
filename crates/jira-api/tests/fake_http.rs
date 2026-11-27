@@ -929,6 +929,39 @@ async fn each_search_shape_is_logged_under_its_own_call() {
 }
 
 #[tokio::test]
+async fn the_candidate_search_and_the_membership_read_are_recorded_by_their_fields() {
+    let (fake, app) = app();
+    fake.with_world(|w| w.issue_mut("CASE-2").unwrap().parent = Some("CASE-1".to_owned()));
+    fake.clear_requests();
+    let jql = "project = CASE AND issuetype in (10103) AND statusCategory != Done ORDER BY key ASC";
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({
+            "jql": jql,
+            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-2?fields=parent,status,updated",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["fields"]["parent"]["key"], json!("CASE-1"));
+    assert!(body["fields"]["updated"].is_string());
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(calls, [Call::SearchCandidates, Call::ReadRow]);
+}
+
+#[tokio::test]
 async fn the_epic_and_issue_row_reads_over_http_are_recorded_apart_from_the_other_issue_reads() {
     let (fake, app) = app();
     fake.clear_requests();

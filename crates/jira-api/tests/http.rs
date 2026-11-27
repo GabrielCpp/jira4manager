@@ -7,8 +7,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
     AllowedValue, AssignableIn, Credentials, EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit,
-    IssueQuery, JiraApi, JiraError, LoopbackHttp, NoSuchHost, ROW_FIELDS, Scope, Site, Token,
-    client_resolving_with, default_client,
+    IssueQuery, JiraApi, JiraError, LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope,
+    Site, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -743,6 +743,80 @@ async fn read_row_asks_for_the_issue_row_fields_and_decodes_the_parent_and_the_t
     assert!(row.fields.parent.is_some(), "{row:?}");
     assert!(row.fields.issuetype.is_some(), "{row:?}");
     assert!(row.fields.assignee.is_some(), "{row:?}");
+}
+
+#[tokio::test]
+async fn the_candidate_search_posts_its_jql_fields_size_and_page_token() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(json!({
+            "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done ORDER BY key ASC",
+            "maxResults": 100,
+            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels"],
+            "nextPageToken": "Ci0xMDAwMw==",
+        })))
+        .respond_with(json_answer("issues/search-first-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let ids = ["10004", "10005", "10006"].map(str::to_owned);
+    let query = IssueQuery::new("CASE", &ids, Scope::Candidates);
+
+    let page = client_for(&server)
+        .search_page(&query, Some("Ci0xMDAwMw=="))
+        .await
+        .unwrap();
+
+    assert_eq!(page.issues.len(), 2);
+    assert_eq!(page.issues[0].fields.parent, None);
+    assert_eq!(page.issues[0].fields.labels, ["j4m-first"]);
+    assert_eq!(page.issues[1].fields.parent.as_ref().unwrap().key, "CASE-1");
+}
+
+#[tokio::test]
+async fn a_parent_set_sends_the_parent_key_alone_in_both_project_styles() {
+    for (child, epic) in [("CASE-12", "CASE-100"), ("CASE1-7", "CASE1-3")] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/rest/api/3/issue/{child}")))
+            .and(body_json(json!({"fields": {"parent": {"key": epic}}})))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let sent = client_for(&server)
+            .edit_issue(child, &IssueEdit::set_parent(epic))
+            .await;
+
+        assert_eq!(sent, Ok(()), "{child}");
+        let seen = server.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1, "{child}");
+        assert_eq!(seen[0].url.query(), None);
+    }
+}
+
+#[tokio::test]
+async fn the_membership_read_asks_for_the_parent_status_and_updated() {
+    let server = MockServer::start().await;
+    let captured = fixture("issues/search-first-page.json")["issues"][1].clone();
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-2"))
+        .and(query_param("fields", "parent,status,updated"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(captured))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let row = client_for(&server)
+        .read_row("CASE-2", &MEMBERSHIP_FIELDS)
+        .await
+        .unwrap();
+
+    assert_eq!(row.fields.parent.unwrap().key, "CASE-1");
+    assert_eq!(row.fields.status.name, "In Progress");
+    assert_ne!(row.fields.updated, "");
 }
 
 #[tokio::test]

@@ -28,6 +28,17 @@ pub const PROGRESS_FIELDS: [&str; 2] = ["status", "parent"];
 
 pub const CHILD_FIELDS: [&str; 4] = ["summary", "status", "issuetype", "assignee"];
 
+pub const CANDIDATE_FIELDS: [&str; 6] = [
+    "summary",
+    "status",
+    "issuetype",
+    "assignee",
+    "parent",
+    "labels",
+];
+
+pub const MEMBERSHIP_FIELDS: [&str; 3] = ["parent", "status", "updated"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignableIn<'a> {
     Project(&'a str),
@@ -44,6 +55,7 @@ pub enum Scope {
     DoneEpicRows,
     Progress,
     Children,
+    Candidates,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +113,9 @@ impl IssueQuery {
                 "{head} AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
             ),
             Scope::Epics => format!("{head} ORDER BY updated DESC"),
-            Scope::OpenEpics => format!("{head} AND statusCategory != Done ORDER BY key ASC"),
+            Scope::OpenEpics | Scope::Candidates => {
+                format!("{head} AND statusCategory != Done ORDER BY key ASC")
+            }
             Scope::OpenEpicRows => {
                 format!("{head} AND statusCategory != Done ORDER BY updated DESC")
             }
@@ -123,6 +137,7 @@ impl IssueQuery {
             Scope::OpenEpicRows | Scope::DoneEpicRows => &EPIC_ROW_FIELDS,
             Scope::Progress => &PROGRESS_FIELDS,
             Scope::Children => &CHILD_FIELDS,
+            Scope::Candidates => &CANDIDATE_FIELDS,
         }
     }
 }
@@ -197,6 +212,27 @@ mod tests {
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY key ASC"
         );
         assert_eq!(query(Scope::OpenEpics).fields(), &EPIC_FIELDS);
+    }
+
+    #[test]
+    fn the_candidate_search_asks_the_open_issues_of_the_types_by_key_with_their_parent() {
+        let candidates = query(Scope::Candidates);
+
+        assert_eq!(
+            candidates.jql(),
+            "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY key ASC"
+        );
+        assert_eq!(
+            candidates.fields(),
+            [
+                "summary",
+                "status",
+                "issuetype",
+                "assignee",
+                "parent",
+                "labels"
+            ]
+        );
     }
 
     #[test]

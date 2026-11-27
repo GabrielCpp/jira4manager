@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::jql::{self, Field};
 use super::world::{MANAGER_EMAIL, Outcome, Refusal};
 use super::{Call, FakeJira};
-use crate::port::{EPIC_ROW_FIELDS, ROW_FIELDS};
+use crate::port::{CANDIDATE_FIELDS, EPIC_ROW_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS};
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -98,7 +98,13 @@ fn project_search_shape_ok(query: &[(String, String)]) -> bool {
 }
 
 fn reads_row(fields: &str) -> bool {
-    fields == EPIC_ROW_FIELDS.join(",") || fields == ROW_FIELDS.join(",")
+    [
+        &EPIC_ROW_FIELDS[..],
+        &ROW_FIELDS[..],
+        &MEMBERSHIP_FIELDS[..],
+    ]
+    .iter()
+    .any(|asked| fields == asked.join(","))
 }
 
 fn reads_content(fields: &str) -> bool {
@@ -170,7 +176,10 @@ fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
     })
 }
 
-fn search_call(text: &str) -> Call {
+fn search_call(text: &str, fields: &[String]) -> Call {
+    if fields.iter().map(String::as_str).eq(CANDIDATE_FIELDS) {
+        return Call::SearchCandidates;
+    }
     let by_parent =
         jql::parse(text).is_ok_and(|query| query.filters.iter().any(|f| f.field == Field::Parent));
     if by_parent {
@@ -310,7 +319,7 @@ async fn route(
                 Err(refusal) => return Some(Err(refusal)),
             };
             let target = project_of(&args.jql);
-            let call = search_call(&args.jql);
+            let call = search_call(&args.jql, &args.fields);
             fake.run(Some(call), &target, &args.jql, false, |w| {
                 w.search(
                     &args.jql,

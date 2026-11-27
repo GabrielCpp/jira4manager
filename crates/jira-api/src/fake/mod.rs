@@ -72,10 +72,11 @@ pub enum Call {
     SearchChildren,
     ListProjectIssueTypes,
     ReadRow,
+    SearchCandidates,
 }
 
 impl Call {
-    pub const ALL: [Call; 30] = [
+    pub const ALL: [Call; 31] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -106,6 +107,7 @@ impl Call {
         Call::SearchChildren,
         Call::ListProjectIssueTypes,
         Call::ReadRow,
+        Call::SearchCandidates,
     ];
 }
 
@@ -685,6 +687,7 @@ impl JiraApi for FakeJira {
             Scope::DoneEpicRows => Call::SearchDoneEpics,
             Scope::Progress => Call::SearchProgress,
             Scope::Children => Call::SearchChildren,
+            Scope::Candidates => Call::SearchCandidates,
         };
         self.typed_with_token(call, &query.project_key, &jql, next_page_token, |w| {
             let next = if unscripted {

@@ -487,6 +487,11 @@ impl IssueEdit {
     }
 
     #[must_use]
+    pub fn set_parent(epic: &str) -> Self {
+        Self::field("parent", serde_json::json!({ "key": epic }))
+    }
+
+    #[must_use]
     pub fn add_label(label: &str) -> Self {
         Self::operation("labels", serde_json::json!({ "add": label }))
     }
