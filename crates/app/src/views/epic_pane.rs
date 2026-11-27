@@ -13,8 +13,8 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
-    MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PaneFields, closing, content_blocks, header_crumb,
-    properties_column, title_block,
+    MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PaneFields, browser_button, closing,
+    content_blocks, header_crumb, properties_column, title_block,
 };
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
@@ -65,14 +65,11 @@ fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App
             cx,
         ))
         .child(div().flex_1())
-        .child(div().flex_none().child(
-            button("epic-pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
-                handle,
-                Intent::OpenInBrowser {
-                    key: pane.key.clone(),
-                },
-            )),
-        ))
+        .child(div().flex_none().child(browser_button(
+            "epic-pane-open-in-browser",
+            &pane.key,
+            handle,
+        )))
         .child(div().flex_none().child(closing("epic-pane", back, handle)))
 }
 

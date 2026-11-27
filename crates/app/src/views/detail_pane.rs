@@ -74,6 +74,15 @@ pub(super) fn header_crumb(
     [line.into_any_element(), stop.into_any_element()]
 }
 
+pub(super) fn browser_button(id: &str, key: &str, handle: &Rc<CoreHandle>) -> Btn {
+    button(id, strings::OPEN_IN_BROWSER).on_click(send(
+        handle,
+        Intent::OpenInBrowser {
+            key: key.to_owned(),
+        },
+    ))
+}
+
 pub(super) fn closing(prefix: &str, back: Option<&str>, handle: &Rc<CoreHandle>) -> Btn {
     let control = match back {
         Some(label) => button(&format!("{prefix}-back"), label),
@@ -195,14 +204,11 @@ fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App
         .items_center()
         .children(header_crumb("pane-header", "pane-crumb", &pane.crumb, cx))
         .child(h_flex().flex_grow(1.).min_w(px(room)).children(chip))
-        .child(div().flex_none().child(
-            button("pane-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(
-                handle,
-                Intent::OpenInBrowser {
-                    key: pane.key.clone(),
-                },
-            )),
-        ))
+        .child(
+            div()
+                .flex_none()
+                .child(browser_button("pane-open-in-browser", &pane.key, handle)),
+        )
         .child(div().flex_none().child(closing("pane", back, handle)))
 }
 
