@@ -300,6 +300,7 @@ pub(super) fn content_blocks(
                     &pane.key,
                     picker,
                     &fields.properties.status_focus,
+                    reveal,
                     handle,
                     cx,
                 ));

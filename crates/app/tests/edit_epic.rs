@@ -1185,6 +1185,26 @@ fn crossing_the_narrow_width_keeps_the_focused_control(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn s_brings_the_status_picker_into_view(cx: &mut TestAppContext) {
+    let mut ui = long_epic(cx);
+    for width in [860., 1280.] {
+        ui.resize(width, 500.);
+        scroll_main_to_the_end(&mut ui);
+
+        ui.press("s");
+        ui.redraw();
+
+        focus_is(&mut ui, "status-options");
+        let main = ui.bounds("epic-pane-main");
+        let picker = ui.bounds("status-options");
+        assert!(
+            picker.top() >= main.top() && picker.bottom() <= main.bottom(),
+            "{width}: {picker:?} outside {main:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn back_from_the_narrow_pane_shows_the_edited_epic_selected(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = narrow(cx);
     let key = epics.full.clone();

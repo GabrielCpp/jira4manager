@@ -8,6 +8,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::PickerView;
 use j4m_core::{CoreHandle, Intent};
 
+use crate::views::description::Reveal;
 use crate::views::send;
 use crate::widgets::{button, note, ring_color, select, select_option};
 use crate::{a11y, strings};
@@ -16,6 +17,7 @@ pub fn render(
     issue_key: &str,
     picker: &PickerView,
     focus: &FocusHandle,
+    reveal: &Reveal,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -44,17 +46,16 @@ pub fn render(
         PickerView::Ready { options, disabled } => {
             for option in options {
                 let id = format!("status-{}", option.status_id);
-                body = body.child(
-                    select_option(&id, &option.name)
-                        .disabled(*disabled)
-                        .on_click(send(
-                            handle,
-                            Intent::PickStatus {
-                                key: issue_key.to_owned(),
-                                status_id: option.status_id.clone(),
-                            },
-                        )),
-                );
+                let choice = select_option(&id, &option.name)
+                    .disabled(*disabled)
+                    .on_click(send(
+                        handle,
+                        Intent::PickStatus {
+                            key: issue_key.to_owned(),
+                            status_id: option.status_id.clone(),
+                        },
+                    ));
+                body = body.child(reveal.track(id, choice));
             }
         }
         PickerView::Empty(text) => {
@@ -72,5 +73,5 @@ pub fn render(
     v_flex()
         .gap_2()
         .child(div().text_sm().child(strings::CHANGE_STATUS))
-        .child(body)
+        .child(reveal.track("status-options".to_owned(), body))
 }

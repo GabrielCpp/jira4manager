@@ -103,6 +103,7 @@ fn narrow_controls(
             key,
             picker,
             &fields.properties.status_focus,
+            reveal,
             handle,
             cx,
         ));
