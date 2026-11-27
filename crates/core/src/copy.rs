@@ -576,7 +576,7 @@ pub fn failure_reason(field_id: &str, error: &JiraError, others: OtherFields) ->
                 |message| format!("{message} (HTTP 429)"),
             ),
         JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
-            "no response from Jira.".to_string()
+            NO_RESPONSE.to_string()
         }
     })
 }
