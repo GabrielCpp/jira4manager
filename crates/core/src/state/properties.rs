@@ -2,6 +2,7 @@ use jira_api::{FieldSchema, IssueDetail};
 use serde_json::Value;
 
 use super::content::is_empty_paragraph;
+use super::detail::PaneKind;
 use super::field_kind::{FieldKind, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is};
 use super::field_value::pick_of;
 use super::when::{Zone, date_text, date_time_text, number_text};
@@ -129,12 +130,8 @@ impl Screen {
         split
     }
 
-    pub fn drop_lead(&mut self, lead: Lead) {
-        self.leading.retain(|(held, _)| *held != lead);
-    }
-
     #[must_use]
-    pub fn read(detail: &IssueDetail) -> Self {
+    pub fn read(detail: &IssueDetail, kind: PaneKind) -> Self {
         let mut found: Vec<(Lead, Entry)> = Vec::new();
         let mut screen = Self::default();
         for field in &detail.editmeta.fields {
@@ -164,7 +161,11 @@ impl Screen {
                     .cloned()
                     .unwrap_or(Value::Null),
             };
-            if let Some(lead) = Lead::of(&field.schema) {
+            let lead = Lead::of(&field.schema);
+            if lead == Some(Lead::Epic) && kind == PaneKind::Epic {
+                continue;
+            }
+            if let Some(lead) = lead.filter(|lead| kind.leads_with(*lead)) {
                 found.push((lead, entry));
             } else if entry.kind == FieldKind::Paragraph {
                 screen.paragraphs.push(entry);
@@ -440,7 +441,7 @@ mod tests {
             "priority": field("Priority", &json!({"type": "option", "custom": format!("{CFT}select")})),
         });
 
-        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})));
+        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})), PaneKind::Issue);
 
         let lead: Vec<(Lead, &str)> = screen
             .leading
@@ -469,7 +470,7 @@ mod tests {
             "parent": field("Parent", &json!({"type": "issuelink", "system": "parent"})),
         });
 
-        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})));
+        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})), PaneKind::Issue);
 
         let order: Vec<Lead> = screen.leading.iter().map(|(lead, _)| *lead).collect();
         assert_eq!(
@@ -496,11 +497,14 @@ mod tests {
             }),
         ];
         for editmeta in cases {
-            let screen = Screen::read(&detail(
-                &editmeta,
-                &json!({"customfield_10019": "0|i0:"}),
-                &json!({}),
-            ));
+            let screen = Screen::read(
+                &detail(
+                    &editmeta,
+                    &json!({"customfield_10019": "0|i0:"}),
+                    &json!({}),
+                ),
+                PaneKind::Issue,
+            );
 
             assert_eq!(screen, Screen::default());
         }
@@ -517,7 +521,7 @@ mod tests {
             "project": {"id": "2", "key": "CASE", "name": "Case Platform"},
         });
 
-        let screen = Screen::read(&detail(&editmeta, &values, &json!({})));
+        let screen = Screen::read(&detail(&editmeta, &values, &json!({})), PaneKind::Issue);
 
         let rows: Vec<(&str, bool, Option<Reading>)> = screen
             .others
@@ -551,7 +555,7 @@ mod tests {
         let names =
             json!({"customfield_1": "Names win", "customfield_3": "  ", "customfield_4": null});
 
-        let screen = Screen::read(&detail(&editmeta, &json!({}), &names));
+        let screen = Screen::read(&detail(&editmeta, &json!({}), &names), PaneKind::Issue);
 
         let shown: Vec<&str> = screen
             .others
@@ -570,7 +574,7 @@ mod tests {
             "customfield_2": field("Second", &custom("float", "number")),
         });
 
-        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})));
+        let screen = Screen::read(&detail(&editmeta, &json!({}), &json!({})), PaneKind::Issue);
 
         let others: Vec<&str> = screen
             .others
@@ -591,7 +595,7 @@ mod tests {
         let editmeta = json!({"priority": field("Priority", &json!({"type": "priority", "system": "priority"}))});
         let values = json!({"customfield_9": "hidden", "reporter": {"displayName": "Ana"}});
 
-        let screen = Screen::read(&detail(&editmeta, &values, &json!({})));
+        let screen = Screen::read(&detail(&editmeta, &values, &json!({})), PaneKind::Issue);
 
         assert_eq!(screen.others, []);
         assert_eq!(screen.paragraphs, []);

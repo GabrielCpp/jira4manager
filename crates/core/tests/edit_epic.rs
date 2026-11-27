@@ -917,6 +917,10 @@ fn the_column_lists_the_leads_then_the_filled_fields_and_locks_what_it_cannot_ed
     assert!(named(&harness, "Root cause").locked);
 
     choose_epic(&harness, &epics.sprinted);
+    assert_eq!(
+        row_names(&harness),
+        ["Status", "Priority", "Assignee", "Labels", "Sprint"]
+    );
     fake.clear_requests();
     let sprint = named(&harness, "Sprint");
     assert!(sprint.locked);
@@ -925,6 +929,26 @@ fn the_column_lists_the_leads_then_the_filled_fields_and_locks_what_it_cannot_ed
     assert!(properties(&harness).list.is_none());
     assert_eq!(fake.requests(), []);
     assert!(!row_names(&harness).iter().any(|name| name == "Epic"));
+}
+
+#[test]
+fn an_empty_sprint_is_counted_with_the_empty_fields_and_stays_locked() {
+    let (fake, epics) = world();
+    fake.with_world(|world| {
+        world.issue_mut(&epics.sprinted).unwrap().extra.clear();
+    });
+    let harness = open_on(&fake, "CASE", &epics.sprinted);
+
+    assert_eq!(
+        row_names(&harness),
+        ["Status", "Priority", "Assignee", "Labels"]
+    );
+    assert_eq!(empty_line(&harness), Some("1 empty field".to_owned()));
+
+    harness.send(Intent::ToggleEmptyFields);
+
+    assert_eq!(row_names(&harness).last().unwrap(), "Sprint");
+    assert!(named(&harness, "Sprint").locked);
 }
 
 #[test]

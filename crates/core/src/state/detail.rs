@@ -23,6 +23,13 @@ pub enum PaneKind {
     Epic,
 }
 
+impl PaneKind {
+    #[must_use]
+    pub fn leads_with(self, lead: Lead) -> bool {
+        self == Self::Issue || !matches!(lead, Lead::Epic | Lead::Sprint)
+    }
+}
+
 #[must_use]
 pub fn issue_type_of(detail: &IssueDetail) -> Option<String> {
     detail
@@ -67,10 +74,7 @@ impl Loaded {
     pub fn read(detail: &IssueDetail, kind: PaneKind) -> Self {
         let on_screen = |id: &str| detail.editmeta.fields.iter().find(|field| field.id == id);
         let description = on_screen(DESCRIPTION_ID);
-        let mut screen = Screen::read(detail);
-        if kind == PaneKind::Epic {
-            screen.drop_lead(Lead::Epic);
-        }
+        let screen = Screen::read(detail, kind);
         let paragraphs = screen
             .paragraphs
             .iter()
@@ -256,26 +260,38 @@ mod tests {
     }
 
     #[test]
-    fn an_epic_drops_the_parent_row_the_screen_lists_and_keeps_the_sprint() {
-        let leads = |kind| -> Vec<Lead> {
-            Loaded::read(&sandbox_screen(), kind)
-                .screen
-                .leading
-                .iter()
-                .map(|(lead, _)| *lead)
-                .collect()
+    fn an_epic_drops_the_parent_row_and_lists_the_sprint_with_the_other_fields() {
+        let read = |kind| Loaded::read(&sandbox_screen(), kind).screen;
+
+        let issue = read(PaneKind::Issue);
+        let epic = read(PaneKind::Epic);
+
+        let leads = |screen: &Screen| -> Vec<Lead> {
+            screen.leading.iter().map(|(lead, _)| *lead).collect()
         };
-
-        let issue = leads(PaneKind::Issue);
-        let epic = leads(PaneKind::Epic);
-
-        assert!(issue.contains(&Lead::Epic), "{issue:?}");
-        let without_parent: Vec<Lead> = issue
+        assert!(leads(&issue).contains(&Lead::Epic));
+        assert!(leads(&issue).contains(&Lead::Sprint));
+        let kept: Vec<Lead> = leads(&issue)
             .into_iter()
-            .filter(|lead| *lead != Lead::Epic)
+            .filter(|lead| !matches!(lead, Lead::Epic | Lead::Sprint))
             .collect();
-        assert_eq!(epic, without_parent);
-        assert!(epic.contains(&Lead::Sprint), "{epic:?}");
+        assert_eq!(leads(&epic), kept);
+        let sprint = &issue
+            .leading
+            .iter()
+            .find(|(lead, _)| *lead == Lead::Sprint)
+            .unwrap()
+            .1;
+        assert!(!issue.others.contains(sprint));
+        assert!(epic.others.contains(sprint));
+        let others: Vec<&str> = epic
+            .others
+            .iter()
+            .filter(|entry| entry.id != sprint.id)
+            .map(|entry| entry.id.as_str())
+            .collect();
+        let issue_others: Vec<&str> = issue.others.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(others, issue_others);
         assert_eq!(
             Loaded::read(&detail(Some(self::epic())), PaneKind::Epic).parent,
             None
