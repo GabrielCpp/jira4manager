@@ -181,7 +181,8 @@ impl AppModel {
         }
     }
 
-    fn settle_attach_highlight(&mut self, held: Option<&str>) {
+    fn settle_attach_highlight(&mut self) {
+        let held = self.picker().and_then(|picker| picker.highlight.as_deref());
         let next = highlight::settle(&self.picker_tokens(), held);
         if let Some(picker) = self.picker_mut() {
             picker.highlight = next;
@@ -193,7 +194,7 @@ impl AppModel {
             return;
         };
         picker.text = text;
-        self.settle_attach_highlight(None);
+        self.settle_attach_highlight();
     }
 
     fn move_attach_highlight(&mut self, down: bool) {
@@ -371,8 +372,7 @@ impl AppModel {
         if let Some(picker) = self.picker_mut() {
             picker.read = read;
         }
-        let held = self.picker().and_then(|picker| picker.highlight.clone());
-        self.settle_attach_highlight(held.as_deref());
+        self.settle_attach_highlight();
     }
 
     fn attach_sent(&mut self, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {

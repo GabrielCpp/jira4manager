@@ -355,6 +355,44 @@ fn rows_carry_their_group_and_the_arrows_cross_the_groups_in_screen_order() {
 }
 
 #[test]
+fn typing_keeps_the_highlight_on_its_row_while_that_row_stays_shown() {
+    let mut model = opened();
+    let mut rows = candidates();
+    rows.push(under("A-13", "new", None));
+    listing(&mut model, rows);
+    send(&mut model, Intent::MoveAttachHighlight { down: true });
+    assert_eq!(highlighted(&model).as_deref(), Some("A-13"));
+
+    for (text, expected) in [
+        ("a-1", Some("A-13")),
+        ("a-13", Some("A-13")),
+        ("", Some("A-13")),
+        ("a-3", Some(MOVED)),
+        ("", Some(MOVED)),
+        ("zzz", None),
+        ("", Some(LOOSE)),
+    ] {
+        send(
+            &mut model,
+            Intent::SetAttachSearch {
+                text: text.to_owned(),
+            },
+        );
+        assert_eq!(highlighted(&model).as_deref(), expected, "{text:?}");
+    }
+
+    send(&mut model, Intent::MoveAttachHighlight { down: true });
+    send(
+        &mut model,
+        Intent::SetAttachSearch {
+            text: "a-1".to_owned(),
+        },
+    );
+    let cmds = send(&mut model, Intent::ChooseAttachHighlight);
+    assert_eq!(attach_of(&cmds), Some(("A-13".to_owned(), EPIC.to_owned())));
+}
+
+#[test]
 fn closing_the_picker_or_opening_a_pane_control_changes_nothing() {
     let mut model = opened();
     listing(&mut model, candidates());
