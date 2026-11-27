@@ -619,6 +619,27 @@ fn a_transition_refused_with_fields_names_them_and_offers_the_browser() {
 }
 
 #[test]
+fn a_refusal_with_field_errors_stays_when_another_epic_opens_unlike_a_screen_stop() {
+    for (screen, stays) in [(ScreenKind::Optional, true), (ScreenKind::Required, false)] {
+        let (fake, epics) = world();
+        fake.screen("Done", screen);
+        let harness = open_on(&fake, "CASE", &epics.plain);
+        fake.fail_next(
+            Call::RunTransition,
+            status_400(&[], &[("resolution", "Resolution is required.")]),
+        );
+        move_to(&harness, "Done");
+        let shown = message_text(&harness).unwrap();
+
+        choose_epic(&harness, &epics.full);
+
+        assert_eq!(message_text(&harness), stays.then_some(shown));
+        harness.advance(Duration::from_secs(4));
+        assert_eq!(message_text(&harness), None);
+    }
+}
+
+#[test]
 fn a_refused_edit_names_the_epic_and_a_later_success_clears_it() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.valued);

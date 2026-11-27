@@ -169,7 +169,9 @@ impl Messages {
     }
 
     pub fn dismiss_finish_except(&mut self, key: &str) -> Option<Timer> {
-        self.drop_where(|toast| toast.finishes && toast.view.browse.as_deref() != Some(key))
+        self.drop_where(|toast| {
+            toast.finishes && toast.about.is_none() && toast.view.browse.as_deref() != Some(key)
+        })
     }
 
     pub fn dismiss_about(&mut self, key: &str, before: u64) -> Option<Timer> {
