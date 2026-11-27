@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, ParentRef};
 
+use crate::state::filters::contains_needle;
 use crate::state::issues::{ISSUE_CAP, IssueList};
 use crate::state::navigation::project_of;
 use crate::state::progress::{Tally, tally_of};
@@ -105,14 +106,12 @@ pub fn shown<'a>(
 }
 
 fn matches(row: &IssueRow, needle: &str) -> bool {
-    format!("{} {}", row.key, row.fields.summary)
-        .to_lowercase()
-        .contains(needle)
+    contains_needle(&format!("{} {}", row.key, row.fields.summary), needle)
         || row
             .fields
             .labels
             .iter()
-            .any(|label| label.to_lowercase().contains(needle))
+            .any(|label| contains_needle(label, needle))
 }
 
 #[must_use]
