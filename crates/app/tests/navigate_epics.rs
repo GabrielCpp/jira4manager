@@ -9,7 +9,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{self, NavigationKeys};
 use jira_api::fake::{Call, FakeJira};
-use support::{Ui, none, open_property, save_title, some, value_button};
+use support::{LIST_SEARCH, Ui, none, open_property, save_title, some, value_button};
 
 const TITLE: &str = "Look up a claimant";
 const LONG_CHIP: usize = 255;
@@ -778,6 +778,15 @@ fn in_issues_an_epic_pane_scrolls_ignores_the_epic_lead_and_closes_on_esc(cx: &m
     shows_epic(&mut open.ui, &epic);
     none(open.ui.find("prop-list-search"));
     assert_eq!(open.ui.read_count(), reads);
+    open.ui.press("s");
+    assert_eq!(open.ui.focused_id().as_deref(), Some("status-options"));
+    for key in ["a", "p", "l"] {
+        open.ui.press(key);
+
+        assert!(open.ui.has(LIST_SEARCH), "{key}");
+        open.ui.press("escape");
+        assert!(!open.ui.has(LIST_SEARCH), "{key}");
+    }
     open.ui.tab_to("epic-pane-main");
     let before = drawn(&mut open.ui, "epic-children-heading").top();
     open.ui.press("pagedown");
