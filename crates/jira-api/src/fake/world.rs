@@ -361,6 +361,7 @@ pub struct Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenKind {
     Required,
+    RequiredPair,
     Optional,
     Defaulted,
 }
@@ -862,6 +863,33 @@ pub struct World {
     without_summary: BTreeSet<String>,
     type_quirks: BTreeMap<String, TypeQuirks>,
     screen_overrides: BTreeMap<(String, String), Vec<&'static str>>,
+    issue_screens: BTreeMap<String, Vec<&'static str>>,
+    issue_flows: BTreeMap<String, Vec<(String, String)>>,
+}
+
+fn marked_required(entries: Vec<&'static str>) -> Vec<(&'static str, bool)> {
+    entries
+        .into_iter()
+        .map(|entry| match entry.strip_suffix('!') {
+            Some(label) => (label, true),
+            None => (entry, false),
+        })
+        .collect()
+}
+
+fn screen_fields(kind: ScreenKind) -> Value {
+    let field = |name: &str| {
+        json!({
+            "name": name,
+            "required": kind != ScreenKind::Optional,
+            "hasDefaultValue": kind == ScreenKind::Defaulted,
+        })
+    };
+    let mut fields = json!({ "resolution": field("Resolution") });
+    if kind == ScreenKind::RequiredPair {
+        fields["fixVersions"] = field("Fix versions");
+    }
+    fields
 }
 
 fn text_of(value: &Value) -> Option<&str> {
@@ -1239,6 +1267,18 @@ impl World {
             .insert((project.to_owned(), type_name.to_owned()), entries.to_vec());
     }
 
+    pub fn set_issue_screen(&mut self, key: &str, entries: &[&'static str]) {
+        self.issue_screens.insert(key.to_owned(), entries.to_vec());
+    }
+
+    pub fn set_issue_flow(&mut self, key: &str, moves: &[(&str, &str)]) {
+        let moves = moves
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+            .collect();
+        self.issue_flows.insert(key.to_owned(), moves);
+    }
+
     fn screen_of(&self, issue_project: &ProjectDef, type_name: &str) -> Vec<(&'static str, bool)> {
         let held = self
             .screen_overrides
@@ -1251,13 +1291,18 @@ impl World {
                 .copied()
                 .collect(),
         };
-        entries
-            .into_iter()
-            .map(|entry| match entry.strip_suffix('!') {
-                Some(label) => (label, true),
-                None => (entry, false),
-            })
-            .collect()
+        marked_required(entries)
+    }
+
+    fn edit_screen(
+        &self,
+        issue_project: &ProjectDef,
+        issue: &IssueRec,
+    ) -> Vec<(&'static str, bool)> {
+        match self.issue_screens.get(&issue.key) {
+            Some(entries) => marked_required(entries.clone()),
+            None => self.screen_of(issue_project, &issue.issue_type),
+        }
     }
 
     fn render(&self, issue: &IssueRec, label: &str) -> Option<Value> {
@@ -1314,7 +1359,7 @@ impl World {
         let wanted: Vec<String> = if everything {
             let screen = self
                 .project(&issue.project)
-                .map(|def| self.screen_of(def, &issue.issue_type))
+                .map(|def| self.edit_screen(def, issue))
                 .unwrap_or_default();
             let mut list: Vec<String> = screen.iter().map(|(label, _)| field_id(label)).collect();
             list.extend(
@@ -1546,7 +1591,7 @@ impl World {
     fn edit_meta(&self, issue: &IssueRec) -> Value {
         let mut fields = Map::new();
         if let Some(def) = self.project(&issue.project) {
-            for (label, required) in self.screen_of(def, &issue.issue_type) {
+            for (label, required) in self.edit_screen(def, issue) {
                 if matches!(label, "issuetype" | "project") || self.lacks_summary(&issue.key, label)
                 {
                     continue;
@@ -1866,11 +1911,15 @@ impl World {
         let Some(def) = self.project(&issue.project) else {
             return Vec::new();
         };
+        let own = self.issue_flows.get(&issue.key);
         def.flow()
             .iter()
             .enumerate()
-            .filter(|(_, (name, _))| {
-                *name != issue.status && !def.profile.forbidden(&issue.status, name)
+            .filter(|(_, (name, _))| match own {
+                Some(moves) => moves
+                    .iter()
+                    .any(|(from, to)| *from == issue.status && to == name),
+                None => *name != issue.status && !def.profile.forbidden(&issue.status, name),
             })
             .map(|(at, (name, _))| Offer {
                 id: ((at + 1) * 10 + 1).to_string(),
@@ -1899,13 +1948,7 @@ impl World {
                     "isLooped": false,
                 });
                 if let Some(screen) = screen {
-                    transition["fields"] = json!({
-                        "resolution": {
-                            "name": "Resolution",
-                            "required": screen.kind != ScreenKind::Optional,
-                            "hasDefaultValue": screen.kind == ScreenKind::Defaulted,
-                        }
-                    });
+                    transition["fields"] = screen_fields(screen.kind);
                 }
                 transition
             })
@@ -1931,10 +1974,9 @@ impl World {
                     &format!("Transition id '{id}' is not valid for this issue."),
                 )
             })?;
-        if self
-            .screen_for(&offer.target)
-            .is_some_and(|screen| screen.kind == ScreenKind::Required)
-        {
+        if self.screen_for(&offer.target).is_some_and(|screen| {
+            matches!(screen.kind, ScreenKind::Required | ScreenKind::RequiredPair)
+        }) {
             return Err(field_error("resolution", "Resolution is required."));
         }
         let at = self.tick();
@@ -2039,7 +2081,7 @@ impl World {
             None => Map::new(),
             Some(value) => value.as_object().ok_or_else(bad_payload)?.clone(),
         };
-        let screen = self.screen_of(&def, &current.issue_type);
+        let screen = self.edit_screen(&def, &current);
         for name in fields.keys().chain(update.keys()) {
             let allowed = label_for(name).is_some_and(|l| {
                 !self.lacks_summary(key, l) && screen.iter().any(|(s, _)| *s == l)

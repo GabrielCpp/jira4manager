@@ -319,6 +319,7 @@ fn a_transition_screen_refuses_with_resolution() {
 fn a_screen_kind_decides_what_the_offer_says_and_what_a_run_refuses() {
     for (kind, required, has_default, refuses) in [
         (ScreenKind::Required, true, false, true),
+        (ScreenKind::RequiredPair, true, false, true),
         (ScreenKind::Optional, false, false, false),
         (ScreenKind::Defaulted, true, true, false),
     ] {
@@ -3506,6 +3507,176 @@ async fn a_row_read_for_the_issue_row_fields_answers_the_parent_and_type() {
     assert!(row.fields.issuetype.is_some(), "{row:?}");
     let seen: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
     assert_eq!(seen, [Call::ReadRow]);
+}
+
+fn edit_screen_ids(world: &World, key: &str) -> Vec<String> {
+    let read = body(world.read_issue(key, Some("*all"), Some("editmeta")));
+    read["editmeta"]["fields"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn offered_targets(world: &World, key: &str) -> Vec<String> {
+    body(world.transitions(key))["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offer| offer["to"]["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_issues_own_edit_screen_lists_its_fields_and_refuses_the_others() {
+    let mut world = World::mockup();
+    let shared = edit_screen_ids(&world, "CASE-2");
+    world.set_issue_screen("CASE-1", &["summary!", "duedate"]);
+
+    assert_eq!(edit_screen_ids(&world, "CASE-1"), ["summary", "duedate"]);
+    assert_eq!(edit_screen_ids(&world, "CASE-2"), shared);
+    let refusal = world
+        .edit_issue("CASE-1", &json!({"fields": {"labels": ["a"]}}))
+        .unwrap_err();
+    assert_eq!(refusal.status, 400);
+    assert!(refusal.body["errors"]["labels"].is_string(), "{refusal:?}");
+    world
+        .edit_issue("CASE-1", &json!({"fields": {"duedate": "2026-12-18"}}))
+        .unwrap();
+    let kept = body(world.read_issue("CASE-1", Some("*all"), None));
+    assert_eq!(kept["fields"]["duedate"], json!("2026-12-18"));
+}
+
+#[test]
+fn an_issues_own_flow_offers_only_the_moves_from_its_status() {
+    let mut world = World::mockup();
+    world.set_issue_flow("CASE-1", &scenarios::CHAIN);
+    let ids: Vec<(String, String)> = body(world.transitions("CASE-2"))["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offer| {
+            (
+                offer["to"]["name"].as_str().unwrap().to_owned(),
+                offer["id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+
+    assert_eq!(offered_targets(&world, "CASE-1"), ["In Progress"]);
+    let done = ids.iter().find(|(name, _)| name == "Done").unwrap();
+    let refusal = world.run_transition("CASE-1", &done.1).unwrap_err();
+    assert_eq!(refusal.status, 400);
+    world.run_transition("CASE-1", "21").unwrap();
+    assert_eq!(offered_targets(&world, "CASE-1"), ["Done"]);
+    world.run_transition("CASE-1", &done.1).unwrap();
+    assert_eq!(offered_targets(&world, "CASE-1"), ["In Progress"]);
+}
+
+#[test]
+fn the_pair_screen_asks_resolution_then_fix_versions() {
+    let fake = FakeJira::mockup_world();
+    fake.screen("Done", ScreenKind::RequiredPair);
+    let list = fake.with_world(|w| body(w.transitions("CASE-1")));
+    let done = list["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["to"]["name"] == json!("Done"))
+        .unwrap()
+        .clone();
+    let names: Vec<&str> = done["fields"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+
+    assert_eq!(names, ["Resolution", "Fix versions"]);
+    assert_eq!(done["fields"]["fixVersions"]["required"], json!(true));
+    assert_eq!(
+        done["fields"]["fixVersions"]["hasDefaultValue"],
+        json!(false)
+    );
+}
+
+#[test]
+fn the_epic_edit_records_hold_the_storys_screens_and_values_in_both_projects() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::epic_edit_records(&fake);
+    fake.with_world(|world| {
+        for project in [&records.case, &records.case1] {
+            let ids = |key: &str| edit_screen_ids(world, key);
+            let held = |key: &str| body(world.read_issue(key, Some("*all"), Some("names")));
+            let named = |key: &str| -> Vec<String> {
+                let read = body(world.read_issue(key, Some("*all"), Some("editmeta")));
+                read["editmeta"]["fields"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .map(|field| field["name"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            assert_eq!(
+                named(&project.full),
+                [
+                    "Summary",
+                    "Description",
+                    "Priority",
+                    "Assignee",
+                    "Labels",
+                    "Acceptance criteria",
+                    "Environment",
+                    "Due date",
+                    "Reviewer",
+                ]
+            );
+            assert_eq!(ids(&project.lean), ["summary", "description", "duedate"]);
+            assert_eq!(
+                named(&project.valued),
+                [
+                    "Summary",
+                    "Description",
+                    "Priority",
+                    "Assignee",
+                    "Labels",
+                    "Due date",
+                    "Story Points",
+                ]
+            );
+            let valued = held(&project.valued);
+            assert_eq!(valued["fields"]["duedate"], json!("2026-12-18"));
+            assert_eq!(held(&project.bare)["fields"]["description"], Value::Null);
+            assert_eq!(
+                Some(held(&project.locked)["fields"]["description"].clone()),
+                descriptions::document("panel_table_image")
+            );
+            let cascade = held(&project.cascade);
+            assert!(
+                cascade["fields"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|value| value["child"]["value"] == json!("Handover")),
+                "{cascade}"
+            );
+            let sprinted = held(&project.sprinted);
+            assert!(
+                sprinted["fields"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|value| value[0]["id"] == json!(14)),
+                "{sprinted}"
+            );
+            let child = held(&project.child);
+            assert_eq!(child["fields"]["parent"]["key"], json!(project.full));
+            assert_eq!(offered_targets(world, &project.chain), ["In Progress"]);
+        }
+        let saga = body(world.read_issue(&records.case1.plain, Some("issuetype"), None));
+        assert_eq!(saga["fields"]["issuetype"]["name"], json!("Saga"));
+    });
 }
 
 #[test]

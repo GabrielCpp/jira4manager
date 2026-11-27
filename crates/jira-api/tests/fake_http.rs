@@ -571,6 +571,38 @@ async fn alpha_to_zulu_lists_alpha_first_and_zulu_alone_on_page_three() {
 }
 
 #[tokio::test]
+async fn the_epic_edit_scenario_serves_the_chains_one_offer() {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "epic-edit").unwrap();
+    let chain = fake.with_world(|world| {
+        world
+            .issues
+            .iter()
+            .find(|issue| issue.project == "CASE" && issue.summary == "Chained epic")
+            .unwrap()
+            .key
+            .clone()
+    });
+
+    let (status, body) = send(
+        &app,
+        "GET",
+        &format!("/rest/api/3/issue/{chain}/transitions"),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let targets: Vec<&Value> = body["transitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offer| &offer["to"]["name"])
+        .collect();
+    assert_eq!(targets, [&json!("In Progress")]);
+}
+
+#[tokio::test]
 async fn the_statuses_route_answers_each_type_with_its_categories() {
     let (fake, app) = app();
 

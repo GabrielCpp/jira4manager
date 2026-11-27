@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::world::{
     LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id, generated_project,
+    plain_document,
 };
 use super::{Call, FakeJira, descriptions};
 
@@ -10,7 +11,7 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-value-mix=<project>, create-people, epic-create, child-create, alpha-to-zulu, omega";
+value-mix=<project>, create-people, epic-create, child-create, epic-edit, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -849,6 +850,168 @@ pub fn saga_named(fake: &FakeJira) {
     fake.with_world(|world| world.name_level_one("CASE1", SAGA));
 }
 
+#[derive(Debug, Clone)]
+pub struct EpicEditProject {
+    pub plain: String,
+    pub bare: String,
+    pub locked: String,
+    pub full: String,
+    pub one_empty: String,
+    pub valued: String,
+    pub lean: String,
+    pub cascade: String,
+    pub sprinted: String,
+    pub chain: String,
+    pub child: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EpicEditRecords {
+    pub case: EpicEditProject,
+    pub case1: EpicEditProject,
+}
+
+pub const CHAIN: [(&str, &str); 3] = [
+    ("To Do", "In Progress"),
+    ("In Progress", DONE),
+    (DONE, "In Progress"),
+];
+
+fn screened_epic(
+    world: &mut World,
+    project: &str,
+    summary: &str,
+    extra: &[&'static str],
+    values: &[(&str, Value)],
+) -> String {
+    let key = epic(world, project, summary, "To Do");
+    let screen: Vec<&'static str> = LEADING.iter().chain(extra).copied().collect();
+    world.set_issue_screen(&key, &screen);
+    for (label, value) in values {
+        world.seed_field(&key, &field_id(label), value);
+    }
+    key
+}
+
+fn described_epic(
+    world: &mut World,
+    project: &str,
+    summary: &str,
+    description: Option<Value>,
+) -> String {
+    let key = epic(world, project, summary, "To Do");
+    if let Some(issue) = world.issue_mut(&key) {
+        issue.description = description;
+    }
+    key
+}
+
+fn epic_edit_project(world: &mut World, project: &str) -> EpicEditProject {
+    world.remove_project_issues(project);
+    let plain = described_epic(
+        world,
+        project,
+        "Intake form v2",
+        Some(plain_document("Claimants file in one sitting.")),
+    );
+    let bare = described_epic(world, project, "Bare epic", None);
+    let locked = described_epic(
+        world,
+        project,
+        "Panel epic",
+        descriptions::document("panel_table_image"),
+    );
+    let full = screened_epic(
+        world,
+        project,
+        "Full screen epic",
+        &[
+            "priority",
+            "assignee",
+            "labels",
+            "cf[Acceptance criteria]",
+            "environment",
+            "duedate",
+            "cf[Reviewer]",
+        ],
+        &[(
+            "cf[Acceptance criteria]",
+            plain_document("Reviewers see cases by age."),
+        )],
+    );
+    let one_empty = screened_epic(
+        world,
+        project,
+        "One empty field epic",
+        &["priority", "assignee", "labels", "duedate"],
+        &[],
+    );
+    let valued = screened_epic(
+        world,
+        project,
+        "Filled fields epic",
+        &[
+            "priority",
+            "assignee",
+            "labels",
+            "duedate",
+            "cf[Story Points]",
+        ],
+        &[
+            ("duedate", json!("2026-12-18")),
+            ("cf[Story Points]", json!(5)),
+        ],
+    );
+    let lean = screened_epic(
+        world,
+        project,
+        "Lean screen epic",
+        &["duedate"],
+        &[("duedate", json!("2027-01-04"))],
+    );
+    let cascade = screened_epic(
+        world,
+        project,
+        "Cascading epic",
+        &["priority", "assignee", "labels", "cf[Root cause]"],
+        &[(
+            "cf[Root cause]",
+            json!({"value": "Process", "child": {"value": "Handover"}}),
+        )],
+    );
+    let sprinted = screened_epic(
+        world,
+        project,
+        "Sprinted epic",
+        &["priority", "assignee", "labels", "cf[Sprint]"],
+        &[("cf[Sprint]", json!(14))],
+    );
+    let chain = epic(world, project, "Chained epic", "To Do");
+    world.set_issue_flow(&chain, &CHAIN);
+    let child = child(world, project, &full, "Map the intake steps", "To Do");
+    EpicEditProject {
+        plain,
+        bare,
+        locked,
+        full,
+        one_empty,
+        valued,
+        lean,
+        cascade,
+        sprinted,
+        chain,
+        child,
+    }
+}
+
+pub fn epic_edit_records(fake: &FakeJira) -> EpicEditRecords {
+    saga_named(fake);
+    fake.with_world(|world| EpicEditRecords {
+        case: epic_edit_project(world, "CASE"),
+        case1: epic_edit_project(world, "CASE1"),
+    })
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -871,6 +1034,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "child-create" => {
             bare(name, arg)?;
             child_create_records(fake);
+        }
+        "epic-edit" => {
+            bare(name, arg)?;
+            epic_edit_records(fake);
         }
         "alpha-to-zulu" => {
             bare(name, arg)?;
