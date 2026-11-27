@@ -881,9 +881,9 @@ pub struct AttachRecords {
 const ATTACH_LABEL: &str = "j4m-attach";
 const NOTHING_PROJECT: &str = "ATN";
 
-fn labelled(world: &mut World, key: &str) {
+fn labelled(world: &mut World, key: &str, label: &str) {
     if let Some(issue) = world.issue_mut(key) {
-        issue.labels.push(ATTACH_LABEL.to_owned());
+        issue.labels.push(label.to_owned());
     }
 }
 
@@ -893,9 +893,10 @@ fn standard_issue(
     kind: &str,
     summary: &str,
     status: &str,
+    label: &str,
 ) -> String {
     let key = world.add_issue(project, kind, summary, status, "Medium");
-    labelled(world, &key);
+    labelled(world, &key, label);
     key
 }
 
@@ -919,7 +920,7 @@ fn attach_project(world: &mut World, project: &str) -> AttachProject {
         ("Retire the fax intake", DONE),
     ]
     .map(|(summary, status)| {
-        let key = standard_issue(world, project, "Task", summary, status);
+        let key = standard_issue(world, project, "Task", summary, status, ATTACH_LABEL);
         under(world, &first, &key);
         key
     });
@@ -929,7 +930,7 @@ fn attach_project(world: &mut World, project: &str) -> AttachProject {
         ("Task", "Archive closed cases"),
     ]
     .map(|(kind, summary)| {
-        let key = standard_issue(world, project, kind, summary, initial);
+        let key = standard_issue(world, project, kind, summary, initial, ATTACH_LABEL);
         under(world, &second, &key);
         key
     });
@@ -938,15 +939,43 @@ fn attach_project(world: &mut World, project: &str) -> AttachProject {
         ("Story", "Export the claim photos"),
         ("Task", "Write the rollout checklist"),
     ]
-    .map(|(kind, summary)| standard_issue(world, project, kind, summary, initial));
-    let done_loose = standard_issue(world, project, "Task", "Shred the scanned forms", DONE);
-    let subtask = standard_issue(world, project, "Task", "Draft a sub step", initial);
+    .map(|(kind, summary)| standard_issue(world, project, kind, summary, initial, ATTACH_LABEL));
+    let done_loose = standard_issue(
+        world,
+        project,
+        "Task",
+        "Shred the scanned forms",
+        DONE,
+        ATTACH_LABEL,
+    );
+    let subtask = standard_issue(
+        world,
+        project,
+        "Task",
+        "Draft a sub step",
+        initial,
+        ATTACH_LABEL,
+    );
     under(world, &loose[1], &subtask);
     if let Some(issue) = world.issue_mut(&subtask) {
         "Sub-task".clone_into(&mut issue.issue_type);
     }
-    let unknown_category = standard_issue(world, project, "Task", "Sort the new claims", "Triage");
-    let missing_category = standard_issue(world, project, "Task", "Wait on the vendor", "Parked");
+    let unknown_category = standard_issue(
+        world,
+        project,
+        "Task",
+        "Sort the new claims",
+        "Triage",
+        ATTACH_LABEL,
+    );
+    let missing_category = standard_issue(
+        world,
+        project,
+        "Task",
+        "Wait on the vendor",
+        "Parked",
+        ATTACH_LABEL,
+    );
     AttachProject {
         first,
         first_children,
@@ -981,6 +1010,7 @@ pub fn attach_records(fake: &FakeJira) -> AttachRecords {
             "Task",
             "The only open issue",
             initial,
+            ATTACH_LABEL,
         );
         under(world, &nothing_epic, &nothing_child);
         AttachRecords {
@@ -989,6 +1019,75 @@ pub fn attach_records(fake: &FakeJira) -> AttachRecords {
             nothing_epic,
             nothing_child,
         }
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct RemovalProject {
+    pub full: String,
+    pub full_children: [String; 5],
+    pub single: String,
+    pub single_child: String,
+    pub pair: String,
+    pub pair_children: [String; 2],
+}
+
+#[derive(Debug, Clone)]
+pub struct RemovalRecords {
+    pub case: RemovalProject,
+    pub case1: RemovalProject,
+}
+
+const REMOVE_LABEL: &str = "j4m-remove";
+
+fn removal_child(
+    world: &mut World,
+    parent: &str,
+    project: &str,
+    summary: &str,
+    status: &str,
+) -> String {
+    let key = standard_issue(world, project, "Task", summary, status, REMOVE_LABEL);
+    under(world, parent, &key);
+    key
+}
+
+fn removal_project(world: &mut World, project: &str) -> RemovalProject {
+    world.remove_project_issues(project);
+    world.add_status(project, "Triage", "mystery");
+    world.add_status(project, "Parked", "");
+    let initial = world.initial_status(project);
+    let [full, single, pair] = ["Claims intake", "Audit trail", "Review queue"].map(|summary| {
+        let key = epic(world, project, summary, initial);
+        labelled(world, &key, REMOVE_LABEL);
+        key
+    });
+    let full_children = [
+        ("Look up a claimant", initial),
+        ("Write the checklist", "In Progress"),
+        ("Retire the fax intake", DONE),
+        ("Sort the new claims", "Triage"),
+        ("Wait on the vendor", "Parked"),
+    ]
+    .map(|(summary, status)| removal_child(world, &full, project, summary, status));
+    let single_child = removal_child(world, &single, project, "Show who changed a case", initial);
+    let pair_children = ["Login times out", "Export the claim photos"]
+        .map(|summary| removal_child(world, &pair, project, summary, initial));
+    RemovalProject {
+        full,
+        full_children,
+        single,
+        single_child,
+        pair,
+        pair_children,
+    }
+}
+
+pub fn removal_records(fake: &FakeJira) -> RemovalRecords {
+    saga_named(fake);
+    fake.with_world(|world| RemovalRecords {
+        case: removal_project(world, "CASE"),
+        case1: removal_project(world, "CASE1"),
     })
 }
 
@@ -1199,6 +1298,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "attach" => {
             bare(name, arg)?;
             attach_records(fake);
+        }
+        "remove" => {
+            bare(name, arg)?;
+            removal_records(fake);
         }
         "loose-tasks" => {
             let (key, count) = arg

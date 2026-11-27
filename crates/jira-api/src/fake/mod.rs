@@ -151,6 +151,7 @@ struct State {
     refusals: Vec<Refuse>,
     failures: Vec<Failure>,
     lost: Vec<Call>,
+    ignored: Vec<(Call, String)>,
     holds: Vec<Hold>,
     writes: Option<u16>,
     revoked: bool,
@@ -206,6 +207,7 @@ impl FakeJira {
                 refusals: Vec::new(),
                 failures: Vec::new(),
                 lost: Vec::new(),
+                ignored: Vec::new(),
                 holds: Vec::new(),
                 writes: None,
                 revoked: false,
@@ -282,6 +284,10 @@ impl FakeJira {
 
     pub fn lose_next(&self, call: Call) {
         self.lock().lost.push(call);
+    }
+
+    pub fn ignore_next_on(&self, call: Call, target: &str) {
+        self.lock().ignored.push((call, target.to_owned()));
     }
 
     pub fn answer_next_search(&self, keys: &[&str], is_last: Option<bool>, token: Option<&str>) {
@@ -397,6 +403,16 @@ impl FakeJira {
                 .and_then(|c| state.lost.iter().position(|held| *held == c))
                 .map(|at| state.lost.remove(at))
                 .is_some();
+            let ignored = call
+                .filter(|_| failures)
+                .and_then(|c| {
+                    state
+                        .ignored
+                        .iter()
+                        .position(|(held, wanted)| *held == c && wanted == target)
+                })
+                .map(|at| state.ignored.remove(at))
+                .is_some();
             let planned = if state.revoked {
                 Some(401)
             } else if let Some(at) = call.and_then(|c| {
@@ -415,6 +431,7 @@ impl FakeJira {
                 (Some(error), _) => Admission::Fail(error),
                 (None, Some(status)) => Admission::Refuse(status),
                 (None, None) if lost => Admission::Lose,
+                (None, None) if ignored => Admission::Ignore,
                 (None, None) => Admission::Go,
             };
             state.holds.retain(|h| !*h.gate.borrow());
@@ -456,7 +473,9 @@ impl FakeJira {
     {
         match self.admit(call, target, detail, None, write, false).await {
             Admission::Refuse(status) => Err(refusal_for(status)),
-            Admission::Fail(_) | Admission::Go | Admission::Lose => op(&mut self.lock().world),
+            Admission::Fail(_) | Admission::Go | Admission::Lose | Admission::Ignore => {
+                op(&mut self.lock().world)
+            }
         }
     }
 
@@ -500,6 +519,10 @@ impl FakeJira {
             Admission::Fail(error) => return Err(error),
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Go => op(&mut self.lock().world),
+            Admission::Ignore => Ok(Answer {
+                status: 204,
+                body: serde_json::Value::Null,
+            }),
             Admission::Lose => {
                 drop(op(&mut self.lock().world));
                 return Err(JiraError::Unreachable);
@@ -512,6 +535,7 @@ impl FakeJira {
 enum Admission {
     Go,
     Lose,
+    Ignore,
     Refuse(u16),
     Fail(JiraError),
 }

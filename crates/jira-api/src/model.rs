@@ -492,6 +492,11 @@ impl IssueEdit {
     }
 
     #[must_use]
+    pub fn clear_parent() -> Self {
+        Self::field("parent", Value::Null)
+    }
+
+    #[must_use]
     pub fn add_label(label: &str) -> Self {
         Self::operation("labels", serde_json::json!({ "add": label }))
     }

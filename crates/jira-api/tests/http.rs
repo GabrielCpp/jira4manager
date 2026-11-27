@@ -775,6 +775,92 @@ async fn the_candidate_search_posts_its_jql_fields_size_and_page_token() {
 }
 
 #[tokio::test]
+async fn a_parent_clear_sends_a_null_parent_alone_in_both_project_styles() {
+    for child in ["CASE-12", "CASE1-7"] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/rest/api/3/issue/{child}")))
+            .and(body_json(json!({"fields": {"parent": null}})))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let sent = client_for(&server)
+            .edit_issue(child, &IssueEdit::clear_parent())
+            .await;
+
+        assert_eq!(sent, Ok(()), "{child}");
+        let seen = server.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1, "{child}");
+        assert_eq!(seen[0].url.query(), None);
+        assert_eq!(
+            std::str::from_utf8(&seen[0].body).unwrap(),
+            r#"{"fields":{"parent":null}}"#
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_parent_clear_keeps_the_messages_and_the_field_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/rest/api/3/issue/CASE-12"))
+        .respond_with(ResponseTemplate::new(400).set_body_raw(
+            include_str!("../fixtures/jira/errors/create-refused.json"),
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .edit_issue("CASE-12", &IssueEdit::clear_parent())
+        .await
+        .unwrap_err();
+
+    let JiraError::Status {
+        code,
+        messages,
+        fields,
+    } = error
+    else {
+        panic!("expected a status error, got {error:?}");
+    };
+    assert_eq!(code, 400);
+    assert_eq!(messages, ["The request could not be completed."]);
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.id.as_str())
+            .collect::<Vec<_>>(),
+        ["customfield_10050", "summary"]
+    );
+}
+
+#[tokio::test]
+async fn the_read_after_a_clear_asks_parent_and_updated() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .and(query_param("fields", "parent,updated"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            include_str!("../fixtures/jira/issues/read-issue.json"),
+            "application/json",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let read = client_for(&server)
+        .read_content("CASE-3", "parent")
+        .await
+        .unwrap();
+
+    assert_eq!(read.key, "CASE-3");
+    assert_eq!(read.fields.get("parent"), None);
+}
+
+#[tokio::test]
 async fn a_parent_set_sends_the_parent_key_alone_in_both_project_styles() {
     for (child, epic) in [("CASE-12", "CASE-100"), ("CASE1-7", "CASE1-3")] {
         let server = MockServer::start().await;

@@ -3,9 +3,10 @@
 
 use std::time::Duration;
 
+use jira_api::fake::scenarios::parent_of;
 use jira_api::fake::world::{SprintDef, World, plain_document};
 use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
-use jira_api::{EPIC_ROW_FIELDS, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope};
+use jira_api::{EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope};
 use serde_json::{Value, json};
 
 fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
@@ -647,6 +648,77 @@ fn a_null_parent_field_clears_the_parent_and_writes_the_issue() {
         assert_eq!(after["fields"]["parent"], Value::Null);
         assert!(after["fields"]["updated"].as_str() > before["fields"]["updated"].as_str());
     }
+}
+
+#[test]
+fn the_removal_records_hold_an_epic_per_shape_in_both_styles() {
+    let fake = FakeJira::mockup_world();
+
+    let records = scenarios::removal_records(&fake);
+
+    for (project, kept) in [("CASE", &records.case), ("CASE1", &records.case1)] {
+        let children = [
+            kept.full_children.to_vec(),
+            vec![kept.single_child.clone()],
+            kept.pair_children.to_vec(),
+        ];
+        for (epic, children) in [&kept.full, &kept.single, &kept.pair]
+            .into_iter()
+            .zip(children)
+        {
+            for child in &children {
+                assert!(child.starts_with(&format!("{project}-")), "{child}");
+                assert_eq!(parent_of(&fake, child), Some(epic.clone()), "{child}");
+                let read =
+                    body(fake.with_world(|world| world.read_issue(child, Some("labels"), None)));
+                assert_eq!(read["fields"]["labels"], json!(["j4m-remove"]), "{child}");
+            }
+        }
+        let categories: Vec<Value> = kept
+            .full_children
+            .iter()
+            .map(|child| {
+                let read =
+                    body(fake.with_world(|world| world.read_issue(child, Some("status"), None)));
+                read["fields"]["status"]["statusCategory"]["key"].clone()
+            })
+            .collect();
+        assert_eq!(
+            categories,
+            [
+                json!("new"),
+                json!("indeterminate"),
+                json!("done"),
+                json!("mystery"),
+                Value::Null,
+            ],
+            "{project}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_ignored_edit_is_answered_and_keeps_the_parent_once() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::removal_records(&fake);
+    let child = records.case.single_child.clone();
+    let other = records.case.pair_children[0].clone();
+    fake.ignore_next_on(Call::EditIssue, &child);
+
+    fake.edit_issue(&other, &IssueEdit::clear_parent())
+        .await
+        .unwrap();
+    fake.edit_issue(&child, &IssueEdit::clear_parent())
+        .await
+        .unwrap();
+
+    assert_eq!(parent_of(&fake, &other), None);
+    assert_eq!(parent_of(&fake, &child), Some(records.case.single.clone()));
+    assert_eq!(fake.requests().len(), 2);
+    fake.edit_issue(&child, &IssueEdit::clear_parent())
+        .await
+        .unwrap();
+    assert_eq!(parent_of(&fake, &child), None);
 }
 
 #[test]
