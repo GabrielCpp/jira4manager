@@ -25,7 +25,7 @@ use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold,
     StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, requests_of, start_core,
 };
-use j4m_core::{Config, CoreHandle, Intent, View};
+use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, descriptions, scenarios};
 use serde_json::{Value, json};
@@ -229,6 +229,13 @@ impl Rig {
                 0
             };
             seen = now;
+        }
+    }
+
+    pub fn quiet_until(&self, reached: impl Fn(&Snapshot) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reached(&self.handle.latest()) && Instant::now() < deadline {
+            self.quiet();
         }
     }
 

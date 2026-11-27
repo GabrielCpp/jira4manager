@@ -98,10 +98,15 @@ fn highlighted(ui: &mut Ui<'_>) -> Option<String> {
         .and_then(|id| id.strip_prefix(OPTION).map(str::to_owned))
 }
 
-fn open_picker(ui: &mut Ui<'_>) {
+fn open_unanswered_picker(ui: &mut Ui<'_>) {
     ui.click(ADD);
     ui.await_has(SEARCH);
     ui.settle();
+}
+
+fn open_picker(ui: &mut Ui<'_>) {
+    open_unanswered_picker(ui);
+    await_gone(ui, LOADING);
 }
 
 fn pick(ui: &mut Ui<'_>, key: &str) {
@@ -615,7 +620,7 @@ fn the_picker_loads_fails_and_reads_again_keeping_what_was_typed(cx: &mut TestAp
     fake.refuse_next(Call::SearchCandidates, 500);
     let held = fake.hold(Call::SearchCandidates);
 
-    open_picker(&mut ui);
+    open_unanswered_picker(&mut ui);
     ui.type_text("safari");
 
     assert_role(&mut ui, LOADING, Role::Status, "Loading issues…");
@@ -842,7 +847,7 @@ fn the_window_keeps_drawing_while_jira_has_not_answered(cx: &mut TestAppContext)
     let task = records.loose[2].clone();
     let search = fake.hold(Call::SearchCandidates);
 
-    open_picker(&mut ui);
+    open_unanswered_picker(&mut ui);
     ui.type_text("checklist");
     some(ui.find(LOADING));
     search.release();
@@ -863,7 +868,7 @@ fn the_window_keeps_drawing_while_jira_has_not_answered(cx: &mut TestAppContext)
     await_gone(&mut ui, &child_mark(&task));
 
     let search = fake.hold(Call::SearchCandidates);
-    open_picker(&mut ui);
+    open_unanswered_picker(&mut ui);
     ui.click(&row(&records.second));
     search.release();
     ui.settle();

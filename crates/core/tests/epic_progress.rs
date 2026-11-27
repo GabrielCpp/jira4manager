@@ -8,8 +8,8 @@ use j4m_core::test_support::epics_open;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{IssueQuery, JiraError, Scope};
 use support::epics::{
-    await_listed, await_progress_queries, choose_epic, counted, epic_keys, epic_row, epic_rows,
-    progress, progress_failure, refresh, show, sync, toggle_done,
+    await_listed, await_progress, await_progress_queries, choose_epic, counted, epic_keys,
+    epic_row, epic_rows, progress, progress_failure, refresh, show, sync, toggle_done,
 };
 use support::{issues_view, main_view, requests_to};
 
@@ -185,7 +185,9 @@ fn a_capped_query_reads_each_of_its_epics_alone() {
 
     let harness = epics_open(&fake, "CASE");
     await_progress_queries(&harness, 7);
-    harness.settle_until(|_| progress(&harness, &big) == ProgressView::CountUnavailable);
+    await_progress(&harness, &big, |view| {
+        *view == ProgressView::CountUnavailable
+    });
 
     assert_eq!(progress(&harness, &big), ProgressView::CountUnavailable);
     assert_eq!(progress(&harness, &epics.with_children), counted(1, 1, 3));
@@ -204,7 +206,7 @@ fn a_thousand_children_with_no_more_to_come_are_counted() {
     let only = scenarios::epic_with_children(&fake, "CASE", 1000);
 
     let harness = epics_open(&fake, "CASE");
-    harness.settle_until(|_| progress(&harness, &only) != ProgressView::Loading);
+    await_progress(&harness, &only, |view| *view != ProgressView::Loading);
 
     assert_eq!(progress(&harness, &only), counted(250, 0, 1000));
 }

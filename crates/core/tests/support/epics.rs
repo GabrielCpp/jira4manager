@@ -109,6 +109,10 @@ pub fn progress(harness: &CoreHarness, key: &str) -> ProgressView {
     epic_row(harness, key).progress
 }
 
+pub fn await_progress(harness: &CoreHarness, key: &str, reached: impl Fn(&ProgressView) -> bool) {
+    harness.settle_until(|snapshot| listed(snapshot) > 0 && reached(&progress(harness, key)));
+}
+
 pub fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
     ProgressView::Counted {
         done,

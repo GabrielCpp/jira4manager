@@ -6,8 +6,8 @@ use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{IssueQuery, JiraError, Scope};
 use support::epics::{
-    child_keys, child_rows, children, choose_epic, counted, description_shown, epic_keys,
-    epic_pane, number, opened_epic, progress, refresh, selected_epic, sync, toggle_done,
+    await_progress, child_keys, child_rows, children, choose_epic, counted, description_shown,
+    epic_keys, epic_pane, number, opened_epic, progress, refresh, selected_epic, sync, toggle_done,
 };
 use support::{main_view, requests_to, select_project};
 
@@ -221,7 +221,7 @@ fn more_than_a_thousand_children_are_capped_with_no_bar() {
     let fake = FakeJira::mockup_world();
     let big = scenarios::epic_with_children(&fake, "CASE", 1200);
     let harness = epics_open(&fake, "CASE");
-    harness.settle_until(|_| progress(&harness, &big) != ProgressView::Loading);
+    await_progress(&harness, &big, |view| *view != ProgressView::Loading);
 
     choose_epic(&harness, &big);
     harness.settle_until(|snapshot| {

@@ -31,8 +31,8 @@ use j4m_app::widgets::{
     danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
 };
 use j4m_core::snapshot::{
-    EpicsContent, IssuesState, Lead, ListView, MainView, PaneBody, PickerView, Screen, Tab,
-    ViewKind,
+    ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView, MainView, PaneBody,
+    PickerView, Screen, Tab, ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -486,21 +486,43 @@ fn epic_world(fake: &FakeJira, state: &str) {
     }
 }
 
-fn epic_named(snapshot: &Snapshot, summary: &str) -> String {
+fn epic_key(snapshot: &Snapshot, summary: &str) -> Option<String> {
     let Screen::Main(main) = &snapshot.screen else {
-        panic!("expected the main screen");
+        return None;
     };
-    let Some(EpicsContent::Groups { groups, .. }) = main.epics.as_ref().map(|view| &view.content)
-    else {
-        panic!("expected the epic groups");
+    let EpicsContent::Groups { groups, .. } = &main.epics.as_ref()?.content else {
+        return None;
     };
     groups
         .iter()
         .flat_map(|group| &group.rows)
         .find(|row| row.summary == summary)
-        .unwrap()
-        .key
-        .clone()
+        .map(|row| row.key.clone())
+}
+
+fn epic_named(rig: &support::Rig, summary: &str) -> String {
+    rig.quiet_until(|snapshot| epic_key(snapshot, summary).is_some());
+    epic_key(&rig.handle.latest(), summary).unwrap()
+}
+
+fn epic_parts<'a>(snapshot: &'a Snapshot, key: &str) -> Option<&'a EpicParts> {
+    let Screen::Main(main) = &snapshot.screen else {
+        return None;
+    };
+    let pane = main.pane.as_ref().filter(|pane| pane.key == key)?;
+    pane.epic_parts.as_ref()
+}
+
+fn children_read(snapshot: &Snapshot, key: &str) -> bool {
+    epic_parts(snapshot, key)
+        .and_then(|parts| parts.children.as_ref())
+        .is_some_and(|children| *children != ChildrenView::Loading)
+}
+
+fn candidates_read(snapshot: &Snapshot, key: &str) -> bool {
+    epic_parts(snapshot, key)
+        .and_then(|parts| parts.picker.as_ref())
+        .is_some_and(|picker| !picker.loading)
 }
 
 fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -545,7 +567,7 @@ fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
 }
 
 fn edit_epic(rig: &support::Rig, state: &str, summary: &str) -> Option<Held> {
-    let key = epic_named(&rig.handle.latest(), summary);
+    let key = epic_named(rig, summary);
     rig.handle.send(Intent::SelectEpic { key: key.clone() });
     rig.quiet();
     let held = (state == "epic-row-saving").then(|| rig.hold(Call::EditIssue));
@@ -590,7 +612,7 @@ fn create_child(rig: &support::Rig, state: &str) {
         key: project.to_owned(),
     });
     rig.quiet();
-    let key = epic_named(&rig.handle.latest(), summary);
+    let key = epic_named(rig, summary);
     rig.handle.send(Intent::SelectEpic { key });
     rig.quiet();
     rig.handle.send(Intent::OpenChildCreate { opener: None });
@@ -621,9 +643,9 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
         key: project.to_owned(),
     });
     rig.quiet();
-    let key = epic_named(&rig.handle.latest(), summary);
-    rig.handle.send(Intent::SelectEpic { key });
-    rig.quiet();
+    let key = epic_named(rig, summary);
+    rig.handle.send(Intent::SelectEpic { key: key.clone() });
+    rig.quiet_until(|snapshot| children_read(snapshot, &key));
     if state.starts_with("epic-add-existing") {
         return None;
     }
@@ -633,6 +655,9 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
     let loading = (state == "attach-picker-loading").then(|| rig.hold(Call::SearchCandidates));
     rig.handle.send(Intent::OpenAttachPicker);
     rig.quiet();
+    if loading.is_none() {
+        rig.quiet_until(|snapshot| candidates_read(snapshot, &key));
+    }
     let saving = (state == "epic-child-saving").then(|| rig.hold(Call::EditIssue));
     if state == "attach-refused-toast" {
         rig.jira.refuse_next(Call::EditIssue, 403);
@@ -640,6 +665,9 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
     if matches!(state, "epic-child-saving" | "attach-refused-toast") {
         rig.handle.send(Intent::ChooseAttachHighlight);
         rig.quiet();
+    }
+    if state == "attach-refused-toast" {
+        rig.quiet_until(|snapshot| snapshot.message.is_some());
     }
     loading.or(saving)
 }
@@ -700,7 +728,7 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
         "epic-children-capped" => "Bulk migration",
         _ => return loading,
     };
-    let key = epic_named(&rig.handle.latest(), summary);
+    let key = epic_named(rig, summary);
     let held = (state == "epic-children-loading").then(|| rig.hold(Call::SearchChildren));
     rig.handle.send(Intent::SelectEpic { key });
     rig.quiet();
@@ -764,7 +792,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         email: EMAIL.to_string(),
         token: TOKEN.to_string(),
     });
-    rig.quiet();
+    rig.quiet_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
     if loading.is_some() {
         return loading;
     }
