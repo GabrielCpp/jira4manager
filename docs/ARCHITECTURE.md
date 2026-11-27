@@ -255,20 +255,26 @@ The child rows are ordered by status category, then key number, and a press open
 A complete child read also corrects the row's progress, and a capped one shows no bar and says so.
 A failed pane read shows Jira's status and message, as the Issues pane does.
 The title, description, paragraph fields, properties and status save on the Issues pane's own paths.
-The epic pane draws no parent row, `E` does nothing, and a Sprint row is locked.
+The epic pane draws no parent row, and `E` does nothing.
+It leads with Priority, Assignee and Labels, and lists Sprint with the other fields as a locked row.
 Every paragraph field of the edit screen gets a section, and none counts as an empty field.
 An Epics row draws pending values and status over the list, and a pending status heads its new group.
 The pane reads "Saving to Jira…" and the row shows its saving mark while any write of the epic runs.
 A confirmed write patches the row in both lists, so the row heads its group.
 A confirmed status moves the row between the open list and the done list.
+It stays when the read after it fails.
 A list search sent before a save ended replays the saved values over its answer.
+A list search sent after it shows Jira's values.
 A row chip and the Epic filter follow an epic's pending and confirmed title and status.
 An epic's own write asks no children or progress search.
 A transition screen the app cannot fill raises a 4 second toast with Finish in the browser.
-A refused transition that names fields raises the same kind of toast with the HTTP status.
-A later confirmed write of an epic clears its earlier refusal.
+Opening another epic clears that toast.
+A refused transition that names fields raises a refusal toast with the HTTP status and the same action, and it stays.
+A confirmed write of an epic clears the refusals that arrived before that write started.
 The properties column ends with the Updated line and the keys that act on this epic.
 At 860 px or less the pane draws Status, Assignee and Priority under the title, and `L` does nothing.
+A focused control that moves between the two layouts keeps the focus.
+Above that width the list yields to an open pane, so the pane ends inside the window.
 Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
 It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
 The header keeps that line at every width, because it is the only sign of a failed refresh.
