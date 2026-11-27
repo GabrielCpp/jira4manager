@@ -1827,6 +1827,13 @@ impl Render for Shell {
             .map(|main| epics_screen::pane_fills(main, width));
         self.pane_focus
             .resized(fills, a11y::focused_id(window).as_deref());
+        for reveal in [
+            &self.pane_reveal,
+            &self.properties.reveal,
+            &self.epics.reveal,
+        ] {
+            reveal.forget();
+        }
         a11y::begin_frame(window);
         let narrow =
             main_of(&self.snapshot).is_some_and(|main| epics_screen::is_narrow(main, width));

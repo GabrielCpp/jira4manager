@@ -1105,6 +1105,57 @@ fn the_pane_beside_the_list_ends_inside_a_window_just_above_the_narrow_width(
     }
 }
 
+fn long_description(fake: &FakeJira, key: &str) {
+    let lines: Vec<Value> = (1..=60)
+        .map(|line| {
+            json!({"type": "paragraph", "content": [{"type": "text", "text": format!("Line {line}")}]})
+        })
+        .collect();
+    edit_stored(
+        fake,
+        key,
+        &json!({"fields": {"description": {"type": "doc", "version": 1, "content": lines}}}),
+    );
+}
+
+fn long_epic(cx: &mut TestAppContext) -> Ui<'_> {
+    let (fake, epics) = edit_world();
+    long_description(&fake, &epics.full);
+    editing(cx, &fake, &epics.full)
+}
+
+fn scroll_main_to_the_end(ui: &mut Ui<'_>) {
+    ui.tab_to("epic-pane-main");
+    for _ in 0..12 {
+        ui.press("pagedown");
+    }
+    ui.redraw();
+}
+
+#[gpui::test]
+fn widening_a_scrolled_pane_never_moves_the_main_column_for_a_column_control(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = long_epic(cx);
+    ui.resize(860., 500.);
+    scroll_main_to_the_end(&mut ui);
+    ui.resize(1280., 500.);
+    ui.tab_to("prop-priority-value");
+    let before = ui.bounds("pane-title").top();
+
+    for _ in 0..2 {
+        ui.press("tab");
+        ui.redraw();
+
+        assert_eq!(
+            ui.bounds("pane-title").top(),
+            before,
+            "{:?}",
+            ui.focused_id()
+        );
+    }
+}
+
 #[gpui::test]
 fn back_from_the_narrow_pane_shows_the_edited_epic_selected(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = narrow(cx);

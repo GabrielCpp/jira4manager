@@ -65,6 +65,10 @@ impl Reveal {
         bring_into_view(&self.scroll, control)
     }
 
+    pub fn forget(&self) {
+        self.bounds.borrow_mut().clear();
+    }
+
     pub(super) fn track(&self, id: String, control: impl IntoElement) -> Div {
         let bounds = Rc::clone(&self.bounds);
         div()
