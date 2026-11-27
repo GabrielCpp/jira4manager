@@ -705,6 +705,7 @@ pub struct AppModel {
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
     opened_epics: HashSet<String>,
+    save_starts: HashMap<SaveKey, u64>,
     title_revision: u64,
     content_saves: InFlight<ContentSave, SaveKey>,
     editor_revision: u64,
@@ -758,6 +759,7 @@ impl AppModel {
             title_saves: InFlight::default(),
             kept: HashMap::new(),
             opened_epics: HashSet::new(),
+            save_starts: HashMap::new(),
             title_revision: 0,
             content_saves: InFlight::default(),
             editor_revision: 0,
@@ -1057,6 +1059,7 @@ impl AppModel {
         self.property_saves.clear();
         self.kept.clear();
         self.opened_epics.clear();
+        self.save_starts.clear();
         self.left.clear();
     }
 
@@ -1806,7 +1809,8 @@ impl AppModel {
                         if epic {
                             let text =
                                 copy::epic_change_refused_fields(&key, status, &names, *code);
-                            self.post(Toast::finish(text, &key).about(&key))
+                            let at = self.next_generation();
+                            self.post(Toast::finish(text, &key).about(&key, at))
                         } else {
                             self.screen_stop(&key, status, &names)
                         }
@@ -1916,7 +1920,7 @@ impl AppModel {
             pane.status = status;
             pane.status_confirmed = true;
         }
-        self.write_confirmed(key, updated)
+        self.write_confirmed(key, STATUS_ID, updated)
     }
 
     fn shown_status(&self, key: &str, real: &Status) -> String {

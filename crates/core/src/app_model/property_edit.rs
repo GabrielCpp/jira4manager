@@ -490,7 +490,7 @@ impl AppModel {
         }
         self.settle_property_list();
         self.settle_left(key);
-        let mut cmds = self.write_confirmed(key, updated);
+        let mut cmds = self.write_confirmed(key, id, updated);
         cmds.extend(self.reread_epics_after(key, id));
         if let Some(text) = save.confirmation {
             cmds.extend(self.post(Toast::moved(text)));

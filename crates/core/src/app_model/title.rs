@@ -168,7 +168,8 @@ impl AppModel {
     }
 
     pub(super) fn save_failed(&mut self, key: &str, text: String) -> Vec<Cmd> {
-        self.post(Toast::dismissable(text, copy::SAVE_FAILURE_TIME).about(key))
+        let at = self.next_generation();
+        self.post(Toast::dismissable(text, copy::SAVE_FAILURE_TIME).about(key, at))
     }
 
     pub(super) fn title_read(
@@ -201,7 +202,7 @@ impl AppModel {
             pane.retitle.reread = !confirmed;
         }
         self.settle_left(key);
-        let mut cmds = self.write_confirmed(key, updated);
+        let mut cmds = self.write_confirmed(key, SUMMARY_ID, updated);
         cmds.extend(self.reread_epics_after(key, SUMMARY_ID));
         cmds
     }

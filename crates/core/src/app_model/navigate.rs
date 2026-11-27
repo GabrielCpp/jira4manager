@@ -254,6 +254,8 @@ impl AppModel {
     }
 
     pub(super) fn restart_save(&mut self, key: &str, field: &str) {
+        let started = self.next_generation();
+        self.save_starts.insert(SaveKey::new(key, field), started);
         self.left.restart(key, field);
         if let Some(pane) = self.pane_on(key) {
             pane.failures.retain(|failure| failure.field != field);
@@ -274,6 +276,7 @@ impl AppModel {
         let failure = LeftFailure {
             field: field.to_owned(),
             line: self.without_token(copy::left_failure_line(name, error, messages)),
+            at: self.next_generation(),
         };
         match self
             .pane_on(key)
@@ -297,18 +300,23 @@ impl AppModel {
                 .any(|memory| memory.held_row(key).is_some())
     }
 
-    pub(super) fn write_confirmed(&mut self, key: &str, updated: i64) -> Vec<Cmd> {
+    pub(super) fn write_confirmed(&mut self, key: &str, field: &str, updated: i64) -> Vec<Cmd> {
         if let Some(pane) = self.pane_on(key) {
             pane.updated = Some(updated);
         }
         if !self.is_epic(key) {
             return Vec::new();
         }
+        let started = self
+            .save_starts
+            .get(&SaveKey::new(key, field))
+            .copied()
+            .unwrap_or_default();
         if let Some(pane) = self.pane_on(key) {
-            pane.failures.clear();
+            pane.failures.retain(|failure| failure.at > started);
         }
-        self.left.forget(key);
-        timer(self.messages.dismiss_about(key))
+        self.left.forget_before(key, started);
+        timer(self.messages.dismiss_about(key, started))
     }
 
     pub(super) fn reread_epics_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {

@@ -300,7 +300,7 @@ impl AppModel {
             pane.reveal &= stays_revealed;
         }
         self.settle_left(key);
-        let mut cmds = self.write_confirmed(key, updated);
+        let mut cmds = self.write_confirmed(key, field, updated);
         cmds.extend(self.reread_epics_after(key, field));
         cmds
     }

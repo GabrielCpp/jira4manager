@@ -726,6 +726,48 @@ fn a_confirm_after_its_epic_is_left_clears_the_earlier_refusal() {
 }
 
 #[test]
+fn an_older_confirm_leaves_the_toast_of_a_newer_refusal() {
+    let (fake, epics) = world();
+    let harness = open_on(&fake, "CASE", &epics.full);
+    let older = fake.hold(Call::ReadSummary);
+    retitle(&harness, &epics.full, "Intake revamp");
+    fake.refuse_next(Call::RunTransition, 500);
+    move_to(&harness, "Done");
+    let refusal = message_text(&harness).unwrap();
+    assert!(refusal.contains("Status not saved"), "{refusal}");
+
+    older.release();
+    harness.settle();
+
+    assert_eq!(message_text(&harness), Some(refusal));
+    assert_toast_clears_at_four_seconds(&harness);
+}
+
+#[test]
+fn an_older_confirm_leaves_the_line_of_a_newer_refusal_unseen() {
+    let (fake, epics) = world();
+    let harness = open_on(&fake, "CASE", &epics.full);
+    let older = fake.hold(Call::ReadSummary);
+    retitle(&harness, &epics.full, "Intake revamp");
+    fake.refuse_next(Call::RunTransition, 500);
+    let refused = fake.hold(Call::RunTransition);
+    move_to(&harness, "Done");
+    choose_epic(&harness, &epics.plain);
+    refused.release();
+    harness.settle_until(|_| message_text(&harness).is_some());
+
+    older.release();
+    harness.settle();
+    choose_epic(&harness, &epics.full);
+
+    let failures = pane_view(&harness).failures;
+    assert!(
+        matches!(failures.as_slice(), [line] if line.starts_with("Status not saved: HTTP 500")),
+        "{failures:?}"
+    );
+}
+
+#[test]
 fn a_429_resends_an_edit_within_the_bound_and_never_a_transition() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.plain);

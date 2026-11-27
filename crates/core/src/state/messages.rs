@@ -20,7 +20,7 @@ pub struct Toast {
     class: ToastClass,
     duration: Duration,
     finishes: bool,
-    about: Option<String>,
+    about: Option<(String, u64)>,
 }
 
 impl Toast {
@@ -65,8 +65,8 @@ impl Toast {
     }
 
     #[must_use]
-    pub fn about(mut self, key: &str) -> Self {
-        self.about = Some(key.to_owned());
+    pub fn about(mut self, key: &str, at: u64) -> Self {
+        self.about = Some((key.to_owned(), at));
         self
     }
 
@@ -172,8 +172,13 @@ impl Messages {
         self.drop_where(|toast| toast.finishes && toast.view.browse.as_deref() != Some(key))
     }
 
-    pub fn dismiss_about(&mut self, key: &str) -> Option<Timer> {
-        self.drop_where(|toast| toast.about.as_deref() == Some(key))
+    pub fn dismiss_about(&mut self, key: &str, before: u64) -> Option<Timer> {
+        self.drop_where(|toast| {
+            toast
+                .about
+                .as_ref()
+                .is_some_and(|(about, at)| about == key && *at < before)
+        })
     }
 
     fn drop_where(&mut self, dropped: impl Fn(&Toast) -> bool) -> Option<Timer> {
@@ -369,21 +374,24 @@ mod tests {
     }
 
     #[test]
-    fn a_later_success_drops_the_shown_and_waiting_toasts_about_that_issue_alone() {
+    fn a_success_drops_the_older_shown_and_waiting_toasts_about_that_issue_alone() {
         let mut messages = Messages::default();
-        let (first, _) = messages.post(failure("a one").about("CASE-3")).unwrap();
-        messages.post(failure("b").about("CASE-4"));
-        messages.post(failure("a two").about("CASE-3"));
+        let (first, _) = messages.post(failure("a one").about("CASE-3", 1)).unwrap();
+        messages.post(failure("b").about("CASE-4", 2));
+        messages.post(failure("a two").about("CASE-3", 3));
+        messages.post(failure("a late").about("CASE-3", 9));
         messages.post(Toast::finish("a stop", "CASE-3"));
 
-        let (second, _) = messages.dismiss_about("CASE-3").unwrap();
+        let (second, _) = messages.dismiss_about("CASE-3", 5).unwrap();
 
         assert_ne!(first, second);
         assert_eq!(shown(&messages).as_deref(), Some("b"));
         assert_eq!(messages.expire(first), None);
         messages.expire(second);
-        assert_eq!(shown(&messages).as_deref(), Some("a stop"));
-        assert_eq!(messages.dismiss_about("CASE-3"), None);
+        assert_eq!(shown(&messages).as_deref(), Some("a late"));
+        assert_eq!(messages.dismiss_about("CASE-3", 5), None);
+        assert_eq!(shown(&messages).as_deref(), Some("a late"));
+        messages.dismiss();
         assert_eq!(shown(&messages).as_deref(), Some("a stop"));
     }
 

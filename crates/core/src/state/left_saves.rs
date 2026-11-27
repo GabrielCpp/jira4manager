@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 pub struct LeftFailure {
     pub field: String,
     pub line: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Default)]
@@ -39,8 +40,10 @@ impl LeftSaves {
         self.unseen.remove(key).unwrap_or_default()
     }
 
-    pub fn forget(&mut self, key: &str) {
-        self.unseen.remove(key);
+    pub fn forget_before(&mut self, key: &str, started: u64) {
+        if let Some(failures) = self.unseen.get_mut(key) {
+            failures.retain(|failure| failure.at > started);
+        }
     }
 
     pub fn restart(&mut self, key: &str, field: &str) {
@@ -63,6 +66,7 @@ mod tests {
         LeftFailure {
             field: field.to_owned(),
             line: format!("{field} not saved: HTTP 400"),
+            at: 0,
         }
     }
 
