@@ -207,22 +207,58 @@ fn a_pending_title_shows_at_once_and_the_confirmed_row_heads_its_group() {
 }
 
 #[test]
-fn a_pending_epic_title_and_status_reach_the_childs_chip_and_the_confirm_keeps_them() {
+fn a_pending_epic_title_and_status_reach_the_childs_chip_and_filter_and_the_confirm_keeps_them() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.full);
     let title = fake.hold(Call::EditIssue);
+    let status = fake.hold(Call::RunTransition);
     retitle(&harness, &epics.full, "Intake revamp");
+    move_to(&harness, "Done");
 
     show(&harness, ViewKind::Issues);
 
-    let chip = row_view(&harness, &epics.child).epic.unwrap();
-    assert_eq!(chip.summary, "Intake revamp");
+    let shown = |harness: &CoreHarness| {
+        (
+            row_view(harness, &epics.child).epic.unwrap().summary,
+            epic_filter_value(harness, &epics.full),
+        )
+    };
+    let pending = (
+        "Intake revamp".to_owned(),
+        (
+            format!("{} Intake revamp", epics.full),
+            Some(EpicGroup::Done),
+        ),
+    );
+    assert_eq!(shown(&harness), pending);
 
     title.release();
+    status.release();
     harness.settle();
 
-    let chip = row_view(&harness, &epics.child).epic.unwrap();
-    assert_eq!(chip.summary, "Intake revamp");
+    assert_eq!(shown(&harness), pending);
+}
+
+#[test]
+fn a_childs_pane_opened_during_an_epic_retitle_shows_the_new_epic_title_and_keeps_it() {
+    let (fake, epics) = world();
+    let harness = open_on(&fake, "CASE", &epics.full);
+    let held = fake.hold(Call::EditIssue);
+    retitle(&harness, &epics.full, "Intake revamp");
+
+    harness.send(Intent::OpenChild {
+        key: epics.child.clone(),
+    });
+    harness.settle_until(|_| count(&harness, Call::ReadIssue) == 1);
+    harness.settle_until(|_| matches!(pane_view(&harness).body, PaneBody::Shown { .. }));
+
+    let chip = |harness: &CoreHarness| pane_view(harness).epic.unwrap().summary;
+    assert_eq!(chip(&harness), "Intake revamp");
+
+    held.release();
+    harness.settle();
+
+    assert_eq!(chip(&harness), "Intake revamp");
 }
 
 #[test]
@@ -501,7 +537,10 @@ fn a_status_whose_read_back_fails_stays_on_the_childrens_epic_filter() {
     move_to(&harness, "Done");
 
     assert_eq!(pane_view(&harness).status, "Done");
-    assert_eq!(epic_filter_group(&harness, &epics.full), EpicGroup::Done);
+    assert_eq!(
+        epic_filter_value(&harness, &epics.full).1,
+        Some(EpicGroup::Done)
+    );
 }
 
 #[test]
@@ -634,9 +673,9 @@ fn open_from_chip(fake: &FakeJira, epics: &EpicEditProject) -> CoreHarness {
     harness
 }
 
-fn epic_filter_group(harness: &CoreHarness, epic: &str) -> EpicGroup {
+fn epic_filter_value(harness: &CoreHarness, epic: &str) -> (String, Option<EpicGroup>) {
     harness.send(Intent::TogglePill { pill: Pill::Epic });
-    let group = toolbar_view(harness)
+    let value = toolbar_view(harness)
         .filters
         .pills
         .into_iter()
@@ -646,10 +685,9 @@ fn epic_filter_group(harness: &CoreHarness, epic: &str) -> EpicGroup {
         .values
         .into_iter()
         .find(|value| value.text.starts_with(epic))
-        .and_then(|value| value.group)
         .unwrap();
     harness.send(Intent::ClosePill);
-    group
+    (value.text, value.group)
 }
 
 #[test]
@@ -663,7 +701,10 @@ fn a_status_confirmed_after_its_epic_is_left_stays_on_the_childrens_epic_filter(
     held.release();
     harness.settle();
 
-    assert_eq!(epic_filter_group(&harness, &epics.full), EpicGroup::Done);
+    assert_eq!(
+        epic_filter_value(&harness, &epics.full).1,
+        Some(EpicGroup::Done)
+    );
 }
 
 #[test]

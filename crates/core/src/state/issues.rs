@@ -624,6 +624,27 @@ mod tests {
     }
 
     #[test]
+    fn a_confirmed_summary_renames_the_cached_epic_in_a_memory_and_its_refresh() {
+        let mut memory = ProjectMemory::new(
+            StatusBook::default(),
+            HashMap::from([("ACME-9".to_owned(), "Old".to_owned())]),
+            None,
+        );
+        let mut refresh = Refresh::starting(&memory);
+        let patch = RowPatch {
+            summary: Some("New".to_owned()),
+            ..RowPatch::default()
+        };
+
+        memory.set_saved("ACME-9", &patch);
+        refresh.set_saved("ACME-9", &patch);
+
+        for epics in [memory.epics, refresh.epics] {
+            assert_eq!(epics.get("ACME-9").map(String::as_str), Some("New"));
+        }
+    }
+
+    #[test]
     fn memory_set_status_changes_the_open_and_the_done_copy() {
         let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
         let _ = memory.open.append(page(&keys(1, 3), false), 0);
