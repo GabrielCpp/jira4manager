@@ -346,12 +346,7 @@ impl AppModel {
         let offered = self.in_selected_project(&epic.key)
             && matches!(epic.children, Children::Listed { .. })
             && !self.withheld(pane);
-        let title = self
-            .title_saves
-            .get(&pane.key)
-            .map(|save| save.pending.clone())
-            .or_else(|| pane.title.clone());
-        offered.then(|| (epic.key.clone(), title.unwrap_or_default()))
+        offered.then(|| (epic.key.clone(), self.shown_title(pane).unwrap_or_default()))
     }
 
     pub(super) fn withheld(&self, pane: &Pane) -> bool {

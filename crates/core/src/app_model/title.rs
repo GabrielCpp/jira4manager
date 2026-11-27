@@ -253,6 +253,13 @@ impl AppModel {
         }
     }
 
+    pub(super) fn shown_title(&self, pane: &Pane) -> Option<String> {
+        self.title_saves
+            .get(&pane.key)
+            .map(|save| save.pending.clone())
+            .or_else(|| pane.title.clone())
+    }
+
     pub(super) fn shown_row<'a>(&self, row: &'a IssueRow) -> Cow<'a, IssueRow> {
         let mut shown = Cow::Borrowed(row);
         if let Some(save) = self.title_saves.get(&row.key) {

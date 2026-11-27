@@ -2063,12 +2063,11 @@ impl AppModel {
                 },
             },
         };
-        let pending = self.title_saves.get(&pane.key);
-        let title = pending
-            .map(|save| save.pending.clone())
-            .or_else(|| pane.title.clone())
+        let saving_title = self.title_saves.contains(&pane.key);
+        let title = self
+            .shown_title(pane)
             .filter(|_| epic.is_none() || !self.withheld(pane));
-        let title_control = title::control(pane, pending.is_some(), title.as_deref());
+        let title_control = title::control(pane, saving_title, title.as_deref());
         PaneView {
             key: pane.key.clone(),
             crumb: CrumbView {
