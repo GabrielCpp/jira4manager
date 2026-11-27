@@ -324,9 +324,32 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   epic_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds epic-CASE-9)" || exit 1
   read -r epic_x epic_y <<<"$epic_at"
   timeout 20 "${xdo[@]}" mousemove "$epic_x" "$epic_y" click 1
-  timeout 60 python3 -I "$root/scripts/atspi_ids.py" epic-pane epic-summary epic-child-CASE-2 || exit 1
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" epic-pane pane-title epic-child-CASE-2 || exit 1
   sleep 2
   shot 02o6-epic-pane
+  header_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds epic-pane-header)" || exit 1
+  read -r header_x header_y <<<"$header_at"
+  timeout 20 "${xdo[@]}" mousemove "$header_x" "$header_y" click 1
+  sleep 1
+  timeout 20 "${xdo[@]}" key Tab Tab Tab Tab Return
+  timeout 60 python3 -I "$root/scripts/atspi_ids.py" pane-title-field || exit 1
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "Smoke epic retitled"
+  timeout 20 "${xdo[@]}" key Return
+  renamed=""
+  for _ in $(seq 1 50); do
+    renamed="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-9?fields=summary")"
+    if printf '%s' "$renamed" | grep -q '"summary":"Smoke epic retitled"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02o9-epic-edit
+  if ! printf '%s' "$renamed" | grep -q '"summary":"Smoke epic retitled"'; then
+    echo "the fake does not hold the new title of CASE-9: $renamed" >&2
+    exit 1
+  fi
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   issues_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-issues)" || exit 1
