@@ -13,7 +13,7 @@ use support::epics::{
 };
 use support::{
     TOKEN, Ui, assert_named, assert_no_token, assert_toast_clears_at_four_seconds, none, open_as,
-    open_list, open_property, some, tick_epic,
+    open_list, open_property, retype_line, some, tick_epic,
 };
 
 mod support;
@@ -107,11 +107,6 @@ fn open_picker(ui: &mut Ui<'_>) {
 fn pick(ui: &mut Ui<'_>, key: &str) {
     open_picker(ui);
     ui.click(&option(key));
-}
-
-fn retype(ui: &mut Ui<'_>, text: &str) {
-    ui.press("ctrl-a cmd-a backspace");
-    ui.type_text(text);
 }
 
 fn leave_one_child(fake: &FakeJira, records: &AttachProject) -> String {
@@ -555,21 +550,21 @@ fn typing_narrows_the_groups_and_the_arrows_follow_the_screen(cx: &mut TestAppCo
     open_picker(&mut ui);
     let safari = case.second_children[0].clone();
 
-    retype(&mut ui, &case.loose[2].to_lowercase());
+    retype_line(&mut ui, &case.loose[2].to_lowercase());
     assert_eq!(listed(&mut ui), [case.loose[2].clone()]);
-    retype(&mut ui, "CHECKLIST");
+    retype_line(&mut ui, "CHECKLIST");
     assert_eq!(listed(&mut ui), [case.loose[2].clone()]);
-    retype(&mut ui, "dor-ho");
+    retype_line(&mut ui, "dor-ho");
     assert_eq!(listed(&mut ui), [case.loose[0].clone()]);
-    retype(&mut ui, "safari");
+    retype_line(&mut ui, "safari");
     assert_eq!(listed(&mut ui), [safari]);
     assert_eq!(groups(&mut ui), ["elsewhere"]);
-    retype(&mut ui, "zzzz");
+    retype_line(&mut ui, "zzzz");
     none(listed(&mut ui));
     none(groups(&mut ui));
     assert_eq!(ui.label(NOTHING), "No matching issues");
 
-    retype(&mut ui, "");
+    retype_line(&mut ui, "");
     let loose = loose_group(&case);
     let elsewhere = other_group(&case);
     assert_eq!(highlighted(&mut ui).as_ref(), loose.first());
@@ -607,7 +602,7 @@ fn a_project_with_nothing_outside_its_epic_says_so_whatever_is_typed(cx: &mut Te
     open_picker(&mut ui);
 
     for text in ["", "only", "zzzz"] {
-        retype(&mut ui, text);
+        retype_line(&mut ui, text);
         assert_eq!(ui.label(NOTHING), "No open issue to add", "{text}");
         none(listed(&mut ui));
         none(groups(&mut ui));
@@ -911,7 +906,7 @@ fn the_cap_note_and_the_saving_mark_stay_inside_the_pane(cx: &mut TestAppContext
 
     let held = fake.hold(Call::EditIssue);
     let task = records.case.loose[2].clone();
-    retype(&mut ui, &task);
+    retype_line(&mut ui, &task);
     ui.press("enter");
     let mark = ui.bounds(&child_mark(&task));
     let main = ui.bounds("epic-pane-main");
@@ -959,7 +954,7 @@ fn a_narrow_window_wraps_the_from_note_only_when_it_does_not_fit(cx: &mut TestAp
     ui.resize(860., 700.);
     let button = ui.bounds(ADD);
     open_picker(&mut ui);
-    retype(&mut ui, &long);
+    retype_line(&mut ui, &long);
 
     let window = ui.cx.update(|window, _| window.viewport_size().width);
     let search = ui.bounds(SEARCH);
