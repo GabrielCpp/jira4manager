@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jira_api::fake::world::{SprintDef, World, plain_document};
-use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios};
+use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
 use jira_api::{EPIC_ROW_FIELDS, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope};
 use serde_json::{Value, json};
 
@@ -1096,6 +1096,21 @@ async fn refusals_record_and_apply_once() {
     assert_eq!(recorded[0].call, Call::Transitions);
     assert_eq!(recorded[0].target, "CASE-1");
     assert_eq!(recorded[3].detail, "21");
+}
+
+#[tokio::test]
+async fn a_scripted_failure_reaches_a_transition_and_leaves_the_issue_where_it_was() {
+    let fake = FakeJira::mockup_world();
+    let before = fake.read_status("CASE-1").await.unwrap();
+    let offered = fake.transitions("CASE-1").await.unwrap();
+    let refused = status_400(&[], &[("resolution", "Resolution is required.")]);
+    fake.fail_next(Call::RunTransition, refused.clone());
+
+    let first = fake.run_transition("CASE-1", &offered[0].id).await;
+
+    assert_eq!(first.unwrap_err(), refused);
+    assert_eq!(fake.read_status("CASE-1").await.unwrap(), before);
+    assert!(fake.run_transition("CASE-1", &offered[0].id).await.is_ok());
 }
 
 #[tokio::test]

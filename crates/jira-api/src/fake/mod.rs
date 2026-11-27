@@ -733,12 +733,11 @@ impl JiraApi for FakeJira {
     }
 
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError> {
-        self.run(Some(Call::RunTransition), key, transition_id, true, |w| {
+        self.answered(Call::RunTransition, key, transition_id, None, true, |w| {
             w.run_transition(key, transition_id)
         })
         .await
         .map(|_| ())
-        .map_err(|refusal| into_error(&refusal))
     }
 
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {
