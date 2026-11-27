@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::copy;
 use crate::snapshot::ViewKind;
+use crate::state::detail::PARENT_ID;
 use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
@@ -1108,7 +1109,7 @@ pub fn listed(field: &CreateField) -> bool {
 }
 
 fn holds_parent(fields: &[CreateField]) -> bool {
-    fields.iter().any(|field| field.field_id == "parent")
+    fields.iter().any(|field| field.field_id == PARENT_ID)
 }
 
 fn is_epic_name(field: &CreateField) -> bool {

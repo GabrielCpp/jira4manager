@@ -173,7 +173,7 @@ impl AppModel {
         let epic = child.epic.token;
         let here = self.view == child.view
             && self.current.as_deref() == Some(&project)
-            && self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic);
+            && self.pane_shows(&epic);
         self.return_from_create(dialog.opener.filter(|_| here), None);
         self.forget_running_count(&project, &epic);
         let text = sprint.map_or_else(

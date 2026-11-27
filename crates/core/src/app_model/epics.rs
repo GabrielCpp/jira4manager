@@ -226,7 +226,7 @@ impl AppModel {
         cmds
     }
 
-    fn pane_shows(&self, epic: &str) -> bool {
+    pub(super) fn pane_shows(&self, epic: &str) -> bool {
         self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic)
     }
 
