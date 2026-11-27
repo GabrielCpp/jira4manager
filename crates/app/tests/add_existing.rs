@@ -2,6 +2,7 @@
 
 use gpui::{AppContext as _, Role, TestAppContext, px};
 use j4m_app::strings;
+use j4m_app::views::SUMMARY_MIN_WIDTH;
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
@@ -23,7 +24,6 @@ const OPTIONS: &str = "epic-add-existing-options";
 const NOTHING: &str = "epic-add-existing-nothing";
 const LOADING: &str = "epic-add-existing-loading";
 const OPTION: &str = "epic-add-existing-option-";
-const SUMMARY_MIN_WIDTH: f32 = 120.;
 
 fn attach_world() -> (FakeJira, AttachRecords) {
     let fake = FakeJira::mockup_world();

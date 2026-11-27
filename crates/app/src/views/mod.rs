@@ -35,6 +35,7 @@ use gpui::{App, Window};
 use j4m_core::{CoreHandle, Intent};
 
 pub const PLUS_ICON: &str = "icons/plus.svg";
+pub const SUMMARY_MIN_WIDTH: f32 = 120.;
 
 pub fn send(handle: &Rc<CoreHandle>, intent: Intent) -> impl Fn(&mut Window, &mut App) + 'static {
     let handle = Rc::clone(handle);

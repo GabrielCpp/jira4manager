@@ -20,7 +20,9 @@ use crate::views::detail_pane::{
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, issue_properties, option_list, progress_bar, send, status_picker};
+use crate::views::{
+    PLUS_ICON, SUMMARY_MIN_WIDTH, issue_properties, option_list, progress_bar, send, status_picker,
+};
 use crate::widgets::{
     Btn, Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of,
     ring_color, saving_mark,
@@ -28,7 +30,6 @@ use crate::widgets::{
 use crate::{a11y, strings};
 
 const CONTROL_MIN_WIDTH: f32 = 180.;
-const SUMMARY_MIN_WIDTH: f32 = 120.;
 const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
 const NEW_CHILD_ID: &str = "epic-new-child";
 const PICKER_MAX_WIDTH: f32 = 480.;
