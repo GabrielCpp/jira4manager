@@ -2,8 +2,8 @@ use jira_api::{IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::json;
 
 use super::{
-    answered, detail, done_cmd, done_rows, later, page, paged, pane, request, select_issue, send,
-    server_error, settled, toggle,
+    answered, detail, done_cmd, done_rows, later, page, paged, pane, request, screen_holding,
+    select_issue, send, server_error, settled, toggle,
 };
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
@@ -12,15 +12,6 @@ use crate::snapshot::{Intent, MessageView, RowView, Screen, TitleControl};
 const OLD: &str = "Summary of A-1";
 const NEW: &str = "Fix login page";
 const NOW: i64 = 1_000_000;
-
-fn screen_holding(key: &str, title: &str) -> IssueDetail {
-    let mut read = detail(key, title);
-    read.editmeta = serde_json::from_value(json!({"fields": {
-        "summary": {"name": "Summary", "schema": {"type": "string", "system": "summary"}},
-    }}))
-    .unwrap();
-    read
-}
 
 fn answer_read(model: &mut AppModel, generation: u64, result: Result<IssueDetail, JiraError>) {
     model.update(Msg::IssueRead {

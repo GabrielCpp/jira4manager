@@ -51,7 +51,7 @@ pub(super) fn types_read(model: &mut AppModel, project: &str, types: Vec<IssueTy
     });
 }
 
-fn load_answered(
+pub(super) fn load_answered(
     model: &mut AppModel,
     project: &str,
     generation: u64,

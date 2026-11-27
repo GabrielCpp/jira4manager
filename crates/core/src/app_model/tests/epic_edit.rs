@@ -1,15 +1,13 @@
 use jira_api::{
-    IssueDetail, IssueRow, IssueStatus, IssueSummary, JiraError, Status, StatusCategory,
-    StatusFields, SummaryFields, Transition,
+    IssueRow, IssueStatus, IssueSummary, JiraError, StatusFields, SummaryFields, Transition,
 };
-use serde_json::json;
 
-use super::create_epic::{listing, load_of, rows, typed_epics};
-use super::{detail, main, pane, send};
+use super::create_epic::{listing, load_answered, load_of, rows, typed_epics};
+use super::{listed, main, pane, screen_holding, send};
 use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
 use crate::snapshot::{EpicRowView, Intent};
 use crate::state::issues::IssueList;
-use crate::test_rows::{row_with, status};
+use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
 const NOW: i64 = 1_800_000_000;
@@ -25,28 +23,10 @@ fn first_list() -> EpicsOpened {
     listing(vec![epic("A-1", "First"), epic(OPENED, "Second")], false)
 }
 
-fn answer_list(model: &mut AppModel, generation: u64, list: EpicsOpened) -> Vec<Cmd> {
-    model.update(Msg::EpicsOpened {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        generation,
-        result: Ok(list),
-    })
-}
-
-fn screen() -> IssueDetail {
-    let mut read = detail(OPENED, "Second");
-    read.editmeta = serde_json::from_value(json!({"fields": {
-        "summary": {"name": "Summary", "schema": {"type": "string", "system": "summary"}},
-    }}))
-    .unwrap();
-    read
-}
-
 fn opened() -> (AppModel, Vec<Cmd>) {
     let (mut model, generation) = typed_epics();
     model.set_now(NOW);
-    answer_list(&mut model, generation, first_list());
+    load_answered(&mut model, "A", generation, Ok(first_list()));
     let cmds = send(
         &mut model,
         Intent::SelectEpic {
@@ -62,7 +42,7 @@ fn read() -> AppModel {
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
-        result: Ok(screen()),
+        result: Ok(screen_holding(OPENED, "Second")),
     });
     model
 }
@@ -101,15 +81,6 @@ fn retitle(model: &mut AppModel, title: &str) {
     });
 }
 
-fn done_status() -> Status {
-    Status {
-        status_category: Some(StatusCategory {
-            key: "done".to_owned(),
-        }),
-        ..status("Done")
-    }
-}
-
 fn send_done(model: &mut AppModel) {
     let generation = model.pane.as_ref().unwrap().generation;
     model.update(Msg::TransitionsLoaded {
@@ -118,7 +89,7 @@ fn send_done(model: &mut AppModel) {
         result: Ok(vec![Transition {
             id: "31".to_owned(),
             name: "Done".to_owned(),
-            to: done_status(),
+            to: listed("Done", "done"),
             has_screen: false,
             is_available: true,
             fields: Vec::new(),
@@ -150,7 +121,7 @@ fn answer_status(model: &mut AppModel) -> Vec<Cmd> {
         result: Ok(IssueStatus {
             key: OPENED.to_owned(),
             fields: StatusFields {
-                status: done_status(),
+                status: listed("Done", "done"),
                 updated: String::new(),
             },
         }),
@@ -203,7 +174,7 @@ fn a_children_reread_never_drops_the_epics_own_read() {
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
-        result: Ok(screen()),
+        result: Ok(screen_holding(OPENED, "Second")),
     });
 
     assert!(matches!(
@@ -218,7 +189,7 @@ fn a_list_read_asked_before_a_title_confirm_keeps_the_new_title_and_place() {
     let asked = refresh(&mut model);
     retitle(&mut model, "Intake revamp");
 
-    answer_list(&mut model, asked, first_list());
+    load_answered(&mut model, "A", asked, Ok(first_list()));
 
     assert_eq!(
         shown(&model)[0],
@@ -237,7 +208,7 @@ fn a_list_read_asked_before_a_done_confirm_cannot_bring_the_epic_back() {
     let asked = refresh(&mut model);
     finish(&mut model);
 
-    answer_list(&mut model, asked, first_list());
+    load_answered(&mut model, "A", asked, Ok(first_list()));
 
     let keys: Vec<String> = shown(&model).into_iter().map(|row| row.0).collect();
     assert_eq!(keys, ["A-1"]);
@@ -250,10 +221,11 @@ fn a_list_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
     retitle(&mut model, "Intake revamp");
     let asked = refresh(&mut model);
 
-    answer_list(
+    load_answered(
         &mut model,
+        "A",
         asked,
-        listing(vec![epic(OPENED, "Renamed in Jira")], false),
+        Ok(listing(vec![epic(OPENED, "Renamed in Jira")], false)),
     );
 
     assert_eq!(shown(&model)[0].1, "Renamed in Jira");
@@ -264,10 +236,11 @@ fn a_refresh_puts_the_lists_summary_on_a_pane_with_nothing_of_its_own() {
     let mut model = read();
     let asked = refresh(&mut model);
 
-    answer_list(
+    load_answered(
         &mut model,
+        "A",
         asked,
-        listing(vec![epic(OPENED, "Renamed in Jira")], false),
+        Ok(listing(vec![epic(OPENED, "Renamed in Jira")], false)),
     );
 
     assert_eq!(pane(&model).title.as_deref(), Some("Renamed in Jira"));
@@ -279,10 +252,11 @@ fn a_status_confirmed_for_an_epic_no_list_holds_searches_no_other_epics_children
     let mut model = read();
     send_done(&mut model);
     let generation = refresh(&mut model);
-    answer_list(
+    load_answered(
         &mut model,
+        "A",
         generation,
-        listing(vec![epic("A-1", "First")], false),
+        Ok(listing(vec![epic("A-1", "First")], false)),
     );
     send(
         &mut model,
@@ -313,7 +287,7 @@ fn an_issues_answer_keeps_the_confirm_a_later_epics_answer_still_needs() {
         result: Err(JiraError::Unreachable),
     });
 
-    answer_list(&mut model, asked, first_list());
+    load_answered(&mut model, "A", asked, Ok(first_list()));
 
     assert_eq!(shown(&model)[0].1, "Renamed");
 }
@@ -334,7 +308,7 @@ fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
         })
         .unwrap();
     let mut outside = epic(OPENED, "Retitled in Jira");
-    outside.fields.status = done_status();
+    outside.fields.status = listed("Done", "done");
     let mut list = IssueList::default();
     list.append(
         IssuesPage {

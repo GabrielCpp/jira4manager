@@ -1873,3 +1873,12 @@ fn detail(key: &str, summary: &str) -> IssueDetail {
         editmeta: jira_api::EditMeta::default(),
     }
 }
+
+fn screen_holding(key: &str, title: &str) -> IssueDetail {
+    let mut read = detail(key, title);
+    read.editmeta = serde_json::from_value(serde_json::json!({"fields": {
+        "summary": {"name": "Summary", "schema": {"type": "string", "system": "summary"}},
+    }}))
+    .unwrap();
+    read
+}
