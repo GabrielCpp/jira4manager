@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, AssetSource, Context, Entity, HeadlessAppContext, IntoElement,
-    PlatformTextSystem, Render, ScrollHandle, Window, px, size,
+    PlatformTextSystem, Render, ScrollHandle, TestAppContext, TestDispatcher, Window, px, size,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
@@ -36,7 +36,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, NavigationKeys};
+use jira_api::fake::scenarios::{self, AttachProject, NavigationKeys};
 use jira_api::fake::world::ScreenKind;
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
@@ -433,6 +433,16 @@ fn edited_epic(state: &str) -> Option<&'static str> {
         .map(|(_, summary)| *summary)
 }
 
+fn leave_one_loose_issue(fake: &FakeJira, case: &AttachProject) {
+    let [_, story, task] = &case.loose;
+    let closed = [story, task, &case.unknown_category, &case.missing_category];
+    fake.with_world(|world| {
+        for key in closed {
+            "Done".clone_into(&mut world.issue_mut(key).unwrap().status);
+        }
+    });
+}
+
 fn epic_world(fake: &FakeJira, state: &str) {
     match state {
         "epic-screen-stop" => {
@@ -440,7 +450,10 @@ fn epic_world(fake: &FakeJira, state: &str) {
             fake.screen("In Progress", ScreenKind::RequiredPair);
         }
         attach if attaches(attach) => {
-            scenarios::attach_records(fake);
+            let records = scenarios::attach_records(fake);
+            if attach == "attach-picker-groups" {
+                leave_one_loose_issue(fake, &records.case);
+            }
             if attach == "attach-picker-capped" {
                 scenarios::with_loose_tasks(fake, "CASE", 1200);
             }
@@ -882,6 +895,20 @@ fn show_summary(
     .unwrap();
 }
 
+fn window_size(state: &str) -> (f32, f32) {
+    let width = match state {
+        "pane-narrow-back" => 700.0,
+        "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
+        _ => 1100.0,
+    };
+    let height = if state == "epic-properties-revealed" {
+        1000.0
+    } else {
+        720.0
+    };
+    (width, height)
+}
+
 fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
     capture_with(Arc::new(AppAssets), state, theme)
 }
@@ -910,16 +937,7 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     });
     let handle = Rc::clone(&rig.handle);
     let opener = Arc::clone(&rig.opener);
-    let width = match state {
-        "pane-narrow-back" => 700.0,
-        "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
-        _ => 1100.0,
-    };
-    let height = if state == "epic-properties-revealed" {
-        1000.0
-    } else {
-        720.0
-    };
+    let (width, height) = window_size(state);
     let mut shell = None;
     let window = cx
         .open_window(size(px(width), px(height)), |window, app| {
@@ -1124,6 +1142,44 @@ fn the_attach_picker_draws_a_spinner_in_its_loading_row() {
 
         assert!(drawn != bare, "no spinner in the {name} theme");
     }
+}
+
+#[test]
+fn the_picker_groups_screen_shows_both_headers_and_a_from_note() {
+    let dispatcher = TestDispatcher::new(0);
+    let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
+    let state = "attach-picker-groups";
+    let fake = FakeJira::mockup_world();
+    epic_world(&fake, state);
+    let rig = Setup::new().jira(&fake).start();
+    let mut ui = rig.open(&mut cx);
+    let (width, height) = window_size(state);
+    ui.resize(width, height);
+    let held = reach(&ui.rig, state);
+    ui.settle();
+    ui.settle();
+
+    let from = ui
+        .nodes()
+        .into_iter()
+        .find(|node| node.id.ends_with("-from"))
+        .unwrap()
+        .id;
+    let list = ui.bounds("epic-add-existing-options");
+    assert!(list.bottom() <= px(height), "{list:?}");
+    for id in [
+        "epic-add-existing-group-loose",
+        "epic-add-existing-group-elsewhere",
+        &from,
+    ] {
+        let found = ui.bounds(id);
+        assert!(
+            found.top() >= list.top() && found.bottom() <= list.bottom(),
+            "{id} at {found:?} is outside {list:?}"
+        );
+    }
+    drop(held);
+    cx.quit();
 }
 
 #[test]
