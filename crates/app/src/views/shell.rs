@@ -452,6 +452,11 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn attach_search(&self) -> &Entity<InputState> {
+        &self.attach.search.state
+    }
+
+    #[must_use]
     pub fn content_editor(&self) -> &Entity<TextareaState> {
         &self.content_editor
     }

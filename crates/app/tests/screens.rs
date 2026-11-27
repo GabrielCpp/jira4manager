@@ -33,7 +33,7 @@ use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 77] = [
+const STATES: [&str; 88] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -111,6 +111,17 @@ const STATES: [&str; 77] = [
     "epic-screen-stop",
     "epic-locked-field",
     "epic-narrow-controls",
+    "epic-add-existing-populated",
+    "epic-add-existing-empty",
+    "attach-picker-groups",
+    "attach-picker-filtered",
+    "attach-picker-no-match",
+    "attach-picker-none-open",
+    "attach-picker-loading",
+    "attach-picker-failed",
+    "attach-picker-capped",
+    "epic-child-saving",
+    "attach-refused-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -419,6 +430,12 @@ fn epic_world(fake: &FakeJira, state: &str) {
             scenarios::epic_edit_records(fake);
             fake.screen("In Progress", ScreenKind::RequiredPair);
         }
+        attach if attaches(attach) => {
+            scenarios::attach_records(fake);
+            if attach == "attach-picker-capped" {
+                scenarios::with_loose_tasks(fake, "CASE", 1200);
+            }
+        }
         edit if edited_epic(edit).is_some() => {
             scenarios::epic_edit_records(fake);
         }
@@ -558,6 +575,71 @@ fn create_child(rig: &support::Rig, state: &str) {
     rig.quiet();
 }
 
+fn attaches(state: &str) -> bool {
+    state.starts_with("attach-")
+        || state.starts_with("epic-add-existing")
+        || state == "epic-child-saving"
+}
+
+fn searched(state: &str) -> Option<&'static str> {
+    match state {
+        "attach-picker-filtered" => Some("login"),
+        "attach-picker-no-match" => Some("payroll"),
+        _ => None,
+    }
+}
+
+fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
+    let (project, summary) = match state {
+        "attach-picker-none-open" => ("ATN", "Everything is inside"),
+        "epic-add-existing-empty" => ("CASE", "Attachments"),
+        _ => ("CASE", "Claims intake"),
+    };
+    rig.handle.send(Intent::SelectProject {
+        key: project.to_owned(),
+    });
+    rig.quiet();
+    let key = epic_named(&rig.handle.latest(), summary);
+    rig.handle.send(Intent::SelectEpic { key });
+    rig.quiet();
+    if state.starts_with("epic-add-existing") {
+        return None;
+    }
+    if state == "attach-picker-failed" {
+        rig.jira.refuse_next(Call::SearchCandidates, 500);
+    }
+    let loading = (state == "attach-picker-loading").then(|| rig.hold(Call::SearchCandidates));
+    rig.handle.send(Intent::OpenAttachPicker);
+    rig.quiet();
+    let saving = (state == "epic-child-saving").then(|| rig.hold(Call::EditIssue));
+    if state == "attach-refused-toast" {
+        rig.jira.refuse_next(Call::EditIssue, 403);
+    }
+    if matches!(state, "epic-child-saving" | "attach-refused-toast") {
+        rig.handle.send(Intent::ChooseAttachHighlight);
+        rig.quiet();
+    }
+    loading.or(saving)
+}
+
+fn show_search(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    shell: &gpui::Entity<Shell>,
+    rig: &support::Rig,
+    text: &'static str,
+) {
+    cx.update_window(window, |_, window, app| {
+        let input = shell.read(app).attach_search().clone();
+        input.update(app, |input, cx| input.set_value(text, window, cx));
+    })
+    .unwrap();
+    rig.handle.send(Intent::SetAttachSearch {
+        text: text.to_owned(),
+    });
+    rig.quiet();
+}
+
 fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     let loading = match state {
         "epics-loading" => Some(rig.hold(Call::SearchEpicRows)),
@@ -574,6 +656,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("child-dialog") {
         create_child(rig, state);
         return None;
+    }
+    if attaches(state) {
+        return add_existing(rig, state);
     }
     if let Some(summary) = edited_epic(state) {
         return edit_epic(rig, state, summary);
@@ -644,7 +729,7 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
 }
 
 fn shows_epics(state: &str) -> bool {
-    state.starts_with("epic") || state.starts_with("child-dialog")
+    state.starts_with("epic") || state.starts_with("child-dialog") || attaches(state)
 }
 
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -835,9 +920,14 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         })
         .unwrap();
     let mut held = reach(&rig, state);
+    let shell = shell.unwrap();
     if let Some(text) = typed_summary(state) {
         draw(&mut cx, window.into());
-        show_summary(&mut cx, window.into(), &shell.unwrap(), text);
+        show_summary(&mut cx, window.into(), &shell, text);
+    }
+    if let Some(text) = searched(state) {
+        draw(&mut cx, window.into());
+        show_search(&mut cx, window.into(), &shell, &rig, text);
     }
     if state == "filter-tooltip" {
         focus_count(&mut cx, window.into());
