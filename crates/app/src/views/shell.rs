@@ -19,6 +19,7 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
+use crate::views::attach_picker::{self, ATTACH_PREFIX, AttachControls};
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
@@ -75,6 +76,7 @@ pub struct Shell {
     revealed: Option<String>,
     title: InlineInput<u64>,
     properties: PropertyControls,
+    attach: AttachControls,
     content_editor: Entity<TextareaState>,
     editor_preview: FocusHandle,
     synced_editor: Option<SyncedEditor>,
@@ -142,6 +144,7 @@ impl Shell {
         subscriptions.push(Self::subscribe_title(&title, window, cx));
         let (properties, property_subscriptions) = PropertyControls::new(&handle, window, cx);
         subscriptions.extend(property_subscriptions);
+        let attach = AttachControls::new(&handle, &mut subscriptions, window, cx);
         let content_editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 20));
         subscriptions.push(Self::subscribe_content(&content_editor, window, cx));
         let focus = cx.focus_handle();
@@ -178,6 +181,7 @@ impl Shell {
             revealed: None,
             title: InlineInput::new(title),
             properties,
+            attach,
             content_editor,
             editor_preview: cx.focus_handle(),
             synced_editor: None,
@@ -527,6 +531,16 @@ impl Shell {
         }
     }
 
+    fn follow_attach_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = &self.attach.search;
+        if attach_picker::open_list(self.pane()).is_some()
+            && search.was_left(window, cx)
+            && !option_list::keeps_keyboard(ATTACH_PREFIX, &search.state, window, cx)
+        {
+            self.handle.send(Intent::CloseAttachPicker);
+        }
+    }
+
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = property_controls::open_input(self.pane())
             && self.properties.line.was_left(window, cx)
@@ -711,8 +725,10 @@ impl Shell {
         });
         let property = option_list::highlight(property_controls::open_list(self.pane()));
         let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
+        let attach = option_list::highlight(attach_picker::open_list(self.pane()));
         let moved = [
             self.pill_scroll.follow(value),
+            self.attach.scroll.follow(attach),
             self.properties.list_scroll.follow(property),
             self.create_inputs.list_scroll.follow(create),
         ];
@@ -725,8 +741,10 @@ impl Shell {
         self.open_list().is_some()
             || property_controls::open_list(self.pane()).is_some()
             || self.create_list_field().is_some()
+            || attach_picker::open_list(self.pane()).is_some()
             || [
                 &self.pill_scroll,
+                &self.attach.scroll,
                 &self.properties.list_scroll,
                 &self.create_inputs.list_scroll,
             ]
@@ -978,6 +996,8 @@ impl Shell {
             _ => None,
         };
         self.properties.sync(pane, &self.focus, window, cx);
+        let homes = [&self.focus, &self.epics.main_focus, &self.epics.pane_focus];
+        self.attach.sync(pane, &homes, window, cx);
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
         self.focus_due.set(self.pending_focus.get().is_some());
@@ -987,7 +1007,9 @@ impl Shell {
     }
 
     fn snapshot_list(&self) -> Option<(bool, usize)> {
-        property_controls::open_list(self.pane()).map(|list| (list.loading, list.rows.len()))
+        property_controls::open_list(self.pane())
+            .or_else(|| attach_picker::open_list(self.pane()))
+            .map(|list| (list.loading, list.rows.len()))
     }
 
     fn sync_rows(&self) {
@@ -1300,6 +1322,7 @@ impl Shell {
                         main_focus: &self.epics.main_focus,
                         main_focused: self.epics.main_focus.is_focused(window),
                         reveal: &self.epics.reveal,
+                        attach: &self.attach,
                         back,
                         columns: epic_columns(width, back.is_some()),
                     };
@@ -1892,6 +1915,15 @@ impl Render for Shell {
             .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
         let list_after_frame = property_controls::open_list(self.pane())
             .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
+        let attach_after_frame = attach_picker::open_list(self.pane())
+            .map(|_| after_prepaint(&shell, Shell::follow_attach_focus));
+        let button_after_frame = self.attach.has_due_focus().then(|| {
+            after_prepaint(&shell, |shell, window, cx| {
+                shell
+                    .attach
+                    .focus_due(&shell.focus, &shell.epics.main_focus, window, cx);
+            })
+        });
         let highlight_after_frame = self
             .lists_to_follow()
             .then(|| after_prepaint(&shell, Shell::follow_list_highlights));
@@ -1934,6 +1966,8 @@ impl Render for Shell {
             .children(title_after_frame)
             .children(input_after_frame)
             .children(list_after_frame)
+            .children(attach_after_frame)
+            .children(button_after_frame)
             .children(highlight_after_frame)
             .children(value_after_frame)
             .children(reveal_after_frame)

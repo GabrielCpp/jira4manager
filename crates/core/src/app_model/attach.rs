@@ -492,7 +492,7 @@ impl AppModel {
             .map(|candidate| row_view(candidate, picker.highlight.as_deref()))
             .collect();
         let title = copy::attach_picker_title(&picker.project, &picker.epic);
-        let mut view = single_view(&format!("attach-{}", picker.serial), &title, rows);
+        let mut view = single_view(&format!("attach-{}", picker.opened), &title, rows);
         view.title = Some(title);
         copy::FIND_AN_ISSUE.clone_into(&mut view.search_label);
         view.loading_label = copy::LOADING_ISSUES;

@@ -1,3 +1,4 @@
+pub mod attach_picker;
 pub mod content_editor;
 pub mod count_tip;
 pub mod create_dialog;

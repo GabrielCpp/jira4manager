@@ -16,7 +16,10 @@ use support::{
     tick_epic, type_id,
 };
 
-use support::epics::{case_world, epics_of, focus_is, go_epics, open_dialog, row};
+use support::epics::{
+    assert_role, case_world, child_keys, counted, epics_of, focus_is, go_epics, open_dialog,
+    open_epic, open_project_epic, progress, row,
+};
 
 mod support;
 
@@ -36,28 +39,10 @@ fn locked_label(key: &str, summary: &str) -> String {
     format!("Epic, read-only: {key} {summary}")
 }
 
-fn open_epic<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, epic: &str) -> Ui<'c> {
-    let mut ui = epics_of(cx, fake);
-    ui.click(&row(epic));
-    ui
-}
-
 fn open_case_epic(cx: &mut TestAppContext) -> (FakeJira, CaseEpics, Ui<'_>) {
     let (fake, epics) = case_world();
     let ui = open_epic(cx, &fake, &epics.with_children);
     (fake, epics, ui)
-}
-
-fn open_project_epic<'c>(
-    cx: &'c mut TestAppContext,
-    fake: &FakeJira,
-    project: &str,
-    epic: &str,
-) -> Ui<'c> {
-    let mut ui = epics_of(cx, fake);
-    go_epics(&mut ui, project);
-    ui.click(&row(epic));
-    ui
 }
 
 fn open_chip_pane<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, child: &str) -> Ui<'c> {
@@ -82,14 +67,6 @@ fn create_task(ui: &mut Ui<'_>) -> String {
     created_key(ui)
 }
 
-fn child_keys(ui: &mut Ui<'_>) -> Vec<String> {
-    ui.nodes()
-        .into_iter()
-        .filter(|node| node.role == Role::Button)
-        .filter_map(|node| node.id.strip_prefix("epic-child-").map(str::to_owned))
-        .collect()
-}
-
 fn child_view(ui: &Ui<'_>, key: &str) -> ChildRowView {
     let Screen::Main(main) = ui.rig.handle.latest().screen else {
         panic!("the main screen is not shown");
@@ -99,20 +76,6 @@ fn child_view(ui: &Ui<'_>, key: &str) -> ChildRowView {
         panic!("the section lists no child");
     };
     rows.into_iter().find(|child| child.key == key).unwrap()
-}
-
-fn progress(ui: &mut Ui<'_>, prefix: &str) -> (String, String) {
-    (
-        ui.label(&format!("{prefix}-progress")),
-        ui.label(&format!("{prefix}-progress-text")),
-    )
-}
-
-fn counted(done: usize, in_progress: usize, total: usize) -> (String, String) {
-    (
-        copy::progress_label(done, in_progress, total),
-        format!("{done} of {total}"),
-    )
 }
 
 fn done_share(ui: &mut Ui<'_>, prefix: &str) -> f32 {
@@ -144,13 +107,6 @@ fn neighbours_of_epic(ui: &mut Ui<'_>) -> (String, String) {
 
 fn last_screen_read(ui: &Ui<'_>) -> String {
     ui.rig.requests_of(Call::CreateFields).pop().unwrap().detail
-}
-
-fn assert_role(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
-    ui.assert_unique_ids();
-    let node = ui.node(id);
-    assert_eq!(node.role, role, "{id}");
-    assert_eq!(node.label, label, "{id}");
 }
 
 #[gpui::test]

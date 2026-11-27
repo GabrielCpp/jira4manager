@@ -20,6 +20,7 @@ pub enum CandidateRead {
 pub struct AttachPicker {
     pub epic: String,
     pub project: String,
+    pub opened: u64,
     pub serial: u64,
     pub read: CandidateRead,
     pub text: String,
@@ -32,6 +33,7 @@ impl AttachPicker {
         Self {
             epic: epic.to_owned(),
             project: project.to_owned(),
+            opened: serial,
             serial,
             read: CandidateRead::Loading,
             text: String::new(),

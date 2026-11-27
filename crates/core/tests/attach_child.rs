@@ -6,7 +6,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, AttachProject, AttachRecords};
+use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
 use support::epics::{
     child_rows, children, choose_epic, counted, epic_parts, open_epic, progress, refresh, show,
@@ -70,10 +70,6 @@ fn saving(harness: &CoreHarness) -> Vec<String> {
         .filter(|row| row.saving)
         .map(|row| row.key)
         .collect()
-}
-
-fn parent_of(fake: &FakeJira, key: &str) -> Option<String> {
-    fake.with_world(|world| world.issue_mut(key).and_then(|issue| issue.parent.clone()))
 }
 
 fn chip_of(harness: &CoreHarness, key: &str) -> Option<String> {

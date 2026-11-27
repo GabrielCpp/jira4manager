@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
+use j4m_core::copy;
 use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::{self, CaseEpics, EpicEditProject};
 
@@ -39,6 +40,53 @@ pub fn epics_of<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
 pub fn go_epics(ui: &mut Ui<'_>, project: &str) {
     ui.click(&format!("project-{project}"));
     ui.show_epics(project);
+}
+
+pub fn open_epic<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, epic: &str) -> Ui<'c> {
+    let mut ui = epics_of(cx, fake);
+    ui.click(&row(epic));
+    ui
+}
+
+pub fn open_project_epic<'c>(
+    cx: &'c mut TestAppContext,
+    fake: &FakeJira,
+    project: &str,
+    epic: &str,
+) -> Ui<'c> {
+    let mut ui = epics_of(cx, fake);
+    go_epics(&mut ui, project);
+    ui.click(&row(epic));
+    ui
+}
+
+pub fn child_keys(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::Button)
+        .filter_map(|node| node.id.strip_prefix("epic-child-").map(str::to_owned))
+        .collect()
+}
+
+pub fn progress(ui: &mut Ui<'_>, prefix: &str) -> (String, String) {
+    (
+        ui.label(&format!("{prefix}-progress")),
+        ui.label(&format!("{prefix}-progress-text")),
+    )
+}
+
+pub fn counted(done: usize, in_progress: usize, total: usize) -> (String, String) {
+    (
+        copy::progress_label(done, in_progress, total),
+        format!("{done} of {total}"),
+    )
+}
+
+pub fn assert_role(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
+    ui.assert_unique_ids();
+    let node = ui.node(id);
+    assert_eq!(node.role, role, "{id}");
+    assert_eq!(node.label, label, "{id}");
 }
 
 pub fn open_dialog(ui: &mut Ui<'_>, opener: &str) {

@@ -738,6 +738,11 @@ pub fn refuse_child_read(fake: &FakeJira, key: &str, times: usize) {
     refuse_epic_read(fake, key, 500, times);
 }
 
+#[must_use]
+pub fn parent_of(fake: &FakeJira, key: &str) -> Option<String> {
+    fake.with_world(|world| world.issue(key).and_then(|issue| issue.parent.clone()))
+}
+
 pub fn forget_epic(fake: &FakeJira, key: &str) {
     fake.with_world(|world| world.forget_issue(key));
 }

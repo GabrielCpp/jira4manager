@@ -7,10 +7,11 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ChildRowView, ChildrenView, EpicParts, PaneBody, PaneView, PickerView, PropertiesView,
+    ChildRowView, ChildrenView, EpicParts, ListView, PaneBody, PaneView, PickerView, PropertiesView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::attach_picker::{ADD_ID, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
     BORDER_WIDTH, MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PROPERTIES_MIN_WIDTH, PaneFields,
@@ -19,9 +20,10 @@ use crate::views::detail_pane::{
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, issue_properties, progress_bar, send, status_picker};
+use crate::views::{PLUS_ICON, issue_properties, option_list, progress_bar, send, status_picker};
 use crate::widgets::{
-    Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of, ring_color,
+    Btn, Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of,
+    ring_color, saving_mark,
 };
 use crate::{a11y, strings};
 
@@ -29,6 +31,7 @@ const CONTROL_MIN_WIDTH: f32 = 180.;
 const SUMMARY_MIN_WIDTH: f32 = 120.;
 const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
 const NEW_CHILD_ID: &str = "epic-new-child";
+const PICKER_MAX_WIDTH: f32 = 480.;
 const STACKED_MIN_WIDTH: f32 = PROPERTIES_MIN_WIDTH + BORDER_WIDTH;
 
 pub struct Controls<'a> {
@@ -37,6 +40,7 @@ pub struct Controls<'a> {
     pub main_focus: &'a FocusHandle,
     pub main_focused: bool,
     pub reveal: &'a Reveal,
+    pub attach: &'a AttachControls,
     pub back: Option<&'a str>,
     pub columns: Columns,
 }
@@ -52,13 +56,18 @@ fn tracked(
     id: &str,
     label: &str,
     intent: Intent,
+    dress: fn(Btn) -> Btn,
     controls: &Controls,
     handle: &Rc<CoreHandle>,
 ) -> Div {
     controls.reveal.track(
         id.to_owned(),
-        button(id, label).on_click(send(handle, intent)),
+        dress(button(id, label)).on_click(send(handle, intent)),
     )
+}
+
+fn heading_action(button: Btn) -> Btn {
+    button.mark(PLUS_ICON).height(26.)
 }
 
 fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App) -> Div {
@@ -178,7 +187,8 @@ fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
             child.assignee.as_deref(),
             copy::UNASSIGNED,
             cx,
-        ));
+        ))
+        .children(child.saving.then(|| saving_mark(&id, quiet).flex_none()));
     pressable(&id, &copy::open_child_label(&child.key))
         .on_click(send(
             handle,
@@ -197,20 +207,29 @@ fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
         .child(title)
 }
 
-fn children_heading(offers_create: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
-    let new_child = offers_create.then(|| {
-        controls.reveal.track(
-            NEW_CHILD_ID.to_owned(),
-            button(NEW_CHILD_ID, copy::NEW_CHILD_ISSUE)
-                .mark(PLUS_ICON)
-                .height(26.)
-                .on_click(send(
-                    handle,
-                    Intent::OpenChildCreate {
-                        opener: Some(NEW_CHILD_ID.to_owned()),
-                    },
-                )),
-        )
+fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
+    let actions = offers_actions.then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .child(tracked(
+                ADD_ID,
+                copy::ADD_EXISTING,
+                Intent::OpenAttachPicker,
+                heading_action,
+                controls,
+                handle,
+            ))
+            .child(tracked(
+                NEW_CHILD_ID,
+                copy::NEW_CHILD_ISSUE,
+                Intent::OpenChildCreate {
+                    opener: Some(NEW_CHILD_ID.to_owned()),
+                },
+                heading_action,
+                controls,
+                handle,
+            ))
     });
     h_flex()
         .flex_wrap()
@@ -218,12 +237,37 @@ fn children_heading(offers_create: bool, controls: &Controls, handle: &Rc<CoreHa
         .items_center()
         .justify_between()
         .child(sub_heading("epic-children-heading", copy::CHILD_ISSUES))
-        .children(new_child)
+        .children(actions)
+}
+
+fn picker(list: &ListView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+    let attach = controls.attach;
+    let panel = option_list::panel(
+        list,
+        ATTACH_PREFIX,
+        &ATTACH_ACTIONS,
+        &attach.search.state,
+        &attach.scroll.handle,
+        handle,
+        cx,
+    )
+    .w_full();
+    let boxed = div()
+        .id("epic-add-existing-box")
+        .w_full()
+        .max_w(px(PICKER_MAX_WIDTH))
+        .child(panel);
+    controls.reveal.track(
+        option_list::search_id(ATTACH_PREFIX),
+        attach
+            .search
+            .leave_on_press_outside(boxed, send(handle, Intent::CloseAttachPicker)),
+    )
 }
 
 fn children(
     view: &ChildrenView,
-    offers_create: bool,
+    parts: &EpicParts,
     controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -232,7 +276,13 @@ fn children(
         .flex()
         .flex_col()
         .gap_2()
-        .child(children_heading(offers_create, controls, handle));
+        .child(children_heading(parts.child_actions, controls, handle))
+        .children(
+            parts
+                .picker
+                .as_deref()
+                .map(|list| picker(list, controls, handle, cx)),
+        );
     match view {
         ChildrenView::Loading => {
             section = section.child(loading(
@@ -249,6 +299,7 @@ fn children(
                     "epic-children-retry",
                     strings::TRY_AGAIN,
                     Intent::RetryEpicChildren,
+                    std::convert::identity,
                     controls,
                     handle,
                 )));
@@ -327,7 +378,7 @@ fn main_column(
         parts
             .children
             .as_ref()
-            .map(|view| children(view, parts.child_actions, controls, handle, cx)),
+            .map(|view| children(view, parts, controls, handle, cx)),
     )
 }
 

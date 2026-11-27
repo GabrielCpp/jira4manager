@@ -1,23 +1,26 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{ListRowView, ListView};
+use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
+use crate::views::list_states;
 use crate::views::send;
 use crate::views::shell::Shell;
 use crate::widgets::{
     button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text, region,
     select_option, text_input, tick_glyph,
 };
+
+const SUMMARY_MIN_WIDTH: f32 = 120.;
 
 pub struct ListActions {
     pub search: fn(String) -> Intent,
@@ -72,15 +75,25 @@ pub fn keeps_keyboard(
     true
 }
 
+fn opened_group<'a>(before: Option<&ListRowView>, row: &'a ListRowView) -> Option<&'a RowGroup> {
+    row.group
+        .as_ref()
+        .filter(|group| before.is_none_or(|before| before.group.as_ref() != Some(*group)))
+}
+
 #[must_use]
 pub fn highlight(list: Option<&ListView>) -> Option<(String, usize)> {
     let list = list?;
-    let (at, row) = list
-        .rows
-        .iter()
-        .enumerate()
-        .find(|(_, row)| row.highlighted)?;
-    Some((format!("{} {}", list.field, row.token), at))
+    let mut headers = 0;
+    let mut before = None;
+    for (at, row) in list.rows.iter().enumerate() {
+        headers += usize::from(opened_group(before, row).is_some());
+        if row.highlighted {
+            return Some((format!("{} {}", list.field, row.token), at + headers));
+        }
+        before = Some(row);
+    }
+    None
 }
 
 pub fn wire_search(
@@ -134,12 +147,14 @@ fn option_row(
         None => option.label.clone(),
     };
     let choose = (actions.choose)(option.token.clone());
-    let mut choice = select_option(&id, &label)
-        .role(role)
-        .text(&text)
-        .selected(option.chosen)
-        .tab_stop(false)
-        .on_click(send(handle, choose.clone()));
+    let choice = select_option(&id, &label).role(role);
+    let mut choice = match &option.issue {
+        Some(issue) => choice.body(issue_line(&id, issue, option.highlighted, cx)),
+        None => choice.text(&text),
+    }
+    .selected(option.chosen)
+    .tab_stop(false)
+    .on_click(send(handle, choose.clone()));
     if role != Role::ListBoxOption {
         choice = choice.toggled(option.chosen);
     }
@@ -163,6 +178,56 @@ fn option_row(
     highlight_frame(div(), option.highlighted, cx)
         .child(body)
         .into_any_element()
+}
+
+fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div {
+    let quiet = quiet_text(highlighted, cx);
+    let part = |name: &str, text: &str| {
+        let selector = format!("{id}-{name}");
+        div()
+            .debug_selector(move || selector)
+            .flex_none()
+            .child(text.to_owned())
+    };
+    let summary = format!("{id}-summary");
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .children(
+            issue
+                .issue_type
+                .as_deref()
+                .map(|kind| part("type", kind).text_color(quiet)),
+        )
+        .child(part("key", &issue.key))
+        .child(
+            div()
+                .debug_selector(move || summary)
+                .flex_1()
+                .min_w(px(SUMMARY_MIN_WIDTH))
+                .truncate()
+                .child(issue.summary.clone()),
+        )
+        .children(issue.from.as_deref().map(|from| {
+            note(&format!("{id}-from"), Role::Label, from)
+                .flex_none()
+                .text_xs()
+                .text_color(quiet)
+        }))
+}
+
+fn group_header(prefix: &str, group: &RowGroup, cx: &App) -> Stateful<Div> {
+    note(
+        &format!("{prefix}-group-{}", group.id),
+        Role::Heading,
+        group.name,
+    )
+    .flex_none()
+    .px_2()
+    .text_xs()
+    .text_color(cx.theme().muted_foreground)
 }
 
 fn rows(
@@ -196,8 +261,13 @@ fn rows(
         node.active_descendant = active;
         node.multiselectable = list.multi;
     });
+    let mut before = None;
     for option in &list.rows {
+        if let Some(group) = opened_group(before, option) {
+            options = options.child(group_header(prefix, group, cx));
+        }
         options = options.child(option_row(list, option, prefix, actions, handle, cx));
+        before = Some(option);
     }
     options.into_any_element()
 }
@@ -215,12 +285,15 @@ pub fn panel(
         .id(prefix)
         .debug_selector(move || prefix.to_owned())
         .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .children(list.title.as_deref().map(|title| {
+            note(&format!("{prefix}-title"), Role::Heading, title).font_weight(FontWeight::SEMIBOLD)
+        }))
         .child(text_input(&search_id(prefix), &list.search_label, search));
     if list.loading {
-        panel = panel.child(note(
+        panel = panel.child(list_states::loading(
             &format!("{prefix}-loading"),
-            Role::Status,
-            copy::LOADING,
+            list.loading_label,
+            cx,
         ));
     }
     if let Some(error) = &list.error {
