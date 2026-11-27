@@ -192,8 +192,9 @@ fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div
     let summary = format!("{id}-summary");
     h_flex()
         .w_full()
+        .py_1()
         .flex_wrap()
-        .gap_2()
+        .gap_x_2()
         .items_center()
         .children(
             issue
@@ -314,11 +315,8 @@ pub fn panel(
         panel = panel.child(note(&format!("{prefix}-spaces"), Role::Note, spaces));
     }
     if let Some(footer) = &list.footer {
-        let mut line = h_flex().gap_2().child(note(
-            &format!("{prefix}-footer"),
-            Role::Status,
-            &footer.text,
-        ));
+        let text = note(&format!("{prefix}-footer"), Role::Status, &footer.text).min_w_0();
+        let mut line = h_flex().gap_2().child(text);
         if let Some(clear) = actions.clear.clone().filter(|_| footer.clear) {
             line = line
                 .child(button(&clear_id(prefix), copy::CLEAR_LIST).on_click(send(handle, clear)));

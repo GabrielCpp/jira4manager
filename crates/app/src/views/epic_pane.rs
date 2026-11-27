@@ -167,7 +167,8 @@ fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
                 .flex_none()
                 .truncate()
                 .text_color(quiet),
-        );
+        )
+        .children(child.saving.then(|| saving_mark(&id, quiet).flex_none()));
     let title = h_flex()
         .flex_1()
         .min_w(px(TITLE_MIN_WIDTH))
@@ -187,8 +188,7 @@ fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
             child.assignee.as_deref(),
             copy::UNASSIGNED,
             cx,
-        ))
-        .children(child.saving.then(|| saving_mark(&id, quiet).flex_none()));
+        ));
     pressable(&id, &copy::open_child_label(&child.key))
         .on_click(send(
             handle,

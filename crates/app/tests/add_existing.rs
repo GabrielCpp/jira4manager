@@ -613,6 +613,32 @@ fn a_failure_never_shows_the_token(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_cap_note_and_the_saving_mark_stay_inside_the_pane(cx: &mut TestAppContext) {
+    let (fake, records) = attach_world();
+    scenarios::with_loose_tasks(&fake, "CASE", 1001);
+    let mut ui = open_epic(cx, &fake, &records.case.first);
+    ui.resize(1100., 720.);
+    open_picker(&mut ui);
+
+    assert_eq!(
+        ui.label("epic-add-existing-footer"),
+        copy::CANDIDATE_CAP_NOTE
+    );
+    let note = ui.bounds("epic-add-existing-footer");
+    let search = ui.bounds(SEARCH);
+    assert!(note.right() <= search.right(), "{note:?} {search:?}");
+
+    let held = fake.hold(Call::EditIssue);
+    let task = records.case.loose[2].clone();
+    retype(&mut ui, &task);
+    ui.press("enter");
+    let mark = ui.bounds(&child_mark(&task));
+    let main = ui.bounds("epic-pane-main");
+    assert!(mark.right() <= main.right(), "{mark:?} {main:?}");
+    held.release();
+}
+
+#[gpui::test]
 fn the_other_pickers_draw_no_title_group_or_issue_row(cx: &mut TestAppContext) {
     let (fake, _) = attach_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
