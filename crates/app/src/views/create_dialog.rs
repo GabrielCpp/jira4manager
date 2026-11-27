@@ -38,6 +38,13 @@ const DESCRIPTION_HEIGHT: f32 = 110.;
 const CLOSE_ICON: &str = "icons/close.svg";
 pub const WARNING_ICON: &str = "icons/triangle-alert.svg";
 
+pub const TYPE_PREFIX: &str = "create-type-";
+
+#[must_use]
+pub fn type_choice_id(kind: &str) -> String {
+    format!("{TYPE_PREFIX}{kind}")
+}
+
 fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
     let label = format!("{} {}", view.project_key, strings::ISSUE_TYPE);
     let mut group = region("create-types", &label, Role::RadioGroup)
@@ -46,7 +53,7 @@ fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
         .gap_1();
     for kind in &view.types {
         group = group.child(
-            button(&format!("create-type-{}", kind.id), &kind.name)
+            button(&type_choice_id(&kind.id), &kind.name)
                 .role(Role::RadioButton)
                 .selected(kind.selected)
                 .disabled(view.busy())

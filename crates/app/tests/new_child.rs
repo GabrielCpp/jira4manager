@@ -12,7 +12,8 @@ use jira_api::fake::{Call, FakeJira, status_400};
 use support::{
     Ui, assert_create_nodes_named, assert_nothing_marked, choose, click_option,
     create_screen_address, created_key, creates, field_id, field_input, field_names, none,
-    open_list, picker, screen_reads, some, stored_issue, stored_type_id, tick_epic, type_id,
+    open_list, picker, retry_by_keyboard, screen_reads, some, stored_issue, stored_type_id,
+    tick_epic, type_id,
 };
 
 use support::epics::{case_world, epics_of, focus_is, go_epics, open_dialog, row};
@@ -399,6 +400,59 @@ fn a_switch_that_finds_parent_gone_drops_the_type_until_none_is_left(cx: &mut Te
     assert_eq!(screen_reads(&ui), reads + 4);
     ui.press("ctrl-enter");
     assert_eq!(creates(&ui), 0);
+}
+
+fn drop_a_type_by_keyboard(ui: &mut Ui<'_>, fake: &FakeJira) {
+    ui.click(NEW_CHILD);
+    ui.await_has("create-fields");
+    fake.with_world(|world| world.set_screen("CASE", "Story", &["summary", "description"]));
+    let bug = type_id(ui, "Bug");
+    ui.tab_to(&bug);
+
+    ui.press("right");
+
+    assert_eq!(offered(ui), choice(&["Bug", "Task"], "Bug"));
+    focus_is(ui, &bug);
+    ui.press("right");
+    assert_eq!(offered(ui), choice(&["Bug", "Task"], "Task"));
+    let task = type_id(ui, "Task");
+    focus_is(ui, &task);
+}
+
+#[gpui::test]
+fn a_keyboard_switch_that_drops_the_type_keeps_focus_on_the_chosen_type(cx: &mut TestAppContext) {
+    let (fake, _, mut ui) = open_case_epic(cx);
+
+    drop_a_type_by_keyboard(&mut ui, &fake);
+}
+
+#[gpui::test]
+fn a_keyboard_switch_that_drops_the_type_keeps_focus_in_an_issues_epic_pane(
+    cx: &mut TestAppContext,
+) {
+    let (fake, epics) = case_world();
+    let mut ui = open_chip_pane(cx, &fake, &epics.children[0]);
+
+    drop_a_type_by_keyboard(&mut ui, &fake);
+}
+
+#[gpui::test]
+fn try_again_by_keyboard_keeps_focus_in_the_dialog(cx: &mut TestAppContext) {
+    let (fake, _, mut ui) = open_case_epic(cx);
+    fake.fail_next(Call::CreateFields, JiraError::status(500, Vec::new()));
+    ui.click(NEW_CHILD);
+
+    retry_by_keyboard(&mut ui);
+    focus_is(&mut ui, "create-summary");
+
+    fake.fail_next(Call::CreateFields, JiraError::status(500, Vec::new()));
+    let bug = type_id(&mut ui, "Bug");
+    ui.tab_to(&bug);
+    ui.press("right");
+    retry_by_keyboard(&mut ui);
+    focus_is(&mut ui, "create-summary");
+    ui.press("tab");
+    assert!(ui.focused_id().is_some_and(|id| id.starts_with("create-")));
 }
 
 fn assert_no_type_to_create(ui: &mut Ui<'_>, project: &str) {

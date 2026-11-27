@@ -1,7 +1,9 @@
 use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
-use j4m_core::snapshot::{EpicBody, MainView, PaneBody, ViewKind};
+use j4m_core::snapshot::{EpicBody, MainView, PaneBody, SUMMARY_TARGET, ViewKind};
 
 use crate::a11y;
+use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
+use crate::views::create_fields::focus_id;
 use crate::views::issues_list;
 
 pub const FOCUS_TRIES: u8 = 3;
@@ -21,6 +23,7 @@ pub struct Homes {
     pub root: FocusHandle,
     pub list: FocusHandle,
     pub epic: FocusHandle,
+    pub dialog: FocusHandle,
 }
 
 pub fn keep_focus<T: 'static>(
@@ -32,6 +35,22 @@ pub fn keep_focus<T: 'static>(
     cx: &mut Context<T>,
 ) {
     if !homes.root.is_focused(window) && homes.root.contains_focused(window, cx) {
+        return;
+    }
+    if let Some(create) = &main.create {
+        if let Some(held) = held {
+            let chosen = held
+                .starts_with(TYPE_PREFIX)
+                .then(|| create.types.iter().find(|kind| kind.selected))
+                .flatten();
+            let home = chosen.map_or_else(
+                || focus_id(create, SUMMARY_TARGET),
+                |kind| type_choice_id(&kind.id),
+            );
+            if !a11y::focus(&home, window, cx) {
+                window.focus(&homes.dialog, cx);
+            }
+        }
         return;
     }
     let left_the_pane =

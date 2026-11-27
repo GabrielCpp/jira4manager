@@ -1412,6 +1412,14 @@ pub fn option_id(ui: &mut Ui<'_>, label: &str) -> String {
         .id
 }
 
+pub fn retry_by_keyboard(ui: &mut Ui<'_>) {
+    ui.await_has("create-retry");
+    ui.tab_to("create-retry");
+    ui.activate("enter");
+    ui.await_has("create-fields");
+    ui.settle();
+}
+
 pub fn click_option(ui: &mut Ui<'_>, label: &str) {
     let id = option_id(ui, label);
     ui.click(&id);

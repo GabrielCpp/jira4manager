@@ -815,6 +815,7 @@ impl Shell {
             root: self.focus.clone(),
             list: self.list_focus.clone(),
             epic: self.epics.pane_focus.clone(),
+            dialog: self.create_focus.clone(),
         }
     }
 

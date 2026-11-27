@@ -7,7 +7,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, choose, creates, screen_reads, type_id};
+use support::{Ui, choose, creates, retry_by_keyboard, screen_reads, type_id};
 
 mod support;
 
@@ -109,6 +109,18 @@ fn loading_keeps_focus_and_text_and_holds_create(cx: &mut TestAppContext) {
     assert!(!ui.has("create-loading"));
     assert!(!ui.node("create-submit").disabled);
     assert_eq!(ui.create_summary_value(), "Fix login");
+}
+
+#[gpui::test]
+fn try_again_by_keyboard_keeps_focus_in_the_issues_dialog(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    fake.refuse_next(Call::CreatableTypes, 500);
+    ui.press("c");
+
+    retry_by_keyboard(&mut ui);
+
+    assert_eq!(ui.focused_id().as_deref(), Some("create-summary"));
 }
 
 #[gpui::test]
