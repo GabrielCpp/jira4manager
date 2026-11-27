@@ -389,6 +389,43 @@ fn a_refused_attach_restores_both_epics_and_the_next_one_goes_through() {
 }
 
 #[test]
+fn a_refused_attach_leaves_the_issues_chip_on_the_former_epic_or_none() {
+    let (fake, records) = attach_world();
+    let records = records.case;
+    let moved = records.second_children[1].clone();
+    let loose = records.loose[2].clone();
+    let former = [(&moved, Some(records.second.clone())), (&loose, None)];
+    let harness = project_open(&fake, "CASE");
+    harness.settle_until(|snapshot| format!("{snapshot:?}").contains(&records.second));
+    harness.settle();
+    for (key, epic) in &former {
+        assert_eq!(&chip_of(&harness, key), epic, "{key}");
+    }
+    show(&harness, ViewKind::Epics);
+    harness.settle();
+    choose_epic(&harness, &records.first);
+    harness.settle();
+    for (key, _) in &former {
+        fake.refuse_next_on(Call::EditIssue, key, 500);
+        attach(&harness, key);
+        assert!(!child_keys(&harness).contains(key), "{key}");
+    }
+
+    let reload = fake.hold(Call::Search);
+    show(&harness, ViewKind::Issues);
+    harness.settle();
+
+    for (key, epic) in &former {
+        assert_eq!(&chip_of(&harness, key), epic, "{key} before the reload");
+    }
+    reload.release();
+    harness.settle();
+    for (key, epic) in &former {
+        assert_eq!(&chip_of(&harness, key), epic, "{key} after the reload");
+    }
+}
+
+#[test]
 fn jiras_words_for_a_deleted_epic_reach_the_toast() {
     let (fake, records, harness) = first_of_case();
     let key = records.loose[0].clone();
