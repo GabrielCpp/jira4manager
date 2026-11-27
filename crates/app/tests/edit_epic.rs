@@ -1111,7 +1111,7 @@ fn the_pane_beside_the_list_ends_inside_a_window_just_above_the_narrow_width(
     let (fake, epics) = edit_world();
     let mut ui = editing(cx, &fake, &epics.full);
 
-    for width in [861., 940., 1039.] {
+    for width in [861., 940., 1040., 1041.] {
         ui.resize(width, 800.);
 
         assert_inside_the_window(
@@ -1123,6 +1123,15 @@ fn the_pane_beside_the_list_ends_inside_a_window_just_above_the_narrow_width(
                 "prop-priority",
             ],
             width,
+        );
+        assert!(ui.bounds("prop-priority").bottom() <= gpui::px(800.));
+        let (main, properties) = (ui.bounds("epic-pane-main"), ui.bounds("pane-properties"));
+        let stacked = properties.top() >= main.bottom();
+        let beside = properties.left() >= main.right();
+        assert_eq!(
+            (stacked, beside),
+            (width < 1041., width >= 1041.),
+            "{width}"
         );
     }
 }

@@ -13,8 +13,8 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
-    MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PaneFields, browser_button, closing,
-    content_blocks, header_crumb, properties_column, title_block,
+    BORDER_WIDTH, MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PROPERTIES_MIN_WIDTH, PaneFields,
+    browser_button, closing, content_blocks, header_crumb, properties_column, title_block,
 };
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
@@ -29,6 +29,7 @@ const CONTROL_MIN_WIDTH: f32 = 180.;
 const SUMMARY_MIN_WIDTH: f32 = 120.;
 const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
 const NEW_CHILD_ID: &str = "epic-new-child";
+const STACKED_MIN_WIDTH: f32 = PROPERTIES_MIN_WIDTH + BORDER_WIDTH;
 
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
@@ -37,7 +38,14 @@ pub struct Controls<'a> {
     pub main_focused: bool,
     pub reveal: &'a Reveal,
     pub back: Option<&'a str>,
-    pub narrow: bool,
+    pub columns: Columns,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Columns {
+    Beside,
+    Stacked,
+    Hidden,
 }
 
 fn tracked(
@@ -301,7 +309,8 @@ fn main_column(
 ) -> Div {
     let reveal = controls.reveal;
     let mut main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
-    if controls.narrow
+    let hidden = controls.columns == Columns::Hidden;
+    if hidden
         && let PaneBody::Shown {
             picker, properties, ..
         } = &pane.body
@@ -313,7 +322,7 @@ fn main_column(
     if pane.body == PaneBody::Loading {
         main = main.child(loading("epic-loading", strings::LOADING_EPIC, cx));
     }
-    main = content_blocks(main, pane, fields, reveal, !controls.narrow, handle, cx);
+    main = content_blocks(main, pane, fields, reveal, !hidden, handle, cx);
     main.children(
         parts
             .children
@@ -331,7 +340,10 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("epic-pane");
-    let header = header(pane, controls.back, handle, cx);
+    let hidden = controls.columns == Columns::Hidden;
+    let stacked = controls.columns == Columns::Stacked;
+    let squeezed = controls.back.is_none() && controls.columns != Columns::Beside;
+    let header = header(pane, controls.back, handle, cx).when(squeezed, gpui::Styled::flex_wrap);
     let main = main_column(pane, parts, fields, controls, handle, cx);
     let focus = controls.focus.clone().tab_stop(false);
     let stored = focus.clone();
@@ -365,23 +377,33 @@ pub fn render(
             .right_0()
             .bottom_0()
     });
-    let side = (!controls.narrow)
+    let side = (!hidden)
         .then(|| properties_column(pane, fields, handle, cx))
-        .flatten();
+        .flatten()
+        .map(|side| {
+            side.when(stacked, |side| {
+                side.w_full().flex_1().min_h_0().border_l_0().border_t_1()
+            })
+        });
+    let min_width = if squeezed {
+        STACKED_MIN_WIDTH
+    } else {
+        PANE_MIN_WIDTH
+    };
     let panel = if controls.back.is_some() {
         panel.flex_1().min_w_0()
     } else {
         panel
             .w(px(PANE_WIDTH))
-            .min_w(px(PANE_MIN_WIDTH))
+            .min_w(px(min_width))
             .border_l_1()
             .border_color(cx.theme().border)
     };
     let main = v_flex()
         .relative()
         .flex_1()
-        .when(!controls.narrow, |column| column.min_w(px(MAIN_MIN_WIDTH)))
-        .when(controls.narrow, gpui::Styled::min_w_0)
+        .when(!hidden, |column| column.min_w(px(MAIN_MIN_WIDTH)))
+        .when(hidden, gpui::Styled::min_w_0)
         .h_full()
         .min_h_0()
         .child(main)
@@ -397,7 +419,8 @@ pub fn render(
                 .flex_1()
                 .min_h_0()
                 .items_start()
-                .child(main)
+                .when(stacked, gpui::Styled::flex_col)
+                .child(main.when(stacked, gpui::Styled::w_full))
                 .children(side),
         )
         .children(controls.focused.then(|| focus_ring(ring_color(cx))))

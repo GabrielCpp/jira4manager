@@ -274,7 +274,8 @@ A confirmed write of an epic clears the refusals that arrived before that write 
 The properties column ends with the Updated line and the keys that act on this epic.
 At 860 px or less the pane draws Status, Assignee and Priority under the title, and `L` does nothing.
 A focused control that moves between the two layouts keeps the focus.
-Above that width the list yields to an open pane, so the pane ends inside the window.
+From 861 to 1040 px the epic pane beside the list draws the properties column under the main column.
+The list keeps its 360 px floor there, and the pane ends inside the window.
 Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
 It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
 The header keeps that line at every width, because it is the only sign of a failed refresh.

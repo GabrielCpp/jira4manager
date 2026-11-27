@@ -6,7 +6,7 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Render, Role, Styled as _,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Pixels, Render, Role, Styled as _,
     Subscription, WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
@@ -26,6 +26,7 @@ use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
 use crate::views::detail_pane::PaneFields;
+use crate::views::epic_pane::Columns;
 use crate::views::epics_list::Density;
 use crate::views::epics_screen::{self, EpicsScreen};
 use crate::views::header::Menu;
@@ -1213,10 +1214,8 @@ impl Shell {
         let pane_open = main.nav.is_some();
         v_flex()
             .flex_1()
-            .when(!pane_open, |list| list.min_w(px(LIST_MIN_WIDTH)))
-            .when(pane_open, |list| {
-                list.min_w_0().flex_basis(px(OPEN_LIST_WIDTH))
-            })
+            .min_w(px(LIST_MIN_WIDTH))
+            .when(pane_open, |list| list.flex_basis(px(OPEN_LIST_WIDTH)))
             .h_full()
             .min_h_0()
             .child(header::render(
@@ -1302,7 +1301,7 @@ impl Shell {
                         main_focused: self.epics.main_focus.is_focused(window),
                         reveal: &self.epics.reveal,
                         back,
-                        narrow: epics_screen::narrow_width(width),
+                        columns: epic_columns(width, back.is_some()),
                     };
                     epic_pane::render(pane, parts, &fields, &controls, &self.handle, cx)
                         .into_any_element()
@@ -1335,6 +1334,17 @@ fn main_of(snapshot: &Snapshot) -> Option<&MainView> {
     match &snapshot.screen {
         Screen::Main(main) => Some(main),
         _ => None,
+    }
+}
+
+fn epic_columns(width: Pixels, fills: bool) -> Columns {
+    let beside_fits = px(sidebar::WIDTH + LIST_MIN_WIDTH + detail_pane::PANE_MIN_WIDTH);
+    if epics_screen::narrow_width(width) {
+        Columns::Hidden
+    } else if !fills && width < beside_fits {
+        Columns::Stacked
+    } else {
+        Columns::Beside
     }
 }
 
