@@ -25,7 +25,8 @@ const PROPERTIES_MIN_WIDTH: f32 = 240.;
 pub const PANE_WIDTH: f32 = 660.;
 const CHIP_MIN_WIDTH: f32 = 110.;
 const LEADING_SHRINK: f32 = 1000.;
-pub(super) const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
+const BORDER_WIDTH: f32 = 1.;
+pub(super) const PANE_MIN_WIDTH: f32 = BORDER_WIDTH + MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
 pub struct PaneFields<'a> {
     pub title: &'a InlineInput<u64>,

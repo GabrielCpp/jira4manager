@@ -1071,6 +1071,40 @@ fn the_narrow_pane_opens_its_controls_by_key_and_ignores_l(cx: &mut TestAppConte
     assert_eq!(fake.requests().len(), sent);
 }
 
+fn assert_inside_the_window(ui: &mut Ui<'_>, ids: &[&str], width: f32) {
+    for id in ids {
+        let bounds = ui.bounds(id);
+        assert!(
+            bounds.right() <= gpui::px(width),
+            "{id} ends at {:?} in a window {width} wide",
+            bounds.right()
+        );
+    }
+}
+
+#[gpui::test]
+fn the_pane_beside_the_list_ends_inside_a_window_just_above_the_narrow_width(
+    cx: &mut TestAppContext,
+) {
+    let (fake, epics) = edit_world();
+    let mut ui = editing(cx, &fake, &epics.full);
+
+    for width in [861., 940., 1039.] {
+        ui.resize(width, 800.);
+
+        assert_inside_the_window(
+            &mut ui,
+            &[
+                "epic-pane",
+                "pane-properties",
+                "epic-pane-close",
+                "prop-priority",
+            ],
+            width,
+        );
+    }
+}
+
 #[gpui::test]
 fn back_from_the_narrow_pane_shows_the_edited_epic_selected(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = narrow(cx);

@@ -1193,8 +1193,10 @@ impl Shell {
         let pane_open = main.nav.is_some();
         v_flex()
             .flex_1()
-            .min_w(px(LIST_MIN_WIDTH))
-            .when(pane_open, |list| list.flex_basis(px(OPEN_LIST_WIDTH)))
+            .when(!pane_open, |list| list.min_w(px(LIST_MIN_WIDTH)))
+            .when(pane_open, |list| {
+                list.min_w_0().flex_basis(px(OPEN_LIST_WIDTH))
+            })
             .h_full()
             .min_h_0()
             .child(header::render(
