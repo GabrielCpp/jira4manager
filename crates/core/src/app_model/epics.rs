@@ -205,11 +205,13 @@ impl AppModel {
             Ok(row) => row,
             Err(error) => {
                 tracing::warn!(%key, %error, "the new child was not read");
-                return if self.pane_shows(epic) {
+                let mut cmds = if self.pane_shows(epic) {
                     self.reread_children()
                 } else {
-                    self.recount_epic(project, epic, false)
+                    Vec::new()
                 };
+                cmds.extend(self.recount_epic(project, epic, false));
+                return cmds;
             }
         };
         let (reread, placed) = self.place_child(epic, &row);

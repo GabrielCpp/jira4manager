@@ -857,15 +857,58 @@ fn open_on_a_child_created_from_a_chip_pane_shows_it_in_the_issues_view() {
 }
 
 #[test]
-fn a_failed_row_read_reads_the_section_again_while_it_shows_the_epic() {
+fn a_failed_row_read_asks_the_children_and_the_progress_again() {
     let mut model = pane_open(vec![child("A-2", "new")], false);
     confirm(&mut model);
 
     let cmds = row_read(&mut model, Err(server_error()));
 
-    assert!(matches!(cmds.as_slice(), [Cmd::LoadChildren { .. }]));
+    assert_eq!(queried(&cmds), [vec![EPIC.to_owned()]]);
     assert_eq!(section_keys(&model), ["A-2"]);
     assert_eq!(progress_of(&model, EPIC), counted(0, 0, 1));
+    answer_children(
+        &mut model,
+        EPIC,
+        pane_generation(&cmds),
+        Ok(gathered(
+            vec![child("A-2", "new"), child(CHILD, "new")],
+            false,
+        )),
+    );
+    assert_eq!(section_keys(&model), ["A-2", CHILD]);
+    assert_eq!(progress_of(&model, EPIC), counted(0, 0, 2));
+}
+
+#[test]
+fn a_loading_row_still_settles_when_the_row_read_fails() {
+    let (mut model, _) = chip_create_then_epics_view();
+    send(
+        &mut model,
+        Intent::SelectEpic {
+            key: EPIC.to_owned(),
+        },
+    );
+    assert_eq!(main(&model).epic_pane.unwrap().key, EPIC);
+    assert_eq!(progress_of(&model, EPIC), ProgressView::Loading);
+
+    let cmds = row_read(&mut model, Err(server_error()));
+    answer_children(
+        &mut model,
+        EPIC,
+        pane_generation(&cmds),
+        Err(server_error()),
+    );
+
+    assert_eq!(queried(&cmds), [vec![EPIC.to_owned()]]);
+    let query = query_of(&cmds);
+    model.update(Msg::ProgressCounted {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: query.0,
+        serial: query.1,
+        result: Err(server_error()),
+    });
+    assert_eq!(progress_of(&model, EPIC), ProgressView::Failed);
 }
 
 #[test]
