@@ -1,32 +1,21 @@
-use jira_api::{CreateField, IssueRow, JiraError, ParentRef, Status, StatusCategory};
+use jira_api::{CreateField, IssueRow, JiraError, ParentRef};
 
 use super::create::{
     answer_types, created, generation, read_of, refused, sent_create, submit, typed, view,
 };
-use super::create_epic::{epics_view, level_one, listing, load_of, rows, show_epics, types_read};
-use super::{detail, main, model, select, send, server_error, settled};
+use super::create_epic::{epics_view, level_one, listing, load_of, rows, typed_epics, types_read};
+use super::{detail, kind, listed, main, select, send, server_error, settled};
 use crate::app_model::{AppModel, Cmd, Gathered, IssuesPage, Msg, NewRow};
 use crate::snapshot::{ChildrenView, Intent, Opens, ProgressView, Screen, Submit, ViewKind};
-use crate::state::filters::levelled_types;
 use crate::state::issues::{ISSUE_CAP, IssueList};
 use crate::test_rows::{create_field, parent_field, row_with};
 
 const EPIC: &str = "A-1";
 const CHILD: &str = "A-9";
 
-fn categorised(name: &str, category: &str) -> Status {
-    Status {
-        id: name.to_owned(),
-        name: name.to_owned(),
-        status_category: Some(StatusCategory {
-            key: category.to_owned(),
-        }),
-    }
-}
-
 fn child(key: &str, category: &str) -> IssueRow {
     let mut row = row_with(key, &format!("Summary of {key}"), category);
-    row.fields.status = categorised(category, category);
+    row.fields.status = listed(category, category);
     row.fields.parent = Some(ParentRef {
         key: EPIC.to_owned(),
         fields: None,
@@ -93,6 +82,34 @@ fn answer_children(
     })
 }
 
+fn answer_epic(model: &mut AppModel, generation: u64) {
+    model.update(Msg::EpicRead {
+        epoch: model.epoch,
+        key: EPIC.to_owned(),
+        generation,
+        result: Ok(detail(EPIC, "Checkout")),
+    });
+}
+
+fn chip_pane() -> (AppModel, u64) {
+    let mut model = settled(&["A-2"]);
+    let cmds = send(
+        &mut model,
+        Intent::OpenRowEpic {
+            row: "A-2".to_owned(),
+            epic: EPIC.to_owned(),
+        },
+    );
+    let generation = pane_generation(&cmds);
+    answer_children(
+        &mut model,
+        EPIC,
+        generation,
+        Ok(gathered(Vec::new(), false)),
+    );
+    (model, generation)
+}
+
 fn answer_progress(
     model: &mut AppModel,
     query: &(u64, u64, Vec<String>),
@@ -108,9 +125,7 @@ fn answer_progress(
 }
 
 fn epics_listed() -> (AppModel, (u64, u64, Vec<String>)) {
-    let mut model = model();
-    let generation = show_epics(&mut model);
-    types_read(&mut model, "A", vec![level_one("10", "Epic")]);
+    let (mut model, generation) = typed_epics();
     let cmds = model.update(Msg::EpicsOpened {
         epoch: model.epoch,
         project: "A".to_owned(),
@@ -138,12 +153,7 @@ fn pane_open(section: Vec<IssueRow>, capped: bool) -> AppModel {
     );
     let generation = pane_generation(&cmds);
     answer_children(&mut model, EPIC, generation, Ok(gathered(section, capped)));
-    model.update(Msg::EpicRead {
-        epoch: model.epoch,
-        key: EPIC.to_owned(),
-        generation,
-        result: Ok(detail(EPIC, "Checkout")),
-    });
+    answer_epic(&mut model, generation);
     model
 }
 
@@ -201,19 +211,15 @@ fn screens(model: &mut AppModel, generation: u64, screens: Vec<(&str, Vec<Create
         generation,
         result: Ok(screens
             .into_iter()
-            .map(|(id, fields)| (level_zero(id), fields))
+            .map(|(id, fields)| (kind(id, id), fields))
             .collect()),
     });
-}
-
-fn level_zero(id: &str) -> jira_api::IssueType {
-    super::create::level(id, id, Some(0), false)
 }
 
 fn ready_child(model: &mut AppModel) -> u64 {
     let cmds = open_child(model);
     let generation = generation(&cmds);
-    answer_types(model, generation, vec![level_zero("Story")]);
+    answer_types(model, generation, vec![kind("Story", "Story")]);
     screens(
         model,
         generation,
@@ -291,30 +297,11 @@ fn a_refresh_behind_the_rows_keeps_the_action_even_when_it_fails() {
 
 #[test]
 fn a_pane_a_chip_opened_offers_nothing_until_the_epic_is_read() {
-    let mut model = settled(&["A-2"]);
-    let cmds = send(
-        &mut model,
-        Intent::OpenRowEpic {
-            row: "A-2".to_owned(),
-            epic: EPIC.to_owned(),
-        },
-    );
-    let generation = pane_generation(&cmds);
-    answer_children(
-        &mut model,
-        EPIC,
-        generation,
-        Ok(gathered(Vec::new(), false)),
-    );
+    let (mut model, generation) = chip_pane();
     assert!(!offered(&model));
     assert!(open_child(&mut model).is_empty());
 
-    model.update(Msg::EpicRead {
-        epoch: model.epoch,
-        key: EPIC.to_owned(),
-        generation,
-        result: Ok(detail(EPIC, "Checkout")),
-    });
+    answer_epic(&mut model, generation);
 
     assert!(offered(&model));
     assert!(!open_child(&mut model).is_empty());
@@ -331,7 +318,7 @@ fn the_dialog_reads_the_types_then_every_screen_and_names_the_epic() {
         [Cmd::LoadCreateTypes { .. }, Cmd::LoadLanding { .. }]
     ));
     let generation = generation(&cmds);
-    let cmds = answer_types(&mut model, generation, vec![level_zero("Story")]);
+    let cmds = answer_types(&mut model, generation, vec![kind("Story", "Story")]);
     assert!(matches!(
         cmds.as_slice(),
         [Cmd::LoadChildScreens { project, project_id, creatable, .. }]
@@ -371,7 +358,7 @@ fn a_failed_screen_read_retries_every_screen_and_a_failed_types_read_the_types()
     assert!(view(&model).load_error.is_some());
     let cmds = send(&mut model, Intent::RetryCreateRead);
     assert!(matches!(cmds.as_slice(), [Cmd::LoadCreateTypes { .. }]));
-    answer_types(&mut model, generation, vec![level_zero("Story")]);
+    answer_types(&mut model, generation, vec![kind("Story", "Story")]);
 
     model.update(Msg::ChildScreensLoaded {
         epoch: model.epoch,
@@ -391,7 +378,7 @@ fn a_failed_screen_read_retries_every_screen_and_a_failed_types_read_the_types()
 fn a_switch_that_finds_parent_gone_drops_the_type_and_reads_the_next_one() {
     let mut model = pane_open(Vec::new(), false);
     let generation = generation(&open_child(&mut model));
-    answer_types(&mut model, generation, vec![level_zero("Bug")]);
+    answer_types(&mut model, generation, vec![kind("Bug", "Bug")]);
     screens(
         &mut model,
         generation,
@@ -745,27 +732,8 @@ fn a_left_pane_counts_the_child_on_the_cached_row_and_asks_the_progress_again() 
 }
 
 fn chip_create_then_epics_view() -> (AppModel, (u64, u64, Vec<String>)) {
-    let mut model = settled(&["A-2"]);
-    let cmds = send(
-        &mut model,
-        Intent::OpenRowEpic {
-            row: "A-2".to_owned(),
-            epic: EPIC.to_owned(),
-        },
-    );
-    let generation = pane_generation(&cmds);
-    answer_children(
-        &mut model,
-        EPIC,
-        generation,
-        Ok(gathered(Vec::new(), false)),
-    );
-    model.update(Msg::EpicRead {
-        epoch: model.epoch,
-        key: EPIC.to_owned(),
-        generation,
-        result: Ok(detail(EPIC, "Checkout")),
-    });
+    let (mut model, generation) = chip_pane();
+    answer_epic(&mut model, generation);
     confirm(&mut model);
     let load = load_of(&send(
         &mut model,
@@ -818,27 +786,8 @@ fn a_failed_row_keeps_its_failure_after_the_row_read() {
 
 #[test]
 fn open_on_a_child_created_from_a_chip_pane_shows_it_in_the_issues_view() {
-    let mut model = settled(&["A-2"]);
-    let cmds = send(
-        &mut model,
-        Intent::OpenRowEpic {
-            row: "A-2".to_owned(),
-            epic: EPIC.to_owned(),
-        },
-    );
-    let generation = pane_generation(&cmds);
-    answer_children(
-        &mut model,
-        EPIC,
-        generation,
-        Ok(gathered(Vec::new(), false)),
-    );
-    model.update(Msg::EpicRead {
-        epoch: model.epoch,
-        key: EPIC.to_owned(),
-        generation,
-        result: Ok(detail(EPIC, "Checkout")),
-    });
+    let (mut model, generation) = chip_pane();
+    answer_epic(&mut model, generation);
     confirm(&mut model);
 
     send(
@@ -1020,14 +969,4 @@ fn a_refused_create_changes_no_section_count_or_row() {
     assert_eq!(section_keys(&model), ["A-2"]);
     assert_eq!(progress_of(&model, EPIC), counted(0, 0, 1));
     assert!(view(&model).error.is_some());
-}
-
-#[test]
-fn a_level_zero_type_named_epic_is_a_candidate_for_a_child() {
-    let named = super::create::level("5", "Epic", Some(0), false);
-    let saga = super::create::level("6", "Saga", Some(1), false);
-
-    let candidates = levelled_types(&[named.clone(), saga], None, 0);
-
-    assert_eq!(candidates, [named]);
 }

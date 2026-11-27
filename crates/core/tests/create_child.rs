@@ -29,14 +29,19 @@ fn open_epic(fake: &FakeJira, project: &str, epic: &str) -> CoreHarness {
     harness
 }
 
+fn open_first_epic(harness: &CoreHarness) -> String {
+    let epic = epic_keys(harness).remove(0);
+    choose_epic(harness, &epic);
+    harness.settle();
+    epic
+}
+
 fn case_epic() -> (FakeJira, CoreHarness, String) {
     let fake = FakeJira::mockup_world();
     let _ = scenarios::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
-    let epic = epic_keys(&harness).remove(0);
-    choose_epic(&harness, &epic);
-    harness.settle();
+    let epic = open_first_epic(&harness);
     (fake, harness, epic)
 }
 
@@ -217,9 +222,7 @@ fn issues_lists_the_new_child_once_with_the_epics_chip() {
         } else {
             let harness = epics_open(&fake, "CASE");
             harness.settle();
-            let epic = epic_keys(&harness).remove(0);
-            choose_epic(&harness, &epic);
-            harness.settle();
+            let epic = open_first_epic(&harness);
             (harness, epic)
         };
 
@@ -323,9 +326,7 @@ fn a_revoked_token_on_any_child_create_call_returns_to_sign_in() {
         harness.settle();
         show(&harness, ViewKind::Epics);
         harness.settle();
-        let epic = epic_keys(&harness).remove(0);
-        choose_epic(&harness, &epic);
-        harness.settle();
+        open_first_epic(&harness);
         if call != Call::CreateFields {
             open_on_task(&fake, &harness);
             type_summary(&harness, SUMMARY);

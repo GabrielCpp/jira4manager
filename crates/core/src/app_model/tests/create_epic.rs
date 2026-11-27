@@ -33,7 +33,7 @@ pub(super) fn load_of(cmds: &[Cmd]) -> Option<u64> {
     })
 }
 
-pub(super) fn show_epics(model: &mut AppModel) -> u64 {
+fn show_epics(model: &mut AppModel) -> u64 {
     let cmds = send(
         model,
         Intent::ShowView {
@@ -79,7 +79,7 @@ fn listed_with(model: &mut AppModel, generation: u64, keys: &[&str]) {
     load_answered(model, "A", generation, Ok(listing(rows, false)));
 }
 
-fn typed_epics() -> (AppModel, u64) {
+pub(super) fn typed_epics() -> (AppModel, u64) {
     let mut model = model();
     let generation = show_epics(&mut model);
     types_read(&mut model, "A", vec![level_one("10", "Epic")]);
