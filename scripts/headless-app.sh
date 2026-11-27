@@ -638,6 +638,37 @@ if fields["summary"] != "Smoke child" or (fields["parent"] or {}).get("key") != 
     echo "the fake does not hold one new child of CASE-9: $child, CASE-14 answered $extra" >&2
     exit 1
   fi
+
+  loose="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token -H 'Content-Type: application/json' \
+    -d '{"fields":{"project":{"key":"CASE"},"issuetype":{"name":"Task"},"summary":"Smoke loose task"}}' \
+    "http://127.0.0.1:18788/rest/api/3/issue")"
+  if ! printf '%s' "$loose" | grep -q '"key":"CASE-14"'; then
+    echo "the fake did not create the loose task: $loose" >&2
+    exit 1
+  fi
+  click_id epic-add-existing
+  shows epic-add-existing-search epic-add-existing-option-CASE-14
+  timeout 20 "${xdo[@]}" type --delay 20 "ASE-14"
+  shows epic-add-existing-option-CASE-14
+  sleep 1
+  shot 02o9a-add-existing-picker
+  timeout 20 "${xdo[@]}" key Return
+  shows --gone epic-add-existing-search
+  shows epic-child-CASE-14
+  attached=""
+  for _ in $(seq 1 50); do
+    attached="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-14?fields=parent")"
+    if printf '%s' "$attached" | grep -q '"key":"CASE-9"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02o9-add-existing
+  if ! printf '%s' "$attached" | grep -q '"key":"CASE-9"'; then
+    echo "the fake does not hold CASE-14 under CASE-9: $attached" >&2
+    exit 1
+  fi
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
