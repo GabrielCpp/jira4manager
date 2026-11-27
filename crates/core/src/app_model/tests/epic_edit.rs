@@ -5,7 +5,8 @@ use jira_api::{
 use super::create_epic::{listing, load_answered, load_of, rows, typed_epics};
 use super::{listed, main, pane, screen_holding, send};
 use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
-use crate::snapshot::{EpicRowView, Intent};
+use crate::copy;
+use crate::snapshot::{Category, EpicRowView, Intent};
 use crate::state::issues::IssueList;
 use crate::test_rows::row_with;
 
@@ -298,6 +299,15 @@ fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
     finish(&mut model);
     retitle(&mut model, "Renamed");
     let cmds = send(&mut model, Intent::ToggleShowDone);
+    let mut outside = epic(OPENED, "Retitled in Jira");
+    outside.fields.status = listed("Done", "done");
+
+    answer_done(&mut model, &cmds, vec![outside]);
+
+    assert_eq!(row_of(&model, OPENED).summary, "Retitled in Jira");
+}
+
+fn answer_done(model: &mut AppModel, cmds: &[Cmd], rows: Vec<IssueRow>) {
     let (generation, serial) = cmds
         .iter()
         .find_map(|cmd| match cmd {
@@ -307,17 +317,8 @@ fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
             _ => None,
         })
         .unwrap();
-    let mut outside = epic(OPENED, "Retitled in Jira");
-    outside.fields.status = listed("Done", "done");
     let mut list = IssueList::default();
-    list.append(
-        IssuesPage {
-            rows: vec![outside],
-            next: None,
-        },
-        0,
-    );
-
+    list.append(IssuesPage { rows, next: None }, 0);
     model.update(Msg::DoneEpicsLoaded {
         epoch: model.epoch,
         project: "A".to_owned(),
@@ -328,10 +329,70 @@ fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
             capped: false,
         }),
     });
+}
 
-    let row = rows(&model)
-        .into_iter()
-        .find(|row| row.key == OPENED)
-        .unwrap();
-    assert_eq!(row.summary, "Retitled in Jira");
+fn row_of(model: &AppModel, key: &str) -> EpicRowView {
+    rows(model).into_iter().find(|row| row.key == key).unwrap()
+}
+
+#[test]
+fn a_done_read_asked_before_a_done_confirm_lists_the_epic_it_left_out() {
+    let mut model = read();
+    let cmds = send(&mut model, Intent::ToggleShowDone);
+    finish(&mut model);
+
+    answer_done(&mut model, &cmds, Vec::new());
+
+    assert_eq!(row_of(&model, OPENED).category, Category::Done);
+}
+
+#[test]
+fn a_done_read_asked_before_a_retitle_keeps_the_new_title() {
+    let mut model = read();
+    finish(&mut model);
+    let cmds = send(&mut model, Intent::ToggleShowDone);
+    retitle(&mut model, "Renamed");
+    let mut before = epic(OPENED, "Second");
+    before.fields.status = listed("Done", "done");
+
+    answer_done(&mut model, &cmds, vec![before]);
+
+    assert_eq!(row_of(&model, OPENED).summary, "Renamed");
+}
+
+#[test]
+fn a_list_read_asked_after_a_retitle_leaves_the_panes_confirmed_title() {
+    let mut model = read();
+    retitle(&mut model, "Renamed");
+    let asked = refresh(&mut model);
+
+    load_answered(
+        &mut model,
+        "A",
+        asked,
+        Ok(listing(vec![epic(OPENED, "Renamed in Jira")], false)),
+    );
+
+    assert_eq!(pane(&model).title.as_deref(), Some("Renamed"));
+}
+
+#[test]
+fn an_issue_read_older_than_a_confirmed_write_keeps_the_updated_time() {
+    let (mut model, _) = opened();
+    finish(&mut model);
+    let mut older = screen_holding(OPENED, "Second");
+    older
+        .fields
+        .values
+        .insert("updated".to_owned(), EARLIER.into());
+    let generation = model.pane.as_ref().unwrap().generation;
+
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation,
+        result: Ok(older),
+    });
+
+    let updated = pane(&model).epic_parts.unwrap().updated;
+    assert_eq!(updated.as_deref(), Some(copy::UPDATED_JUST_NOW));
 }
