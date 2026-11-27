@@ -8,6 +8,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
+use crate::views::list_states;
 use crate::views::option_list::{self, ListActions};
 use crate::views::shell::Shell;
 
@@ -22,6 +23,7 @@ pub const ATTACH_ACTIONS: ListActions = ListActions {
     retry: Intent::RetryAttachPicker,
     close: Intent::CloseAttachPicker,
     clear: None,
+    loading: list_states::loading,
 };
 
 #[must_use]

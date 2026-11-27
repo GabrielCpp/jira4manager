@@ -10,22 +10,31 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use gpui::{AppContext as _, AssetSource, HeadlessAppContext, PlatformTextSystem, px, size};
+use gpui::{
+    AppContext as _, AssetSource, Context, Entity, HeadlessAppContext, IntoElement,
+    PlatformTextSystem, Render, ScrollHandle, Window, px, size,
+};
 use gpui_component::Root;
+use gpui_component::input::InputState;
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use image::RgbaImage;
 use j4m_app::assets::AppAssets;
 use j4m_app::theme::init;
+use j4m_app::views::attach_picker::{ATTACH_ACTIONS, ATTACH_PREFIX};
+use j4m_app::views::create_fields::{LIST_ACTIONS as CREATE_ACTIONS, LIST_PREFIX as CREATE_PREFIX};
 use j4m_app::views::description::palette;
+use j4m_app::views::issue_properties::{LIST_ACTIONS as PROPERTY_ACTIONS, LIST_PREFIX};
+use j4m_app::views::option_list::{self, ListActions};
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{
     danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
 };
 use j4m_core::snapshot::{
-    EpicsContent, IssuesState, Lead, PaneBody, PickerView, Screen, Tab, ViewKind,
+    EpicsContent, IssuesState, Lead, ListView, MainView, PaneBody, PickerView, Screen, Tab,
+    ViewKind,
 };
-use j4m_core::{Intent, Snapshot};
+use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, NavigationKeys};
 use jira_api::fake::world::ScreenKind;
@@ -979,6 +988,141 @@ fn each_epic_loading_screen_draws_its_mark() {
                 theme.0
             );
         }
+    }
+}
+
+struct Picker {
+    list: ListView,
+    prefix: &'static str,
+    actions: &'static ListActions,
+    search: Entity<InputState>,
+    scroll: ScrollHandle,
+    handle: Rc<CoreHandle>,
+}
+
+impl Render for Picker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        option_list::panel(
+            &self.list,
+            self.prefix,
+            self.actions,
+            &self.search,
+            &self.scroll,
+            &self.handle,
+            cx,
+        )
+    }
+}
+
+fn capture_picker(
+    rig: &support::Rig,
+    list: &ListView,
+    (prefix, actions): (&'static str, &'static ListActions),
+    assets: Arc<dyn AssetSource>,
+    theme: ThemeMode,
+) -> RgbaImage {
+    let text_system = text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, assets, || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.allow_parking();
+    cx.update(init);
+    cx.update(|app| {
+        Theme::change(theme, None, app);
+    });
+    let list = list.clone();
+    let handle = Rc::clone(&rig.handle);
+    let window = cx
+        .open_window(size(px(480.), px(200.)), |window, app| {
+            let view = app.new(|cx| Picker {
+                list,
+                prefix,
+                actions,
+                search: cx.new(|cx| InputState::new(window, cx)),
+                scroll: ScrollHandle::new(),
+                handle,
+            });
+            app.new(|cx| Root::new(view, window, cx))
+        })
+        .unwrap();
+    draw(&mut cx, window.into())
+}
+
+fn shown_main(rig: &support::Rig) -> MainView {
+    match rig.handle.latest().screen {
+        Screen::Main(main) => *main,
+        other => panic!("expected the main screen, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_other_pickers_draw_their_loading_row_as_a_plain_status_line() {
+    let fake = FakeJira::mockup_world();
+    let rig = Setup::new().jira(&fake).start();
+    reach(&rig, "list-focused");
+    let held = move_sprint(&rig, "sprint-loading");
+    let pane = shown_main(&rig).pane.unwrap();
+    let PaneBody::Shown { properties, .. } = pane.body else {
+        panic!("expected a shown pane");
+    };
+    let property = *properties.list.unwrap();
+    drop(held);
+    rig.handle.send(Intent::ClosePane);
+    rig.handle.send(Intent::OpenCreate);
+    rig.quiet();
+    let held = rig.hold(Call::Labels);
+    rig.handle.send(Intent::OpenCreateList {
+        id: "labels".to_owned(),
+    });
+    rig.quiet();
+    let create = shown_main(&rig).create.unwrap().list.unwrap();
+    drop(held);
+
+    for (list, picker) in [
+        (property, (LIST_PREFIX, &PROPERTY_ACTIONS)),
+        (create, (CREATE_PREFIX, &CREATE_ACTIONS)),
+    ] {
+        assert!(list.loading, "{}", picker.0);
+        let list = ListView {
+            rows: Vec::new(),
+            ..list
+        };
+        let plain = ListView {
+            loading: false,
+            nothing: Some(copy::LOADING.to_owned()),
+            ..list.clone()
+        };
+        for (name, theme) in THEMES {
+            let drawn = capture_picker(&rig, &list, picker, Arc::new(AppAssets), theme);
+            let line = capture_picker(&rig, &plain, picker, Arc::new(AppAssets), theme);
+
+            assert!(
+                drawn == line,
+                "{} changed its loading row in the {name} theme",
+                picker.0
+            );
+        }
+    }
+}
+
+#[test]
+fn the_attach_picker_draws_a_spinner_in_its_loading_row() {
+    let fake = FakeJira::mockup_world();
+    epic_world(&fake, "attach-picker-loading");
+    let rig = Setup::new().jira(&fake).start();
+    let held = reach(&rig, "attach-picker-loading");
+    let parts = shown_main(&rig).pane.unwrap().epic_parts.unwrap();
+    let list = *parts.picker.unwrap();
+    drop(held);
+    assert!(list.loading);
+    assert_eq!(list.loading_label, copy::LOADING_ISSUES);
+
+    for (name, theme) in THEMES {
+        let picker = (ATTACH_PREFIX, &ATTACH_ACTIONS);
+        let drawn = capture_picker(&rig, &list, picker, Arc::new(AppAssets), theme);
+        let bare = capture_picker(&rig, &list, picker, Arc::new(()), theme);
+
+        assert!(drawn != bare, "no spinner in the {name} theme");
     }
 }
 

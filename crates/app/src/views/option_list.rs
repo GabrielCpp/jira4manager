@@ -12,7 +12,6 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
-use crate::views::list_states;
 use crate::views::send;
 use crate::views::shell::Shell;
 use crate::widgets::{
@@ -30,6 +29,12 @@ pub struct ListActions {
     pub retry: Intent,
     pub close: Intent,
     pub clear: Option<Intent>,
+    pub loading: fn(&str, &str, &App) -> Stateful<Div>,
+}
+
+#[must_use]
+pub fn loading_line(id: &str, label: &str, _: &App) -> Stateful<Div> {
+    note(id, Role::Status, label)
 }
 
 #[must_use]
@@ -291,11 +296,8 @@ pub fn panel(
         }))
         .child(text_input(&search_id(prefix), &list.search_label, search));
     if list.loading {
-        panel = panel.child(list_states::loading(
-            &format!("{prefix}-loading"),
-            list.loading_label,
-            cx,
-        ));
+        let id = format!("{prefix}-loading");
+        panel = panel.child((actions.loading)(&id, list.loading_label, cx));
     }
     if let Some(error) = &list.error {
         panel = panel

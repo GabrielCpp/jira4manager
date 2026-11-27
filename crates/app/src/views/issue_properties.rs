@@ -33,6 +33,7 @@ pub const LIST_ACTIONS: ListActions = ListActions {
     retry: Intent::RetryPropertyList,
     close: Intent::ClosePropertyControl,
     clear: None,
+    loading: option_list::loading_line,
 };
 
 #[must_use]

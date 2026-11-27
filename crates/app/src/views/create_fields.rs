@@ -32,6 +32,7 @@ pub const LIST_ACTIONS: ListActions = ListActions {
     retry: Intent::RetryCreateList,
     close: Intent::CloseCreateList,
     clear: Some(Intent::ClearCreateList),
+    loading: option_list::loading_line,
 };
 
 #[derive(Clone)]
