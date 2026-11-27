@@ -7,7 +7,7 @@ use crate::copy::{self, Messages};
 use crate::snapshot::{Intent, TitleControl};
 use crate::state::detail::{Pane, ReadState};
 use crate::state::in_flight::Sent;
-use crate::state::issues::{RowPatch, RowValue};
+use crate::state::issues::{RowPatch, RowValue, write_parent};
 use crate::state::messages::Toast;
 use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
 
@@ -164,11 +164,11 @@ impl AppModel {
         let Some(text) = copy::not_saved(key, SUMMARY_ID, copy::SUMMARY, &error) else {
             return Vec::new();
         };
-        self.save_failed(text)
+        self.save_failed(key, text)
     }
 
-    pub(super) fn save_failed(&mut self, text: String) -> Vec<Cmd> {
-        self.post(Toast::dismissable(text, copy::SAVE_FAILURE_TIME))
+    pub(super) fn save_failed(&mut self, key: &str, text: String) -> Vec<Cmd> {
+        self.post(Toast::dismissable(text, copy::SAVE_FAILURE_TIME).about(key))
     }
 
     pub(super) fn title_read(
@@ -187,10 +187,10 @@ impl AppModel {
         let read = result.ok().and_then(|read| read.fields.summary);
         let confirmed = read.is_some();
         let title = read.unwrap_or(save.pending);
-        let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
+        let updated = save.confirmed_at.unwrap_or(self.now);
         let patch = RowPatch {
             summary: Some(title.clone()),
-            updated: Some(updated),
+            updated: Some(format_jira_time(updated)),
             ..RowPatch::default()
         };
         self.keep(key, patch);
@@ -201,7 +201,9 @@ impl AppModel {
             pane.retitle.reread = !confirmed;
         }
         self.settle_left(key);
-        self.reread_epics_after(key, SUMMARY_ID)
+        let mut cmds = self.write_confirmed(key, updated);
+        cmds.extend(self.reread_epics_after(key, SUMMARY_ID));
+        cmds
     }
 
     pub(super) fn settle_kept(&mut self, answered: u64) {
@@ -238,30 +240,44 @@ impl AppModel {
         for memory in self.memories.values_mut() {
             memory.set_saved(key, patch);
         }
+        for memory in self.epic_memories.values_mut() {
+            memory.set_saved(key, patch);
+        }
         if let Some(load) = self.issues.as_mut() {
             load.state.set_saved(key, patch);
+        }
+        if let Some(Pane {
+            read: ReadState::Done(loaded),
+            ..
+        }) = &mut self.pane
+        {
+            write_parent(loaded.parent.as_mut(), key, patch.summary.as_deref(), None);
         }
     }
 
     pub(super) fn shown_row<'a>(&self, row: &'a IssueRow) -> Cow<'a, IssueRow> {
-        let title = self.title_saves.get(&row.key);
-        let mut properties = self
-            .property_saves
-            .iter()
-            .filter(|(at, _)| at.issue == row.key)
-            .peekable();
-        if title.is_none() && properties.peek().is_none() {
-            return Cow::Borrowed(row);
+        let mut shown = Cow::Borrowed(row);
+        if let Some(save) = self.title_saves.get(&row.key) {
+            shown.to_mut().fields.summary.clone_from(&save.pending);
         }
-        let mut shown = row.clone();
-        if let Some(save) = title {
-            shown.fields.summary.clone_from(&save.pending);
-        }
-        for (at, save) in properties {
-            if let Some(value) = RowValue::of(&at.field, &save.pending) {
-                value.write_row(&mut shown);
+        for (at, save) in self.property_saves.iter() {
+            if at.issue == row.key
+                && let Some(value) = RowValue::of(&at.field, &save.pending)
+            {
+                value.write_row(shown.to_mut());
             }
         }
-        Cow::Owned(shown)
+        if let Some(parent) = shown.fields.parent.as_ref().map(|held| held.key.clone()) {
+            let summary = self
+                .title_saves
+                .get(&parent)
+                .map(|save| save.pending.as_str());
+            let status = self.changes.get(&parent).map(|change| &change.chosen);
+            if summary.is_some() || status.is_some() {
+                let held = shown.to_mut().fields.parent.as_mut();
+                write_parent(held, &parent, summary, status);
+            }
+        }
+        shown
     }
 }

@@ -39,6 +39,10 @@ impl LeftSaves {
         self.unseen.remove(key).unwrap_or_default()
     }
 
+    pub fn forget(&mut self, key: &str) {
+        self.unseen.remove(key);
+    }
+
     pub fn restart(&mut self, key: &str, field: &str) {
         if let Some(failures) = self.unseen.get_mut(key) {
             failures.retain(|failure| failure.field != field);

@@ -159,7 +159,7 @@ pub struct Priority {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParentFields {
     #[serde(default)]
     pub summary: String,

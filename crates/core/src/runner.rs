@@ -728,19 +728,6 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::ReadEpic {
-                epoch,
-                key,
-                generation,
-            } => {
-                let result = self.issue_detail(&key).await;
-                self.send(Msg::EpicRead {
-                    epoch,
-                    key,
-                    generation,
-                    result,
-                });
-            }
             Cmd::LoadChildren {
                 epoch,
                 project,

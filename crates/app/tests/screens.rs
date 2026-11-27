@@ -28,11 +28,12 @@ use j4m_core::snapshot::{
 use j4m_core::{Intent, Snapshot};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, NavigationKeys};
+use jira_api::fake::world::ScreenKind;
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 69] = [
+const STATES: [&str; 77] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -102,6 +103,24 @@ const STATES: [&str; 69] = [
     "child-dialog",
     "child-dialog-no-type",
     "child-dialog-browser",
+    "epic-pane-edit",
+    "epic-description-editor",
+    "epic-properties-revealed",
+    "epic-row-saving",
+    "epic-refusal-toast",
+    "epic-screen-stop",
+    "epic-locked-field",
+    "epic-narrow-controls",
+];
+const EDITED_EPICS: [(&str, &str); 8] = [
+    ("epic-pane-edit", "Full screen epic"),
+    ("epic-description-editor", "Intake form v2"),
+    ("epic-properties-revealed", "Full screen epic"),
+    ("epic-row-saving", "Full screen epic"),
+    ("epic-refusal-toast", "Full screen epic"),
+    ("epic-screen-stop", "Chained epic"),
+    ("epic-locked-field", "Cascading epic"),
+    ("epic-narrow-controls", "Full screen epic"),
 ];
 const NAV_STATES: [&str; 8] = [
     "issues-epic-chip",
@@ -387,8 +406,22 @@ fn move_sprint(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn edited_epic(state: &str) -> Option<&'static str> {
+    EDITED_EPICS
+        .iter()
+        .find(|(name, _)| *name == state)
+        .map(|(_, summary)| *summary)
+}
+
 fn epic_world(fake: &FakeJira, state: &str) {
     match state {
+        "epic-screen-stop" => {
+            scenarios::epic_edit_records(fake);
+            fake.screen("In Progress", ScreenKind::RequiredPair);
+        }
+        edit if edited_epic(edit).is_some() => {
+            scenarios::epic_edit_records(fake);
+        }
         "epics-empty-open" | "epics-empty-all" | "epics-empty-new-epic" => {
             fake.with_world(|world| world.remove_project_issues("CASE"));
         }
@@ -472,6 +505,42 @@ fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
     loading.or(sending)
 }
 
+fn edit_epic(rig: &support::Rig, state: &str, summary: &str) -> Option<Held> {
+    let key = epic_named(&rig.handle.latest(), summary);
+    rig.handle.send(Intent::SelectEpic { key: key.clone() });
+    rig.quiet();
+    let held = (state == "epic-row-saving").then(|| rig.hold(Call::EditIssue));
+    if state == "epic-refusal-toast" {
+        rig.jira.refuse_next(Call::EditIssue, 400);
+    }
+    match state {
+        "epic-pane-edit" => rig.handle.send(Intent::StartTitleEdit { key }),
+        "epic-description-editor" => rig.handle.send(Intent::StartContentEdit {
+            key,
+            field: "description".to_owned(),
+        }),
+        "epic-properties-revealed" => rig.handle.send(Intent::ToggleEmptyFields),
+        "epic-row-saving" | "epic-refusal-toast" => {
+            rig.handle.send(Intent::StartTitleEdit { key: key.clone() });
+            rig.quiet();
+            rig.handle.send(Intent::SubmitTitle {
+                key,
+                text: "Full screen epic after review".to_owned(),
+            });
+        }
+        "epic-screen-stop" => {
+            let status_id = first_option(&rig.handle.latest());
+            rig.handle.send(Intent::PickStatus { key, status_id });
+        }
+        "epic-narrow-controls" => rig.handle.send(Intent::OpenLead {
+            lead: Lead::Assignee,
+        }),
+        _ => {}
+    }
+    rig.quiet();
+    held
+}
+
 fn create_child(rig: &support::Rig, state: &str) {
     let (project, summary) = match state {
         "child-dialog-browser" => ("OPS", "Database failover"),
@@ -505,6 +574,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("child-dialog") {
         create_child(rig, state);
         return None;
+    }
+    if let Some(summary) = edited_epic(state) {
+        return edit_epic(rig, state, summary);
     }
     if matches!(state, "epics-empty-all" | "epics-done-loading") {
         let held = (state == "epics-done-loading").then(|| rig.hold(Call::SearchDoneEpics));
@@ -746,12 +818,17 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     let opener = Arc::clone(&rig.opener);
     let width = match state {
         "pane-narrow-back" => 700.0,
-        "epics-toolbar-new-epic" => 860.0,
+        "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
         _ => 1100.0,
+    };
+    let height = if state == "epic-properties-revealed" {
+        1000.0
+    } else {
+        720.0
     };
     let mut shell = None;
     let window = cx
-        .open_window(size(px(width), px(720.0)), |window, app| {
+        .open_window(size(px(width), px(height)), |window, app| {
             let view = app.new(|cx| Shell::new(handle, opener, window, cx));
             shell = Some(view.clone());
             app.new(|cx| Root::new(view, window, cx))
@@ -1311,6 +1388,49 @@ fn epic_navigation_text_and_focus_rings_meet_the_contrast_floors_in_both_themes(
                 3.0,
             ),
             ("navigation error", danger_text(app), ground, 4.5),
+        ]
+    });
+}
+
+#[test]
+fn epic_edit_colours_meet_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ground = theme.background;
+        let panel = theme.popover;
+        vec![
+            ("saving mark on a row", quiet_text(false, app), ground, 4.5),
+            (
+                "saving mark on the selected row",
+                quiet_text(true, app),
+                selected_tint(app),
+                4.5,
+            ),
+            ("saving mark in the pane", theme.foreground, ground, 4.5),
+            ("locked value and its lock", theme.foreground, ground, 4.5),
+            (
+                "key hints, keycaps and the updated line",
+                theme.muted_foreground,
+                ground,
+                4.5,
+            ),
+            (
+                "refusal toast and screen stop",
+                danger_text(app),
+                ground,
+                4.5,
+            ),
+            ("status option text", theme.foreground, ground, 4.5),
+            ("status option boundary", ring_color(app), ground, 3.0),
+            ("picker row text", theme.popover_foreground, panel, 4.5),
+            ("picker detail text", theme.muted_foreground, panel, 4.5),
+            (
+                "highlighted picker row",
+                theme.foreground,
+                theme.accent,
+                4.5,
+            ),
+            ("picker highlight boundary", highlight_ring(app), panel, 3.0),
         ]
     });
 }

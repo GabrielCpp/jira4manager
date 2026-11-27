@@ -1,5 +1,5 @@
 use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
-use j4m_core::snapshot::{EpicBody, MainView, PaneBody, SUMMARY_TARGET, ViewKind};
+use j4m_core::snapshot::{MainView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind};
 
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
@@ -11,11 +11,15 @@ const SWAPS: [(&str, &str); 2] = [
     ("pane-close", "pane-back"),
     ("epic-pane-close", "epic-pane-back"),
 ];
-const PANE_PREFIXES: [&str; 5] = [
+const PANE_PREFIXES: [&str; 9] = [
     "epic-pane",
     "epic-child-",
     "epic-children",
-    "epic-description",
+    "description-",
+    "paragraph-",
+    "prop-",
+    "status-",
+    "empty-fields",
     "pane-",
 ];
 
@@ -56,7 +60,7 @@ pub fn keep_focus<T: 'static>(
     let left_the_pane =
         held.is_some_and(|held| PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)));
     if main.nav.is_some() && (list_covered || left_the_pane) {
-        if main.pane.is_some() {
+        if issue_pane(main).is_some() {
             a11y::focus("pane-header", window, cx);
         } else {
             window.focus(&homes.epic, cx);
@@ -112,14 +116,15 @@ enum Due {
     Origin { id: String, row: String, tries: u8 },
 }
 
-fn failed(main: &MainView) -> bool {
-    let issue = main.pane.as_ref().map(|pane| &pane.body);
-    let epic = main.epic_pane.as_ref().map(|pane| &pane.body);
-    matches!(issue, Some(PaneBody::Failed(_))) || matches!(epic, Some(EpicBody::Failed(_)))
+fn issue_pane(main: &MainView) -> Option<&PaneView> {
+    main.pane.as_ref().filter(|pane| pane.epic_parts.is_none())
 }
 
-fn control(main: &MainView, issue: &'static str, epic: &'static str) -> &'static str {
-    if main.pane.is_some() { issue } else { epic }
+fn failed(main: &MainView) -> bool {
+    matches!(
+        main.pane.as_ref().map(|pane| &pane.body),
+        Some(PaneBody::Failed(_))
+    )
 }
 
 fn issues_project(main: &MainView) -> Option<&str> {
@@ -158,13 +163,13 @@ impl PaneFocus {
             Some(nav) if nav.navigated => {
                 let chosen = held.is_none_or(|held| held.serial != nav.serial);
                 if failed(after) && (chosen || !before.is_some_and(failed)) {
-                    self.due = Some(Due::Control(control(
-                        after,
-                        "pane-retry",
-                        "epic-pane-retry",
-                    )));
+                    self.due = Some(Due::Control("pane-retry"));
                 } else if chosen {
-                    let header = control(after, "pane-header", "epic-pane-header");
+                    let header = if issue_pane(after).is_some() {
+                        "pane-header"
+                    } else {
+                        "epic-pane-header"
+                    };
                     self.due = Some(Due::Control(header));
                 }
             }

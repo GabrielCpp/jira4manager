@@ -928,6 +928,13 @@ pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
 }
 
 #[must_use]
+pub fn saving_mark(row_id: &str, color: Hsla) -> Stateful<Div> {
+    note(&format!("{row_id}-saving"), Role::Status, strings::SAVING)
+        .text_xs()
+        .text_color(color)
+}
+
+#[must_use]
 pub fn project_dot(name: &str, cx: &App) -> Div {
     let theme = cx.theme();
     div()

@@ -1,6 +1,6 @@
 use j4m_core::snapshot::{
-    ChildRowView, ChildrenView, DoneLine, EpicBody, EpicGroupView, EpicPaneView, EpicRowView,
-    EpicsContent, EpicsView, Indicator, ProgressView, Screen, Snapshot, ViewKind,
+    ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
+    EpicsView, Indicator, MainView, PaneBody, PaneView, ProgressView, Screen, Snapshot, ViewKind,
 };
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
@@ -126,14 +126,24 @@ pub fn progress_failure(harness: &CoreHarness) -> Option<String> {
     }
 }
 
-pub fn epic_pane(harness: &CoreHarness) -> EpicPaneView {
-    main_view(harness)
-        .epic_pane
+pub fn opened_epic(main: &MainView) -> Option<&PaneView> {
+    main.pane.as_ref().filter(|pane| pane.epic_parts.is_some())
+}
+
+pub fn epic_pane(harness: &CoreHarness) -> PaneView {
+    opened_epic(&main_view(harness))
+        .cloned()
         .unwrap_or_else(|| panic!("expected an open epic pane"))
 }
 
-pub fn children(harness: &CoreHarness) -> ChildrenView {
+pub fn epic_parts(harness: &CoreHarness) -> EpicParts {
     epic_pane(harness)
+        .epic_parts
+        .unwrap_or_else(|| panic!("expected the epic parts"))
+}
+
+pub fn children(harness: &CoreHarness) -> ChildrenView {
+    epic_parts(harness)
         .children
         .unwrap_or_else(|| panic!("expected a child area"))
 }
@@ -146,7 +156,7 @@ pub fn child_rows(harness: &CoreHarness) -> Vec<ChildRowView> {
 }
 
 pub fn description_shown(harness: &CoreHarness) -> bool {
-    matches!(epic_pane(harness).body, EpicBody::Shown(_))
+    matches!(epic_pane(harness).body, PaneBody::Shown { .. })
 }
 
 pub fn selected_epic(harness: &CoreHarness) -> Option<String> {

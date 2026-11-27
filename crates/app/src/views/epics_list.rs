@@ -15,7 +15,9 @@ use crate::views::list_states::{
 };
 use crate::views::progress_bar::Look;
 use crate::views::{PLUS_ICON, issues_toolbar, progress_bar, send};
-use crate::widgets::{Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, select};
+use crate::widgets::{
+    Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select,
+};
 use crate::{a11y, strings};
 
 const COUNT_WIDTH: f32 = 58.;
@@ -184,6 +186,7 @@ fn render_row(
         .flex_none()
         .text_color(quiet)
         .text_xs();
+    let saving = item.saving.then(|| saving_mark(&id, quiet).flex_none());
     let line = || h_flex().gap_3().items_center();
     let body = match density {
         Density::Full => v_flex().child(
@@ -194,7 +197,8 @@ fn render_row(
                 .child(summary)
                 .child(progress)
                 .child(assignee)
-                .child(age),
+                .child(age)
+                .children(saving),
         ),
         Density::Compact | Density::Narrow => v_flex()
             .gap_1()
@@ -204,7 +208,8 @@ fn render_row(
                     .child(icon)
                     .child(status.flex_1())
                     .child(assignee)
-                    .child(age),
+                    .child(age)
+                    .children(saving),
             )
             .child(line().child(summary).child(progress)),
     };

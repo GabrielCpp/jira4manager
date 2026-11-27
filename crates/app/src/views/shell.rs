@@ -591,6 +591,11 @@ impl Shell {
             }),
             shell: shell.clone(),
             pane: PaneKeys::of(main_of(&self.snapshot)),
+            subject: if self.epic_pane_open() {
+                Subject::Epic
+            } else {
+                Subject::Issue
+            },
             in_main: matches!(self.snapshot.screen, Screen::Main(_)),
             epics: main_of(&self.snapshot)
                 .filter(|main| main.view == ViewKind::Epics)
@@ -733,11 +738,17 @@ impl Shell {
         if focused == self.revealed {
             return;
         }
-        if focused.as_deref().is_some_and(|id| {
-            self.pane_reveal.show(id)
-                || self.properties.reveal.show(id)
-                || self.epics.reveal.show(id)
-        }) {
+        let narrow = epics_screen::narrow_width(window.viewport_size().width);
+        let column = &self.properties.reveal;
+        let reveals = match (self.epic_pane_open(), narrow) {
+            (false, _) => [&self.pane_reveal, column],
+            (true, false) => [column, &self.epics.reveal],
+            (true, true) => [&self.epics.reveal, column],
+        };
+        if focused
+            .as_deref()
+            .is_some_and(|id| reveals.iter().any(|reveal| reveal.show(id)))
+        {
             cx.notify();
         }
         self.revealed = focused;
@@ -1033,7 +1044,7 @@ impl Shell {
                 let mut line = toast(cx).child(text);
                 if let Some(key) = &message.browse {
                     line = line.child(
-                        button("message-open-in-browser", strings::OPEN_IN_BROWSER)
+                        button("message-open-in-browser", &message.browse_label)
                             .height(26.)
                             .on_click(send(
                                 &self.handle,
@@ -1064,7 +1075,10 @@ impl Shell {
 
     fn pane_open(&self) -> bool {
         self.pane().is_some()
-            || main_of(&self.snapshot).is_some_and(|main| main.epic_pane.is_some())
+    }
+
+    fn epic_pane_open(&self) -> bool {
+        self.pane().is_some_and(|pane| pane.epic_parts.is_some())
     }
 
     fn main_area(&self, main: &MainView, window: &Window, cx: &gpui::App) -> Div {
@@ -1248,17 +1262,6 @@ impl Shell {
         if !fills {
             layout = layout.child(self.column(main, narrow, shell, window, cx));
         }
-        if let Some(pane) = &main.epic_pane {
-            let controls = epic_pane::Controls {
-                focus: &self.epics.pane_focus,
-                focused: self.epics.pane_focus.is_focused(window),
-                main_focus: &self.epics.main_focus,
-                main_focused: self.epics.main_focus.is_focused(window),
-                reveal: &self.epics.reveal,
-                back,
-            };
-            layout = layout.child(epic_pane::render(pane, &controls, &self.handle, cx));
-        }
         if let Some(pane) = &main.pane {
             let fields = PaneFields {
                 title: &self.title,
@@ -1268,14 +1271,25 @@ impl Shell {
                 },
                 properties: &self.properties,
             };
-            layout = layout.child(detail_pane::render(
-                pane,
-                &fields,
-                &self.pane_reveal,
-                back,
-                &self.handle,
-                cx,
-            ));
+            layout = layout.child(match &pane.epic_parts {
+                Some(parts) => {
+                    let controls = epic_pane::Controls {
+                        focus: &self.epics.pane_focus,
+                        focused: self.epics.pane_focus.is_focused(window),
+                        main_focus: &self.epics.main_focus,
+                        main_focused: self.epics.main_focus.is_focused(window),
+                        reveal: &self.epics.reveal,
+                        back,
+                        narrow: epics_screen::narrow_width(width),
+                    };
+                    epic_pane::render(pane, parts, &fields, &controls, &self.handle, cx)
+                        .into_any_element()
+                }
+                None => {
+                    detail_pane::render(pane, &fields, &self.pane_reveal, back, &self.handle, cx)
+                        .into_any_element()
+                }
+            });
         }
         if let Some(create) = &main.create {
             let controls = DialogControls {
@@ -1465,7 +1479,6 @@ impl Pasting {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PaneKeys {
     Closed,
-    Epic,
     Unread,
     Shown,
     Listing,
@@ -1475,7 +1488,6 @@ impl PaneKeys {
     fn of(main: Option<&MainView>) -> Self {
         let pane = main.and_then(|main| main.pane.as_ref());
         match pane.map(|pane| &pane.body) {
-            None if main.is_some_and(|main| main.epic_pane.is_some()) => Self::Epic,
             None => Self::Closed,
             Some(PaneBody::Shown { .. }) if property_controls::open_list(pane).is_some() => {
                 Self::Listing
@@ -1484,6 +1496,12 @@ impl PaneKeys {
             Some(_) => Self::Unread,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    Issue,
+    Epic,
 }
 
 #[derive(Clone, Copy)]
@@ -1510,6 +1528,7 @@ struct Keys {
     editor: Option<EditorKeys>,
     shell: WeakEntity<Shell>,
     pane: PaneKeys,
+    subject: Subject,
     in_main: bool,
     epics: Option<EpicKeys>,
     create: Option<CreateView>,
@@ -1594,8 +1613,8 @@ impl Keys {
             cx.stop_propagation();
             return;
         }
-        let issue_open = !matches!(self.pane, PaneKeys::Closed | PaneKeys::Epic);
-        if !epics.nav_open && issue_open && self.press_pane_keys(keystroke, window, cx) {
+        let shown = self.pane != PaneKeys::Closed;
+        if !epics.nav_open && shown && self.press_pane_keys(keystroke, window, cx) {
             return;
         }
         match keystroke.key.as_str() {
@@ -1729,7 +1748,7 @@ impl Keys {
     }
 
     fn press_on_list(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
-        if self.pane == PaneKeys::Epic && self.scroll_epic_pane(keystroke, window, cx) {
+        if self.subject == Subject::Epic && self.scroll_epic_pane(keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1761,7 +1780,9 @@ impl Keys {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> bool {
-        let issue = !matches!(self.pane, PaneKeys::Closed | PaneKeys::Epic);
+        let hidden = (self.subject == Subject::Epic
+            && epics_screen::narrow_width(window.viewport_size().width))
+        .then_some(Lead::Labels);
         match keystroke.key.as_str() {
             "escape" if self.pane == PaneKeys::Listing => {
                 self.handle.send(Intent::ClosePropertyControl);
@@ -1772,8 +1793,8 @@ impl Keys {
                 window.focus(&self.status_focus, cx);
                 cx.stop_propagation();
             }
-            key if issue => {
-                let Some(lead) = lead_for(key) else {
+            key if self.pane != PaneKeys::Closed => {
+                let Some(lead) = lead_for(key).filter(|lead| Some(*lead) != hidden) else {
                     return false;
                 };
                 self.handle.send(Intent::OpenLead { lead });

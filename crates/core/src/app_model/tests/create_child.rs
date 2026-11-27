@@ -6,7 +6,9 @@ use super::create::{
 use super::create_epic::{epics_view, level_one, listing, load_of, rows, typed_epics, types_read};
 use super::{detail, kind, listed, main, select, send, server_error, settled};
 use crate::app_model::{AppModel, Cmd, Gathered, IssuesPage, Msg, NewRow};
-use crate::snapshot::{ChildrenView, Intent, Opens, ProgressView, Screen, Submit, ViewKind};
+use crate::snapshot::{
+    ChildrenView, EpicParts, Intent, Opens, ProgressView, Screen, Submit, ViewKind,
+};
 use crate::state::issues::{ISSUE_CAP, IssueList};
 use crate::test_rows::{create_field, parent_field, row_with};
 
@@ -83,9 +85,8 @@ fn answer_children(
 }
 
 fn answer_epic(model: &mut AppModel, generation: u64) {
-    model.update(Msg::EpicRead {
+    model.update(Msg::IssueRead {
         epoch: model.epoch,
-        key: EPIC.to_owned(),
         generation,
         result: Ok(detail(EPIC, "Checkout")),
     });
@@ -157,8 +158,12 @@ fn pane_open(section: Vec<IssueRow>, capped: bool) -> AppModel {
     model
 }
 
+fn epic_parts(model: &AppModel) -> Option<EpicParts> {
+    main(model).pane.and_then(|pane| pane.epic_parts)
+}
+
 fn section(model: &AppModel) -> ChildrenView {
-    main(model).epic_pane.unwrap().children.unwrap()
+    epic_parts(model).unwrap().children.unwrap()
 }
 
 fn section_keys(model: &AppModel) -> Vec<String> {
@@ -176,7 +181,7 @@ fn section_progress(model: &AppModel) -> Option<ProgressView> {
 }
 
 fn offered(model: &AppModel) -> bool {
-    main(model).epic_pane.is_some_and(|pane| pane.new_child)
+    epic_parts(model).is_some_and(|parts| parts.new_child)
 }
 
 fn progress_of(model: &AppModel, key: &str) -> ProgressView {
@@ -802,7 +807,7 @@ fn open_on_a_child_created_from_a_chip_pane_shows_it_in_the_issues_view() {
 
     assert_eq!(main(&model).view, ViewKind::Issues);
     assert_eq!(main(&model).pane.unwrap().key, CHILD);
-    assert!(main(&model).epic_pane.is_none());
+    assert!(epic_parts(&model).is_none());
 }
 
 #[test]
@@ -837,7 +842,8 @@ fn a_loading_row_still_settles_when_the_row_read_fails() {
             key: EPIC.to_owned(),
         },
     );
-    assert_eq!(main(&model).epic_pane.unwrap().key, EPIC);
+    assert_eq!(main(&model).pane.unwrap().key, EPIC);
+    assert!(epic_parts(&model).is_some());
     assert_eq!(progress_of(&model, EPIC), ProgressView::Loading);
 
     let cmds = row_read(&mut model, Err(server_error()));
@@ -933,7 +939,7 @@ fn open_returns_to_where_the_create_came_from_and_shows_the_child_in_the_pane() 
         assert_eq!(main(&model).view, ViewKind::Epics, "{wander}");
         assert_eq!(epics_view(&model).project_key, "A", "{wander}");
         assert_eq!(main(&model).pane.unwrap().key, CHILD, "{wander}");
-        assert!(main(&model).epic_pane.is_none(), "{wander}");
+        assert!(epic_parts(&model).is_none(), "{wander}");
         assert!(
             cmds.iter()
                 .any(|cmd| matches!(cmd, Cmd::ReadIssue { key, .. } if key == CHILD))

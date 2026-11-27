@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
-use j4m_core::snapshot::{Category, ChildrenView, EpicBody, Indicator, ProgressView, ViewKind};
+use j4m_core::snapshot::{Category, ChildrenView, Indicator, PaneBody, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, epics_open};
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{IssueQuery, JiraError, Scope};
 use support::epics::{
-    child_rows, children, choose_epic, counted, description_shown, epic_keys, epic_pane, progress,
-    refresh, selected_epic, sync, toggle_done,
+    child_rows, children, choose_epic, counted, description_shown, epic_keys, epic_pane,
+    opened_epic, progress, refresh, selected_epic, sync, toggle_done,
 };
 use support::{main_view, requests_to, select_project};
 
@@ -43,15 +43,15 @@ fn choosing_an_epic_opens_it_and_another_replaces_it() {
     choose_epic(&harness, &epics.with_children);
 
     let pane = epic_pane(&harness);
-    assert_eq!(pane.summary.as_deref(), Some("Intake form v3"));
+    assert_eq!(pane.title.as_deref(), Some("Intake form v3"));
     assert_eq!(pane.crumb.project, "Case Platform");
     assert_eq!(pane.crumb.issue_type.as_deref(), Some("Epic"));
     assert!(description_shown(&harness));
     assert_eq!(selected_epic(&harness), Some(epics.with_children.clone()));
     choose_epic(&harness, &epics.to_do);
-    assert_eq!(epic_pane(&harness).summary.as_deref(), Some("Review queue"));
+    assert_eq!(epic_pane(&harness).title.as_deref(), Some("Review queue"));
     assert_eq!(main_view(&harness).view, ViewKind::Epics);
-    assert!(main_view(&harness).pane.is_none());
+    assert_eq!(main_view(&harness).pane, Some(epic_pane(&harness)));
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn closing_the_pane_keeps_the_project_and_the_selection() {
 
     harness.send(Intent::ClosePane);
 
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
     assert_eq!(selected_epic(&harness), Some(epics.to_do));
     assert_eq!(main_view(&harness).header.unwrap().key, "CASE");
 }
@@ -79,7 +79,7 @@ fn collapsing_the_selected_epics_group_clears_the_selection() {
     harness.send(Intent::ToggleGroup { id: group.head.id });
 
     harness.send(Intent::OpenHighlighted);
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
     harness.send(Intent::HighlightNext);
     assert_eq!(
         selected_epic(&harness),
@@ -105,7 +105,7 @@ fn closing_the_pane_over_a_collapsed_group_keeps_the_selection() {
 
     harness.send(Intent::ClosePane);
     harness.send(Intent::OpenHighlighted);
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
     refresh(&harness);
     harness.send(Intent::ToggleGroup { id: group });
 
@@ -151,7 +151,7 @@ fn the_highlight_moves_through_the_rows_and_enter_opens_the_selected_one() {
         harness.send(intent);
     }
     assert_eq!(selected_epic(&harness), Some(keys[1].clone()));
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
 
     harness.send(Intent::OpenHighlighted);
     assert_eq!(epic_pane(&harness).key, keys[1]);
@@ -236,7 +236,9 @@ fn more_than_a_thousand_children_are_capped_with_no_bar() {
         matches!(
             &snapshot.screen,
             j4m_core::snapshot::Screen::Main(main)
-                if main.epic_pane.as_ref().is_some_and(|pane| pane.children != Some(ChildrenView::Loading))
+                if opened_epic(main)
+                    .and_then(|pane| pane.epic_parts.as_ref())
+                    .is_some_and(|parts| parts.children != Some(ChildrenView::Loading))
         )
     });
 
@@ -304,15 +306,12 @@ fn a_failed_epic_read_shows_jiras_message_and_try_again_reads_it() {
     choose_epic(&harness, &epics.with_children);
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("HTTP 404: Issue does not exist.".to_string())
+        PaneBody::Failed("HTTP 404: Issue does not exist.".to_string())
     );
-    assert_eq!(
-        epic_pane(&harness).summary.as_deref(),
-        Some("Intake form v3")
-    );
+    assert_eq!(epic_pane(&harness).title.as_deref(), Some("Intake form v3"));
     assert_eq!(child_rows(&harness).len(), 3);
 
-    harness.send(Intent::RetryEpic);
+    harness.send(Intent::RetryIssue);
 
     assert!(description_shown(&harness));
 }
@@ -329,7 +328,7 @@ fn a_late_pane_answer_does_not_replace_the_next_epic() {
     rows.release();
     harness.settle();
 
-    assert_eq!(epic_pane(&harness).summary.as_deref(), Some("Review queue"));
+    assert_eq!(epic_pane(&harness).title.as_deref(), Some("Review queue"));
     assert_eq!(
         children(&harness),
         ChildrenView::Empty(copy::NO_CHILDREN.to_string())
@@ -398,6 +397,6 @@ fn a_project_switch_closes_the_pane() {
 
     select_project(&harness, "OPS");
 
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
     assert_eq!(selected_epic(&harness), None);
 }

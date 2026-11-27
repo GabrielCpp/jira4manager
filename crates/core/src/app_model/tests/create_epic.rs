@@ -534,10 +534,14 @@ fn open_on_the_toast_shows_the_epic_in_the_pane_before_its_row_is_listed() {
 
     assert!(
         cmds.iter()
-            .any(|cmd| matches!(cmd, Cmd::ReadEpic { key, .. } if key == "A-9"))
+            .any(|cmd| matches!(cmd, Cmd::ReadIssue { key, .. } if key == "A-9"))
     );
     assert_eq!(model.snapshot().message, None);
-    assert_eq!(main(&model).epic_pane.unwrap().key, "A-9");
+    let pane = main(&model).pane.unwrap();
+    assert_eq!(
+        (pane.key.as_str(), pane.epic_parts.is_some()),
+        ("A-9", true)
+    );
 }
 
 #[test]
@@ -564,8 +568,11 @@ fn open_on_the_toast_from_another_projects_issues_selects_the_project_and_shows_
 
     assert_eq!(main(&model).view, ViewKind::Epics);
     assert_eq!(epics_view(&model).project_key, "A");
-    let pane = main(&model).epic_pane.unwrap();
-    assert_eq!(pane.key, "A-9");
+    let pane = main(&model).pane.unwrap();
+    assert_eq!(
+        (pane.key.as_str(), pane.epic_parts.is_some()),
+        ("A-9", true)
+    );
     assert_eq!(
         rows(&model)
             .into_iter()

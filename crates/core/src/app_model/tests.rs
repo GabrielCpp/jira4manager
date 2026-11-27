@@ -24,6 +24,7 @@ mod create_picks;
 mod create_preselect;
 mod create_screen;
 mod create_values;
+mod epic_edit;
 mod filters;
 mod pills;
 mod properties;

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use jira_api::{FieldError, JiraError};
 
+use crate::snapshot::KeyHint;
 use crate::state::groups::Category;
 use crate::state::value_filters::{LabelMode, Pill};
 
@@ -97,6 +98,24 @@ pub const STATUS_LABEL: &str = "Status";
 pub const NO_DESCRIPTION: &str = "No description.";
 pub const DESCRIPTION: &str = "Description";
 pub const OPEN_IN_BROWSER: &str = "Open in browser";
+pub const FINISH_IN_BROWSER: &str = "Finish in the browser";
+pub const KEYS_LABEL: &str = "Keys";
+pub const STATUS_HINT: KeyHint = KeyHint {
+    key: "S",
+    action: "status",
+};
+pub const ASSIGNEE_HINT: KeyHint = KeyHint {
+    key: "A",
+    action: "assignee",
+};
+pub const PRIORITY_HINT: KeyHint = KeyHint {
+    key: "P",
+    action: "priority",
+};
+pub const LABELS_HINT: KeyHint = KeyHint {
+    key: "L",
+    action: "labels",
+};
 pub const EDIT: &str = "Edit";
 pub const ADD: &str = "Add";
 pub const WRITE: &str = "Write";
@@ -197,6 +216,38 @@ pub fn screen_fields(key: &str, status: &str, names: &[&str]) -> String {
         "Jira asks for {} to move {key} to {status}.",
         and_list(names)
     )
+}
+
+#[must_use]
+pub fn epic_screen_fields(key: &str, status: &str, names: &[&str]) -> String {
+    format!(
+        "Jira asks for {} to move {key} to {status}.",
+        names.join(", ")
+    )
+}
+
+#[must_use]
+pub fn epic_change_refused_fields(key: &str, status: &str, names: &[&str], code: u16) -> String {
+    let asked = epic_screen_fields(key, status, names);
+    content_not_saved(key, STATUS_LABEL, &format!("{asked} (HTTP {code})"))
+}
+
+#[must_use]
+pub fn keys_label(hints: &[KeyHint]) -> String {
+    let parts: Vec<String> = hints
+        .iter()
+        .map(|hint| format!("{} {}", hint.key, hint.action))
+        .collect();
+    format!("{KEYS_LABEL}: {}", parts.join(", "))
+}
+
+#[must_use]
+pub fn updated_line(updated: i64, now: i64) -> String {
+    if now.saturating_sub(updated) < 60 {
+        UPDATED_JUST_NOW.to_string()
+    } else {
+        format!("Updated {} ago", age(updated, now))
+    }
 }
 
 #[must_use]

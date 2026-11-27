@@ -233,8 +233,8 @@ fn choosing_an_epic_opens_and_replaces_the_pane(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     open_epic(&mut ui, &epics.with_children);
-    assert_eq!(ui.label("epic-summary"), "Intake form v3");
-    assert_eq!(ui.label("epic-description-empty"), copy::NO_DESCRIPTION);
+    assert_eq!(ui.label("pane-title"), "Intake form v3");
+    assert_eq!(ui.label("description-empty"), copy::NO_DESCRIPTION);
     assert!(ui.label("epic-crumb").ends_with(&epics.with_children));
     for child in &epics.children {
         let node = ui.node(&format!("epic-child-{child}"));
@@ -250,7 +250,7 @@ fn choosing_an_epic_opens_and_replaces_the_pane(cx: &mut TestAppContext) {
 
     open_epic(&mut ui, &epics.childless);
 
-    assert_eq!(ui.label("epic-summary"), "Attachments");
+    assert_eq!(ui.label("pane-title"), "Attachments");
     assert_eq!(ui.label("epic-children-empty"), copy::NO_CHILDREN);
     assert_eq!(ui.label("header-view"), copy::EPICS);
     none(ui.find("issue-pane"));
@@ -289,8 +289,8 @@ fn the_children_section_loads_with_no_bar_and_no_empty_text(cx: &mut TestAppCont
     open_epic(&mut ui, &epics.with_children);
 
     assert_eq!(ui.label("epic-children-loading"), strings::LOADING_CHILDREN);
-    assert_eq!(ui.label("epic-summary"), "Intake form v3");
-    assert!(ui.has("epic-description-empty"));
+    assert_eq!(ui.label("pane-title"), "Intake form v3");
+    assert!(ui.has("description-empty"));
     none(ui.find("epic-children-progress"));
     none(ui.find("epic-children-empty"));
     assert_named(&mut ui);
@@ -330,13 +330,13 @@ fn a_failed_epic_read_offers_try_again(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     fake.refuse_next(Call::ReadIssue, 503);
     open_epic(&mut ui, &epics.with_children);
-    assert_eq!(ui.node("epic-pane-error").role, Role::Alert);
+    assert_eq!(ui.node("pane-error").role, Role::Alert);
     assert_named(&mut ui);
 
-    ui.click("epic-pane-retry");
+    ui.click("pane-retry");
 
-    none(ui.find("epic-pane-error"));
-    assert!(ui.has("epic-description-empty"));
+    none(ui.find("pane-error"));
+    assert!(ui.has("description-empty"));
 }
 
 #[gpui::test]
@@ -674,7 +674,7 @@ fn every_list_and_pane_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestA
         ("epic-list", Role::ListBox),
         ("epic-pane-close", Role::Button),
         ("epic-children", Role::Group),
-        ("epic-summary", Role::Heading),
+        ("pane-title", Role::Heading),
     ] {
         assert_eq!(ui.node(id).role, role, "{id}");
     }
@@ -864,14 +864,14 @@ fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppCo
             assert!(ui.label(banner).contains(LONG_MESSAGE), "{banner}");
             assert_retry_inside(&mut ui, banner, 240., pane.left(), width);
         }
-        for id in ["epic-pane-error", "epic-children-error"] {
+        for id in ["pane-error", "epic-children-error"] {
             assert!(ui.label(id).contains(LONG_MESSAGE), "{id}");
             assert_inside(&mut ui, id, pane.left(), pane.right(), width);
         }
     }
     for width in [860., 390.] {
         ui.resize(width, 2000.);
-        for id in ["epic-pane-error", "epic-children-error"] {
+        for id in ["pane-error", "epic-children-error"] {
             assert_inside(&mut ui, id, gpui::px(0.), gpui::px(width), width);
         }
     }
@@ -1003,6 +1003,7 @@ fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext)
         let key = ui.bounds(&format!("{id}-key"));
         ui.bounds(&format!("{id}-summary")).top() >= key.bottom()
     };
+    ui.resize(860., 800.);
     assert!(!wraps(&mut ui));
     ui.resize(861., 800.);
     assert!(wraps(&mut ui));

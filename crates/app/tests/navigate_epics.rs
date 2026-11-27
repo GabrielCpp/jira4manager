@@ -515,11 +515,11 @@ fn focus_moves_to_the_header_and_stays_through_the_load(cx: &mut TestAppContext)
 
         some(open.ui.find("epic-loading"));
         assert!(open.ui.label("epic-pane-header").ends_with(&epic));
-        none(open.ui.find("epic-summary"));
+        none(open.ui.find("description-heading"));
         none(open.ui.find("epic-children"));
         focus_is(&mut open.ui, "epic-pane-header");
         held.release();
-        open.ui.await_has("epic-summary");
+        open.ui.await_has("description-heading");
         open.ui.settle();
         focus_is(&mut open.ui, "epic-pane-header");
     }
@@ -534,10 +534,10 @@ fn a_failed_read_moves_focus_to_try_again_and_back_to_the_header(cx: &mut TestAp
 
     open.open_epic();
     assert_eq!(
-        open.ui.label("epic-pane-error"),
+        open.ui.label("pane-error"),
         "HTTP 403: The fake refused this call with 403."
     );
-    focus_is(&mut open.ui, "epic-pane-retry");
+    focus_is(&mut open.ui, "pane-retry");
     some(open.ui.rows());
     open.ui.activate("enter");
     focus_is(&mut open.ui, "epic-pane-header");
@@ -759,7 +759,7 @@ fn in_epics_a_childs_pane_takes_the_issue_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn in_issues_an_epic_pane_scrolls_ignores_the_leads_and_closes_on_esc(cx: &mut TestAppContext) {
+fn in_issues_an_epic_pane_scrolls_ignores_the_epic_lead_and_closes_on_esc(cx: &mut TestAppContext) {
     let mut open = open_with(cx, |fake, keys| {
         let epic = &keys.case.with_children;
         for at in 1..=30 {
@@ -773,11 +773,9 @@ fn in_issues_an_epic_pane_scrolls_ignores_the_leads_and_closes_on_esc(cx: &mut T
     open.open_epic();
     let reads = open.ui.read_count();
 
-    for key in ["a", "p", "e", "l", "s"] {
-        open.ui.press(key);
-    }
+    open.ui.press("e");
     shows_epic(&mut open.ui, &epic);
-    none(open.ui.options());
+    none(open.ui.find("prop-list-search"));
     assert_eq!(open.ui.read_count(), reads);
     open.ui.tab_to("epic-pane-main");
     let before = drawn(&mut open.ui, "epic-children-heading").top();

@@ -7,7 +7,8 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ContentView, EmptyLine, PropertiesView, PropertyControl, PropertyRow, Reading, ValueStyle,
+    ContentView, EmptyLine, EpicParts, KeyHint, PropertiesView, PropertyControl, PropertyRow,
+    Reading, ValueStyle,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -206,27 +207,24 @@ fn value_of(
     row: &PropertyRow,
     key: &str,
     expanded: bool,
-    parts: &PropertyControls,
+    (parts, reveal): (&PropertyControls, &Reveal),
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
     let id = row_id(row);
     if row.locked {
-        return parts
-            .reveal
+        return reveal
             .track(format!("{id}-lock"), lock(row, key, handle))
             .into_any_element();
     }
     match &row.control {
-        PropertyControl::Open { message, .. } => parts
-            .reveal
+        PropertyControl::Open { message, .. } => reveal
             .track(
                 input_id(&row.id),
                 input(row, key, message.as_deref(), parts, handle, cx),
             )
             .into_any_element(),
-        PropertyControl::Pick | PropertyControl::Input | PropertyControl::Saving => parts
-            .reveal
+        PropertyControl::Pick | PropertyControl::Input | PropertyControl::Saving => reveal
             .track(value_id(&row.id), pressable(row, key, expanded, handle, cx))
             .into_any_element(),
         PropertyControl::None => match &row.value {
@@ -252,7 +250,7 @@ fn property(
     row: &PropertyRow,
     key: &str,
     expanded: bool,
-    parts: &PropertyControls,
+    drawn_in: (&PropertyControls, &Reveal),
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -273,7 +271,7 @@ fn property(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(value_of(row, key, expanded, parts, handle, cx)),
+                .child(value_of(row, key, expanded, drawn_in, handle, cx)),
         );
     let mut item = region(&row_id(row), &label, Role::ListItem)
         .debug_selector(move || selector)
@@ -301,10 +299,70 @@ fn line(line: &EmptyLine, handle: &Rc<CoreHandle>) -> impl IntoElement {
         .on_click(send(handle, Intent::ToggleEmptyFields))
 }
 
+pub(super) fn row_with_list(
+    row: &PropertyRow,
+    view: &PropertiesView,
+    key: &str,
+    (parts, reveal): (&PropertyControls, &Reveal),
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    let open = view.list.as_deref().filter(|open| open.field == row.id);
+    let item = property(row, key, open.is_some(), (parts, reveal), handle, cx);
+    let Some(open) = open else {
+        return item.into_any_element();
+    };
+    let panel = option_list::panel(
+        open,
+        LIST_PREFIX,
+        &LIST_ACTIONS,
+        &parts.search.state,
+        &parts.list_scroll.handle,
+        handle,
+        cx,
+    );
+    let with_list = v_flex()
+        .child(item)
+        .child(reveal.track(option_list::search_id(LIST_PREFIX), panel));
+    parts
+        .search
+        .leave_on_press_outside(with_list, send(handle, Intent::ClosePropertyControl))
+        .into_any_element()
+}
+
+fn keys(hints: &[KeyHint], cx: &App) -> Stateful<Div> {
+    let mut line = region("pane-key-hints", &copy::keys_label(hints), Role::Label)
+        .debug_selector(|| "pane-key-hints".to_owned())
+        .flex()
+        .flex_wrap()
+        .gap_x_3()
+        .gap_y_1()
+        .mt_4()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground);
+    for hint in hints {
+        line = line.child(
+            h_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .px_1()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded_sm()
+                        .child(hint.key),
+                )
+                .child(hint.action),
+        );
+    }
+    line
+}
+
 pub fn properties(
     view: &PropertiesView,
     key: &str,
     parts: &PropertyControls,
+    epic: Option<&EpicParts>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -316,32 +374,8 @@ pub fn properties(
             list = list.child(divider(cx));
             divided = true;
         }
-        let open = view.list.as_deref().filter(|open| open.field == row.id);
-        let item = property(row, key, open.is_some(), parts, handle, cx);
-        list =
-            match open {
-                Some(open) => {
-                    let panel = option_list::panel(
-                        open,
-                        LIST_PREFIX,
-                        &LIST_ACTIONS,
-                        &parts.search.state,
-                        &parts.list_scroll.handle,
-                        handle,
-                        cx,
-                    );
-                    let with_list = v_flex().child(item).child(
-                        parts
-                            .reveal
-                            .track(option_list::search_id(LIST_PREFIX), panel),
-                    );
-                    list.child(parts.search.leave_on_press_outside(
-                        with_list,
-                        send(handle, Intent::ClosePropertyControl),
-                    ))
-                }
-                None => list.child(item),
-            };
+        let drawn_in = (parts, &parts.reveal);
+        list = list.child(row_with_list(row, view, key, drawn_in, handle, cx));
     }
     if let Some(empty) = &view.line {
         if !divided {
@@ -349,7 +383,21 @@ pub fn properties(
         }
         list = list.child(line(empty, handle));
     }
-    list
+    let updated = epic.and_then(|epic| epic.updated.as_ref()).map(|text| {
+        v_flex().child(divider(cx)).child(
+            note("pane-updated", Role::Label, text)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground),
+        )
+    });
+    let hints = epic
+        .filter(|epic| !epic.hints.is_empty())
+        .map(|epic| keys(&epic.hints, cx));
+    v_flex()
+        .text_sm()
+        .child(list)
+        .children(updated)
+        .children(hints)
 }
 
 pub fn paragraphs(

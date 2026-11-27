@@ -1,7 +1,10 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crate::copy::{CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, MOVE_TOAST_TIME};
+use crate::copy::{
+    CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, FINISH_IN_BROWSER, MOVE_TOAST_TIME,
+    OPEN_IN_BROWSER, SAVE_FAILURE_TIME,
+};
 use crate::snapshot::{MessageKind, MessageView, Opens};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub struct Toast {
     view: MessageView,
     class: ToastClass,
     duration: Duration,
+    finishes: bool,
+    about: Option<String>,
 }
 
 impl Toast {
@@ -30,11 +35,14 @@ impl Toast {
                 text: text.into(),
                 kind,
                 browse: None,
+                browse_label: String::new(),
                 dismiss: false,
                 open: None,
             },
             class,
             duration,
+            finishes: false,
+            about: None,
         }
     }
 
@@ -42,8 +50,24 @@ impl Toast {
     pub fn browse(text: impl Into<String>, key: &str) -> Self {
         let mut toast = Self::plain(text, MessageKind::Failure);
         toast.view.browse = Some(key.to_owned());
+        OPEN_IN_BROWSER.clone_into(&mut toast.view.browse_label);
         toast.view.dismiss = true;
         toast
+    }
+
+    #[must_use]
+    pub fn finish(text: impl Into<String>, key: &str) -> Self {
+        let mut toast = Self::browse(text, key);
+        FINISH_IN_BROWSER.clone_into(&mut toast.view.browse_label);
+        toast.duration = SAVE_FAILURE_TIME;
+        toast.finishes = true;
+        toast
+    }
+
+    #[must_use]
+    pub fn about(mut self, key: &str) -> Self {
+        self.about = Some(key.to_owned());
+        self
     }
 
     #[must_use]
@@ -138,6 +162,27 @@ impl Messages {
     pub fn dismiss(&mut self) -> Option<Timer> {
         self.current.as_ref()?;
         self.advance()
+    }
+
+    pub fn dismiss_finish(&mut self, key: &str) -> Option<Timer> {
+        self.drop_where(|toast| toast.finishes && toast.view.browse.as_deref() == Some(key))
+    }
+
+    pub fn dismiss_finish_except(&mut self, key: &str) -> Option<Timer> {
+        self.drop_where(|toast| toast.finishes && toast.view.browse.as_deref() != Some(key))
+    }
+
+    pub fn dismiss_about(&mut self, key: &str) -> Option<Timer> {
+        self.drop_where(|toast| toast.about.as_deref() == Some(key))
+    }
+
+    fn drop_where(&mut self, dropped: impl Fn(&Toast) -> bool) -> Option<Timer> {
+        self.waiting.retain(|toast| !dropped(toast));
+        if self.current.as_ref().is_some_and(dropped) {
+            self.advance()
+        } else {
+            None
+        }
     }
 
     pub fn clear(&mut self) {
@@ -279,6 +324,67 @@ mod tests {
         );
         assert_eq!(messages.expire(fifth), None);
         assert_eq!(shown(&messages), None);
+    }
+
+    #[test]
+    fn a_finish_toast_offers_finish_in_the_browser_for_four_seconds() {
+        let mut messages = Messages::default();
+
+        let (_, duration) = messages.post(Toast::finish("blocked", "CASE-3")).unwrap();
+
+        let view = messages.view().unwrap();
+        assert_eq!(view.browse.as_deref(), Some("CASE-3"));
+        assert_eq!(view.browse_label, "Finish in the browser");
+        assert!(view.dismiss);
+        assert_eq!(view.kind, MessageKind::Failure);
+        assert_eq!(duration, Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_finish_toast_goes_when_its_issue_opens_the_browser_or_another_epic_opens() {
+        for (leaves, drops) in [
+            ((true, "CASE-3"), true),
+            ((true, "CASE-4"), false),
+            ((false, "CASE-3"), false),
+            ((false, "CASE-4"), true),
+        ] {
+            let (opened_browser, key) = leaves;
+            let mut messages = Messages::default();
+            messages.post(Toast::finish("blocked", "CASE-3"));
+            messages.post(failure("next"));
+
+            if opened_browser {
+                messages.dismiss_finish(key);
+            } else {
+                messages.dismiss_finish_except(key);
+            }
+
+            let expected = if drops { "next" } else { "blocked" };
+            assert_eq!(shown(&messages).as_deref(), Some(expected), "{leaves:?}");
+        }
+        let mut messages = Messages::default();
+        messages.post(Toast::browse("an issue's", "CASE-3"));
+        messages.dismiss_finish_except("CASE-9");
+        assert_eq!(shown(&messages).as_deref(), Some("an issue's"));
+    }
+
+    #[test]
+    fn a_later_success_drops_the_shown_and_waiting_toasts_about_that_issue_alone() {
+        let mut messages = Messages::default();
+        let (first, _) = messages.post(failure("a one").about("CASE-3")).unwrap();
+        messages.post(failure("b").about("CASE-4"));
+        messages.post(failure("a two").about("CASE-3"));
+        messages.post(Toast::finish("a stop", "CASE-3"));
+
+        let (second, _) = messages.dismiss_about("CASE-3").unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(shown(&messages).as_deref(), Some("b"));
+        assert_eq!(messages.expire(first), None);
+        messages.expire(second);
+        assert_eq!(shown(&messages).as_deref(), Some("a stop"));
+        assert_eq!(messages.dismiss_about("CASE-3"), None);
+        assert_eq!(shown(&messages).as_deref(), Some("a stop"));
     }
 
     #[test]

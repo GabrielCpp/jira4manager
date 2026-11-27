@@ -212,7 +212,7 @@ impl AppModel {
             return Vec::new();
         };
         self.restore_content(key, field, &save, &reason);
-        self.save_failed(copy::content_not_saved(key, &save.name, &reason))
+        self.save_failed(key, copy::content_not_saved(key, &save.name, &reason))
     }
 
     fn restore_content(&mut self, key: &str, field: &str, save: &ContentSave, reason: &str) {
@@ -269,9 +269,9 @@ impl AppModel {
             Ok(mut read) => read.fields.remove(field).filter(|doc| *doc != Value::Null),
             Err(_) => save.pending,
         };
-        let updated = format_jira_time(save.confirmed_at.unwrap_or(self.now));
+        let updated = save.confirmed_at.unwrap_or(self.now);
         let patch = RowPatch {
-            updated: Some(updated),
+            updated: Some(format_jira_time(updated)),
             ..RowPatch::default()
         };
         self.keep(key, patch);
@@ -300,7 +300,9 @@ impl AppModel {
             pane.reveal &= stays_revealed;
         }
         self.settle_left(key);
-        self.reread_epics_after(key, field)
+        let mut cmds = self.write_confirmed(key, updated);
+        cmds.extend(self.reread_epics_after(key, field));
+        cmds
     }
 
     pub(super) fn content_view(&self, pane: &Pane, content: &Content) -> ContentView {
@@ -374,7 +376,8 @@ impl AppModel {
         paragraphs
             .iter()
             .filter(|content| {
-                pane.reveal
+                pane.is_epic()
+                    || pane.reveal
                     || !content.is_empty_paragraph()
                     || pane
                         .editor

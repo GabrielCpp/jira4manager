@@ -20,6 +20,7 @@ pub const LOADING_PROJECTS: &str = "Loading projects";
 pub const TRY_AGAIN: &str = "Try again";
 pub const RETRY: &str = "Retry";
 pub const SAVING: &str = "Saving";
+pub const SAVING_TO_JIRA: &str = "Saving to Jira…";
 pub const LOADING_ISSUE: &str = "Loading the issue";
 pub const CLOSE: &str = "Close";
 pub const CLOSE_TIP: &str = "Close (Esc)";

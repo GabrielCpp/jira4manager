@@ -7,16 +7,21 @@ use crate::views::header::MENU_ID;
 use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
 use crate::views::{epics_list, issues_list, sidebar};
 
-pub const NARROW_MAX: f32 = 860.;
+const NARROW_MAX: f32 = 860.;
 const LINE_STEP: f32 = 40.;
 #[must_use]
+pub fn narrow_width(width: Pixels) -> bool {
+    width <= px(NARROW_MAX)
+}
+
+#[must_use]
 pub fn is_narrow(main: &MainView, width: Pixels) -> bool {
-    main.view == ViewKind::Epics && width <= px(NARROW_MAX)
+    main.view == ViewKind::Epics && narrow_width(width)
 }
 
 #[must_use]
 pub fn pane_fills(main: &MainView, width: Pixels) -> bool {
-    width <= px(NARROW_MAX)
+    narrow_width(width)
         && main
             .nav
             .as_ref()
@@ -130,7 +135,8 @@ impl EpicsScreen {
         held: Option<String>,
     ) {
         let pane_key = after
-            .and_then(|main| main.epic_pane.as_ref())
+            .and_then(|main| main.pane.as_ref())
+            .filter(|pane| pane.epic_parts.is_some())
             .map(|pane| pane.key.clone());
         if pane_key != self.pane_key {
             self.reveal.scroll.set_offset(point(px(0.), px(0.)));

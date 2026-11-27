@@ -1,11 +1,11 @@
-use jira_api::{IssueRow, JiraError};
+use jira_api::{IssueRow, JiraError, Status};
 
-use super::{AppModel, Cmd, Place, STATUS_ID};
+use super::{AppModel, Cmd, Place, STATUS_ID, timer};
 use crate::copy::{self, Messages};
 use crate::snapshot::{EpicChip, NavView, ViewKind};
 use crate::state::content::SaveKey;
 use crate::state::detail::{Crumb, Loaded, PARENT_ID, Pane, ReadState};
-use crate::state::epics::{Children, EpicPane, PaneRead};
+use crate::state::epics::{Children, EpicPane};
 use crate::state::issues::read_as;
 use crate::state::left_saves::LeftFailure;
 use crate::state::navigation::{Navigation, Start, project_of};
@@ -72,9 +72,9 @@ impl AppModel {
     }
 
     fn navigate_to_epic(&mut self, epic: &str, start: Start) -> Vec<Cmd> {
-        if self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic) {
+        if self.pane_shows(epic) {
             self.set_nav(start, true);
-            let mut cmds = self.retry_epic();
+            let mut cmds = self.retry_issue();
             cmds.extend(self.retry_epic_children());
             return cmds;
         }
@@ -117,6 +117,23 @@ impl AppModel {
         navigated: bool,
     ) -> Vec<Cmd> {
         let mut cmds = self.clear_detail();
+        let issue_type = row
+            .and_then(|row| row.fields.issuetype.as_ref())
+            .map(|kind| kind.name.clone());
+        let status = row.map(|row| row.fields.status.clone()).unwrap_or_default();
+        let generation = self.new_pane(key, issue_type, None, status);
+        self.set_nav(start, navigated);
+        cmds.extend(self.pane_reads(key, generation));
+        cmds
+    }
+
+    fn new_pane(
+        &mut self,
+        key: &str,
+        issue_type: Option<String>,
+        title: Option<String>,
+        status: Status,
+    ) -> u64 {
         let generation = self.next_generation();
         self.pane = Some(Pane {
             editor: None,
@@ -129,21 +146,23 @@ impl AppModel {
             key: key.to_owned(),
             crumb: Crumb {
                 project: self.selected_project_name(),
-                issue_type: row
-                    .and_then(|row| row.fields.issuetype.as_ref())
-                    .map(|kind| kind.name.clone()),
+                issue_type,
             },
-            title: None,
-            status: row.map(|row| row.fields.status.clone()).unwrap_or_default(),
+            title,
+            status,
             generation,
             read: ReadState::Loading,
             reveal: false,
             status_confirmed: false,
+            updated: None,
             picker: PickerState::Loading,
             retitle: PaneTitle::default(),
         });
-        self.set_nav(start, navigated);
-        cmds.extend([
+        generation
+    }
+
+    fn pane_reads(&self, key: &str, generation: u64) -> [Cmd; 2] {
+        [
             Cmd::ReadIssue {
                 epoch: self.epoch,
                 key: key.to_owned(),
@@ -154,8 +173,7 @@ impl AppModel {
                 key: key.to_owned(),
                 generation,
             },
-        ]);
-        cmds
+        ]
     }
 
     pub(super) fn open_epic_pane(
@@ -166,18 +184,21 @@ impl AppModel {
         navigated: bool,
     ) -> Vec<Cmd> {
         let mut cmds = self.clear_detail();
-        let generation = self.next_generation();
+        cmds.extend(timer(self.messages.dismiss_finish_except(key)));
+        let status = self
+            .held_epic(key)
+            .map(|row| row.fields.status.clone())
+            .unwrap_or_default();
+        let generation = self.new_pane(key, None, summary, status);
         self.epic_pane = Some(EpicPane {
             key: key.to_owned(),
             generation,
-            summary,
-            read: PaneRead::Loading,
             children: Children::Loading,
             rereading: false,
             held: Vec::new(),
         });
         self.set_nav(start, navigated);
-        cmds.push(self.read_epic(key.to_owned(), generation));
+        cmds.extend(self.pane_reads(key, generation));
         cmds.extend(self.load_children(key.to_owned(), generation));
         cmds
     }
@@ -210,12 +231,18 @@ impl AppModel {
             Some(save) => read_as(&save.pending),
             None => loaded.parent.clone(),
         }?;
+        let pending = self.title_saves.get(&parent.key);
         Some(EpicChip {
-            summary: parent
-                .fields
-                .as_ref()
-                .map(|fields| fields.summary.clone())
-                .unwrap_or_default(),
+            summary: pending.map_or_else(
+                || {
+                    parent
+                        .fields
+                        .as_ref()
+                        .map(|fields| fields.summary.clone())
+                        .unwrap_or_default()
+                },
+                |save| save.pending.clone(),
+            ),
             opens: self.in_selected_project(&parent.key),
             key: parent.key,
         })
@@ -261,7 +288,32 @@ impl AppModel {
         self.left.settle(key, saving);
     }
 
+    pub(super) fn is_epic(&self, key: &str) -> bool {
+        self.pane_shows(key)
+            || self
+                .epic_memories
+                .values()
+                .any(|memory| memory.held_row(key).is_some())
+    }
+
+    pub(super) fn write_confirmed(&mut self, key: &str, updated: i64) -> Vec<Cmd> {
+        if let Some(pane) = self.pane_on(key) {
+            pane.updated = Some(updated);
+        }
+        if !self.is_epic(key) {
+            return Vec::new();
+        }
+        if let Some(pane) = self.pane_on(key) {
+            pane.failures.clear();
+        }
+        self.left.forget(key);
+        timer(self.messages.dismiss_about(key))
+    }
+
     pub(super) fn reread_epics_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {
+        if self.is_epic(key) {
+            return Vec::new();
+        }
         let mut cmds = if field == STATUS_ID || field == PARENT_ID {
             self.recount_epics()
         } else {

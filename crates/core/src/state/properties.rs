@@ -129,6 +129,10 @@ impl Screen {
         split
     }
 
+    pub fn drop_lead(&mut self, lead: Lead) {
+        self.leading.retain(|(held, _)| *held != lead);
+    }
+
     #[must_use]
     pub fn read(detail: &IssueDetail) -> Self {
         let mut found: Vec<(Lead, Entry)> = Vec::new();

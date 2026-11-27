@@ -361,6 +361,7 @@ fn the_signed_in_confirmation_shows_for_2_6_seconds() {
         text: copy::signed_in(SITE_HOST, "Ana Ruiz"),
         kind: MessageKind::Confirmation,
         browse: None,
+        browse_label: String::new(),
         dismiss: false,
         open: None,
     });

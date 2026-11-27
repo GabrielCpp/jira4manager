@@ -1,14 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
 use j4m_core::snapshot::{
-    ChildrenView, EpicBody, NavView, PaneBody, PickerView, ProgressView, TitleControl, ViewKind,
+    ChildrenView, NavView, PaneBody, PickerView, ProgressView, TitleControl, ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, navigation_open};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{NavigationKeys, NavigationProject};
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::epics::{child_rows, children, choose_epic, epic_pane, progress, selected_epic, show};
+use support::epics::{
+    child_rows, children, choose_epic, epic_pane, opened_epic, progress, selected_epic, show,
+};
 use support::property::{choose, done, list_labels, named, open_field, text};
 use support::{
     IN_PROGRESS, current_projects, issues_view, main_view, message_text, pane_view, pick_status,
@@ -87,7 +89,7 @@ fn nav(harness: &CoreHarness) -> NavView {
 
 fn assert_closed(harness: &CoreHarness) {
     let main = main_view(harness);
-    assert_eq!((main.pane, main.epic_pane, main.nav), (None, None, None));
+    assert_eq!((main.pane, main.nav), (None, None));
 }
 
 fn read_targets(fake: &FakeJira, call: Call) -> Vec<String> {
@@ -152,8 +154,8 @@ fn a_row_chip_opens_its_epic_and_reads_no_row() {
     let pane = epic_pane(harness);
     assert_eq!(pane.crumb.key, walk.epic());
     assert_eq!(pane.crumb.project, "Case Platform");
-    assert_eq!(pane.summary.as_deref(), Some("Intake form v3"));
-    assert!(matches!(pane.body, EpicBody::Shown(_)));
+    assert_eq!(pane.title.as_deref(), Some("Intake form v3"));
+    assert!(matches!(pane.body, PaneBody::Shown { .. }));
     let mut expected = walk.case().children.clone();
     expected.sort();
     assert_eq!(child_keys(harness), expected);
@@ -259,7 +261,7 @@ fn a_child_row_opens_the_child_whose_chip_leads_back() {
         (chip.key, chip.summary.as_str(), chip.opens),
         (walk.epic(), "Intake form v3", true)
     );
-    assert_eq!(main_view(harness).epic_pane, None);
+    assert_eq!(opened_epic(&main_view(harness)), None);
     assert_eq!(walk.fake.requests().len(), 2);
     for call in [Call::ReadIssue, Call::Transitions] {
         assert_eq!(
@@ -371,7 +373,7 @@ fn a_row_opened_pane_has_not_navigated_and_a_row_ends_a_navigation() {
     let nav = nav(&walk.harness);
     assert_eq!((nav.navigated, nav.serial), (false, 0));
     assert_eq!(nav.origin_id, format!("issue-{}", walk.case().no_epic));
-    assert_eq!(main_view(&walk.harness).epic_pane, None);
+    assert_eq!(opened_epic(&main_view(&walk.harness)), None);
 }
 
 #[test]
@@ -383,7 +385,7 @@ fn in_issues_the_highlight_keys_open_the_next_row_over_an_epic() {
 
     let shown = pane_view(&walk.harness).key;
     assert_eq!(nav(&walk.harness).origin_id, format!("issue-{shown}"));
-    assert_eq!(main_view(&walk.harness).epic_pane, None);
+    assert_eq!(opened_epic(&main_view(&walk.harness)), None);
 }
 
 #[test]
@@ -396,7 +398,6 @@ fn in_epics_the_selected_row_opens_its_epic_over_a_child() {
     choose_epic(&walk.harness, &walk.epic());
 
     assert_eq!(epic_pane(&walk.harness).crumb.key, walk.epic());
-    assert_eq!(main_view(&walk.harness).pane, None);
     assert!(!nav(&walk.harness).navigated);
 
     open_child(&walk.harness, &walk.child());
@@ -465,16 +466,13 @@ fn a_navigated_load_shows_nothing_of_the_issue_before_it() {
 
     let pane = epic_pane(harness);
     assert_eq!(pane.crumb.key, walk.epic());
-    assert_eq!(pane.body, EpicBody::Loading);
-    assert_eq!((pane.summary, pane.children), (None, None));
-    assert_eq!(main_view(harness).pane, None);
+    assert_eq!(pane.body, PaneBody::Loading);
+    assert_eq!(pane.title, None);
+    assert_eq!(pane.epic_parts.unwrap().children, None);
 
     held.release();
-    harness.settle_until(|_| matches!(epic_pane(harness).body, EpicBody::Shown(_)));
-    assert_eq!(
-        epic_pane(harness).summary.as_deref(),
-        Some("Intake form v3")
-    );
+    harness.settle_until(|_| matches!(epic_pane(harness).body, PaneBody::Shown { .. }));
+    assert_eq!(epic_pane(harness).title.as_deref(), Some("Intake form v3"));
     assert!(matches!(children(harness), ChildrenView::Listed { .. }));
 
     let held = walk.fake.hold_on(Call::ReadIssue, &walk.child());
@@ -499,13 +497,14 @@ fn a_refused_or_forgotten_epic_shows_jiras_line_until_a_retry() {
     let mut serial = nav(harness).serial;
     for attempt in 0..3 {
         let pane = epic_pane(harness);
-        assert_eq!(pane.body, EpicBody::Failed(line.clone()), "{attempt}");
-        assert_eq!((pane.summary, pane.children), (None, None));
-        harness.send(Intent::RetryEpic);
+        assert_eq!(pane.body, PaneBody::Failed(line.clone()), "{attempt}");
+        assert_eq!(pane.title, None);
+        assert_eq!(pane.epic_parts.unwrap().children, None);
+        harness.send(Intent::RetryIssue);
         assert!(nav(harness).serial > serial);
         serial = nav(harness).serial;
     }
-    assert!(matches!(epic_pane(harness).body, EpicBody::Shown(_)));
+    assert!(matches!(epic_pane(harness).body, PaneBody::Shown { .. }));
 
     let done = walk.case().done_epic.clone();
     let listed = issues_view(harness);
@@ -514,9 +513,9 @@ fn a_refused_or_forgotten_epic_shows_jiras_line_until_a_retry() {
     for _ in 0..2 {
         assert_eq!(
             epic_pane(harness).body,
-            EpicBody::Failed(format!("HTTP 404: {MISSING}"))
+            PaneBody::Failed(format!("HTTP 404: {MISSING}"))
         );
-        harness.send(Intent::RetryEpic);
+        harness.send(Intent::RetryIssue);
     }
     assert_eq!(issues_view(harness), listed);
 }
@@ -582,11 +581,11 @@ fn the_second_choice_wins_whichever_answer_comes_first() {
             held.release();
             harness.settle();
         }
-        harness.settle_until(|_| matches!(epic_pane(harness).body, EpicBody::Shown(_)));
+        harness.settle_until(|_| matches!(epic_pane(harness).body, PaneBody::Shown { .. }));
 
         let pane = epic_pane(harness);
         assert_eq!(pane.crumb.key, other);
-        assert_eq!(pane.summary.as_deref(), Some("Fax retirement"));
+        assert_eq!(pane.title.as_deref(), Some("Fax retirement"));
         assert_eq!(child_keys(harness), [walk.case().done_epic_child.clone()]);
         assert_eq!(nav(harness).serial, serial);
     }
@@ -917,7 +916,7 @@ fn a_walk_through_navigation_sends_reads_of_the_selected_project_alone() {
         scenarios::refuse_epic_read(&walk.fake, &keys.with_children, 500, 1);
 
         row_chip(harness, &keys.children[0], &keys.with_children);
-        harness.send(Intent::RetryEpic);
+        harness.send(Intent::RetryIssue);
         open_child(harness, &keys.children[0]);
         header_chip(harness);
         harness.send(Intent::ClosePane);

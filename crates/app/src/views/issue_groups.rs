@@ -13,7 +13,7 @@ use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{
-    self, avatar, button, chip_button, header, note, quiet_text, region, row, tip,
+    self, avatar, button, chip_button, header, note, quiet_text, region, row, saving_mark, tip,
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
@@ -306,11 +306,7 @@ fn render_row(
                 ),
         );
     if item.saving {
-        line = line.child(
-            note(&format!("{id}-saving"), Role::Status, strings::SAVING)
-                .text_xs()
-                .text_color(quiet),
-        );
+        line = line.child(saving_mark(&id, quiet));
     }
     line
 }

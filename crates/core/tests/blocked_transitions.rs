@@ -37,6 +37,7 @@ fn screen_message(key: &str, status: &str, names: &[&str]) -> MessageView {
         text: copy::screen_fields(key, status, names),
         kind: MessageKind::Failure,
         browse: Some(key.to_string()),
+        browse_label: copy::OPEN_IN_BROWSER.to_string(),
         dismiss: true,
         open: None,
     }

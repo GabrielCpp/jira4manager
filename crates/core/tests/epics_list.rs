@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use j4m_core::snapshot::{
-    Category, ChildrenView, DoneLine, EpicBody, EpicsContent, Indicator, ProgressView, Screen,
+    Category, ChildrenView, DoneLine, EpicsContent, Indicator, PaneBody, ProgressView, Screen,
     ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
@@ -11,8 +11,8 @@ use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use support::epics::{
     await_listed, await_progress_queries, content, count_text, counted, done_line, epic_keys,
-    epic_pane, epic_row, groups, progress, progress_failure, refresh, show, sorted_epic_keys, sync,
-    toggle_done,
+    epic_pane, epic_parts, epic_row, groups, opened_epic, progress, progress_failure, refresh,
+    show, sorted_epic_keys, sync, toggle_done,
 };
 use support::{
     issues_view, main_view, requests_to, row_keys, select_project, sign_in_view, toolbar_view,
@@ -158,7 +158,7 @@ fn a_type_withheld_before_a_refresh_clears_the_rows_and_the_pane() {
     refresh(&harness);
 
     assert_eq!(content(&harness), EpicsContent::NoType);
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
 }
 
 #[test]
@@ -671,7 +671,7 @@ fn leaving_epics_clears_the_selection_and_the_pane() {
     show(&harness, ViewKind::Issues);
     show(&harness, ViewKind::Epics);
 
-    assert!(main_view(&harness).epic_pane.is_none());
+    assert!(opened_epic(&main_view(&harness)).is_none());
     assert_eq!(support::epics::selected_epic(&harness), None);
 }
 
@@ -712,12 +712,12 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
     fake.fail_next(Call::ReadIssue, refused());
     harness.send(Intent::SelectEpic { key: epics.to_do });
     assert_eq!(
-        epic_pane(&harness).children,
+        epic_parts(&harness).children,
         Some(ChildrenView::Failed(line.to_string()))
     );
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("HTTP 400: No access for [token hidden].".to_string())
+        PaneBody::Failed("HTTP 400: No access for [token hidden].".to_string())
     );
 
     fake.fail_next(
@@ -728,11 +728,11 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
             fields: Vec::new(),
         },
     );
-    harness.send(Intent::RetryEpic);
+    harness.send(Intent::RetryIssue);
     harness.settle();
     assert_eq!(
         epic_pane(&harness).body,
-        EpicBody::Failed("HTTP 429: Slow down, [token hidden].".to_string())
+        PaneBody::Failed("HTTP 429: Slow down, [token hidden].".to_string())
     );
 }
 
@@ -758,7 +758,7 @@ fn an_error_that_echoes_the_token_never_shows_it() {
     assert!(matches!(done_line(&harness), DoneLine::Failed(_)));
     assert!(progress_failure(&harness).is_some());
     assert!(matches!(
-        epic_pane(&harness).children,
+        epic_parts(&harness).children,
         Some(ChildrenView::Failed(_))
     ));
     assert!(!shown.contains(TEST_TOKEN), "{shown}");

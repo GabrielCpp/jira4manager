@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, ParentRef};
@@ -300,11 +301,10 @@ fn pill_view(
     }
 }
 
-pub(super) fn pills_view(memory: &ProjectMemory, filters: &Filters) -> Vec<PillView> {
-    let rows: Vec<&IssueRow> = scoped_rows(memory).collect();
+fn pills_over(rows: &[&IssueRow], memory: &ProjectMemory, filters: &Filters) -> Vec<PillView> {
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, filters, &rows, &memory.epics, true))
+        .map(|&pill| pill_view(pill, filters, rows, &memory.epics, true))
         .collect()
 }
 
@@ -317,6 +317,28 @@ pub(super) fn idle_pills(filters: &Filters) -> Vec<PillView> {
 }
 
 impl AppModel {
+    pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
+        let rows = self.pill_rows(memory);
+        let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
+        pills_over(&rows, memory, &self.filters)
+    }
+
+    fn pill_rows<'a>(&self, memory: &'a ProjectMemory) -> Vec<Cow<'a, IssueRow>> {
+        scoped_rows(memory)
+            .map(|row| self.with_shown_parent(row))
+            .collect()
+    }
+
+    fn with_shown_parent<'a>(&self, row: &'a IssueRow) -> Cow<'a, IssueRow> {
+        let shown = self.shown_row(row);
+        if shown.fields.parent == row.fields.parent {
+            return Cow::Borrowed(row);
+        }
+        let mut placed = row.clone();
+        placed.fields.parent.clone_from(&shown.fields.parent);
+        Cow::Owned(placed)
+    }
+
     fn pills_ready(&self) -> bool {
         self.place == Place::Main && self.shown_memory().is_some()
     }
@@ -328,7 +350,7 @@ impl AppModel {
     fn pill_key(&self, pill: Pill, token: &str) -> Option<ValueKey> {
         let (_, memory) = self.shown_memory()?;
         options(
-            scoped_rows(memory),
+            self.pill_rows(memory).iter().map(Cow::as_ref),
             &memory.epics,
             &self.filters.values,
             pill,
@@ -344,7 +366,7 @@ impl AppModel {
             return Vec::new();
         };
         let listed = options(
-            scoped_rows(memory),
+            self.pill_rows(memory).iter().map(Cow::as_ref),
             &memory.epics,
             &self.filters.values,
             pill,
@@ -385,7 +407,7 @@ impl AppModel {
         let read = |rows: &mut dyn Iterator<Item = &IssueRow>| {
             let mut found: HashMap<String, EpicGroup> = HashMap::new();
             for row in rows {
-                if let Some(parent) = &row.fields.parent
+                if let Some(parent) = &self.with_shown_parent(row).fields.parent
                     && ticked.contains(&parent.key.as_str())
                     && let Some(group) = EpicGroup::read(parent)
                 {

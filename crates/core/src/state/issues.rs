@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, IssueType, Myself, ParentRef, Priority, Scope, Status};
+use jira_api::{IssueRow, IssueType, Myself, ParentFields, ParentRef, Priority, Scope, Status};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -65,6 +65,15 @@ impl IssueList {
         self.rows.is_empty()
     }
 
+    pub fn remove(&mut self, key: &str) -> Option<IssueRow> {
+        if !self.keys.remove(key) {
+            return None;
+        }
+        self.unranked.remove(key);
+        let at = self.rows.iter().position(|row| row.key == key)?;
+        Some(self.rows.remove(at))
+    }
+
     pub fn insert_created(&mut self, row: IssueRow) -> bool {
         if !self.keys.insert(row.key.clone()) {
             return false;
@@ -95,6 +104,13 @@ impl IssueList {
         for row in self.rows_of(issue_key) {
             patch.write_row(row);
         }
+        self.set_parent(issue_key, patch.summary.as_deref(), patch.status.as_ref());
+    }
+
+    pub fn set_parent(&mut self, parent: &str, summary: Option<&str>, status: Option<&Status>) {
+        for row in &mut self.rows {
+            write_parent(row.fields.parent.as_mut(), parent, summary, status);
+        }
     }
 
     fn rows_of<'a>(&'a mut self, issue_key: &'a str) -> impl Iterator<Item = &'a mut IssueRow> {
@@ -113,8 +129,30 @@ pub enum RowValue {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowPatch {
     pub summary: Option<String>,
+    pub status: Option<Status>,
     pub updated: Option<String>,
     pub values: Vec<RowValue>,
+}
+
+pub(crate) fn write_parent(
+    held: Option<&mut ParentRef>,
+    parent: &str,
+    summary: Option<&str>,
+    status: Option<&Status>,
+) {
+    let Some(held) = held.filter(|held| held.key == parent) else {
+        return;
+    };
+    if summary.is_none() && status.is_none() {
+        return;
+    }
+    let fields = held.fields.get_or_insert_with(ParentFields::default);
+    if let Some(summary) = summary {
+        summary.clone_into(&mut fields.summary);
+    }
+    if let Some(status) = status {
+        fields.status = Some(status.clone());
+    }
 }
 
 pub(crate) fn read_as<T: DeserializeOwned>(value: &Value) -> Option<T> {
@@ -148,6 +186,7 @@ impl RowPatch {
     pub fn merge(&mut self, later: &Self) {
         let later = later.clone();
         self.summary = later.summary.or(self.summary.take());
+        self.status = later.status.or(self.status.take());
         self.updated = later.updated.max(self.updated.take());
         self.values.extend(later.values);
     }
@@ -155,6 +194,9 @@ impl RowPatch {
     pub fn write_row(&self, row: &mut IssueRow) {
         if let Some(summary) = &self.summary {
             row.fields.summary.clone_from(summary);
+        }
+        if let Some(status) = &self.status {
+            row.fields.status = status.clone();
         }
         if let Some(updated) = &self.updated {
             row.fields.updated.clone_from(updated);
@@ -249,6 +291,11 @@ impl ProjectMemory {
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         self.open.set_saved(issue_key, patch);
         self.done.set_saved(issue_key, patch);
+        if let Some(summary) = &patch.summary
+            && let Some(held) = self.epics.get_mut(issue_key)
+        {
+            summary.clone_into(held);
+        }
     }
 
     #[must_use]
@@ -285,8 +332,21 @@ impl Refresh {
 
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         self.list.set_saved(issue_key, patch);
-        for row in self.created.iter_mut().filter(|row| row.key == issue_key) {
-            patch.write_row(row);
+        for row in &mut self.created {
+            if row.key == issue_key {
+                patch.write_row(row);
+            }
+            write_parent(
+                row.fields.parent.as_mut(),
+                issue_key,
+                patch.summary.as_deref(),
+                patch.status.as_ref(),
+            );
+        }
+        if let Some(summary) = &patch.summary
+            && let Some(held) = self.epics.get_mut(issue_key)
+        {
+            summary.clone_into(held);
         }
     }
 

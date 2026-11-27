@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
-use super::pills::{epic_summary, idle_pills, pills_view};
+use super::pills::{epic_summary, idle_pills};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
@@ -929,7 +929,7 @@ impl AppModel {
                 &self.filters.text,
                 memory.show_done != ShowDone::Off,
             )),
-            pills: pills_view(memory, &self.filters),
+            pills: self.pills_view(memory),
         }
     }
 

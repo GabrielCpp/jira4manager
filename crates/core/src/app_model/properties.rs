@@ -17,11 +17,7 @@ impl AppModel {
             return false;
         };
         let counted = content::counted(&self.content_saves, &pane.key, empty_while_saving);
-        loaded
-            .screen
-            .split(self.now, &self.zone, counted)
-            .empty_count
-            > 0
+        loaded.split(self.now, &self.zone, counted).empty_count > 0
     }
 
     pub(super) fn properties_view(&self, pane: &Pane, loaded: &Loaded) -> PropertiesView {
@@ -42,7 +38,7 @@ impl AppModel {
         }
         let counted =
             content::counted(&self.content_saves, &pane.key, ContentSave::counts_as_empty);
-        let split = screen.split(self.now, &self.zone, counted);
+        let split = loaded.split(self.now, &self.zone, counted);
         let count = split.empty_count;
         let empty = split
             .empty

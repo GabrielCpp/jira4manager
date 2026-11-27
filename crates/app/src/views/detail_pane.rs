@@ -19,13 +19,13 @@ use crate::widgets::{
 };
 use crate::{a11y, strings, widgets};
 
-const MAIN_MIN_WIDTH: f32 = 200.;
+pub(super) const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
 const PROPERTIES_MIN_WIDTH: f32 = 240.;
 pub const PANE_WIDTH: f32 = 660.;
 const CHIP_MIN_WIDTH: f32 = 110.;
 const LEADING_SHRINK: f32 = 1000.;
-const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
+pub(super) const PANE_MIN_WIDTH: f32 = MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
 
 pub struct PaneFields<'a> {
     pub title: &'a InlineInput<u64>,
@@ -205,14 +205,14 @@ fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App
         .child(div().flex_none().child(closing("pane", back, handle)))
 }
 
-fn columns(
+pub(super) fn title_block(
+    mut main: Div,
     pane: &PaneView,
     fields: &PaneFields<'_>,
     reveal: &Reveal,
     handle: &Rc<CoreHandle>,
     cx: &App,
-) -> (Div, Option<AnyElement>) {
-    let mut main = v_flex().gap_3();
+) -> Div {
     let untitled = matches!(pane.title_control, TitleControl::Absent)
         && matches!(pane.body, PaneBody::Failed(_));
     if !untitled {
@@ -230,9 +230,13 @@ fn columns(
                 .text_color(cx.theme().muted_foreground),
         );
     }
-    let mut side = None;
     if pane.saving {
-        main = main.child(note("pane-saving", Role::Status, strings::SAVING));
+        let text = if pane.epic_parts.is_some() {
+            strings::SAVING_TO_JIRA
+        } else {
+            strings::SAVING
+        };
+        main = main.child(note("pane-saving", Role::Status, text));
     }
     for content in &pane.held {
         main = main.child(description::render_block(
@@ -244,6 +248,18 @@ fn columns(
             cx,
         ));
     }
+    main
+}
+
+pub(super) fn content_blocks(
+    mut main: Div,
+    pane: &PaneView,
+    fields: &PaneFields<'_>,
+    reveal: &Reveal,
+    with_picker: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
     match &pane.body {
         PaneBody::Loading => {}
         PaneBody::Failed(message) => {
@@ -257,8 +273,8 @@ fn columns(
         PaneBody::Shown {
             description: content,
             picker,
-            properties,
             paragraphs,
+            ..
         } => {
             main = main.child(description::render_block(
                 content,
@@ -278,20 +294,49 @@ fn columns(
                     cx,
                 ));
             }
-            main = main.child(status_picker::render(
-                &pane.key,
-                picker,
-                &fields.properties.status_focus,
-                handle,
-                cx,
-            ));
-            side = Some(
-                issue_properties::properties(properties, &pane.key, fields.properties, handle, cx)
-                    .into_any_element(),
-            );
+            if with_picker {
+                main = main.child(status_picker::render(
+                    &pane.key,
+                    picker,
+                    &fields.properties.status_focus,
+                    handle,
+                    cx,
+                ));
+            }
         }
     }
-    (main, side)
+    main
+}
+
+pub(super) fn properties_column(
+    pane: &PaneView,
+    fields: &PaneFields<'_>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let PaneBody::Shown { properties, .. } = &pane.body else {
+        return None;
+    };
+    let column = div()
+        .id("pane-properties-scroll")
+        .debug_selector(|| "pane-properties".to_owned())
+        .w(px(PROPERTIES_WIDTH))
+        .min_w(px(PROPERTIES_MIN_WIDTH))
+        .h_full()
+        .p_3()
+        .border_l_1()
+        .border_color(cx.theme().border)
+        .overflow_y_scroll()
+        .track_scroll(&fields.properties.reveal.scroll)
+        .child(issue_properties::properties(
+            properties,
+            &pane.key,
+            fields.properties,
+            pane.epic_parts.as_ref(),
+            handle,
+            cx,
+        ));
+    Some(column)
 }
 
 pub fn render(
@@ -304,8 +349,8 @@ pub fn render(
 ) -> impl IntoElement {
     let _scope = a11y::enter("pane");
     let header = header(pane, back, handle, cx);
-    let side_scroll = &fields.properties.reveal.scroll;
-    let (main, side) = columns(pane, fields, reveal, handle, cx);
+    let main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
+    let main = content_blocks(main, pane, fields, reveal, true, handle, cx);
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
         region_of(
             main.flex_1().min_w(px(MAIN_MIN_WIDTH)).h_full().p_3(),
@@ -317,22 +362,7 @@ pub fn render(
         .overflow_y_scroll()
         .track_scroll(&reveal.scroll),
     );
-    if let Some(side) = side {
-        body = body.child(
-            div()
-                .id("pane-properties-scroll")
-                .debug_selector(|| "pane-properties".to_owned())
-                .w(px(PROPERTIES_WIDTH))
-                .min_w(px(PROPERTIES_MIN_WIDTH))
-                .h_full()
-                .p_3()
-                .border_l_1()
-                .border_color(cx.theme().border)
-                .overflow_y_scroll()
-                .track_scroll(side_scroll)
-                .child(side),
-        );
-    }
+    body = body.children(properties_column(pane, fields, handle, cx));
     let panel = region(
         "issue-pane",
         &format!("{} {}", strings::ISSUE_PANE, pane.key),

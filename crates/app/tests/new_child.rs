@@ -94,7 +94,8 @@ fn child_view(ui: &Ui<'_>, key: &str) -> ChildRowView {
     let Screen::Main(main) = ui.rig.handle.latest().screen else {
         panic!("the main screen is not shown");
     };
-    let Some(ChildrenView::Listed { rows, .. }) = main.epic_pane.unwrap().children else {
+    let parts = main.pane.and_then(|pane| pane.epic_parts).unwrap();
+    let Some(ChildrenView::Listed { rows, .. }) = parts.children else {
         panic!("the section lists no child");
     };
     rows.into_iter().find(|child| child.key == key).unwrap()

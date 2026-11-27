@@ -5,7 +5,8 @@ use adf::is_web_address;
 use jira_api::{
     Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail, IssueEdit,
     IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
-    NewIssue, Project, Site, SiteError, Token, Transition, TypeStatuses,
+    NewIssue, Project, Site, SiteError, Token, Transition, TypeStatuses, format_jira_time,
+    parse_jira_time,
 };
 
 use crate::check::CheckFailure;
@@ -18,11 +19,11 @@ use crate::snapshot::{
 };
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
-use crate::state::detail::{Loaded, Pane, ReadState, issue_type_of};
+use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
 use crate::state::epics::{EpicPane, EpicsLoad, EpicsMemory};
 use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory};
+use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory, RowPatch};
 use crate::state::left_saves::LeftSaves;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
@@ -235,12 +236,6 @@ pub enum Msg {
         serial: u64,
         result: Result<Gathered, JiraError>,
     },
-    EpicRead {
-        epoch: u64,
-        key: String,
-        generation: u64,
-        result: Result<IssueDetail, JiraError>,
-    },
     ChildrenLoaded {
         epoch: u64,
         project: String,
@@ -324,11 +319,6 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::EpicRead {
-            epoch,
-            result: Err(error),
-            ..
-        }
         | Self::ChildrenLoaded {
             epoch,
             result: Err(error),
@@ -408,7 +398,6 @@ impl Msg {
             | Self::EpicsOpened { .. }
             | Self::DoneEpicsLoaded { .. }
             | Self::ProgressCounted { .. }
-            | Self::EpicRead { .. }
             | Self::ChildrenLoaded { .. }
             | Self::NewRowRead { .. } => self
                 .failed_answer()
@@ -605,11 +594,6 @@ pub enum Cmd {
         serial: u64,
         keys: Vec<String>,
     },
-    ReadEpic {
-        epoch: u64,
-        key: String,
-        generation: u64,
-    },
     LoadChildren {
         epoch: u64,
         project: String,
@@ -645,7 +629,6 @@ impl Cmd {
             | Self::LoadEpics { .. }
             | Self::LoadDoneEpics { .. }
             | Self::CountProgress { .. }
-            | Self::ReadEpic { .. }
             | Self::LoadChildren { .. }
             | Self::ReadNewRow { .. }
             | Self::LoadChildScreens { .. } => true,
@@ -896,7 +879,6 @@ impl AppModel {
             epic @ (Msg::EpicsOpened { .. }
             | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
-            | Msg::EpicRead { .. }
             | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
@@ -910,34 +892,46 @@ impl AppModel {
 
     fn change_answered(&mut self, answer: Msg) -> Vec<Cmd> {
         match answer {
-            Msg::TransitionRan { epoch, key, result } => self.transition_ran(epoch, key, result),
-            Msg::StatusRead { epoch, key, result } => self.status_read(epoch, &key, result),
-            Msg::TitleSent { epoch, key, result } => self.title_sent(epoch, &key, result),
-            Msg::TitleRead { epoch, key, result } => self.title_read(epoch, &key, result),
+            Msg::TransitionRan { epoch, key, result } => {
+                self.transition_ran(epoch, key, self.token_hidden(result))
+            }
+            Msg::StatusRead { epoch, key, result } => {
+                self.status_read(epoch, &key, self.token_hidden(result))
+            }
+            Msg::TitleSent { epoch, key, result } => {
+                self.title_sent(epoch, &key, self.token_hidden(result))
+            }
+            Msg::TitleRead { epoch, key, result } => {
+                self.title_read(epoch, &key, self.token_hidden(result))
+            }
             Msg::ContentSent {
                 epoch,
                 key,
                 field,
                 result,
-            } => self.content_sent(epoch, &key, &field, result),
+            } => self.content_sent(epoch, &key, &field, self.token_hidden(result)),
             Msg::ContentRead {
                 epoch,
                 key,
                 field,
                 result,
-            } => self.content_read(epoch, &key, &field, result),
+            } => self.content_read(epoch, &key, &field, self.token_hidden(result)),
             Msg::PropertySent {
                 epoch,
                 key,
                 field,
                 result,
-            } => self.property_sent(epoch, &SaveKey::new(&key, &field), result),
+            } => self.property_sent(
+                epoch,
+                &SaveKey::new(&key, &field),
+                self.token_hidden(result),
+            ),
             Msg::PropertyRead {
                 epoch,
                 key,
                 field,
                 result,
-            } => self.property_read(epoch, &key, &field, result),
+            } => self.property_read(epoch, &key, &field, self.token_hidden(result)),
             _ => Vec::new(),
         }
     }
@@ -1321,7 +1315,6 @@ impl AppModel {
             | Intent::RetryDoneEpics
             | Intent::RetryEpicProgress
             | Intent::SelectEpic { .. }
-            | Intent::RetryEpic
             | Intent::RetryEpicChildren
             | Intent::OpenEpicCreate { .. }
             | Intent::OpenCreatedEpic { .. }
@@ -1626,6 +1619,11 @@ impl AppModel {
         else {
             return Vec::new();
         };
+        let kind = if self.pane_shows(&key) {
+            PaneKind::Epic
+        } else {
+            PaneKind::Issue
+        };
         let unseen = match result {
             Ok(_) => self.left.take(&key),
             Err(_) => Vec::new(),
@@ -1645,7 +1643,8 @@ impl AppModel {
                 if !pane.status_confirmed {
                     pane.status = detail.fields.status.clone();
                 }
-                let mut loaded = Loaded::read(&detail);
+                let mut loaded = Loaded::read(&detail, kind);
+                pane.updated = pane.updated.max(updated_of(&detail));
                 for (field, ended) in &pane.ended_content {
                     if ended.over_read {
                         loaded.set_content(field, ended.doc.as_ref());
@@ -1749,7 +1748,11 @@ impl AppModel {
             .map(|field| field.name.as_str())
             .collect();
         if !blocking.is_empty() {
-            return self.screen_stop(key, &offered.status.name, &blocking);
+            if !self.pane_shows(key) {
+                return self.screen_stop(key, &offered.status.name, &blocking);
+            }
+            let text = copy::epic_screen_fields(key, &offered.status.name, &blocking);
+            return self.post(Toast::finish(text, key));
         }
         let change = Change {
             chosen: offered.status,
@@ -1778,16 +1781,14 @@ impl AppModel {
         match result {
             Ok(()) => vec![Cmd::ReadStatus { epoch, key }],
             Err(error) => {
+                let epic = self.is_epic(&key);
                 let change = self.changes.end(&key);
                 self.refused_save(&key, STATUS_ID, copy::STATUS_LABEL, &error, Messages::First);
                 self.settle_left(&key);
                 let mut cmds = match (change, &error) {
-                    (
-                        Some(change),
-                        JiraError::Status {
-                            code: 400, fields, ..
-                        },
-                    ) if !fields.is_empty() => {
+                    (Some(change), JiraError::Status { code, fields, .. })
+                        if *code == 400 && !fields.is_empty() =>
+                    {
                         let names: Vec<&str> = fields
                             .iter()
                             .map(|error| {
@@ -1798,8 +1799,17 @@ impl AppModel {
                                     .map_or(error.id.as_str(), |field| field.name.as_str())
                             })
                             .collect();
-                        self.screen_stop(&key, &change.chosen.name, &names)
+                        let status = &change.chosen.name;
+                        if epic {
+                            let text =
+                                copy::epic_change_refused_fields(&key, status, &names, *code);
+                            self.post(Toast::finish(text, &key).about(&key))
+                        } else {
+                            self.screen_stop(&key, status, &names)
+                        }
                     }
+                    _ if epic => copy::not_saved(&key, STATUS_ID, copy::STATUS_LABEL, &error)
+                        .map_or_else(Vec::new, |text| self.save_failed(&key, text)),
                     _ => self.toast(copy::change_refused(&key, &error), MessageKind::Failure),
                 };
                 cmds.extend(self.reload_offer(&key));
@@ -1842,11 +1852,14 @@ impl AppModel {
         ))
     }
 
-    fn open_in_browser(&self, key: &str) -> Vec<Cmd> {
+    fn open_in_browser(&mut self, key: &str) -> Vec<Cmd> {
         let Some(session) = self.session.as_ref().filter(|_| self.place == Place::Main) else {
             return Vec::new();
         };
-        vec![Cmd::OpenUrl(session.site.url(&format!("/browse/{key}")))]
+        let open = Cmd::OpenUrl(session.site.url(&format!("/browse/{key}")));
+        let mut cmds = timer(self.messages.dismiss_finish(key));
+        cmds.push(open);
+        cmds
     }
 
     fn open_link(&self, url: String) -> Vec<Cmd> {
@@ -1875,15 +1888,26 @@ impl AppModel {
                 cmds
             }
             Ok(read) => {
+                let updated = parse_jira_time(&read.fields.updated).unwrap_or(self.now);
                 let status = read.fields.status;
                 for memory in self.memories.values_mut() {
                     memory.set_status(key, &status);
+                }
+                if self.is_epic(key) {
+                    let patch = RowPatch {
+                        status: Some(status.clone()),
+                        updated: Some(format_jira_time(updated)),
+                        ..RowPatch::default()
+                    };
+                    self.keep(key, patch);
                 }
                 if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
                     pane.status = status;
                     pane.status_confirmed = true;
                 }
-                self.reload_offer(key)
+                let mut cmds = self.write_confirmed(key, updated);
+                cmds.extend(self.reload_offer(key));
+                cmds
             }
         };
         reread.extend(cmds);
@@ -1965,10 +1989,6 @@ impl AppModel {
             .as_ref()
             .filter(|_| listed)
             .map(|load| self.epics_view(load));
-        let epic_pane = self
-            .epic_pane
-            .as_ref()
-            .map(|pane| self.epic_pane_view(pane));
         let nav = self.nav_view();
         let header = match (&self.projects, self.current.as_deref()) {
             (ProjectsState::Loaded(list), Some(key)) => list
@@ -1989,7 +2009,6 @@ impl AppModel {
             issues,
             pane,
             epics,
-            epic_pane,
             create: self.create.as_ref().map(Self::create_view),
             create_return: self.create_return.clone(),
             signing_out: self.signing_out,
@@ -1999,7 +2018,12 @@ impl AppModel {
 
     fn pane_view(&self, pane: &Pane) -> PaneView {
         let changing = self.changes.get(&pane.key).is_some();
-        let saving = changing || self.property_saving(&pane.key);
+        let epic = self.epic_pane.as_ref().filter(|epic| epic.key == pane.key);
+        let saving = if epic.is_some() {
+            self.saves_running(&pane.key)
+        } else {
+            changing || self.property_saving(&pane.key)
+        };
         let body = match &pane.read {
             ReadState::Loading => PaneBody::Loading,
             ReadState::Failed(text) => PaneBody::Failed(text.clone()),
@@ -2033,7 +2057,8 @@ impl AppModel {
         let pending = self.title_saves.get(&pane.key);
         let title = pending
             .map(|save| save.pending.clone())
-            .or_else(|| pane.title.clone());
+            .or_else(|| pane.title.clone())
+            .filter(|_| epic.is_none() || !self.withheld(pane));
         let title_control = title::control(pane, pending.is_some(), title.as_deref());
         PaneView {
             key: pane.key.clone(),
@@ -2057,6 +2082,7 @@ impl AppModel {
                 .iter()
                 .map(|failure| failure.line.clone())
                 .collect(),
+            epic_parts: epic.map(|epic| self.epic_parts(pane, epic)),
             body,
         }
     }

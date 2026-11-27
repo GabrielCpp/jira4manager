@@ -45,6 +45,7 @@ pub struct MessageView {
     pub text: String,
     pub kind: MessageKind,
     pub browse: Option<String>,
+    pub browse_label: String,
     pub dismiss: bool,
     pub open: Option<Opens>,
 }
@@ -98,7 +99,6 @@ pub struct MainView {
     pub issues: Option<IssuesView>,
     pub pane: Option<PaneView>,
     pub epics: Option<EpicsView>,
-    pub epic_pane: Option<EpicPaneView>,
     pub create: Option<CreateView>,
     pub create_return: Option<CreateReturn>,
     pub signing_out: bool,
@@ -528,23 +528,21 @@ pub struct EpicRowView {
     pub assignee: Option<String>,
     pub age: String,
     pub selected: bool,
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EpicPaneView {
-    pub key: String,
-    pub crumb: CrumbView,
-    pub summary: Option<String>,
-    pub body: EpicBody,
+pub struct EpicParts {
     pub children: Option<ChildrenView>,
     pub new_child: bool,
+    pub updated: Option<String>,
+    pub hints: Vec<KeyHint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EpicBody {
-    Loading,
-    Failed(String),
-    Shown(DescriptionView),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyHint {
+    pub key: &'static str,
+    pub action: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -611,6 +609,7 @@ pub struct PaneView {
     pub body: PaneBody,
     pub epic: Option<EpicChip>,
     pub failures: Vec<String>,
+    pub epic_parts: Option<EpicParts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -769,7 +768,6 @@ pub enum Intent {
     SelectEpic {
         key: String,
     },
-    RetryEpic,
     RetryEpicChildren,
     ToggleShowDone,
     ChooseType {

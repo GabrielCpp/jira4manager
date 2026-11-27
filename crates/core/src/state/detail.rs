@@ -1,19 +1,27 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{EditField, IssueDetail, ParentRef, Status};
+use jira_api::{EditField, IssueDetail, ParentRef, Status, parse_jira_time};
 use serde_json::Value;
 
 use super::content::{Content, ContentEditor, EndedContent};
 use super::issues::read_as;
 use super::left_saves::LeftFailure;
 use super::picker::PickerState;
-use super::properties::Screen;
+use super::properties::{Entry, Lead, Screen, Split};
 use super::property_edit::PaneControl;
 use super::title_save::PaneTitle;
+use super::when::Zone;
 use crate::copy;
 
 pub const DESCRIPTION_ID: &str = "description";
 pub const PARENT_ID: &str = "parent";
+const UPDATED_ID: &str = "updated";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneKind {
+    Issue,
+    Epic,
+}
 
 #[must_use]
 pub fn issue_type_of(detail: &IssueDetail) -> Option<String> {
@@ -26,6 +34,16 @@ pub fn issue_type_of(detail: &IssueDetail) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[must_use]
+pub fn updated_of(detail: &IssueDetail) -> Option<i64> {
+    detail
+        .fields
+        .values
+        .get(UPDATED_ID)
+        .and_then(Value::as_str)
+        .and_then(parse_jira_time)
+}
+
 #[derive(Debug, Clone)]
 pub enum ReadState {
     Loading,
@@ -35,6 +53,7 @@ pub enum ReadState {
 
 #[derive(Debug, Clone)]
 pub struct Loaded {
+    pub kind: PaneKind,
     pub description: Content,
     pub paragraphs: Vec<Content>,
     pub screen: Screen,
@@ -45,10 +64,13 @@ pub struct Loaded {
 
 impl Loaded {
     #[must_use]
-    pub fn read(detail: &IssueDetail) -> Self {
+    pub fn read(detail: &IssueDetail, kind: PaneKind) -> Self {
         let on_screen = |id: &str| detail.editmeta.fields.iter().find(|field| field.id == id);
         let description = on_screen(DESCRIPTION_ID);
-        let screen = Screen::read(detail);
+        let mut screen = Screen::read(detail);
+        if kind == PaneKind::Epic {
+            screen.drop_lead(Lead::Epic);
+        }
         let paragraphs = screen
             .paragraphs
             .iter()
@@ -58,6 +80,7 @@ impl Loaded {
             })
             .collect();
         Self {
+            kind,
             description: Content::read(
                 DESCRIPTION_ID,
                 copy::DESCRIPTION,
@@ -69,8 +92,30 @@ impl Loaded {
             screen,
             title_editable: on_screen("summary").is_some(),
             editmeta: detail.editmeta.fields.clone(),
-            parent: detail.fields.values.get(PARENT_ID).and_then(read_as),
+            parent: detail
+                .fields
+                .values
+                .get(PARENT_ID)
+                .filter(|_| kind == PaneKind::Issue)
+                .and_then(read_as),
         }
+    }
+
+    #[must_use]
+    pub fn is_epic(&self) -> bool {
+        self.kind == PaneKind::Epic
+    }
+
+    #[must_use]
+    pub fn split<'a>(
+        &'a self,
+        now: i64,
+        zone: &Zone,
+        counted: impl Fn(&Entry) -> bool,
+    ) -> Split<'a> {
+        let epic = self.is_epic();
+        self.screen
+            .split(now, zone, |entry| !epic && counted(entry))
     }
 
     pub fn set_value(&mut self, id: &str, value: Value) {
@@ -124,6 +169,7 @@ pub struct Pane {
     pub title: Option<String>,
     pub status: Status,
     pub status_confirmed: bool,
+    pub updated: Option<i64>,
     pub generation: u64,
     pub read: ReadState,
     pub reveal: bool,
@@ -139,6 +185,11 @@ pub struct Pane {
 }
 
 impl Pane {
+    #[must_use]
+    pub fn is_epic(&self) -> bool {
+        matches!(&self.read, ReadState::Done(loaded) if loaded.is_epic())
+    }
+
     #[must_use]
     pub fn hides_its_input(&self) -> bool {
         let (Some(PaneControl::Input(input)), ReadState::Done(loaded)) =
@@ -178,15 +229,15 @@ mod tests {
 
     #[test]
     fn the_read_holds_the_epic_it_answers_and_none_when_it_answers_none() {
-        let read = Loaded::read(&detail(Some(epic())));
+        let read = Loaded::read(&detail(Some(epic())), PaneKind::Issue);
 
         assert_eq!(read.parent.map(|parent| parent.key), Some("CASE-1".into()));
-        assert_eq!(Loaded::read(&detail(None)).parent, None);
+        assert_eq!(Loaded::read(&detail(None), PaneKind::Issue).parent, None);
     }
 
     #[test]
     fn a_new_parent_value_replaces_the_held_epic() {
-        let mut read = Loaded::read(&detail(Some(epic())));
+        let mut read = Loaded::read(&detail(Some(epic())), PaneKind::Issue);
 
         read.set_value(PARENT_ID, json!({"key": "CASE-9"}));
         assert_eq!(
@@ -195,6 +246,66 @@ mod tests {
         );
         read.set_value(PARENT_ID, Value::Null);
         assert_eq!(read.parent, None);
+    }
+
+    fn sandbox_screen() -> IssueDetail {
+        serde_json::from_str(include_str!(
+            "../../../jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_epic_drops_the_parent_row_the_screen_lists_and_keeps_the_sprint() {
+        let leads = |kind| -> Vec<Lead> {
+            Loaded::read(&sandbox_screen(), kind)
+                .screen
+                .leading
+                .iter()
+                .map(|(lead, _)| *lead)
+                .collect()
+        };
+
+        let issue = leads(PaneKind::Issue);
+        let epic = leads(PaneKind::Epic);
+
+        assert!(issue.contains(&Lead::Epic), "{issue:?}");
+        let without_parent: Vec<Lead> = issue
+            .into_iter()
+            .filter(|lead| *lead != Lead::Epic)
+            .collect();
+        assert_eq!(epic, without_parent);
+        assert!(epic.contains(&Lead::Sprint), "{epic:?}");
+        assert_eq!(
+            Loaded::read(&detail(Some(self::epic())), PaneKind::Epic).parent,
+            None
+        );
+    }
+
+    #[test]
+    fn an_epics_empty_paragraphs_are_never_counted_as_empty_fields() {
+        let document = json!({"type": "doc", "version": 1, "content": []});
+        let mut read = detail(None);
+        read.editmeta = serde_json::from_value(json!({"fields": {
+            "environment": {
+                "name": "Environment",
+                "schema": {"type": "string", "system": "environment"},
+                "operations": ["set"],
+            },
+        }}))
+        .unwrap();
+        read.fields
+            .values
+            .insert("environment".to_owned(), document);
+
+        let count = |kind| {
+            Loaded::read(&read, kind)
+                .split(0, &Zone::default(), |_| true)
+                .empty_count
+        };
+
+        assert_eq!(count(PaneKind::Issue), 1);
+        assert_eq!(count(PaneKind::Epic), 0);
     }
 
     #[test]

@@ -1,10 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use adf::DescriptionView;
-use jira_api::IssueRow;
+use jira_api::{IssueRow, Status};
 
 use crate::state::groups::{Category, group_id, open_then_done};
-use crate::state::issues::{IssueList, ShowDone};
+use crate::state::issues::{IssueList, RowPatch, ShowDone};
 use crate::state::progress::Tally;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +63,50 @@ impl EpicsMemory {
         self.open.insert_created(row);
     }
 
+    pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
+        self.open.set_saved(key, patch);
+        self.done.set_saved(key, patch);
+        if let Some(status) = &patch.status {
+            self.settle_status(key, status);
+        }
+    }
+
+    fn settle_status(&mut self, key: &str, status: &Status) {
+        if let Some(mut row) = self.held_row(key).cloned() {
+            row.fields.status = status.clone();
+            self.place(row);
+        }
+    }
+
+    pub fn place(&mut self, row: IssueRow) {
+        self.open.remove(&row.key);
+        self.done.remove(&row.key);
+        let list = if Category::of(&row.fields.status) == Category::Done {
+            &mut self.done
+        } else {
+            &mut self.open
+        };
+        list.insert_created(row);
+    }
+
+    #[must_use]
+    pub fn lists(&self, key: &str) -> bool {
+        self.open
+            .rows()
+            .iter()
+            .chain(self.done_rows())
+            .any(|row| row.key == key)
+    }
+
+    #[must_use]
+    pub fn held_row(&self, key: &str) -> Option<&IssueRow> {
+        self.open
+            .rows()
+            .iter()
+            .chain(self.done.rows())
+            .find(|row| row.key == key)
+    }
+
     #[must_use]
     pub fn done_rows(&self) -> &[IssueRow] {
         if self.show_done == ShowDone::Off {
@@ -78,15 +121,6 @@ impl EpicsMemory {
         open_then_done(self.open.rows(), self.done_rows())
             .map(|(row, _)| row.key.clone())
             .collect()
-    }
-
-    #[must_use]
-    pub fn row(&self, key: &str) -> Option<&IssueRow> {
-        self.open
-            .rows()
-            .iter()
-            .chain(self.done_rows())
-            .find(|row| row.key == key)
     }
 
     #[must_use]
@@ -231,16 +265,6 @@ pub struct EpicsLoad {
     pub state: EpicsState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PaneRead {
-    Loading,
-    Failed(String),
-    Shown {
-        description: DescriptionView,
-        issue_type: Option<String>,
-    },
-}
-
 #[derive(Debug, Clone)]
 pub enum Children {
     Loading,
@@ -252,8 +276,6 @@ pub enum Children {
 pub struct EpicPane {
     pub key: String,
     pub generation: u64,
-    pub summary: Option<String>,
-    pub read: PaneRead,
     pub children: Children,
     pub rereading: bool,
     pub held: Vec<IssueRow>,
@@ -263,7 +285,8 @@ pub struct EpicPane {
 mod tests {
     use super::*;
     use crate::app_model::IssuesPage;
-    use crate::test_rows::row_with;
+    use crate::test_rows::{row_with, status};
+    use jira_api::StatusCategory;
 
     fn listed(keys: &[&str]) -> IssueList {
         let mut list = IssueList::default();
@@ -295,9 +318,69 @@ mod tests {
         assert_eq!(memory.listed_keys(), keys(&["A-1", "A-2"]));
         memory.show_done = ShowDone::On;
         assert_eq!(memory.listed_keys(), keys(&["A-1", "A-2", "A-3"]));
-        assert!(memory.row("A-3").is_some());
         memory.show_done = ShowDone::Off;
-        assert!(memory.row("A-3").is_none());
+        assert_eq!(memory.listed_keys(), keys(&["A-1", "A-2"]));
+    }
+
+    #[test]
+    fn a_confirmed_edit_writes_the_row_in_whichever_list_holds_it() {
+        let mut memory = memory();
+        let patch = RowPatch {
+            summary: Some("Intake revamp".to_string()),
+            updated: Some("2026-11-27T10:00:00.000+0000".to_string()),
+            ..RowPatch::default()
+        };
+
+        memory.set_saved("A-3", &patch);
+        memory.set_saved("A-1", &patch);
+
+        for key in ["A-1", "A-3"] {
+            let row = memory.held_row(key).unwrap();
+            assert_eq!(row.fields.summary, "Intake revamp", "{key}");
+            assert_eq!(row.fields.updated, "2026-11-27T10:00:00.000+0000");
+        }
+        assert_eq!(memory.held_row("A-2").unwrap().fields.summary, "A-2");
+    }
+
+    #[test]
+    fn a_settled_status_moves_the_row_between_the_lists_by_its_category() {
+        let mut memory = memory();
+        let open_keys = |memory: &EpicsMemory| -> Vec<String> {
+            memory
+                .open
+                .rows()
+                .iter()
+                .map(|row| row.key.clone())
+                .collect()
+        };
+        let done_keys = |memory: &EpicsMemory| -> Vec<String> {
+            memory
+                .done
+                .rows()
+                .iter()
+                .map(|row| row.key.clone())
+                .collect()
+        };
+
+        let moved = |name: &str, category: &str, updated: &str| RowPatch {
+            status: Some(Status {
+                status_category: Some(StatusCategory {
+                    key: category.to_string(),
+                }),
+                ..status(name)
+            }),
+            updated: Some(updated.to_string()),
+            ..RowPatch::default()
+        };
+
+        memory.set_saved("A-1", &moved("Done", "done", "later"));
+
+        assert_eq!(open_keys(&memory), keys(&["A-2"]));
+        assert_eq!(done_keys(&memory), keys(&["A-2", "A-3", "A-1"]));
+        assert_eq!(memory.held_row("A-1").unwrap().fields.updated, "later");
+        memory.set_saved("A-1", &moved("To Do", "new", "last"));
+        assert_eq!(open_keys(&memory), keys(&["A-2", "A-1"]));
+        assert_eq!(done_keys(&memory), keys(&["A-2", "A-3"]));
     }
 
     #[test]

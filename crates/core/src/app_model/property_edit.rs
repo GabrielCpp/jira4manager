@@ -169,7 +169,11 @@ impl AppModel {
             return Vec::new();
         }
         if pane_entry(pane, id).is_some_and(|entry| entry.kind == FieldKind::Sprint) {
-            return self.open_sprint(key, id);
+            return if pane.is_epic() {
+                Vec::new()
+            } else {
+                self.open_sprint(key, id)
+            };
         }
         let Some(field) = self.property_field(pane, id) else {
             return Vec::new();
@@ -441,7 +445,8 @@ impl AppModel {
         let Some(reason) = copy::failure_reason(&at.field, &error, others) else {
             return Vec::new();
         };
-        self.save_failed(copy::content_not_saved(&at.issue, &save.name, &reason))
+        let text = copy::content_not_saved(&at.issue, &save.name, &reason);
+        self.save_failed(&at.issue, text)
     }
 
     pub(super) fn property_read(
@@ -464,8 +469,9 @@ impl AppModel {
             .filter(|value| readable(save.kind, value));
         let confirmed = read.is_some();
         let value = read.unwrap_or(save.pending);
+        let updated = save.confirmed_at.unwrap_or(self.now);
         let patch = RowPatch {
-            updated: Some(format_jira_time(save.confirmed_at.unwrap_or(self.now))),
+            updated: Some(format_jira_time(updated)),
             values: RowValue::of(id, &value).into_iter().collect(),
             ..RowPatch::default()
         };
@@ -484,7 +490,8 @@ impl AppModel {
         }
         self.settle_property_list();
         self.settle_left(key);
-        let mut cmds = self.reread_epics_after(key, id);
+        let mut cmds = self.write_confirmed(key, updated);
+        cmds.extend(self.reread_epics_after(key, id));
         if let Some(text) = save.confirmation {
             cmds.extend(self.post(Toast::moved(text)));
         }
@@ -524,7 +531,11 @@ impl AppModel {
             };
         }
         if entry.kind == FieldKind::Sprint {
-            return self.sprint_control(pane, loaded, entry);
+            return if loaded.is_epic() {
+                PropertyControl::None
+            } else {
+                self.sprint_control(pane, loaded, entry)
+            };
         }
         if !editable(entry, loaded.edit_field(&entry.id)) {
             PropertyControl::None
@@ -586,7 +597,7 @@ impl AppModel {
             name: label_of(lead, entry).to_owned(),
             value: reading.unwrap_or_else(|| Reading::Text(empty_text.to_owned())),
             leading: lead.is_some(),
-            locked: entry.locked(),
+            locked: entry.locked() || (loaded.is_epic() && entry.kind == FieldKind::Sprint),
             control: self.property_control(pane, loaded, entry),
             style,
             note: pane
