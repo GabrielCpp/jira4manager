@@ -33,6 +33,14 @@ enum Variant {
     Value,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Pointer,
+    Keyboard,
+}
+
+type Pressed = Rc<dyn Fn(Press, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Btn {
@@ -48,6 +56,7 @@ pub struct Btn {
     expanded: Option<bool>,
     text: Option<SharedString>,
     handler: Option<Handler>,
+    press: Option<Pressed>,
     target: Option<SharedString>,
     tab_index: Option<isize>,
     tab_stop: bool,
@@ -74,6 +83,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         expanded: None,
         text: None,
         handler: None,
+        press: None,
         target: None,
         tab_index: None,
         tab_stop: true,
@@ -175,6 +185,17 @@ pub fn select_option(id: &str, label: &str) -> Btn {
 
 impl Btn {
     activation_builders!();
+
+    #[must_use]
+    pub fn on_press(mut self, handler: impl Fn(Press, &mut Window, &mut App) + 'static) -> Self {
+        let handler: Pressed = Rc::new(handler);
+        let assisted = handler.clone();
+        register_handler(&self.id, move |window, app| {
+            assisted(Press::Keyboard, window, app);
+        });
+        self.press = Some(handler);
+        self
+    }
 
     #[must_use]
     pub fn role(mut self, role: Role) -> Self {
@@ -398,6 +419,16 @@ impl Btn {
         }
         if let Some(handler) = self.handler {
             button = button.on_click(move |_, window, app| handler(window, app));
+        }
+        if let Some(press) = self.press {
+            button = button.on_click(move |event, window, app| {
+                let by = if event.is_keyboard() {
+                    Press::Keyboard
+                } else {
+                    Press::Pointer
+                };
+                press(by, window, app);
+            });
         }
         button
     }
@@ -672,6 +703,7 @@ pub struct Row {
     selected: bool,
     expanded: Option<bool>,
     handler: Option<Handler>,
+    tab_stop: bool,
 }
 
 fn focusable(id: &str, label: &str, role: Role) -> Row {
@@ -687,6 +719,7 @@ fn focusable(id: &str, label: &str, role: Role) -> Row {
         selected: false,
         expanded: None,
         handler: None,
+        tab_stop: true,
     }
 }
 
@@ -753,6 +786,22 @@ impl Row {
         self.base = tip(&self.id, self.base, text);
         self
     }
+
+    #[must_use]
+    pub fn skip_tab(mut self) -> Self {
+        self.tab_stop = false;
+        self
+    }
+
+    #[must_use]
+    pub fn press_focuses(mut self, holder: &FocusHandle) -> Self {
+        let holder = holder.clone();
+        self.base = self.base.on_any_mouse_down(move |_, window, cx| {
+            window.prevent_default();
+            window.focus(&holder, cx);
+        });
+        self
+    }
 }
 
 impl ParentElement for Row {
@@ -770,7 +819,7 @@ impl Styled for Row {
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tint = selected_tint(cx);
-        let focus = track_focus(&self.id, 0, true, window, cx);
+        let focus = track_focus(&self.id, 0, self.tab_stop, window, cx);
         let focused = focus.is_focused(window);
         let is_row = self.role == Role::ListItem;
         let selector = self.id.clone();

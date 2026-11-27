@@ -65,6 +65,7 @@ pub fn child_keys(ui: &mut Ui<'_>) -> Vec<String> {
         .into_iter()
         .filter(|node| node.role == Role::Button)
         .filter_map(|node| node.id.strip_prefix("epic-child-").map(str::to_owned))
+        .filter(|rest| !rest.ends_with("-remove"))
         .collect()
 }
 

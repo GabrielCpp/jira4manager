@@ -675,6 +675,11 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn shown(&mut self, id: &str) -> bool {
+        let selector: &'static str = Box::leak(id.to_owned().into_boxed_str());
+        self.cx.debug_bounds(selector).is_some()
+    }
+
     pub fn hover(&mut self, selector: &'static str) {
         let bounds = self
             .cx

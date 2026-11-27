@@ -14,6 +14,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::strings;
+use crate::views::CLOSE_ICON;
 use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
 use crate::widgets::{button, note, project_dot, region, region_of, text_area, text_input};
@@ -35,7 +36,6 @@ const TOP_SHARE: f32 = 0.12;
 const HEIGHT_SHARE: f32 = 0.84;
 const ONE_COLUMN_MAX: f32 = 640.;
 const DESCRIPTION_HEIGHT: f32 = 110.;
-const CLOSE_ICON: &str = "icons/close.svg";
 pub const WARNING_ICON: &str = "icons/triangle-alert.svg";
 
 pub const TYPE_PREFIX: &str = "create-type-";

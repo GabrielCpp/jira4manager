@@ -776,6 +776,7 @@ impl Shell {
     }
 
     fn leave_last_frame(&mut self, window: &mut Window) {
+        self.epics.child_focus.hold(window);
         let width = window.viewport_size().width;
         let fills = main_of(&self.snapshot)
             .filter(|main| main.nav.is_some())
@@ -1347,6 +1348,7 @@ impl Shell {
                         attach: &self.attach,
                         back,
                         columns: epic_columns(width, back.is_some()),
+                        held: self.epics.child_focus.held(),
                     };
                     epic_pane::render(pane, parts, &fields, &controls, &self.handle, cx)
                         .into_any_element()
@@ -1955,6 +1957,11 @@ impl Render for Shell {
         let pane_reveal_after_frame = self
             .pane_open()
             .then(|| after_prepaint(&shell, Shell::reveal_focused_control));
+        let child_focus_after_frame = self.epics.child_focus.is_due().then(|| {
+            after_prepaint(&shell, |shell, window, cx| {
+                shell.epics.child_focus.pay(window, cx);
+            })
+        });
         let pane_focus_after_frame = main_of(&self.snapshot)
             .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
@@ -1985,6 +1992,7 @@ impl Render for Shell {
             .children(returns_after_frame.into_iter().flatten())
             .children(reveal_after_frame)
             .children(pane_reveal_after_frame)
+            .children(child_focus_after_frame)
             .children(pane_focus_after_frame)
             .children(epics_focus_after_frame)
     }

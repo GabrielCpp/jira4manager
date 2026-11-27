@@ -2,6 +2,7 @@ use gpui::{Context, FocusHandle, ListAlignment, ListState, Pixels, Window, point
 use j4m_core::snapshot::{CreateReturn, MainView, ViewKind};
 
 use crate::a11y;
+use crate::views::child_row::ChildRowFocus;
 use crate::views::description::Reveal;
 use crate::views::header::MENU_ID;
 use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
@@ -65,6 +66,7 @@ pub struct EpicsScreen {
     pub main_focus: FocusHandle,
     pub reveal: Reveal,
     nav_open: bool,
+    pub child_focus: ChildRowFocus,
     nav_due: bool,
     highlighted: Option<String>,
     pane_key: Option<String>,
@@ -82,6 +84,7 @@ impl EpicsScreen {
             main_focus,
             reveal: Reveal::default(),
             nav_open: false,
+            child_focus: ChildRowFocus::default(),
             nav_due: false,
             highlighted: None,
             pane_key: None,
@@ -134,6 +137,7 @@ impl EpicsScreen {
         after: Option<&MainView>,
         held: Option<String>,
     ) {
+        self.child_focus.apply(after);
         let pane_key = after
             .and_then(|main| main.pane.as_ref())
             .filter(|pane| pane.epic_parts.is_some())

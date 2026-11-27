@@ -1,4 +1,5 @@
 pub mod attach_picker;
+pub mod child_row;
 pub mod content_editor;
 pub mod count_tip;
 pub mod create_dialog;
@@ -35,6 +36,7 @@ use gpui::{App, Window};
 use j4m_core::{CoreHandle, Intent};
 
 pub const PLUS_ICON: &str = "icons/plus.svg";
+pub const CLOSE_ICON: &str = "icons/close.svg";
 pub const SUMMARY_MIN_WIDTH: f32 = 120.;
 
 pub fn send(handle: &Rc<CoreHandle>, intent: Intent) -> impl Fn(&mut Window, &mut App) + 'static {

@@ -9,7 +9,7 @@ use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
 use support::{Setup, Ui, assert_named, none, some};
 
-use support::epics::{case_world, focus_is, row};
+use support::epics::{case_world, child_keys, focus_is, row};
 
 mod support;
 
@@ -1183,12 +1183,7 @@ fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut Test
         "epic-children-notice",
         "Showing the first 1,000 children. Open Jira to see the rest.",
     );
-    let listed = ui
-        .nodes()
-        .into_iter()
-        .filter(|node| node.id.starts_with("epic-child-") && node.role == Role::Button)
-        .count();
-    assert_eq!(listed, 1000);
+    assert_eq!(child_keys(&mut ui).len(), 1000);
     none(ui.find("epic-children-progress"));
     none(ui.find("epic-children-progress-text"));
     assert_no_bar(&mut ui, "epic-children-progress");

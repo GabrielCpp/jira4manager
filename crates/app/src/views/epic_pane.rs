@@ -7,30 +7,26 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ChildRowView, ChildrenView, EpicParts, ListView, PaneBody, PaneView, PickerView, PropertiesView,
+    ChildrenView, EpicParts, ListView, PaneBody, PaneView, PickerView, PropertiesView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::attach_picker::{ADD_ID, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
+use crate::views::child_row::{ChildRow, HEADING_ID};
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
     BORDER_WIDTH, MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PROPERTIES_MIN_WIDTH, PaneFields,
     browser_button, closing, content_blocks, header_crumb, properties_column, title_block,
 };
-use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{
-    PLUS_ICON, SUMMARY_MIN_WIDTH, issue_properties, option_list, progress_bar, send, status_picker,
-};
+use crate::views::{PLUS_ICON, issue_properties, option_list, progress_bar, send, status_picker};
 use crate::widgets::{
-    Btn, Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of,
-    ring_color, saving_mark,
+    Btn, Row, button, danger_text, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
 use crate::{a11y, strings};
 
 const CONTROL_MIN_WIDTH: f32 = 180.;
-const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
 const NEW_CHILD_ID: &str = "epic-new-child";
 const PICKER_MAX_WIDTH: f32 = 480.;
 const STACKED_MIN_WIDTH: f32 = PROPERTIES_MIN_WIDTH + BORDER_WIDTH;
@@ -44,6 +40,7 @@ pub struct Controls<'a> {
     pub attach: &'a AttachControls,
     pub back: Option<&'a str>,
     pub columns: Columns,
+    pub held: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,8 +88,12 @@ fn header(pane: &PaneView, back: Option<&str>, handle: &Rc<CoreHandle>, cx: &App
         .child(div().flex_none().child(closing("epic-pane", back, handle)))
 }
 
-fn sub_heading(id: &str, text: &str) -> Stateful<Div> {
-    note(id, Role::Heading, text).font_weight(gpui::FontWeight::SEMIBOLD)
+fn children_title(holder: &FocusHandle) -> Row {
+    focus_stop(HEADING_ID, copy::CHILD_ISSUES, Role::Heading)
+        .skip_tab()
+        .press_focuses(holder)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(copy::CHILD_ISSUES)
 }
 
 fn narrow_controls(
@@ -137,77 +138,6 @@ fn narrow_controls(
         .children(others)
 }
 
-fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
-    let id = format!("epic-child-{}", child.key);
-    let kind = child.issue_type.as_deref().unwrap_or_default();
-    let quiet = cx.theme().muted_foreground;
-    let identity = h_flex()
-        .flex_wrap()
-        .gap_2()
-        .max_w_full()
-        .items_center()
-        .child(
-            note(&format!("{id}-type"), Role::Label, kind)
-                .w(px(44.))
-                .min_w_0()
-                .truncate()
-                .text_color(quiet),
-        )
-        .child({
-            let selector = format!("{id}-key");
-            div()
-                .debug_selector(move || selector)
-                .w(px(72.))
-                .flex_none()
-                .child(child.key.clone())
-        })
-        .child(category_icon(&format!("{id}-icon"), child.category, cx))
-        .child(
-            note(&format!("{id}-status"), Role::Label, &child.status)
-                .w(px(84.))
-                .flex_none()
-                .truncate()
-                .text_color(quiet),
-        )
-        .children(child.saving.then(|| saving_mark(&id, quiet).flex_none()));
-    let title = h_flex()
-        .flex_1()
-        .min_w(px(TITLE_MIN_WIDTH))
-        .gap_2()
-        .items_center()
-        .child({
-            let selector = format!("{id}-summary");
-            div()
-                .debug_selector(move || selector)
-                .flex_1()
-                .min_w(px(SUMMARY_MIN_WIDTH))
-                .truncate()
-                .child(child.summary.clone())
-        })
-        .child(avatar(
-            &format!("{id}-assignee"),
-            child.assignee.as_deref(),
-            copy::UNASSIGNED,
-            cx,
-        ));
-    pressable(&id, &copy::open_child_label(&child.key))
-        .on_click(send(
-            handle,
-            Intent::OpenChild {
-                key: child.key.clone(),
-            },
-        ))
-        .flex()
-        .flex_wrap()
-        .gap_2()
-        .items_center()
-        .py_1()
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .child(identity)
-        .child(title)
-}
-
 fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
     let actions = offers_actions.then(|| {
         h_flex()
@@ -237,7 +167,11 @@ fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreH
         .gap_2()
         .items_center()
         .justify_between()
-        .child(sub_heading("epic-children-heading", copy::CHILD_ISSUES))
+        .child(
+            controls
+                .reveal
+                .track(HEADING_ID.to_owned(), children_title(controls.main_focus)),
+        )
         .children(actions)
 }
 
@@ -340,9 +274,12 @@ fn children(
                 .flex()
                 .flex_col();
             for child in rows {
-                list = list.child(controls.reveal.track(
-                    format!("epic-child-{}", child.key),
-                    child_row(child, handle, cx),
+                list = list.child(ChildRow::new(
+                    child,
+                    controls.held,
+                    controls.reveal,
+                    handle,
+                    cx,
                 ));
             }
             section = section.child(list);
