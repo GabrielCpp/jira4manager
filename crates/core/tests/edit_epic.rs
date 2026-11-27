@@ -471,6 +471,62 @@ fn a_blocking_screen_sends_nothing_and_offers_to_finish_in_the_browser() {
 }
 
 #[test]
+fn a_confirmed_status_whose_read_back_fails_stays_with_the_row_and_the_pane() {
+    for target in ["In Progress", "Done"] {
+        let (fake, epics) = world();
+        let harness = open_on(&fake, "CASE", &epics.chain);
+        if target == "Done" {
+            move_to(&harness, "In Progress");
+        }
+        fake.fail_next(Call::ReadStatus, JiraError::status(500, Vec::new()));
+
+        move_to(&harness, target);
+
+        assert_eq!(pane_view(&harness).status, target);
+        assert!(!pane_view(&harness).saving);
+        assert_eq!(
+            epic_parts(&harness).updated.as_deref(),
+            Some(copy::UPDATED_JUST_NOW)
+        );
+        assert_eq!(
+            message_text(&harness),
+            Some(copy::unconfirmed(
+                &epics.chain,
+                &JiraError::status(500, Vec::new())
+            ))
+        );
+        if target == "Done" {
+            assert!(!epic_keys(&harness).contains(&epics.chain));
+            toggle_done(&harness);
+            assert_eq!(epic_row(&harness, &epics.chain).category, Category::Done);
+        } else {
+            assert_eq!(group_of(&harness, target).first(), Some(&epics.chain));
+            let row = epic_row(&harness, &epics.chain);
+            assert_eq!((row.saving, row.age.as_str()), (false, "just now"));
+            assert_eq!(
+                offered(&harness)
+                    .into_iter()
+                    .filter(|(name, _)| name == target)
+                    .count(),
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn a_status_whose_read_back_fails_stays_on_the_childrens_epic_filter() {
+    let (fake, epics) = world();
+    let harness = open_from_chip(&fake, &epics);
+    fake.fail_next(Call::ReadStatus, JiraError::status(500, Vec::new()));
+
+    move_to(&harness, "Done");
+
+    assert_eq!(pane_view(&harness).status, "Done");
+    assert_eq!(epic_filter_group(&harness, &epics.full), EpicGroup::Done);
+}
+
+#[test]
 fn a_refused_transition_returns_the_row_to_its_place_and_is_not_retried() {
     for target in ["In Progress", "Done"] {
         let (fake, epics) = world();

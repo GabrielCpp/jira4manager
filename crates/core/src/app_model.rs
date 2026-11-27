@@ -5,7 +5,7 @@ use adf::is_web_address;
 use jira_api::{
     Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail, IssueEdit,
     IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
-    NewIssue, Project, Site, SiteError, Token, Transition, TypeStatuses, format_jira_time,
+    NewIssue, Project, Site, SiteError, Status, Token, Transition, TypeStatuses, format_jira_time,
     parse_jira_time,
 };
 
@@ -1881,43 +1881,45 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        self.changes.end(key);
+        let change = self.changes.end(key);
         self.settle_left(key);
-        let mut reread = self.reread_epics_after(key, STATUS_ID);
-        let cmds = match result {
+        let mut cmds = self.reread_epics_after(key, STATUS_ID);
+        match result {
             Err(error) => {
-                let mut cmds = self.toast(copy::unconfirmed(key, &error), MessageKind::Failure);
-                cmds.extend(self.reload_offer(key));
-                cmds
+                if let Some(change) = change.filter(|_| self.is_epic(key)) {
+                    cmds.extend(self.status_confirmed(key, change.chosen, self.now));
+                }
+                cmds.extend(self.toast(copy::unconfirmed(key, &error), MessageKind::Failure));
             }
             Ok(read) => {
                 let updated = parse_jira_time(&read.fields.updated).unwrap_or(self.now);
-                let status = read.fields.status;
-                for memory in self.memories.values_mut() {
-                    memory.set_status(key, &status);
-                }
-                if self.is_epic(key) {
-                    let patch = RowPatch {
-                        status: Some(status.clone()),
-                        updated: Some(format_jira_time(updated)),
-                        ..RowPatch::default()
-                    };
-                    self.keep(key, patch);
-                }
-                if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
-                    pane.status = status;
-                    pane.status_confirmed = true;
-                }
-                let mut cmds = self.write_confirmed(key, updated);
-                cmds.extend(self.reload_offer(key));
-                cmds
+                cmds.extend(self.status_confirmed(key, read.fields.status, updated));
             }
-        };
-        reread.extend(cmds);
-        reread
+        }
+        cmds.extend(self.reload_offer(key));
+        cmds
     }
 
-    fn shown_status(&self, key: &str, real: &jira_api::Status) -> String {
+    fn status_confirmed(&mut self, key: &str, status: Status, updated: i64) -> Vec<Cmd> {
+        for memory in self.memories.values_mut() {
+            memory.set_status(key, &status);
+        }
+        if self.is_epic(key) {
+            let patch = RowPatch {
+                status: Some(status.clone()),
+                updated: Some(format_jira_time(updated)),
+                ..RowPatch::default()
+            };
+            self.keep(key, patch);
+        }
+        if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
+            pane.status = status;
+            pane.status_confirmed = true;
+        }
+        self.write_confirmed(key, updated)
+    }
+
+    fn shown_status(&self, key: &str, real: &Status) -> String {
         self.changes
             .get(key)
             .map_or_else(|| real.name.clone(), |change| change.chosen.name.clone())
