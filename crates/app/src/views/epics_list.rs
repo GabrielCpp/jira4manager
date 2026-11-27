@@ -14,14 +14,13 @@ use crate::views::list_states::{
     self, Failure, centered, glyph, loading, placeholders, retry_button,
 };
 use crate::views::progress_bar::Look;
-use crate::views::{issues_toolbar, progress_bar, send};
+use crate::views::{PLUS_ICON, issues_toolbar, progress_bar, send};
 use crate::widgets::{Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, select};
 use crate::{a11y, strings};
 
 const COUNT_WIDTH: f32 = 58.;
 const AGE_WIDTH: f32 = 58.;
 const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
-const NEW_EPIC_ICON: &str = "icons/plus.svg";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Density {
@@ -278,9 +277,9 @@ pub fn top_bar_new_epic(state: NewEpic, narrow: bool, handle: &Rc<CoreHandle>) -
             .height(28.)
             .disabled(state == NewEpic::Disabled);
         if narrow {
-            action.icon_only(NEW_EPIC_ICON)
+            action.icon_only(PLUS_ICON)
         } else {
-            action.mark(NEW_EPIC_ICON)
+            action.mark(PLUS_ICON)
         }
     })
 }
@@ -375,7 +374,7 @@ pub fn render(
                     explanation.child(
                         new_epic("epics-empty-new-epic", handle)
                             .height(28.)
-                            .mark(NEW_EPIC_ICON),
+                            .mark(PLUS_ICON),
                     )
                 });
             list = list

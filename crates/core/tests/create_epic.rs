@@ -7,28 +7,25 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, epic_request, epics_open};
 use j4m_core::{Intent, copy};
-use jira_api::fake::world::IssueRec;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use jira_api::{JiraApi, JiraError};
+use jira_api::{IssueType, JiraApi, JiraError};
 use serde_json::{Value, json};
-use support::create::{dialog, type_summary};
+use support::create::{
+    assert_a_late_create_changes_nothing, dialog, dialog_open, made, made_once, submit, type_id,
+    type_summary,
+};
 use support::epics::{
     await_listed, children, choose_epic, content, count_text, epic_keys, epic_pane, epic_row,
     epics_view, refresh, show,
 };
 use support::property::stored;
 use support::{
-    MILLI, issues_view, main_view, message_text, requests_to, row_keys, select_project,
-    sign_in_view,
+    MILLI, issues_view, message_text, requests_to, row_keys, select_project, sign_in_view,
 };
 
 mod support;
 
 const SUMMARY: &str = "Checkout in one step";
-
-fn dialog_open(harness: &CoreHarness) -> bool {
-    main_view(harness).create.is_some()
-}
 
 fn case_epics() -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
@@ -50,10 +47,6 @@ fn open_ready(harness: &CoreHarness) {
     harness.settle_until(|_| dialog(harness).can_create());
 }
 
-fn submit(harness: &CoreHarness) {
-    harness.send(Intent::SubmitCreate);
-}
-
 fn create(harness: &CoreHarness, text: &str) {
     open_ready(harness);
     type_summary(harness, text);
@@ -62,30 +55,8 @@ fn create(harness: &CoreHarness, text: &str) {
     harness.settle();
 }
 
-fn made(fake: &FakeJira, project: &str, text: &str) -> Vec<IssueRec> {
-    fake.with_world(|world| {
-        world
-            .issues
-            .iter()
-            .filter(|issue| issue.project == project && issue.summary == text)
-            .cloned()
-            .collect()
-    })
-}
-
-fn made_once(fake: &FakeJira, project: &str, text: &str) -> IssueRec {
-    let mut issues = made(fake, project, text);
-    assert_eq!(issues.len(), 1, "{project} {text}");
-    issues.remove(0)
-}
-
-fn level_one_id(fake: &FakeJira, project: &str) -> String {
-    futures::executor::block_on(fake.creatable_types(project))
-        .unwrap()
-        .into_iter()
-        .find(|kind| kind.hierarchy_level == Some(1))
-        .unwrap()
-        .id
+fn level_one(kind: &IssueType) -> bool {
+    kind.hierarchy_level == Some(1)
 }
 
 #[test]
@@ -116,7 +87,7 @@ fn each_project_opens_its_own_level_one_type_and_reads_its_screen_alone() {
     for (project, type_name) in [("CASE", "Epic"), ("CASE1", "Saga")] {
         let harness = epics_open(&fake, project);
         harness.settle();
-        let type_id = level_one_id(&fake, project);
+        let type_id = type_id(&fake, project, level_one);
         fake.clear_requests();
 
         open_ready(&harness);
@@ -192,7 +163,7 @@ fn epic_name_takes_the_summary_where_it_is_required_and_nothing_elsewhere() {
 #[test]
 fn the_request_names_the_type_by_id_and_holds_only_what_the_screen_shows() {
     let fake = FakeJira::mockup_world();
-    let type_id = level_one_id(&fake, "CASE");
+    let type_id = type_id(&fake, "CASE", level_one);
     let kind = futures::executor::block_on(fake.creatable_types("CASE"))
         .unwrap()
         .into_iter()
@@ -361,19 +332,10 @@ fn an_answer_after_thirty_seconds_changes_nothing() {
     let before = epic_keys(&harness);
     open_ready(&harness);
     type_summary(&harness, SUMMARY);
-    let held = fake.hold(Call::CreateIssue);
-    submit(&harness);
-    harness.advance(Duration::from_secs(30) + MILLI);
-    harness.settle_until(|_| dialog(&harness).can_create());
-    let unknown = dialog(&harness);
 
-    held.release();
-    harness.settle();
+    assert_a_late_create_changes_nothing(&fake, &harness);
 
-    assert_eq!(dialog(&harness), unknown);
     assert_eq!(epic_keys(&harness), before);
-    assert_eq!(message_text(&harness), None);
-    assert_eq!(requests_to(&fake, Call::ReadRow).len(), 0);
 }
 
 #[test]

@@ -849,7 +849,12 @@ impl Shell {
         }
     }
 
-    fn sync_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_create(
+        &mut self,
+        before: Option<&MainView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let revision = self.create().map(|create| create.revision);
         let none = self.create().is_some_and(|create| create.none.is_some());
         let was_none = std::mem::replace(&mut self.create_none, none);
@@ -862,7 +867,13 @@ impl Shell {
         let closed = revision.is_none();
         self.create_revision = revision;
         if closed {
-            window.focus(&self.list_focus, cx);
+            let opener = main_of(&self.snapshot)
+                .filter(|main| main.view == ViewKind::Issues)
+                .and_then(|main| epics_screen::returned(before, main))
+                .and_then(|back| back.opener.clone());
+            if !opener.is_some_and(|id| a11y::focus(&id, window, cx)) {
+                window.focus(&self.list_focus, cx);
+            }
             return;
         }
         self.create_summary
@@ -925,7 +936,7 @@ impl Shell {
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
-        self.sync_create(window, cx);
+        self.sync_create(main_of(&before), window, cx);
         self.sync_title(window, cx);
         self.sync_editor(window, cx);
         self.sync_status(window, cx);
@@ -1405,6 +1416,17 @@ fn open_intent(opens: &Opens) -> Intent {
         Opens::Issue(key) => Intent::OpenCreated { key: key.clone() },
         Opens::Epic { project, key } => Intent::OpenCreatedEpic {
             project: project.clone(),
+            key: key.clone(),
+        },
+        Opens::Child {
+            project,
+            view,
+            epic,
+            key,
+        } => Intent::OpenCreatedChild {
+            project: project.clone(),
+            view: *view,
+            epic: epic.clone(),
             key: key.clone(),
         },
     }

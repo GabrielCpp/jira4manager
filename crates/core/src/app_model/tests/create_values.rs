@@ -232,6 +232,7 @@ fn each_kind_draws_its_control_and_a_person_gets_a_picker() {
                 FieldControl::Line { .. } => "line",
                 FieldControl::Paragraph { .. } => "paragraph",
                 FieldControl::Locked => "locked",
+                FieldControl::Epic { .. } => "epic",
                 FieldControl::Bare => "bare",
             };
             (row.name.clone(), kind)

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use jira_api::fake::world::{SprintDef, World, plain_document};
 use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios};
-use jira_api::{IssueQuery, JiraApi, JiraError, Scope};
+use jira_api::{EPIC_ROW_FIELDS, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope};
 use serde_json::{Value, json};
 
 fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
@@ -3458,6 +3458,57 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
 }
 
 #[test]
+fn the_child_create_records_drop_parent_from_some_screens_and_require_it_on_another() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::child_create_records(&fake);
+    let holds = |project: &str, type_name: &str| {
+        fake.with_world(|w| screen(w, project, type_name))
+            .contains(&"parent".to_owned())
+    };
+
+    assert!(!holds("CHP", "Bug"));
+    assert!(holds("CHP", "Story"));
+    assert!(holds("CHP", "Task"));
+    for type_name in ["Bug", "Story", "Task"] {
+        assert!(!holds("CHN", type_name), "{type_name}");
+    }
+    assert!(
+        fake.with_world(|w| required_ids(w, "CHR", "Story"))
+            .contains(&"parent".to_owned())
+    );
+    assert!(
+        !fake
+            .with_world(|w| required_ids(w, "CHP", "Story"))
+            .contains(&"parent".to_owned())
+    );
+    for epic in [
+        &records.partly_epic,
+        &records.nowhere_epic,
+        &records.required_epic,
+    ] {
+        let children = fake.with_world(|w| {
+            w.issues
+                .iter()
+                .filter(|issue| issue.parent.as_deref() == Some(epic.as_str()))
+                .count()
+        });
+        assert_eq!(children, 0, "{epic}");
+    }
+}
+
+#[tokio::test]
+async fn a_row_read_for_the_issue_row_fields_answers_the_parent_and_type() {
+    let fake = FakeJira::mockup_world();
+    fake.clear_requests();
+
+    let row = fake.read_row("CASE-3", &ROW_FIELDS).await.unwrap();
+
+    assert!(row.fields.issuetype.is_some(), "{row:?}");
+    let seen: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(seen, [Call::ReadRow]);
+}
+
+#[test]
 fn the_served_ops_epic_screen_stays_without_the_added_record() {
     let served = FakeJira::mockup_world();
     let recorded = FakeJira::mockup_world();
@@ -3540,11 +3591,11 @@ async fn a_lost_create_makes_the_issue_and_answers_unreachable_once() {
 }
 
 #[tokio::test]
-async fn the_epic_row_read_is_its_own_call_with_the_row_fields() {
+async fn a_row_read_is_its_own_call_with_the_fields_it_asked_for() {
     let fake = FakeJira::mockup_world();
     fake.clear_requests();
 
-    let row = fake.read_epic_row("CASE-1").await.unwrap();
+    let row = fake.read_row("CASE-1", &EPIC_ROW_FIELDS).await.unwrap();
 
     assert_eq!(row.key, "CASE-1");
     assert_eq!(row.fields.status.name, "To Do");

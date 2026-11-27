@@ -3,12 +3,12 @@ use jira_api::{
     TypeStatuses, format_jira_time,
 };
 
-use super::{AppModel, Cmd, PickOwner, Place, create_fields, timer};
+use super::{AppModel, Cmd, NewRow, PickOwner, Place, create_fields, timer};
 use crate::copy;
-use crate::snapshot::{CreateReturn, CreateView, Intent, Submit, TypeOption, ViewKind};
+use crate::snapshot::{CreateReturn, CreateView, Intent, Opens, Submit, TypeOption, ViewKind};
 use crate::state::create::{
-    CreateDialog, DESCRIPTION_TARGET, Load, Phase, Purpose, Route, SUBMIT_TARGET, SUMMARY_TARGET,
-    Sent, board_kind, create_path,
+    ChildOf, CreateDialog, DESCRIPTION_TARGET, Load, Phase, Purpose, Route, SUBMIT_TARGET,
+    SUMMARY_TARGET, Sent, board_kind, create_path,
 };
 use crate::state::field_value::Pick;
 use crate::state::groups::group_id;
@@ -18,24 +18,60 @@ use crate::state::pick_list::{PickAnswer, PickRead};
 
 impl AppModel {
     pub(super) fn open_create(&mut self) -> Vec<Cmd> {
-        if self.place != Place::Main || self.create.is_some() {
-            return Vec::new();
-        }
-        let Some(project) = self.current.clone() else {
+        let Some(target) = self.create_target() else {
             return Vec::new();
         };
-        let generation = self.next_generation();
-        let Some(id) = self.project_id(&project) else {
-            return Vec::new();
-        };
-        let name = self.project_name(&project);
         let epic = self
             .filters
             .values
             .single_epic()
             .map(|(key, summary)| Pick::epic(key, summary));
-        self.create =
-            Some(CreateDialog::open(&project, &id, &name, generation).starting_parent(epic));
+        let dialog = CreateDialog::open(&target.key, &target.id, &target.name, target.generation)
+            .starting_parent(epic);
+        self.open_project_dialog(dialog)
+    }
+
+    pub(super) fn open_child_create(&mut self, opener: Option<String>) -> Vec<Cmd> {
+        let Some((epic, summary)) = self.child_entry() else {
+            return Vec::new();
+        };
+        let Some(target) = self.create_target() else {
+            return Vec::new();
+        };
+        let child = ChildOf {
+            epic: Pick::epic(&epic, &summary),
+            view: self.view,
+        };
+        let dialog = CreateDialog::for_child(
+            &target.key,
+            &target.id,
+            &target.name,
+            target.generation,
+            child,
+            opener,
+        );
+        self.open_project_dialog(dialog)
+    }
+
+    fn create_target(&mut self) -> Option<CreateTarget> {
+        if self.place != Place::Main || self.create.is_some() {
+            return None;
+        }
+        let key = self.current.clone()?;
+        let id = self.project_id(&key)?;
+        let name = self.project_name(&key);
+        Some(CreateTarget {
+            key,
+            id,
+            name,
+            generation: self.next_generation(),
+        })
+    }
+
+    fn open_project_dialog(&mut self, dialog: CreateDialog) -> Vec<Cmd> {
+        let project = dialog.project_key.clone();
+        let generation = dialog.generation;
+        self.create = Some(dialog);
         vec![
             Cmd::LoadCreateTypes {
                 epoch: self.epoch,
@@ -51,36 +87,44 @@ impl AppModel {
     }
 
     pub(super) fn open_epic_create(&mut self, opener: Option<String>) -> Vec<Cmd> {
-        if self.create.is_some() || self.view != ViewKind::Epics {
+        if self.view != ViewKind::Epics {
             return Vec::new();
         }
-        let Some(project) = self.current.clone() else {
+        let Some(kind) = self
+            .current
+            .as_ref()
+            .and_then(|project| self.epic_kinds.get(project))
+            .cloned()
+            .flatten()
+        else {
             return Vec::new();
         };
-        let Some(kind) = self.epic_kinds.get(&project).cloned().flatten() else {
+        let Some(target) = self.create_target() else {
             return Vec::new();
         };
-        let Some(id) = self.project_id(&project) else {
-            return Vec::new();
-        };
-        let name = self.project_name(&project);
-        let generation = self.next_generation();
         let type_id = kind.id.clone();
-        let mut dialog = CreateDialog::for_epic(&project, &id, &name, generation, kind, opener);
+        let mut dialog = CreateDialog::for_epic(
+            &target.key,
+            &target.id,
+            &target.name,
+            target.generation,
+            kind,
+            opener,
+        );
         let read = dialog.start_fields_read();
         self.create = Some(dialog);
         vec![Cmd::LoadCreateFields {
             epoch: self.epoch,
-            project,
+            project: target.key,
             type_id,
-            generation,
+            generation: target.generation,
             read,
         }]
     }
 
     pub(super) fn close_create(&mut self) -> Vec<Cmd> {
         if let Some(dialog) = self.create.take_if(|dialog| !dialog.sending())
-            && dialog.purpose == Purpose::Epic
+            && dialog.purpose != Purpose::Issue
         {
             self.return_from_create(dialog.opener, None);
         }
@@ -106,10 +150,50 @@ impl AppModel {
             copy::created_in_project(&key, &project)
         };
         let toast = Toast::created_epic(text, &project, &key);
-        let mut cmds = vec![Cmd::ReadNewEpic {
+        let mut cmds = vec![Cmd::ReadNewRow {
             epoch: self.epoch,
             project,
             key,
+            of: NewRow::Epic,
+        }];
+        cmds.extend(self.post(toast));
+        cmds
+    }
+
+    fn child_created(
+        &mut self,
+        dialog: CreateDialog,
+        sprint: Option<&str>,
+        key: String,
+    ) -> Vec<Cmd> {
+        let Some(child) = dialog.child else {
+            return Vec::new();
+        };
+        let project = dialog.project_key;
+        let epic = child.epic.token;
+        let here = self.view == child.view
+            && self.current.as_deref() == Some(&project)
+            && self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic);
+        self.return_from_create(dialog.opener.filter(|_| here), None);
+        self.forget_running_count(&project, &epic);
+        let text = sprint.map_or_else(
+            || copy::created_toast(&key),
+            |sprint| copy::created_in_sprint(&key, sprint),
+        );
+        let toast = Toast::created_child(
+            text,
+            Opens::Child {
+                project: project.clone(),
+                view: child.view,
+                epic: epic.clone(),
+                key: key.clone(),
+            },
+        );
+        let mut cmds = vec![Cmd::ReadNewRow {
+            epoch: self.epoch,
+            project,
+            key,
+            of: NewRow::Child { epic },
         }];
         cmds.extend(self.post(toast));
         cmds
@@ -134,26 +218,78 @@ impl AppModel {
             return Vec::new();
         };
         match result {
+            Ok(types) if dialog.purpose == Purpose::Child => {
+                dialog.hold_creatable(types);
+                self.load_child_screens()
+            }
             Ok(types) => {
                 dialog.offer(types);
-                let Some(type_id) = dialog.chosen.clone() else {
-                    return Vec::new();
-                };
-                let read = dialog.start_fields_read();
-                let project = dialog.project_key.clone();
-                vec![Cmd::LoadCreateFields {
-                    epoch,
-                    project,
-                    type_id,
-                    generation,
-                    read,
-                }]
+                self.load_chosen_fields()
             }
             Err(error) => {
                 dialog.types = Load::Failed(copy::answer_text(&error));
                 Vec::new()
             }
         }
+    }
+
+    fn load_chosen_fields(&mut self) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some(dialog) = self.create.as_mut() else {
+            return Vec::new();
+        };
+        let Some(type_id) = dialog.chosen.clone() else {
+            return Vec::new();
+        };
+        let read = dialog.start_fields_read();
+        vec![Cmd::LoadCreateFields {
+            epoch,
+            project: dialog.project_key.clone(),
+            type_id,
+            generation: dialog.generation,
+            read,
+        }]
+    }
+
+    fn load_child_screens(&mut self) -> Vec<Cmd> {
+        let epoch = self.epoch;
+        let Some((project, generation, creatable)) = self.create.as_ref().and_then(|dialog| {
+            Some((
+                dialog.project_key.clone(),
+                dialog.generation,
+                dialog.creatable()?.to_vec(),
+            ))
+        }) else {
+            return Vec::new();
+        };
+        let Some(project_id) = self.project_id(&project) else {
+            return Vec::new();
+        };
+        if let Some(dialog) = self.create.as_mut() {
+            dialog.types = Load::Reading;
+        }
+        vec![Cmd::LoadChildScreens {
+            epoch,
+            project,
+            project_id,
+            generation,
+            creatable,
+        }]
+    }
+
+    pub(super) fn child_screens_loaded(
+        &mut self,
+        epoch: u64,
+        generation: u64,
+        result: Result<Vec<(IssueType, Vec<CreateField>)>, JiraError>,
+    ) -> Vec<Cmd> {
+        if let Some(dialog) = self.live_create(epoch, generation) {
+            match result {
+                Ok(screens) => dialog.offer_screens(screens),
+                Err(error) => dialog.types = Load::Failed(copy::answer_text(&error)),
+            }
+        }
+        Vec::new()
     }
 
     pub(super) fn create_fields_loaded(
@@ -167,6 +303,11 @@ impl AppModel {
             return Vec::new();
         };
         match result {
+            Ok(fields) if dialog.loses_parent(read, &fields) => {
+                dialog.clear_notices();
+                dialog.drop_chosen();
+                return self.load_chosen_fields();
+            }
             Ok(fields) => dialog.hold_fields(read, &fields),
             Err(error) if read == dialog.fields_read => {
                 dialog.fields = Load::Failed(copy::answer_text(&error));
@@ -195,33 +336,24 @@ impl AppModel {
         let Some(dialog) = self.create.as_mut() else {
             return Vec::new();
         };
-        let project = dialog.project_key.clone();
-        let generation = dialog.generation;
         if matches!(dialog.types, Load::Failed(_)) {
+            if dialog.creatable().is_some() {
+                return self.load_child_screens();
+            }
             dialog.types = Load::Reading;
             return vec![Cmd::LoadCreateTypes {
                 epoch,
-                project,
-                generation,
+                project: dialog.project_key.clone(),
+                generation: dialog.generation,
             }];
         }
-        if matches!(dialog.fields, Load::Failed(_))
-            && let Some(type_id) = dialog.chosen.clone()
-        {
-            let read = dialog.start_fields_read();
-            return vec![Cmd::LoadCreateFields {
-                epoch,
-                project,
-                type_id,
-                generation,
-                read,
-            }];
+        if matches!(dialog.fields, Load::Failed(_)) {
+            return self.load_chosen_fields();
         }
         Vec::new()
     }
 
     pub(super) fn choose_create_type(&mut self, id: &str) -> Vec<Cmd> {
-        let epoch = self.epoch;
         let Some(dialog) = self.create.as_mut() else {
             return Vec::new();
         };
@@ -231,14 +363,7 @@ impl AppModel {
         }
         dialog.chosen = Some(id.to_owned());
         dialog.clear_notices();
-        let read = dialog.start_fields_read();
-        vec![Cmd::LoadCreateFields {
-            epoch,
-            project: dialog.project_key.clone(),
-            type_id: id.to_owned(),
-            generation: dialog.generation,
-            read,
-        }]
+        self.load_chosen_fields()
     }
 
     fn editing_create(&mut self) -> Option<&mut CreateDialog> {
@@ -443,8 +568,13 @@ impl AppModel {
         let Phase::Sending(sent) = &dialog.phase else {
             return Vec::new();
         };
-        if dialog.purpose == Purpose::Epic {
-            return self.epic_created(dialog, created.key);
+        match dialog.purpose {
+            Purpose::Epic => return self.epic_created(dialog, created.key),
+            Purpose::Child => {
+                let sprint = dialog.sent(sent).sprint;
+                return self.child_created(dialog, sprint.as_deref(), created.key);
+            }
+            Purpose::Issue => {}
         }
         let key = created.key;
         let known = dialog.start_status().cloned();
@@ -477,7 +607,7 @@ impl AppModel {
         cmds
     }
 
-    fn insert_created(&mut self, project: &str, row: IssueRow) -> bool {
+    pub(super) fn insert_created(&mut self, project: &str, row: IssueRow) -> bool {
         let Some(load) = self.issues.as_mut() else {
             return false;
         };
@@ -520,16 +650,14 @@ impl AppModel {
             types: dialog
                 .offered()
                 .iter()
-                .filter(|_| dialog.purpose == Purpose::Issue)
+                .filter(|_| dialog.purpose != Purpose::Epic)
                 .map(|kind| TypeOption {
                     id: kind.id.clone(),
                     name: kind.name.clone(),
                     selected: dialog.chosen.as_deref() == Some(kind.id.as_str()),
                 })
                 .collect(),
-            none: dialog
-                .none_offered()
-                .then(|| copy::offers_no_standard_type(&dialog.project_key)),
+            none: dialog.none_text(),
             loading: dialog.loading(),
             load_error: dialog.load_error().map(str::to_owned),
             fields: create_fields::field_list(dialog),
@@ -541,6 +669,7 @@ impl AppModel {
             description_mark: dialog.mark_of(DESCRIPTION_TARGET),
             landing: dialog.landing(),
             error: dialog.error_line(),
+            browser_note: dialog.browser_note(),
             submit: match dialog.route() {
                 Route::Busy => Submit::Busy,
                 Route::Create => Submit::Available,
@@ -549,6 +678,13 @@ impl AppModel {
             },
         }
     }
+}
+
+struct CreateTarget {
+    key: String,
+    id: String,
+    name: String,
+    generation: u64,
 }
 
 fn created_row(

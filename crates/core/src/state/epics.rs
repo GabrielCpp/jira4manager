@@ -195,6 +195,12 @@ impl Activity {
         self.next_serial
     }
 
+    pub fn forget_count(&mut self, key: &str) {
+        for keys in self.running.values_mut() {
+            keys.retain(|held| held != key);
+        }
+    }
+
     #[must_use]
     pub fn counting(&self, key: &str) -> bool {
         self.running
@@ -242,6 +248,7 @@ pub struct EpicPane {
     pub read: PaneRead,
     pub children: Children,
     pub rereading: bool,
+    pub held: Vec<IssueRow>,
 }
 
 #[cfg(test)]

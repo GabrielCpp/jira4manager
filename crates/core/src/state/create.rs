@@ -7,6 +7,7 @@ use jira_api::{
 use serde_json::Value;
 
 use crate::copy;
+use crate::snapshot::ViewKind;
 use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::is_standard;
@@ -84,6 +85,13 @@ pub enum Phase {
 pub enum Purpose {
     Issue,
     Epic,
+    Child,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildOf {
+    pub epic: Pick,
+    pub view: ViewKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +116,7 @@ fn outcome_of(error: &JiraError) -> CreateOutcome {
 pub struct CreateDialog {
     pub purpose: Purpose,
     pub opener: Option<String>,
+    pub child: Option<ChildOf>,
     pub outcome: Option<CreateOutcome>,
     pub project_key: String,
     pub project_id: String,
@@ -134,6 +143,7 @@ pub struct CreateDialog {
     focus_serial: u64,
     list_reads: u64,
     epic_types: Vec<String>,
+    creatable: Option<Vec<IssueType>>,
     preselect: Option<Pick>,
 }
 
@@ -143,6 +153,7 @@ impl CreateDialog {
         Self {
             purpose: Purpose::Issue,
             opener: None,
+            child: None,
             outcome: None,
             project_key: project_key.to_owned(),
             project_id: project_id.to_owned(),
@@ -169,6 +180,7 @@ impl CreateDialog {
             focus_serial: 0,
             list_reads: 0,
             epic_types: Vec::new(),
+            creatable: None,
             preselect: None,
         }
     }
@@ -192,6 +204,81 @@ impl CreateDialog {
     }
 
     #[must_use]
+    pub fn for_child(
+        project_key: &str,
+        project_id: &str,
+        project_name: &str,
+        generation: u64,
+        child: ChildOf,
+        opener: Option<String>,
+    ) -> Self {
+        let mut dialog = Self::open(project_key, project_id, project_name, generation);
+        dialog.purpose = Purpose::Child;
+        dialog.opener = opener;
+        dialog.preselect = Some(child.epic.clone());
+        dialog.child = Some(child);
+        dialog
+    }
+
+    #[must_use]
+    pub fn locked_epic(&self, field: &CreateField) -> Option<&Pick> {
+        self.child
+            .as_ref()
+            .filter(|_| self.field_kind(field) == FieldKind::Parent)
+            .map(|child| &child.epic)
+    }
+
+    pub fn hold_creatable(&mut self, types: Vec<IssueType>) {
+        self.creatable = Some(types);
+    }
+
+    #[must_use]
+    pub fn creatable(&self) -> Option<&[IssueType]> {
+        self.creatable.as_deref()
+    }
+
+    pub fn offer_screens(&mut self, screens: Vec<(IssueType, Vec<CreateField>)>) {
+        let (types, held): (Vec<IssueType>, Vec<Vec<CreateField>>) = screens
+            .into_iter()
+            .filter(|(_, fields)| holds_parent(fields))
+            .unzip();
+        self.chosen = types.first().map(|kind| kind.id.clone());
+        self.types = Load::Ready(types);
+        if let Some(fields) = held.first() {
+            let read = self.start_fields_read();
+            self.hold_fields(read, fields);
+        }
+    }
+
+    #[must_use]
+    pub fn loses_parent(&self, read: u64, fields: &[CreateField]) -> bool {
+        self.purpose == Purpose::Child && read == self.fields_read && !holds_parent(fields)
+    }
+
+    pub fn drop_chosen(&mut self) -> Option<String> {
+        let gone = self.chosen.take()?;
+        if let Load::Ready(types) = &mut self.types {
+            types.retain(|kind| kind.id != gone);
+            self.chosen = types.first().map(|kind| kind.id.clone());
+        }
+        self.chosen.clone()
+    }
+
+    #[must_use]
+    pub fn none_text(&self) -> Option<String> {
+        self.none_offered().then(|| match self.purpose {
+            Purpose::Child => copy::offers_no_child_type(&self.project_key),
+            Purpose::Issue | Purpose::Epic => copy::offers_no_standard_type(&self.project_key),
+        })
+    }
+
+    #[must_use]
+    pub fn browser_note(&self) -> Option<String> {
+        let child = self.child.as_ref()?;
+        (self.route() == Route::Browser).then(|| copy::browser_not_in_epic(&child.epic.token))
+    }
+
+    #[must_use]
     pub fn field_kind(&self, field: &CreateField) -> FieldKind {
         match kind_of(&field.schema) {
             FieldKind::Parent | FieldKind::Sprint if self.purpose == Purpose::Epic => {
@@ -206,6 +293,7 @@ impl CreateDialog {
         let action = match self.purpose {
             Purpose::Issue => copy::NEW_ISSUE,
             Purpose::Epic => copy::NEW_EPIC,
+            Purpose::Child => copy::NEW_CHILD_ISSUE,
         };
         copy::dialog_heading(&self.project_name, action)
     }
@@ -575,6 +663,7 @@ impl CreateDialog {
         values.extend(
             self.screen()
                 .iter()
+                .filter(|_| self.purpose != Purpose::Child)
                 .filter(|field| field.required && is_epic_name(field))
                 .map(|field| (field.field_id.clone(), Value::String(summary.clone()))),
         );
@@ -633,6 +722,7 @@ impl CreateDialog {
             return None;
         }
         self.field(id)
+            .filter(|(field, _)| self.locked_epic(field).is_none())
     }
 
     pub fn set_text(&mut self, id: &str, text: String) {
@@ -1017,6 +1107,10 @@ pub fn listed(field: &CreateField) -> bool {
         && !is_epic_name(field)
 }
 
+fn holds_parent(fields: &[CreateField]) -> bool {
+    fields.iter().any(|field| field.field_id == "parent")
+}
+
 fn is_epic_name(field: &CreateField) -> bool {
     field.schema.custom.as_deref() == Some(EPIC_NAME_SCHEMA)
 }
@@ -1094,6 +1188,194 @@ mod tests {
         dialog.hold_fields(read, fields);
         dialog.summary = "  Checkout  ".to_owned();
         dialog
+    }
+
+    fn typed_kind(id: &str, name: &str) -> IssueType {
+        IssueType {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            hierarchy_level: Some(0),
+            subtask: false,
+        }
+    }
+
+    fn child_dialog() -> CreateDialog {
+        let child = ChildOf {
+            epic: Pick::epic("CASE-5", "Checkout revamp"),
+            view: ViewKind::Epics,
+        };
+        CreateDialog::for_child("CASE", "10000", "Case", 1, child, None)
+    }
+
+    fn offering(screens: Vec<(IssueType, Vec<CreateField>)>) -> CreateDialog {
+        let mut dialog = child_dialog();
+        dialog.offer_screens(screens);
+        dialog.summary = "Checkout".to_owned();
+        dialog
+    }
+
+    fn offered_names(dialog: &CreateDialog) -> Vec<String> {
+        dialog
+            .offered()
+            .iter()
+            .map(|kind| kind.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_child_dialog_offers_the_types_whose_screen_holds_parent_and_draws_the_first_one_read() {
+        let dialog = offering(vec![
+            (
+                typed_kind("1", "Bug"),
+                vec![create_field("priority", "Priority", false)],
+            ),
+            (
+                typed_kind("2", "Story"),
+                vec![
+                    create_field("priority", "Priority", false),
+                    parent_field(false),
+                ],
+            ),
+            (typed_kind("3", "Task"), vec![parent_field(false)]),
+        ]);
+
+        assert_eq!(offered_names(&dialog), ["Story", "Task"]);
+        assert_eq!(dialog.chosen.as_deref(), Some("2"));
+        assert_eq!(ids(dialog.rows()), ["priority", "parent"]);
+        assert_eq!(dialog.fields_read, 1);
+        assert_eq!(dialog.heading(), "Case › New child issue");
+        assert_eq!(dialog.route(), Route::Create);
+        assert_eq!(dialog.none_text(), None);
+    }
+
+    #[test]
+    fn a_project_with_no_type_holding_parent_says_so_and_offers_no_create() {
+        let none = [
+            vec![(
+                typed_kind("1", "Bug"),
+                vec![create_field("priority", "Priority", false)],
+            )],
+            Vec::new(),
+        ];
+        for screens in none {
+            let dialog = offering(screens);
+
+            assert_eq!(
+                dialog.none_text().as_deref(),
+                Some("CASE offers no issue type that can be created inside an epic.")
+            );
+            assert_eq!(dialog.route(), Route::Unavailable);
+            assert!(!dialog.loading());
+            assert_eq!(dialog.request(), None);
+        }
+    }
+
+    #[test]
+    fn the_epic_of_a_child_dialog_refuses_every_edit_and_is_sent_as_the_parent() {
+        let mut dialog = offering(vec![(typed_kind("2", "Story"), vec![parent_field(false)])]);
+
+        dialog.choose_pick("parent", None);
+        dialog.choose("parent", Some("CASE-9"));
+        dialog.set_text("parent", "CASE-9".to_owned());
+        assert!(dialog.open_list("parent").is_none() && dialog.list.is_none());
+
+        let sent = dialog.request().unwrap();
+        assert_eq!(
+            sent.values,
+            [("parent".to_owned(), serde_json::json!({ "key": "CASE-5" }))]
+        );
+        assert_eq!(
+            dialog.sent(&sent).parent.map(|parent| parent.key),
+            Some("CASE-5".to_owned())
+        );
+        let field = parent_field(false);
+        assert_eq!(
+            dialog.locked_epic(&field).map(|epic| epic.token.as_str()),
+            Some("CASE-5")
+        );
+    }
+
+    #[test]
+    fn an_issue_dialog_never_locks_its_parent() {
+        let dialog = dialog_with(&[parent_field(false)]);
+
+        assert!(dialog.locked_epic(&parent_field(false)).is_none());
+        assert!(dialog.editable("parent").is_some());
+    }
+
+    #[test]
+    fn the_epic_wins_over_a_parent_default_and_fills_a_required_parent() {
+        let defaulted = CreateField {
+            has_default_value: true,
+            default_value: Some(serde_json::json!({ "key": "CASE-9" })),
+            ..parent_field(true)
+        };
+        let dialog = offering(vec![(typed_kind("2", "Story"), vec![defaulted])]);
+
+        assert_eq!(dialog.press_marks(), Vec::new());
+        assert_eq!(dialog.route(), Route::Create);
+        assert_eq!(
+            dialog.request().unwrap().values,
+            [("parent".to_owned(), serde_json::json!({ "key": "CASE-5" }))]
+        );
+    }
+
+    #[test]
+    fn a_child_request_never_holds_epic_name_even_where_the_screen_requires_it() {
+        let epic_name = CreateField {
+            required: true,
+            ..rank_field("customfield_10011", "Epic Name", EPIC_NAME_SCHEMA)
+        };
+        let dialog = offering(vec![(
+            typed_kind("2", "Story"),
+            vec![parent_field(false), epic_name],
+        )]);
+
+        let sent = dialog.request().unwrap().values;
+
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].0, "parent");
+    }
+
+    #[test]
+    fn dropping_the_chosen_type_picks_the_first_remaining_and_ends_with_none() {
+        let mut dialog = offering(vec![
+            (typed_kind("2", "Story"), vec![parent_field(false)]),
+            (typed_kind("3", "Task"), vec![parent_field(false)]),
+        ]);
+        let read = dialog.start_fields_read();
+        let without = [create_field("priority", "Priority", false)];
+
+        assert!(dialog.loses_parent(read, &without));
+        assert!(!dialog.loses_parent(read - 1, &without));
+        assert!(!dialog.loses_parent(read, &[parent_field(false)]));
+        assert_eq!(dialog.drop_chosen().as_deref(), Some("3"));
+        assert_eq!(offered_names(&dialog), ["Task"]);
+        assert_eq!(dialog.drop_chosen(), None);
+        assert!(dialog.none_text().is_some());
+        let issue = dialog_with(&without);
+        assert!(!issue.loses_parent(issue.fields_read, &without));
+    }
+
+    #[test]
+    fn only_a_child_dialog_that_goes_to_the_browser_says_the_issue_is_not_in_the_epic() {
+        let stop = CreateField {
+            required: true,
+            ..create_field("customfield_10005", "Affected service", true)
+        };
+        let child = offering(vec![(
+            typed_kind("1", "Bug"),
+            vec![parent_field(false), stop.clone()],
+        )]);
+        let ready = offering(vec![(typed_kind("2", "Story"), vec![parent_field(false)])]);
+
+        assert_eq!(child.route(), Route::Browser);
+        assert_eq!(
+            child.browser_note().as_deref(),
+            Some("An issue created in the browser is not in CASE-5 yet. Add it with Add existing.")
+        );
+        assert_eq!(ready.browser_note(), None);
+        assert_eq!(dialog_with(&[stop]).browser_note(), None);
     }
 
     #[test]

@@ -9,13 +9,13 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi,
-    JiraError, Scope, SearchPage, Sprint,
+    AssignableIn, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery,
+    IssueRow, IssueType, JiraApi, JiraError, ROW_FIELDS, Scope, SearchPage, Sprint,
 };
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{
-    AppModel, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, Opened, Origin,
+    AppModel, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, NewRow, Opened, Origin,
     PageRequest,
 };
 use crate::config::DebugOverrides;
@@ -25,7 +25,9 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
-use crate::state::filters::{epic_type_ids, is_standard, lacks_levels, levelled_epic_types};
+use crate::state::filters::{
+    epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
+};
 use crate::state::issues::{Appended, IssueList};
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
@@ -545,6 +547,16 @@ impl Executor {
                     result,
                 });
             }
+            Cmd::LoadChildScreens {
+                epoch,
+                project,
+                project_id,
+                generation,
+                creatable,
+            } => {
+                self.load_child_screens(epoch, generation, &project, &project_id, &creatable)
+                    .await;
+            }
             Cmd::LoadLanding {
                 epoch,
                 project,
@@ -599,29 +611,74 @@ impl Executor {
         }
     }
 
-    async fn read_new_epic(&self, epoch: u64, project: String, key: String) {
+    async fn read_new_row(&self, epoch: u64, project: String, key: String, of: NewRow) {
+        let fields: &[&str] = match of {
+            NewRow::Epic => &EPIC_ROW_FIELDS,
+            NewRow::Child { .. } => &ROW_FIELDS,
+        };
         let result = match self.api() {
             Ok(api) => {
-                self.with_wait(Backoff::AsAsked, || api.read_epic_row(&key))
+                self.with_wait(Backoff::AsAsked, || api.read_row(&key, fields))
                     .await
             }
             Err(error) => Err(error),
         };
-        self.send(Msg::NewEpicRead {
+        self.send(Msg::NewRowRead {
             epoch,
             project,
             key,
+            of,
             result,
         });
     }
 
+    async fn load_child_screens(
+        &self,
+        epoch: u64,
+        generation: u64,
+        project: &str,
+        project_id: &str,
+        creatable: &[IssueType],
+    ) {
+        let result = self.child_screens(project, project_id, creatable).await;
+        self.send(Msg::ChildScreensLoaded {
+            epoch,
+            generation,
+            result,
+        });
+    }
+
+    async fn child_screens(
+        &self,
+        project: &str,
+        project_id: &str,
+        creatable: &[IssueType],
+    ) -> Result<Vec<(IssueType, Vec<CreateField>)>, JiraError> {
+        let api = self.api()?;
+        let levels = if lacks_levels(creatable) {
+            Some(self.race(api.project_issue_types(project_id)).await?)
+        } else {
+            None
+        };
+        let api = &api;
+        let screens = levelled_types(creatable, levels.as_deref(), 0)
+            .into_iter()
+            .filter(|kind| !kind.subtask)
+            .map(|kind| async move {
+                let fields = self.race(api.create_fields(project, &kind.id)).await?;
+                Ok::<_, JiraError>((kind, fields))
+            });
+        futures::future::try_join_all(screens).await
+    }
+
     async fn execute_epics(&self, cmd: Cmd) {
         match cmd {
-            Cmd::ReadNewEpic {
+            Cmd::ReadNewRow {
                 epoch,
                 project,
                 key,
-            } => self.read_new_epic(epoch, project, key).await,
+                of,
+            } => self.read_new_row(epoch, project, key, of).await,
             Cmd::LoadEpics {
                 epoch,
                 project,

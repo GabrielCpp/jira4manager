@@ -4,8 +4,8 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use support::{
-    THEMES, Ui, choose, click_option, created_key, creates, epic_value, open_as, open_list, picker,
-    pill_id, stored_issue, theme, tick_value,
+    THEMES, Ui, choose, click_option, created_key, creates, open_as, open_list, picker, pill_id,
+    stored_issue, theme, tick_epic, tick_value,
 };
 
 mod support;
@@ -17,13 +17,6 @@ fn world() -> FakeJira {
     let fake = FakeJira::mockup_world();
     scenarios::with_value_mix(&fake, "CASE");
     fake
-}
-
-fn tick_epic(ui: &mut Ui<'_>, summary: &str) {
-    ui.click(&pill_id("epic"));
-    let id = epic_value(ui, summary).id;
-    ui.click(&id);
-    ui.press("escape");
 }
 
 fn open_dialog(ui: &mut Ui<'_>, kind: &str) {

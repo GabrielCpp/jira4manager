@@ -32,7 +32,7 @@ use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 65] = [
+const STATES: [&str; 69] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -98,6 +98,10 @@ const STATES: [&str; 65] = [
     "epics-empty-new-epic",
     "epics-toolbar-new-epic",
     "epic-created-toast",
+    "epic-children-new-child",
+    "child-dialog",
+    "child-dialog-no-type",
+    "child-dialog-browser",
 ];
 const NAV_STATES: [&str; 8] = [
     "issues-epic-chip",
@@ -392,6 +396,9 @@ fn epic_world(fake: &FakeJira, state: &str) {
         "epic-dialog-browser" => {
             scenarios::epic_create_records(fake);
         }
+        "child-dialog-no-type" => {
+            scenarios::child_create_records(fake);
+        }
         _ => {
             let _ = scenarios::epics_in_case(fake);
         }
@@ -465,6 +472,23 @@ fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
     loading.or(sending)
 }
 
+fn create_child(rig: &support::Rig, state: &str) {
+    let (project, summary) = match state {
+        "child-dialog-browser" => ("OPS", "Database failover"),
+        "child-dialog-no-type" => ("CHN", "Bulk migration"),
+        _ => ("CASE", "Intake form v3"),
+    };
+    rig.handle.send(Intent::SelectProject {
+        key: project.to_owned(),
+    });
+    rig.quiet();
+    let key = epic_named(&rig.handle.latest(), summary);
+    rig.handle.send(Intent::SelectEpic { key });
+    rig.quiet();
+    rig.handle.send(Intent::OpenChildCreate { opener: None });
+    rig.quiet();
+}
+
 fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     let loading = match state {
         "epics-loading" => Some(rig.hold(Call::SearchEpicRows)),
@@ -478,6 +502,10 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("epic-dialog") || state == "epic-created-toast" {
         return create_epic(rig, state);
     }
+    if state.starts_with("child-dialog") {
+        create_child(rig, state);
+        return None;
+    }
     if matches!(state, "epics-empty-all" | "epics-done-loading") {
         let held = (state == "epics-done-loading").then(|| rig.hold(Call::SearchDoneEpics));
         rig.handle.send(Intent::ToggleShowDone);
@@ -485,7 +513,10 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
         return held;
     }
     let summary = match state {
-        "epic-children" | "epic-children-loading" | "epic-children-failed" => "Intake form v3",
+        "epic-children"
+        | "epic-children-loading"
+        | "epic-children-failed"
+        | "epic-children-new-child" => "Intake form v3",
         "epic-no-children" => "Attachments",
         "epic-children-capped" => "Bulk migration",
         _ => return loading,
@@ -526,6 +557,9 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
     if state == "epics-toolbar-new-epic" {
         return Some("epics-new-epic".to_owned());
     }
+    if state == "epic-children-new-child" {
+        return Some("epic-new-child".to_owned());
+    }
     let child = &keys?.case.children[0];
     match state {
         "issues-epic-chip-focused" => Some(format!("issue-{child}-epic")),
@@ -535,6 +569,10 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
         "nav-close-focused" => Some("pane-close".to_owned()),
         _ => None,
     }
+}
+
+fn shows_epics(state: &str) -> bool {
+    state.starts_with("epic") || state.starts_with("child-dialog")
 }
 
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -553,7 +591,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     rig.clock.advance(SIGN_IN_TOAST);
     rig.quiet();
-    if state.starts_with("epic") {
+    if shows_epics(state) {
         return show_epics(rig, state);
     }
     if NAV_STATES.contains(&state)
@@ -656,9 +694,11 @@ fn edit_content(rig: &support::Rig, state: &str, key: String) -> Option<Held> {
 
 fn typed_summary(state: &str) -> Option<&'static str> {
     match state {
-        "epic-dialog-required" => None,
+        "epic-dialog-required" | "child-dialog-no-type" => None,
         epic if epic.starts_with("epic-dialog") => Some(EPIC_SUMMARY),
-        issue if issue.starts_with("create-") => Some(ISSUE_SUMMARY),
+        issue if issue.starts_with("create-") || issue.starts_with("child-dialog") => {
+            Some(ISSUE_SUMMARY)
+        }
         _ => None,
     }
 }
@@ -689,7 +729,7 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
         "properties-revealed" => bug_with_root_cause(&fake),
-        epics if epics.starts_with("epic") => epic_world(&fake, epics),
+        epics if shows_epics(epics) => epic_world(&fake, epics),
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();

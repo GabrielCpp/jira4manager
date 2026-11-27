@@ -24,13 +24,23 @@ pub(super) fn field_list(dialog: &CreateDialog) -> Option<FieldList> {
 
 fn row_of(dialog: &CreateDialog, field: &CreateField) -> FieldRow {
     let kind = dialog.field_kind(field);
-    let control = match kind {
-        FieldKind::Locked => FieldControl::Locked,
-        _ => control_of(dialog, field, kind),
+    let epic = dialog.locked_epic(field);
+    let control = match (epic, kind) {
+        (Some(epic), _) => FieldControl::Epic {
+            key: epic.token.clone(),
+            summary: epic.summary().to_owned(),
+        },
+        (None, FieldKind::Locked) => FieldControl::Locked,
+        (None, _) => control_of(dialog, field, kind),
+    };
+    let name = if epic.is_some() {
+        copy::EPIC_FIELD.to_owned()
+    } else {
+        field.name.clone()
     };
     FieldRow {
         id: field.field_id.clone(),
-        name: field.name.clone(),
+        name,
         required: field.required,
         control,
         mark: dialog.mark_of(&field.field_id),

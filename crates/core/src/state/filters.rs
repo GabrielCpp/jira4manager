@@ -46,9 +46,10 @@ pub fn lacks_levels(creatable: &[IssueType]) -> bool {
 }
 
 #[must_use]
-pub fn levelled_epic_types(
+pub fn levelled_types(
     creatable: &[IssueType],
     levels: Option<&[IssueType]>,
+    level: i32,
 ) -> Vec<IssueType> {
     creatable
         .iter()
@@ -58,10 +59,18 @@ pub fn levelled_epic_types(
                     .iter()
                     .find(|known| known.id == kind.id)?
                     .hierarchy_level
-            }) == Some(1)
+            }) == Some(level)
         })
         .cloned()
         .collect()
+}
+
+#[must_use]
+pub fn levelled_epic_types(
+    creatable: &[IssueType],
+    levels: Option<&[IssueType]>,
+) -> Vec<IssueType> {
+    levelled_types(creatable, levels, 1)
 }
 
 #[must_use]
@@ -181,6 +190,35 @@ impl Filters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_type_is_judged_by_its_level_never_by_its_name() {
+        let kind = |id: &str, name: &str, level: Option<i32>| IssueType {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            hierarchy_level: level,
+            subtask: false,
+        };
+        let creatable = [
+            kind("1", "Epic", Some(0)),
+            kind("2", "Saga", Some(1)),
+            kind("3", "Initiative", None),
+            kind("4", "Chore", None),
+        ];
+        let levels = [
+            kind("3", "Initiative", Some(1)),
+            kind("4", "Chore", Some(0)),
+        ];
+        let names = |level| {
+            levelled_types(&creatable, Some(&levels), level)
+                .into_iter()
+                .map(|kind| kind.name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(names(0), ["Epic", "Chore"]);
+        assert_eq!(names(1), ["Saga", "Initiative"]);
+    }
     use crate::state::value_filters::{Pill, ValueKey};
     use crate::test_rows::row_with;
 

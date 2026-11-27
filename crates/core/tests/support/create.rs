@@ -1,8 +1,13 @@
+use std::time::Duration;
+
 use j4m_core::Intent;
 use j4m_core::snapshot::CreateView;
 use j4m_core::test_support::CoreHarness;
+use jira_api::fake::world::IssueRec;
+use jira_api::fake::{Call, FakeJira};
+use jira_api::{IssueType, JiraApi};
 
-use super::main_view;
+use super::{MILLI, main_view, message_text, requests_to};
 
 pub fn dialog(harness: &CoreHarness) -> CreateView {
     main_view(harness)
@@ -14,4 +19,53 @@ pub fn type_summary(harness: &CoreHarness, text: &str) {
     harness.send(Intent::SetCreateSummary {
         text: text.to_owned(),
     });
+}
+
+pub fn assert_a_late_create_changes_nothing(fake: &FakeJira, harness: &CoreHarness) {
+    let held = fake.hold(Call::CreateIssue);
+    harness.send(Intent::SubmitCreate);
+    harness.advance(Duration::from_secs(30) + MILLI);
+    harness.settle_until(|_| dialog(harness).can_create());
+    let unknown = dialog(harness);
+
+    held.release();
+    harness.settle();
+
+    assert_eq!(dialog(harness), unknown);
+    assert_eq!(message_text(harness), None);
+    assert_eq!(requests_to(fake, Call::ReadRow).len(), 0);
+}
+
+pub fn dialog_open(harness: &CoreHarness) -> bool {
+    main_view(harness).create.is_some()
+}
+
+pub fn submit(harness: &CoreHarness) {
+    harness.send(Intent::SubmitCreate);
+}
+
+pub fn made(fake: &FakeJira, project: &str, text: &str) -> Vec<IssueRec> {
+    fake.with_world(|world| {
+        world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == project && issue.summary == text)
+            .cloned()
+            .collect()
+    })
+}
+
+pub fn made_once(fake: &FakeJira, project: &str, text: &str) -> IssueRec {
+    let mut issues = made(fake, project, text);
+    assert_eq!(issues.len(), 1, "{project} {text}");
+    issues.remove(0)
+}
+
+pub fn type_id(fake: &FakeJira, project: &str, wanted: impl Fn(&IssueType) -> bool) -> String {
+    futures::executor::block_on(fake.creatable_types(project))
+        .unwrap_or_else(|error| panic!("{error}"))
+        .into_iter()
+        .find(|kind| wanted(kind))
+        .unwrap_or_else(|| panic!("expected such a type in {project}"))
+        .id
 }

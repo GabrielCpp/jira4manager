@@ -35,6 +35,7 @@ jira-api = { workspace = true, features = ["fake"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -13,7 +13,7 @@ use crate::model::{
     IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
-use crate::port::{AssignableIn, EPIC_ROW_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, Scope};
+use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE, Scope};
 
 pub mod descriptions;
 pub mod http;
@@ -717,8 +717,8 @@ impl JiraApi for FakeJira {
         .await
     }
 
-    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError> {
-        let fields = EPIC_ROW_FIELDS.join(",");
+    async fn read_row(&self, key: &str, fields: &[&str]) -> Result<IssueRow, JiraError> {
+        let fields = fields.join(",");
         self.typed(Call::ReadRow, key, &fields, |w| {
             w.read_issue(key, Some(&fields), None)
         })

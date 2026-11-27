@@ -13,7 +13,7 @@ use crate::views::detail_pane::{PANE_WIDTH, closing, header_crumb};
 use crate::views::issue_groups::category_icon;
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{progress_bar, send};
+use crate::views::{PLUS_ICON, progress_bar, send};
 use crate::widgets::{
     Row, avatar, button, danger_text, focus_ring, note, pressable, region, region_of, ring_color,
 };
@@ -22,6 +22,7 @@ use crate::{a11y, strings};
 const MIN_WIDTH: f32 = 240.;
 const SUMMARY_MIN_WIDTH: f32 = 120.;
 const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;
+const NEW_CHILD_ID: &str = "epic-new-child";
 
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
@@ -164,8 +165,33 @@ fn child_row(child: &ChildRowView, handle: &Rc<CoreHandle>, cx: &App) -> Row {
         .child(title)
 }
 
+fn children_heading(offers_create: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
+    let new_child = offers_create.then(|| {
+        controls.reveal.track(
+            NEW_CHILD_ID.to_owned(),
+            button(NEW_CHILD_ID, copy::NEW_CHILD_ISSUE)
+                .mark(PLUS_ICON)
+                .height(26.)
+                .on_click(send(
+                    handle,
+                    Intent::OpenChildCreate {
+                        opener: Some(NEW_CHILD_ID.to_owned()),
+                    },
+                )),
+        )
+    });
+    h_flex()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .justify_between()
+        .child(sub_heading("epic-children-heading", copy::CHILD_ISSUES))
+        .children(new_child)
+}
+
 fn children(
     view: &ChildrenView,
+    offers_create: bool,
     controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -174,7 +200,7 @@ fn children(
         .flex()
         .flex_col()
         .gap_2()
-        .child(sub_heading("epic-children-heading", copy::CHILD_ISSUES));
+        .child(children_heading(offers_create, controls, handle));
     match view {
         ChildrenView::Loading => {
             section = section.child(loading(
@@ -256,7 +282,7 @@ pub fn render(
     let section = pane
         .children
         .as_ref()
-        .map(|view| children(view, controls, handle, cx));
+        .map(|view| children(view, pane.new_child, controls, handle, cx));
     let main = v_flex()
         .gap_3()
         .children(summary)

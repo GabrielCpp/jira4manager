@@ -1301,14 +1301,46 @@ pub fn creates(ui: &Ui<'_>) -> usize {
     ui.rig.requests_of(Call::CreateIssue).len()
 }
 
-pub fn choose(ui: &mut Ui<'_>, name: &str) {
-    let id = ui
-        .nodes()
+pub fn type_id(ui: &mut Ui<'_>, name: &str) -> String {
+    ui.nodes()
         .into_iter()
         .find(|node| node.id.starts_with("create-type-") && node.label == name)
         .unwrap()
-        .id;
+        .id
+}
+
+pub fn choose(ui: &mut Ui<'_>, name: &str) {
+    let id = type_id(ui, name);
     ui.click(&id);
+}
+
+pub fn field_names(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::ListItem && node.id.starts_with("create-field-"))
+        .map(|node| node.label)
+        .collect()
+}
+
+pub fn assert_create_nodes_named(ui: &mut Ui<'_>) {
+    let named: Vec<_> = ui
+        .nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with("create-"))
+        .collect();
+    some(named.iter());
+    for node in named {
+        assert!(!node.label.is_empty(), "{} has no label", node.id);
+    }
+}
+
+pub fn assert_nothing_marked(ui: &mut Ui<'_>) {
+    none(ui.nodes().into_iter().filter(|node| {
+        node.id.starts_with("create-") && node.id.ends_with("-mark")
+            || node.id == "create-mark"
+            || node.id == "create-error"
+            || node.id == "create-outcome"
+    }));
 }
 
 pub const THEMES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
@@ -1338,21 +1370,25 @@ pub fn screen_reads(ui: &Ui<'_>) -> usize {
     ui.rig.requests_of(Call::CreateFields).len()
 }
 
+pub fn stored_type_id(fake: &FakeJira, project: &str, type_name: &str) -> String {
+    let body = fake
+        .with_world(|world| world.creatable_types(project, None, None))
+        .unwrap()
+        .body;
+    body["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["name"] == type_name)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 pub fn create_screen_address(fake: &FakeJira, project: &str, type_name: &str) -> String {
-    let (pid, kind) = fake.with_world(|world| {
-        let pid = world.project(project).unwrap().id();
-        let body = world.creatable_types(project, None, None).unwrap().body;
-        let kind = body["issueTypes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|kind| kind["name"] == type_name)
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        (pid, kind)
-    });
+    let pid = fake.with_world(|world| world.project(project).unwrap().id());
+    let kind = stored_type_id(fake, project, type_name);
     format!("/secure/CreateIssueDetails!init.jspa?pid={pid}&issuetype={kind}")
 }
 
@@ -1435,6 +1471,13 @@ pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
         .find(|node| node.id.starts_with(&prefix) && node.label.starts_with(&format!("{text}, ")))
         .unwrap_or_else(|| panic!("expected a {slug} value named {text}"))
         .id
+}
+
+pub fn tick_epic(ui: &mut Ui<'_>, summary: &str) {
+    ui.click(&pill_id("epic"));
+    let id = epic_value(ui, summary).id;
+    ui.click(&id);
+    ui.press("escape");
 }
 
 pub fn tick_value(ui: &mut Ui<'_>, slug: &str, text: &str) {

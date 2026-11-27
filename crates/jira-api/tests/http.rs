@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    AllowedValue, AssignableIn, Credentials, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi,
-    JiraError, LoopbackHttp, NoSuchHost, Scope, Site, Token, client_resolving_with, default_client,
+    AllowedValue, AssignableIn, Credentials, EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit,
+    IssueQuery, JiraApi, JiraError, LoopbackHttp, NoSuchHost, ROW_FIELDS, Scope, Site, Token,
+    client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -696,7 +697,7 @@ async fn read_summary_a_429_is_sent_once_and_returned_with_its_wait() {
 }
 
 #[tokio::test]
-async fn read_epic_row_asks_for_the_row_fields_and_decodes_the_row() {
+async fn read_row_asks_for_the_epic_row_fields_and_decodes_the_row() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/rest/api/3/issue/SCRUM-18"))
@@ -706,13 +707,42 @@ async fn read_epic_row_asks_for_the_row_fields_and_decodes_the_row() {
         .mount(&server)
         .await;
 
-    let row = client_for(&server).read_epic_row("SCRUM-18").await.unwrap();
+    let row = client_for(&server)
+        .read_row("SCRUM-18", &EPIC_ROW_FIELDS)
+        .await
+        .unwrap();
 
     assert_eq!(row.key, "SCRUM-18");
     assert_eq!(row.fields.summary, "j4m live parent");
     assert_eq!(row.fields.status.name, "À faire");
     assert_eq!(row.fields.assignee, None);
     assert!(row.fields.updated_at().is_some());
+}
+
+#[tokio::test]
+async fn read_row_asks_for_the_issue_row_fields_and_decodes_the_parent_and_the_type() {
+    let server = MockServer::start().await;
+    let captured = fixture("issues/search-first-page.json")["issues"][1].clone();
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-2"))
+        .and(query_param(
+            "fields",
+            "summary,status,issuetype,priority,assignee,parent,labels,updated",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(captured))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let row = client_for(&server)
+        .read_row("CASE-2", &ROW_FIELDS)
+        .await
+        .unwrap();
+
+    assert_eq!(row.key, "CASE-2");
+    assert!(row.fields.parent.is_some(), "{row:?}");
+    assert!(row.fields.issuetype.is_some(), "{row:?}");
+    assert!(row.fields.assignee.is_some(), "{row:?}");
 }
 
 #[tokio::test]

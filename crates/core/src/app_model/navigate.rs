@@ -174,6 +174,7 @@ impl AppModel {
             read: PaneRead::Loading,
             children: Children::Loading,
             rereading: false,
+            held: Vec::new(),
         });
         self.set_nav(start, navigated);
         cmds.push(self.read_epic(key.to_owned(), generation));

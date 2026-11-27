@@ -180,8 +180,8 @@ impl JiraApi for ExtendedJira {
         self.inner.myself().await
     }
 
-    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError> {
-        self.inner.read_epic_row(key).await
+    async fn read_row(&self, key: &str, fields: &[&str]) -> Result<IssueRow, JiraError> {
+        self.inner.read_row(key, fields).await
     }
 
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {

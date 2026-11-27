@@ -7,7 +7,7 @@ use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, choose, creates, screen_reads};
+use support::{Ui, choose, creates, screen_reads, type_id};
 
 mod support;
 
@@ -394,14 +394,6 @@ fn tab_and_shift_tab_stay_inside_the_dialog(cx: &mut TestAppContext) {
         }
         assert!(wrapped, "{key} never wrapped to the type choice");
     }
-}
-
-fn type_id(ui: &mut Ui<'_>, name: &str) -> String {
-    ui.nodes()
-        .into_iter()
-        .find(|node| node.id.starts_with("create-type-") && node.label == name)
-        .unwrap()
-        .id
 }
 
 fn field_ids(ui: &mut Ui<'_>) -> Vec<String> {

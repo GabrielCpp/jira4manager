@@ -52,6 +52,11 @@ impl Toast {
     }
 
     #[must_use]
+    pub fn created_child(text: impl Into<String>, opens: Opens) -> Self {
+        Self::opening(text, opens)
+    }
+
+    #[must_use]
     pub fn created_epic(text: impl Into<String>, project: &str, key: &str) -> Self {
         Self::opening(
             text,

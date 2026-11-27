@@ -9,8 +9,8 @@ use jira_api::JiraError;
 use jira_api::fake::scenarios;
 use jira_api::fake::{Call, FakeJira, status_400};
 use support::{
-    Ui, assert_no_token, create_screen_address, created_key, creates, field_id, field_input, none,
-    screen_reads, some,
+    Ui, assert_create_nodes_named, assert_no_token, assert_nothing_marked, create_screen_address,
+    created_key, creates, field_id, field_input, field_names, none, screen_reads, some,
 };
 
 use support::epics::{
@@ -22,25 +22,8 @@ mod support;
 
 const SUMMARY: &str = "Checkout in one step";
 
-fn field_names(ui: &mut Ui<'_>) -> Vec<String> {
-    ui.nodes()
-        .into_iter()
-        .filter(|node| node.role == Role::ListItem && node.id.starts_with("create-field-"))
-        .map(|node| node.label)
-        .collect()
-}
-
 fn says(ui: &mut Ui<'_>, text: &str) -> bool {
     ui.nodes().iter().any(|node| node.label.contains(text))
-}
-
-fn assert_nothing_marked(ui: &mut Ui<'_>) {
-    none(ui.nodes().into_iter().filter(|node| {
-        node.id.starts_with("create-") && node.id.ends_with("-mark")
-            || node.id == "create-mark"
-            || node.id == "create-error"
-            || node.id == "create-outcome"
-    }));
 }
 
 fn assert_refused(ui: &mut Ui<'_>, error: &str) {
@@ -846,15 +829,7 @@ fn each_new_control_is_named_once_and_the_dialog_keeps_focus(cx: &mut TestAppCon
     ui.click("create-retry");
 
     ui.assert_unique_ids();
-    let named: Vec<_> = ui
-        .nodes()
-        .into_iter()
-        .filter(|node| node.id.starts_with("create-"))
-        .collect();
-    some(named.iter());
-    for node in named {
-        assert!(!node.label.is_empty(), "{}", node.id);
-    }
+    assert_create_nodes_named(&mut ui);
     let stops = ui.tab_stops(30);
     for stop in &stops {
         let stop = stop.as_deref().unwrap();

@@ -18,7 +18,7 @@ use crate::assets::lock_icon;
 use crate::strings;
 use crate::views::option_list::{self, ListActions};
 use crate::views::send;
-use crate::widgets::{button, note, region, text_area, text_input, tick_glyph};
+use crate::widgets::{button, focus_stop, note, region, text_area, text_input, tick_glyph};
 
 pub const LIST_PREFIX: &str = "create-list";
 const LABEL_WIDTH: f32 = 112.;
@@ -57,6 +57,10 @@ pub fn input_id(field: &str) -> String {
     format!("create-field-{field}-input")
 }
 
+fn value_id(field: &str) -> String {
+    format!("create-field-{field}-value")
+}
+
 #[must_use]
 pub fn focus_id(view: &CreateView, target: &str) -> String {
     match target {
@@ -71,6 +75,7 @@ pub fn focus_id(view: &CreateView, target: &str) -> String {
                 .map(|row| &row.control);
             match control {
                 Some(FieldControl::Picker { .. }) => picker_id(id),
+                Some(FieldControl::Epic { .. }) => value_id(id),
                 Some(FieldControl::Radio(options) | FieldControl::Checkbox(options)) => options
                     .first()
                     .map_or_else(|| input_id(id), |option| option_id(id, &option.token)),
@@ -199,6 +204,30 @@ fn picker(
         .into_any_element()
 }
 
+fn locked_epic(field: &str, key: &str, summary: &str) -> AnyElement {
+    focus_stop(
+        &value_id(field),
+        &copy::locked_epic_label(key, summary),
+        Role::Label,
+    )
+    .flex()
+    .items_center()
+    .gap(px(LABEL_GAP))
+    .px_1()
+    .rounded_md()
+    .text_size(px(12.5))
+    .child(Icon::empty().path(lock_icon()))
+    .child(div().flex_none().child(key.to_owned()))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(summary.to_owned()),
+    )
+    .into_any_element()
+}
+
 fn control(
     field: &FieldRow,
     controls: &FieldControls,
@@ -224,6 +253,7 @@ fn control(
             .child(copy::SET_IN_BROWSER)
             .into_any_element(),
         ),
+        FieldControl::Epic { key, summary } => Some(locked_epic(&field.id, key, summary)),
         FieldControl::Picker {
             text, detail, open, ..
         } => Some(picker(field, text, detail.as_deref(), *open, handle, cx)),

@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use adf::is_web_address;
 use jira_api::{
-    Board, CreateField, Created, Credentials, IssueContent, IssueDetail, IssueEdit, IssueQuery,
-    IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself, NewIssue,
-    Project, Site, SiteError, Token, Transition, TypeStatuses,
+    Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail, IssueEdit,
+    IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
+    NewIssue, Project, Site, SiteError, Token, Transition, TypeStatuses,
 };
 
 use crate::check::CheckFailure;
@@ -90,6 +90,12 @@ pub struct Opened {
 pub enum PickOwner {
     Create(u64),
     Pane(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewRow {
+    Epic,
+    Child { epic: String },
 }
 
 pub enum Msg {
@@ -247,11 +253,17 @@ pub enum Msg {
         project: String,
         types: Vec<IssueType>,
     },
-    NewEpicRead {
+    NewRowRead {
         epoch: u64,
         project: String,
         key: String,
+        of: NewRow,
         result: Result<IssueRow, JiraError>,
+    },
+    ChildScreensLoaded {
+        epoch: u64,
+        generation: u64,
+        result: Result<Vec<(IssueType, Vec<CreateField>)>, JiraError>,
     },
 }
 
@@ -322,7 +334,7 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::NewEpicRead {
+        | Self::NewRowRead {
             epoch,
             result: Err(error),
             ..
@@ -370,6 +382,11 @@ impl Msg {
                 result: Err(error),
                 ..
             }
+            | Self::ChildScreensLoaded {
+                epoch,
+                result: Err(error),
+                ..
+            }
             | Self::PicksLoaded {
                 epoch,
                 result: Err(error),
@@ -393,7 +410,7 @@ impl Msg {
             | Self::ProgressCounted { .. }
             | Self::EpicRead { .. }
             | Self::ChildrenLoaded { .. }
-            | Self::NewEpicRead { .. } => self
+            | Self::NewRowRead { .. } => self
                 .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -423,6 +440,7 @@ impl Msg {
             | Self::TransitionsLoaded { .. }
             | Self::CreateTypesLoaded { .. }
             | Self::CreateFieldsLoaded { .. }
+            | Self::ChildScreensLoaded { .. }
             | Self::PicksLoaded { .. }
             | Self::LandingLoaded { .. }
             | Self::IssueCreated { .. }
@@ -553,10 +571,18 @@ pub enum Cmd {
         generation: u64,
         issue: NewIssue,
     },
-    ReadNewEpic {
+    ReadNewRow {
         epoch: u64,
         project: String,
         key: String,
+        of: NewRow,
+    },
+    LoadChildScreens {
+        epoch: u64,
+        project: String,
+        project_id: String,
+        generation: u64,
+        creatable: Vec<IssueType>,
     },
     LoadEpics {
         epoch: u64,
@@ -621,7 +647,8 @@ impl Cmd {
             | Self::CountProgress { .. }
             | Self::ReadEpic { .. }
             | Self::LoadChildren { .. }
-            | Self::ReadNewEpic { .. } => true,
+            | Self::ReadNewRow { .. }
+            | Self::LoadChildScreens { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -842,19 +869,19 @@ impl AppModel {
                 epoch,
                 generation,
                 result,
-            } => self.create_types_loaded(epoch, generation, result),
+            } => self.create_types_loaded(epoch, generation, self.token_hidden(result)),
             Msg::CreateFieldsLoaded {
                 epoch,
                 generation,
                 read,
                 result,
-            } => self.create_fields_loaded(epoch, generation, read, result),
+            } => self.create_fields_loaded(epoch, generation, read, self.token_hidden(result)),
             Msg::PicksLoaded {
                 epoch,
                 owner,
                 serial,
                 result,
-            } => self.picks_loaded(epoch, owner, serial, result),
+            } => self.picks_loaded(epoch, owner, serial, self.token_hidden(result)),
             Msg::LandingLoaded {
                 epoch,
                 generation,
@@ -865,14 +892,19 @@ impl AppModel {
                 epoch,
                 generation,
                 result,
-            } => self.issue_created(epoch, generation, result),
+            } => self.issue_created(epoch, generation, self.token_hidden(result)),
             epic @ (Msg::EpicsOpened { .. }
             | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
             | Msg::EpicRead { .. }
             | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
-            | Msg::NewEpicRead { .. }) => self.epics_answered(epic),
+            | Msg::NewRowRead { .. }) => self.epics_answered(epic),
+            Msg::ChildScreensLoaded {
+                epoch,
+                generation,
+                result,
+            } => self.child_screens_loaded(epoch, generation, self.token_hidden(result)),
         }
     }
 
@@ -1292,7 +1324,9 @@ impl AppModel {
             | Intent::RetryEpic
             | Intent::RetryEpicChildren
             | Intent::OpenEpicCreate { .. }
-            | Intent::OpenCreatedEpic { .. }) => self.epics_intent(intent),
+            | Intent::OpenCreatedEpic { .. }
+            | Intent::OpenChildCreate { .. }
+            | Intent::OpenCreatedChild { .. }) => self.epics_intent(intent),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
             Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
             Intent::OpenChild { key } => self.open_child(&key),
@@ -1535,6 +1569,45 @@ impl AppModel {
             }
             _ => line,
         }
+    }
+
+    fn token_hidden<T>(&self, result: Result<T, JiraError>) -> Result<T, JiraError> {
+        let hidden = |line: String| self.without_token(line);
+        let fields = |fields: Vec<FieldError>| {
+            fields
+                .into_iter()
+                .map(|field| FieldError {
+                    text: hidden(field.text),
+                    ..field
+                })
+                .collect()
+        };
+        result.map_err(|error| match error {
+            JiraError::Status {
+                code,
+                messages,
+                fields: refused,
+            } => JiraError::Status {
+                code,
+                messages: messages.into_iter().map(hidden).collect(),
+                fields: fields(refused),
+            },
+            JiraError::RateLimited {
+                retry_after,
+                messages,
+                fields: refused,
+            } => JiraError::RateLimited {
+                retry_after,
+                messages: messages.into_iter().map(hidden).collect(),
+                fields: fields(refused),
+            },
+            JiraError::Plain { code, line } => JiraError::Plain {
+                code,
+                line: hidden(line),
+            },
+            JiraError::Decode(line) => JiraError::Decode(hidden(line)),
+            unspoken @ (JiraError::Unreachable | JiraError::NoSuchHost) => unspoken,
+        })
     }
 
     fn read_shown<T>(&self, result: Result<T, JiraError>) -> Result<T, String> {

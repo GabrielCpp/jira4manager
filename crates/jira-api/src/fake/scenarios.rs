@@ -10,7 +10,7 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-value-mix=<project>, create-people, epic-create, alpha-to-zulu, omega";
+value-mix=<project>, create-people, epic-create, child-create, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -799,6 +799,52 @@ pub fn epic_create_records(fake: &FakeJira) -> EpicCreateRecords {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ChildCreateRecords {
+    pub partly_epic: String,
+    pub nowhere_epic: String,
+    pub required_epic: String,
+}
+
+pub fn child_create_records(fake: &FakeJira) -> ChildCreateRecords {
+    fake.with_world(|world| {
+        let projects = [
+            ("CHP", "Parent On Some Types", 7),
+            ("CHN", "Parent On No Type", 8),
+            ("CHR", "Parent Required", 9),
+        ];
+        for (key, name, ordinal) in projects {
+            world
+                .projects
+                .push(ProjectDef::new(key, name, ordinal, Profile::Case));
+        }
+        let screen = |type_name: &str| {
+            LEADING
+                .iter()
+                .chain(Profile::Case.screen(type_name))
+                .copied()
+        };
+        let without_parent = |type_name: &str| -> Vec<&'static str> {
+            screen(type_name)
+                .filter(|entry| *entry != "parent")
+                .collect()
+        };
+        world.set_screen("CHP", "Bug", &without_parent("Bug"));
+        for type_name in ["Bug", "Story", "Task"] {
+            world.set_screen("CHN", type_name, &without_parent(type_name));
+        }
+        let required: Vec<&'static str> = screen("Story")
+            .map(|entry| if entry == "parent" { "parent!" } else { entry })
+            .collect();
+        world.set_screen("CHR", "Story", &required);
+    });
+    ChildCreateRecords {
+        partly_epic: epic_with_children(fake, "CHP", 0),
+        nowhere_epic: epic_with_children(fake, "CHN", 0),
+        required_epic: epic_with_children(fake, "CHR", 0),
+    }
+}
+
 pub fn saga_named(fake: &FakeJira) {
     fake.with_world(|world| world.name_level_one("CASE1", SAGA));
 }
@@ -821,6 +867,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "epic-create" => {
             bare(name, arg)?;
             epic_create_records(fake);
+        }
+        "child-create" => {
+            bare(name, arg)?;
+            child_create_records(fake);
         }
         "alpha-to-zulu" => {
             bare(name, arg)?;

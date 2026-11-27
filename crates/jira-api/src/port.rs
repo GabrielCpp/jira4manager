@@ -158,7 +158,7 @@ pub trait JiraApi: Send + Sync {
     ) -> Result<SearchPage, JiraError>;
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError>;
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;
-    async fn read_epic_row(&self, key: &str) -> Result<IssueRow, JiraError>;
+    async fn read_row(&self, key: &str, fields: &[&str]) -> Result<IssueRow, JiraError>;
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError>;
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError>;
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError>;

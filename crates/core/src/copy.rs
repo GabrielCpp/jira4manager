@@ -56,6 +56,8 @@ pub const NO_MATCH_CAPPED: &str = "None of the first 1,000 issues matches these 
 pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
 pub const NEW_ISSUE: &str = "New issue";
 pub const NEW_EPIC: &str = "New epic";
+pub const NEW_CHILD_ISSUE: &str = "New child issue";
+pub const EPIC_FIELD: &str = "Epic";
 pub const NOTHING_CREATED: &str = "Nothing was created.";
 pub const OUTCOME_UNKNOWN: &str =
     "The outcome is unknown. Check the Epics list or Jira before creating again.";
@@ -644,6 +646,22 @@ pub fn same_name_cue(name: &str, account_id: &str) -> String {
 #[must_use]
 pub fn offers_no_standard_type(key: &str) -> String {
     format!("{key} offers no standard issue type to create.")
+}
+
+#[must_use]
+pub fn offers_no_child_type(key: &str) -> String {
+    format!("{key} offers no issue type that can be created inside an epic.")
+}
+
+#[must_use]
+pub fn locked_epic_label(key: &str, summary: &str) -> String {
+    let named = format!("{EPIC_FIELD}, read-only: {key} {summary}");
+    named.trim_end().to_owned()
+}
+
+#[must_use]
+pub fn browser_not_in_epic(epic: &str) -> String {
+    format!("An issue created in the browser is not in {epic} yet. Add it with Add existing.")
 }
 
 pub const REQUIRED_MARK: &str = "*";

@@ -4,7 +4,7 @@ use super::create::{
     answer_screen, created, level, read_of, refused, sent_create, submit, typed, view,
 };
 use super::{main, model, select, send, server_error, sign_in};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
+use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg, NewRow};
 use crate::copy;
 use crate::snapshot::{
     CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, NewEpic, Opens, ProgressView,
@@ -16,7 +16,7 @@ use crate::test_rows::row_with;
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
 const LATER: &str = "2026-01-02T10:00:00.000+0000";
 
-fn level_one(id: &str, name: &str) -> IssueType {
+pub(super) fn level_one(id: &str, name: &str) -> IssueType {
     level(id, name, Some(1), false)
 }
 
@@ -26,14 +26,14 @@ fn epic(key: &str, updated: &str) -> IssueRow {
     row
 }
 
-fn load_of(cmds: &[Cmd]) -> Option<u64> {
+pub(super) fn load_of(cmds: &[Cmd]) -> Option<u64> {
     cmds.iter().find_map(|cmd| match cmd {
         Cmd::LoadEpics { generation, .. } => Some(*generation),
         _ => None,
     })
 }
 
-fn show_epics(model: &mut AppModel) -> u64 {
+pub(super) fn show_epics(model: &mut AppModel) -> u64 {
     let cmds = send(
         model,
         Intent::ShowView {
@@ -43,7 +43,7 @@ fn show_epics(model: &mut AppModel) -> u64 {
     load_of(&cmds).unwrap()
 }
 
-fn types_read(model: &mut AppModel, project: &str, types: Vec<IssueType>) {
+pub(super) fn types_read(model: &mut AppModel, project: &str, types: Vec<IssueType>) {
     model.update(Msg::EpicTypesRead {
         epoch: model.epoch,
         project: project.to_owned(),
@@ -65,7 +65,7 @@ fn load_answered(
     });
 }
 
-fn listing(rows: Vec<IssueRow>, capped: bool) -> EpicsOpened {
+pub(super) fn listing(rows: Vec<IssueRow>, capped: bool) -> EpicsOpened {
     let mut list = IssueList::default();
     list.append(IssuesPage { rows, next: None }, 0);
     EpicsOpened::Listed {
@@ -92,11 +92,11 @@ fn listed_epics(keys: &[&str]) -> AppModel {
     model
 }
 
-fn epics_view(model: &AppModel) -> EpicsView {
+pub(super) fn epics_view(model: &AppModel) -> EpicsView {
     main(model).epics.unwrap()
 }
 
-fn rows(model: &AppModel) -> Vec<EpicRowView> {
+pub(super) fn rows(model: &AppModel) -> Vec<EpicRowView> {
     match epics_view(model).content {
         EpicsContent::Groups { groups, .. } => {
             groups.into_iter().flat_map(|group| group.rows).collect()
@@ -119,10 +119,11 @@ fn open(model: &mut AppModel, opener: &str) -> Vec<Cmd> {
 }
 
 fn row_read(model: &mut AppModel, project: &str, result: Result<IssueRow, JiraError>) -> Vec<Cmd> {
-    model.update(Msg::NewEpicRead {
+    model.update(Msg::NewRowRead {
         epoch: model.epoch,
         project: project.to_owned(),
         key: "A-9".to_owned(),
+        of: NewRow::Epic,
         result,
     })
 }
@@ -270,7 +271,7 @@ fn an_epic_made_here_closes_the_dialog_toasts_and_reads_the_row_before_listing_i
 
     assert!(matches!(
         cmds.as_slice(),
-        [Cmd::ReadNewEpic { project, key, .. }, Cmd::StartTimer { duration, .. }]
+        [Cmd::ReadNewRow { project, key, of: NewRow::Epic, .. }, Cmd::StartTimer { duration, .. }]
             if project == "A" && key == "A-9" && *duration == copy::CREATE_TOAST_TIME
     ));
     assert!(main(&model).create.is_none());

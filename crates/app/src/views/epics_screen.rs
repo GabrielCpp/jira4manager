@@ -39,7 +39,7 @@ struct AfterCreate {
     tries: u8,
 }
 
-fn returned<'a>(before: Option<&MainView>, after: &'a MainView) -> Option<&'a CreateReturn> {
+pub fn returned<'a>(before: Option<&MainView>, after: &'a MainView) -> Option<&'a CreateReturn> {
     let seen = before
         .and_then(|before| before.create_return.as_ref())
         .map(|held| held.serial);

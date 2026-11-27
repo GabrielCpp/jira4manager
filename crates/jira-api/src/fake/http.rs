@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::jql::{self, Field};
 use super::world::{MANAGER_EMAIL, Outcome, Refusal};
 use super::{Call, FakeJira};
-use crate::port::EPIC_ROW_FIELDS;
+use crate::port::{EPIC_ROW_FIELDS, ROW_FIELDS};
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -95,6 +95,10 @@ fn project_search_shape_ok(query: &[(String, String)]) -> bool {
         && number(query, "startAt").is_some()
         && number(query, "maxResults").is_some_and(|size| (1..=100).contains(&size))
         && param(query, "orderBy").is_some_and(|order| order.trim().eq_ignore_ascii_case("name"))
+}
+
+fn reads_row(fields: &str) -> bool {
+    fields == EPIC_ROW_FIELDS.join(",") || fields == ROW_FIELDS.join(",")
 }
 
 fn reads_content(fields: &str) -> bool {
@@ -342,7 +346,7 @@ async fn route(
             let call = match fields.map(str::trim) {
                 None | Some("*all") => Call::ReadIssue,
                 Some("summary,updated") => Call::ReadSummary,
-                Some(list) if list == EPIC_ROW_FIELDS.join(",") => Call::ReadRow,
+                Some(list) if reads_row(list) => Call::ReadRow,
                 Some(list) if reads_content(list) => Call::ReadContent,
                 Some(_) => Call::ReadStatus,
             };

@@ -52,7 +52,16 @@ pub struct MessageView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opens {
     Issue(String),
-    Epic { project: String, key: String },
+    Epic {
+        project: String,
+        key: String,
+    },
+    Child {
+        project: String,
+        view: ViewKind,
+        epic: String,
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +142,7 @@ pub struct CreateView {
     pub description_mark: Option<String>,
     pub landing: Option<String>,
     pub error: Option<String>,
+    pub browser_note: Option<String>,
     pub submit: Submit,
 }
 
@@ -197,6 +207,10 @@ pub struct OptionView {
 pub enum FieldControl {
     Bare,
     Locked,
+    Epic {
+        key: String,
+        summary: String,
+    },
     Picker {
         multi: bool,
         text: String,
@@ -523,6 +537,7 @@ pub struct EpicPaneView {
     pub summary: Option<String>,
     pub body: EpicBody,
     pub children: Option<ChildrenView>,
+    pub new_child: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -861,6 +876,9 @@ pub enum Intent {
     OpenEpicCreate {
         opener: Option<String>,
     },
+    OpenChildCreate {
+        opener: Option<String>,
+    },
     CloseCreate,
     ChooseCreateType {
         id: String,
@@ -940,6 +958,12 @@ pub enum Intent {
         project: String,
         key: String,
     },
+    OpenCreatedChild {
+        project: String,
+        view: ViewKind,
+        epic: String,
+        key: String,
+    },
     SignOut,
 }
 
@@ -980,6 +1004,7 @@ mod tests {
             description_mark: None,
             landing: None,
             error: None,
+            browser_note: None,
             submit: Submit::Available,
         }
     }

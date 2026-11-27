@@ -16,7 +16,7 @@ pub struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, status: &Status) {
+    pub(crate) fn add(&mut self, status: &Status) {
         self.total += 1;
         match Category::of(status) {
             Category::Done => self.done += 1,

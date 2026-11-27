@@ -278,6 +278,16 @@ fn failure(id: &str, text: &str) -> gpui::Stateful<Div> {
         .child(div().child(text.to_owned()))
 }
 
+fn browser_note(view: &CreateView, cx: &App) -> Option<impl IntoElement> {
+    let line = view.browser_note.as_ref()?;
+    Some(
+        note("create-browser-note", Role::Status, line)
+            .flex_none()
+            .text_size(px(12.5))
+            .text_color(cx.theme().muted_foreground),
+    )
+}
+
 fn footer(view: &CreateView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let mut hint = h_flex()
         .flex_1()
@@ -352,6 +362,7 @@ pub fn render(
         .shadow_lg()
         .child(head(view, handle, cx))
         .child(body(view, controls, handle, cx))
+        .children(browser_note(view, cx))
         .children(result_lines(view, cx))
         .child(footer(view, handle, cx))
         .focus_trap("create-trap", controls.focus);
