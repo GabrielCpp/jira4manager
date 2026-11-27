@@ -27,6 +27,7 @@ use crate::ports::{
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::attach::Gather;
+use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
@@ -777,6 +778,14 @@ impl Executor {
                 let edit = IssueEdit::set_parent(&epic);
                 let result = self.send_edit(&key, &edit).await;
                 self.send(Msg::AttachSent { epoch, key, result });
+            }
+            Cmd::ClearParent { epoch, key } => {
+                let result = self.send_edit(&key, &IssueEdit::clear_parent()).await;
+                self.send(Msg::ParentCleared { epoch, key, result });
+            }
+            Cmd::ReadRemoval { epoch, key } => {
+                let result = self.read_back(&key, PARENT_ID).await;
+                self.send(Msg::RemovalRead { epoch, key, result });
             }
             Cmd::ReadMembership { epoch, key } => {
                 let result = self.read_membership(&key).await;

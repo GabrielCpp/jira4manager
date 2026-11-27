@@ -185,6 +185,7 @@ pub enum DoneRead {
 pub struct ProgressQuery {
     pub keys: Vec<String>,
     pub asked_alone: bool,
+    pub asked: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -223,11 +224,14 @@ impl Activity {
         self.refreshing || self.done == DoneRead::Loading || !self.running.is_empty()
     }
 
-    pub fn start_query(&mut self, keys: Vec<String>) -> u64 {
+    pub fn start_query(&mut self, keys: Vec<String>, asked: u64) -> u64 {
         let serial = self.take_serial();
-        let asked_alone = keys.len() == 1;
-        self.running
-            .insert(serial, ProgressQuery { keys, asked_alone });
+        let query = ProgressQuery {
+            asked_alone: keys.len() == 1,
+            keys,
+            asked,
+        };
+        self.running.insert(serial, query);
         serial
     }
 
@@ -281,6 +285,7 @@ pub enum Children {
 pub struct EpicPane {
     pub key: String,
     pub generation: u64,
+    pub asked: u64,
     pub children: Children,
     pub rereading: bool,
     pub held: Vec<IssueRow>,

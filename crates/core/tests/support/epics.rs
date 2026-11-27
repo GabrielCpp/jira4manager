@@ -2,11 +2,11 @@ use j4m_core::snapshot::{
     ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
     EpicsView, Indicator, MainView, PaneBody, PaneView, ProgressView, Screen, Snapshot, ViewKind,
 };
-use j4m_core::test_support::{CoreHarness, epics_open};
+use j4m_core::test_support::{CoreHarness, epics_open, project_open};
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira};
 
-use super::{main_view, requests_to};
+use super::{main_view, requests_to, row_view, select_project};
 
 pub fn show(harness: &CoreHarness, view: ViewKind) {
     harness.send(Intent::ShowView { view });
@@ -18,6 +18,39 @@ pub fn open_epic(fake: &FakeJira, project: &str, epic: &str) -> CoreHarness {
     choose_epic(&harness, epic);
     harness.settle();
     harness
+}
+
+pub fn issues_loaded(fake: &FakeJira, project: &str, seen: &str) -> CoreHarness {
+    let harness = project_open(fake, project);
+    harness.settle_until(|snapshot| format!("{snapshot:?}").contains(seen));
+    harness.settle();
+    harness
+}
+
+pub fn open_from_issues(harness: &CoreHarness, epic: &str) {
+    show(harness, ViewKind::Epics);
+    harness.settle();
+    choose_epic(harness, epic);
+    harness.settle();
+}
+
+pub fn switch_project(harness: &CoreHarness, project: &str, epic: &str) {
+    select_project(harness, project);
+    harness.settle();
+    choose_epic(harness, epic);
+    harness.settle();
+}
+
+pub fn saving_children(harness: &CoreHarness) -> Vec<String> {
+    child_rows(harness)
+        .into_iter()
+        .filter(|row| row.saving)
+        .map(|row| row.key)
+        .collect()
+}
+
+pub fn chip_of(harness: &CoreHarness, key: &str) -> Option<String> {
+    row_view(harness, key).epic.map(|chip| chip.key)
 }
 
 pub fn refresh(harness: &CoreHarness) {

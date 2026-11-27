@@ -348,12 +348,16 @@ impl AppModel {
 
     pub(super) fn begin_save(&mut self, key: &str, id: &str, save: PropertySave) {
         let listed = self.row_matches(key);
+        self.start_save(key, id, save);
+        self.pin_listed(key, listed);
+    }
+
+    pub(super) fn start_save(&mut self, key: &str, id: &str, save: PropertySave) {
         self.restart_save(key, id);
         if let Some(pane) = self.pane_on(key) {
             pane.reread_props.remove(id);
         }
         self.property_saves.begin(SaveKey::new(key, id), save);
-        self.pin_listed(key, listed);
     }
 
     fn input_of(&mut self, key: &str, id: &str) -> Option<&mut PropertyInput> {

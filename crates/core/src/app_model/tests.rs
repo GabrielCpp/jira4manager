@@ -27,9 +27,11 @@ mod create_screen;
 mod create_values;
 mod epic_edit;
 mod filters;
+mod members;
 mod pills;
 mod properties;
 mod property_edit;
+mod remove;
 mod sprint_move;
 mod title;
 

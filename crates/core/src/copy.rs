@@ -782,6 +782,69 @@ pub fn attach_refused(key: &str, epic: &str, error: &JiraError) -> String {
 }
 
 #[must_use]
+pub fn remove_child_label(key: &str, epic: &str) -> String {
+    format!("Remove {key} from {epic}")
+}
+
+#[must_use]
+pub fn removed_from(key: &str, epic: &str) -> String {
+    format!("{key} removed from {epic}")
+}
+
+#[must_use]
+pub fn removal_refused(key: &str, epic: &str, reason: &str) -> String {
+    format!("Couldn't remove {key} from {epic}: {reason} Your change was undone.")
+}
+
+#[must_use]
+pub fn removal_kept(key: &str, epic: &str) -> String {
+    removal_refused(
+        key,
+        epic,
+        "Jira accepted the removal but still holds the issue in the epic.",
+    )
+}
+
+#[must_use]
+pub fn removal_unconfirmed(key: &str, epic: &str, reason: &str) -> String {
+    format!(
+        "{}, but Jira did not confirm it: {reason} Refresh to check.",
+        removed_from(key, epic)
+    )
+}
+
+#[must_use]
+pub fn removal_reason(error: &JiraError) -> String {
+    let said = match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => return NO_RESPONSE.to_owned(),
+        JiraError::Status {
+            messages, fields, ..
+        }
+        | JiraError::RateLimited {
+            messages, fields, ..
+        } => first_reason(messages, fields),
+        JiraError::Plain { .. } | JiraError::Decode(_) => None,
+    };
+    let reason = said.unwrap_or_else(|| {
+        let code = error.status_code().unwrap_or(200);
+        format!("Jira answered {code}")
+    });
+    format!("{}.", reason.trim_end_matches('.'))
+}
+
+fn first_reason(messages: &[String], fields: &[FieldError]) -> Option<String> {
+    let said = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+    messages
+        .iter()
+        .find_map(|message| said(message))
+        .or_else(|| {
+            fields
+                .iter()
+                .find_map(|field| said(&field.text).map(|text| format!("{}: {text}", field.id)))
+        })
+}
+
+#[must_use]
 pub fn locked_epic_label(key: &str, summary: &str) -> String {
     let named = format!("{EPIC_FIELD}, read-only: {key} {summary}");
     named.trim_end().to_owned()
@@ -1017,6 +1080,7 @@ mod tests {
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
         open_field_in_browser,
     };
+    use super::{removal_kept, removal_reason, removal_refused, removal_unconfirmed};
     use jira_api::FieldError;
 
     fn refused(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -1503,6 +1567,63 @@ mod tests {
         assert_eq!(
             browser_failed("https://acme.atlassian.net/browse/CASE-3"),
             "No browser could be opened. The address is https://acme.atlassian.net/browse/CASE-3"
+        );
+    }
+
+    #[test]
+    fn a_removal_reason_is_jiras_first_message_ending_in_one_full_stop() {
+        let status =
+            |code, messages: &[&str], fields: &[(&str, &str)]| refused(code, messages, fields);
+        let limited = |messages: &[&str]| JiraError::RateLimited {
+            retry_after: None,
+            messages: messages.iter().map(|text| (*text).to_owned()).collect(),
+            fields: Vec::new(),
+        };
+        for (error, reason) in [
+            (
+                status(400, &["Try later", "Second."], &[("parent", "Locked.")]),
+                "Try later.",
+            ),
+            (status(400, &[], &[("parent", "Locked")]), "parent: Locked."),
+            (
+                status(400, &["  "], &[("parent", " "), ("summary", "Bad...")]),
+                "summary: Bad.",
+            ),
+            (status(403, &["You cannot edit."], &[]), "You cannot edit."),
+            (status(404, &["Gone"], &[]), "Gone."),
+            (status(400, &[], &[]), "Jira answered 400."),
+            (status(500, &[], &[]), "Jira answered 500."),
+            (status(200, &[], &[]), "Jira answered 200."),
+            (
+                JiraError::Plain {
+                    code: 502,
+                    line: "<html>".to_owned(),
+                },
+                "Jira answered 502.",
+            ),
+            (limited(&[]), "Jira answered 429."),
+            (limited(&["Slow down"]), "Slow down."),
+            (JiraError::Decode("x".to_owned()), "Jira answered 200."),
+            (JiraError::Unreachable, "no response from Jira."),
+            (JiraError::NoSuchHost, "no response from Jira."),
+        ] {
+            assert_eq!(removal_reason(&error), reason, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn the_removal_toasts_name_the_issue_the_epic_and_the_reason() {
+        assert_eq!(
+            removal_refused("CASE-12", "CASE-100", "Jira answered 500."),
+            "Couldn't remove CASE-12 from CASE-100: Jira answered 500. Your change was undone."
+        );
+        assert_eq!(
+            removal_kept("CASE-12", "CASE-100"),
+            "Couldn't remove CASE-12 from CASE-100: Jira accepted the removal but still holds the issue in the epic. Your change was undone."
+        );
+        assert_eq!(
+            removal_unconfirmed("CASE-12", "CASE-100", "no response from Jira."),
+            "CASE-12 removed from CASE-100, but Jira did not confirm it: no response from Jira. Refresh to check."
         );
     }
 }

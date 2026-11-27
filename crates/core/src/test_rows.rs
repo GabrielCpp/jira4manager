@@ -1,4 +1,6 @@
-use jira_api::{CreateField, FieldSchema, IssueRow, IssueType, RowFields, Sprint, Status};
+use jira_api::{
+    CreateField, FieldSchema, IssueRow, IssueType, ParentRef, RowFields, Sprint, Status,
+};
 
 pub fn sprint(id: u64, name: &str, state: &str) -> Sprint {
     Sprint {
@@ -44,6 +46,19 @@ pub fn row_with(key: &str, summary: &str, status_name: &str) -> IssueRow {
             updated: String::new(),
         },
     }
+}
+
+pub fn parent_ref(key: &str) -> ParentRef {
+    ParentRef {
+        key: key.to_owned(),
+        fields: None,
+    }
+}
+
+pub fn row_under(key: &str, parent: Option<&str>) -> IssueRow {
+    let mut row = row_with(key, &format!("Summary of {key}"), "To Do");
+    row.fields.parent = parent.map(parent_ref);
+    row
 }
 
 pub fn create_field(id: &str, name: &str, required: bool) -> CreateField {

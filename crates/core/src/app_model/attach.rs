@@ -1,22 +1,17 @@
-use jira_api::{
-    IssueRow, JiraError, ParentFields, ParentRef, Status, format_jira_time, parse_jira_time,
-};
-use serde_json::Value;
+use jira_api::{IssueRow, JiraError, format_jira_time, parse_jira_time};
 
+use super::membership::{Joining, ParentEnd, parent_save, under};
 use super::option_list::{show_state, single_view};
 use super::{AppModel, Candidates, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{Intent, IssueOption, ListFooter, ListRowView, ListView, RowGroup};
-use crate::state::attach::{Attach, AttachPicker, Candidate, CandidateRead, may_attach, offered};
-use crate::state::content::SaveKey;
+use crate::state::attach::{AttachPicker, Candidate, CandidateRead, may_attach, offered};
 use crate::state::detail::PARENT_ID;
-use crate::state::epics::{Children, EpicPane, RowProgress};
-use crate::state::field_kind::FieldKind;
+use crate::state::epics::EpicPane;
 use crate::state::highlight;
-use crate::state::issues::{ISSUE_CAP, RowPatch, RowValue};
+use crate::state::membership::ParentMove;
 use crate::state::messages::Toast;
 use crate::state::option_list::ListState;
-use crate::state::property_edit::PropertySave;
 
 const LOOSE: RowGroup = RowGroup {
     id: "loose",
@@ -59,12 +54,6 @@ fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> ListRowView {
     }
 }
 
-fn under(row: &IssueRow, parent: Option<ParentRef>) -> IssueRow {
-    let mut row = row.clone();
-    row.fields.parent = parent;
-    row
-}
-
 impl AppModel {
     pub(super) fn attach_intent(&mut self, intent: Intent) -> Vec<Cmd> {
         if self.place != Place::Main {
@@ -105,10 +94,6 @@ impl AppModel {
         }
     }
 
-    fn parent_writing(&self, key: &str) -> bool {
-        self.property_saves.contains(&SaveKey::new(key, PARENT_ID))
-    }
-
     fn picker(&self) -> Option<&AttachPicker> {
         self.epic_pane.as_ref()?.picker.as_ref()
     }
@@ -124,10 +109,7 @@ impl AppModel {
     }
 
     fn open_attach_picker(&mut self) -> Vec<Cmd> {
-        let Some((epic, _)) = self.child_entry() else {
-            return Vec::new();
-        };
-        let Some(project) = self.current.clone() else {
+        let Some((project, epic)) = self.child_target() else {
             return Vec::new();
         };
         let serial = self.next_generation();
@@ -235,19 +217,13 @@ impl AppModel {
     }
 
     fn pick_child(&mut self, project: &str, epic: String, row: &IssueRow) -> Vec<Cmd> {
-        let Some(pane) = self.pane.as_ref().filter(|pane| pane.key == epic) else {
+        let Some(target) = self
+            .pane
+            .as_ref()
+            .filter(|pane| pane.key == epic)
+            .map(|pane| self.epic_ref(pane))
+        else {
             return Vec::new();
-        };
-        let status = self
-            .changes
-            .get(&epic)
-            .map_or_else(|| pane.status.clone(), |change| change.chosen.clone());
-        let target = ParentRef {
-            key: epic.clone(),
-            fields: Some(ParentFields {
-                summary: self.shown_title(pane).unwrap_or_default(),
-                status: Some(status),
-            }),
         };
         let Ok(pending) = serde_json::to_value(&target) else {
             return Vec::new();
@@ -255,22 +231,16 @@ impl AppModel {
         let key = row.key.clone();
         let former = row.fields.parent.clone();
         let moved = under(row, Some(target));
-        let save = PropertySave {
-            name: copy::EPIC_FIELD.to_owned(),
-            kind: FieldKind::Parent,
-            pending,
-            confirmed_at: None,
-            confirmation: None,
-        };
-        self.begin_save(&key, PARENT_ID, save);
-        self.attaches.insert(
+        self.begin_save(&key, PARENT_ID, parent_save(pending));
+        self.parent_moves.insert(
             key.clone(),
-            Attach {
+            ParentMove {
                 project: project.to_owned(),
-                epic: epic.clone(),
+                to: Some(epic.clone()),
                 former: former.clone(),
                 row: moved.clone(),
                 confirmed_at: None,
+                focus_put: None,
             },
         );
         self.shift_member(
@@ -279,59 +249,13 @@ impl AppModel {
             former
                 .as_ref()
                 .map(|parent| (parent.key.as_str(), &row.fields.status)),
-            Some((&epic, &moved)),
+            Some((&epic, &moved, Joining::New)),
         );
         vec![Cmd::AttachChild {
             epoch: self.epoch,
             key,
             epic,
         }]
-    }
-
-    fn shift_member(
-        &mut self,
-        project: &str,
-        key: &str,
-        from: Option<(&str, &Status)>,
-        to: Option<(&str, &IssueRow)>,
-    ) {
-        if let Some((epic, status)) = from {
-            if let Some(Children::Listed {
-                list,
-                capped: false,
-            }) = self.section_of(epic)
-            {
-                list.remove(key);
-            }
-            if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
-                counted.remove(status);
-            }
-        }
-        if let Some((epic, row)) = to {
-            if let Some(Children::Listed {
-                list,
-                capped: false,
-            }) = self.section_of(epic)
-                && list.len() < ISSUE_CAP
-            {
-                list.insert_created(row.clone());
-            }
-            if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
-                counted.add(&row.fields.status);
-            }
-        }
-        self.agree_with_section();
-    }
-
-    fn section_of(&mut self, epic: &str) -> Option<&mut Children> {
-        self.epic_pane
-            .as_mut()
-            .filter(|pane| pane.key == epic)
-            .map(|pane| &mut pane.children)
-    }
-
-    fn progress_row(&mut self, project: &str, epic: &str) -> Option<&mut RowProgress> {
-        self.epic_memories.get_mut(project)?.progress.get_mut(epic)
     }
 
     fn candidates_loaded(
@@ -370,7 +294,11 @@ impl AppModel {
     }
 
     fn attach_sent(&mut self, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
-        let Some(attach) = self.attaches.get_mut(key) else {
+        let Some(attach) = self
+            .parent_moves
+            .get_mut(key)
+            .filter(|moving| moving.to.is_some())
+        else {
             return Vec::new();
         };
         let error = match result {
@@ -384,39 +312,24 @@ impl AppModel {
             Err(error) => error,
         };
         let listed = self.row_matches(key);
-        let Some(attach) = self.end_attach(key) else {
+        let Some(epic) = self.undo_move(key).and_then(|moving| moving.to) else {
             return Vec::new();
         };
-        let restored = under(&attach.row, attach.former.clone());
-        let status = restored.fields.status.clone();
-        self.shift_member(
-            &attach.project,
-            key,
-            Some((&attach.epic, &status)),
-            attach
-                .former
-                .as_ref()
-                .map(|parent| (parent.key.as_str(), &restored)),
-        );
         self.pin_listed(key, listed);
-        self.settle_property_list();
-        self.settle_left(key);
-        let text = self.without_token(copy::attach_refused(key, &attach.epic, &error));
+        let text = self.without_token(copy::attach_refused(key, &epic, &error));
         self.save_failed(key, text)
-    }
-
-    fn end_attach(&mut self, key: &str) -> Option<Attach> {
-        self.property_saves.end(&SaveKey::new(key, PARENT_ID));
-        self.attaches.remove(key)
     }
 
     fn membership_read(&mut self, key: &str, result: Result<IssueRow, JiraError>) -> Vec<Cmd> {
         let listed = self.row_matches(key);
-        let Some(attach) = self.end_attach(key) else {
+        let Some(attach) = self.end_move(key) else {
+            return Vec::new();
+        };
+        let Some(epic) = attach.to.as_deref() else {
             return Vec::new();
         };
         let sent = attach.confirmed_at.unwrap_or(self.now);
-        let (parent, status, updated, toast) = match result {
+        let (end, toast) = match result {
             Ok(read) => {
                 let parent = read.fields.parent;
                 let status = read.fields.status;
@@ -428,53 +341,40 @@ impl AppModel {
                 self.shift_member(
                     &attach.project,
                     key,
-                    Some((&attach.epic, &from)),
-                    parent.as_ref().map(|parent| (parent.key.as_str(), &moved)),
+                    Some((epic, &from)),
+                    parent
+                        .as_ref()
+                        .map(|parent| (parent.key.as_str(), &moved, Joining::New)),
                 );
-                let added = parent
-                    .as_ref()
-                    .is_some_and(|parent| parent.key == attach.epic);
-                let toast = added.then(|| Toast::added(copy::attach_added(key, &attach.epic)));
-                (parent, Some(status), updated, toast)
+                let added = parent.as_ref().is_some_and(|parent| parent.key == epic);
+                let toast = added.then(|| Toast::added(copy::attach_added(key, epic)));
+                let end = ParentEnd {
+                    parent,
+                    status: Some(status),
+                    updated,
+                    confirmed: true,
+                };
+                (end, toast)
             }
             Err(error) => {
-                let line = copy::attach_unconfirmed(key, &attach.epic, &error);
+                let line = copy::attach_unconfirmed(key, epic, &error);
                 let toast = Toast::unconfirmed(self.without_token(line));
-                (attach.row.fields.parent.clone(), None, sent, Some(toast))
+                let end = ParentEnd {
+                    parent: attach.row.fields.parent.clone(),
+                    status: None,
+                    updated: sent,
+                    confirmed: false,
+                };
+                (end, Some(toast))
             }
         };
-        let confirmed = status.is_some();
-        let value = parent
-            .as_ref()
-            .and_then(|parent| serde_json::to_value(parent).ok())
-            .unwrap_or(Value::Null);
-        let patch = RowPatch {
-            status,
-            updated: Some(format_jira_time(updated)),
-            values: vec![RowValue::Parent(parent)],
-            ..RowPatch::default()
-        };
-        self.keep(key, patch);
+        let mut cmds = self.settle_parent_end(key, end);
         self.pin_listed(key, listed);
-        self.settle_pane_value(key, PARENT_ID, value, confirmed);
-        self.settle_property_list();
-        self.settle_left(key);
-        let mut cmds = self.write_confirmed(key, PARENT_ID, updated);
         cmds.extend(self.reread_epics_after(key, PARENT_ID));
         if let Some(toast) = toast {
             cmds.extend(self.post(toast));
         }
         cmds
-    }
-
-    pub(super) fn attach_touches(&self, epic: &str) -> bool {
-        self.attaches.values().any(|attach| {
-            attach.epic == epic
-                || attach
-                    .former
-                    .as_ref()
-                    .is_some_and(|former| former.key == epic)
-        })
     }
 
     pub(super) fn attach_list(&self, pane: &EpicPane) -> Option<Box<ListView>> {

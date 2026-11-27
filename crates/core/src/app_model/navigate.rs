@@ -194,6 +194,7 @@ impl AppModel {
         self.epic_pane = Some(EpicPane {
             key: key.to_owned(),
             generation,
+            asked: generation,
             children: Children::Loading,
             rereading: false,
             held: Vec::new(),

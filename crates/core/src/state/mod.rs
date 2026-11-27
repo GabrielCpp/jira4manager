@@ -11,6 +11,7 @@ pub mod highlight;
 pub mod in_flight;
 pub mod issues;
 pub mod left_saves;
+pub mod membership;
 pub mod messages;
 pub mod navigation;
 pub mod option_list;

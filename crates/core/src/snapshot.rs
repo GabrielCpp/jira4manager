@@ -556,6 +556,20 @@ pub struct EpicParts {
     pub picker: Option<Box<ListView>>,
     pub updated: Option<String>,
     pub hints: Vec<KeyHint>,
+    pub focus: Option<ChildFocusMove>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChildFocus {
+    Remove(String),
+    Heading,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildFocusMove {
+    pub serial: u64,
+    pub to: ChildFocus,
+    pub only_from: Option<ChildFocus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -585,6 +599,13 @@ pub struct ChildRowView {
     pub category: Category,
     pub assignee: Option<String>,
     pub saving: bool,
+    pub remove: Option<RemoveView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveView {
+    pub label: String,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -896,6 +917,10 @@ pub enum Intent {
     },
     OpenChildCreate {
         opener: Option<String>,
+    },
+    RemoveChild {
+        key: String,
+        keyboard: bool,
     },
     OpenAttachPicker,
     SetAttachSearch {

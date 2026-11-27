@@ -14,10 +14,10 @@ use crate::config::DebugSession;
 use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    CreateReturn, CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView,
-    PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot, ViewKind,
+    ChildFocusMove, CreateReturn, CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody,
+    PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
+    ViewKind,
 };
-use crate::state::attach::Attach;
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -26,6 +26,7 @@ use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
 use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory, RowPatch};
 use crate::state::left_saves::LeftSaves;
+use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
 use crate::state::pick_list::{PickAnswer, PickRead};
@@ -274,6 +275,16 @@ pub enum Msg {
         key: String,
         result: Result<IssueRow, JiraError>,
     },
+    ParentCleared {
+        epoch: u64,
+        key: String,
+        result: Result<(), JiraError>,
+    },
+    RemovalRead {
+        epoch: u64,
+        key: String,
+        result: Result<IssueContent, JiraError>,
+    },
     NewRowRead {
         epoch: u64,
         project: String,
@@ -369,6 +380,16 @@ impl Msg {
             epoch,
             result: Err(error),
             ..
+        }
+        | Self::ParentCleared {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::RemovalRead {
+            epoch,
+            result: Err(error),
+            ..
         } = self
         {
             Some((*epoch, error))
@@ -443,7 +464,9 @@ impl Msg {
             | Self::NewRowRead { .. }
             | Self::CandidatesLoaded { .. }
             | Self::AttachSent { .. }
-            | Self::MembershipRead { .. } => self
+            | Self::MembershipRead { .. }
+            | Self::ParentCleared { .. }
+            | Self::RemovalRead { .. } => self
                 .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -662,6 +685,14 @@ pub enum Cmd {
         epoch: u64,
         key: String,
     },
+    ClearParent {
+        epoch: u64,
+        key: String,
+    },
+    ReadRemoval {
+        epoch: u64,
+        key: String,
+    },
 }
 
 impl Cmd {
@@ -696,7 +727,9 @@ impl Cmd {
             | Self::LoadChildScreens { .. }
             | Self::LoadCandidates { .. }
             | Self::AttachChild { .. }
-            | Self::ReadMembership { .. } => true,
+            | Self::ReadMembership { .. }
+            | Self::ClearParent { .. }
+            | Self::ReadRemoval { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -778,7 +811,8 @@ pub struct AppModel {
     control_serial: u64,
     messages: Toasts,
     standard_types: HashMap<String, Vec<String>>,
-    attaches: HashMap<String, Attach>,
+    parent_moves: HashMap<String, ParentMove>,
+    child_focus: Option<(String, ChildFocusMove)>,
 }
 
 impl AppModel {
@@ -834,7 +868,8 @@ impl AppModel {
             control_serial: 0,
             messages: Toasts::default(),
             standard_types: HashMap::new(),
-            attaches: HashMap::new(),
+            parent_moves: HashMap::new(),
+            child_focus: None,
         }
     }
 
@@ -921,34 +956,6 @@ impl AppModel {
             | Msg::ContentRead { .. }
             | Msg::PropertySent { .. }
             | Msg::PropertyRead { .. }) => self.change_answered(change),
-            Msg::CreateTypesLoaded {
-                epoch,
-                generation,
-                result,
-            } => self.create_types_loaded(epoch, generation, self.token_hidden(result)),
-            Msg::CreateFieldsLoaded {
-                epoch,
-                generation,
-                read,
-                result,
-            } => self.create_fields_loaded(epoch, generation, read, self.token_hidden(result)),
-            Msg::PicksLoaded {
-                epoch,
-                owner,
-                serial,
-                result,
-            } => self.picks_loaded(epoch, owner, serial, self.token_hidden(result)),
-            Msg::LandingLoaded {
-                epoch,
-                generation,
-                boards,
-                statuses,
-            } => self.landing_loaded(epoch, generation, &boards, statuses),
-            Msg::IssueCreated {
-                epoch,
-                generation,
-                result,
-            } => self.issue_created(epoch, generation, self.token_hidden(result)),
             epic @ (Msg::EpicsOpened { .. }
             | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
@@ -958,11 +965,15 @@ impl AppModel {
             attach @ (Msg::CandidatesLoaded { .. }
             | Msg::AttachSent { .. }
             | Msg::MembershipRead { .. }) => self.attach_answered(attach),
-            Msg::ChildScreensLoaded {
-                epoch,
-                generation,
-                result,
-            } => self.child_screens_loaded(epoch, generation, self.token_hidden(result)),
+            removal @ (Msg::ParentCleared { .. } | Msg::RemovalRead { .. }) => {
+                self.removal_answered(removal)
+            }
+            create @ (Msg::CreateTypesLoaded { .. }
+            | Msg::CreateFieldsLoaded { .. }
+            | Msg::PicksLoaded { .. }
+            | Msg::LandingLoaded { .. }
+            | Msg::IssueCreated { .. }
+            | Msg::ChildScreensLoaded { .. }) => self.create_answered(create),
         }
     }
 
@@ -1130,7 +1141,8 @@ impl AppModel {
         self.title_saves.clear();
         self.content_saves.clear();
         self.property_saves.clear();
-        self.attaches.clear();
+        self.parent_moves.clear();
+        self.child_focus = None;
         self.kept.clear();
         self.opened_epics.clear();
         self.save_starts.clear();
@@ -1385,10 +1397,8 @@ impl AppModel {
     }
 
     fn intent(&mut self, intent: Intent) -> Vec<Cmd> {
-        if self.view == ViewKind::Epics && epics::takes(&intent) {
-            return self.epics_intent(intent);
-        }
         match intent {
+            intent if self.epics_view_takes(&intent) => self.epics_intent(intent),
             intent @ (Intent::ShowView { .. }
             | Intent::Refresh
             | Intent::RetryEpics
@@ -1407,6 +1417,7 @@ impl AppModel {
             | Intent::ChooseAttachRow { .. }
             | Intent::RetryAttachPicker
             | Intent::CloseAttachPicker) => self.attach_intent(intent),
+            Intent::RemoveChild { key, keyboard } => self.remove_child(&key, keyboard),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
             Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
             Intent::OpenChild { key } => self.open_child(&key),
@@ -1485,6 +1496,10 @@ impl AppModel {
             | Intent::OpenCreated { .. }) => self.create_intent(intent),
             Intent::SignOut => self.sign_out(),
         }
+    }
+
+    fn epics_view_takes(&self, intent: &Intent) -> bool {
+        self.view == ViewKind::Epics && epics::takes(intent)
     }
 
     fn content_intent(&mut self, intent: Intent) -> Vec<Cmd> {
@@ -2179,11 +2194,13 @@ mod create;
 mod create_fields;
 mod epics;
 mod issues;
+mod membership;
 mod navigate;
 mod option_list;
 mod pills;
 mod properties;
 mod property_edit;
+mod remove;
 mod sprint_move;
 mod title;
 

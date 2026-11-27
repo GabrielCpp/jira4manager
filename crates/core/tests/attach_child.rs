@@ -4,18 +4,17 @@ use std::time::Duration;
 
 use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
-use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN, project_open};
 use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
 use jira_api::{IssueType, JiraError};
 use support::epics::{
-    child_keys, child_rows, children, choose_epic, counted, epic_parts, number, open_epic,
-    progress, refresh, show,
+    child_keys, child_rows, children, chip_of, choose_epic, counted, epic_parts, issues_loaded,
+    number, open_epic, open_from_issues, progress, refresh, saving_children, show, switch_project,
 };
 use support::property::assert_no_token;
 use support::{
-    assert_waits, count, group_views, just_under, message_text, requests_to, row_view,
-    select_project, shown_rows,
+    assert_waits, count, group_views, just_under, message_text, requests_to, shown_rows,
 };
 
 mod support;
@@ -57,25 +56,6 @@ fn attach(harness: &CoreHarness, key: &str) {
     add_existing(harness);
     choose(harness, key);
     harness.settle();
-}
-
-fn switch_project(harness: &CoreHarness, project: &str, epic: &str) {
-    select_project(harness, project);
-    harness.settle();
-    choose_epic(harness, epic);
-    harness.settle();
-}
-
-fn saving(harness: &CoreHarness) -> Vec<String> {
-    child_rows(harness)
-        .into_iter()
-        .filter(|row| row.saving)
-        .map(|row| row.key)
-        .collect()
-}
-
-fn chip_of(harness: &CoreHarness, key: &str) -> Option<String> {
-    row_view(harness, key).epic.map(|chip| chip.key)
 }
 
 fn expected_candidates(records: &AttachProject) -> (Vec<String>, Vec<String>) {
@@ -264,11 +244,11 @@ fn an_attach_sends_one_parent_edit_and_one_read_and_confirms() {
     harness.settle();
 
     assert!(picker(&harness).is_none());
-    assert_eq!(saving(&harness), std::slice::from_ref(&key));
+    assert_eq!(saving_children(&harness), std::slice::from_ref(&key));
     assert_eq!(progress(&harness, &records.first), counted(1, 1, 4));
     assert!(!message_text(&harness).unwrap_or_default().contains(&key));
     sent.release();
-    harness.settle_until(|_| saving(&harness).is_empty());
+    harness.settle_until(|_| saving_children(&harness).is_empty());
     harness.settle();
 
     assert_eq!(
@@ -293,15 +273,8 @@ fn an_attach_sends_one_parent_edit_and_one_read_and_confirms() {
 fn a_move_updates_both_epics_and_the_issues_view_without_a_reload() {
     let (fake, records) = attach_world();
     let records = records.case;
-    let harness = epics_open(&fake, "CASE");
-    harness.settle();
-    show(&harness, ViewKind::Issues);
-    harness.settle_until(|snapshot| format!("{snapshot:?}").contains(&records.second));
-    harness.settle();
-    show(&harness, ViewKind::Epics);
-    harness.settle();
-    choose_epic(&harness, &records.first);
-    harness.settle();
+    let harness = issues_loaded(&fake, "CASE", &records.second);
+    open_from_issues(&harness, &records.first);
     let moved = records.second_children[1].clone();
     let before = progress(&harness, &records.second);
 
@@ -378,16 +351,11 @@ fn a_refused_attach_leaves_the_issues_chip_on_the_former_epic_or_none() {
     let moved = records.second_children[1].clone();
     let loose = records.loose[2].clone();
     let former = [(&moved, Some(records.second.clone())), (&loose, None)];
-    let harness = project_open(&fake, "CASE");
-    harness.settle_until(|snapshot| format!("{snapshot:?}").contains(&records.second));
-    harness.settle();
+    let harness = issues_loaded(&fake, "CASE", &records.second);
     for (key, epic) in &former {
         assert_eq!(&chip_of(&harness, key), epic, "{key}");
     }
-    show(&harness, ViewKind::Epics);
-    harness.settle();
-    choose_epic(&harness, &records.first);
-    harness.settle();
+    open_from_issues(&harness, &records.first);
     for (key, _) in &former {
         fake.refuse_next_on(Call::EditIssue, key, 500);
         attach(&harness, key);
@@ -435,7 +403,7 @@ fn a_429_edit_repeats_up_to_four_times_and_then_refuses() {
 
     attach(&harness, &key);
     harness.advance(Duration::from_secs(2));
-    harness.settle_until(|_| saving(&harness).is_empty());
+    harness.settle_until(|_| saving_children(&harness).is_empty());
     harness.settle();
 
     assert_eq!(count(&harness, Call::EditIssue), 2);
@@ -451,10 +419,10 @@ fn a_429_edit_repeats_up_to_four_times_and_then_refuses() {
     harness.settle();
     for (sent, seconds) in [(1, 1), (2, 2), (3, 4)] {
         assert_waits(&harness, Call::EditIssue, seconds, sent, |harness| {
-            assert_eq!(saving(harness), std::slice::from_ref(&key));
+            assert_eq!(saving_children(harness), std::slice::from_ref(&key));
         });
     }
-    harness.settle_until(|_| saving(&harness).is_empty());
+    harness.settle_until(|_| saving_children(&harness).is_empty());
 
     assert_eq!(count(&harness, Call::EditIssue), 4);
     assert!(
@@ -476,9 +444,9 @@ fn no_answer_in_thirty_seconds_refuses_the_edit_and_leaves_a_read_unconfirmed() 
         harness.settle();
 
         harness.advance(just_under(Duration::from_secs(30)));
-        assert_eq!(saving(&harness).len(), usize::from(true));
+        assert_eq!(saving_children(&harness).len(), usize::from(true));
         harness.advance(Duration::from_secs(1));
-        harness.settle_until(|_| saving(&harness).is_empty());
+        harness.settle_until(|_| saving_children(&harness).is_empty());
 
         let text = message_text(&harness).unwrap();
         if held == Call::EditIssue {
@@ -538,11 +506,11 @@ fn two_attaches_confirm_and_refuse_each_on_its_own() {
     choose(&harness, &refused);
     harness.settle();
 
-    assert_eq!(saving(&harness), std::slice::from_ref(&held_key));
+    assert_eq!(saving_children(&harness), std::slice::from_ref(&held_key));
     assert!(!child_keys(&harness).contains(&refused));
     assert!(message_text(&harness).unwrap().contains(&refused));
     held.release();
-    harness.settle_until(|_| saving(&harness).is_empty());
+    harness.settle_until(|_| saving_children(&harness).is_empty());
     assert!(message_text(&harness).unwrap().contains(&refused));
     harness.send(Intent::DismissMessage);
     assert_eq!(

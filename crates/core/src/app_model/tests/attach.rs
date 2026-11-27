@@ -1,11 +1,12 @@
-use jira_api::{FieldError, IssueRow, IssueType, JiraError, ParentRef};
+use jira_api::{FieldError, IssueRow, IssueType, JiraError};
 
 use super::create_child::{
-    EPIC, answer_children, answer_progress, child, children_of, counted, epic_parts, epics_listed,
+    EPIC, answer_children, answer_progress, children_of, counted, epic_parts, epics_listed,
     gathered, offered, offering_sections, pane_generation, pane_open, pane_with, progress_of,
     queried, query_of, refresh_children, section, section_keys, section_progress, selected,
 };
-use super::create_epic::{listing as epics_answer, load_of as epics_load, rows};
+use super::create_epic::{listing as epics_answer, load_of as epics_load};
+use super::members::{OTHER, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Candidates, Cmd, Msg};
 use crate::copy;
@@ -13,18 +14,8 @@ use crate::snapshot::{ChildrenView, Intent, ListView, MessageKind, ProgressView,
 use crate::state::issues::ISSUE_CAP;
 use crate::test_rows::status;
 
-const OTHER: &str = "A-2";
 const LOOSE: &str = "A-12";
 const MOVED: &str = "A-31";
-
-fn under(key: &str, category: &str, parent: Option<&str>) -> IssueRow {
-    let mut row = child(key, category);
-    row.fields.parent = parent.map(|parent| ParentRef {
-        key: parent.to_owned(),
-        fields: None,
-    });
-    row
-}
 
 fn target_rows() -> Vec<IssueRow> {
     vec![
@@ -157,10 +148,6 @@ fn confirm(model: &mut AppModel, key: &str, category: &str, parent: Option<&str>
     read_answered(model, key, Ok(under(key, category, parent)))
 }
 
-fn toast(model: &AppModel) -> Option<(String, MessageKind)> {
-    model.snapshot().message.map(|view| (view.text, view.kind))
-}
-
 fn marked(model: &AppModel) -> Vec<String> {
     match section(model) {
         ChildrenView::Listed { rows, .. } => rows
@@ -170,22 +157,6 @@ fn marked(model: &AppModel) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-fn marked_epics(model: &AppModel) -> Vec<String> {
-    rows(model)
-        .into_iter()
-        .filter(|row| row.saving)
-        .map(|row| row.key)
-        .collect()
-}
-
-fn membership(model: &AppModel) -> (Vec<String>, Option<ProgressView>, [ProgressView; 2]) {
-    (
-        section_keys(model),
-        section_progress(model),
-        [progress_of(model, EPIC), progress_of(model, OTHER)],
-    )
 }
 
 fn before() -> (Vec<String>, Option<ProgressView>, [ProgressView; 2]) {

@@ -3,7 +3,7 @@ use jira_api::{
     TypeStatuses, format_jira_time,
 };
 
-use super::{AppModel, Cmd, NewRow, PickOwner, Place, create_fields, timer};
+use super::{AppModel, Cmd, Msg, NewRow, PickOwner, Place, create_fields, timer};
 use crate::copy;
 use crate::snapshot::{CreateReturn, CreateView, Intent, Opens, Submit, TypeOption, ViewKind};
 use crate::state::create::{
@@ -375,6 +375,45 @@ impl AppModel {
             dialog.set_text(id, text);
         }
         Vec::new()
+    }
+
+    pub(super) fn create_answered(&mut self, answer: Msg) -> Vec<Cmd> {
+        match answer {
+            Msg::CreateTypesLoaded {
+                epoch,
+                generation,
+                result,
+            } => self.create_types_loaded(epoch, generation, self.token_hidden(result)),
+            Msg::CreateFieldsLoaded {
+                epoch,
+                generation,
+                read,
+                result,
+            } => self.create_fields_loaded(epoch, generation, read, self.token_hidden(result)),
+            Msg::PicksLoaded {
+                epoch,
+                owner,
+                serial,
+                result,
+            } => self.picks_loaded(epoch, owner, serial, self.token_hidden(result)),
+            Msg::LandingLoaded {
+                epoch,
+                generation,
+                boards,
+                statuses,
+            } => self.landing_loaded(epoch, generation, &boards, statuses),
+            Msg::IssueCreated {
+                epoch,
+                generation,
+                result,
+            } => self.issue_created(epoch, generation, self.token_hidden(result)),
+            Msg::ChildScreensLoaded {
+                epoch,
+                generation,
+                result,
+            } => self.child_screens_loaded(epoch, generation, self.token_hidden(result)),
+            _ => Vec::new(),
+        }
     }
 
     pub(super) fn create_intent(&mut self, intent: Intent) -> Vec<Cmd> {

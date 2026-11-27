@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use jira_api::{IssueRow, JiraError, format_jira_time};
 
@@ -8,9 +8,9 @@ use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, Place, timer};
 use crate::copy;
 use crate::snapshot::{
     ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
-    EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView, ToggleView, ViewKind,
+    EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView, RemoveView,
+    ToggleView, ViewKind,
 };
-use crate::state::attach::{Attach, section_count, settle_children, settle_progress};
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::epics::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery,
@@ -19,6 +19,9 @@ use crate::state::epics::{
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
 use crate::state::issues::{ISSUE_CAP, ShowDone};
+use crate::state::membership::{
+    replay_children, replay_progress, section_count, settle_children, settle_progress,
+};
 use crate::state::navigation::Start;
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 use crate::state::properties::Lead;
@@ -291,7 +294,7 @@ impl AppModel {
             Children::Listed {
                 list,
                 capped: false,
-            } => Some(section_count(epic, list, &self.attaches)),
+            } => Some(section_count(epic, list, &self.parent_moves)),
             Children::Loading | Children::Failed(_) | Children::Listed { .. } => None,
         }
     }
@@ -871,6 +874,7 @@ impl AppModel {
     }
 
     fn ask_progress(&mut self, mut keys: Vec<String>) -> Vec<Cmd> {
+        let asked = self.next_generation();
         let Some(live) = self.live_load() else {
             return Vec::new();
         };
@@ -882,7 +886,7 @@ impl AppModel {
                 epoch: live.epoch,
                 project: live.project.to_owned(),
                 generation: live.generation,
-                serial: live.activity.start_query(keys.clone()),
+                serial: live.activity.start_query(keys.clone(), asked),
                 keys,
             })
             .collect()
@@ -901,7 +905,12 @@ impl AppModel {
         let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
-        let Some(ProgressQuery { keys, asked_alone }) = activity.running.remove(&serial) else {
+        let Some(ProgressQuery {
+            keys,
+            asked_alone,
+            asked,
+        }) = activity.running.remove(&serial)
+        else {
             return Vec::new();
         };
         match result {
@@ -914,7 +923,8 @@ impl AppModel {
                 Vec::new()
             }
             Ok(mut gathered) if !gathered.capped => {
-                settle_progress(&mut gathered.list, &keys, &self.attaches);
+                replay_progress(&mut gathered.list, &self.kept, asked);
+                settle_progress(&mut gathered.list, &keys, &self.parent_moves);
                 if let Some((_, memory)) = self.live_epics() {
                     memory.count_progress(tally(gathered.list.rows(), &keys));
                 }
@@ -982,7 +992,11 @@ impl AppModel {
         self.open_epic_pane(key, Some(summary), Start::EpicRow(key.to_owned()), false)
     }
 
-    pub(super) fn load_children(&self, key: String, generation: u64) -> Option<Cmd> {
+    pub(super) fn load_children(&mut self, key: String, generation: u64) -> Option<Cmd> {
+        let asked = self.next_generation();
+        if let Some(pane) = self.epic_pane.as_mut() {
+            pane.asked = asked;
+        }
         Some(Cmd::LoadChildren {
             epoch: self.epoch,
             project: self.current.clone()?,
@@ -1025,6 +1039,7 @@ impl AppModel {
         };
         let rereading = std::mem::take(&mut pane.rereading);
         let held = std::mem::take(&mut pane.held);
+        let asked = pane.asked;
         match result {
             Err(line) if !rereading => {
                 pane.children = Children::Failed(line);
@@ -1043,8 +1058,9 @@ impl AppModel {
                         }
                     }
                 }
-                settle_children(key, &mut list, capped, &self.attaches);
-                let counted = (!capped).then(|| section_count(key, &list, &self.attaches));
+                replay_children(key, &mut list, &self.kept, asked);
+                settle_children(key, &mut list, capped, &self.parent_moves);
+                let counted = (!capped).then(|| section_count(key, &list, &self.parent_moves));
                 let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
                     return;
                 };
@@ -1284,7 +1300,7 @@ impl AppModel {
             assignee: assignee_of(row),
             age: self.age_of(row, copy::epic_age),
             selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
-            saving: self.saves_running(&row.key) || self.attach_touches(&row.key),
+            saving: self.saves_running(&row.key) || self.move_touches(&row.key),
         }
     }
 
@@ -1299,11 +1315,55 @@ impl AppModel {
         };
         let child_actions = self.child_entry().is_some();
         EpicParts {
-            children: (!self.withheld(pane)).then(|| children_view(&epic.children, &self.attaches)),
+            children: (!self.withheld(pane))
+                .then(|| self.children_view(&epic.key, &epic.children, child_actions)),
             child_actions,
             picker: self.attach_list(epic).filter(|_| child_actions),
             updated,
             hints,
+            focus: self
+                .child_focus
+                .as_ref()
+                .filter(|(on, _)| *on == epic.key)
+                .map(|(_, focus)| focus.clone()),
+        }
+    }
+
+    fn children_view(&self, epic: &str, children: &Children, offered: bool) -> ChildrenView {
+        match children {
+            Children::Loading => ChildrenView::Loading,
+            Children::Failed(text) => ChildrenView::Failed(text.clone()),
+            Children::Listed { list, capped } if list.is_empty() && !capped => {
+                ChildrenView::Empty(copy::NO_CHILDREN.to_string())
+            }
+            Children::Listed { list, capped } => {
+                let mut rows: Vec<&IssueRow> = list.rows().iter().collect();
+                order_children(&mut rows);
+                ChildrenView::Listed {
+                    progress: (!capped).then(|| counted_view(tally_of(list.rows()))),
+                    rows: rows
+                        .into_iter()
+                        .map(|row| self.child_view(epic, row, offered))
+                        .collect(),
+                    notice: capped.then(|| copy::CHILDREN_CAP_NOTICE.to_string()),
+                }
+            }
+        }
+    }
+
+    fn child_view(&self, epic: &str, row: &IssueRow, offered: bool) -> ChildRowView {
+        ChildRowView {
+            key: row.key.clone(),
+            issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
+            summary: row.fields.summary.clone(),
+            status: row.fields.status.name.clone(),
+            category: Category::of(&row.fields.status),
+            assignee: assignee_of(row),
+            saving: self.parent_moves.contains_key(&row.key),
+            remove: offered.then(|| RemoveView {
+                label: copy::remove_child_label(&row.key, epic),
+                enabled: !self.parent_writing(&row.key),
+            }),
         }
     }
 }
@@ -1345,39 +1405,5 @@ fn counted_view(
             total,
             text: copy::progress_text(done, total),
         }
-    }
-}
-
-fn children_view(children: &Children, attaches: &HashMap<String, Attach>) -> ChildrenView {
-    match children {
-        Children::Loading => ChildrenView::Loading,
-        Children::Failed(text) => ChildrenView::Failed(text.clone()),
-        Children::Listed { list, capped } if list.is_empty() && !capped => {
-            ChildrenView::Empty(copy::NO_CHILDREN.to_string())
-        }
-        Children::Listed { list, capped } => {
-            let mut rows: Vec<&IssueRow> = list.rows().iter().collect();
-            order_children(&mut rows);
-            ChildrenView::Listed {
-                progress: (!capped).then(|| counted_view(tally_of(list.rows()))),
-                rows: rows
-                    .into_iter()
-                    .map(|row| child_view(row, attaches.contains_key(&row.key)))
-                    .collect(),
-                notice: capped.then(|| copy::CHILDREN_CAP_NOTICE.to_string()),
-            }
-        }
-    }
-}
-
-fn child_view(row: &IssueRow, saving: bool) -> ChildRowView {
-    ChildRowView {
-        key: row.key.clone(),
-        issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
-        summary: row.fields.summary.clone(),
-        status: row.fields.status.name.clone(),
-        category: Category::of(&row.fields.status),
-        assignee: assignee_of(row),
-        saving,
     }
 }

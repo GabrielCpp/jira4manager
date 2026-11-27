@@ -1,11 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use jira_api::{IssueRow, ParentRef};
+use jira_api::IssueRow;
 
 use crate::state::filters::contains_needle;
-use crate::state::issues::{ISSUE_CAP, IssueList};
+use crate::state::issues::ISSUE_CAP;
 use crate::state::navigation::project_of;
-use crate::state::progress::{Tally, tally_of};
 use crate::state::value_filters::key_order;
 
 #[derive(Debug, Clone)]
@@ -51,15 +50,6 @@ impl AttachPicker {
             CandidateRead::Loading | CandidateRead::Failed(_) => Vec::new(),
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct Attach {
-    pub project: String,
-    pub epic: String,
-    pub former: Option<ParentRef>,
-    pub row: IssueRow,
-    pub confirmed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -172,56 +162,12 @@ impl Gather {
     }
 }
 
-pub fn settle_children(
-    epic: &str,
-    list: &mut IssueList,
-    capped: bool,
-    attaches: &HashMap<String, Attach>,
-) {
-    for (key, attach) in attaches {
-        list.remove(key);
-        if attach.epic == epic && !capped && list.len() < ISSUE_CAP {
-            list.insert_created(attach.row.clone());
-        }
-    }
-}
-
-#[must_use]
-pub fn section_count(epic: &str, list: &IssueList, attaches: &HashMap<String, Attach>) -> Tally {
-    let mut counted = tally_of(list.rows());
-    for (key, attach) in attaches {
-        if attach.epic == epic && !list.rows().iter().any(|row| row.key == *key) {
-            counted.add(&attach.row.fields.status);
-        }
-    }
-    counted
-}
-
-pub fn settle_progress(list: &mut IssueList, keys: &[String], attaches: &HashMap<String, Attach>) {
-    for (key, attach) in attaches {
-        list.remove(key);
-        if keys.contains(&attach.epic) {
-            list.insert_created(attach.row.clone());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use jira_api::{IssueType, ParentRef};
+    use jira_api::IssueType;
 
     use super::*;
-    use crate::app_model::IssuesPage;
-    use crate::test_rows::row_with;
-
-    fn row(key: &str, parent: Option<&str>) -> IssueRow {
-        let mut row = row_with(key, &format!("Summary of {key}"), "To Do");
-        row.fields.parent = parent.map(|key| ParentRef {
-            key: key.to_owned(),
-            fields: None,
-        });
-        row
-    }
+    use crate::test_rows::row_under;
 
     fn keys(candidates: &[Candidate<'_>]) -> Vec<String> {
         candidates
@@ -237,12 +183,12 @@ mod tests {
     #[test]
     fn loose_issues_lead_and_each_group_runs_by_the_number_after_the_dash() {
         let rows = [
-            row("CASE-31", Some("CASE-90")),
-            row("CASE-10", None),
-            row("CASE-4", Some("OPS-1")),
-            row("CASE-9", None),
-            row("CASE-2", None),
-            row("CASE-7", Some("CASE-1")),
+            row_under("CASE-31", Some("CASE-90")),
+            row_under("CASE-10", None),
+            row_under("CASE-4", Some("OPS-1")),
+            row_under("CASE-9", None),
+            row_under("CASE-2", None),
+            row_under("CASE-7", Some("CASE-1")),
         ];
 
         let listed = offered(&rows, "CASE-1", none);
@@ -257,7 +203,7 @@ mod tests {
 
     #[test]
     fn an_issue_with_a_parent_write_in_flight_is_not_offered() {
-        let rows = [row("CASE-2", None), row("CASE-3", None)];
+        let rows = [row_under("CASE-2", None), row_under("CASE-3", None)];
 
         let listed = offered(&rows, "CASE-1", |key| key == "CASE-2");
 
@@ -266,9 +212,9 @@ mod tests {
 
     #[test]
     fn the_text_matches_the_key_and_summary_or_one_label_in_any_case() {
-        let mut labelled = row("CASE-8", None);
+        let mut labelled = row_under("CASE-8", None);
         labelled.fields.labels = vec!["Intake".to_owned(), "Audit".to_owned()];
-        let rows = [row("CASE-12", None), labelled];
+        let rows = [row_under("CASE-12", None), labelled];
         for (text, expected) in [
             ("", vec!["CASE-8", "CASE-12"]),
             ("case-12", vec!["CASE-12"]),
@@ -287,35 +233,35 @@ mod tests {
     #[test]
     fn only_a_standard_type_of_this_project_may_be_attached() {
         let ids = vec!["1".to_owned()];
-        let standard = row("CASE-2", None);
-        let mut subtask = row("CASE-3", None);
+        let standard = row_under("CASE-2", None);
+        let mut subtask = row_under("CASE-3", None);
         subtask.fields.issuetype = Some(IssueType {
             id: "1".to_owned(),
             name: "Sub-task".to_owned(),
             hierarchy_level: Some(-1),
             subtask: true,
         });
-        let mut epic = row("CASE-4", None);
+        let mut epic = row_under("CASE-4", None);
         epic.fields.issuetype = Some(IssueType {
             id: "9".to_owned(),
             name: "Task".to_owned(),
             hierarchy_level: Some(1),
             subtask: false,
         });
-        let mut untyped = row("CASE-5", None);
+        let mut untyped = row_under("CASE-5", None);
         untyped.fields.issuetype = None;
 
         assert!(may_attach(&standard, "CASE", &ids));
         assert!(!may_attach(&subtask, "CASE", &ids));
         assert!(!may_attach(&epic, "CASE", &ids));
         assert!(!may_attach(&untyped, "CASE", &ids));
-        assert!(!may_attach(&row("OPS-2", None), "CASE", &ids));
-        assert!(!may_attach(&row("CASE1-2", None), "CASE", &ids));
+        assert!(!may_attach(&row_under("OPS-2", None), "CASE", &ids));
+        assert!(!may_attach(&row_under("CASE1-2", None), "CASE", &ids));
     }
 
     fn loose(from: usize, count: usize) -> Vec<IssueRow> {
         (from..from + count)
-            .map(|at| row(&format!("CASE-{at}"), None))
+            .map(|at| row_under(&format!("CASE-{at}"), None))
             .collect()
     }
 
@@ -329,7 +275,10 @@ mod tests {
         ] {
             let excluded = vec!["CASE-5000".to_owned()];
             let mut gather = Gather::new("CASE-1", &excluded);
-            let mut page = vec![row("CASE-5000", None), row("CASE-5001", Some("CASE-1"))];
+            let mut page = vec![
+                row_under("CASE-5000", None),
+                row_under("CASE-5001", Some("CASE-1")),
+            ];
             page.extend(loose(10, count));
 
             assert_eq!(gather.take(page), full, "{count}");
@@ -353,88 +302,5 @@ mod tests {
         let (rows, more) = gather.finish();
         assert_eq!(rows.len(), 1000);
         assert!(more);
-    }
-
-    fn attach(epic: &str, key: &str) -> HashMap<String, Attach> {
-        HashMap::from([(
-            key.to_owned(),
-            Attach {
-                project: "CASE".to_owned(),
-                epic: epic.to_owned(),
-                former: None,
-                row: row(key, Some(epic)),
-                confirmed_at: None,
-            },
-        )])
-    }
-
-    fn listed(rows: Vec<IssueRow>) -> IssueList {
-        let mut list = IssueList::default();
-        let _ = list.append(IssuesPage { rows, next: None }, 0);
-        list
-    }
-
-    fn parents(list: &IssueList) -> Vec<(String, Option<String>)> {
-        let mut held: Vec<(String, Option<String>)> = list
-            .rows()
-            .iter()
-            .map(|row| {
-                (
-                    row.key.clone(),
-                    row.fields.parent.as_ref().map(|parent| parent.key.clone()),
-                )
-            })
-            .collect();
-        held.sort();
-        held
-    }
-
-    #[test]
-    fn a_children_answer_shows_the_attached_issue_once_in_its_new_epic() {
-        let pending = attach("CASE-1", "CASE-31");
-        let under = |epic: &str| Some(epic.to_owned());
-        let mut target = listed(vec![row("CASE-2", Some("CASE-1"))]);
-        let mut target_with_it = listed(vec![row("CASE-31", Some("CASE-1"))]);
-        let mut source = listed(vec![row("CASE-31", Some("CASE-90"))]);
-
-        for list in [&mut target, &mut target_with_it] {
-            settle_children("CASE-1", list, false, &pending);
-            settle_children("CASE-1", list, false, &pending);
-        }
-        settle_children("CASE-90", &mut source, false, &pending);
-
-        assert_eq!(
-            parents(&target),
-            [
-                ("CASE-2".to_owned(), under("CASE-1")),
-                ("CASE-31".to_owned(), under("CASE-1")),
-            ]
-        );
-        assert_eq!(
-            parents(&target_with_it),
-            [("CASE-31".to_owned(), under("CASE-1"))]
-        );
-        assert_eq!(parents(&source), []);
-        let mut capped = listed(Vec::new());
-        settle_children("CASE-1", &mut capped, true, &pending);
-        assert_eq!(parents(&capped), []);
-    }
-
-    #[test]
-    fn a_progress_answer_counts_the_attached_issue_under_its_target_alone() {
-        let pending = attach("CASE-1", "CASE-31");
-        let asked = vec!["CASE-1".to_owned(), "CASE-90".to_owned()];
-        let mut with_old = listed(vec![row("CASE-31", Some("CASE-90"))]);
-        let mut without = listed(Vec::new());
-        let mut unasked = listed(vec![row("CASE-31", Some("CASE-90"))]);
-
-        settle_progress(&mut with_old, &asked, &pending);
-        settle_progress(&mut without, &asked, &pending);
-        settle_progress(&mut unasked, &asked[1..], &pending);
-
-        let target = [("CASE-31".to_owned(), Some("CASE-1".to_owned()))];
-        assert_eq!(parents(&with_old), target);
-        assert_eq!(parents(&without), target);
-        assert_eq!(parents(&unasked), []);
     }
 }
