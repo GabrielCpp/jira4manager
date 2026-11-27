@@ -9,11 +9,13 @@ use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
 use jira_api::{IssueType, JiraError};
 use support::epics::{
-    child_rows, children, choose_epic, counted, epic_parts, open_epic, progress, refresh, show,
+    child_keys, child_rows, children, choose_epic, counted, epic_parts, number, open_epic,
+    progress, refresh, show,
 };
 use support::property::assert_no_token;
 use support::{
-    assert_waits, count, group_views, just_under, message_text, requests_to, shown_rows,
+    assert_waits, count, group_views, just_under, message_text, requests_to, row_view,
+    select_project, shown_rows,
 };
 
 mod support;
@@ -58,19 +60,10 @@ fn attach(harness: &CoreHarness, key: &str) {
 }
 
 fn switch_project(harness: &CoreHarness, project: &str, epic: &str) {
-    harness.send(Intent::SelectProject {
-        key: project.to_owned(),
-    });
+    select_project(harness, project);
     harness.settle();
     choose_epic(harness, epic);
     harness.settle();
-}
-
-fn child_keys(harness: &CoreHarness) -> Vec<String> {
-    match children(harness) {
-        ChildrenView::Listed { rows, .. } => rows.into_iter().map(|row| row.key).collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn saving(harness: &CoreHarness) -> Vec<String> {
@@ -82,17 +75,7 @@ fn saving(harness: &CoreHarness) -> Vec<String> {
 }
 
 fn chip_of(harness: &CoreHarness, key: &str) -> Option<String> {
-    group_views(harness)
-        .into_iter()
-        .flat_map(|group| group.rows)
-        .find(|row| row.key == key)
-        .unwrap()
-        .epic
-        .map(|chip| chip.key)
-}
-
-fn number(key: &str) -> u32 {
-    key.rsplit_once('-').unwrap().1.parse().unwrap()
+    row_view(harness, key).epic.map(|chip| chip.key)
 }
 
 fn expected_candidates(records: &AttachProject) -> (Vec<String>, Vec<String>) {

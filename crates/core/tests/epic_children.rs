@@ -6,8 +6,8 @@ use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira, scenarios};
 use jira_api::{IssueQuery, JiraError, Scope};
 use support::epics::{
-    child_rows, children, choose_epic, counted, description_shown, epic_keys, epic_pane,
-    opened_epic, progress, refresh, selected_epic, sync, toggle_done,
+    child_keys, child_rows, children, choose_epic, counted, description_shown, epic_keys,
+    epic_pane, number, opened_epic, progress, refresh, selected_epic, sync, toggle_done,
 };
 use support::{main_view, requests_to, select_project};
 
@@ -20,20 +20,12 @@ fn open_case() -> (FakeJira, scenarios::CaseEpics, CoreHarness) {
     (fake, epics, harness)
 }
 
-fn number(key: &str) -> u32 {
-    key.rsplit_once('-').unwrap().1.parse().unwrap()
-}
-
 fn add_child(fake: &FakeJira, parent: &str, status: &str) -> String {
     fake.with_world(|world| {
         let key = world.add_issue("CASE", "Task", "A later child", status, "Low");
         world.issue_mut(&key).unwrap().parent = Some(parent.to_string());
         key
     })
-}
-
-fn child_keys(harness: &CoreHarness) -> Vec<String> {
-    child_rows(harness).into_iter().map(|row| row.key).collect()
 }
 
 #[test]

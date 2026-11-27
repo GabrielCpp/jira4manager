@@ -163,6 +163,22 @@ pub fn child_rows(harness: &CoreHarness) -> Vec<ChildRowView> {
     }
 }
 
+pub fn child_keys(harness: &CoreHarness) -> Vec<String> {
+    child_rows(harness).into_iter().map(|row| row.key).collect()
+}
+
+pub fn sorted_child_keys(harness: &CoreHarness) -> Vec<String> {
+    let mut keys = child_keys(harness);
+    keys.sort();
+    keys
+}
+
+pub fn number(key: &str) -> u32 {
+    key.rsplit_once('-')
+        .and_then(|(_, number)| number.parse().ok())
+        .unwrap_or_else(|| panic!("{key} has no number"))
+}
+
 pub fn description_shown(harness: &CoreHarness) -> bool {
     matches!(epic_pane(harness).body, PaneBody::Shown { .. })
 }

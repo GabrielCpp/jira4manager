@@ -10,6 +10,7 @@ use jira_api::fake::scenarios::{NavigationKeys, NavigationProject};
 use jira_api::fake::{Call, FakeJira, scenarios};
 use support::epics::{
     child_rows, children, choose_epic, epic_pane, opened_epic, progress, selected_epic, show,
+    sorted_child_keys,
 };
 use support::property::{choose, done, list_labels, named, open_field, text};
 use support::{
@@ -106,12 +107,6 @@ fn child_titles(harness: &CoreHarness) -> Vec<String> {
         .collect()
 }
 
-fn child_keys(harness: &CoreHarness) -> Vec<String> {
-    let mut keys: Vec<String> = child_rows(harness).into_iter().map(|row| row.key).collect();
-    keys.sort();
-    keys
-}
-
 fn await_toast(harness: &CoreHarness, start: &str) -> String {
     let shows = || message_text(harness).filter(|text| text.starts_with(start));
     harness.settle_until(|_| shows().is_some());
@@ -158,7 +153,7 @@ fn a_row_chip_opens_its_epic_and_reads_no_row() {
     assert!(matches!(pane.body, PaneBody::Shown { .. }));
     let mut expected = walk.case().children.clone();
     expected.sort();
-    assert_eq!(child_keys(harness), expected);
+    assert_eq!(sorted_child_keys(harness), expected);
     assert_eq!(read_targets(&walk.fake, Call::ReadIssue), [walk.epic()]);
     let searches = requests_to(&walk.fake, Call::SearchChildren);
     assert!(
@@ -213,7 +208,10 @@ fn a_done_epic_and_a_saga_open_from_their_chips() {
             row_chip(&walk.harness, row, epic);
 
             assert_eq!(&epic_pane(&walk.harness).crumb.key, epic, "{project}");
-            assert!(child_keys(&walk.harness).contains(child), "{project}");
+            assert!(
+                sorted_child_keys(&walk.harness).contains(child),
+                "{project}"
+            );
         }
     }
 }
@@ -273,7 +271,7 @@ fn a_child_row_opens_the_child_whose_chip_leads_back() {
     header_chip(harness);
 
     assert_eq!(epic_pane(harness).crumb.key, walk.epic());
-    assert!(child_keys(harness).contains(&second));
+    assert!(sorted_child_keys(harness).contains(&second));
     assert_eq!(
         nav(harness).origin_id,
         format!("issue-{}-epic", walk.child())
@@ -586,7 +584,10 @@ fn the_second_choice_wins_whichever_answer_comes_first() {
         let pane = epic_pane(harness);
         assert_eq!(pane.crumb.key, other);
         assert_eq!(pane.title.as_deref(), Some("Fax retirement"));
-        assert_eq!(child_keys(harness), [walk.case().done_epic_child.clone()]);
+        assert_eq!(
+            sorted_child_keys(harness),
+            [walk.case().done_epic_child.clone()]
+        );
         assert_eq!(nav(harness).serial, serial);
     }
 }
@@ -849,13 +850,13 @@ fn an_epic_change_confirmed_while_either_epic_shows_reads_its_children_again() {
         choose_epic(harness, &shown);
         harness.settle_until(|_| matches!(children(harness), ChildrenView::Listed { .. }));
         assert_eq!(
-            child_keys(harness).contains(&walk.child()),
+            sorted_child_keys(harness).contains(&walk.child()),
             !shows_the_new_epic
         );
 
         held.release();
 
-        let lists_it = || child_keys(harness).contains(&walk.child());
+        let lists_it = || sorted_child_keys(harness).contains(&walk.child());
         harness.settle_until(|_| lists_it() == shows_the_new_epic);
         assert_eq!(lists_it(), shows_the_new_epic);
     }
@@ -870,7 +871,7 @@ fn a_listed_childs_property_save_reads_the_children_again() {
     open_field(harness, "Priority");
     choose(harness, "High");
     header_chip(harness);
-    assert!(child_keys(harness).contains(&walk.child()));
+    assert!(sorted_child_keys(harness).contains(&walk.child()));
     let searches = requests_to(&walk.fake, Call::SearchChildren).len();
 
     held.release();
