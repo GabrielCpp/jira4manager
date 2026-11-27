@@ -206,41 +206,38 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn settle_kept(&mut self, answered: u64) {
-        let mut kept = std::mem::take(&mut self.kept);
-        kept.retain(|_, ends| {
-            ends.retain(|end| end.after >= answered);
-            !ends.is_empty()
-        });
-        for (key, ends) in &kept {
-            self.write_kept(key, ends);
+    pub(super) fn replay_kept_on_issues(&mut self, asked: u64) {
+        let later: Vec<(String, RowPatch)> = self
+            .kept
+            .iter()
+            .filter_map(|(key, ends)| Some((key.clone(), Kept::merged_since(ends, asked)?)))
+            .collect();
+        for (key, patch) in later {
+            self.write_issue_rows(&key, &patch);
         }
-        self.kept = kept;
     }
 
     pub(super) fn keep(&mut self, key: &str, patch: RowPatch) {
-        let mut ends = self.kept.remove(key).unwrap_or_default();
-        ends.push(Kept {
-            patch,
-            after: self.generation,
-        });
-        self.write_kept(key, &ends);
-        self.kept.insert(key.to_string(), ends);
-    }
-
-    fn write_kept(&mut self, key: &str, ends: &[Kept]) {
-        let mut patch = RowPatch::default();
-        for end in ends {
-            patch.merge(&end.patch);
-        }
-        self.write_row(key, &patch);
+        let after = self.generation;
+        let ends = self.kept.entry(key.to_owned()).or_default();
+        let mut written = patch.clone();
+        ends.push(Kept { patch, after });
+        written.updated = ends
+            .iter()
+            .filter_map(|end| end.patch.updated.clone())
+            .max();
+        self.write_row(key, &written);
     }
 
     fn write_row(&mut self, key: &str, patch: &RowPatch) {
-        for memory in self.memories.values_mut() {
+        for memory in self.epic_memories.values_mut() {
             memory.set_saved(key, patch);
         }
-        for memory in self.epic_memories.values_mut() {
+        self.write_issue_rows(key, patch);
+    }
+
+    fn write_issue_rows(&mut self, key: &str, patch: &RowPatch) {
+        for memory in self.memories.values_mut() {
             memory.set_saved(key, patch);
         }
         if let Some(load) = self.issues.as_mut() {

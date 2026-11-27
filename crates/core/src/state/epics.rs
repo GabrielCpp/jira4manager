@@ -195,6 +195,7 @@ pub struct Activity {
     pub failure: Option<String>,
     pub next_serial: u64,
     pub awaited_done: u64,
+    pub done_asked: u64,
     pub owes_open: bool,
 }
 
@@ -210,6 +211,7 @@ impl Activity {
             failure: None,
             next_serial: 0,
             awaited_done: 0,
+            done_asked: 0,
             owes_open: false,
         }
     }
@@ -227,7 +229,8 @@ impl Activity {
         serial
     }
 
-    pub fn start_done_read(&mut self) -> u64 {
+    pub fn start_done_read(&mut self, asked: u64) -> u64 {
+        self.done_asked = asked;
         self.awaited_done = self.take_serial();
         self.awaited_done
     }

@@ -17,10 +17,11 @@ use crate::state::epics::{
 };
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
-use crate::state::issues::{ISSUE_CAP, RowPatch, ShowDone};
+use crate::state::issues::{ISSUE_CAP, ShowDone};
 use crate::state::navigation::Start;
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 use crate::state::properties::Lead;
+use crate::state::title_save::Kept;
 
 struct LiveEpics<'a> {
     epoch: u64,
@@ -631,14 +632,9 @@ impl AppModel {
             return;
         };
         for (key, ends) in &self.kept {
-            let mut later = ends.iter().filter(|end| end.after >= asked).peekable();
-            if later.peek().is_none() {
+            let Some(patch) = Kept::merged_since(ends, asked) else {
                 continue;
-            }
-            let mut patch = RowPatch::default();
-            for end in later {
-                patch.merge(&end.patch);
-            }
+            };
             let held = memory
                 .held_row(key)
                 .or_else(|| before.iter().find(|row| row.key == *key));
@@ -763,6 +759,7 @@ impl AppModel {
     }
 
     fn load_done_epics(&mut self) -> Vec<Cmd> {
+        let asked = self.next_generation();
         let Some(live) = self.live_load() else {
             return Vec::new();
         };
@@ -773,7 +770,7 @@ impl AppModel {
             epoch: live.epoch,
             project: live.project.to_owned(),
             generation: live.generation,
-            serial: live.activity.start_done_read(),
+            serial: live.activity.start_done_read(asked),
             type_ids: type_ids.clone(),
             taken: live.memory.open.len(),
         }]
@@ -832,7 +829,7 @@ impl AppModel {
     }
 
     fn done_epics_loaded(&mut self, serial: u64, result: Result<Gathered, String>) -> Vec<Cmd> {
-        let Some((project, asked)) = self.shown_load() else {
+        let Some((project, _)) = self.shown_load() else {
             return Vec::new();
         };
         let before = self.kept_epic_rows(&project);
@@ -844,6 +841,7 @@ impl AppModel {
             return Vec::new();
         }
         memory.show_done = ShowDone::On;
+        let asked = activity.done_asked;
         let owes_open = std::mem::take(&mut activity.owes_open);
         let loaded = match result {
             Ok(gathered) => {

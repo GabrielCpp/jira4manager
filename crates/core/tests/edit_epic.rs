@@ -527,6 +527,29 @@ fn a_status_whose_read_back_fails_stays_on_the_childrens_epic_filter() {
 }
 
 #[test]
+fn a_later_confirm_never_brings_back_a_status_a_refresh_replaced() {
+    for (moved, outside) in [("In Progress", "To Do"), ("Done", "In Progress")] {
+        let (fake, epics) = world();
+        let harness = open_on(&fake, "CASE", &epics.chain);
+        move_to(&harness, "In Progress");
+        if moved == "Done" {
+            move_to(&harness, "Done");
+        }
+        fake.with_world(|world| {
+            world.issue_mut(&epics.chain).unwrap().status = outside.to_owned();
+        });
+        harness.send(Intent::Refresh);
+        harness.settle();
+        assert_eq!(group_of(&harness, outside).first(), Some(&epics.chain));
+
+        retitle(&harness, &epics.chain, "Intake revamp");
+
+        assert_eq!(group_of(&harness, outside).first(), Some(&epics.chain));
+        assert_eq!(epic_row(&harness, &epics.chain).summary, "Intake revamp");
+    }
+}
+
+#[test]
 fn a_refused_transition_returns_the_row_to_its_place_and_is_not_retried() {
     for target in ["In Progress", "Done"] {
         let (fake, epics) = world();

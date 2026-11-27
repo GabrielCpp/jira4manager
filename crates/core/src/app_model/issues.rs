@@ -209,7 +209,7 @@ impl AppModel {
         result: Result<Opened, JiraError>,
     ) -> Vec<Cmd> {
         let cmds = self.show_opened(epoch, project, generation, result);
-        self.settle_kept(generation);
+        self.replay_kept_on_issues(generation);
         cmds
     }
 
@@ -405,7 +405,7 @@ impl AppModel {
         result: Result<IssuesPage, JiraError>,
     ) -> Vec<Cmd> {
         let cmds = self.show_page(epoch, project, generation, request, result);
-        self.settle_kept(generation);
+        self.replay_kept_on_issues(generation);
         cmds
     }
 

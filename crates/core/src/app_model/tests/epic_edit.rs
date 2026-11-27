@@ -1,13 +1,14 @@
 use jira_api::{
-    IssueDetail, IssueRow, IssueStatus, IssueSummary, Status, StatusCategory, StatusFields,
-    SummaryFields, Transition,
+    IssueDetail, IssueRow, IssueStatus, IssueSummary, JiraError, Status, StatusCategory,
+    StatusFields, SummaryFields, Transition,
 };
 use serde_json::json;
 
 use super::create_epic::{listing, load_of, rows, typed_epics};
 use super::{detail, main, pane, send};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Msg};
+use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
 use crate::snapshot::{EpicRowView, Intent};
+use crate::state::issues::IssueList;
 use crate::test_rows::{row_with, status};
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
@@ -298,4 +299,65 @@ fn a_status_confirmed_for_an_epic_no_list_holds_searches_no_other_epics_children
             .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
     );
     assert!(!model.epic_pane.as_ref().unwrap().rereading);
+}
+
+#[test]
+fn an_issues_answer_keeps_the_confirm_a_later_epics_answer_still_needs() {
+    let mut model = read();
+    let asked = refresh(&mut model);
+    retitle(&mut model, "Renamed");
+    model.update(Msg::IssuesOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: asked + 100,
+        result: Err(JiraError::Unreachable),
+    });
+
+    answer_list(&mut model, asked, first_list());
+
+    assert_eq!(shown(&model)[0].1, "Renamed");
+}
+
+#[test]
+fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
+    let mut model = read();
+    finish(&mut model);
+    retitle(&mut model, "Renamed");
+    let cmds = send(&mut model, Intent::ToggleShowDone);
+    let (generation, serial) = cmds
+        .iter()
+        .find_map(|cmd| match cmd {
+            Cmd::LoadDoneEpics {
+                generation, serial, ..
+            } => Some((*generation, *serial)),
+            _ => None,
+        })
+        .unwrap();
+    let mut outside = epic(OPENED, "Retitled in Jira");
+    outside.fields.status = done_status();
+    let mut list = IssueList::default();
+    list.append(
+        IssuesPage {
+            rows: vec![outside],
+            next: None,
+        },
+        0,
+    );
+
+    model.update(Msg::DoneEpicsLoaded {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation,
+        serial,
+        result: Ok(Gathered {
+            list,
+            capped: false,
+        }),
+    });
+
+    let row = rows(&model)
+        .into_iter()
+        .find(|row| row.key == OPENED)
+        .unwrap();
+    assert_eq!(row.summary, "Retitled in Jira");
 }

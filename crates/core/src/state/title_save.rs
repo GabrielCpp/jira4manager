@@ -20,6 +20,19 @@ pub struct Kept {
     pub after: u64,
 }
 
+impl Kept {
+    #[must_use]
+    pub fn merged_since(ends: &[Kept], asked: u64) -> Option<RowPatch> {
+        let mut later = ends.iter().filter(|end| end.after >= asked).peekable();
+        later.peek()?;
+        let mut patch = RowPatch::default();
+        for end in later {
+            patch.merge(&end.patch);
+        }
+        Some(patch)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleEdit {
     pub revision: u64,
