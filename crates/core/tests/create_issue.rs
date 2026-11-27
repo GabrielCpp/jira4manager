@@ -10,7 +10,10 @@ use j4m_core::snapshot::{CreateView, Opens, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::fake::Call;
-use support::create::{dialog, type_summary};
+use support::create::{
+    dialog, echo_with_the_token_hidden, submit_to_an_echoing_refusal, type_summary,
+};
+use support::property::assert_no_token;
 use support::{rate_limited, ready_with, requests_of, row_keys, signed_in};
 
 fn open_ready(harness: &CoreHarness) -> CreateView {
@@ -174,6 +177,19 @@ fn a_401_on_the_create_returns_to_sign_in_and_the_token_is_nowhere_in_the_snapsh
 
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
     assert!(!format!("{:?}", harness.published()).contains(TEST_TOKEN));
+}
+
+#[test]
+fn a_refusal_that_echoes_the_token_shows_it_hidden_in_the_issues_dialog() {
+    let harness = signed_in();
+    open_on_task(&harness);
+    type_summary(&harness, "Echoed");
+
+    assert_eq!(
+        submit_to_an_echoing_refusal(&harness.jira, &harness),
+        Some(echo_with_the_token_hidden())
+    );
+    assert_no_token(&harness);
 }
 
 fn open_assignees(harness: &CoreHarness) {

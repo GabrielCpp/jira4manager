@@ -6,11 +6,11 @@ use std::sync::Mutex;
 use j4m_core::snapshot::{CreateView, Opens, Screen, Submit, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{Intent, copy};
+use jira_api::IssueType;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use jira_api::{IssueType, JiraError};
 use support::create::{
-    assert_a_late_create_changes_nothing, dialog, dialog_open, made_once, submit, type_id,
-    type_summary,
+    assert_a_late_create_changes_nothing, dialog, dialog_open, echo_with_the_token_hidden,
+    echoing_token, made_once, submit, submit_to_an_echoing_refusal, type_id, type_summary,
 };
 use support::epics::{child_rows, choose_epic, epic_keys, show};
 use support::property::assert_no_token;
@@ -273,10 +273,6 @@ fn a_parent_the_screen_requires_is_filled_by_the_epic() {
     assert_eq!(issue.issue_type, "Story");
 }
 
-fn echoing_token() -> JiraError {
-    JiraError::status(500, vec![format!("Rejected {TEST_TOKEN}")])
-}
-
 #[test]
 fn no_line_toast_or_log_holds_the_token() {
     let log = tempfile::NamedTempFile::new().unwrap();
@@ -296,15 +292,9 @@ fn no_line_toast_or_log_holds_the_token() {
     });
     harness.settle_until(|_| dialog(&harness).can_create());
     type_summary(&harness, SUMMARY);
-    fake.fail_next(Call::CreateIssue, echoing_token());
-    submit(&harness);
-    harness.settle_until(|_| dialog(&harness).error.is_some());
     assert_eq!(
-        dialog(&harness).error,
-        Some(format!(
-            "Jira answered 500. Rejected {}",
-            copy::TOKEN_HIDDEN
-        ))
+        submit_to_an_echoing_refusal(&fake, &harness),
+        Some(echo_with_the_token_hidden())
     );
     fake.fail_next(Call::ReadRow, echoing_token());
 

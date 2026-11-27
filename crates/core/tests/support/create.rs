@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use j4m_core::Intent;
 use j4m_core::snapshot::CreateView;
-use j4m_core::test_support::CoreHarness;
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
+use j4m_core::{Intent, copy};
 use jira_api::fake::world::IssueRec;
 use jira_api::fake::{Call, FakeJira};
-use jira_api::{IssueType, JiraApi};
+use jira_api::{IssueType, JiraApi, JiraError};
 
 use super::{MILLI, main_view, message_text, requests_to};
 
@@ -19,6 +19,22 @@ pub fn type_summary(harness: &CoreHarness, text: &str) {
     harness.send(Intent::SetCreateSummary {
         text: text.to_owned(),
     });
+}
+
+pub fn echoing_token() -> JiraError {
+    JiraError::status(500, vec![format!("Rejected {TEST_TOKEN}")])
+}
+
+pub fn submit_to_an_echoing_refusal(fake: &FakeJira, harness: &CoreHarness) -> Option<String> {
+    fake.fail_next(Call::CreateIssue, echoing_token());
+    submit(harness);
+    harness.settle_until(|_| dialog(harness).error.is_some());
+    dialog(harness).error
+}
+
+pub fn echo_with_the_token_hidden() -> String {
+    let hidden = copy::TOKEN_HIDDEN;
+    format!("Jira answered 500. Rejected {hidden}")
 }
 
 pub fn assert_a_late_create_changes_nothing(fake: &FakeJira, harness: &CoreHarness) {
