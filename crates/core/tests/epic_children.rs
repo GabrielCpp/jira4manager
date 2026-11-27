@@ -51,7 +51,7 @@ fn choosing_an_epic_opens_it_and_another_replaces_it() {
     choose_epic(&harness, &epics.to_do);
     assert_eq!(epic_pane(&harness).title.as_deref(), Some("Review queue"));
     assert_eq!(main_view(&harness).view, ViewKind::Epics);
-    assert_eq!(main_view(&harness).pane, Some(epic_pane(&harness)));
+    assert_eq!(epic_pane(&harness).key, epics.to_do);
 }
 
 #[test]
