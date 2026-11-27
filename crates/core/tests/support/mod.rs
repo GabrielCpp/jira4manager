@@ -21,6 +21,28 @@ pub fn just_under(time: Duration) -> Duration {
     time.checked_sub(MILLI).unwrap_or_default()
 }
 
+pub fn retitle(harness: &CoreHarness, key: &str, text: &str) {
+    harness.send(Intent::StartTitleEdit {
+        key: key.to_owned(),
+    });
+    harness.send(Intent::SubmitTitle {
+        key: key.to_owned(),
+        text: text.to_owned(),
+    });
+}
+
+pub fn describe(harness: &CoreHarness, key: &str, field: &str, text: &str) {
+    harness.send(Intent::StartContentEdit {
+        key: key.to_owned(),
+        field: field.to_owned(),
+    });
+    harness.send(Intent::SubmitContent {
+        key: key.to_owned(),
+        field: field.to_owned(),
+        text: text.to_owned(),
+    });
+}
+
 pub fn count(harness: &CoreHarness, call: Call) -> usize {
     requests_of(harness, call).len()
 }

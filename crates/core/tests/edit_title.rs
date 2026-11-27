@@ -13,8 +13,8 @@ use jira_api::fake::{Call, FakeJira};
 use serde_json::{Map, Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_names, just_under,
-    message_text, pane_view, properties, rate_limited, ready_with, requests_of, row_keys, row_view,
-    select, signed_in,
+    message_text, pane_view, properties, rate_limited, ready_with, requests_of, retitle, row_keys,
+    row_view, select, signed_in,
 };
 
 const KEY: &str = "CASE-3";
@@ -56,16 +56,6 @@ fn fields_but_title_and_time(harness: &CoreHarness) -> Map<String, Value> {
     fields.remove("summary");
     fields.remove("updated");
     fields
-}
-
-fn save(harness: &CoreHarness, key: &str, text: &str) {
-    harness.send(Intent::StartTitleEdit {
-        key: key.to_owned(),
-    });
-    harness.send(Intent::SubmitTitle {
-        key: key.to_owned(),
-        text: text.to_owned(),
-    });
 }
 
 fn row(harness: &CoreHarness) -> RowView {
@@ -116,7 +106,7 @@ fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
     assert_eq!(before.labels.len(), 2);
     let searches = count(&harness, Call::Search);
 
-    save(&harness, KEY, &format!("  {NEW}  "));
+    retitle(&harness, KEY, &format!("  {NEW}  "));
     harness.settle();
 
     assert_saved(&harness, NEW);
@@ -147,7 +137,7 @@ fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
 fn the_title_jira_kept_replaces_the_sent_one_and_the_row_ages_from_the_204() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::ReadSummary, KEY);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     assert_saving(&harness);
     harness.jira.with_world(|world| {
         world
@@ -171,7 +161,7 @@ fn a_row_confirmed_after_a_minute_of_waits_reads_now() {
     let harness = ready();
     fail_times(&harness, Call::EditIssue, 2, &rate_limited(Some(30)));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     assert_waits(&harness, Call::EditIssue, 30, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::EditIssue, 30, 2);
@@ -183,7 +173,7 @@ fn a_429_on_the_edit_waits_longer_each_time_and_then_confirms() {
     let harness = ready();
     fail_times(&harness, Call::EditIssue, 2, &rate_limited(Some(1)));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     assert_waits(&harness, Call::EditIssue, 1, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::EditIssue, 2, 2);
@@ -206,7 +196,7 @@ fn a_fourth_429_on_the_edit_restores_the_title_and_sends_no_fifth() {
     let before = row(&harness);
     fail_times(&harness, Call::EditIssue, 5, &rate_limited(Some(1)));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     assert_waits(&harness, Call::EditIssue, 1, 1, assert_saving);
     assert_waits(&harness, Call::EditIssue, 2, 2, assert_saving);
     harness.advance(Duration::from_secs(5));
@@ -223,7 +213,7 @@ fn a_429_with_no_wait_refuses_the_edit_at_once() {
     let before = row(&harness);
     harness.jira.fail_next(Call::EditIssue, rate_limited(None));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     assert_restored(&harness, &before, "Jira answered 429.");
     assert_eq!(count(&harness, Call::EditIssue), 1);
@@ -234,7 +224,7 @@ fn a_429_on_the_read_back_keeps_the_mark_and_confirms_on_the_third_read() {
     let harness = ready();
     fail_times(&harness, Call::ReadSummary, 2, &rate_limited(Some(1)));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     assert_waits(&harness, Call::ReadSummary, 1, 1, assert_saving);
     assert_waits_then_saved(&harness, Call::ReadSummary, 2, 2);
@@ -247,7 +237,7 @@ fn a_fourth_429_on_the_read_back_ends_with_the_note_and_no_toast() {
     let harness = ready();
     fail_times(&harness, Call::ReadSummary, 5, &rate_limited(Some(2)));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     assert_waits(&harness, Call::ReadSummary, 2, 1, assert_saving);
     assert_waits(&harness, Call::ReadSummary, 2, 2, assert_saving);
     harness.advance(Duration::from_secs(5));
@@ -263,7 +253,7 @@ fn a_fourth_429_on_the_read_back_ends_with_the_note_and_no_toast() {
 fn a_read_back_with_no_answer_keeps_the_sent_title_with_the_note() {
     let harness = ready();
     let held = harness.jira.hold_on(Call::ReadSummary, KEY);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     harness.advance(copy::NO_ANSWER_TIME);
     harness.settle_until(|_| !row(&harness).saving);
@@ -301,7 +291,7 @@ fn each_failed_edit_restores_the_title_and_says_what_jira_answered() {
         let before = row(&harness);
         harness.jira.fail_next(Call::EditIssue, error);
 
-        save(&harness, KEY, NEW);
+        retitle(&harness, KEY, NEW);
 
         assert_restored(&harness, &before, &answer);
         assert_eq!(count(&harness, Call::EditIssue), 1);
@@ -313,7 +303,7 @@ fn a_summary_past_255_characters_is_refused_by_jira_with_its_own_words() {
     let harness = ready();
     let before = row(&harness);
 
-    save(&harness, KEY, &"t".repeat(256));
+    retitle(&harness, KEY, &"t".repeat(256));
     harness.settle();
 
     assert_restored(
@@ -328,7 +318,7 @@ fn an_edit_with_no_answer_is_restored_after_30_seconds_and_not_sent_again() {
     let harness = ready();
     let before = row(&harness);
     let held = harness.jira.hold_on(Call::EditIssue, KEY);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     harness.advance(just_under(copy::NO_ANSWER_TIME));
     assert_saving(&harness);
@@ -347,7 +337,7 @@ fn the_failure_toast_clears_after_4_seconds_or_on_dismiss() {
     harness
         .jira
         .fail_next(Call::EditIssue, JiraError::Unreachable);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     assert!(harness.snapshot().message.unwrap().dismiss);
 
     assert_toast_clears_at_four_seconds(&harness);
@@ -355,7 +345,7 @@ fn the_failure_toast_clears_after_4_seconds_or_on_dismiss() {
     harness
         .jira
         .fail_next(Call::EditIssue, JiraError::Unreachable);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     harness.send(Intent::DismissMessage);
     assert_eq!(message_text(&harness), None);
 }
@@ -366,7 +356,7 @@ fn a_revoked_token_on_the_edit_returns_to_sign_in_without_a_toast() {
     let before = row(&harness);
     harness.jira.revoke();
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
 
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
     assert_eq!(message_text(&harness), None);
@@ -384,7 +374,7 @@ fn a_revoked_token_on_the_read_back_returns_to_sign_in_and_jira_holds_the_new_ti
         .jira
         .fail_next(Call::ReadSummary, JiraError::status(401, Vec::new()));
 
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     harness.settle();
 
     assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
@@ -400,7 +390,7 @@ fn a_refusal_names_its_issue_while_the_pane_shows_another() {
     let held = harness.jira.hold_on(Call::EditIssue, KEY);
     harness.jira.refuse_next_on(Call::EditIssue, KEY, 400);
     let before = row(&harness);
-    save(&harness, KEY, NEW);
+    retitle(&harness, KEY, NEW);
     select(&harness, "CASE-4");
     let other = row_view(&harness, "CASE-4");
     let title = pane_view(&harness).title;

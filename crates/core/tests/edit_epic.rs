@@ -21,8 +21,8 @@ use support::property::{
     assert_no_token, choose, list_labels, named, open_field, pick, search, stored, value,
 };
 use support::{
-    assert_toast_clears_at_four_seconds, count, message_text, pane_view, properties, rate_limited,
-    requests_of, row_view, select_project, toolbar_view,
+    assert_toast_clears_at_four_seconds, count, describe, message_text, pane_view, properties,
+    rate_limited, requests_of, retitle, row_view, select_project, toolbar_view,
 };
 
 mod support;
@@ -51,28 +51,6 @@ fn open_on(fake: &FakeJira, project: &str, key: &str) -> CoreHarness {
     harness.settle();
     fake.clear_requests();
     harness
-}
-
-fn retitle(harness: &CoreHarness, key: &str, text: &str) {
-    harness.send(Intent::StartTitleEdit {
-        key: key.to_owned(),
-    });
-    harness.send(Intent::SubmitTitle {
-        key: key.to_owned(),
-        text: text.to_owned(),
-    });
-}
-
-fn describe(harness: &CoreHarness, key: &str, field: &str, text: &str) {
-    harness.send(Intent::StartContentEdit {
-        key: key.to_owned(),
-        field: field.to_owned(),
-    });
-    harness.send(Intent::SubmitContent {
-        key: key.to_owned(),
-        field: field.to_owned(),
-        text: text.to_owned(),
-    });
 }
 
 fn type_into(harness: &CoreHarness, name: &str, text: &str) {

@@ -13,8 +13,8 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use serde_json::{Map, Value, json};
 use support::{
-    MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, just_under, message_text,
-    pane_view, rate_limited, ready_with, requests_of, row_view, select,
+    MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, describe, just_under,
+    message_text, pane_view, rate_limited, ready_with, requests_of, row_view, select,
 };
 
 const KEY: &str = "CASE-2";
@@ -69,18 +69,6 @@ fn saving(harness: &CoreHarness, field: &str) -> bool {
     matches!(block(harness, field).control, ContentControl::Saving { .. })
 }
 
-fn save(harness: &CoreHarness, field: &str, text: &str) {
-    harness.send(Intent::StartContentEdit {
-        key: KEY.to_owned(),
-        field: field.to_owned(),
-    });
-    harness.send(Intent::SubmitContent {
-        key: KEY.to_owned(),
-        field: field.to_owned(),
-        text: text.to_owned(),
-    });
-}
-
 fn stored(harness: &CoreHarness) -> Map<String, Value> {
     let answer = harness
         .jira
@@ -119,9 +107,9 @@ fn each_save_sends_one_field_and_changes_nothing_else() {
     let before = stored(&harness);
     harness.jira.clear_requests();
 
-    save(&harness, DESCRIPTION, "# New\n\n- one");
+    describe(&harness, KEY, DESCRIPTION, "# New\n\n- one");
     harness.settle_until(|_| !saving(&harness, DESCRIPTION));
-    save(&harness, &criteria, "- New criterion");
+    describe(&harness, KEY, &criteria, "- New criterion");
     harness.settle_until(|_| !saving(&harness, &criteria));
 
     let sent: Vec<Value> = requests_of(&harness, Call::EditIssue)
@@ -159,9 +147,9 @@ fn each_save_sends_one_field_and_changes_nothing_else() {
 fn a_clear_sends_null_and_jira_holds_nothing() {
     let Ready { harness, criteria } = ready();
 
-    save(&harness, DESCRIPTION, " \n ");
+    describe(&harness, KEY, DESCRIPTION, " \n ");
     harness.settle_until(|_| !saving(&harness, DESCRIPTION));
-    save(&harness, &criteria, "");
+    describe(&harness, KEY, &criteria, "");
     harness.settle();
 
     assert_eq!(stored(&harness).get(DESCRIPTION), Some(&Value::Null));
@@ -177,7 +165,7 @@ fn the_mark_stays_until_the_read_back_ends() {
     let Ready { harness, .. } = ready();
     let held = harness.jira.hold_on(Call::ReadContent, KEY);
 
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
     harness.settle();
     select(&harness, "CASE-4");
     select(&harness, KEY);
@@ -198,7 +186,7 @@ fn a_429_on_the_read_back_keeps_the_mark_until_the_fourth_answer() {
             .fail_next(Call::ReadContent, rate_limited(Some(1)));
     }
 
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
 
     assert_waits(&harness, Call::ReadContent, 1, 1, assert_content_saving);
     assert_waits(&harness, Call::ReadContent, 2, 2, assert_content_saving);
@@ -220,7 +208,7 @@ fn a_read_back_that_fails_or_never_answers_keeps_the_sent_content_with_the_line(
             None => Some(harness.jira.hold_on(Call::ReadContent, KEY)),
         };
 
-        save(&harness, DESCRIPTION, "New words");
+        describe(&harness, KEY, DESCRIPTION, "New words");
         if held.is_some() {
             harness.advance(copy::NO_ANSWER_TIME);
         }
@@ -260,7 +248,7 @@ fn each_failed_edit_restores_the_content_and_says_what_jira_answered() {
         let Ready { harness, .. } = ready();
         harness.jira.fail_next(Call::EditIssue, error);
 
-        save(&harness, DESCRIPTION, "New words");
+        describe(&harness, KEY, DESCRIPTION, "New words");
         harness.settle_until(|_| !saving(&harness, DESCRIPTION));
 
         assert_restored(&harness, &reason);
@@ -272,7 +260,7 @@ fn each_failed_edit_restores_the_content_and_says_what_jira_answered() {
 fn an_edit_with_no_answer_is_restored_after_30_seconds_and_not_sent_again() {
     let Ready { harness, .. } = ready();
     let held = harness.jira.hold_on(Call::EditIssue, KEY);
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
 
     harness.advance(just_under(copy::NO_ANSWER_TIME));
     assert!(saving(&harness, DESCRIPTION));
@@ -294,7 +282,7 @@ fn a_429_on_the_edit_waits_longer_each_time_and_then_confirms() {
             .fail_next(Call::EditIssue, rate_limited(Some(1)));
     }
 
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
 
     assert_waits(&harness, Call::EditIssue, 1, 1, assert_content_saving);
     harness.advance(Duration::from_secs(3));
@@ -313,7 +301,7 @@ fn a_fourth_429_on_the_edit_refuses_it_and_sends_no_fifth() {
             .fail_next(Call::EditIssue, rate_limited(Some(1)));
     }
 
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
     assert_waits(&harness, Call::EditIssue, 1, 1, assert_content_saving);
     assert_waits(&harness, Call::EditIssue, 2, 2, assert_content_saving);
     harness.advance(Duration::from_secs(5));
@@ -329,7 +317,7 @@ fn a_429_with_no_wait_refuses_the_edit_at_once() {
     let Ready { harness, .. } = ready();
     harness.jira.fail_next(Call::EditIssue, rate_limited(None));
 
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
     harness.settle_until(|_| !saving(&harness, DESCRIPTION));
 
     assert_restored(&harness, "Jira answered 429.");
@@ -344,7 +332,7 @@ fn a_revoked_token_returns_to_sign_in_without_a_toast_or_a_token_on_screen() {
             .jira
             .fail_next(revoked_on, JiraError::status(401, Vec::new()));
 
-        save(&harness, DESCRIPTION, "New words");
+        describe(&harness, KEY, DESCRIPTION, "New words");
         harness.settle();
 
         assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
@@ -367,7 +355,7 @@ fn a_second_failure_waits_behind_the_first_and_gets_its_own_four_seconds() {
     harness
         .jira
         .fail_next(Call::EditIssue, JiraError::Unreachable);
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
     harness.settle();
     assert!(harness.snapshot().message.unwrap().dismiss);
     harness.send(Intent::CancelContentEdit {
@@ -379,7 +367,7 @@ fn a_second_failure_waits_behind_the_first_and_gets_its_own_four_seconds() {
         .jira
         .fail_next(Call::EditIssue, JiraError::Unreachable);
 
-    save(&harness, &criteria, "- New");
+    describe(&harness, KEY, &criteria, "- New");
     harness.settle();
 
     assert_eq!(
@@ -399,7 +387,7 @@ fn a_save_survives_a_project_switch_and_toasts_its_key() {
     let Ready { harness, .. } = ready();
     let held = harness.jira.hold_on(Call::EditIssue, KEY);
     harness.jira.refuse_next_on(Call::EditIssue, KEY, 400);
-    save(&harness, DESCRIPTION, "New words");
+    describe(&harness, KEY, DESCRIPTION, "New words");
     harness.send(Intent::SelectProject {
         key: "OPS".to_owned(),
     });
