@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
-use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::fake::{Call, FakeJira};
@@ -54,6 +54,15 @@ fn choose(harness: &CoreHarness, key: &str) {
 fn attach(harness: &CoreHarness, key: &str) {
     add_existing(harness);
     choose(harness, key);
+    harness.settle();
+}
+
+fn switch_project(harness: &CoreHarness, project: &str, epic: &str) {
+    harness.send(Intent::SelectProject {
+        key: project.to_owned(),
+    });
+    harness.settle();
+    choose_epic(harness, epic);
     harness.settle();
 }
 
@@ -149,6 +158,103 @@ fn the_picker_lists_the_open_standard_issues_of_the_project_outside_the_epic() {
         assert!(jql.starts_with(&format!("project = {project} AND issuetype in (")));
         assert!(jql.ends_with(") AND statusCategory != Done ORDER BY key ASC"));
     }
+}
+
+#[test]
+fn an_issue_no_loaded_issues_row_holds_is_still_offered() {
+    let (fake, records) = attach_world();
+    scenarios::with_loose_tasks(&fake, "CASE", 1200);
+    let harness = project_open(&fake, "CASE");
+    harness.settle();
+    let loaded: Vec<String> = group_views(&harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .map(|row| row.key)
+        .collect();
+    assert_ne!(loaded.len(), 0);
+    show(&harness, ViewKind::Epics);
+    harness.settle();
+    choose_epic(&harness, &records.case.first);
+    harness.settle();
+
+    add_existing(&harness);
+
+    let unloaded: Vec<String> = offered(&harness)
+        .into_iter()
+        .filter(|key| !loaded.contains(key))
+        .collect();
+    assert_ne!(unloaded.len(), 0);
+}
+
+#[test]
+fn a_saga_attaches_moves_and_refuses_as_a_case_epic_does() {
+    let (fake, records) = attach_world();
+    let records = records.case1;
+    let harness = open_epic(&fake, "CASE1", &records.first);
+    let loose = records.loose[2].clone();
+    let moved = records.second_children[0].clone();
+    let refused = records.loose[0].clone();
+
+    attach(&harness, &loose);
+    attach(&harness, &moved);
+    fake.refuse_next_on(Call::EditIssue, &refused, 500);
+    attach(&harness, &refused);
+
+    for key in [&loose, &moved] {
+        assert_eq!(parent_of(&fake, key), Some(records.first.clone()));
+        assert!(child_keys(&harness).contains(key));
+    }
+    assert_eq!(parent_of(&fake, &refused), None);
+    assert!(!child_keys(&harness).contains(&refused));
+    assert_eq!(progress(&harness, &records.first), counted(1, 1, 5));
+    assert_eq!(progress(&harness, &records.second), counted(0, 0, 2));
+    assert!(message_text(&harness).unwrap().contains(&refused));
+    let edits = requests_to(&fake, Call::EditIssue);
+    assert_eq!(edits.len(), 3);
+    for edit in edits {
+        assert_eq!(
+            edit.detail,
+            format!(r#"{{"fields":{{"parent":{{"key":"{}"}}}}}}"#, records.first)
+        );
+    }
+}
+
+#[test]
+fn answers_for_a_left_project_never_show_under_the_next_one() {
+    let (fake, records) = attach_world();
+    let harness = open_epic(&fake, "CASE", &records.case.first);
+    let search = fake.hold(Call::SearchCandidates);
+    harness.send(Intent::OpenAttachPicker);
+    harness.settle();
+    switch_project(&harness, "CASE1", &records.case1.first);
+
+    search.release();
+    harness.settle();
+
+    assert!(picker(&harness).is_none());
+    add_existing(&harness);
+    let listed = offered(&harness);
+    assert_ne!(listed.len(), 0);
+    assert!(listed.iter().all(|key| key.starts_with("CASE1-")));
+
+    let moved = records.case1.loose[2].clone();
+    let edit = fake.hold(Call::EditIssue);
+    choose(&harness, &moved);
+    harness.settle();
+    switch_project(&harness, "CASE", &records.case.first);
+    let shown = child_keys(&harness);
+    edit.release();
+    harness.settle();
+
+    assert_eq!(child_keys(&harness), shown);
+    assert_eq!(progress(&harness, &records.case.first), counted(1, 1, 3));
+    assert_eq!(
+        message_text(&harness),
+        Some(format!("{moved} added to {}", records.case1.first))
+    );
+    switch_project(&harness, "CASE1", &records.case1.first);
+    assert!(child_keys(&harness).contains(&moved));
+    assert_eq!(progress(&harness, &records.case1.first), counted(1, 1, 4));
 }
 
 #[test]

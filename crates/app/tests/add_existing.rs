@@ -12,7 +12,7 @@ use support::epics::{
 };
 use support::{
     TOKEN, Ui, assert_named, assert_no_token, assert_toast_clears_at_four_seconds, none, open_as,
-    open_list, open_property, some,
+    open_list, open_property, some, tick_epic,
 };
 
 mod support;
@@ -550,6 +550,13 @@ fn the_epic_journey_survives_a_relaunch(cx: &mut TestAppContext) {
     assert_eq!(parent_of(&fake, &moved), Some(case.first.clone()));
     let chip = ui.label(&format!("issue-{moved}-epic"));
     assert!(chip.contains(&case.first), "{chip}");
+    assert!(!chip.contains(&case.second), "{chip}");
+    tick_epic(&mut ui, "Claims intake");
+    assert!(ui.rows().contains(&moved));
+    tick_epic(&mut ui, "Claims intake");
+    tick_epic(&mut ui, "Audit trail");
+    some(ui.rows());
+    assert!(!ui.rows().contains(&moved));
 
     let mut ui = ui.relaunch().open(cx);
     ui.show_epics("CASE");
