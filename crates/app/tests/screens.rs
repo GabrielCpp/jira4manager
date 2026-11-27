@@ -11,8 +11,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, AssetSource, Context, Entity, HeadlessAppContext, IntoElement,
-    PlatformTextSystem, Render, ScrollHandle, TestAppContext, TestDispatcher, Window, px, size,
+    AppContext as _, AssetSource, Context, Entity, HeadlessAppContext, IntoElement, Pixels,
+    PlatformTextSystem, Point, Render, ScrollHandle, TestAppContext, TestDispatcher, Window, px,
+    size,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
@@ -42,7 +43,7 @@ use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 88] = [
+const STATES: [&str; 92] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -131,6 +132,10 @@ const STATES: [&str; 88] = [
     "attach-picker-capped",
     "epic-child-saving",
     "attach-refused-toast",
+    "epic-child-remove-hovered",
+    "epic-row-removal-saving",
+    "epic-children-emptied",
+    "removal-refused-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -449,6 +454,9 @@ fn epic_world(fake: &FakeJira, state: &str) {
             scenarios::epic_edit_records(fake);
             fake.screen("In Progress", ScreenKind::RequiredPair);
         }
+        removal if removes(removal) => {
+            scenarios::removal_records(fake);
+        }
         attach if attaches(attach) => {
             let records = scenarios::attach_records(fake);
             if attach == "attach-picker-groups" {
@@ -625,6 +633,97 @@ fn attaches(state: &str) -> bool {
         || state == "epic-child-saving"
 }
 
+fn removes(state: &str) -> bool {
+    matches!(
+        state,
+        "epic-child-remove-hovered"
+            | "epic-row-removal-saving"
+            | "epic-children-emptied"
+            | "removal-refused-toast"
+    )
+}
+
+fn first_child(snapshot: &Snapshot, key: &str) -> String {
+    let Some(ChildrenView::Listed { rows, .. }) =
+        epic_parts(snapshot, key).and_then(|parts| parts.children.as_ref())
+    else {
+        panic!("{key} lists no child");
+    };
+    rows[0].key.clone()
+}
+
+fn remove_child(rig: &support::Rig, state: &str) -> Option<Held> {
+    let summary = if state == "epic-children-emptied" {
+        "Audit trail"
+    } else {
+        "Claims intake"
+    };
+    rig.handle.send(Intent::SelectProject {
+        key: "CASE".to_owned(),
+    });
+    rig.quiet();
+    let key = epic_named(rig, summary);
+    rig.handle.send(Intent::SelectEpic { key: key.clone() });
+    rig.quiet_until(|snapshot| children_read(snapshot, &key));
+    if state == "epic-child-remove-hovered" {
+        return None;
+    }
+    let held = (state == "epic-row-removal-saving").then(|| rig.hold(Call::EditIssue));
+    if state == "removal-refused-toast" {
+        rig.jira.refuse_next(Call::EditIssue, 403);
+    }
+    rig.handle.send(Intent::RemoveChild {
+        key: first_child(&rig.handle.latest(), &key),
+        keyboard: false,
+    });
+    rig.quiet();
+    if held.is_none() {
+        rig.quiet_until(|snapshot| snapshot.message.is_some());
+    }
+    held
+}
+
+fn hovered_line_centre() -> Point<Pixels> {
+    let state = "epic-child-remove-hovered";
+    let child = scenarios::removal_records(&FakeJira::mockup_world())
+        .case
+        .full_children[0]
+        .clone();
+    let line: &'static str = Box::leak(format!("epic-child-{child}-line").into_boxed_str());
+    let dispatcher = TestDispatcher::new(0);
+    let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
+    let fake = FakeJira::mockup_world();
+    epic_world(&fake, state);
+    let rig = Setup::new().jira(&fake).start();
+    let mut ui = rig.open(&mut cx);
+    let (width, height) = window_size(state);
+    ui.resize(width, height);
+    let held = reach(&ui.rig, state);
+    ui.settle();
+    ui.settle();
+    let centre = ui.bounds(line).center();
+    drop(held);
+    cx.quit();
+    centre
+}
+
+fn move_pointer(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    position: Point<Pixels>,
+) {
+    cx.update_window(window, |_, window, app| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                ..Default::default()
+            }),
+            app,
+        );
+    })
+    .unwrap();
+}
+
 fn searched(state: &str) -> Option<&'static str> {
     match state {
         "attach-picker-filtered" => Some("login"),
@@ -710,6 +809,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     if attaches(state) {
         return add_existing(rig, state);
     }
+    if removes(state) {
+        return remove_child(rig, state);
+    }
     if let Some(summary) = edited_epic(state) {
         return edit_epic(rig, state, summary);
     }
@@ -779,7 +881,10 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
 }
 
 fn shows_epics(state: &str) -> bool {
-    state.starts_with("epic") || state.starts_with("child-dialog") || attaches(state)
+    state.starts_with("epic")
+        || state.starts_with("child-dialog")
+        || attaches(state)
+        || removes(state)
 }
 
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -1001,6 +1106,10 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         wheel_to_the_end(&mut cx, window.into());
         top
     });
+    if state == "epic-child-remove-hovered" {
+        draw(&mut cx, window.into());
+        move_pointer(&mut cx, window.into(), hovered_line_centre());
+    }
     let image = draw(&mut cx, window.into());
     if let Some(top) = top {
         assert!(

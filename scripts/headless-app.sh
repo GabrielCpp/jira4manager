@@ -669,6 +669,29 @@ if fields["summary"] != "Smoke child" or (fields["parent"] or {}).get("key") != 
     echo "the fake does not hold CASE-14 under CASE-9: $attached" >&2
     exit 1
   fi
+
+  click_id epic-child-CASE-14-remove
+  shows --gone epic-child-CASE-14
+  removed=""
+  for _ in $(seq 1 50); do
+    removed="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-14?fields=summary,parent")"
+    if ! printf '%s' "$removed" | grep -q '"key":"CASE-9"'; then
+      break
+    fi
+    sleep 0.2
+  done
+  sleep 1
+  shot 02p0-remove-child
+  if ! printf '%s' "$removed" | python3 -I -c '
+import json, sys
+
+fields = json.load(sys.stdin)["fields"]
+if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
+    sys.exit(1)
+'; then
+    echo "the fake still holds a parent on CASE-14: $removed" >&2
+    exit 1
+  fi
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
