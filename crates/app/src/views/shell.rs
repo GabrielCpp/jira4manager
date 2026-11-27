@@ -733,6 +733,26 @@ impl Shell {
             .any(|scroll| scroll.is_following())
     }
 
+    fn leave_last_frame(&mut self, window: &mut Window) {
+        let width = window.viewport_size().width;
+        let fills = main_of(&self.snapshot)
+            .filter(|main| main.nav.is_some())
+            .map(|main| epics_screen::pane_fills(main, width));
+        self.pane_focus.resized(
+            fills,
+            epics_screen::narrow_width(width),
+            a11y::focused_id(window).as_deref(),
+        );
+        for reveal in [
+            &self.pane_reveal,
+            &self.properties.reveal,
+            &self.epics.reveal,
+        ] {
+            reveal.forget();
+        }
+        a11y::begin_frame(window);
+    }
+
     fn reveal_focused_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = a11y::focused_id(window);
         if focused == self.revealed {
@@ -1822,22 +1842,7 @@ fn lead_for(key: &str) -> Option<Lead> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let fills = main_of(&self.snapshot)
-            .filter(|main| main.nav.is_some())
-            .map(|main| epics_screen::pane_fills(main, width));
-        self.pane_focus.resized(
-            fills,
-            epics_screen::narrow_width(width),
-            a11y::focused_id(window).as_deref(),
-        );
-        for reveal in [
-            &self.pane_reveal,
-            &self.properties.reveal,
-            &self.epics.reveal,
-        ] {
-            reveal.forget();
-        }
-        a11y::begin_frame(window);
+        self.leave_last_frame(window);
         let narrow =
             main_of(&self.snapshot).is_some_and(|main| epics_screen::is_narrow(main, width));
         let menu_has_a_column =
