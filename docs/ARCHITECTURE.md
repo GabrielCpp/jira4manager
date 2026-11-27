@@ -303,6 +303,13 @@ Core settles a children or progress answer against the running attaches, so an a
 A confirmed attach counts every listed epic again.
 A refusal moves the issue back and reads nothing.
 A read-back that fails keeps the move, and the toast says Jira did not confirm it.
+Each child row carries a remove action, and a removal is a parent move with no target.
+`ParentMove` records both kinds, so one map drives the settle functions, the section count and the saving mark of every epic a move touches.
+`shift_member` also takes an issue out of a capped section.
+A removal sends `PUT /rest/api/3/issue/{key}` with `fields.parent` null, and a 204 makes core read `parent,updated` back.
+A removed issue is not pinned in a filtered list, so an Epic filter drops it at the press.
+A children or progress answer asked before a removal ended gets the kept parent applied, so it cannot count the issue again.
+No removal reads the epics again, whatever its end.
 
 ## Epic type discovery
 
@@ -364,6 +371,13 @@ Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed)
 
 - The open epics search by the level 1 type id answered five epics.
 - The progress search with `parent in` over those five answered 200 and no child.
+
+## Epic parent clear
+
+A removal from an epic sends `{"fields":{"parent":null}}`.
+
+- `SCRUM` (team-managed), checked on 2026-11-25 by `the_sandbox_clears_a_parent_with_a_null_parent_field`: the edit of a Task under a level 1 issue answered 204, and a read of the Task then showed no parent. Nobody opened the Task in Jira's web UI.
+- Company-managed: open, because the sandbox holds no company-managed project. An operator removes a child from an epic there, checks for the 204 and for no parent in Jira's web UI, and records the result here.
 
 ## Unconfirmed
 
