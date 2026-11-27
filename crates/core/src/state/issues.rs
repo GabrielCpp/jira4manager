@@ -155,6 +155,14 @@ pub(crate) fn write_parent(
     }
 }
 
+fn rename_epic(epics: &mut HashMap<String, String>, key: &str, patch: &RowPatch) {
+    if let Some(summary) = &patch.summary
+        && let Some(held) = epics.get_mut(key)
+    {
+        summary.clone_into(held);
+    }
+}
+
 pub(crate) fn read_as<T: DeserializeOwned>(value: &Value) -> Option<T> {
     T::deserialize(value).ok()
 }
@@ -291,11 +299,7 @@ impl ProjectMemory {
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         self.open.set_saved(issue_key, patch);
         self.done.set_saved(issue_key, patch);
-        if let Some(summary) = &patch.summary
-            && let Some(held) = self.epics.get_mut(issue_key)
-        {
-            summary.clone_into(held);
-        }
+        rename_epic(&mut self.epics, issue_key, patch);
     }
 
     #[must_use]
@@ -343,11 +347,7 @@ impl Refresh {
                 patch.status.as_ref(),
             );
         }
-        if let Some(summary) = &patch.summary
-            && let Some(held) = self.epics.get_mut(issue_key)
-        {
-            summary.clone_into(held);
-        }
+        rename_epic(&mut self.epics, issue_key, patch);
     }
 
     #[must_use]
