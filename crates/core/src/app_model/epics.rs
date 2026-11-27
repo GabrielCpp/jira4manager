@@ -14,7 +14,7 @@ use crate::state::content::Content;
 use crate::state::detail::{DESCRIPTION_ID, issue_type_of};
 use crate::state::epics::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, PaneRead,
-    RowProgress, TypeSet,
+    ProgressQuery, RowProgress, TypeSet,
 };
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
@@ -790,7 +790,7 @@ impl AppModel {
         let Some((activity, memory)) = self.live_epics() else {
             return Vec::new();
         };
-        let Some(keys) = activity.running.remove(&serial) else {
+        let Some(ProgressQuery { keys, asked_alone }) = activity.running.remove(&serial) else {
             return Vec::new();
         };
         match result {
@@ -807,7 +807,7 @@ impl AppModel {
                 self.agree_with_section();
                 Vec::new()
             }
-            Ok(_) if keys.len() > 1 => keys
+            Ok(_) if !asked_alone => keys
                 .into_iter()
                 .flat_map(|key| self.ask_progress(vec![key]))
                 .collect(),

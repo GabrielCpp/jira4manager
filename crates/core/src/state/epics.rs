@@ -146,11 +146,17 @@ pub enum DoneRead {
 }
 
 #[derive(Debug, Clone)]
+pub struct ProgressQuery {
+    pub keys: Vec<String>,
+    pub asked_alone: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct Activity {
     pub refreshing: bool,
     pub failed_since_start: bool,
     pub done: DoneRead,
-    pub running: HashMap<u64, Vec<String>>,
+    pub running: HashMap<u64, ProgressQuery>,
     pub failed: Vec<Vec<String>>,
     pub failure: Option<String>,
     pub next_serial: u64,
@@ -181,7 +187,9 @@ impl Activity {
 
     pub fn start_query(&mut self, keys: Vec<String>) -> u64 {
         let serial = self.take_serial();
-        self.running.insert(serial, keys);
+        let asked_alone = keys.len() == 1;
+        self.running
+            .insert(serial, ProgressQuery { keys, asked_alone });
         serial
     }
 
@@ -196,8 +204,8 @@ impl Activity {
     }
 
     pub fn forget_count(&mut self, key: &str) {
-        for keys in self.running.values_mut() {
-            keys.retain(|held| held != key);
+        for query in self.running.values_mut() {
+            query.keys.retain(|held| held != key);
         }
     }
 
@@ -205,7 +213,7 @@ impl Activity {
     pub fn counting(&self, key: &str) -> bool {
         self.running
             .values()
-            .any(|keys| keys.iter().any(|held| held == key))
+            .any(|query| query.keys.iter().any(|held| held == key))
     }
 }
 

@@ -589,6 +589,72 @@ fn a_progress_answer_asked_before_the_create_never_drops_or_doubles_the_child() 
     }
 }
 
+fn answer_progress_capped(model: &mut AppModel, query: &(u64, u64, Vec<String>)) -> Vec<Cmd> {
+    model.update(Msg::ProgressCounted {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: query.0,
+        serial: query.1,
+        result: Ok(gathered(Vec::new(), true)),
+    })
+}
+
+#[test]
+fn a_capped_answer_for_a_batch_the_create_narrowed_asks_the_other_epic_alone() {
+    for narrowed_at_the_row_read in [false, true] {
+        let (mut model, first) = epics_listed();
+        let cmds = send(
+            &mut model,
+            Intent::SelectEpic {
+                key: EPIC.to_owned(),
+            },
+        );
+        answer_children(
+            &mut model,
+            EPIC,
+            pane_generation(&cmds),
+            Ok(gathered(Vec::new(), false)),
+        );
+        confirm(&mut model);
+        let batch = if narrowed_at_the_row_read {
+            answer_progress(&mut model, &first, Vec::new());
+            let load = load_of(&send(&mut model, Intent::Refresh)).unwrap();
+            let cmds = model.update(Msg::EpicsOpened {
+                epoch: model.epoch,
+                project: "A".to_owned(),
+                generation: load,
+                result: Ok(listing(
+                    vec![
+                        row_with(EPIC, "Checkout", "To Do"),
+                        row_with("A-2", "Other", "To Do"),
+                    ],
+                    false,
+                )),
+            });
+            row_read(&mut model, Ok(child(CHILD, "new")));
+            query_of(&cmds)
+        } else {
+            first
+        };
+        assert_eq!(batch.2, [EPIC, "A-2"], "{narrowed_at_the_row_read}");
+
+        let cmds = answer_progress_capped(&mut model, &batch);
+
+        assert_eq!(
+            queried(&cmds),
+            [vec!["A-2".to_owned()]],
+            "{narrowed_at_the_row_read}"
+        );
+        assert_ne!(
+            progress_of(&model, "A-2"),
+            ProgressView::CountUnavailable,
+            "{narrowed_at_the_row_read}"
+        );
+        answer_progress_capped(&mut model, &query_of(&cmds));
+        assert_eq!(progress_of(&model, "A-2"), ProgressView::CountUnavailable);
+    }
+}
+
 #[test]
 fn a_progress_answer_for_the_epic_the_pane_shows_agrees_with_the_section() {
     let mut model = pane_open(vec![child("A-2", "new")], false);
