@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, ParentRef};
 
 use crate::state::issues::{ISSUE_CAP, IssueList};
+use crate::state::navigation::project_of;
 use crate::state::progress::{Tally, tally_of};
 use crate::state::value_filters::key_order;
 
@@ -121,11 +122,7 @@ pub fn may_attach(row: &IssueRow, project: &str, type_ids: &[String]) -> bool {
         .issuetype
         .as_ref()
         .is_some_and(|kind| !kind.subtask && type_ids.contains(&kind.id));
-    standard
-        && row
-            .key
-            .rsplit_once('-')
-            .is_some_and(|(held, _)| held == project)
+    standard && project_of(&row.key) == Some(project)
 }
 
 #[derive(Debug)]
