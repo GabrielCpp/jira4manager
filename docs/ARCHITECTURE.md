@@ -249,11 +249,26 @@ Progress comes from `parent in (…)` searches of 100 epics each, asked after th
 Each row shows its own loading mark until its batch answers.
 A batch that passes 1,000 children is asked again one epic at a time, and an epic that still passes it reads "Count unavailable".
 A failed batch marks its rows "Progress unavailable", and one Try again asks every failed batch again.
-The pane makes two reads, the issue read the Issues pane makes and a `parent =` search by status.
-The child rows are ordered by status category, then key number.
+An open epic is the Issues pane's `Pane`, with `EpicPane` beside it for the children.
+It makes the Issues pane's issue read and transitions read, and a `parent =` search by status.
+The child rows are ordered by status category, then key number, and a press opens the child.
 A complete child read also corrects the row's progress, and a capped one shows no bar and says so.
-The pane's description is read-only, and its child rows take no press.
 A failed pane read shows Jira's status and message, as the Issues pane does.
+The title, description, paragraph fields, properties and status save on the Issues pane's own paths.
+The epic pane draws no parent row, `E` does nothing, and a Sprint row is locked.
+Every paragraph field of the edit screen gets a section, and none counts as an empty field.
+An Epics row draws pending values and status over the list, and a pending status heads its new group.
+The pane reads "Saving to Jira…" and the row shows its saving mark while any write of the epic runs.
+A confirmed write patches the row in both lists, so the row heads its group.
+A confirmed status moves the row between the open list and the done list.
+A list search sent before a save ended replays the saved values over its answer.
+A row chip and the Epic filter follow an epic's pending and confirmed title and status.
+An epic's own write asks no children or progress search.
+A transition screen the app cannot fill raises a 4 second toast with Finish in the browser.
+A refused transition that names fields raises the same kind of toast with the HTTP status.
+A later confirmed write of an epic clears its earlier refusal.
+The properties column ends with the Updated line and the keys that act on this epic.
+At 860 px or less the pane draws Status, Assignee and Priority under the title, and `L` does nothing.
 Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
 It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
 The header keeps that line at every width, because it is the only sign of a failed refresh.
