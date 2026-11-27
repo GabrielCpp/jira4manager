@@ -228,8 +228,8 @@ While a move runs, the row shows the destination and takes no press, and the iss
 
 One slot shows one toast.
 The slot floats at the bottom centre of the window, above an open dialog, and moves nothing under it.
-A failure is a refused, failed or unconfirmed save, status change or move, a screen-blocked change, a browser that cannot open and a keychain removal that failed.
-A confirmation is a confirmed move, and a notice is signed in, signed out or created.
+A failure is a refused, failed or unconfirmed save, status change or move, a refused attach, a screen-blocked change, a browser that cannot open and a keychain removal that failed.
+A confirmation is a confirmed move, and a notice is signed in, signed out, created or an attach that Jira took, confirmed or not.
 A new toast replaces a visible confirmation or notice at once.
 Under a visible failure a confirmation is dropped, and a notice or a failure waits in arrival order.
 When the visible toast's time passes or Dismiss clears it, the oldest waiting one shows for its full time.
@@ -293,6 +293,16 @@ When the row read fails, the list refreshes instead.
 At 860 px or less the top bar's New epic shows its icon alone.
 Focus returns to the control that opened the dialog.
 When that control is gone, focus goes to the new row, unless the manager moved focus first.
+Add existing sits beside New child issue, and its picker lists the open level 0 issues of the project outside the epic.
+The search asks `issuetype in (<level 0 ids>) AND statusCategory != Done` by key, and stops when it holds 1,001 candidates.
+It leaves out each issue with a parent write running.
+A pick sends `PUT /rest/api/3/issue/{key}` with `fields.parent.key` alone, and a 204 makes core read `parent,status,updated` back.
+The attach shares the property save registry with the Epic row, so the issue's row, its pane and the Epic filter show the new epic at once.
+`shift_member` is the one place that moves an issue between epics on screen, in the shown children and in both epic counts.
+Core settles a children or progress answer against the running attaches, so an answer asked before Jira took the edit shows the issue once, under its new epic.
+A confirmed attach counts every listed epic again.
+A refusal moves the issue back and reads nothing.
+A read-back that fails keeps the move, and the toast says Jira did not confirm it.
 
 ## Epic type discovery
 
