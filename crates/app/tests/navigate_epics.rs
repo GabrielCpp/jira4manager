@@ -9,7 +9,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{self, NavigationKeys};
 use jira_api::fake::{Call, FakeJira};
-use support::{Ui, none, open_property, some, value_button};
+use support::{Ui, none, open_property, save_title, some, value_button};
 
 const TITLE: &str = "Look up a claimant";
 const LONG_CHIP: usize = 255;
@@ -515,6 +515,7 @@ fn focus_moves_to_the_header_and_stays_through_the_load(cx: &mut TestAppContext)
 
         some(open.ui.find("epic-loading"));
         assert!(open.ui.label("epic-pane-header").ends_with(&epic));
+        none(open.ui.find("pane-title"));
         none(open.ui.find("description-heading"));
         none(open.ui.find("epic-children"));
         focus_is(&mut open.ui, "epic-pane-header");
@@ -806,6 +807,27 @@ fn in_issues_an_epic_pane_fits_and_keeps_its_focus_around_the_narrow_width(
 
         assert_eq!(open.ui.focused_id().as_deref(), Some("prop-priority-value"));
     }
+}
+
+#[gpui::test]
+fn a_navigated_load_hides_a_title_still_being_saved(cx: &mut TestAppContext) {
+    let mut open = open(cx);
+    let (epic, child) = (open.epic(), open.child_row());
+    open.open_epic();
+    open.ui.await_has("pane-title");
+    open.ui.settle();
+    let save = open.fake.hold(Call::EditIssue);
+    save_title(&mut open.ui, "Renamed");
+    open.ui.click(&child);
+    open.ui.await_has("pane-epic");
+    let read = open.fake.hold_on(Call::ReadIssue, &epic);
+
+    open.ui.pointer_click_id("pane-epic");
+
+    some(open.ui.find("epic-loading"));
+    none(open.ui.find("pane-title"));
+    read.release();
+    save.release();
 }
 
 #[gpui::test]

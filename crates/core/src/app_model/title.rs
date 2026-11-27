@@ -14,7 +14,7 @@ use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
 const SUMMARY_ID: &str = "summary";
 
 pub(super) fn control(pane: &Pane, saving: bool, title: Option<&str>) -> TitleControl {
-    if saving {
+    if saving && title.is_some() {
         return TitleControl::Saving;
     }
     if let Some(edit) = &pane.retitle.edit {
