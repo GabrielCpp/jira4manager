@@ -185,6 +185,7 @@ impl AppModel {
     ) -> Vec<Cmd> {
         let mut cmds = self.clear_detail();
         cmds.extend(timer(self.messages.dismiss_finish_except(key)));
+        self.opened_epics.insert(key.to_owned());
         let status = self
             .held_epic(key)
             .map(|row| row.fields.status.clone())
@@ -289,7 +290,7 @@ impl AppModel {
     }
 
     pub(super) fn is_epic(&self, key: &str) -> bool {
-        self.pane_shows(key)
+        self.opened_epics.contains(key)
             || self
                 .epic_memories
                 .values()

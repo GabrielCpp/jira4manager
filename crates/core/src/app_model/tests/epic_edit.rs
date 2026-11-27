@@ -109,7 +109,7 @@ fn done_status() -> Status {
     }
 }
 
-fn finish(model: &mut AppModel) {
+fn send_done(model: &mut AppModel) {
     let generation = model.pane.as_ref().unwrap().generation;
     model.update(Msg::TransitionsLoaded {
         epoch: model.epoch,
@@ -135,6 +135,14 @@ fn finish(model: &mut AppModel) {
         key: OPENED.to_owned(),
         result: Ok(()),
     });
+}
+
+fn finish(model: &mut AppModel) {
+    send_done(model);
+    answer_status(model);
+}
+
+fn answer_status(model: &mut AppModel) -> Vec<Cmd> {
     model.update(Msg::StatusRead {
         epoch: model.epoch,
         key: OPENED.to_owned(),
@@ -145,7 +153,7 @@ fn finish(model: &mut AppModel) {
                 updated: String::new(),
             },
         }),
-    });
+    })
 }
 
 fn shown(model: &AppModel) -> Vec<(String, String, String)> {
@@ -263,4 +271,31 @@ fn a_refresh_puts_the_lists_summary_on_a_pane_with_nothing_of_its_own() {
 
     assert_eq!(pane(&model).title.as_deref(), Some("Renamed in Jira"));
     assert_eq!(main(&model).pane.unwrap().key, OPENED);
+}
+
+#[test]
+fn a_status_confirmed_for_an_epic_no_list_holds_searches_no_other_epics_children() {
+    let mut model = read();
+    send_done(&mut model);
+    let generation = refresh(&mut model);
+    answer_list(
+        &mut model,
+        generation,
+        listing(vec![epic("A-1", "First")], false),
+    );
+    send(
+        &mut model,
+        Intent::SelectEpic {
+            key: "A-1".to_owned(),
+        },
+    );
+
+    let cmds = answer_status(&mut model);
+
+    assert!(
+        !cmds
+            .iter()
+            .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
+    );
+    assert!(!model.epic_pane.as_ref().unwrap().rereading);
 }

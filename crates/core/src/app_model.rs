@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use adf::is_web_address;
@@ -704,6 +704,7 @@ pub struct AppModel {
     changes: InFlight<Change>,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
+    opened_epics: HashSet<String>,
     title_revision: u64,
     content_saves: InFlight<ContentSave, SaveKey>,
     editor_revision: u64,
@@ -756,6 +757,7 @@ impl AppModel {
             changes: InFlight::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
+            opened_epics: HashSet::new(),
             title_revision: 0,
             content_saves: InFlight::default(),
             editor_revision: 0,
@@ -1054,6 +1056,7 @@ impl AppModel {
         self.content_saves.clear();
         self.property_saves.clear();
         self.kept.clear();
+        self.opened_epics.clear();
         self.left.clear();
     }
 

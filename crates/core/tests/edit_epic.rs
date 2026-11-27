@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    Category, ChildrenView, ContentControl, ContentView, Lead, PaneBody, PaneView, PickerView,
-    PropertyControl, Reading, Screen, TitleControl, ViewKind,
+    Category, ChildrenView, ContentControl, ContentView, EpicGroup, Lead, PaneBody, PaneView,
+    PickerView, Pill, PropertyControl, Reading, Screen, TitleControl, ViewKind,
 };
-use j4m_core::test_support::{CoreHarness, TEST_SITE, TEST_TOKEN, epics_open};
+use j4m_core::test_support::{CoreHarness, TEST_SITE, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{CoreEvent, Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, EpicEditProject};
@@ -22,7 +22,7 @@ use support::property::{
 };
 use support::{
     assert_toast_clears_at_four_seconds, count, message_text, pane_view, properties, rate_limited,
-    requests_of, row_view, select_project,
+    requests_of, row_view, select_project, toolbar_view,
 };
 
 mod support;
@@ -563,6 +563,87 @@ fn a_refused_edit_names_the_epic_and_a_later_success_clears_it() {
         Reading::Text("Highest".to_owned())
     );
     assert_eq!(pane_view(&harness).failures, Vec::<String>::new());
+}
+
+fn open_from_chip(fake: &FakeJira, epics: &EpicEditProject) -> CoreHarness {
+    let harness = project_open(fake, "CASE");
+    harness.advance(Duration::from_secs(600));
+    harness.send(Intent::OpenRowEpic {
+        row: epics.child.clone(),
+        epic: epics.full.clone(),
+    });
+    harness.settle();
+    fake.clear_requests();
+    harness
+}
+
+fn epic_filter_group(harness: &CoreHarness, epic: &str) -> EpicGroup {
+    harness.send(Intent::TogglePill { pill: Pill::Epic });
+    let group = toolbar_view(harness)
+        .filters
+        .pills
+        .into_iter()
+        .find(|view| view.pill == Pill::Epic)
+        .and_then(|view| view.list)
+        .unwrap()
+        .values
+        .into_iter()
+        .find(|value| value.text.starts_with(epic))
+        .and_then(|value| value.group)
+        .unwrap();
+    harness.send(Intent::ClosePill);
+    group
+}
+
+#[test]
+fn a_status_confirmed_after_its_epic_is_left_stays_on_the_childrens_epic_filter() {
+    let (fake, epics) = world();
+    let harness = open_from_chip(&fake, &epics);
+    let held = fake.hold(Call::RunTransition);
+    move_to(&harness, "Done");
+    harness.send(Intent::ClosePane);
+
+    held.release();
+    harness.settle();
+
+    assert_eq!(epic_filter_group(&harness, &epics.full), EpicGroup::Done);
+}
+
+#[test]
+fn a_refusal_after_its_epic_is_left_posts_the_epics_toast_for_four_seconds() {
+    let (fake, epics) = world();
+    let harness = open_from_chip(&fake, &epics);
+    fake.refuse_next(Call::RunTransition, 500);
+    let held = fake.hold(Call::RunTransition);
+    move_to(&harness, "Done");
+    harness.send(Intent::ClosePane);
+
+    held.release();
+    harness.settle();
+
+    let text = message_text(&harness).unwrap();
+    assert!(
+        text.starts_with(&format!("{} Status not saved: ", epics.full)),
+        "{text}"
+    );
+    assert_toast_clears_at_four_seconds(&harness);
+}
+
+#[test]
+fn a_confirm_after_its_epic_is_left_clears_the_earlier_refusal() {
+    let (fake, epics) = world();
+    let harness = open_from_chip(&fake, &epics);
+    fake.fail_next(Call::EditIssue, JiraError::status(500, Vec::new()));
+    retitle(&harness, &epics.full, "Never kept");
+    assert!(message_text(&harness).is_some());
+    let held = fake.hold(Call::EditIssue);
+    retitle(&harness, &epics.full, "Intake revamp");
+    harness.send(Intent::ClosePane);
+
+    held.release();
+    harness.settle();
+
+    assert_eq!(message_text(&harness), None);
 }
 
 #[test]
