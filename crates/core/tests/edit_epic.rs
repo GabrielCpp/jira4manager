@@ -787,6 +787,38 @@ fn an_older_confirm_leaves_the_line_of_a_newer_refusal_unseen() {
 }
 
 #[test]
+fn a_success_started_after_an_unseen_refusal_leaves_no_line_to_read() {
+    let (fake, epics) = world();
+    let harness = open_on(&fake, "CASE", &epics.full);
+    let (_, status_id) = offered(&harness)
+        .into_iter()
+        .find(|(name, _)| name == "In Progress")
+        .unwrap();
+    fake.fail_next(Call::EditIssue, JiraError::status(500, Vec::new()));
+    let refused = fake.hold(Call::EditIssue);
+    retitle(&harness, &epics.full, "Never kept");
+    choose_epic(&harness, &epics.plain);
+    refused.release();
+    harness.settle();
+    let read = fake.hold(Call::ReadIssue);
+    choose_epic(&harness, &epics.full);
+    harness.settle_until(|_| count(&harness, Call::Transitions) == 2);
+
+    harness.send(Intent::PickStatus {
+        key: epics.full.clone(),
+        status_id,
+    });
+    harness.settle_until(|_| {
+        count(&harness, Call::ReadStatus) == 1 && !epic_row(&harness, &epics.full).saving
+    });
+    read.release();
+    harness.settle();
+
+    assert_eq!(pane_view(&harness).status, "In Progress");
+    assert_eq!(pane_view(&harness).failures, Vec::<String>::new());
+}
+
+#[test]
 fn a_429_resends_an_edit_within_the_bound_and_never_a_transition() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.plain);

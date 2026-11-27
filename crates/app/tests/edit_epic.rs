@@ -952,8 +952,37 @@ fn a_later_success_clears_the_refusal_still_on_screen(cx: &mut TestAppContext) {
     held.release();
     await_gone(&mut ui, &row_mark(&key));
     assert_eq!(ui.message(), None);
-    none(ids_starting(&mut ui, "pane-save-failure"));
     assert_settled(&mut ui, "priority", "Priority: Highest");
+}
+
+fn refuse_a_title_and_leave<'c>(
+    cx: &'c mut TestAppContext,
+    fake: &FakeJira,
+    epics: &EpicEditProject,
+) -> Ui<'c> {
+    let mut ui = editing(cx, fake, &epics.full);
+    fake.fail_next(Call::EditIssue, JiraError::status(500, Vec::new()));
+    let held = fake.hold(Call::EditIssue);
+    save_title(&mut ui, "Never kept");
+    ui.click(&row(&epics.plain));
+    held.release();
+    await_gone(&mut ui, &row_mark(&epics.full));
+    ui
+}
+
+#[gpui::test]
+fn a_later_success_removes_the_line_of_a_refusal_read_on_return(cx: &mut TestAppContext) {
+    let (fake, epics) = edit_world();
+    let mut ui = refuse_a_title_and_leave(cx, &fake, &epics);
+    ui.click(&row(&epics.full));
+    ui.settle();
+    support::some(ids_starting(&mut ui, "pane-save-failure"));
+
+    open_property(&mut ui, "priority");
+    pick_row(&mut ui, "Highest");
+    await_gone(&mut ui, &row_mark(&epics.full));
+
+    none(ids_starting(&mut ui, "pane-save-failure"));
 }
 
 #[gpui::test]
