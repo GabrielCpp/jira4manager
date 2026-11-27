@@ -1432,6 +1432,14 @@ pub fn assert_no_token(ui: &mut Ui<'_>) {
     }
 }
 
+pub fn assert_named(ui: &mut Ui<'_>) {
+    ui.assert_unique_ids();
+    for node in ui.nodes() {
+        assert_ne!(node.label.trim(), "", "{} has no label", node.id);
+        assert_ne!(node.role, Role::Unknown, "{} has no role", node.id);
+    }
+}
+
 pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>) {
     assert!(ui.has("message-dismiss"));
     ui.advance(Duration::from_millis(3900));

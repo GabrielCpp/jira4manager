@@ -15,9 +15,10 @@ use support::epics::{
     epic_toast_clears_at_four_seconds, focus_is, row, row_mark, rows_in_group,
 };
 use support::{
-    LIST_SEARCH, SITE, TOKEN, Ui, assert_no_token, assert_saving, assert_settled, edit_stored,
-    line_input, list_labels, list_rows, none, open_property, pick_row, retype_line, retype_title,
-    reveal_empty_fields, save_line, save_title, screen_field, stored_field, value_button,
+    LIST_SEARCH, SITE, TOKEN, Ui, assert_named, assert_no_token, assert_saving, assert_settled,
+    edit_stored, line_input, list_labels, list_rows, none, open_property, pick_row, retype_line,
+    retype_title, reveal_empty_fields, save_line, save_title, screen_field, stored_field,
+    value_button,
 };
 
 mod support;
@@ -103,14 +104,6 @@ fn allowed_priorities(fake: &FakeJira, key: &str) -> Vec<String> {
 
 fn set_status(fake: &FakeJira, key: &str, status: &str) {
     fake.with_world(|world| status.clone_into(&mut world.issue_mut(key).unwrap().status));
-}
-
-fn assert_named(ui: &mut Ui<'_>) {
-    ui.assert_unique_ids();
-    for node in ui.nodes() {
-        assert_ne!(node.label.trim(), "", "{} has no label", node.id);
-        assert_ne!(node.role, Role::Unknown, "{} has no role", node.id);
-    }
 }
 
 fn assert_node(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {

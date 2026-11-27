@@ -7,7 +7,7 @@ use jira_api::JiraError;
 use jira_api::fake::scenarios;
 use jira_api::fake::world::MANAGER_ID;
 use jira_api::fake::{Call, FakeJira};
-use support::{Setup, Ui, none, some};
+use support::{Setup, Ui, assert_named, none, some};
 
 use support::epics::{case_world, focus_is, row};
 
@@ -20,14 +20,6 @@ fn pane_label(ui: &mut Ui<'_>) -> String {
 fn open_epic(ui: &mut Ui<'_>, key: &str) {
     ui.click(&row(key));
     assert_eq!(pane_label(ui), format!("{} {key}", strings::EPIC_PANE));
-}
-
-fn assert_named(ui: &mut Ui<'_>) {
-    ui.assert_unique_ids();
-    for node in ui.nodes() {
-        assert_ne!(node.label.trim(), "", "{} has no label", node.id);
-        assert_ne!(node.role, Role::Unknown, "{} has no role", node.id);
-    }
 }
 
 #[gpui::test]
