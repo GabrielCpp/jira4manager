@@ -15,6 +15,7 @@ use crate::snapshot::{
 };
 use crate::test_rows::{row_with, status};
 
+mod attach;
 mod content;
 mod create;
 mod create_child;

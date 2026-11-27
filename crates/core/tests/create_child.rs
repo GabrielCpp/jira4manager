@@ -12,7 +12,7 @@ use support::create::{
     assert_a_late_create_changes_nothing, dialog, dialog_open, echo_with_the_token_hidden,
     echoing_token, made_once, submit, submit_to_an_echoing_refusal, type_id, type_summary,
 };
-use support::epics::{child_rows, choose_epic, epic_keys, show};
+use support::epics::{child_rows, choose_epic, epic_keys, open_epic, show};
 use support::property::assert_no_token;
 use support::{group_views, message_text, requests_to, row_keys, sign_in_view, signed_in_to};
 
@@ -20,14 +20,6 @@ mod support;
 
 const SUMMARY: &str = "Checkout in one step";
 const LEVEL_ZERO: [&str; 3] = ["Bug", "Story", "Task"];
-
-fn open_epic(fake: &FakeJira, project: &str, epic: &str) -> CoreHarness {
-    let harness = epics_open(fake, project);
-    harness.settle();
-    choose_epic(&harness, epic);
-    harness.settle();
-    harness
-}
 
 fn open_first_epic(harness: &CoreHarness) -> String {
     let epic = epic_keys(harness).remove(0);

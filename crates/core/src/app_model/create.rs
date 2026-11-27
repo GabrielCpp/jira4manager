@@ -377,6 +377,33 @@ impl AppModel {
         Vec::new()
     }
 
+    pub(super) fn create_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::OpenCreate => self.open_create(),
+            Intent::CloseCreate => self.close_create(),
+            Intent::ChooseCreateType { id } => self.choose_create_type(&id),
+            Intent::SetCreateSummary { text } => self.set_create_summary(text),
+            Intent::SetCreateDescription { text } => self.set_create_description(text),
+            Intent::SetCreateFieldText { id, text } => self.set_create_field_text(&id, text),
+            Intent::ChooseCreateOption { id, option } => {
+                self.choose_create_option(&id, option.as_deref())
+            }
+            Intent::ToggleCreateOption { id, option } => self.toggle_create_option(&id, &option),
+            Intent::OpenCreateList { id } => self.open_create_list(&id),
+            Intent::CloseCreateList => self.close_create_list(),
+            Intent::SetCreateListSearch { text } => self.set_create_list_search(&text),
+            Intent::RetryCreateList => self.retry_create_list(),
+            Intent::ClearCreateList => self.clear_create_list(),
+            Intent::MoveCreateListHighlight { down } => self.move_create_list_highlight(down),
+            Intent::ChooseCreateListHighlight => self.choose_create_list_highlight(),
+            Intent::ChooseCreateListRow { token } => self.choose_create_list_row(&token),
+            Intent::SubmitCreate => self.submit_create(),
+            Intent::RetryCreateRead => self.retry_create_read(),
+            Intent::OpenCreated { key } => self.open_created(&key),
+            _ => Vec::new(),
+        }
+    }
+
     pub(super) fn choose_create_option(&mut self, id: &str, option: Option<&str>) -> Vec<Cmd> {
         if let Some(dialog) = self.editing_create() {
             dialog.choose(id, option);

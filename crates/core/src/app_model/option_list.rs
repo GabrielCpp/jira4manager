@@ -63,6 +63,8 @@ pub(super) fn row_views(
             token: row.token,
             label: row.label,
             detail: row.detail,
+            group: None,
+            issue: None,
         })
         .collect()
 }
@@ -73,10 +75,12 @@ pub(super) fn single_view(field: &str, name: &str, rows: Vec<ListRowView>) -> Li
         name: name.to_owned(),
         multi: false,
         radio: false,
+        title: None,
         search_label: copy::list_search_label(name),
         rows,
         nothing: None,
         loading: false,
+        loading_label: copy::LOADING,
         error: None,
         spaces: None,
         footer: None,

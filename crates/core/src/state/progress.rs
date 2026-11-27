@@ -24,6 +24,15 @@ impl Tally {
             Category::ToDo | Category::Unknown => {}
         }
     }
+
+    pub(crate) fn remove(&mut self, status: &Status) {
+        self.total = self.total.saturating_sub(1);
+        match Category::of(status) {
+            Category::Done => self.done = self.done.saturating_sub(1),
+            Category::InProgress => self.in_progress = self.in_progress.saturating_sub(1),
+            Category::ToDo | Category::Unknown => {}
+        }
+    }
 }
 
 #[must_use]
@@ -129,6 +138,34 @@ mod tests {
         );
         assert_eq!(counted["A-10"], Tally::default());
         assert_eq!(counted.len(), 3);
+    }
+
+    #[test]
+    fn removing_a_child_takes_back_what_adding_it_counted() {
+        let mut counted = Tally::default();
+        let statuses: Vec<Status> = [Some("done"), Some("indeterminate"), Some("new"), None]
+            .iter()
+            .map(|category| child("A-3", "A-1", *category).fields.status)
+            .collect();
+        for status in &statuses {
+            counted.add(status);
+        }
+
+        counted.remove(&statuses[0]);
+
+        assert_eq!(
+            counted,
+            Tally {
+                done: 0,
+                in_progress: 1,
+                total: 3
+            }
+        );
+        for status in &statuses[1..] {
+            counted.remove(status);
+        }
+        counted.remove(&statuses[1]);
+        assert_eq!(counted, Tally::default());
     }
 
     #[test]

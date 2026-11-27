@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::copy::{
-    CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, FINISH_IN_BROWSER, MOVE_TOAST_TIME,
-    OPEN_IN_BROWSER, SAVE_FAILURE_TIME,
+    ATTACH_TOAST_TIME, CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, FINISH_IN_BROWSER,
+    MOVE_TOAST_TIME, OPEN_IN_BROWSER, SAVE_FAILURE_TIME,
 };
 use crate::snapshot::{MessageKind, MessageView, Opens};
 
@@ -103,6 +103,23 @@ impl Toast {
         let mut toast = Self::plain(text, MessageKind::Failure);
         toast.view.dismiss = true;
         toast.duration = duration;
+        toast
+    }
+
+    #[must_use]
+    pub fn added(text: impl Into<String>) -> Self {
+        Self::noticed(text, MessageKind::Confirmation)
+    }
+
+    #[must_use]
+    pub fn unconfirmed(text: impl Into<String>) -> Self {
+        Self::noticed(text, MessageKind::Failure)
+    }
+
+    fn noticed(text: impl Into<String>, kind: MessageKind) -> Self {
+        let mut toast = Self::dismissable(text, ATTACH_TOAST_TIME);
+        toast.view.kind = kind;
+        toast.class = ToastClass::Notice;
         toast
     }
 
@@ -290,6 +307,34 @@ mod tests {
                 assert!(messages.view().is_none());
             }
         }
+    }
+
+    #[test]
+    fn an_added_notice_waits_under_a_refusal_and_replaces_an_unconfirmed_one() {
+        let mut messages = Messages::default();
+        let (first, _) = messages.post(failure("refused")).unwrap();
+
+        assert_eq!(messages.post(Toast::added("added")), None);
+
+        assert_eq!(shown(&messages).as_deref(), Some("refused"));
+        let (_, time) = messages.expire(first).unwrap();
+        let view = messages.view().unwrap();
+        assert_eq!(
+            (view.text.as_str(), view.kind, view.dismiss, time),
+            (
+                "added",
+                MessageKind::Confirmation,
+                true,
+                Duration::from_secs(4)
+            )
+        );
+
+        messages.post(Toast::unconfirmed("unconfirmed"));
+        let view = messages.view().unwrap();
+        assert_eq!((view.kind, view.dismiss), (MessageKind::Failure, true));
+        let (_, time) = messages.post(Toast::added("added later")).unwrap();
+        assert_eq!(shown(&messages).as_deref(), Some("added later"));
+        assert_eq!(time, Duration::from_secs(4));
     }
 
     #[test]

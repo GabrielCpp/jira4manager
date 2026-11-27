@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Status};
 
+use crate::state::attach::AttachPicker;
 use crate::state::groups::{Category, group_id, open_then_done};
 use crate::state::issues::{IssueList, RowPatch, ShowDone};
 use crate::state::progress::Tally;
@@ -282,6 +283,7 @@ pub struct EpicPane {
     pub children: Children,
     pub rereading: bool,
     pub held: Vec<IssueRow>,
+    pub picker: Option<AttachPicker>,
 }
 
 #[cfg(test)]

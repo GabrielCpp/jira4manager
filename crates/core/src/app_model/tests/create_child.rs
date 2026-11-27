@@ -12,10 +12,10 @@ use crate::snapshot::{
 use crate::state::issues::{ISSUE_CAP, IssueList};
 use crate::test_rows::{create_field, parent_field, row_with};
 
-const EPIC: &str = "A-1";
+pub(super) const EPIC: &str = "A-1";
 const CHILD: &str = "A-9";
 
-fn child(key: &str, category: &str) -> IssueRow {
+pub(super) fn child(key: &str, category: &str) -> IssueRow {
     let mut row = row_with(key, &format!("Summary of {key}"), category);
     row.fields.status = listed(category, category);
     row.fields.parent = Some(ParentRef {
@@ -25,19 +25,19 @@ fn child(key: &str, category: &str) -> IssueRow {
     row
 }
 
-fn children_of(count: usize) -> Vec<IssueRow> {
+pub(super) fn children_of(count: usize) -> Vec<IssueRow> {
     (0..count)
         .map(|at| child(&format!("A-{}", at + 100), "new"))
         .collect()
 }
 
-fn gathered(rows: Vec<IssueRow>, capped: bool) -> Gathered {
+pub(super) fn gathered(rows: Vec<IssueRow>, capped: bool) -> Gathered {
     let mut list = IssueList::default();
     list.append(IssuesPage { rows, next: None }, 0);
     Gathered { list, capped }
 }
 
-fn pane_generation(cmds: &[Cmd]) -> u64 {
+pub(super) fn pane_generation(cmds: &[Cmd]) -> u64 {
     cmds.iter()
         .find_map(|cmd| match cmd {
             Cmd::LoadChildren { generation, .. } => Some(*generation),
@@ -46,7 +46,7 @@ fn pane_generation(cmds: &[Cmd]) -> u64 {
         .unwrap()
 }
 
-fn query_of(cmds: &[Cmd]) -> (u64, u64, Vec<String>) {
+pub(super) fn query_of(cmds: &[Cmd]) -> (u64, u64, Vec<String>) {
     cmds.iter()
         .find_map(|cmd| match cmd {
             Cmd::CountProgress {
@@ -60,7 +60,7 @@ fn query_of(cmds: &[Cmd]) -> (u64, u64, Vec<String>) {
         .unwrap()
 }
 
-fn queried(cmds: &[Cmd]) -> Vec<Vec<String>> {
+pub(super) fn queried(cmds: &[Cmd]) -> Vec<Vec<String>> {
     cmds.iter()
         .filter_map(|cmd| match cmd {
             Cmd::CountProgress { keys, .. } => Some(keys.clone()),
@@ -69,7 +69,7 @@ fn queried(cmds: &[Cmd]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn answer_children(
+pub(super) fn answer_children(
     model: &mut AppModel,
     key: &str,
     generation: u64,
@@ -84,7 +84,7 @@ fn answer_children(
     })
 }
 
-fn answer_epic(model: &mut AppModel, generation: u64) {
+pub(super) fn answer_epic(model: &mut AppModel, generation: u64) {
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
@@ -111,7 +111,7 @@ fn chip_pane() -> (AppModel, u64) {
     (model, generation)
 }
 
-fn answer_progress(
+pub(super) fn answer_progress(
     model: &mut AppModel,
     query: &(u64, u64, Vec<String>),
     rows: Vec<IssueRow>,
@@ -125,7 +125,7 @@ fn answer_progress(
     })
 }
 
-fn epics_listed() -> (AppModel, (u64, u64, Vec<String>)) {
+pub(super) fn epics_listed() -> (AppModel, (u64, u64, Vec<String>)) {
     let (mut model, generation) = typed_epics();
     let cmds = model.update(Msg::EpicsOpened {
         epoch: model.epoch,
@@ -143,48 +143,55 @@ fn epics_listed() -> (AppModel, (u64, u64, Vec<String>)) {
     (model, query)
 }
 
-fn pane_open(section: Vec<IssueRow>, capped: bool) -> AppModel {
-    let (mut model, query) = epics_listed();
-    answer_progress(&mut model, &query, section.clone());
-    let cmds = send(
-        &mut model,
+pub(super) fn selected(model: &mut AppModel) -> u64 {
+    pane_generation(&send(
+        model,
         Intent::SelectEpic {
             key: EPIC.to_owned(),
         },
-    );
-    let generation = pane_generation(&cmds);
+    ))
+}
+
+pub(super) fn pane_open(section: Vec<IssueRow>, capped: bool) -> AppModel {
+    pane_with(section.clone(), section, capped)
+}
+
+pub(super) fn pane_with(count: Vec<IssueRow>, section: Vec<IssueRow>, capped: bool) -> AppModel {
+    let (mut model, query) = epics_listed();
+    answer_progress(&mut model, &query, count);
+    let generation = selected(&mut model);
     answer_children(&mut model, EPIC, generation, Ok(gathered(section, capped)));
     answer_epic(&mut model, generation);
     model
 }
 
-fn epic_parts(model: &AppModel) -> Option<EpicParts> {
+pub(super) fn epic_parts(model: &AppModel) -> Option<EpicParts> {
     main(model).pane.and_then(|pane| pane.epic_parts)
 }
 
-fn section(model: &AppModel) -> ChildrenView {
+pub(super) fn section(model: &AppModel) -> ChildrenView {
     epic_parts(model).unwrap().children.unwrap()
 }
 
-fn section_keys(model: &AppModel) -> Vec<String> {
+pub(super) fn section_keys(model: &AppModel) -> Vec<String> {
     match section(model) {
         ChildrenView::Listed { rows, .. } => rows.into_iter().map(|row| row.key).collect(),
         _ => Vec::new(),
     }
 }
 
-fn section_progress(model: &AppModel) -> Option<ProgressView> {
+pub(super) fn section_progress(model: &AppModel) -> Option<ProgressView> {
     match section(model) {
         ChildrenView::Listed { progress, .. } => progress,
         _ => None,
     }
 }
 
-fn offered(model: &AppModel) -> bool {
-    epic_parts(model).is_some_and(|parts| parts.new_child)
+pub(super) fn offered(model: &AppModel) -> bool {
+    epic_parts(model).is_some_and(|parts| parts.child_actions)
 }
 
-fn progress_of(model: &AppModel, key: &str) -> ProgressView {
+pub(super) fn progress_of(model: &AppModel, key: &str) -> ProgressView {
     rows(model)
         .into_iter()
         .find(|row| row.key == key)
@@ -192,7 +199,7 @@ fn progress_of(model: &AppModel, key: &str) -> ProgressView {
         .progress
 }
 
-fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
+pub(super) fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
     ProgressView::Counted {
         done,
         in_progress,
@@ -252,20 +259,23 @@ fn row_read(model: &mut AppModel, result: Result<IssueRow, JiraError>) -> Vec<Cm
     })
 }
 
-fn refresh_children(model: &mut AppModel) -> u64 {
+pub(super) fn refresh_children(model: &mut AppModel) -> u64 {
     pane_generation(&send(model, Intent::Refresh))
+}
+
+pub(super) fn offering_sections() -> [(Vec<IssueRow>, bool); 4] {
+    [
+        (Vec::new(), false),
+        (vec![child("A-3", "new")], false),
+        (children_of(ISSUE_CAP), false),
+        (children_of(ISSUE_CAP), true),
+    ]
 }
 
 #[test]
 fn new_child_issue_follows_what_the_section_shows() {
     let (mut model, _) = epics_listed();
-    let cmds = send(
-        &mut model,
-        Intent::SelectEpic {
-            key: EPIC.to_owned(),
-        },
-    );
-    let first = pane_generation(&cmds);
+    let first = selected(&mut model);
     assert!(!offered(&model));
     assert!(open_child(&mut model).is_empty());
 
@@ -275,12 +285,7 @@ fn new_child_issue_follows_what_the_section_shows() {
     let retry = pane_generation(&send(&mut model, Intent::RetryEpicChildren));
     assert!(!offered(&model));
 
-    for (rows, capped) in [
-        (Vec::new(), false),
-        (vec![child("A-2", "new")], false),
-        (children_of(ISSUE_CAP), false),
-        (children_of(ISSUE_CAP), true),
-    ] {
+    for (rows, capped) in offering_sections() {
         let mut model = pane_open(rows, capped);
         assert!(offered(&model), "{capped}");
         assert!(!open_child(&mut model).is_empty());

@@ -3,6 +3,7 @@ use std::time::Duration;
 use jira_api::{FieldError, JiraError};
 
 use crate::snapshot::KeyHint;
+use crate::state::detail::PARENT_ID;
 use crate::state::groups::Category;
 use crate::state::value_filters::{LabelMode, Pill};
 
@@ -14,6 +15,7 @@ pub const CREATE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
 pub const MOVE_TOAST_TIME: Duration = Duration::from_secs(4);
+pub const ATTACH_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const SUMMARY: &str = "Summary";
 pub const TITLE_REQUIRED: &str = "A title is required.";
 pub const TITLE_LABEL: &str = "Title";
@@ -58,6 +60,16 @@ pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
 pub const NEW_ISSUE: &str = "New issue";
 pub const NEW_EPIC: &str = "New epic";
 pub const NEW_CHILD_ISSUE: &str = "New child issue";
+pub const ADD_EXISTING: &str = "Add existing";
+pub const FIND_AN_ISSUE: &str = "Find an issue by key or text";
+pub const LOADING_ISSUES: &str = "Loading issues…";
+pub const NO_OPEN_ISSUE_TO_ADD: &str = "No open issue to add";
+pub const NO_MATCHING_ISSUES: &str = "No matching issues";
+pub const CANDIDATE_CAP_NOTE: &str =
+    "Showing the first 1,000 open issues. Open Jira to see the rest.";
+pub const IN_NO_EPIC: &str = "In no epic";
+pub const IN_ANOTHER_EPIC: &str = "In another epic";
+pub const NO_RESPONSE: &str = "no response from Jira.";
 pub const EPIC_FIELD: &str = "Epic";
 pub const NOTHING_CREATED: &str = "Nothing was created.";
 pub const OUTCOME_UNKNOWN: &str =
@@ -702,6 +714,71 @@ pub fn offers_no_standard_type(key: &str) -> String {
 #[must_use]
 pub fn offers_no_child_type(key: &str) -> String {
     format!("{key} offers no issue type that can be created inside an epic.")
+}
+
+#[must_use]
+pub fn attach_picker_title(project: &str, epic: &str) -> String {
+    format!("Add an open {project} issue to {epic}")
+}
+
+#[must_use]
+pub fn from_epic(key: &str) -> String {
+    format!("from {key}")
+}
+
+#[must_use]
+pub fn candidate_label(kind: &str, key: &str, summary: &str, from: Option<&str>) -> String {
+    let named = format!("{kind} {key} {summary}");
+    let named = named.trim();
+    match from {
+        Some(note) => format!("{named}, {note}"),
+        None => named.to_owned(),
+    }
+}
+
+#[must_use]
+pub fn candidates_failure_line(error: &JiraError) -> String {
+    match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => NO_RESPONSE.to_owned(),
+        other => http_line(other, Messages::First),
+    }
+}
+
+#[must_use]
+pub fn attach_added(key: &str, epic: &str) -> String {
+    format!("{key} added to {epic}")
+}
+
+#[must_use]
+pub fn attach_unconfirmed(key: &str, epic: &str, error: &JiraError) -> String {
+    let status = error.status_code().map_or_else(
+        || NO_RESPONSE.trim_end_matches('.').to_owned(),
+        |code| code.to_string(),
+    );
+    format!(
+        "{}, but Jira did not confirm it: {status}. Refresh to check.",
+        attach_added(key, epic)
+    )
+}
+
+#[must_use]
+pub fn attach_refused(key: &str, epic: &str, error: &JiraError) -> String {
+    let messages = match error {
+        JiraError::Status {
+            code: 400,
+            messages,
+            fields,
+        } => joined_message(PARENT_ID, messages, fields),
+        _ => None,
+    };
+    let reason = messages.unwrap_or_else(|| {
+        error.status_code().map_or_else(
+            || NO_RESPONSE.to_owned(),
+            |code| format!("Jira answered {code}"),
+        )
+    });
+    let reason = reason.trim_end_matches('.');
+    format!("Couldn't add {key} to {epic}: {reason}. Your change was undone.")
 }
 
 #[must_use]

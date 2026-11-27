@@ -199,6 +199,9 @@ impl AppModel {
     }
 
     pub(super) fn hold_control(&mut self, key: &str, control: PaneControl) {
+        if let Some(epic) = self.epic_pane.as_mut() {
+            epic.picker = None;
+        }
         if let Some(pane) = self.pane_on(key) {
             pane.retitle.edit = None;
             pane.editor = None;
@@ -405,7 +408,7 @@ impl AppModel {
         }
     }
 
-    fn settle_property_list(&mut self) {
+    pub(super) fn settle_property_list(&mut self) {
         self.with_property_list(|list, field, _, _| {
             list.settle_highlight(field, false);
             None
@@ -477,6 +480,18 @@ impl AppModel {
         };
         self.keep(key, patch);
         self.pin_listed(key, listed);
+        self.settle_pane_value(key, id, value, confirmed);
+        self.settle_property_list();
+        self.settle_left(key);
+        let mut cmds = self.write_confirmed(key, id, updated);
+        cmds.extend(self.reread_epics_after(key, id));
+        if let Some(text) = save.confirmation {
+            cmds.extend(self.post(Toast::moved(text)));
+        }
+        cmds
+    }
+
+    pub(super) fn settle_pane_value(&mut self, key: &str, id: &str, value: Value, confirmed: bool) {
         if let Some(pane) = self.pane_on(key) {
             match &mut pane.read {
                 ReadState::Done(loaded) => loaded.set_value(id, value),
@@ -488,14 +503,6 @@ impl AppModel {
                 pane.reread_props.insert(id.to_owned());
             }
         }
-        self.settle_property_list();
-        self.settle_left(key);
-        let mut cmds = self.write_confirmed(key, id, updated);
-        cmds.extend(self.reread_epics_after(key, id));
-        if let Some(text) = save.confirmation {
-            cmds.extend(self.post(Toast::moved(text)));
-        }
-        cmds
     }
 
     pub(super) fn property_saving(&self, key: &str) -> bool {

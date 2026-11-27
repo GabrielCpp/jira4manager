@@ -1,3 +1,4 @@
+pub mod attach;
 pub mod content;
 pub mod create;
 pub mod detail;

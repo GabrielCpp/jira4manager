@@ -17,6 +17,7 @@ use crate::snapshot::{
     CreateReturn, CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody, PaneView,
     PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot, ViewKind,
 };
+use crate::state::attach::Attach;
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -91,6 +92,13 @@ pub struct Opened {
 pub enum PickOwner {
     Create(u64),
     Pane(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidates {
+    pub rows: Vec<IssueRow>,
+    pub more: bool,
+    pub type_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,6 +255,24 @@ pub enum Msg {
         epoch: u64,
         project: String,
         types: Vec<IssueType>,
+        standard: Vec<String>,
+    },
+    CandidatesLoaded {
+        epoch: u64,
+        project: String,
+        epic: String,
+        serial: u64,
+        result: Result<Candidates, JiraError>,
+    },
+    AttachSent {
+        epoch: u64,
+        key: String,
+        result: Result<(), JiraError>,
+    },
+    MembershipRead {
+        epoch: u64,
+        key: String,
+        result: Result<IssueRow, JiraError>,
     },
     NewRowRead {
         epoch: u64,
@@ -328,6 +354,21 @@ impl Msg {
             epoch,
             result: Err(error),
             ..
+        }
+        | Self::CandidatesLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::AttachSent {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::MembershipRead {
+            epoch,
+            result: Err(error),
+            ..
         } = self
         {
             Some((*epoch, error))
@@ -399,7 +440,10 @@ impl Msg {
             | Self::DoneEpicsLoaded { .. }
             | Self::ProgressCounted { .. }
             | Self::ChildrenLoaded { .. }
-            | Self::NewRowRead { .. } => self
+            | Self::NewRowRead { .. }
+            | Self::CandidatesLoaded { .. }
+            | Self::AttachSent { .. }
+            | Self::MembershipRead { .. } => self
                 .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -408,13 +452,7 @@ impl Msg {
                 boards,
                 statuses,
                 ..
-            } if [boards.as_ref().err(), statuses.as_ref().err()]
-                .into_iter()
-                .flatten()
-                .any(|error| error.status_code() == Some(401)) =>
-            {
-                Some(*epoch)
-            }
+            } => unauthorized([boards.as_ref().err(), statuses.as_ref().err()]).then_some(*epoch),
             Self::Boot
             | Self::Intent(_)
             | Self::ConfigLoaded(_)
@@ -431,12 +469,18 @@ impl Msg {
             | Self::CreateFieldsLoaded { .. }
             | Self::ChildScreensLoaded { .. }
             | Self::PicksLoaded { .. }
-            | Self::LandingLoaded { .. }
             | Self::IssueCreated { .. }
             | Self::EpicTypesRead { .. }
             | Self::Timer { .. } => None,
         }
     }
+}
+
+fn unauthorized(errors: [Option<&JiraError>; 2]) -> bool {
+    errors
+        .into_iter()
+        .flatten()
+        .any(|error| error.status_code() == Some(401))
 }
 
 pub enum Cmd {
@@ -600,6 +644,24 @@ pub enum Cmd {
         key: String,
         generation: u64,
     },
+    LoadCandidates {
+        epoch: u64,
+        project: String,
+        project_id: String,
+        epic: String,
+        serial: u64,
+        type_ids: Option<Vec<String>>,
+        excluded: Vec<String>,
+    },
+    AttachChild {
+        epoch: u64,
+        key: String,
+        epic: String,
+    },
+    ReadMembership {
+        epoch: u64,
+        key: String,
+    },
 }
 
 impl Cmd {
@@ -631,7 +693,10 @@ impl Cmd {
             | Self::CountProgress { .. }
             | Self::LoadChildren { .. }
             | Self::ReadNewRow { .. }
-            | Self::LoadChildScreens { .. } => true,
+            | Self::LoadChildScreens { .. }
+            | Self::LoadCandidates { .. }
+            | Self::AttachChild { .. }
+            | Self::ReadMembership { .. } => true,
             Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -712,6 +777,8 @@ pub struct AppModel {
     property_saves: InFlight<PropertySave, SaveKey>,
     control_serial: u64,
     messages: Toasts,
+    standard_types: HashMap<String, Vec<String>>,
+    attaches: HashMap<String, Attach>,
 }
 
 impl AppModel {
@@ -766,6 +833,8 @@ impl AppModel {
             property_saves: InFlight::default(),
             control_serial: 0,
             messages: Toasts::default(),
+            standard_types: HashMap::new(),
+            attaches: HashMap::new(),
         }
     }
 
@@ -886,6 +955,9 @@ impl AppModel {
             | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
+            attach @ (Msg::CandidatesLoaded { .. }
+            | Msg::AttachSent { .. }
+            | Msg::MembershipRead { .. }) => self.attach_answered(attach),
             Msg::ChildScreensLoaded {
                 epoch,
                 generation,
@@ -1032,6 +1104,7 @@ impl AppModel {
         self.epic_highlight = None;
         self.epic_pane = None;
         self.epic_kinds.clear();
+        self.standard_types.clear();
         self.held_epics.clear();
         self.create_return = None;
         self.nav = None;
@@ -1057,6 +1130,7 @@ impl AppModel {
         self.title_saves.clear();
         self.content_saves.clear();
         self.property_saves.clear();
+        self.attaches.clear();
         self.kept.clear();
         self.opened_epics.clear();
         self.save_starts.clear();
@@ -1326,6 +1400,13 @@ impl AppModel {
             | Intent::OpenCreatedEpic { .. }
             | Intent::OpenChildCreate { .. }
             | Intent::OpenCreatedChild { .. }) => self.epics_intent(intent),
+            intent @ (Intent::OpenAttachPicker
+            | Intent::SetAttachSearch { .. }
+            | Intent::MoveAttachHighlight { .. }
+            | Intent::ChooseAttachHighlight
+            | Intent::ChooseAttachRow { .. }
+            | Intent::RetryAttachPicker
+            | Intent::CloseAttachPicker) => self.attach_intent(intent),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
             Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
             Intent::OpenChild { key } => self.open_child(&key),
@@ -1356,10 +1437,7 @@ impl AppModel {
             Intent::OpenHighlighted => self.open_highlighted(),
             Intent::ClosePane => self.clear_detail(),
             Intent::RetryIssue => self.retry_issue(),
-            Intent::ToggleEmptyFields => {
-                self.toggle_empty_fields();
-                Vec::new()
-            }
+            Intent::ToggleEmptyFields => self.toggle_empty_fields(),
             intent @ (Intent::StartTitleEdit { .. }
             | Intent::SetTitleText { .. }
             | Intent::SubmitTitle { .. }
@@ -1386,27 +1464,25 @@ impl AppModel {
             Intent::OpenLink { url } => self.open_link(url),
             Intent::BrowserFailed { url } => self.browser_failed(&url),
             Intent::DismissMessage => timer(self.messages.dismiss()),
-            Intent::OpenCreate => self.open_create(),
-            Intent::CloseCreate => self.close_create(),
-            Intent::ChooseCreateType { id } => self.choose_create_type(&id),
-            Intent::SetCreateSummary { text } => self.set_create_summary(text),
-            Intent::SetCreateDescription { text } => self.set_create_description(text),
-            Intent::SetCreateFieldText { id, text } => self.set_create_field_text(&id, text),
-            Intent::ChooseCreateOption { id, option } => {
-                self.choose_create_option(&id, option.as_deref())
-            }
-            Intent::ToggleCreateOption { id, option } => self.toggle_create_option(&id, &option),
-            Intent::OpenCreateList { id } => self.open_create_list(&id),
-            Intent::CloseCreateList => self.close_create_list(),
-            Intent::SetCreateListSearch { text } => self.set_create_list_search(&text),
-            Intent::RetryCreateList => self.retry_create_list(),
-            Intent::ClearCreateList => self.clear_create_list(),
-            Intent::MoveCreateListHighlight { down } => self.move_create_list_highlight(down),
-            Intent::ChooseCreateListHighlight => self.choose_create_list_highlight(),
-            Intent::ChooseCreateListRow { token } => self.choose_create_list_row(&token),
-            Intent::SubmitCreate => self.submit_create(),
-            Intent::RetryCreateRead => self.retry_create_read(),
-            Intent::OpenCreated { key } => self.open_created(&key),
+            intent @ (Intent::OpenCreate
+            | Intent::CloseCreate
+            | Intent::ChooseCreateType { .. }
+            | Intent::SetCreateSummary { .. }
+            | Intent::SetCreateDescription { .. }
+            | Intent::SetCreateFieldText { .. }
+            | Intent::ChooseCreateOption { .. }
+            | Intent::ToggleCreateOption { .. }
+            | Intent::OpenCreateList { .. }
+            | Intent::CloseCreateList
+            | Intent::SetCreateListSearch { .. }
+            | Intent::RetryCreateList
+            | Intent::ClearCreateList
+            | Intent::MoveCreateListHighlight { .. }
+            | Intent::ChooseCreateListHighlight
+            | Intent::ChooseCreateListRow { .. }
+            | Intent::SubmitCreate
+            | Intent::RetryCreateRead
+            | Intent::OpenCreated { .. }) => self.create_intent(intent),
             Intent::SignOut => self.sign_out(),
         }
     }
@@ -1689,7 +1765,7 @@ impl AppModel {
         vec![read]
     }
 
-    fn toggle_empty_fields(&mut self) {
+    fn toggle_empty_fields(&mut self) -> Vec<Cmd> {
         if self.counts_an_empty_field(ContentSave::counts_as_empty)
             && let Some(pane) = self.pane.as_mut()
         {
@@ -1698,6 +1774,7 @@ impl AppModel {
                 pane.control = None;
             }
         }
+        Vec::new()
     }
 
     fn retry_transitions(&mut self) -> Vec<Cmd> {
@@ -2096,6 +2173,7 @@ impl AppModel {
     }
 }
 
+mod attach;
 mod content;
 mod create;
 mod create_fields;

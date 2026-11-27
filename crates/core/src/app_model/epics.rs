@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, JiraError, format_jira_time};
 
@@ -10,6 +10,7 @@ use crate::snapshot::{
     ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
     EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView, ToggleView, ViewKind,
 };
+use crate::state::attach::{Attach, settle_children, settle_progress};
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::epics::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery,
@@ -138,7 +139,11 @@ impl AppModel {
                 epoch,
                 project,
                 types,
+                standard,
             } if self.in_main(epoch) => {
+                if !standard.is_empty() {
+                    self.standard_types.insert(project.clone(), standard);
+                }
                 self.epic_kinds.insert(project, types.into_iter().next());
                 Vec::new()
             }
@@ -326,7 +331,7 @@ impl AppModel {
         }
     }
 
-    fn agree_with_section(&mut self) {
+    pub(super) fn agree_with_section(&mut self) {
         let Some(epic) = self.epic_pane.as_ref().map(|pane| pane.key.clone()) else {
             return;
         };
@@ -912,8 +917,11 @@ impl AppModel {
                 }
                 Vec::new()
             }
-            Ok(gathered) if !gathered.capped => {
-                memory.count_progress(tally(gathered.list.rows(), &keys));
+            Ok(mut gathered) if !gathered.capped => {
+                settle_progress(&mut gathered.list, &keys, &self.attaches);
+                if let Some((_, memory)) = self.live_epics() {
+                    memory.count_progress(tally(gathered.list.rows(), &keys));
+                }
                 self.agree_with_section();
                 Vec::new()
             }
@@ -1039,7 +1047,11 @@ impl AppModel {
                         }
                     }
                 }
+                settle_children(key, &mut list, capped, &self.attaches);
                 let counted = (!capped).then(|| tally_of(list.rows()));
+                let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
+                    return;
+                };
                 pane.children = Children::Listed { list, capped };
                 match counted {
                     Some(counted) => {
@@ -1276,7 +1288,7 @@ impl AppModel {
             assignee: assignee_of(row),
             age: self.age_of(row, copy::epic_age),
             selected: self.epic_highlight.as_deref() == Some(row.key.as_str()),
-            saving: self.saves_running(&row.key),
+            saving: self.saves_running(&row.key) || self.attach_touches(&row.key),
         }
     }
 
@@ -1289,9 +1301,11 @@ impl AppModel {
             ),
             ReadState::Loading | ReadState::Failed(_) => (None, Vec::new()),
         };
+        let child_actions = self.child_entry().is_some();
         EpicParts {
-            children: (!self.withheld(pane)).then(|| children_view(&epic.children)),
-            new_child: self.child_entry().is_some(),
+            children: (!self.withheld(pane)).then(|| children_view(&epic.children, &self.attaches)),
+            child_actions,
+            picker: self.attach_list(epic).filter(|_| child_actions),
             updated,
             hints,
         }
@@ -1338,7 +1352,7 @@ fn counted_view(
     }
 }
 
-fn children_view(children: &Children) -> ChildrenView {
+fn children_view(children: &Children, attaches: &HashMap<String, Attach>) -> ChildrenView {
     match children {
         Children::Loading => ChildrenView::Loading,
         Children::Failed(text) => ChildrenView::Failed(text.clone()),
@@ -1350,14 +1364,17 @@ fn children_view(children: &Children) -> ChildrenView {
             order_children(&mut rows);
             ChildrenView::Listed {
                 progress: (!capped).then(|| counted_view(tally_of(list.rows()))),
-                rows: rows.into_iter().map(child_view).collect(),
+                rows: rows
+                    .into_iter()
+                    .map(|row| child_view(row, attaches.contains_key(&row.key)))
+                    .collect(),
                 notice: capped.then(|| copy::CHILDREN_CAP_NOTICE.to_string()),
             }
         }
     }
 }
 
-fn child_view(row: &IssueRow) -> ChildRowView {
+fn child_view(row: &IssueRow, saving: bool) -> ChildRowView {
     ChildRowView {
         key: row.key.clone(),
         issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
@@ -1365,5 +1382,6 @@ fn child_view(row: &IssueRow) -> ChildRowView {
         status: row.fields.status.name.clone(),
         category: Category::of(&row.fields.status),
         assignee: assignee_of(row),
+        saving,
     }
 }

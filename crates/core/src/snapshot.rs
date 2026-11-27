@@ -235,6 +235,22 @@ pub struct ListRowView {
     pub detail: Option<String>,
     pub chosen: bool,
     pub highlighted: bool,
+    pub group: Option<RowGroup>,
+    pub issue: Option<IssueOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowGroup {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueOption {
+    pub issue_type: Option<String>,
+    pub key: String,
+    pub summary: String,
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,10 +259,12 @@ pub struct ListView {
     pub name: String,
     pub multi: bool,
     pub radio: bool,
+    pub title: Option<String>,
     pub search_label: String,
     pub rows: Vec<ListRowView>,
     pub nothing: Option<String>,
     pub loading: bool,
+    pub loading_label: &'static str,
     pub error: Option<String>,
     pub spaces: Option<String>,
     pub footer: Option<ListFooter>,
@@ -534,7 +552,8 @@ pub struct EpicRowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpicParts {
     pub children: Option<ChildrenView>,
-    pub new_child: bool,
+    pub child_actions: bool,
+    pub picker: Option<Box<ListView>>,
     pub updated: Option<String>,
     pub hints: Vec<KeyHint>,
 }
@@ -565,6 +584,7 @@ pub struct ChildRowView {
     pub status: String,
     pub category: Category,
     pub assignee: Option<String>,
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -877,6 +897,19 @@ pub enum Intent {
     OpenChildCreate {
         opener: Option<String>,
     },
+    OpenAttachPicker,
+    SetAttachSearch {
+        text: String,
+    },
+    MoveAttachHighlight {
+        down: bool,
+    },
+    ChooseAttachHighlight,
+    ChooseAttachRow {
+        token: String,
+    },
+    RetryAttachPicker,
+    CloseAttachPicker,
     CloseCreate,
     ChooseCreateType {
         id: String,

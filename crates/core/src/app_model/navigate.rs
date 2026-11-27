@@ -197,6 +197,7 @@ impl AppModel {
             children: Children::Loading,
             rereading: false,
             held: Vec::new(),
+            picker: None,
         });
         self.set_nav(start, navigated);
         cmds.extend(self.pane_reads(key, generation));

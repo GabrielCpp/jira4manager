@@ -327,7 +327,7 @@ fn main_column(
         parts
             .children
             .as_ref()
-            .map(|view| children(view, parts.new_child, controls, handle, cx)),
+            .map(|view| children(view, parts.child_actions, controls, handle, cx)),
     )
 }
 

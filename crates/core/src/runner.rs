@@ -10,13 +10,14 @@ use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery,
-    IssueRow, IssueType, JiraApi, JiraError, ROW_FIELDS, Scope, SearchPage, Sprint,
+    IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope, SearchPage,
+    Sprint,
 };
 use tokio::runtime::{Builder, Runtime};
 
 use crate::app_model::{
-    AppModel, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, NewRow, Opened, Origin,
-    PageRequest,
+    AppModel, Candidates, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, NewRow,
+    Opened, Origin, PageRequest,
 };
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
@@ -25,6 +26,7 @@ use crate::ports::{
     SaveFailure,
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
+use crate::state::attach::Gather;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
@@ -661,9 +663,8 @@ impl Executor {
             None
         };
         let api = &api;
-        let screens = levelled_types(creatable, levels.as_deref(), 0)
+        let screens = standard_types(creatable, levels.as_deref())
             .into_iter()
-            .filter(|kind| !kind.subtask)
             .map(|kind| async move {
                 let fields = self.race(api.create_fields(project, &kind.id)).await?;
                 Ok::<_, JiraError>((kind, fields))
@@ -744,6 +745,42 @@ impl Executor {
                     generation,
                     result,
                 });
+            }
+            other => self.execute_attach(other).await,
+        }
+    }
+
+    async fn execute_attach(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::LoadCandidates {
+                epoch,
+                project,
+                project_id,
+                epic,
+                serial,
+                type_ids,
+                excluded,
+            } => {
+                let gather = Gather::new(&epic, &excluded);
+                let result = self
+                    .gather_candidates(&project, &project_id, type_ids, gather)
+                    .await;
+                self.send(Msg::CandidatesLoaded {
+                    epoch,
+                    project,
+                    epic,
+                    serial,
+                    result,
+                });
+            }
+            Cmd::AttachChild { epoch, key, epic } => {
+                let edit = IssueEdit::set_parent(&epic);
+                let result = self.send_edit(&key, &edit).await;
+                self.send(Msg::AttachSent { epoch, key, result });
+            }
+            Cmd::ReadMembership { epoch, key } => {
+                let result = self.read_membership(&key).await;
+                self.send(Msg::MembershipRead { epoch, key, result });
             }
             _ => {}
         }
@@ -964,6 +1001,29 @@ impl Executor {
         project_id: &str,
     ) -> Result<EpicsOpened, JiraError> {
         let api = self.api()?;
+        let (creatable, levels) = self.levelled_read(&api, project, project_id).await?;
+        let types = levelled_epic_types(&creatable, levels.as_deref());
+        let type_ids: Vec<String> = types.iter().map(|kind| kind.id.clone()).collect();
+        self.send(Msg::EpicTypesRead {
+            epoch,
+            project: project.to_owned(),
+            types,
+            standard: ids_of(&standard_types(&creatable, levels.as_deref())),
+        });
+        if type_ids.is_empty() {
+            return Ok(EpicsOpened::NoType);
+        }
+        let query = IssueQuery::new(project, &type_ids, Scope::OpenEpicRows);
+        let gathered = self.gather(&api, &query, 0, Backoff::AsAsked).await?;
+        Ok(EpicsOpened::Listed { type_ids, gathered })
+    }
+
+    async fn levelled_read(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+        project_id: &str,
+    ) -> Result<(Vec<IssueType>, Option<Vec<IssueType>>), JiraError> {
         let read = || api.creatable_types(project);
         let creatable = self.with_wait(Backoff::Growing, read).await?;
         let levels = if lacks_levels(&creatable) {
@@ -972,19 +1032,49 @@ impl Executor {
         } else {
             None
         };
-        let types = levelled_epic_types(&creatable, levels.as_deref());
-        let type_ids: Vec<String> = types.iter().map(|kind| kind.id.clone()).collect();
-        self.send(Msg::EpicTypesRead {
-            epoch,
-            project: project.to_owned(),
-            types,
-        });
-        if type_ids.is_empty() {
-            return Ok(EpicsOpened::NoType);
+        Ok((creatable, levels))
+    }
+
+    async fn gather_candidates(
+        &self,
+        project: &str,
+        project_id: &str,
+        known: Option<Vec<String>>,
+        mut gather: Gather,
+    ) -> Result<Candidates, JiraError> {
+        let api = self.api()?;
+        let type_ids = if let Some(known) = known {
+            known
+        } else {
+            let (creatable, levels) = self.levelled_read(&api, project, project_id).await?;
+            ids_of(&standard_types(&creatable, levels.as_deref()))
+        };
+        if !type_ids.is_empty() {
+            let query = IssueQuery::new(project, &type_ids, Scope::Candidates);
+            let mut token: Option<String> = None;
+            loop {
+                let page = self
+                    .search_with_wait(&api, &query, token.as_deref())
+                    .await?;
+                let continues = page.continues();
+                token = page.next_page_token;
+                if gather.take(page.issues) || !continues {
+                    break;
+                }
+            }
         }
-        let query = IssueQuery::new(project, &type_ids, Scope::OpenEpicRows);
-        let gathered = self.gather(&api, &query, 0, Backoff::AsAsked).await?;
-        Ok(EpicsOpened::Listed { type_ids, gathered })
+        let (rows, more) = gather.finish();
+        Ok(Candidates {
+            rows,
+            more,
+            type_ids,
+        })
+    }
+
+    async fn read_membership(&self, key: &str) -> Result<IssueRow, JiraError> {
+        let api = self.api()?;
+        self.with_wait(Backoff::Growing, || api.read_row(key, &MEMBERSHIP_FIELDS))
+            .await
     }
 
     async fn issue_detail(&self, key: &str) -> Result<IssueDetail, JiraError> {
@@ -1134,6 +1224,17 @@ impl Executor {
             }
         }
     }
+}
+
+fn standard_types(creatable: &[IssueType], levels: Option<&[IssueType]>) -> Vec<IssueType> {
+    levelled_types(creatable, levels, 0)
+        .into_iter()
+        .filter(|kind| !kind.subtask)
+        .collect()
+}
+
+fn ids_of(types: &[IssueType]) -> Vec<String> {
+    types.iter().map(|kind| kind.id.clone()).collect()
 }
 
 fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {

@@ -48,6 +48,7 @@ pub(super) fn types_read(model: &mut AppModel, project: &str, types: Vec<IssueTy
         epoch: model.epoch,
         project: project.to_owned(),
         types,
+        standard: Vec::new(),
     });
 }
 
@@ -153,6 +154,7 @@ fn new_epic_is_disabled_until_the_types_answer_and_stays_enabled_over_later_fail
         epoch: model.epoch + 1,
         project: "A".to_owned(),
         types: vec![level_one("10", "Epic")],
+        standard: Vec::new(),
     });
     assert_eq!(epics_view(&model).new_epic, NewEpic::Disabled);
 

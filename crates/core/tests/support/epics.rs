@@ -2,14 +2,22 @@ use j4m_core::snapshot::{
     ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
     EpicsView, Indicator, MainView, PaneBody, PaneView, ProgressView, Screen, Snapshot, ViewKind,
 };
-use j4m_core::test_support::CoreHarness;
+use j4m_core::test_support::{CoreHarness, epics_open};
 use j4m_core::{Intent, copy};
-use jira_api::fake::Call;
+use jira_api::fake::{Call, FakeJira};
 
 use super::{main_view, requests_to};
 
 pub fn show(harness: &CoreHarness, view: ViewKind) {
     harness.send(Intent::ShowView { view });
+}
+
+pub fn open_epic(fake: &FakeJira, project: &str, epic: &str) -> CoreHarness {
+    let harness = epics_open(fake, project);
+    harness.settle();
+    choose_epic(&harness, epic);
+    harness.settle();
+    harness
 }
 
 pub fn refresh(harness: &CoreHarness) {
