@@ -447,65 +447,67 @@ sleep 1
 shot 08b-create-typed
 
 timeout 20 "${xdo[@]}" key Tab key Tab key Return
-sleep 1
+shows create-list-options create-list-option-3
 shot 08d-priority-list
 timeout 20 "${xdo[@]}" type --delay 20 "High"
-sleep 1
+shows --gone create-list-option-3
 timeout 20 "${xdo[@]}" key Down key Return
-sleep 1
+shows --gone create-list-options
 shot 08e-priority-chosen
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 2
+shows create-list-option-acc-omar
 shot 08e1-assignee-list
 timeout 20 "${xdo[@]}" type --delay 20 "Ana"
-sleep 2
+shows --gone create-list-option-acc-omar
+shows create-list-option-5b10ac8d82e05b22cc7d4ef5
 timeout 20 "${xdo[@]}" key Return
-sleep 1
+shows --gone create-list-options
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 1
+shows create-list-search
 timeout 20 "${xdo[@]}" type --delay 20 "Dana"
-sleep 2
+shows create-list-option-acc-dana-1
 shot 08e2-reviewer-two-danas
 timeout 20 "${xdo[@]}" key Return
-sleep 1
+shows --gone create-list-options
 timeout 20 "${xdo[@]}" key Tab key Tab key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "8"
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 2
+shows create-list-options
 timeout 20 "${xdo[@]}" key Down key Return
-sleep 1
+shows --gone create-list-options
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 2
+shows create-list-options
 timeout 20 "${xdo[@]}" key Down key Down
 shot 08e3-sprint-list
 timeout 20 "${xdo[@]}" key Return
-sleep 1
+shows --gone create-list-options
 shot 08e4-sprint-footer
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 2
+shows create-list-search
 timeout 20 "${xdo[@]}" type --delay 20 "j4m-smoke-new"
-sleep 2
+shows "create-list-option- new label"
 timeout 20 "${xdo[@]}" key Return
 shot 08e5-label-ticked
 timeout 20 "${xdo[@]}" key Escape
-sleep 1
+shows --gone create-list-search
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 1
+shows create-list-options
 timeout 20 "${xdo[@]}" key Down key Down key Return
 timeout 20 "${xdo[@]}" key Escape
-sleep 1
+shows --gone create-list-options
 timeout 20 "${xdo[@]}" key Tab key Return
-sleep 1
+shows create-list-options
 timeout 20 "${xdo[@]}" key Return
 timeout 20 "${xdo[@]}" key Escape
-sleep 1
+shows --gone create-list-options
 timeout 20 "${xdo[@]}" key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "2026-12-01"
 sleep 1
 shot 08f-fields-filled
 
 timeout 20 "${xdo[@]}" key ctrl+Return
-sleep 3
+shows --gone create-dialog
+sleep 1
 shot 08c-created
 
 if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
