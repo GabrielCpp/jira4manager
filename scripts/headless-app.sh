@@ -583,6 +583,36 @@ if missing:
     echo "the fake does not hold one new epic: $made, CASE-13 answered $extra" >&2
     exit 1
   fi
+
+  click_id epic-CASE-9
+  shows epic-pane-header epic-new-child
+  click_id epic-new-child
+  shows create-dialog create-fields create-field-parent-value
+  sleep 1
+  timeout 20 "${xdo[@]}" key shift+Tab key Return
+  sleep 2
+  click_id create-summary
+  timeout 20 "${xdo[@]}" type --delay 20 "Smoke child"
+  sleep 1
+  shot 02o8a-new-child-dialog
+  timeout 20 "${xdo[@]}" key ctrl+Return
+  shows --gone create-dialog
+  shows epic-child-CASE-13 message-open
+  sleep 1
+  shot 02o8-new-child
+  child="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-13?fields=summary,parent")"
+  extra="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -u ana.ruiz@acme-labs.test:fake-jira-token \
+    "http://127.0.0.1:18788/rest/api/3/issue/CASE-14?fields=summary")"
+  if ! printf '%s' "$child" | python3 -I -c '
+import json, sys
+
+fields = json.load(sys.stdin)["fields"]
+if fields["summary"] != "Smoke child" or (fields["parent"] or {}).get("key") != "CASE-9":
+    sys.exit(1)
+' || [ "$extra" != "404" ]; then
+    echo "the fake does not hold one new child of CASE-9: $child, CASE-14 answered $extra" >&2
+    exit 1
+  fi
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then
