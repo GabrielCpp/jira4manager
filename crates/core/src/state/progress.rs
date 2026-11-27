@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, Status};
 
 use crate::state::groups::Category;
+use crate::state::issues::ISSUE_CAP;
 use crate::state::value_filters::key_order;
 
 pub const PROGRESS_BATCH: usize = 100;
@@ -16,6 +17,16 @@ pub struct Tally {
 }
 
 impl Tally {
+    pub(crate) fn past_cap(self) -> bool {
+        self.total > ISSUE_CAP
+    }
+
+    pub(crate) fn agree_with(&mut self, section: Self) {
+        if !self.past_cap() {
+            *self = section;
+        }
+    }
+
     pub(crate) fn add(&mut self, status: &Status) {
         self.total += 1;
         match Category::of(status) {

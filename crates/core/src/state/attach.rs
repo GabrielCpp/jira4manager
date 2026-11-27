@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, ParentRef};
 
 use crate::state::issues::{ISSUE_CAP, IssueList};
+use crate::state::progress::{Tally, tally_of};
 use crate::state::value_filters::key_order;
 
 #[derive(Debug, Clone)]
@@ -187,6 +188,17 @@ pub fn settle_children(
             list.insert_created(attach.row.clone());
         }
     }
+}
+
+#[must_use]
+pub fn section_count(epic: &str, list: &IssueList, attaches: &HashMap<String, Attach>) -> Tally {
+    let mut counted = tally_of(list.rows());
+    for (key, attach) in attaches {
+        if attach.epic == epic && !list.rows().iter().any(|row| row.key == *key) {
+            counted.add(&attach.row.fields.status);
+        }
+    }
+    counted
 }
 
 pub fn settle_progress(list: &mut IssueList, keys: &[String], attaches: &HashMap<String, Attach>) {

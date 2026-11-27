@@ -10,7 +10,7 @@ use crate::snapshot::{
     ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
     EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView, ToggleView, ViewKind,
 };
-use crate::state::attach::{Attach, settle_children, settle_progress};
+use crate::state::attach::{Attach, section_count, settle_children, settle_progress};
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::epics::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery,
@@ -268,20 +268,16 @@ impl AppModel {
 
     fn count_child(&mut self, project: &str, epic: &str, row: &IssueRow) {
         let section = self.section_tally(epic);
-        let Some(memory) = self.epic_memories.get_mut(project) else {
+        let Some(RowProgress::Counted(counted)) = self
+            .epic_memories
+            .get_mut(project)
+            .and_then(|memory| memory.progress.get_mut(epic))
+        else {
             return;
         };
-        let Some(RowProgress::Counted(counted)) = memory.progress.get_mut(epic) else {
-            return;
-        };
-        if let Some(section) = section {
-            *counted = section;
-        } else if counted.total >= ISSUE_CAP {
-            memory
-                .progress
-                .insert(epic.to_owned(), RowProgress::Unavailable);
-        } else {
-            counted.add(&row.fields.status);
+        match section {
+            Some(section) => counted.agree_with(section),
+            None => counted.add(&row.fields.status),
         }
     }
 
@@ -295,7 +291,7 @@ impl AppModel {
             Children::Listed {
                 list,
                 capped: false,
-            } => Some(tally_of(list.rows())),
+            } => Some(section_count(epic, list, &self.attaches)),
             Children::Loading | Children::Failed(_) | Children::Listed { .. } => None,
         }
     }
@@ -341,7 +337,7 @@ impl AppModel {
         if let Some((_, memory)) = self.live_epics()
             && let Some(RowProgress::Counted(counted)) = memory.progress.get_mut(&epic)
         {
-            *counted = section;
+            counted.agree_with(section);
         }
     }
 
@@ -1048,7 +1044,7 @@ impl AppModel {
                     }
                 }
                 settle_children(key, &mut list, capped, &self.attaches);
-                let counted = (!capped).then(|| tally_of(list.rows()));
+                let counted = (!capped).then(|| section_count(key, &list, &self.attaches));
                 let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
                     return;
                 };

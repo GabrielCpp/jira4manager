@@ -5,7 +5,7 @@ use super::create_child::{
     gathered, offered, offering_sections, pane_generation, pane_open, pane_with, progress_of,
     queried, query_of, refresh_children, section, section_keys, section_progress, selected,
 };
-use super::create_epic::rows;
+use super::create_epic::{listing as epics_answer, load_of as epics_load, rows};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Candidates, Cmd, Msg};
 use crate::copy;
@@ -731,6 +731,117 @@ fn a_target_counted_at_the_cap_turns_unavailable_until_it_is_read_again() {
 
     assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
     assert_eq!(section_keys(&model).len(), ISSUE_CAP);
+}
+
+struct Asked {
+    section: u64,
+    progress: (u64, u64, Vec<String>),
+}
+
+fn refreshed(model: &mut AppModel) -> Asked {
+    let cmds = send(model, Intent::Refresh);
+    let listed = model.update(Msg::EpicsOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: epics_load(&cmds).unwrap(),
+        result: Ok(epics_answer(
+            [EPIC, OTHER]
+                .map(|key| crate::test_rows::row_with(key, key, "To Do"))
+                .to_vec(),
+            false,
+        )),
+    });
+    Asked {
+        section: pane_generation(&cmds),
+        progress: query_of(&listed),
+    }
+}
+
+fn leave_for_the_other_epic(model: &mut AppModel) {
+    send(
+        model,
+        Intent::SelectEpic {
+            key: OTHER.to_owned(),
+        },
+    );
+}
+
+#[test]
+fn a_refused_pick_into_a_full_epic_gives_its_count_back() {
+    for held in [ISSUE_CAP - 1, ISSUE_CAP] {
+        for reads in ["none", "section", "progress", "both"] {
+            for left in [false, true] {
+                let case = format!("{held} {reads} {left}");
+                let mut model = pane_open(children_of(held), false);
+                let asked = refreshed(&mut model);
+                pick(&mut model, LOOSE);
+                let pending = if held < ISSUE_CAP {
+                    counted(0, 0, held + 1)
+                } else {
+                    ProgressView::CountUnavailable
+                };
+                assert_eq!(progress_of(&model, EPIC), pending, "{case}");
+
+                if ["section", "both"].contains(&reads) {
+                    let answer = Ok(gathered(children_of(held), false));
+                    answer_children(&mut model, EPIC, asked.section, answer);
+                }
+                if left {
+                    leave_for_the_other_epic(&mut model);
+                }
+                if ["progress", "both"].contains(&reads) {
+                    answer_progress(&mut model, &asked.progress, children_of(held));
+                }
+                assert_eq!(progress_of(&model, EPIC), pending, "{case}");
+
+                edit_answered(&mut model, LOOSE, Err(server_error()));
+
+                assert_eq!(progress_of(&model, EPIC), counted(0, 0, held), "{case}");
+                if !left {
+                    assert_eq!(section_keys(&model).len(), held, "{case}");
+                    assert!(!section_keys(&model).contains(&LOOSE.to_owned()));
+                    assert_eq!(section_progress(&model), Some(counted(0, 0, held)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn two_picks_into_a_full_epic_refused_in_either_order_give_its_count_back() {
+    for held in [ISSUE_CAP - 1, ISSUE_CAP] {
+        for order in [[LOOSE, MOVED], [MOVED, LOOSE]] {
+            let case = format!("{held} {order:?}");
+            let mut model = pane_open(children_of(held), false);
+            pick(&mut model, LOOSE);
+            pick(&mut model, MOVED);
+
+            edit_answered(&mut model, order[0], Err(server_error()));
+            leave_for_the_other_epic(&mut model);
+            edit_answered(&mut model, order[1], Err(server_error()));
+
+            assert_eq!(progress_of(&model, EPIC), counted(0, 0, held), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_confirmed_pick_into_a_full_epic_stays_uncounted_until_a_read_says_otherwise() {
+    let mut model = pane_open(children_of(ISSUE_CAP), false);
+    pick(&mut model, LOOSE);
+    let asked = confirm(&mut model, LOOSE, "new", Some(EPIC));
+    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+
+    pick(&mut model, MOVED);
+    edit_answered(&mut model, MOVED, Err(server_error()));
+    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+    answer_children(
+        &mut model,
+        EPIC,
+        pane_generation(&asked),
+        Err(server_error()),
+    );
+    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
 }
 
 #[test]

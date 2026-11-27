@@ -126,10 +126,11 @@ impl EpicsMemory {
 
     #[must_use]
     pub fn progress_of(&self, key: &str) -> RowProgress {
-        self.progress
-            .get(key)
-            .copied()
-            .unwrap_or(RowProgress::Loading)
+        match self.progress.get(key) {
+            Some(RowProgress::Counted(counted)) if counted.past_cap() => RowProgress::Unavailable,
+            Some(held) => *held,
+            None => RowProgress::Loading,
+        }
     }
 
     #[must_use]

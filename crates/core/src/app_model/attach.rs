@@ -316,14 +316,8 @@ impl AppModel {
             {
                 list.insert_created(row.clone());
             }
-            if let Some(progress) = self.progress_row(project, epic)
-                && let RowProgress::Counted(counted) = progress
-            {
-                if counted.total >= ISSUE_CAP {
-                    *progress = RowProgress::Unavailable;
-                } else {
-                    counted.add(&row.fields.status);
-                }
+            if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
+                counted.add(&row.fields.status);
             }
         }
         self.agree_with_section();
