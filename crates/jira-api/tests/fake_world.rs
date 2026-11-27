@@ -3473,6 +3473,77 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
     assert!(ops.contains(&records.affected_service_field));
 }
 
+#[tokio::test]
+async fn the_attach_records_hold_every_kind_of_candidate_and_the_rest_in_both_styles() {
+    let fake = FakeJira::mockup_world();
+    let records = scenarios::attach_records(&fake);
+
+    for (project, held) in [("CASE", &records.case), ("CASE1", &records.case1)] {
+        let types = fake.creatable_types(project).await.unwrap();
+        let standard: Vec<String> = types
+            .iter()
+            .filter(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
+            .map(|kind| kind.id.clone())
+            .collect();
+        let query = IssueQuery::new(project, &standard, Scope::Candidates);
+        fake.clear_requests();
+
+        let page = fake.search_page(&query, None).await.unwrap();
+
+        let seen: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+        assert_eq!(seen, [Call::SearchCandidates]);
+        let keys: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+        let mut open: Vec<&str> = held
+            .first_children
+            .iter()
+            .take(2)
+            .chain(&held.second_children)
+            .chain(&held.loose)
+            .chain([&held.unknown_category, &held.missing_category])
+            .map(String::as_str)
+            .collect();
+        open.sort_by_key(|key| key.rsplit('-').next().unwrap().parse::<u32>().unwrap());
+        assert_eq!(keys, open, "{project}");
+        let category = |key: &str| {
+            page.issues
+                .iter()
+                .find(|row| row.key == key)
+                .unwrap()
+                .fields
+                .status
+                .status_category
+                .as_ref()
+                .map(|category| category.key.clone())
+        };
+        assert_eq!(category(&held.unknown_category).as_deref(), Some("mystery"));
+        assert_eq!(category(&held.missing_category), None);
+    }
+    let creatable = fake.creatable_types("ATN").await.unwrap();
+    let ids: Vec<String> = creatable
+        .iter()
+        .filter(|kind| kind.hierarchy_level == Some(0))
+        .map(|kind| kind.id.clone())
+        .collect();
+    let page = fake
+        .search_page(&IssueQuery::new("ATN", &ids, Scope::Candidates), None)
+        .await
+        .unwrap();
+    assert_eq!(page.issues.len(), 1);
+    assert_eq!(page.issues[0].key, records.nothing_child);
+}
+
+#[test]
+fn the_loose_tasks_scenario_adds_open_tasks_and_removes_nothing() {
+    let fake = FakeJira::mockup_world();
+    let before = fake.with_world(|w| w.issues.len());
+
+    scenarios::apply(&fake, "loose-tasks=CASE:1200").unwrap();
+
+    assert_eq!(fake.with_world(|w| w.issues.len()), before + 1200);
+    assert!(scenarios::apply(&fake, "loose-tasks=CASE").is_err());
+    assert!(scenarios::apply(&fake, "attach").is_ok());
+}
+
 #[test]
 fn the_child_create_records_drop_parent_from_some_screens_and_require_it_on_another() {
     let fake = FakeJira::mockup_world();

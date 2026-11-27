@@ -725,11 +725,14 @@ impl ProjectDef {
             .iter()
             .find(|(name, _)| *name == status)
             .map_or("undefined", |(_, category)| *category);
-        json!({
+        let mut value = json!({
             "id": self.status_id(status).unwrap_or_default(),
             "name": status,
-            "statusCategory": {"key": category},
-        })
+        });
+        if !category.is_empty() {
+            value["statusCategory"] = json!({"key": category});
+        }
+        value
     }
 
     fn issue_type(&self, type_name: &str) -> Value {

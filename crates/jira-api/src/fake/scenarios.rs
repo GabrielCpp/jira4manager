@@ -11,7 +11,8 @@ project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
-value-mix=<project>, create-people, epic-create, child-create, epic-edit, alpha-to-zulu, omega";
+value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
+loose-tasks=<project>:<count>, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -851,6 +852,157 @@ pub fn saga_named(fake: &FakeJira) {
 }
 
 #[derive(Debug, Clone)]
+pub struct AttachProject {
+    pub first: String,
+    pub first_children: [String; 3],
+    pub empty: String,
+    pub second: String,
+    pub second_children: [String; 3],
+    pub loose: [String; 3],
+    pub done_loose: String,
+    pub subtask: String,
+    pub unknown_category: String,
+    pub missing_category: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AttachRecords {
+    pub case: AttachProject,
+    pub case1: AttachProject,
+    pub nothing_epic: String,
+    pub nothing_child: String,
+}
+
+const ATTACH_LABEL: &str = "j4m-attach";
+const NOTHING_PROJECT: &str = "ATN";
+
+fn labelled(world: &mut World, key: &str) {
+    if let Some(issue) = world.issue_mut(key) {
+        issue.labels.push(ATTACH_LABEL.to_owned());
+    }
+}
+
+fn standard_issue(
+    world: &mut World,
+    project: &str,
+    kind: &str,
+    summary: &str,
+    status: &str,
+) -> String {
+    let key = world.add_issue(project, kind, summary, status, "Medium");
+    labelled(world, &key);
+    key
+}
+
+fn under(world: &mut World, parent: &str, key: &str) {
+    if let Some(issue) = world.issue_mut(key) {
+        issue.parent = Some(parent.to_owned());
+    }
+}
+
+fn attach_project(world: &mut World, project: &str) -> AttachProject {
+    world.remove_project_issues(project);
+    world.add_status(project, "Triage", "mystery");
+    world.add_status(project, "Parked", "");
+    let initial = world.initial_status(project);
+    let first = epic(world, project, "Claims intake", initial);
+    let empty = epic(world, project, "Attachments", initial);
+    let second = epic(world, project, "Audit trail", initial);
+    let first_children = [
+        ("Look up a claimant", initial),
+        ("Write the checklist", "In Progress"),
+        ("Retire the fax intake", DONE),
+    ]
+    .map(|(summary, status)| {
+        let key = standard_issue(world, project, "Task", summary, status);
+        under(world, &first, &key);
+        key
+    });
+    let second_children = [
+        ("Bug", "Login fails on Safari"),
+        ("Story", "Show the audit trail"),
+        ("Task", "Archive closed cases"),
+    ]
+    .map(|(kind, summary)| {
+        let key = standard_issue(world, project, kind, summary, initial);
+        under(world, &second, &key);
+        key
+    });
+    let loose = [
+        ("Bug", "Login times out"),
+        ("Story", "Export the claim photos"),
+        ("Task", "Write the rollout checklist"),
+    ]
+    .map(|(kind, summary)| standard_issue(world, project, kind, summary, initial));
+    let done_loose = standard_issue(world, project, "Task", "Shred the scanned forms", DONE);
+    let subtask = standard_issue(world, project, "Task", "Draft a sub step", initial);
+    under(world, &loose[1], &subtask);
+    if let Some(issue) = world.issue_mut(&subtask) {
+        "Sub-task".clone_into(&mut issue.issue_type);
+    }
+    let unknown_category = standard_issue(world, project, "Task", "Sort the new claims", "Triage");
+    let missing_category = standard_issue(world, project, "Task", "Wait on the vendor", "Parked");
+    AttachProject {
+        first,
+        first_children,
+        empty,
+        second,
+        second_children,
+        loose,
+        done_loose,
+        subtask,
+        unknown_category,
+        missing_category,
+    }
+}
+
+pub fn attach_records(fake: &FakeJira) -> AttachRecords {
+    saga_named(fake);
+    fake.with_world(|world| {
+        world.subtasks = true;
+        let case = attach_project(world, "CASE");
+        let case1 = attach_project(world, "CASE1");
+        world.projects.push(ProjectDef::new(
+            NOTHING_PROJECT,
+            "Nothing To Attach",
+            11,
+            Profile::Case,
+        ));
+        let initial = world.initial_status(NOTHING_PROJECT);
+        let nothing_epic = epic(world, NOTHING_PROJECT, "Everything is inside", initial);
+        let nothing_child = standard_issue(
+            world,
+            NOTHING_PROJECT,
+            "Task",
+            "The only open issue",
+            initial,
+        );
+        under(world, &nothing_epic, &nothing_child);
+        AttachRecords {
+            case,
+            case1,
+            nothing_epic,
+            nothing_child,
+        }
+    })
+}
+
+pub fn with_loose_tasks(fake: &FakeJira, project: &str, count: usize) {
+    fake.with_world(|world| {
+        let initial = world.initial_status(project);
+        for at in 1..=count {
+            world.add_issue(
+                project,
+                "Task",
+                &format!("Loose task {at}"),
+                initial,
+                "Medium",
+            );
+        }
+    });
+}
+
+#[derive(Debug, Clone)]
 pub struct EpicEditProject {
     pub plain: String,
     pub bare: String,
@@ -1038,6 +1190,17 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "epic-edit" => {
             bare(name, arg)?;
             epic_edit_records(fake);
+        }
+        "attach" => {
+            bare(name, arg)?;
+            attach_records(fake);
+        }
+        "loose-tasks" => {
+            let (key, count) = arg
+                .and_then(|arg| arg.split_once(':'))
+                .ok_or_else(|| format!("{name} needs <project>:<count>"))?;
+            let key = project(fake, name, Some(key))?;
+            with_loose_tasks(fake, key, number(name, Some(count))?);
         }
         "alpha-to-zulu" => {
             bare(name, arg)?;
