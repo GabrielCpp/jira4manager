@@ -373,7 +373,27 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   done
   sleep 2
   shot 02o6b-board
+  joined="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -u ana.ruiz@acme-labs.test:fake-jira-token \
+    -H 'Content-Type: application/json' -d '{"issues":["CASE-1"]}' \
+    "http://127.0.0.1:18788/rest/agile/1.0/sprint/14/issue")"
+  if [ "$joined" != "204" ]; then
+    echo "the fake did not move CASE-1 into Sprint 14: $joined" >&2
+    exit 1
+  fi
   click_id project-CASE
+  click_id project-CASE-board
+  shows card-CASE-1
+  shows --gone card-CASE-10
+  scrum_line="$(shows --name board-line)" || exit 1
+  case "$scrum_line" in
+  "Jira board CASE board · Scrum · Sprint 14, ends Nov 30"*) ;;
+  *)
+    echo "the scrum board line reads: $scrum_line" >&2
+    exit 1
+    ;;
+  esac
+  sleep 2
+  shot 02o6c-scrum-board
 
   issues_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-issues)" || exit 1
   read -r issues_x issues_y <<<"$issues_at"
