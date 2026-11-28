@@ -15,11 +15,11 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueRow,
-    IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person, ProjectPage,
-    SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
+    Board, BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
+    Person, ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
-use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE};
+use crate::port::{AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE};
 
 const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
@@ -373,6 +373,34 @@ impl JiraApi for HttpJira {
             )
             .await?;
         Ok(page.values)
+    }
+
+    async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {
+        self.read_once(
+            &format!("/rest/agile/1.0/board/{board_id}/configuration"),
+            &[],
+        )
+        .await
+    }
+
+    async fn board_issues_page(
+        &self,
+        query: &BoardIssueQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let mut parameters = vec![
+            ("jql", query.jql()),
+            ("fields", CARD_FIELDS.join(",")),
+            ("maxResults", PAGE_SIZE.to_string()),
+        ];
+        if let Some(token) = next_page_token {
+            parameters.push(("nextPageToken", token.to_owned()));
+        }
+        self.read_once(
+            &format!("/rest/software/1.0/board/{}/issue", query.board_id),
+            &parameters,
+        )
+        .await
     }
 
     async fn assignable_people(

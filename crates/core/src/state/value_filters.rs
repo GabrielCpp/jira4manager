@@ -892,6 +892,7 @@ mod tests {
                         key: key.to_string(),
                     }),
                 }),
+                issuetype: None,
             }),
         }
     }

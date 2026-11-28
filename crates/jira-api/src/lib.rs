@@ -15,15 +15,16 @@ pub use dns::SystemLookup;
 pub use error::{FieldError, JiraError, NoSuchHost};
 pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
-    AllowedValue, Board, BoardsPage, CreateField, Created, DetailFields, EditField, EditMeta,
-    FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary,
-    IssueType, LabelPage, Myself, NewIssue, ParentFields, ParentRef, Person, Priority, Project,
-    ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage, Status, StatusCategory,
-    StatusFields, SummaryFields, Transition, Transitions, TypeStatuses,
+    AllowedValue, Board, BoardColumn, BoardConfiguration, BoardsPage, CreateField, Created,
+    DetailFields, EditField, EditMeta, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueRow,
+    IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, ParentFields, ParentRef,
+    Person, Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage,
+    Status, StatusCategory, StatusFields, SummaryFields, Transition, Transitions, TypeStatuses,
 };
 pub use port::{
-    AssignableIn, CANDIDATE_FIELDS, CHILD_FIELDS, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery,
-    JiraApi, MEMBERSHIP_FIELDS, PAGE_SIZE, PROGRESS_FIELDS, ROW_FIELDS, Scope,
+    AssignableIn, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS, EPIC_FIELDS,
+    EPIC_ROW_FIELDS, IssueQuery, JiraApi, MEMBERSHIP_FIELDS, PAGE_SIZE, PROGRESS_FIELDS,
+    ROW_FIELDS, Scope,
 };
 pub use time::{
     civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,

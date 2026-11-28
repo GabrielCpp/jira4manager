@@ -768,6 +768,61 @@ impl ProjectDef {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardDef {
+    pub id: u32,
+    pub name: String,
+    pub kind: String,
+    pub columns: Vec<(String, Vec<String>)>,
+    pub sub_query: Option<String>,
+}
+
+impl BoardDef {
+    #[must_use]
+    pub fn new(id: u32, name: &str, kind: &str, columns: &[(&str, &[&str])]) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            columns: columns
+                .iter()
+                .map(|(name, statuses)| {
+                    (
+                        (*name).to_owned(),
+                        statuses.iter().map(|status| (*status).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+            sub_query: None,
+        }
+    }
+
+    #[must_use]
+    pub fn derived(def: &ProjectDef) -> Option<Self> {
+        Some(Self {
+            id: def.board_id()?,
+            name: format!("{} board", def.key),
+            kind: if def.is_scrum() { "scrum" } else { "kanban" }.to_owned(),
+            columns: def
+                .flow()
+                .iter()
+                .map(|(name, _)| ((*name).to_owned(), vec![(*name).to_owned()]))
+                .collect(),
+            sub_query: None,
+        })
+    }
+
+    fn shows(&self, status: &str) -> bool {
+        let backlog = self
+            .columns
+            .iter()
+            .position(|(name, _)| self.kind != "scrum" && name == "Backlog");
+        self.columns.iter().enumerate().any(|(at, (_, statuses))| {
+            Some(at) != backlog && statuses.iter().any(|held| held == status)
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IssueRec {
     pub id: u64,
@@ -868,6 +923,7 @@ pub struct World {
     screen_overrides: BTreeMap<(String, String), Vec<&'static str>>,
     issue_screens: BTreeMap<String, Vec<&'static str>>,
     issue_flows: BTreeMap<String, Vec<(String, String)>>,
+    board_overrides: BTreeMap<String, Vec<BoardDef>>,
 }
 
 fn marked_required(entries: Vec<&'static str>) -> Vec<(&'static str, bool)> {
@@ -2403,15 +2459,15 @@ impl World {
         let values: Vec<Value> = self
             .projects
             .iter()
-            .filter(|p| p.board_id().is_some())
             .filter(|p| {
                 project.is_none_or(|text| p.key.eq_ignore_ascii_case(text) || p.id() == text)
             })
-            .map(|p| {
+            .flat_map(|p| self.boards_of(p))
+            .map(|board| {
                 json!({
-                    "id": p.board_id(),
-                    "name": format!("{} board", p.key),
-                    "type": if p.is_scrum() { "scrum" } else { "kanban" },
+                    "id": board.id,
+                    "name": board.name,
+                    "type": board.kind,
                 })
             })
             .collect();
@@ -2424,40 +2480,123 @@ impl World {
         }))
     }
 
-    fn board(&self, id: &str) -> Result<&ProjectDef, Refusal> {
+    fn boards_of(&self, def: &ProjectDef) -> Vec<BoardDef> {
+        self.board_overrides
+            .get(&def.key)
+            .cloned()
+            .unwrap_or_else(|| BoardDef::derived(def).into_iter().collect())
+    }
+
+    pub fn set_boards(&mut self, project: &str, boards: Vec<BoardDef>) {
+        self.board_overrides.insert(project.to_owned(), boards);
+    }
+
+    #[must_use]
+    pub fn board_def(&self, id: u32) -> Option<BoardDef> {
+        self.projects
+            .iter()
+            .flat_map(|def| self.boards_of(def))
+            .find(|board| board.id == id)
+    }
+
+    fn board(&self, id: &str) -> Result<(&ProjectDef, BoardDef), Refusal> {
         id.parse::<u32>()
             .ok()
-            .and_then(|n| self.projects.iter().find(|p| p.board_id() == Some(n)))
+            .and_then(|wanted| {
+                self.projects.iter().find_map(|def| {
+                    self.boards_of(def)
+                        .into_iter()
+                        .find(|board| board.id == wanted)
+                        .map(|board| (def, board))
+                })
+            })
             .ok_or_else(|| Refusal::new(404, MISSING_BOARD))
     }
 
     pub fn board_configuration(&self, id: &str) -> Outcome {
-        let def = self.board(id)?;
-        let columns: Vec<Value> = def
-            .flow()
+        let (def, board) = self.board(id)?;
+        let columns: Vec<Value> = board
+            .columns
             .iter()
-            .map(|(name, _)| json!({"name": name, "statuses": [{"id": def.status_id(name)}]}))
+            .map(|(name, statuses)| {
+                let statuses: Vec<Value> = statuses
+                    .iter()
+                    .filter_map(|status| def.status_id(status))
+                    .map(|id| json!({"id": id}))
+                    .collect();
+                json!({"name": name, "statuses": statuses})
+            })
             .collect();
-        ok(json!({
-            "id": def.board_id(),
-            "name": format!("{} board", def.key),
-            "type": if def.is_scrum() { "scrum" } else { "kanban" },
+        let mut body = json!({
+            "id": board.id,
+            "name": board.name,
+            "type": board.kind,
             "filter": {"id": (10_000 + def.ordinal).to_string()},
             "columnConfig": {"columns": columns},
-        }))
+        });
+        if let Some(query) = &board.sub_query {
+            body["subQuery"] = json!({"query": query});
+        }
+        ok(body)
+    }
+
+    pub fn board_issues(
+        &mut self,
+        id: &str,
+        text: Option<&str>,
+        max_results: Option<u32>,
+        fields: &[String],
+        next_page_token: Option<&str>,
+    ) -> Outcome {
+        let (def, board) = self.board(id)?;
+        let project = def.key.clone();
+        let text = text.filter(|text| !text.trim().is_empty());
+        let query = text.map(parse_query).transpose()?;
+        let active: Vec<u32> = self
+            .sprints
+            .iter()
+            .filter(|sprint| sprint.board == board.id && sprint.state == "active")
+            .map(|sprint| sprint.id)
+            .collect();
+        let hits = self.ordered(
+            |issue| {
+                issue.project == project
+                    && board.shows(&issue.status)
+                    && (board.kind != "scrum"
+                        || active.iter().any(|sprint| holds_sprint(issue, *sprint)))
+                    && query
+                        .as_ref()
+                        .is_none_or(|query| self.matches(issue, query))
+            },
+            &[],
+        );
+        let scope = format!("board {} {}", board.id, text.unwrap_or_default());
+        self.token_page(&scope, &hits, max_results, fields, next_page_token)
+    }
+
+    pub fn rank_before(&mut self, key: &str, other: &str) {
+        let Some(from) = self.issues.iter().position(|issue| issue.key == key) else {
+            return;
+        };
+        let moved = self.issues.remove(from);
+        let to = self
+            .issues
+            .iter()
+            .position(|issue| issue.key == other)
+            .unwrap_or(self.issues.len());
+        self.issues.insert(to, moved);
     }
 
     pub fn board_sprints(&self, id: &str, state: Option<&str>, start_at: Option<u32>) -> Outcome {
-        let def = self.board(id)?;
-        if !def.is_scrum() {
+        let (_, board) = self.board(id)?;
+        if board.kind != "scrum" {
             return Err(Refusal::new(400, "The board does not support sprints"));
         }
-        let board = def.board_id();
         let wanted: Vec<&str> = state.map(|s| s.split(',').collect()).unwrap_or_default();
         let listed: Vec<Value> = self
             .sprints
             .iter()
-            .filter(|sprint| Some(sprint.board) == board)
+            .filter(|sprint| sprint.board == board.id)
             .filter(|sprint| wanted.is_empty() || wanted.contains(&sprint.state.as_str()))
             .map(|sprint| sprint_value(sprint, false))
             .collect();

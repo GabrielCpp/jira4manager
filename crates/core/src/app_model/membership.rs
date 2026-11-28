@@ -72,6 +72,7 @@ impl AppModel {
             fields: Some(ParentFields {
                 summary: self.shown_title(pane).unwrap_or_default(),
                 status: Some(status),
+                issuetype: pane.issue_type().cloned(),
             }),
         }
     }

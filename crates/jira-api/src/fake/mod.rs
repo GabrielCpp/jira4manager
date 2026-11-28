@@ -9,11 +9,14 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueRow,
-    IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
+    Board, BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
+    SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
-use crate::port::{AssignableIn, IssueQuery, JiraApi, PAGE_SIZE, Scope};
+use crate::port::{
+    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, Scope,
+};
 
 pub mod descriptions;
 pub mod http;
@@ -21,7 +24,9 @@ pub mod jql;
 pub mod scenarios;
 pub mod world;
 
-pub use world::{Answer, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, SprintDef, World};
+pub use world::{
+    Answer, BoardDef, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, SprintDef, World,
+};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -73,10 +78,12 @@ pub enum Call {
     ListProjectIssueTypes,
     ReadRow,
     SearchCandidates,
+    BoardConfiguration,
+    BoardIssues,
 }
 
 impl Call {
-    pub const ALL: [Call; 31] = [
+    pub const ALL: [Call; 33] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -108,6 +115,8 @@ impl Call {
         Call::ListProjectIssueTypes,
         Call::ReadRow,
         Call::SearchCandidates,
+        Call::BoardConfiguration,
+        Call::BoardIssues,
     ];
 }
 
@@ -612,6 +621,28 @@ impl JiraApi for FakeJira {
             })
             .await?;
         Ok(page.values)
+    }
+
+    async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {
+        let id = board_id.to_string();
+        self.typed(Call::BoardConfiguration, &id, "", |w| {
+            w.board_configuration(&id)
+        })
+        .await
+    }
+
+    async fn board_issues_page(
+        &self,
+        query: &BoardIssueQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let id = query.board_id.to_string();
+        let jql = query.jql();
+        let fields: Vec<String> = CARD_FIELDS.iter().map(|f| (*f).to_owned()).collect();
+        self.typed_with_token(Call::BoardIssues, &id, &jql, next_page_token, |w| {
+            w.board_issues(&id, Some(&jql), Some(PAGE_SIZE), &fields, next_page_token)
+        })
+        .await
     }
 
     async fn assignable_people(

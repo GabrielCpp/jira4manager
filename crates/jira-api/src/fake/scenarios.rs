@@ -12,7 +12,7 @@ done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
-loose-tasks=<project>:<count>, alpha-to-zulu, omega";
+loose-tasks=<project>:<count>, board-rank, board-cap, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -29,6 +29,45 @@ pub fn with_open_issues(fake: &FakeJira, project: &str, count: usize) {
                 &format!("Open issue {at}"),
                 initial,
                 priority,
+            );
+        }
+    });
+}
+
+pub const BOARD_CAP_ISSUES: usize = 1250;
+
+pub fn board_rank(fake: &FakeJira) {
+    fake.with_world(|world| {
+        if let Some(first) = world.issue_mut("CASE1-1") {
+            "To Do".clone_into(&mut first.status);
+            first.priority = Some("Low".to_owned());
+        }
+        world.add_issue(
+            "CASE1",
+            "Story",
+            "Show the case timeline to the client",
+            "To Do",
+            "Highest",
+        );
+        world.add_issue(
+            "CASE1",
+            "Bug",
+            "Fix the upload on a slow link",
+            "To Do",
+            "Medium",
+        );
+    });
+}
+
+pub fn board_cap(fake: &FakeJira) {
+    fake.with_world(|world| {
+        for at in 2..=BOARD_CAP_ISSUES {
+            world.add_issue(
+                "OPS",
+                "Task",
+                &format!("Operations task {at}"),
+                "To Do",
+                "Medium",
             );
         }
     });
@@ -1319,6 +1358,14 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "omega" => {
             bare(name, arg)?;
             omega(fake);
+        }
+        "board-rank" => {
+            bare(name, arg)?;
+            board_rank(fake);
+        }
+        "board-cap" => {
+            bare(name, arg)?;
+            board_cap(fake);
         }
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

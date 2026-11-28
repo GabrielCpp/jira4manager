@@ -165,6 +165,8 @@ pub struct ParentFields {
     pub summary: String,
     #[serde(default)]
     pub status: Option<Status>,
+    #[serde(default)]
+    pub issuetype: Option<IssueType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +434,74 @@ pub struct Board {
 pub struct BoardsPage {
     #[serde(default)]
     pub values: Vec<Board>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "ConfigurationWire")]
+pub struct BoardConfiguration {
+    pub columns: Vec<BoardColumn>,
+    pub sub_query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardColumn {
+    pub name: String,
+    pub status_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigurationWire {
+    #[serde(default)]
+    column_config: ColumnConfigWire,
+    #[serde(default)]
+    sub_query: Option<SubQueryWire>,
+}
+
+#[derive(Default, Deserialize)]
+struct ColumnConfigWire {
+    #[serde(default)]
+    columns: Vec<ColumnWire>,
+}
+
+#[derive(Deserialize)]
+struct ColumnWire {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    statuses: Vec<ColumnStatusWire>,
+}
+
+#[derive(Deserialize)]
+struct ColumnStatusWire {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct SubQueryWire {
+    #[serde(default)]
+    query: String,
+}
+
+impl From<ConfigurationWire> for BoardConfiguration {
+    fn from(wire: ConfigurationWire) -> Self {
+        Self {
+            columns: wire
+                .column_config
+                .columns
+                .into_iter()
+                .map(|column| BoardColumn {
+                    name: column.name,
+                    status_ids: column
+                        .statuses
+                        .into_iter()
+                        .map(|status| status.id)
+                        .collect(),
+                })
+                .collect(),
+            sub_query: wire.sub_query.map(|sub| sub.query),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

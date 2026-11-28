@@ -6,10 +6,10 @@ use gpui::TestAppContext;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    AllowedValue, AssignableIn, Board, CreateField, Created, Credentials, EditField, FieldSchema,
-    IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary,
-    IssueType, JiraApi, JiraError, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage,
-    Transition, TypeStatuses,
+    AllowedValue, AssignableIn, Board, BoardConfiguration, BoardIssueQuery, CreateField, Created,
+    Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
+    IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
+    ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -230,6 +230,18 @@ impl JiraApi for ExtendedJira {
 
     async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
         self.inner.board_sprints(board_id, start_at).await
+    }
+
+    async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {
+        self.inner.board_configuration(board_id).await
+    }
+
+    async fn board_issues_page(
+        &self,
+        query: &BoardIssueQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.inner.board_issues_page(query, next_page_token).await
     }
 
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {

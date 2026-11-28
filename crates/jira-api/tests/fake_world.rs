@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use jira_api::fake::scenarios::parent_of;
 use jira_api::fake::world::{SprintDef, World, plain_document};
-use jira_api::fake::{Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
-use jira_api::{EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope};
+use jira_api::fake::{BoardDef, Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
+use jira_api::{
+    BoardIssueQuery, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope,
+};
 use serde_json::{Value, json};
 
 fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
@@ -3937,5 +3939,244 @@ async fn a_row_read_is_its_own_call_with_the_fields_it_asked_for() {
     assert_eq!(
         seen,
         [(Call::ReadRow, "summary,status,assignee,updated".to_owned())]
+    );
+}
+
+fn status_ids(world: &World, board: &str, names: &[&str]) -> Vec<String> {
+    let configuration = body(world.board_configuration(board));
+    let columns = configuration["columnConfig"]["columns"].as_array().unwrap();
+    names
+        .iter()
+        .flat_map(|name| {
+            columns
+                .iter()
+                .find(|column| column["name"] == json!(name))
+                .unwrap()["statuses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|status| status["id"].as_str().unwrap().to_owned())
+        })
+        .collect()
+}
+
+fn board_list(world: &mut World, board: &str, jql: &str, size: u32, token: Option<&str>) -> Value {
+    body(world.board_issues(board, Some(jql), Some(size), &["summary".to_owned()], token))
+}
+
+fn statuses_clause(world: &World, board: &str, names: &[&str]) -> String {
+    format!("status in ({})", status_ids(world, board, names).join(", "))
+}
+
+#[test]
+fn a_board_lists_its_statuses_in_rank_order_whatever_the_priority_or_key() {
+    let fake = FakeJira::mockup_world();
+    scenarios::board_rank(&fake);
+    fake.with_world(|world| {
+        let jql = statuses_clause(world, "2", &["To Do"]);
+        assert_eq!(
+            keys(&board_list(world, "2", &jql, 100, None)),
+            ["CASE1-1", "CASE1-2", "CASE1-3"]
+        );
+
+        world.rank_before("CASE1-3", "CASE1-1");
+
+        assert_eq!(
+            keys(&board_list(world, "2", &jql, 100, None)),
+            ["CASE1-3", "CASE1-1", "CASE1-2"]
+        );
+    });
+}
+
+#[test]
+fn a_board_list_narrows_by_status_ids_and_by_parent() {
+    let mut world = World::mockup();
+    let epic = world.add_issue("CASE1", "Epic", "Portal", "Backlog", "Medium");
+    let doing = world.add_issue("CASE1", "Task", "Doing", "In Progress", "Medium");
+    let under = world.add_issue("CASE1", "Task", "Under", "To Do", "Medium");
+    world.issue_mut(&under).unwrap().parent = Some(epic.clone());
+
+    let in_progress = statuses_clause(&world, "2", &["In Progress"]);
+    let visible = statuses_clause(&world, "2", &["To Do", "In Progress", "Done"]);
+    let one_column = board_list(&mut world, "2", &in_progress, 100, None);
+    let under_epic = board_list(
+        &mut world,
+        "2",
+        &format!("{visible} AND parent = {epic}"),
+        100,
+        None,
+    );
+    let unasked = body(world.board_issues("2", None, None, &[], None));
+
+    assert_eq!(keys(&one_column), std::slice::from_ref(&doing));
+    assert_eq!(keys(&under_epic), std::slice::from_ref(&under));
+    assert_eq!(keys(&unasked), [doing, under]);
+}
+
+#[test]
+fn a_board_list_pages_by_token_and_refuses_a_token_it_never_gave() {
+    let mut world = World::mockup();
+    for at in 1..=3 {
+        world.add_issue("OPS", "Task", &format!("Page {at}"), "To Do", "Medium");
+    }
+    let jql = statuses_clause(&world, "3", &["To Do"]);
+
+    let first = board_list(&mut world, "3", &jql, 2, None);
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let second = board_list(&mut world, "3", &jql, 2, Some(&token));
+    let foreign = world
+        .board_issues("3", Some(&jql), Some(2), &[], Some("not-a-page-token"))
+        .unwrap_err();
+    let other_jql = world
+        .board_issues("3", Some("status in (1)"), Some(2), &[], Some(&token))
+        .unwrap_err();
+
+    assert_eq!(keys(&first), ["OPS-1", "OPS-2"]);
+    assert_eq!(first["isLast"], json!(false));
+    assert_eq!(keys(&second), ["OPS-3", "OPS-4"]);
+    assert_eq!(second["isLast"], json!(true));
+    assert!(second.get("nextPageToken").is_none());
+    assert_eq!(foreign.status, 400);
+    assert_eq!(other_jql.status, 400);
+}
+
+#[test]
+fn an_unknown_board_refuses_its_list_and_configuration_with_404() {
+    let mut world = World::mockup();
+
+    let list = world.board_issues("77", None, None, &[], None).unwrap_err();
+    let configuration = world.board_configuration("77").unwrap_err();
+
+    assert_eq!(list.status, 404);
+    assert_eq!(configuration.status, 404);
+}
+
+#[test]
+fn set_boards_lists_none_several_or_a_scrum_board_first() {
+    let mut world = World::mockup();
+
+    world.set_boards("CASE1", Vec::new());
+    let none = body(world.boards(Some("CASE1")));
+    world.set_boards(
+        "CASE1",
+        vec![
+            BoardDef::new(40, "Sprints", "scrum", &[("To Do", &["To Do"])]),
+            BoardDef::new(41, "Flow", "simple", &[("To Do", &["To Do"])]),
+        ],
+    );
+    let two = body(world.boards(Some("CASE1")));
+
+    assert_eq!(none["values"], json!([]));
+    assert_eq!(
+        two["values"],
+        json!([
+            {"id": 40, "name": "Sprints", "type": "scrum"},
+            {"id": 41, "name": "Flow", "type": "simple"},
+        ])
+    );
+    assert_eq!(
+        world.board_def(41).map(|board| board.kind),
+        Some("simple".to_owned())
+    );
+    assert_eq!(
+        world.board_sprints("41", None, None).unwrap_err().status,
+        400
+    );
+    assert!(world.board_sprints("40", None, None).is_ok());
+    assert_eq!(world.board_configuration("2").unwrap_err().status, 404);
+}
+
+#[test]
+fn a_set_board_holds_columns_with_several_statuses_or_none_and_its_sub_query() {
+    let mut world = World::mockup();
+    let mut board = BoardDef::new(
+        50,
+        "Mixed",
+        "kanban",
+        &[
+            ("Backlog", &[]),
+            ("Active", &["To Do", "In Progress"]),
+            ("Empty", &[]),
+        ],
+    );
+    board.sub_query = Some("labels != hidden".to_owned());
+    world.set_boards("OPS", vec![board]);
+
+    let configuration = body(world.board_configuration("50"));
+
+    let columns = configuration["columnConfig"]["columns"].as_array().unwrap();
+    assert_eq!(columns[0]["statuses"], json!([]));
+    assert_eq!(columns[1]["statuses"].as_array().unwrap().len(), 2);
+    assert_eq!(columns[2]["statuses"], json!([]));
+    assert_eq!(
+        configuration["subQuery"]["query"],
+        json!("labels != hidden")
+    );
+}
+
+#[test]
+fn the_board_list_ignores_the_sub_filter_as_jira_does_unless_the_jql_asks_it() {
+    let mut world = World::mockup();
+    let hidden = world.add_issue("OPS", "Task", "Hidden", "To Do", "Medium");
+    world.issue_mut(&hidden).unwrap().labels = vec!["hidden".to_owned()];
+    let mut board = BoardDef::new(3, "OPS board", "kanban", &[("To Do", &["To Do"])]);
+    board.sub_query = Some("labels != hidden".to_owned());
+    world.set_boards("OPS", vec![board]);
+    let statuses = statuses_clause(&world, "3", &["To Do"]);
+
+    let plain = board_list(&mut world, "3", &statuses, 100, None);
+    let asked = board_list(
+        &mut world,
+        "3",
+        &format!("{statuses} AND (labels != hidden)"),
+        100,
+        None,
+    );
+
+    assert_eq!(keys(&plain), ["OPS-1".to_owned(), hidden]);
+    assert_eq!(keys(&asked), ["OPS-1"]);
+}
+
+#[test]
+fn the_cap_scenario_ranks_ops_1250_issues_in_key_order() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "board-cap").unwrap();
+    fake.with_world(|world| {
+        let jql = statuses_clause(world, "3", &["To Do"]);
+        let listed = keys(&board_list(world, "3", &jql, 5_000, None));
+        assert_eq!(listed.len(), 1_250);
+        assert_eq!(listed[0], "OPS-1");
+        assert_eq!(listed[999], "OPS-1000");
+        assert_eq!(listed[1_249], "OPS-1250");
+    });
+}
+
+#[tokio::test]
+async fn the_port_reads_a_board_configuration_and_its_list() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "board-rank").unwrap();
+
+    let configuration = fake.board_configuration(2).await.unwrap();
+    let query = BoardIssueQuery {
+        board_id: 2,
+        status_ids: configuration.columns[1].status_ids.clone(),
+        sub_query: configuration.sub_query,
+    };
+    let page = fake.board_issues_page(&query, None).await.unwrap();
+
+    let listed: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(listed, ["CASE1-1", "CASE1-2", "CASE1-3"]);
+    assert_eq!(page.issues[0].fields.priority.as_ref().unwrap().name, "Low");
+    let calls: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|request| (request.call, request.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Call::BoardConfiguration, String::new()),
+            (Call::BoardIssues, query.jql()),
+        ]
     );
 }

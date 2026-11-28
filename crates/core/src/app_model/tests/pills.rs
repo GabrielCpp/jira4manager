@@ -55,6 +55,7 @@ pub(super) fn under(mut row: IssueRow, key: &str, summary: Option<&str>) -> Issu
         fields: summary.map(|summary| ParentFields {
             summary: summary.to_string(),
             status: None,
+            issuetype: None,
         }),
     });
     row
@@ -1056,6 +1057,7 @@ fn epic_of(mut row: IssueRow, key: &str, summary: &str, category: Option<&str>) 
                     key: key.to_string(),
                 }),
             }),
+            issuetype: None,
         }),
     });
     row

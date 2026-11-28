@@ -1,0 +1,141 @@
+{
+  "expand": "schema,names",
+  "issues": [
+    {
+      "expand": "operations,versionedRepresentations,editmeta,changelog,renderedFields",
+      "id": "10027",
+      "self": "https://acme-labs.atlassian.net/rest/agile/1.0/issue/10027",
+      "key": "OPS-1",
+      "fields": {
+        "summary": "j4m live board epic",
+        "issuetype": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/issuetype/10000",
+          "id": "10000",
+          "description": "Une collection de bugs, stories et tâches connexes.",
+          "iconUrl": "https://acme-labs.atlassian.net/images/icons/issuetypes/epic.svg",
+          "name": "Epic",
+          "subtask": false,
+          "hierarchyLevel": 1
+        },
+        "assignee": {
+          "accountId": "5b10a2844c20165700ede21g",
+          "emailAddress": "ana.ruiz@acme-labs.test",
+          "displayName": "Ana Ruiz",
+          "active": true
+        },
+        "priority": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/priority/3",
+          "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/medium_new.svg",
+          "name": "Medium",
+          "id": "3"
+        },
+        "status": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/status/10006",
+          "description": "",
+          "iconUrl": "https://acme-labs.atlassian.net/images/icons/statuses/generic.png",
+          "name": "Selected for Development",
+          "id": "10006",
+          "statusCategory": {
+            "self": "https://acme-labs.atlassian.net/rest/api/2/statuscategory/2",
+            "id": 2,
+            "key": "new",
+            "colorName": "blue-gray",
+            "name": "A faire"
+          }
+        },
+        "labels": [
+          "j4m-live",
+          "j4m-live-kanbanboard"
+        ]
+      }
+    },
+    {
+      "expand": "operations,versionedRepresentations,editmeta,changelog,renderedFields",
+      "id": "10028",
+      "self": "https://acme-labs.atlassian.net/rest/agile/1.0/issue/10028",
+      "key": "OPS-2",
+      "fields": {
+        "summary": "j4m live child kept",
+        "issuetype": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/issuetype/10005",
+          "id": "10005",
+          "description": "Une fonctionnalité exprimée sous la forme d'un objectif utilisateur.",
+          "iconUrl": "https://acme-labs.atlassian.net/rest/api/2/universal_avatar/view/type/issuetype/avatar/10300?size=medium",
+          "name": "Story",
+          "subtask": false,
+          "avatarId": 10300,
+          "hierarchyLevel": 0
+        },
+        "parent": {
+          "id": "10027",
+          "key": "OPS-1",
+          "self": "https://acme-labs.atlassian.net/rest/api/2/issue/10027",
+          "fields": {
+            "summary": "j4m live board epic",
+            "status": {
+              "self": "https://acme-labs.atlassian.net/rest/api/2/status/10006",
+              "description": "",
+              "iconUrl": "https://acme-labs.atlassian.net/images/icons/statuses/generic.png",
+              "name": "Selected for Development",
+              "id": "10006",
+              "statusCategory": {
+                "self": "https://acme-labs.atlassian.net/rest/api/2/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "A faire"
+              }
+            },
+            "priority": {
+              "self": "https://acme-labs.atlassian.net/rest/api/2/priority/3",
+              "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/medium_new.svg",
+              "name": "Medium",
+              "id": "3"
+            },
+            "issuetype": {
+              "self": "https://acme-labs.atlassian.net/rest/api/2/issuetype/10000",
+              "id": "10000",
+              "description": "Une collection de bugs, stories et tâches connexes.",
+              "iconUrl": "https://acme-labs.atlassian.net/images/icons/issuetypes/epic.svg",
+              "name": "Epic",
+              "subtask": false,
+              "hierarchyLevel": 1
+            }
+          }
+        },
+        "assignee": {
+          "accountId": "5b10a2844c20165700ede21g",
+          "emailAddress": "ana.ruiz@acme-labs.test",
+          "displayName": "Ana Ruiz",
+          "active": true
+        },
+        "priority": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/priority/3",
+          "iconUrl": "https://acme-labs.atlassian.net/images/icons/priorities/medium_new.svg",
+          "name": "Medium",
+          "id": "3"
+        },
+        "status": {
+          "self": "https://acme-labs.atlassian.net/rest/api/2/status/10006",
+          "description": "",
+          "iconUrl": "https://acme-labs.atlassian.net/images/icons/statuses/generic.png",
+          "name": "Selected for Development",
+          "id": "10006",
+          "statusCategory": {
+            "self": "https://acme-labs.atlassian.net/rest/api/2/statuscategory/2",
+            "id": 2,
+            "key": "new",
+            "colorName": "blue-gray",
+            "name": "A faire"
+          }
+        },
+        "labels": [
+          "j4m-live",
+          "j4m-live-kanbanboard"
+        ]
+      }
+    }
+  ],
+  "nextPageToken": "CokBY29tLnB5eGlzLmdyZWVuaG9wcGVyLmppcmE6Z2gtbGV4by1yYW5rJmN1c3RvbWZpZWxkXzEwMDE5Jk9SREVSX0FTQyVpc3N1ZUtleSZpc3N1ZUtleSZPUkRFUl9ERVNDI1N0cmluZyZNSHhwTURBd05qZzYlU3RyaW5nJlQxQlQlSW50Jk1nPT0QAhi9k6GBojQqAltd",
+  "isLast": false
+}

@@ -2,9 +2,9 @@ use async_trait::async_trait;
 
 use crate::error::JiraError;
 use crate::model::{
-    Board, CreateField, Created, IssueContent, IssueDetail, IssueEdit, IssueRow, IssueStatus,
-    IssueSummary, IssueType, Myself, NewIssue, Person, ProjectPage, SearchPage, SprintPage,
-    Transition, TypeStatuses,
+    Board, BoardConfiguration, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
+    IssueRow, IssueStatus, IssueSummary, IssueType, Myself, NewIssue, Person, ProjectPage,
+    SearchPage, SprintPage, Transition, TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
@@ -38,6 +38,39 @@ pub const CANDIDATE_FIELDS: [&str; 6] = [
 ];
 
 pub const MEMBERSHIP_FIELDS: [&str; 3] = ["parent", "status", "updated"];
+
+pub const CARD_FIELDS: [&str; 7] = [
+    "summary",
+    "status",
+    "issuetype",
+    "priority",
+    "assignee",
+    "parent",
+    "labels",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardIssueQuery {
+    pub board_id: u64,
+    pub status_ids: Vec<String>,
+    pub sub_query: Option<String>,
+}
+
+impl BoardIssueQuery {
+    #[must_use]
+    pub fn jql(&self) -> String {
+        let statuses = format!("status in ({})", self.status_ids.join(", "));
+        match self
+            .sub_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|sub| !sub.is_empty())
+        {
+            Some(sub) => format!("{statuses} AND ({sub})"),
+            None => statuses,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignableIn<'a> {
@@ -163,6 +196,12 @@ pub trait JiraApi: Send + Sync {
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
     async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError>;
     async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError>;
+    async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError>;
+    async fn board_issues_page(
+        &self,
+        query: &BoardIssueQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError>;
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError>;
     async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError>;
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError>;
@@ -203,6 +242,49 @@ mod tests {
             query(Scope::DoneRecent).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
         );
+    }
+
+    fn board(statuses: &[&str], sub_query: Option<&str>) -> BoardIssueQuery {
+        BoardIssueQuery {
+            board_id: 2,
+            status_ids: statuses.iter().map(|id| (*id).to_owned()).collect(),
+            sub_query: sub_query.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_board_list_asks_the_visible_statuses_in_column_order_and_nothing_else() {
+        assert_eq!(
+            board(&["10003", "3", "10004"], None).jql(),
+            "status in (10003, 3, 10004)"
+        );
+    }
+
+    #[test]
+    fn a_sub_query_is_added_in_brackets_so_its_own_or_stays_inside() {
+        assert_eq!(
+            board(
+                &["10006"],
+                Some("fixVersion in unreleasedVersions() OR fixVersion is EMPTY")
+            )
+            .jql(),
+            "status in (10006) AND (fixVersion in unreleasedVersions() OR fixVersion is EMPTY)"
+        );
+    }
+
+    #[test]
+    fn an_empty_sub_query_adds_nothing() {
+        assert_eq!(board(&["1"], Some("")).jql(), "status in (1)");
+        assert_eq!(board(&["1"], Some("   ")).jql(), "status in (1)");
+    }
+
+    #[test]
+    fn a_card_asks_for_the_row_fields_without_the_change_time() {
+        let without_updated: Vec<&str> = ROW_FIELDS
+            .into_iter()
+            .filter(|field| *field != "updated")
+            .collect();
+        assert_eq!(CARD_FIELDS.to_vec(), without_updated);
     }
 
     #[test]

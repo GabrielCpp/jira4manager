@@ -158,15 +158,38 @@ fn parse_filters(tokens: &[Token]) -> Result<Vec<Filter>, JqlError> {
     let mut filters = Vec::new();
     let mut at = 0;
     loop {
-        let (filter, used) = parse_filter(&tokens[at..])?;
-        filters.push(filter);
-        at += used;
+        if tokens.get(at) == Some(&Token::Op("(")) {
+            let end = closing(tokens, at)?;
+            filters.extend(parse_filters(&tokens[at + 1..end])?);
+            at = end + 1;
+        } else {
+            let (filter, used) = parse_filter(&tokens[at..])?;
+            filters.push(filter);
+            at += used;
+        }
         match tokens.get(at) {
             None => return Ok(filters),
             Some(token) if is_word(token, "and") => at += 1,
             Some(_) => return Err(invalid("Expected 'AND' or 'ORDER BY'.")),
         }
     }
+}
+
+fn closing(tokens: &[Token], open: usize) -> Result<usize, JqlError> {
+    let mut depth = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(open) {
+        match token {
+            Token::Op("(") => depth += 1,
+            Token::Op(")") => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(at);
+                }
+            }
+            Token::Word(_) | Token::Quoted(_) | Token::Op(_) => {}
+        }
+    }
+    Err(invalid("Expected ')'."))
 }
 
 fn parse_filter(tokens: &[Token]) -> Result<(Filter, usize), JqlError> {

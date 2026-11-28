@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{EditField, IssueDetail, ParentRef, Status, parse_jira_time};
+use jira_api::{EditField, IssueDetail, IssueType, ParentRef, Status, parse_jira_time};
 use serde_json::Value;
 
 use super::content::{Content, ContentEditor, EndedContent};
@@ -67,6 +67,7 @@ pub struct Loaded {
     pub title_editable: bool,
     pub editmeta: Vec<EditField>,
     pub parent: Option<ParentRef>,
+    pub issue_type: Option<IssueType>,
 }
 
 impl Loaded {
@@ -96,6 +97,7 @@ impl Loaded {
             screen,
             title_editable: on_screen("summary").is_some(),
             editmeta: detail.editmeta.fields.clone(),
+            issue_type: detail.fields.values.get("issuetype").and_then(read_as),
             parent: detail
                 .fields
                 .values
@@ -192,6 +194,14 @@ impl Pane {
     #[must_use]
     pub fn is_epic(&self) -> bool {
         matches!(&self.read, ReadState::Done(loaded) if loaded.is_epic())
+    }
+
+    #[must_use]
+    pub fn issue_type(&self) -> Option<&IssueType> {
+        match &self.read {
+            ReadState::Done(loaded) => loaded.issue_type.as_ref(),
+            _ => None,
+        }
     }
 
     #[must_use]

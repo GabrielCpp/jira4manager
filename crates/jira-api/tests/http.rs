@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    AllowedValue, AssignableIn, Credentials, EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit,
-    IssueQuery, JiraApi, JiraError, LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope,
-    Site, Token, client_resolving_with, default_client,
+    AllowedValue, AssignableIn, BoardColumn, BoardIssueQuery, Credentials, EPIC_ROW_FIELDS,
+    FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
+    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, Site, Token, client_resolving_with,
+    default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -2675,4 +2676,202 @@ async fn each_epics_view_search_posts_its_query_and_fields_and_passes_the_token(
         jira.search_page(&query, None).await.unwrap();
         jira.search_page(&query, Some("next-1")).await.unwrap();
     }
+}
+
+fn column(name: &str, status_ids: &[&str]) -> BoardColumn {
+    BoardColumn {
+        name: name.to_owned(),
+        status_ids: status_ids.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
+#[tokio::test]
+async fn board_configuration_reads_the_captured_columns_and_sub_query() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/3/configuration"))
+        .and(header("authorization", basic().as_str()))
+        .respond_with(json_answer("configuration/board-configuration.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let configuration = client_for(&server).board_configuration(3).await.unwrap();
+
+    assert_eq!(
+        configuration.columns,
+        vec![
+            column("Backlog", &[]),
+            column("Backlog", &["10008"]),
+            column("Selected for Development", &["10006"]),
+            column("In Progress", &["3"]),
+            column("Done", &["10007"]),
+        ]
+    );
+    assert_eq!(
+        configuration.sub_query.as_deref(),
+        Some("fixVersion in unreleasedVersions() OR fixVersion is EMPTY")
+    );
+}
+
+#[tokio::test]
+async fn board_configuration_without_columns_or_sub_query_reads_as_none() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/9/configuration"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 9,
+            "columnConfig": {"columns": [{"name": "To Do"}]},
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/10/configuration"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 10})))
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let bare = jira.board_configuration(9).await.unwrap();
+    let empty = jira.board_configuration(10).await.unwrap();
+
+    assert_eq!(bare.columns, vec![column("To Do", &[])]);
+    assert_eq!(bare.sub_query, None);
+    assert_eq!(empty.columns, vec![]);
+}
+
+#[tokio::test]
+async fn an_unknown_board_configuration_is_a_404_status() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/404/configuration"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "errorMessages": ["Board does not exist or you do not have permission to see it."],
+            "errors": {},
+        })))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .board_configuration(404)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.status_code(), Some(404));
+}
+
+fn board_query(sub_query: Option<&str>) -> BoardIssueQuery {
+    BoardIssueQuery {
+        board_id: 3,
+        status_ids: vec!["10008".to_owned(), "10006".to_owned()],
+        sub_query: sub_query.map(str::to_owned),
+    }
+}
+
+#[tokio::test]
+async fn the_board_list_asks_the_jql_card_fields_and_page_size_and_sends_the_token_back() {
+    let server = MockServer::start().await;
+    let jql = "status in (10008, 10006) AND (fixVersion is EMPTY)";
+    let fields = "summary,status,issuetype,priority,assignee,parent,labels";
+    let first_page = fixture("issues/board-issues-page.json");
+    let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/board/3/issue"))
+        .and(query_param("jql", jql))
+        .and(query_param("fields", fields))
+        .and(query_param("maxResults", "100"))
+        .and(query_param("nextPageToken", token.as_str()))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/board/3/issue"))
+        .and(query_param("jql", jql))
+        .and(query_param("fields", fields))
+        .and(query_param("maxResults", "100"))
+        .respond_with(json_answer("issues/board-issues-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+    let query = board_query(Some("fixVersion is EMPTY"));
+
+    let first = jira.board_issues_page(&query, None).await.unwrap();
+    jira.board_issues_page(&query, first.next_page_token.as_deref())
+        .await
+        .unwrap();
+
+    assert!(first.continues());
+    let keys: Vec<&str> = first.issues.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["OPS-1", "OPS-2"]);
+}
+
+#[tokio::test]
+async fn a_captured_board_list_gives_each_parent_with_its_type_level() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/board/3/issue"))
+        .respond_with(json_answer("issues/board-issues.json"))
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .board_issues_page(&board_query(None), None)
+        .await
+        .unwrap();
+
+    let levels: Vec<(&str, Option<i32>, Option<i32>)> = page
+        .issues
+        .iter()
+        .map(|row| {
+            let own = row
+                .fields
+                .issuetype
+                .as_ref()
+                .and_then(|kind| kind.hierarchy_level);
+            let parent = row
+                .fields
+                .parent
+                .as_ref()
+                .and_then(|parent| parent.fields.as_ref())
+                .and_then(|fields| fields.issuetype.as_ref())
+                .and_then(|kind| kind.hierarchy_level);
+            (row.key.as_str(), own, parent)
+        })
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("CASE1-1", Some(1), None),
+            ("CASE1-2", Some(0), None),
+            ("CASE1-3", Some(0), Some(1)),
+            ("CASE1-4", Some(0), None),
+            ("CASE1-5", Some(0), Some(1)),
+            ("CASE1-6", Some(0), None),
+            ("CASE1-7", Some(-1), Some(0)),
+        ]
+    );
+    assert!(!page.continues());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_429_on_a_board_read_is_sent_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let configuration = jira.board_configuration(3).await.unwrap_err();
+    let page = jira
+        .board_issues_page(&board_query(None), None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(configuration, JiraError::rate_limited(Some(2)));
+    assert_eq!(page, JiraError::rate_limited(Some(2)));
+    assert_eq!(count(&server).await, 2);
 }

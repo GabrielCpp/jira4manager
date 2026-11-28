@@ -987,3 +987,42 @@ async fn the_epic_and_issue_row_reads_over_http_are_recorded_apart_from_the_othe
     let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
     assert_eq!(calls, [Call::ReadRow, Call::ReadRow]);
 }
+
+#[tokio::test]
+async fn the_board_configuration_and_board_list_routes_answer_over_http() {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "board-rank").unwrap();
+    let (status, config) = send(&app, "GET", "/rest/agile/1.0/board/2/configuration", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let to_do = config["columnConfig"]["columns"][1]["statuses"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let uri = format!(
+        "/rest/software/1.0/board/2/issue?jql=status%20in%20({to_do})&fields=summary,status&maxResults=2"
+    );
+
+    let (status, first) = send(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["issues"][0]["key"], json!("CASE1-1"));
+    assert_eq!(first["issues"][1]["key"], json!("CASE1-2"));
+    assert_eq!(first["isLast"], json!(false));
+    assert!(first["issues"][0]["fields"].get("priority").is_none());
+    let token = first["nextPageToken"].as_str().unwrap();
+    let (status, second) = send(&app, "GET", &format!("{uri}&nextPageToken={token}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["issues"][0]["key"], json!("CASE1-3"));
+    assert_eq!(second["isLast"], json!(true));
+    let (status, _) = send(&app, "GET", "/rest/software/1.0/board/99/issue", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let calls: Vec<Call> = fake.requests().into_iter().map(|r| r.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::BoardConfiguration,
+            Call::BoardIssues,
+            Call::BoardIssues,
+            Call::BoardIssues,
+        ]
+    );
+}

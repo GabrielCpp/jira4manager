@@ -89,6 +89,13 @@ fn number(query: &[(String, String)], name: &str) -> Option<u32> {
     param(query, name).and_then(|v| v.parse().ok())
 }
 
+fn listed_fields(query: &[(String, String)]) -> Vec<String> {
+    param(query, "fields").map_or_else(
+        || vec!["*navigable".to_owned()],
+        |list| list.split(',').map(str::to_owned).collect(),
+    )
+}
+
 fn project_search_shape_ok(query: &[(String, String)]) -> bool {
     let known = ["startAt", "maxResults", "orderBy"];
     query.iter().all(|(key, _)| known.contains(&key.as_str()))
@@ -424,8 +431,10 @@ async fn route(
             .await
         }
         ("GET", ["rest", "agile", "1.0", "board", id, "configuration"]) => {
-            fake.run(None, id, "", false, |w| w.board_configuration(id))
-                .await
+            fake.run(Some(Call::BoardConfiguration), id, "", false, |w| {
+                w.board_configuration(id)
+            })
+            .await
         }
         ("GET", ["rest", "agile", "1.0", "board", id, "sprint"]) => {
             fake.run(Some(Call::Sprints), id, raw_query, false, |w| {
@@ -433,11 +442,28 @@ async fn route(
             })
             .await
         }
+        ("GET", ["rest", "software", "1.0", "board", id, "issue"]) => {
+            let fields = listed_fields(query);
+            let jql = param(query, "jql");
+            fake.run(
+                Some(Call::BoardIssues),
+                id,
+                jql.unwrap_or_default(),
+                false,
+                |w| {
+                    w.board_issues(
+                        id,
+                        jql,
+                        number(query, "maxResults"),
+                        &fields,
+                        param(query, "nextPageToken"),
+                    )
+                },
+            )
+            .await
+        }
         ("GET", ["rest", "software", "1.0", "sprint", id, "issue"]) => {
-            let fields = param(query, "fields").map_or_else(
-                || vec!["*navigable".to_owned()],
-                |list| list.split(',').map(str::to_owned).collect(),
-            );
+            let fields = listed_fields(query);
             fake.run(Some(Call::SprintIssues), id, raw_query, false, |w| {
                 w.sprint_issues(
                     id,

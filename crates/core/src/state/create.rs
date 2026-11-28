@@ -1034,6 +1034,7 @@ impl CreateDialog {
                         fields: Some(ParentFields {
                             summary: pick.summary().to_owned(),
                             status: None,
+                            issuetype: None,
                         }),
                     });
                 }

@@ -1,0 +1,68 @@
+{
+  "id": 3,
+  "name": "OPS board",
+  "type": "kanban",
+  "self": "https://acme-labs.atlassian.net/rest/agile/1.0/board/3/configuration",
+  "location": {
+    "type": "project",
+    "key": "OPS",
+    "id": "10002",
+    "self": "https://acme-labs.atlassian.net/rest/api/2/project/10002",
+    "name": "Operations"
+  },
+  "filter": {
+    "id": "10002",
+    "self": "https://acme-labs.atlassian.net/rest/api/2/filter/10002"
+  },
+  "subQuery": {
+    "query": "fixVersion in unreleasedVersions() OR fixVersion is EMPTY"
+  },
+  "columnConfig": {
+    "columns": [
+      {
+        "name": "Backlog",
+        "statuses": []
+      },
+      {
+        "name": "Backlog",
+        "statuses": [
+          {
+            "id": "10008",
+            "self": "https://acme-labs.atlassian.net/rest/api/2/status/10008"
+          }
+        ]
+      },
+      {
+        "name": "Selected for Development",
+        "statuses": [
+          {
+            "id": "10006",
+            "self": "https://acme-labs.atlassian.net/rest/api/2/status/10006"
+          }
+        ]
+      },
+      {
+        "name": "In Progress",
+        "statuses": [
+          {
+            "id": "3",
+            "self": "https://acme-labs.atlassian.net/rest/api/2/status/3"
+          }
+        ]
+      },
+      {
+        "name": "Done",
+        "statuses": [
+          {
+            "id": "10007",
+            "self": "https://acme-labs.atlassian.net/rest/api/2/status/10007"
+          }
+        ]
+      }
+    ],
+    "constraintType": "issueCount"
+  },
+  "ranking": {
+    "rankCustomFieldId": 10019
+  }
+}
