@@ -27,7 +27,7 @@ A call marked UNCONFIRMED rests on a fact no official page states. The first sto
 | --- | --- | --- |
 | Sign in, and each launch | `GET /rest/api/3/myself` | The user's `accountId` and display name for the sidebar footer and the confirmation. A 401 or 403 means rejected credentials. |
 | After sign-in | `GET /rest/api/3/project/search?startAt=0&maxResults=100&orderBy=name` | The sidebar's projects: `key`, `name`, `id`, `style` and `simplified`. The app pages until `isLast`. |
-| First Labels picker of the session | `GET /rest/api/3/label?startAt=0&maxResults=1000` | The site's labels for the label field. Typing narrows them with `query`. |
+| First Labels picker of the session | `GET /rest/api/3/label?startAt=0&maxResults=1000` | The site's labels for the label field. The app pages through every label once per session, sends no `query`, and narrows them locally as the manager types. |
 
 ## Project configuration
 
@@ -66,10 +66,11 @@ The filter bar sends no request. Picker values and counts come from the loaded r
 | --- | --- | --- |
 | Open an issue | `GET /rest/api/3/issue/{key}?fields=*all&expand=names,schema,editmeta` | The values of every field, each field's display name and schema, and the edit screen's fields with their `allowedValues` and `operations`. This one call draws the title, description, paragraph fields and the properties column. |
 | Open an epic | `POST /rest/api/3/search/jql` with `jql: parent = KEY ORDER BY status` and the row fields | The Child issues section and its progress bar. |
+| Open an issue, beside the issue read | `GET /rest/api/3/issue/{key}/comment?orderBy=created&startAt=<n>&maxResults=100`, paged until `startAt + maxResults >= total` | The Comments section: each comment's `author`, `created`, `updated` and ADF `body`. The pane draws without waiting for it. |
 | Status picker opens, or S | `GET /rest/api/3/issue/{key}/transitions?expand=transitions.fields` | The statuses the workflow allows from here, and each transition's required screen fields. |
 | Assignee picker, typing | `GET /rest/api/3/user/assignable/search?issueKey={key}&query=<text>&maxResults=50` | People who can be assigned this issue. |
 | Other user field picker, typing | `GET /rest/api/3/user/search?query=<text>&maxResults=50` | People on the site. Jira can still refuse one when the field is limited to some groups. |
-| Labels picker, typing | `GET /rest/api/3/label?query=<text>&maxResults=50` | Matching labels. A new string becomes a new label when saved. UNCONFIRMED: implicit creation and the no-spaces rule. |
+| Labels picker, typing | none | The labels the session read, narrowed locally by a case-insensitive substring. A new string becomes a new label when saved. UNCONFIRMED: implicit creation and the no-spaces rule. |
 | Select, multi-select, priority, components, versions | none | The options come from `allowedValues` in the issue's `editmeta`. |
 | Epic picker, once per open | `POST /rest/api/3/search/jql` with `jql: project = {key} AND issuetype in (<epic type ids>) AND statusCategory != Done ORDER BY key ASC`, paged. When the project open could not read the issue types, `GET /rest/api/3/issue/createmeta/{key}/issuetypes` comes first. | The project's open epics. Typing narrows them locally. |
 | Sprint picker, once per open | `GET /rest/agile/1.0/board?projectKeyOrId={key}`, then `GET /rest/agile/1.0/board/{boardId}/sprint?state=active,future&startAt=<n>` for the first board when it is scrum, paged until `isLast` | The sprints the issue can move to. Typing narrows them locally. |
@@ -86,6 +87,13 @@ Writes from the detail pane:
 | Pick a sprint | `POST /rest/agile/1.0/sprint/{sprintId}/issue` with `issues: [key]`, or `POST /rest/agile/1.0/backlog/issue` for Backlog. |
 | Add existing child, remove a child | `PUT /rest/api/3/issue/{childKey}` setting or clearing `parent`, one call per child. |
 | After any write | `GET /rest/api/3/issue/{key}?fields=<the changed field>,updated` | Confirms the value Jira kept and the new `updated` time. |
+
+## Command palette
+
+| When | Request | What it gives |
+| --- | --- | --- |
+| Commands, and Go to issue on loaded issues | none | The palette lists registered commands and searches the issues the current view already loaded. |
+| Go to issue, a complete key that matches no loaded issue | `GET /rest/api/3/issue/{key}?fields=<row fields>,project` | The issue and its project. A 404 means no issue the user can browse under that key. |
 
 ## Create dialog
 
