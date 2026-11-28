@@ -969,6 +969,9 @@ pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> 
         .accessibility_id(SharedString::from(id.to_owned()))
         .role(role)
         .aria_label(SharedString::from(label.to_owned()))
+        .when(role == Role::Label, |element| {
+            element.aria_value(SharedString::from(label.to_owned()))
+        })
 }
 
 #[must_use]
