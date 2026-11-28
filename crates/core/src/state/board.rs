@@ -172,11 +172,11 @@ mod tests {
         let mut list = IssueList::default();
         let _ = list.append_rows(rows, None::<()>, 0);
         BoardCards {
-            line: BoardLine {
+            line: BoardLine::of(&Board {
                 id: 1,
                 name: "Board".to_owned(),
-                kind: BoardKind::parse(kind).unwrap(),
-            },
+                kind: kind.to_owned(),
+            }),
             columns: visible_columns(columns),
             list,
             capped: false,
