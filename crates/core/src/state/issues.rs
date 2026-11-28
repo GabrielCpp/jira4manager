@@ -491,6 +491,11 @@ mod tests {
     use jira_api::{IssueQuery, Scope};
 
     use super::*;
+    use crate::test_rows::{row_with, status};
+
+    fn row(key: &str, summary: &str) -> IssueRow {
+        row_with(key, summary, "To Do")
+    }
 
     #[test]
     fn a_sprint_value_keeps_every_sprint_id_and_none_for_a_cleared_one() {
@@ -504,11 +509,6 @@ mod tests {
             RowValue::sprints(&serde_json::Value::Null),
             RowValue::Sprints(Vec::new())
         );
-    }
-    use crate::test_rows::{row_with, status};
-
-    fn row(key: &str, summary: &str) -> IssueRow {
-        row_with(key, summary, "To Do")
     }
 
     fn next() -> PageRequest {
