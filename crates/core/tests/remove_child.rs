@@ -245,10 +245,7 @@ fn the_issues_row_loses_its_chip_at_the_click_and_stays_so_after_a_relaunch() {
 
     let relaunched = harness.relaunch();
     relaunched.settle();
-    show(&relaunched, ViewKind::Epics);
-    relaunched.settle();
-    choose_epic(&relaunched, &records.pair);
-    relaunched.settle();
+    open_from_issues(&relaunched, &records.pair);
     assert_eq!(child_keys(&relaunched), std::slice::from_ref(&stays));
     assert_eq!(progress(&relaunched, &records.pair), counted(0, 0, 1));
     assert_eq!(parent_of(&fake, &gone), None);
