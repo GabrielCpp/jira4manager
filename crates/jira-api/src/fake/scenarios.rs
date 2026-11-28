@@ -1,10 +1,11 @@
 use serde_json::{Value, json};
 
 use super::world::{
-    LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id, generated_project,
-    plain_document,
+    FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id,
+    generated_project, plain_document,
 };
 use super::{BoardDef, Call, FakeJira, descriptions};
+use crate::time::civil_from_days;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
@@ -74,6 +75,11 @@ pub const CASE_BOARD_SCRUM_COLUMNS: [(&str, &[&str]); 4] = [
 pub struct SprintMix {
     pub epic: String,
     pub keys: Vec<String>,
+}
+
+#[must_use]
+pub fn fake_year() -> i64 {
+    civil_from_days(FAKE_EPOCH.div_euclid(86_400)).0
 }
 
 #[must_use]
@@ -156,17 +162,17 @@ pub fn sprint_mix(fake: &FakeJira, end: Option<&str>) -> SprintMix {
 #[must_use]
 pub fn sprint_mix_world() -> (FakeJira, SprintMix) {
     let fake = FakeJira::mockup_world();
-    let mix = sprint_mix(&fake, Some(&utc_noon(2026, 11, 28)));
+    let mix = sprint_mix(&fake, Some(&utc_noon(fake_year(), 11, 28)));
     (fake, mix)
 }
 
 pub fn close_first_sprint(fake: &FakeJira) {
-    set_sprint(fake, 14, "closed", Some(&utc_noon(2026, 11, 28)));
+    set_sprint(fake, 14, "closed", Some(&utc_noon(fake_year(), 11, 28)));
 }
 
 pub fn start_second_sprint(fake: &FakeJira) -> String {
     close_first_sprint(fake);
-    set_sprint(fake, 15, "active", Some(&utc_noon(2026, 12, 12)));
+    set_sprint(fake, 15, "active", Some(&utc_noon(fake_year(), 12, 12)));
     let key = add_issue(fake, "CASE", "Task", "Next sprint", "Done");
     in_sprint(fake, &key, 15);
     key

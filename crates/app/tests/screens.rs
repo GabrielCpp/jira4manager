@@ -910,7 +910,10 @@ fn board_world(fake: &FakeJira, state: &str) {
         "board-capped" => scenarios::board_cap(fake),
         "board-empty" | "board-sprint-empty" => {}
         "board-sprint" => {
-            scenarios::sprint_mix(fake, Some(&scenarios::utc_noon(2026, 11, 28)));
+            scenarios::sprint_mix(
+                fake,
+                Some(&scenarios::utc_noon(scenarios::fake_year(), 11, 28)),
+            );
         }
         "board-no-sprint" => scenarios::set_sprint(fake, 14, "closed", None),
         "board-no-board" => set_boards(fake, "CASE1", Vec::new()),

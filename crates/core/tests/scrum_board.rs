@@ -15,9 +15,9 @@ use j4m_core::test_support::{
 };
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
-    SprintMix, add_issue, board_rank, close_first_sprint, in_sprint, set_boards, set_sprint,
-    sprint_cap, sprint_mix, sprint_mix_world as mix_world, sprint_unmapped, start_second_sprint,
-    utc_noon,
+    SprintMix, add_issue, board_rank, close_first_sprint, fake_year, in_sprint, set_boards,
+    set_sprint, sprint_cap, sprint_mix, sprint_mix_world as mix_world, sprint_unmapped,
+    start_second_sprint, utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::property::{done, pick};
@@ -129,12 +129,11 @@ fn opening_refreshing_and_retrying_a_scrum_board_sends_only_its_reads() {
 
 #[test]
 fn the_line_names_another_year_and_drops_the_date_a_sprint_does_not_have() {
-    let next_year = utc_noon(2027, 12, 11);
+    let year = fake_year() + 1;
+    let next_year = utc_noon(year, 12, 11);
+    let dated = format!("{PLAIN_LINE} \u{b7} Sprint 14, ends Dec 11, {year}");
     let cases = [
-        (
-            Some(next_year.as_str()),
-            "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Dec 11, 2027",
-        ),
+        (Some(next_year.as_str()), dated.as_str()),
         (None, "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14"),
     ];
     for (end, expected) in cases {
@@ -199,7 +198,7 @@ fn an_unmapped_status_makes_no_card_and_no_column() {
 #[test]
 fn the_first_of_two_active_sprints_is_the_only_one_read() {
     let (fake, mix) = mix_world();
-    set_sprint(&fake, 15, "active", Some(&utc_noon(2026, 12, 12)));
+    set_sprint(&fake, 15, "active", Some(&utc_noon(fake_year(), 12, 12)));
 
     let harness = open_case(&fake);
 
@@ -538,7 +537,7 @@ fn a_refresh_crosses_between_an_active_sprint_and_none_in_both_directions() {
     assert_eq!(board_content(&harness), BoardContent::NoSprint);
     assert_eq!(board_line(&harness).as_deref(), Some(PLAIN_LINE));
 
-    set_sprint(&fake, 14, "active", Some(&utc_noon(2026, 11, 28)));
+    set_sprint(&fake, 14, "active", Some(&utc_noon(fake_year(), 11, 28)));
     refresh_done(&harness);
 
     assert_eq!(drawn_columns(&harness), mix_columns(&mix));

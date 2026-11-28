@@ -4,7 +4,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
-    SprintMix, add_issue, close_first_sprint, in_sprint, set_sprint, sprint_cap,
+    SprintMix, add_issue, close_first_sprint, fake_year, in_sprint, set_sprint, sprint_cap,
     sprint_mix_world as mix_world, start_second_sprint, utc_noon,
 };
 use jira_api::fake::{Call, FakeJira};
@@ -409,7 +409,7 @@ fn a_refresh_swaps_the_board_for_the_no_sprint_view_and_back(cx: &mut TestAppCon
 
     assert_no_sprint(&mut ui);
 
-    set_sprint(&fake, 14, "active", Some(&utc_noon(2026, 11, 28)));
+    set_sprint(&fake, 14, "active", Some(&utc_noon(fake_year(), 11, 28)));
     refresh(&mut ui);
 
     none(ui.find("board-no-sprint"));
