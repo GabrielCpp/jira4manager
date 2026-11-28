@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::copy;
 use crate::snapshot::ViewKind;
+use crate::state::board::BoardKind;
 use crate::state::detail::PARENT_ID;
 use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
@@ -60,12 +61,6 @@ pub enum Load<T> {
     Reading,
     Ready(T),
     Failed(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoardKind {
-    Scrum,
-    Kanban,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -636,6 +631,7 @@ impl CreateDialog {
             BoardKind::Kanban => self
                 .landing_status()
                 .map(|status| copy::landing_starts(&self.project_key, &status.name)),
+            BoardKind::Simple => None,
         }
     }
 
@@ -1118,11 +1114,7 @@ fn is_epic_name(field: &CreateField) -> bool {
 }
 
 pub fn board_kind(boards: &[jira_api::Board]) -> Option<BoardKind> {
-    match boards.first()?.kind.as_str() {
-        "scrum" => Some(BoardKind::Scrum),
-        "kanban" => Some(BoardKind::Kanban),
-        _ => None,
-    }
+    BoardKind::parse(&boards.first()?.kind)
 }
 
 #[cfg(test)]

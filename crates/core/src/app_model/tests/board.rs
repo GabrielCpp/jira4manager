@@ -1,11 +1,11 @@
-use jira_api::JiraError;
+use jira_api::{BoardColumn, JiraError};
 
 use super::{failure_line, main, model, row, select, send, server_error, sign_in};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::snapshot::{
     BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, Screen, ViewKind,
 };
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, ColumnDef};
+use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult};
 use crate::state::issues::IssueList;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
@@ -42,10 +42,7 @@ fn cards(id: u64, keys: &[&str]) -> BoardResult {
     let mut list = IssueList::default();
     let rows = keys.iter().map(|key| row(key, "To Do")).collect();
     let _ = list.append_rows(rows, None::<()>, 0);
-    let column = |name: &str| ColumnDef {
-        name: name.to_owned(),
-        status_ids: vec![name.to_owned()],
-    };
+    let column = |name: &str| BoardColumn::new(name, &[name]);
     BoardResult::Cards(BoardCards {
         line: line(id, BoardKind::Kanban),
         columns: vec![column("To Do"), column("Done")],

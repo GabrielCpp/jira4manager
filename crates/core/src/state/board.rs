@@ -15,11 +15,12 @@ pub enum BoardKind {
 
 impl BoardKind {
     #[must_use]
-    pub fn of(reported: &str) -> Self {
+    pub fn parse(reported: &str) -> Option<Self> {
         match reported {
-            "scrum" => Self::Scrum,
-            "simple" => Self::Simple,
-            _ => Self::Kanban,
+            "scrum" => Some(Self::Scrum),
+            "simple" => Some(Self::Simple),
+            "kanban" => Some(Self::Kanban),
+            _ => None,
         }
     }
 
@@ -47,43 +48,34 @@ impl BoardLine {
         Self {
             id: board.id,
             name: board.name.clone(),
-            kind: BoardKind::of(&board.kind),
+            kind: BoardKind::parse(&board.kind).unwrap_or(BoardKind::Kanban),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColumnDef {
-    pub name: String,
-    pub status_ids: Vec<String>,
-}
-
 #[must_use]
-pub fn visible_columns(configured: &[BoardColumn]) -> Vec<ColumnDef> {
+pub fn visible_columns(configured: &[BoardColumn]) -> Vec<BoardColumn> {
     let backlog = configured.iter().position(|column| column.name == BACKLOG);
     configured
         .iter()
         .enumerate()
         .filter(|(at, _)| Some(*at) != backlog)
-        .map(|(_, column)| ColumnDef {
-            name: column.name.clone(),
-            status_ids: column.status_ids.clone(),
-        })
+        .map(|(_, column)| column.clone())
         .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCards {
     pub line: BoardLine,
-    pub columns: Vec<ColumnDef>,
+    pub columns: Vec<BoardColumn>,
     pub list: IssueList,
     pub capped: bool,
 }
 
 impl BoardCards {
     #[must_use]
-    pub fn columns(&self) -> Vec<(&ColumnDef, Vec<&IssueRow>)> {
-        let mut columns: Vec<(&ColumnDef, Vec<&IssueRow>)> = self
+    pub fn columns(&self) -> Vec<(&BoardColumn, Vec<&IssueRow>)> {
+        let mut columns: Vec<(&BoardColumn, Vec<&IssueRow>)> = self
             .columns
             .iter()
             .map(|column| (column, Vec::new()))
@@ -160,7 +152,7 @@ mod tests {
     use super::*;
     use crate::test_rows::{row_with, status};
 
-    fn names(columns: &[ColumnDef]) -> Vec<&str> {
+    fn names(columns: &[BoardColumn]) -> Vec<&str> {
         columns.iter().map(|column| column.name.as_str()).collect()
     }
 
@@ -183,7 +175,7 @@ mod tests {
             line: BoardLine {
                 id: 1,
                 name: "Board".to_owned(),
-                kind: BoardKind::of(kind),
+                kind: BoardKind::parse(kind).unwrap(),
             },
             columns: visible_columns(columns),
             list,
@@ -369,7 +361,12 @@ mod tests {
             ("kanban", BoardKind::Kanban),
             ("", BoardKind::Kanban),
         ] {
-            assert_eq!(BoardKind::of(reported), kind, "{reported}");
+            let board = Board {
+                id: 1,
+                name: "Board".to_owned(),
+                kind: reported.to_owned(),
+            };
+            assert_eq!(BoardLine::of(&board).kind, kind, "{reported}");
         }
     }
 }

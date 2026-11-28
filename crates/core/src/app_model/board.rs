@@ -259,7 +259,7 @@ impl AppModel {
             .into_iter()
             .map(|(column, rows)| ColumnView {
                 name: column.name.clone(),
-                count: copy::card_count(rows.len()),
+                count: copy::grouped(rows.len()),
                 cards: rows.into_iter().map(|row| self.card_view(row)).collect(),
             })
             .collect();

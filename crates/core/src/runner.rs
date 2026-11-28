@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, BoardIssueQuery, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail,
+    AssignableIn, Board, BoardIssueQuery, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail,
     IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS,
     Scope, SearchPage, Sprint,
 };
@@ -1209,7 +1209,9 @@ impl Executor {
             PickWhat::Sprints { project } => {
                 let read = || api.project_boards(&project);
                 let boards = self.with_wait(Backoff::Growing, read).await?;
-                let Some(board) = boards.first().filter(|board| board.kind == "scrum") else {
+                let scrum =
+                    |board: &&Board| BoardKind::parse(&board.kind) == Some(BoardKind::Scrum);
+                let Some(board) = boards.first().filter(scrum) else {
                     return Ok(PickAnswer::NoBoard);
                 };
                 return match self.all_sprints(api, board.id).await {

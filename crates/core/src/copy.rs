@@ -321,15 +321,6 @@ pub fn board_line(name: &str, scrum: bool) -> String {
 }
 
 #[must_use]
-pub fn card_count(count: usize) -> String {
-    if count < 1000 {
-        count.to_string()
-    } else {
-        format!("{},{:03}", count / 1000, count % 1000)
-    }
-}
-
-#[must_use]
 pub fn card_label(card: &[Option<&str>]) -> String {
     card.iter()
         .flatten()
@@ -448,7 +439,8 @@ pub fn no_epics(project: &str) -> String {
     format!("No epics in {project}")
 }
 
-fn grouped(count: usize) -> String {
+#[must_use]
+pub fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {
