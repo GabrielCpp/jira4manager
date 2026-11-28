@@ -63,6 +63,123 @@ pub fn board_cap(fake: &FakeJira) {
     ops_tasks(fake, BOARD_CAP_ISSUES);
 }
 
+pub const CASE_BOARD_SCRUM_COLUMNS: [(&str, &[&str]); 4] = [
+    ("To Do", &["To Do"]),
+    ("In Progress", &["In Progress"]),
+    ("In Review", &["In Review"]),
+    ("Done", &["Done"]),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintMix {
+    pub epic: String,
+    pub keys: Vec<String>,
+}
+
+#[must_use]
+pub fn utc_noon(year: i64, month: i64, day: i64) -> String {
+    format!("{year:04}-{month:02}-{day:02}T12:00:00.000Z")
+}
+
+pub fn in_sprint(fake: &FakeJira, key: &str, sprint: u32) {
+    let payload = json!({ "issues": [key] });
+    fake.with_world(|world| drop(world.move_to_sprint(&sprint.to_string(), &payload)));
+}
+
+pub fn set_sprint(fake: &FakeJira, id: u32, state: &str, end: Option<&str>) {
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(id) {
+            state.clone_into(&mut sprint.state);
+            sprint.end = end.map(str::to_owned);
+        }
+    });
+}
+
+pub fn sprint_mix(fake: &FakeJira, end: Option<&str>) -> SprintMix {
+    set_sprint(fake, 14, "active", end);
+    let epic = add_issue(fake, "CASE", "Epic", "Intake v2", "To Do");
+    let rows = [
+        (
+            "Story",
+            "Reassign a case from the review queue",
+            "To Do",
+            "Low",
+        ),
+        (
+            "Bug",
+            "Double-clicking Submit creates two cases",
+            "To Do",
+            "Highest",
+        ),
+        ("Task", "Write the rollout checklist", "To Do", "Medium"),
+        (
+            "Story",
+            "Record who changed a case status and when",
+            "In Progress",
+            "Medium",
+        ),
+        ("Task", "Upgrade the PDF renderer", "Done", "Medium"),
+        (
+            "Story",
+            "Show the case timeline to the client",
+            "To Do",
+            "Medium",
+        ),
+        (
+            "Task",
+            "Retention policy for audit records",
+            "To Do",
+            "Medium",
+        ),
+    ];
+    let keys = fake.with_world(|world| {
+        let keys: Vec<String> = rows
+            .iter()
+            .map(|(kind, summary, status, priority)| {
+                world.add_issue("CASE", kind, summary, status, priority)
+            })
+            .collect();
+        if let Some(first) = world.issue_mut(&keys[0]) {
+            first.parent = Some(epic.clone());
+            first.labels = vec!["intake".to_owned(), "audit".to_owned()];
+            first.assignee = Some(MANAGER_ID.to_owned());
+        }
+        keys
+    });
+    for key in &keys[..5] {
+        in_sprint(fake, key, 14);
+    }
+    in_sprint(fake, &keys[5], 15);
+    SprintMix { epic, keys }
+}
+
+pub fn sprint_unmapped(fake: &FakeJira) -> String {
+    fake.with_world(|world| world.add_status("CASE", "Blocked", "indeterminate"));
+    set_boards(
+        fake,
+        "CASE",
+        vec![BoardDef::new(
+            1,
+            "CASE board",
+            "scrum",
+            &CASE_BOARD_SCRUM_COLUMNS,
+        )],
+    );
+    let key = add_issue(fake, "CASE", "Task", "Waiting on the vendor", "Blocked");
+    in_sprint(fake, &key, 14);
+    key
+}
+
+pub fn sprint_cap(fake: &FakeJira, count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|at| {
+            let key = add_issue(fake, "CASE", "Task", &format!("Sprint task {at}"), "To Do");
+            in_sprint(fake, &key, 14);
+            key
+        })
+        .collect()
+}
+
 pub fn ops_tasks(fake: &FakeJira, total: usize) {
     for at in 2..=total {
         add_issue(

@@ -50,24 +50,69 @@ pub const CARD_FIELDS: [&str; 7] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardList {
+    Board {
+        board_id: u64,
+        sub_query: Option<String>,
+    },
+    Sprint {
+        sprint_id: u64,
+        project_key: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardIssueQuery {
-    pub board_id: u64,
+    pub list: CardList,
     pub status_ids: Vec<String>,
-    pub sub_query: Option<String>,
 }
 
 impl BoardIssueQuery {
     #[must_use]
+    pub fn path(&self) -> String {
+        match &self.list {
+            CardList::Board { board_id, .. } => {
+                format!("/rest/software/1.0/board/{board_id}/issue")
+            }
+            CardList::Sprint { sprint_id, .. } => {
+                format!("/rest/software/1.0/sprint/{sprint_id}/issue")
+            }
+        }
+    }
+
+    #[must_use]
     pub fn jql(&self) -> String {
         let statuses = format!("status in ({})", self.status_ids.join(", "));
-        match self
-            .sub_query
-            .as_deref()
-            .map(str::trim)
-            .filter(|sub| !sub.is_empty())
-        {
-            Some(sub) => format!("{statuses} AND ({sub})"),
-            None => statuses,
+        match &self.list {
+            CardList::Board { sub_query, .. } => {
+                match sub_query
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|sub| !sub.is_empty())
+                {
+                    Some(sub) => format!("{statuses} AND ({sub})"),
+                    None => statuses,
+                }
+            }
+            CardList::Sprint { project_key, .. } => {
+                format!("project = {project_key} AND {statuses}")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintStates {
+    Active,
+    ActiveAndFuture,
+}
+
+impl SprintStates {
+    #[must_use]
+    pub fn query(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::ActiveAndFuture => "active,future",
         }
     }
 }
@@ -195,7 +240,12 @@ pub trait JiraApi: Send + Sync {
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
     async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError>;
-    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError>;
+    async fn board_sprints(
+        &self,
+        board_id: u64,
+        states: SprintStates,
+        start_at: u32,
+    ) -> Result<SprintPage, JiraError>;
     async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError>;
     async fn board_issues_page(
         &self,
@@ -244,12 +294,51 @@ mod tests {
         );
     }
 
+    fn status_ids(statuses: &[&str]) -> Vec<String> {
+        statuses.iter().map(|id| (*id).to_owned()).collect()
+    }
+
     fn board(statuses: &[&str], sub_query: Option<&str>) -> BoardIssueQuery {
         BoardIssueQuery {
-            board_id: 2,
-            status_ids: statuses.iter().map(|id| (*id).to_owned()).collect(),
-            sub_query: sub_query.map(str::to_owned),
+            list: CardList::Board {
+                board_id: 2,
+                sub_query: sub_query.map(str::to_owned),
+            },
+            status_ids: status_ids(statuses),
         }
+    }
+
+    fn sprint(statuses: &[&str]) -> BoardIssueQuery {
+        BoardIssueQuery {
+            list: CardList::Sprint {
+                sprint_id: 14,
+                project_key: "CASE".to_owned(),
+            },
+            status_ids: status_ids(statuses),
+        }
+    }
+
+    #[test]
+    fn a_sprint_list_asks_the_project_and_the_statuses_with_no_type_or_order_clause() {
+        assert_eq!(
+            sprint(&["1", "2", "3"]).jql(),
+            "project = CASE AND status in (1, 2, 3)"
+        );
+    }
+
+    #[test]
+    fn each_list_has_its_own_software_path() {
+        assert_eq!(
+            board(&["1"], None).path(),
+            "/rest/software/1.0/board/2/issue"
+        );
+        assert_eq!(sprint(&["1"]).path(), "/rest/software/1.0/sprint/14/issue");
+    }
+
+    #[test]
+    fn a_sprint_read_names_the_states_it_asks() {
+        assert_eq!(SprintStates::Active.query(), "active");
+        assert_eq!(SprintStates::ActiveAndFuture.query(), "active,future");
     }
 
     #[test]

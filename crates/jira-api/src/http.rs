@@ -19,7 +19,9 @@ use crate::model::{
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
     Person, ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
-use crate::port::{AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE};
+use crate::port::{
+    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, SprintStates,
+};
 
 const MAX_ATTEMPTS: u32 = 4;
 const TYPE_PAGE_SIZE: u32 = 50;
@@ -396,11 +398,7 @@ impl JiraApi for HttpJira {
         if let Some(token) = next_page_token {
             parameters.push(("nextPageToken", token.to_owned()));
         }
-        self.read_once(
-            &format!("/rest/software/1.0/board/{}/issue", query.board_id),
-            &parameters,
-        )
-        .await
+        self.read_once(&query.path(), &parameters).await
     }
 
     async fn assignable_people(
@@ -446,11 +444,16 @@ impl JiraApi for HttpJira {
         Ok(page.values)
     }
 
-    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
+    async fn board_sprints(
+        &self,
+        board_id: u64,
+        states: SprintStates,
+        start_at: u32,
+    ) -> Result<SprintPage, JiraError> {
         self.read_once(
             &format!("/rest/agile/1.0/board/{board_id}/sprint"),
             &[
-                ("state", "active,future".to_owned()),
+                ("state", states.query().to_owned()),
                 ("startAt", start_at.to_string()),
             ],
         )

@@ -9,9 +9,9 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, Board, BoardIssueQuery, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail,
-    IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS,
-    Scope, SearchPage, Sprint,
+    AssignableIn, Board, BoardIssueQuery, CardList, CreateField, EPIC_ROW_FIELDS, IssueContent,
+    IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS,
+    ROW_FIELDS, Scope, SearchPage, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -790,12 +790,14 @@ impl Executor {
         let configuration = self.with_wait(Backoff::Growing, configuration).await?;
         let columns = visible_columns(&configuration.columns);
         let query = BoardIssueQuery {
-            board_id: line.id,
+            list: CardList::Board {
+                board_id: line.id,
+                sub_query: configuration.sub_query,
+            },
             status_ids: columns
                 .iter()
                 .flat_map(|column| column.status_ids.iter().cloned())
                 .collect(),
-            sub_query: configuration.sub_query,
         };
         let gathered = if query.status_ids.is_empty() {
             Gathered {
@@ -1290,7 +1292,7 @@ impl Executor {
         let mut sprints = Vec::new();
         let mut start = 0;
         for _ in 0..SPRINT_PAGES {
-            let read = || api.board_sprints(board_id, start);
+            let read = || api.board_sprints(board_id, SprintStates::ActiveAndFuture, start);
             let page = self.with_wait(Backoff::Growing, read).await?;
             let count = u32::try_from(page.values.len()).unwrap_or(u32::MAX);
             start = start.saturating_add(count);

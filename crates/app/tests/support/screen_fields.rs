@@ -9,7 +9,7 @@ use jira_api::{
     AllowedValue, AssignableIn, Board, BoardConfiguration, BoardIssueQuery, CreateField, Created,
     Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
     IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
+    ProjectPage, SearchPage, SprintPage, SprintStates, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -228,8 +228,13 @@ impl JiraApi for ExtendedJira {
         self.inner.labels(prefix).await
     }
 
-    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
-        self.inner.board_sprints(board_id, start_at).await
+    async fn board_sprints(
+        &self,
+        board_id: u64,
+        states: SprintStates,
+        start_at: u32,
+    ) -> Result<SprintPage, JiraError> {
+        self.inner.board_sprints(board_id, states, start_at).await
     }
 
     async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {

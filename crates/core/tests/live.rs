@@ -608,9 +608,11 @@ fn the_sandbox_lists_the_kanban_board() {
         .collect();
     assert_ne!(status_ids, Vec::<String>::new());
     let query = jira_api::BoardIssueQuery {
-        board_id: board.id,
+        list: jira_api::CardList::Board {
+            board_id: board.id,
+            sub_query: configuration.sub_query,
+        },
         status_ids,
-        sub_query: configuration.sub_query,
     };
     writeln!(report, "board jql {}", query.jql()).unwrap();
     let page = runtime

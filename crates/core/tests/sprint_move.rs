@@ -192,7 +192,10 @@ fn the_picker_reads_every_page_of_the_board_on_each_open() {
     assert_eq!(count(&harness, Call::Boards), 1);
     assert_eq!(
         details(&harness, Call::Sprints),
-        pairs(&[("1", "startAt=0"), ("1", "startAt=2")])
+        pairs(&[
+            ("1", "state=active,future&startAt=0"),
+            ("1", "state=active,future&startAt=2")
+        ])
     );
     search(&harness, "15");
     harness.settle();

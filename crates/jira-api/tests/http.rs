@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    AllowedValue, AssignableIn, BoardColumn, BoardIssueQuery, Credentials, EPIC_ROW_FIELDS,
-    FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
-    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, Site, Token, client_resolving_with,
-    default_client,
+    AllowedValue, AssignableIn, BoardColumn, BoardIssueQuery, CardList, Credentials,
+    EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
+    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, Site, SprintStates, Token,
+    client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -1647,7 +1647,10 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         .unwrap_err();
     let keys = ["CASE-3".to_owned()];
     let boards = jira.project_boards("CASE").await.unwrap_err();
-    let sprints = jira.board_sprints(1, 0).await.unwrap_err();
+    let sprints = jira
+        .board_sprints(1, SprintStates::ActiveAndFuture, 0)
+        .await
+        .unwrap_err();
     let moved = jira.move_to_sprint(15, &keys).await.unwrap_err();
     let unmoved = nowhere.move_to_backlog(&keys).await.unwrap_err();
 
@@ -2049,7 +2052,10 @@ async fn board_sprints_ask_for_active_and_future_and_keep_jiras_order() {
         .mount(&server)
         .await;
 
-    let page = client_for(&server).board_sprints(1, 50).await.unwrap();
+    let page = client_for(&server)
+        .board_sprints(1, SprintStates::ActiveAndFuture, 50)
+        .await
+        .unwrap();
 
     let named: Vec<_> = page
         .values
@@ -2081,7 +2087,10 @@ async fn a_sprint_page_with_no_last_flag_reads_as_the_last_one() {
         .mount(&server)
         .await;
 
-    let page = client_for(&server).board_sprints(1, 0).await.unwrap();
+    let page = client_for(&server)
+        .board_sprints(1, SprintStates::ActiveAndFuture, 0)
+        .await
+        .unwrap();
 
     assert!(page.is_last);
 }
@@ -2195,7 +2204,10 @@ async fn a_refused_list_read_keeps_its_code() {
         Some(403)
     );
     assert_eq!(
-        jira.board_sprints(2, 0).await.unwrap_err().status_code(),
+        jira.board_sprints(2, SprintStates::ActiveAndFuture, 0)
+            .await
+            .unwrap_err()
+            .status_code(),
         Some(400)
     );
 }
@@ -2533,7 +2545,9 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
             .map(|_| ()),
         jira.find_people("an").await.map(|_| ()),
         jira.labels(None).await.map(|_| ()),
-        jira.board_sprints(1, 0).await.map(|_| ()),
+        jira.board_sprints(1, SprintStates::ActiveAndFuture, 0)
+            .await
+            .map(|_| ()),
     ];
 
     for answer in answers {
@@ -2755,10 +2769,98 @@ async fn an_unknown_board_configuration_is_a_404_status() {
 
 fn board_query(sub_query: Option<&str>) -> BoardIssueQuery {
     BoardIssueQuery {
-        board_id: 3,
+        list: CardList::Board {
+            board_id: 3,
+            sub_query: sub_query.map(str::to_owned),
+        },
         status_ids: vec!["10008".to_owned(), "10006".to_owned()],
-        sub_query: sub_query.map(str::to_owned),
     }
+}
+
+fn sprint_query() -> BoardIssueQuery {
+    BoardIssueQuery {
+        list: CardList::Sprint {
+            sprint_id: 14,
+            project_key: "CASE".to_owned(),
+        },
+        status_ids: vec!["10001".to_owned(), "3".to_owned()],
+    }
+}
+
+#[tokio::test]
+async fn an_active_sprint_read_asks_that_state_alone_from_the_first_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board/1/sprint"))
+        .and(query_param("state", "active"))
+        .and(query_param("startAt", "0"))
+        .respond_with(json_answer("configuration/board-sprints.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .board_sprints(1, SprintStates::Active, 0)
+        .await
+        .unwrap();
+
+    assert_eq!(page.values[0].id, 14);
+}
+
+#[tokio::test]
+async fn the_sprint_list_asks_its_own_path_with_the_project_jql_and_sends_the_token_back() {
+    let server = MockServer::start().await;
+    let jql = "project = CASE AND status in (10001, 3)";
+    let fields = "summary,status,issuetype,priority,assignee,parent,labels";
+    let first_page = fixture("issues/board-issues-page.json");
+    let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/sprint/14/issue"))
+        .and(query_param("jql", jql))
+        .and(query_param("fields", fields))
+        .and(query_param("maxResults", "100"))
+        .and(query_param("nextPageToken", token.as_str()))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/sprint/14/issue"))
+        .and(query_param("jql", jql))
+        .and(query_param("fields", fields))
+        .and(query_param("maxResults", "100"))
+        .respond_with(json_answer("issues/board-issues-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+    let query = sprint_query();
+
+    let first = jira.board_issues_page(&query, None).await.unwrap();
+    jira.board_issues_page(&query, first.next_page_token.as_deref())
+        .await
+        .unwrap();
+
+    assert!(first.continues());
+    let keys: Vec<&str> = first.issues.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["OPS-1", "OPS-2"]);
+}
+
+#[tokio::test]
+async fn a_missing_sprint_answers_its_status() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .board_issues_page(&sprint_query(), None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.status_code(), Some(404));
 }
 
 #[tokio::test]

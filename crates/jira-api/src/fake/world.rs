@@ -1817,13 +1817,10 @@ impl World {
             .id;
         let text = text.filter(|text| !text.trim().is_empty());
         let query = text.map(parse_query).transpose()?;
-        let order = match &query {
-            Some(query) if !query.order.is_empty() => query.order.clone(),
-            _ => vec![Order {
-                field: OrderField::Created,
-                descending: false,
-            }],
-        };
+        let order = query
+            .as_ref()
+            .map(|query| query.order.clone())
+            .unwrap_or_default();
         let hits = self.ordered(
             |issue| {
                 holds_sprint(issue, wanted)
@@ -2621,6 +2618,10 @@ impl World {
 
     fn sprint_def(&self, id: u32) -> Option<&SprintDef> {
         self.sprints.iter().find(|sprint| sprint.id == id)
+    }
+
+    pub fn sprint_mut(&mut self, id: u32) -> Option<&mut SprintDef> {
+        self.sprints.iter_mut().find(|sprint| sprint.id == id)
     }
 
     pub fn move_to_sprint(&mut self, sprint: &str, payload: &Value) -> Outcome {

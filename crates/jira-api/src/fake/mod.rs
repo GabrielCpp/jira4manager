@@ -15,7 +15,8 @@ use crate::model::{
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
-    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, Scope,
+    AssignableIn, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi, PAGE_SIZE, Scope,
+    SprintStates,
 };
 
 pub mod descriptions;
@@ -636,11 +637,26 @@ impl JiraApi for FakeJira {
         query: &BoardIssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        let id = query.board_id.to_string();
+        let (call, id) = match &query.list {
+            CardList::Board { board_id, .. } => (Call::BoardIssues, board_id),
+            CardList::Sprint { sprint_id, .. } => (Call::SprintIssues, sprint_id),
+        };
+        let id = id.to_string();
         let jql = query.jql();
         let fields: Vec<String> = CARD_FIELDS.iter().map(|f| (*f).to_owned()).collect();
-        self.typed_with_token(Call::BoardIssues, &id, &jql, next_page_token, |w| {
-            w.board_issues(&id, Some(&jql), Some(PAGE_SIZE), &fields, next_page_token)
+        self.typed_with_token(call, &id, &jql, next_page_token, |w| {
+            let list = match query.list {
+                CardList::Board { .. } => World::board_issues,
+                CardList::Sprint { .. } => World::sprint_issues,
+            };
+            list(
+                w,
+                &id,
+                Some(&jql),
+                Some(PAGE_SIZE),
+                &fields,
+                next_page_token,
+            )
         })
         .await
     }
@@ -677,10 +693,17 @@ impl JiraApi for FakeJira {
         Ok(page.values)
     }
 
-    async fn board_sprints(&self, board_id: u64, start_at: u32) -> Result<SprintPage, JiraError> {
+    async fn board_sprints(
+        &self,
+        board_id: u64,
+        states: SprintStates,
+        start_at: u32,
+    ) -> Result<SprintPage, JiraError> {
         let id = board_id.to_string();
-        self.typed(Call::Sprints, &id, &format!("startAt={start_at}"), |w| {
-            w.board_sprints(&id, Some("active,future"), Some(start_at))
+        let states = states.query();
+        let detail = format!("state={states}&startAt={start_at}");
+        self.typed(Call::Sprints, &id, &detail, |w| {
+            w.board_sprints(&id, Some(states), Some(start_at))
         })
         .await
     }

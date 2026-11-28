@@ -7,7 +7,8 @@ use jira_api::fake::scenarios::parent_of;
 use jira_api::fake::world::{SprintDef, World, plain_document};
 use jira_api::fake::{BoardDef, Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
 use jira_api::{
-    BoardIssueQuery, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError, ROW_FIELDS, Scope,
+    BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError,
+    ROW_FIELDS, Scope, SprintStates,
 };
 use serde_json::{Value, json};
 
@@ -2774,7 +2775,10 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
     scenarios::with_epic(&fake, "CASE");
     scenarios::with_done_issue(&fake, "CASE");
 
-    let sprints = fake.board_sprints(1, 0).await.unwrap();
+    let sprints = fake
+        .board_sprints(1, SprintStates::ActiveAndFuture, 0)
+        .await
+        .unwrap();
     let names: Vec<(&str, &str)> = sprints
         .values
         .iter()
@@ -2788,7 +2792,10 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
             ("Sprint 16", "future")
         ]
     );
-    let refusal = fake.board_sprints(2, 0).await.unwrap_err();
+    let refusal = fake
+        .board_sprints(2, SprintStates::ActiveAndFuture, 0)
+        .await
+        .unwrap_err();
     assert!(matches!(refusal, JiraError::Status { code: 400, .. }));
     let types = fake.creatable_types("CASE").await.unwrap();
     let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
@@ -4158,9 +4165,11 @@ async fn the_port_reads_a_board_configuration_and_its_list() {
 
     let configuration = fake.board_configuration(2).await.unwrap();
     let query = BoardIssueQuery {
-        board_id: 2,
+        list: CardList::Board {
+            board_id: 2,
+            sub_query: configuration.sub_query,
+        },
         status_ids: configuration.columns[1].status_ids.clone(),
-        sub_query: configuration.sub_query,
     };
     let page = fake.board_issues_page(&query, None).await.unwrap();
 
@@ -4177,6 +4186,135 @@ async fn the_port_reads_a_board_configuration_and_its_list() {
         [
             (Call::BoardConfiguration, String::new()),
             (Call::BoardIssues, query.jql()),
+        ]
+    );
+}
+
+fn sprint_list(world: &mut World, jql: &str, size: u32, token: Option<&str>) -> Value {
+    body(world.sprint_issues("14", Some(jql), Some(size), &["summary".to_owned()], token))
+}
+
+fn case_clause(world: &World) -> String {
+    format!(
+        "project = CASE AND {}",
+        statuses_clause(world, "1", &["To Do", "In Progress", "In Review", "Done"])
+    )
+}
+
+#[test]
+fn a_sprint_list_keeps_rank_order_against_creation_order() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::sprint_mix(&fake, None);
+    fake.with_world(|world| {
+        let jql = case_clause(world);
+        assert_eq!(keys(&sprint_list(world, &jql, 100, None)), mix.keys[..5]);
+
+        world.rank_before(&mix.keys[2], &mix.keys[0]);
+
+        assert_eq!(
+            keys(&sprint_list(world, &jql, 100, None))[..3],
+            [
+                mix.keys[2].clone(),
+                mix.keys[0].clone(),
+                mix.keys[1].clone()
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_sprint_list_narrows_by_project_and_status_and_leaves_out_other_sprints() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::sprint_mix(&fake, None);
+    let foreign = scenarios::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
+    scenarios::in_sprint(&fake, &foreign, 14);
+    fake.with_world(|world| {
+        let jql = case_clause(world);
+        let to_do = format!(
+            "project = CASE AND {}",
+            statuses_clause(world, "1", &["To Do"])
+        );
+
+        assert_eq!(keys(&sprint_list(world, &jql, 100, None)), mix.keys[..5]);
+        assert_eq!(keys(&sprint_list(world, &to_do, 100, None)), mix.keys[..3]);
+    });
+}
+
+#[test]
+fn a_sprint_list_pages_by_token_and_refuses_a_token_it_never_gave() {
+    let fake = FakeJira::mockup_world();
+    let made = scenarios::sprint_cap(&fake, 3);
+    fake.with_world(|world| {
+        let jql = case_clause(world);
+        let first = sprint_list(world, &jql, 2, None);
+        let token = first["nextPageToken"].as_str().unwrap().to_owned();
+        let second = sprint_list(world, &jql, 2, Some(&token));
+        let foreign = world
+            .sprint_issues("14", Some(&jql), Some(2), &[], Some("not-a-page-token"))
+            .unwrap_err();
+
+        assert_eq!(keys(&first), made[..2]);
+        assert_eq!(keys(&second), made[2..]);
+        assert_eq!(second["isLast"], json!(true));
+        assert_eq!(foreign.status, 400);
+    });
+}
+
+#[test]
+fn two_active_sprints_list_in_the_order_the_sprints_stand_in() {
+    let fake = FakeJira::mockup_world();
+    scenarios::set_sprint(&fake, 15, "active", Some("2027-01-01T12:00:00.000Z"));
+    fake.with_world(|world| {
+        let listed = body(world.board_sprints("1", Some("active"), Some(0)));
+        let ids: Vec<u64> = listed["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sprint| sprint["id"].as_u64().unwrap())
+            .collect();
+
+        assert_eq!(ids, [14, 15]);
+        assert_eq!(
+            listed["values"][1]["endDate"],
+            json!("2027-01-01T12:00:00.000Z")
+        );
+    });
+}
+
+#[tokio::test]
+async fn the_port_reads_a_sprint_list_under_its_own_call() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::sprint_mix(&fake, None);
+    let configuration = fake.board_configuration(1).await.unwrap();
+    let query = BoardIssueQuery {
+        list: CardList::Sprint {
+            sprint_id: 14,
+            project_key: "CASE".to_owned(),
+        },
+        status_ids: configuration.columns[0].status_ids.clone(),
+    };
+
+    let sprints = fake
+        .board_sprints(1, SprintStates::Active, 0)
+        .await
+        .unwrap();
+    let page = fake.board_issues_page(&query, None).await.unwrap();
+
+    assert_eq!(sprints.values.len(), 1);
+    let listed: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(listed, mix.keys[..3]);
+    assert_eq!(page.issues[0].fields.parent.as_ref().unwrap().key, mix.epic);
+    let calls: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .skip(1)
+        .map(|request| (request.call, request.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Call::Sprints, "state=active&startAt=0".to_owned()),
+            (Call::SprintIssues, query.jql()),
         ]
     );
 }

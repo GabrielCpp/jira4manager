@@ -1026,3 +1026,28 @@ async fn the_board_configuration_and_board_list_routes_answer_over_http() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_sprint_route_narrows_by_the_scrum_jql_and_keeps_rank_order() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::sprint_mix(&fake, None);
+    let app = router(fake.clone());
+    let (_, configuration) = send(&app, "GET", "/rest/agile/1.0/board/1/configuration", None).await;
+    let to_do = configuration["columnConfig"]["columns"][0]["statuses"][0]["id"]
+        .as_str()
+        .unwrap();
+    let uri = format!(
+        "/rest/software/1.0/sprint/14/issue?jql=project%20%3D%20CASE%20AND%20status%20in%20({to_do})&fields=summary&maxResults=100"
+    );
+
+    let (status, listed) = send(&app, "GET", &uri, None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let keys: Vec<&str> = listed["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, mix.keys[..3]);
+}
