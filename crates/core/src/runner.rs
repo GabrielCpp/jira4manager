@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +27,9 @@ use crate::ports::{
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::attach::Gather;
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, visible_columns};
+use crate::state::board::{
+    BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint, visible_columns,
+};
 use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
@@ -777,23 +779,34 @@ impl Executor {
         let Some(line) = boards.first().map(BoardLine::of) else {
             return Ok(BoardResult::NoBoard);
         };
-        self.send(Msg::BoardListed {
-            epoch,
-            project: project.to_owned(),
-            generation,
-            line: line.clone(),
-        });
-        if line.kind == BoardKind::Scrum {
-            return Ok(BoardResult::Scrum(line));
+        if line.kind != BoardKind::Scrum {
+            self.send(Msg::BoardListed {
+                epoch,
+                project: project.to_owned(),
+                generation,
+                line: line.clone(),
+            });
         }
         let configuration = || api.board_configuration(line.id);
         let configuration = self.with_wait(Backoff::Growing, configuration).await?;
-        let columns = visible_columns(&configuration.columns);
-        let query = BoardIssueQuery {
-            list: CardList::Board {
+        let (columns, list, sprint) = if line.kind == BoardKind::Scrum {
+            let Some(sprint) = self.active_sprint(api, line.id).await? else {
+                return Ok(BoardResult::NoSprint(line));
+            };
+            let list = CardList::Sprint {
+                sprint_id: sprint.id,
+                project_key: project.to_owned(),
+            };
+            (configuration.columns, list, Some(sprint))
+        } else {
+            let list = CardList::Board {
                 board_id: line.id,
                 sub_query: configuration.sub_query,
-            },
+            };
+            (visible_columns(&configuration.columns), list, None)
+        };
+        let query = BoardIssueQuery {
+            list,
             status_ids: columns
                 .iter()
                 .flat_map(|column| column.status_ids.iter().cloned())
@@ -812,12 +825,24 @@ impl Executor {
             };
             self.gather(0, Backoff::AsAsked, read).await?
         };
-        Ok(BoardResult::Cards(BoardCards {
+        Ok(BoardResult::Cards(Box::new(BoardCards {
             line,
             columns,
             list: gathered.list,
             capped: gathered.capped,
-        }))
+            sprint,
+            left: BTreeSet::new(),
+        })))
+    }
+
+    async fn active_sprint(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        board_id: u64,
+    ) -> Result<Option<ShownSprint>, JiraError> {
+        let read = || api.board_sprints(board_id, SprintStates::Active, 0);
+        let page = self.with_wait(Backoff::Growing, read).await?;
+        Ok(page.values.first().map(ShownSprint::of))
     }
 
     async fn execute_attach(&self, cmd: Cmd) {

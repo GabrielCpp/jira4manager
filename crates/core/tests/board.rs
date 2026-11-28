@@ -4,135 +4,41 @@ mod support;
 
 use std::time::Duration;
 
+use j4m_core::Intent;
 use j4m_core::ports::View;
 use j4m_core::snapshot::{
-    BoardContent, BoardIntent, BoardView, CardView, ChildrenView, EpicChip, Indicator, Opens,
-    PaneBody, Screen, TitleControl, ViewKind,
+    BoardContent, BoardIntent, CardView, ChildrenView, EpicChip, Indicator, Opens, PaneBody,
+    TitleControl, ViewKind,
 };
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, board_columns, board_line_of, board_of, named_columns, project_open,
+    CoreHarness, NO_ANSWER, TEST_TOKEN, await_sent, board_card as card, board_content as content,
+    board_failure as failure, board_line as line, board_line_of, board_loaded as loaded, board_of,
+    board_open as open_board, board_ready as ready, board_sync as sync, board_view as view,
+    capped_board, card_keys as all_keys, column_counts as counts, column_keys,
+    column_status_id as status_id, drawn_card, drawn_columns as columns, edit_issue_record as edit,
+    empty_line, named_columns, open_board_card as open_card, retry_board as retry,
+    sent_calls as calls, sent_details, status_clause,
 };
-use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{add_issue, rich_card, set_boards};
-use jira_api::fake::world::IssueRec;
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
 use support::create::{dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
-use support::property::{assert_no_token, choose, done, list_labels, open_field, search};
+use support::property::{choose, done, list_labels, open_field, search};
 use support::{
-    MILLI, assert_waits, captured_log, count, just_under, main_view, message_text, pane_view,
-    rate_limited, requests_to, row_keys, select_project, sign_in_view,
+    MILLI, assert_revoked_session_keeps_no_board, assert_token_stays_out, assert_waits,
+    captured_log, count, just_under, main_view, message_text, pane_view, rate_limited, requests_to,
+    row_keys, select_project, token_echoes,
 };
 
 const BOARD_READS: [Call; 3] = [Call::Boards, Call::BoardConfiguration, Call::BoardIssues];
-const NO_ANSWER: Duration = Duration::from_secs(30);
-
-fn view(harness: &CoreHarness) -> BoardView {
-    board_of(&harness.snapshot()).cloned().unwrap()
-}
-
-fn content(harness: &CoreHarness) -> BoardContent {
-    view(harness).content
-}
-
-fn columns(harness: &CoreHarness) -> Vec<(String, Vec<String>)> {
-    board_columns(&content(harness))
-}
-
-fn column_keys(harness: &CoreHarness, name: &str) -> Vec<String> {
-    columns(harness)
-        .into_iter()
-        .find(|(held, _)| held == name)
-        .unwrap_or_else(|| panic!("no column {name}"))
-        .1
-}
-
-fn all_keys(harness: &CoreHarness) -> Vec<String> {
-    columns(harness)
-        .into_iter()
-        .flat_map(|(_, keys)| keys)
-        .collect()
-}
-
-fn counts(harness: &CoreHarness) -> Vec<String> {
-    match content(harness) {
-        BoardContent::Columns { columns, .. } => {
-            columns.into_iter().map(|column| column.count).collect()
-        }
-        other => panic!("expected columns, got {other:?}"),
-    }
-}
 
 fn empty_and_capped(harness: &CoreHarness) -> (bool, bool) {
-    match content(harness) {
-        BoardContent::Columns { empty, capped, .. } => (empty, capped),
-        other => panic!("expected columns, got {other:?}"),
-    }
-}
-
-fn drawn_card(harness: &CoreHarness, key: &str) -> Option<CardView> {
-    let BoardContent::Columns { columns, .. } = content(harness) else {
-        return None;
-    };
-    columns
-        .into_iter()
-        .flat_map(|column| column.cards)
-        .find(|card| card.key == key)
-}
-
-fn card(harness: &CoreHarness, key: &str) -> CardView {
-    drawn_card(harness, key).unwrap_or_else(|| panic!("no card {key}"))
+    (empty_line(harness).is_some(), capped_board(harness))
 }
 
 fn chip_key(harness: &CoreHarness, key: &str) -> Option<String> {
     card(harness, key).epic.map(|chip| chip.key)
-}
-
-fn line(harness: &CoreHarness) -> Option<String> {
-    board_line_of(&harness.snapshot())
-}
-
-fn sync(harness: &CoreHarness) -> Option<Indicator> {
-    main_view(harness).header.unwrap().sync
-}
-
-fn failure(harness: &CoreHarness) -> String {
-    match content(harness) {
-        BoardContent::Failed(line) => line,
-        other => panic!("expected the board failure, got {other:?}"),
-    }
-}
-
-fn ready(fake: &FakeJira, project: &str) -> CoreHarness {
-    let harness = project_open(fake, project);
-    harness.settle();
-    fake.clear_requests();
-    harness
-}
-
-fn loaded(harness: &CoreHarness) {
-    harness.settle_until(|snapshot| {
-        board_of(snapshot).is_some_and(|board| board.content != BoardContent::Loading)
-    });
-    harness.settle();
-}
-
-fn open_board(fake: &FakeJira, project: &str) -> CoreHarness {
-    let harness = ready(fake, project);
-    show(&harness, ViewKind::Board);
-    loaded(&harness);
-    harness
-}
-
-fn retry(harness: &CoreHarness) {
-    harness.send(Intent::Board(BoardIntent::Retry));
-}
-
-fn open_card(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::Board(BoardIntent::OpenCard {
-        key: key.to_owned(),
-    }));
 }
 
 fn open_chip(harness: &CoreHarness, card: &str, epic: &str) {
@@ -142,62 +48,8 @@ fn open_chip(harness: &CoreHarness, card: &str, epic: &str) {
     }));
 }
 
-fn await_sent(harness: &CoreHarness, call: Call, sent: usize) {
-    harness.settle_until(|_| count(harness, call) >= sent);
-    harness.settle();
-    assert_eq!(count(harness, call), sent, "{call:?}");
-}
-
-fn calls(fake: &FakeJira) -> Vec<Call> {
-    fake.requests()
-        .into_iter()
-        .map(|request| request.call)
-        .collect()
-}
-
 fn jqls(fake: &FakeJira) -> Vec<String> {
-    requests_to(fake, Call::BoardIssues)
-        .into_iter()
-        .map(|request| request.detail)
-        .collect()
-}
-
-fn status_ids(fake: &FakeJira, board: &str) -> Vec<(String, String)> {
-    let body = fake
-        .with_world(|world| world.board_configuration(board))
-        .unwrap()
-        .body;
-    body["columnConfig"]["columns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|column| {
-            (
-                column["name"].as_str().unwrap().to_owned(),
-                column["statuses"][0]["id"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
-fn status_id(fake: &FakeJira, board: &str, name: &str) -> String {
-    status_ids(fake, board)
-        .into_iter()
-        .find(|(held, _)| held == name)
-        .unwrap()
-        .1
-}
-
-fn status_clause(fake: &FakeJira, board: &str, names: &[&str]) -> String {
-    let ids: Vec<String> = names
-        .iter()
-        .map(|name| status_id(fake, board, name))
-        .collect();
-    format!("status in ({})", ids.join(", "))
-}
-
-fn edit(fake: &FakeJira, key: &str, change: impl FnOnce(&mut IssueRec)) {
-    fake.with_world(|world| change(world.issue_mut(key).unwrap()));
+    sent_details(fake, Call::BoardIssues)
 }
 
 fn rank_before(fake: &FakeJira, key: &str, other: &str) {
@@ -212,30 +64,6 @@ fn ops_world(total: usize) -> FakeJira {
 
 fn ops_keys(range: std::ops::RangeInclusive<usize>) -> Vec<String> {
     range.map(|at| format!("OPS-{at}")).collect()
-}
-
-#[test]
-fn a_scrum_first_board_shows_the_holding_line_after_one_board_list_read() {
-    let fake = FakeJira::mockup_world();
-    set_boards(
-        &fake,
-        "CASE",
-        vec![
-            BoardDef::new(1, "CASE board", "scrum", &[("To Do", &["To Do"])]),
-            BoardDef::new(50, "CASE flow", "kanban", &[("To Do", &["To Do"])]),
-        ],
-    );
-
-    let harness = open_board(&fake, "CASE");
-
-    assert_eq!(content(&harness), BoardContent::Scrum);
-    assert_eq!(
-        line(&harness).as_deref(),
-        Some("Jira board CASE board \u{b7} Scrum")
-    );
-    assert_eq!(sync(&harness), Some(Indicator::Updated));
-    harness.advance(Duration::from_secs(60));
-    assert_eq!(calls(&fake), [Call::Boards]);
 }
 
 #[test]
@@ -815,30 +643,8 @@ fn a_401_on_any_board_read_returns_to_sign_in_and_keeps_no_board() {
             };
             fake.fail_next(call, JiraError::status(401, Vec::new()));
 
-            if refreshing {
-                harness.send(Intent::Refresh);
-            } else {
-                show(&harness, ViewKind::Board);
-            }
-            harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
-            harness.settle();
-
-            assert_eq!(
-                sign_in_view(&harness).error.as_deref(),
-                Some(copy::TOKEN_STOPPED),
-                "{call:?} {refreshing}"
-            );
-            harness.sign_in();
-            select_project(&harness, "OPS");
-            let held = fake.hold(Call::Boards);
-            show(&harness, ViewKind::Board);
-            assert_eq!(
-                content(&harness),
-                BoardContent::Loading,
-                "{call:?} {refreshing}"
-            );
-            assert_eq!(line(&harness), None);
-            held.release();
+            let case = format!("{call:?} {refreshing}");
+            assert_revoked_session_keeps_no_board(&harness, &fake, "OPS", refreshing, &case);
         }
     }
 }
@@ -963,22 +769,11 @@ fn a_switch_during_a_first_load_keeps_nothing_of_it() {
 #[test]
 fn the_token_is_in_no_board_failure_line_snapshot_or_log() {
     let log = captured_log();
-    let echo = || format!("Rejected {TEST_TOKEN}");
-    let errors = || {
-        [
-            JiraError::status(500, vec![echo()]),
-            JiraError::Plain {
-                code: 500,
-                line: echo(),
-            },
-            JiraError::Decode(echo()),
-        ]
-    };
     let fake = FakeJira::mockup_world();
     let harness = ready(&fake, "OPS");
     let _ = harness.published();
     for call in BOARD_READS {
-        for error in errors() {
+        for error in token_echoes() {
             fake.fail_next(call, error);
             show(&harness, ViewKind::Board);
             loaded(&harness);
@@ -991,7 +786,7 @@ fn the_token_is_in_no_board_failure_line_snapshot_or_log() {
     }
     show(&harness, ViewKind::Board);
     loaded(&harness);
-    for error in errors() {
+    for error in token_echoes() {
         fake.fail_next(Call::BoardConfiguration, error);
         harness.send(Intent::Refresh);
         harness.settle_until(|_| view(&harness).banner.is_some());
@@ -999,11 +794,7 @@ fn the_token_is_in_no_board_failure_line_snapshot_or_log() {
         assert!(!banner.contains(TEST_TOKEN), "{banner}");
     }
 
-    assert_no_token(&harness);
-    tracing::info!("board log probe");
-    let logged = std::fs::read_to_string(log.path()).unwrap();
-    assert!(logged.contains("board log probe"), "{logged}");
-    assert!(!logged.contains(TEST_TOKEN), "{logged}");
+    assert_token_stays_out(&harness, log.path());
 }
 
 struct Cards {

@@ -5,15 +5,16 @@ pub mod epics;
 pub mod property;
 
 use std::fs::File;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use j4m_core::Intent;
 use j4m_core::snapshot::{
-    GroupView, IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, ProjectsView,
-    PropertiesView, RowView, Screen, SignInView, ToolbarView,
+    BoardContent, GroupView, IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView,
+    ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
 };
-use j4m_core::test_support::CoreHarness;
+use j4m_core::test_support::{CoreHarness, TEST_TOKEN, board_content, board_line, show_board};
+use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded};
 
@@ -331,4 +332,54 @@ pub fn requests_to(fake: &FakeJira, call: Call) -> Vec<Recorded> {
         .into_iter()
         .filter(|request| request.call == call)
         .collect()
+}
+
+pub fn assert_revoked_session_keeps_no_board(
+    harness: &CoreHarness,
+    fake: &FakeJira,
+    project: &str,
+    refreshing: bool,
+    case: &str,
+) {
+    if refreshing {
+        harness.send(Intent::Refresh);
+    } else {
+        show_board(harness);
+    }
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    harness.settle();
+
+    assert_eq!(
+        sign_in_view(harness).error.as_deref(),
+        Some(copy::TOKEN_STOPPED),
+        "{case}"
+    );
+    harness.sign_in();
+    select_project(harness, project);
+    let held = fake.hold(Call::Boards);
+    show_board(harness);
+    assert_eq!(board_content(harness), BoardContent::Loading, "{case}");
+    assert_eq!(board_line(harness), None);
+    held.release();
+}
+
+pub fn token_echoes() -> [JiraError; 3] {
+    let echo = || format!("Rejected {TEST_TOKEN}");
+    [
+        JiraError::status(500, vec![echo()]),
+        JiraError::Plain {
+            code: 500,
+            line: echo(),
+        },
+        JiraError::Decode(echo()),
+    ]
+}
+
+#[allow(clippy::unwrap_used)]
+pub fn assert_token_stays_out(harness: &CoreHarness, log: &Path) {
+    property::assert_no_token(harness);
+    tracing::info!("board log probe");
+    let logged = std::fs::read_to_string(log).unwrap();
+    assert!(logged.contains("board log probe"), "{logged}");
+    assert!(!logged.contains(TEST_TOKEN), "{logged}");
 }

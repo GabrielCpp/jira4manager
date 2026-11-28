@@ -1,4 +1,11 @@
 [[check-clones.coincidence]]
+files = ["crates/app/tests/board.rs", "crates/app/tests/scrum_board.rs"]
+reasons = [
+  "the kanban board test's import block names the support helpers a kanban load, card and pane test drives, so it changes when a kanban behaviour gains or drops a case",
+  "the scrum board test's import block names the sprint seeds and the support helpers a sprint load, card and pane test drives, so it changes when a scrum behaviour gains or drops a case",
+]
+
+[[check-clones.coincidence]]
 files = ["crates/app/src/views/issues_list.rs", "crates/app/src/views/sidebar.rs"]
 reasons = [
   "the issue list's import block names IssuesView and the helpers its loading, empty, failure and paging rows draw with, so it changes when the issue list gains or drops a state",

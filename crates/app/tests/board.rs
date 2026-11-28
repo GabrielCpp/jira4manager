@@ -9,9 +9,11 @@ use jira_api::fake::scenarios::{add_issue, rich_card, set_boards, set_status};
 use jira_api::fake::world::plain_document;
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
 use support::board::{
-    adopt, assert_failed, assert_loading, await_loaded, await_that, board_content, card_keys,
-    cards_in, column_headers, drawn_cards, frames_after, headers, rank_world, refresh,
-    signed_in_to_board,
+    SERVER_ERROR, adopt, assert_browser_button_opens, assert_cards_and_chips_are_stops,
+    assert_epic_pane, assert_failed, assert_issue_pane, assert_kept_board_in_every_frame,
+    assert_loading, assert_no_pane, await_loaded, await_that, board_content, calls_sent, card,
+    card_keys, cards_in, chip_of, column_headers, drawn_cards, frames_after, headers, pane_reads,
+    parts_of, rank_world, refresh, retry_twice_with_the_board_list_held, signed_in_to_board,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, choose, created_key, none, some};
@@ -19,7 +21,6 @@ use support::{Ui, assert_named, choose, created_key, none, some};
 mod support;
 
 const CASE1_LINE: &str = "Jira board CASE1 board \u{b7} Kanban";
-const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
 const CASE1_URL: &str = "https://acme-labs.atlassian.net/browse/CASE1";
 const NARROW: f32 = 860.;
 
@@ -70,14 +71,6 @@ fn walk_world() -> (FakeJira, String) {
     (fake, epic)
 }
 
-fn card(key: &str) -> String {
-    format!("card-{key}")
-}
-
-fn chip_of(key: &str) -> String {
-    format!("card-{key}-epic")
-}
-
 fn assert_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>, what: &str) {
     assert!(
         inner.left() >= outer.left()
@@ -88,41 +81,8 @@ fn assert_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>, what: &str) {
     );
 }
 
-fn parts_of(ui: &mut Ui<'_>, key: &str) -> Vec<String> {
-    let prefix = format!("card-{key}-");
-    let mut parts: Vec<String> = ui
-        .nodes()
-        .into_iter()
-        .filter_map(|node| node.id.strip_prefix(&prefix).map(str::to_owned))
-        .collect();
-    parts.sort();
-    parts
-}
-
 fn rank_columns(ui: &mut Ui<'_>) -> [Vec<String>; 3] {
     [0, 1, 2].map(|at| card_keys(ui, at))
-}
-
-fn pane_reads(ui: &Ui<'_>) -> (Vec<String>, usize) {
-    (ui.read_keys(), ui.rig.requests_of(Call::Transitions).len())
-}
-
-fn assert_issue_pane(ui: &mut Ui<'_>, key: &str) {
-    assert_eq!(ui.pane_key().as_deref(), Some(key));
-    none(ui.find("epic-pane"));
-}
-
-fn assert_epic_pane(ui: &mut Ui<'_>, key: &str) {
-    assert_eq!(
-        ui.label("epic-pane"),
-        format!("{} {key}", strings::EPIC_PANE)
-    );
-    none(ui.find("issue-pane"));
-}
-
-fn assert_no_pane(ui: &mut Ui<'_>) {
-    none(ui.find("issue-pane"));
-    none(ui.find("epic-pane"));
 }
 
 #[gpui::test]
@@ -398,25 +358,6 @@ fn long_epic_summaries_are_cut_so_the_chip_and_the_label_stay_on_the_card(cx: &m
             assert_eq!(tag.size.width, natural, "{key}");
         }
     }
-}
-
-#[gpui::test]
-fn a_scrum_first_board_shows_the_holding_line_and_no_column_card_or_skeleton(
-    cx: &mut TestAppContext,
-) {
-    let fake = FakeJira::mockup_world();
-
-    let mut ui = signed_in_to_board(cx, &fake, "CASE");
-
-    assert_eq!(ui.label("board-line"), "Jira board CASE board \u{b7} Scrum");
-    assert_eq!(
-        ui.label("board-scrum"),
-        "Scrum boards show their cards in a later release."
-    );
-    none(board_content(&ui.nodes()));
-    none(ui.find("board-empty"));
-    none(ui.find("board-cap"));
-    none(ui.find("board-open-in-browser"));
 }
 
 #[gpui::test]
@@ -1046,37 +987,7 @@ fn no_board_offers_the_projects_jira_page(cx: &mut TestAppContext) {
     none(board_content(&ui.nodes()));
     none(ui.find("board-line"));
     none(ui.find("board-empty"));
-    let button = ui.node("board-open-in-browser");
-    assert_eq!(
-        (button.role, button.label.as_str()),
-        (Role::Button, "Open in browser")
-    );
-    assert_eq!(ui.opened_urls(), Vec::<String>::new());
-    ui.advance(Duration::from_secs(5));
-
-    ui.click("board-open-in-browser");
-
-    assert_eq!(ui.opened_urls(), [CASE1_URL]);
-    assert_eq!(ui.message(), None);
-
-    ui.rig.opener.refuse(true);
-    ui.tab_to("board-open-in-browser");
-    ui.activate("enter");
-    await_that(&mut ui, "the browser failure toast", |ui| {
-        ui.message().is_some()
-    });
-
-    assert_eq!(ui.rig.opener.attempts(), [CASE1_URL, CASE1_URL]);
-    assert_eq!(ui.message(), Some(copy::browser_failed(CASE1_URL)));
-}
-
-fn calls_sent(ui: &Ui<'_>) -> Vec<Call> {
-    ui.rig
-        .jira
-        .requests()
-        .into_iter()
-        .map(|request| request.call)
-        .collect()
+    assert_browser_button_opens(&mut ui, CASE1_URL);
 }
 
 #[gpui::test]
@@ -1088,24 +999,7 @@ fn try_again_without_a_kept_board_shows_the_skeleton_and_reads_from_the_list(
     ui.click("project-CASE1");
     fake.refuse_next(Call::BoardConfiguration, 500);
     ui.show_board("CASE1");
-    await_loaded(&mut ui);
-    assert_failed(&mut ui, SERVER_ERROR);
-
-    fake.refuse_next(Call::BoardConfiguration, 500);
-    ui.click("board-retry");
-    await_loaded(&mut ui);
-
-    assert_failed(&mut ui, SERVER_ERROR);
-
-    ui.rig.jira.clear_requests();
-    let list = fake.hold(Call::Boards);
-    ui.tab_to("board-retry");
-    ui.activate("enter");
-
-    assert_loading(&mut ui);
-    none(ui.find("board-error"));
-    none(ui.find("board-retry"));
-    assert_eq!(calls_sent(&ui), [Call::Boards]);
+    let list = retry_twice_with_the_board_list_held(&mut ui, &fake, Call::BoardConfiguration);
 
     list.release();
     await_loaded(&mut ui);
@@ -1127,15 +1021,7 @@ fn a_revisit_shows_the_kept_board_at_once_and_refreshes_it(cx: &mut TestAppConte
     let list = fake.hold(Call::Boards);
     set_status(&fake, "CASE1-2", "In Progress");
 
-    for frame in frames_after(&mut ui, "project-CASE1-board") {
-        assert_eq!(cards_in(&frame), kept[0]);
-        assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
-        assert!(
-            frame
-                .iter()
-                .any(|node| node.id == "board-line" && node.label == CASE1_LINE)
-        );
-    }
+    assert_kept_board_in_every_frame(&mut ui, "project-CASE1-board", &kept[0], CASE1_LINE);
     assert_eq!(rank_columns(&mut ui), kept);
     assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
 
@@ -1245,14 +1131,7 @@ fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
     assert_role(&mut ui, "board-column-0", Role::List, "To Do, 2");
     assert_role(&mut ui, "board-column-0-header", Role::Heading, "To Do");
     assert_role(&mut ui, "board-column-0-count", Role::Label, "2");
-    let opens = copy::open_epic_label(&epic);
-    for key in ["CASE1-1", "CASE1-2"] {
-        assert_eq!(ui.node(&card(key)).role, Role::Button);
-        assert_role(&mut ui, &chip_of(key), Role::Button, &opens);
-        for id in [card(key), chip_of(key)] {
-            ui.tab_to(&id);
-        }
-    }
+    assert_cards_and_chips_are_stops(&mut ui, &["CASE1-1", "CASE1-2"], &epic);
     ui.tab_to("card-CASE1-3");
 
     fake.refuse_next(Call::Boards, 500);

@@ -1,7 +1,10 @@
-use jira_api::{Board, BoardColumn, IssueRow};
+use std::collections::BTreeSet;
+
+use jira_api::{Board, BoardColumn, IssueRow, Sprint};
 
 use crate::state::filters::EPIC_LEVEL;
-use crate::state::issues::{IssueList, RowPatch};
+use crate::state::issues::{IssueList, RowPatch, RowValue};
+use crate::state::when::{Zone, instant_day_text};
 
 const BACKLOG: &str = "Backlog";
 const SUBTASK_LEVEL: i32 = -1;
@@ -65,11 +68,36 @@ pub fn visible_columns(configured: &[BoardColumn]) -> Vec<BoardColumn> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownSprint {
+    pub id: u64,
+    pub name: String,
+    pub end: Option<String>,
+}
+
+impl ShownSprint {
+    #[must_use]
+    pub fn of(sprint: &Sprint) -> Self {
+        Self {
+            id: sprint.id,
+            name: sprint.name.clone(),
+            end: sprint.end_date.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn ends(&self, now: i64) -> Option<String> {
+        instant_day_text(self.end.as_deref()?, now, &Zone::default())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCards {
     pub line: BoardLine,
     pub columns: Vec<BoardColumn>,
     pub list: IssueList,
     pub capped: bool,
+    pub sprint: Option<ShownSprint>,
+    pub left: BTreeSet<String>,
 }
 
 impl BoardCards {
@@ -81,7 +109,7 @@ impl BoardCards {
             .map(|column| (column, Vec::new()))
             .collect();
         for row in self.list.rows() {
-            if !self.line.kind.draws(row) {
+            if !self.line.kind.draws(row) || self.left.contains(&row.key) {
                 continue;
             }
             let held = columns
@@ -101,13 +129,29 @@ impl BoardCards {
             .flat_map(|(_, cards)| cards)
             .find(|row| row.key == key)
     }
+
+    fn set_saved(&mut self, key: &str, patch: &RowPatch) {
+        self.list.set_saved(key, patch);
+        let Some(shown) = self.sprint.as_ref().map(|sprint| sprint.id) else {
+            return;
+        };
+        for value in &patch.values {
+            if let RowValue::Sprints(ids) = value {
+                if ids.contains(&shown) {
+                    self.left.remove(key);
+                } else {
+                    self.left.insert(key.to_owned());
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardResult {
     NoBoard,
-    Scrum(BoardLine),
-    Cards(BoardCards),
+    NoSprint(BoardLine),
+    Cards(Box<BoardCards>),
 }
 
 impl BoardResult {
@@ -115,14 +159,22 @@ impl BoardResult {
     pub fn line(&self) -> Option<&BoardLine> {
         match self {
             Self::NoBoard => None,
-            Self::Scrum(line) => Some(line),
+            Self::NoSprint(line) => Some(line),
             Self::Cards(cards) => Some(&cards.line),
+        }
+    }
+
+    #[must_use]
+    pub fn sprint(&self) -> Option<&ShownSprint> {
+        match self {
+            Self::NoBoard | Self::NoSprint(_) => None,
+            Self::Cards(cards) => cards.sprint.as_ref(),
         }
     }
 
     pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         if let Self::Cards(cards) = self {
-            cards.list.set_saved(key, patch);
+            cards.set_saved(key, patch);
         }
     }
 }
@@ -180,6 +232,8 @@ mod tests {
             columns: visible_columns(columns),
             list,
             capped: false,
+            sprint: None,
+            left: BTreeSet::new(),
         }
     }
 
@@ -320,7 +374,7 @@ mod tests {
 
     #[test]
     fn a_saved_status_moves_the_card_to_its_new_column_at_its_rank() {
-        let mut result = BoardResult::Cards(cards(
+        let mut result = BoardResult::Cards(Box::new(cards(
             "kanban",
             &[
                 BoardColumn::new("To Do", &["1"]),
@@ -331,7 +385,7 @@ mod tests {
                 row("A-2", "1", Some(0)),
                 row("A-3", "3", Some(0)),
             ],
-        ));
+        )));
         let moved = |id: &str| RowPatch {
             status: Some(jira_api::Status {
                 id: id.to_owned(),
@@ -368,5 +422,96 @@ mod tests {
             };
             assert_eq!(BoardLine::of(&board).kind, kind, "{reported}");
         }
+    }
+
+    fn ending(end: Option<&str>) -> ShownSprint {
+        ShownSprint {
+            id: 14,
+            name: "Sprint 14".to_owned(),
+            end: end.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_end_date_is_the_utc_day_with_the_year_only_outside_the_current_one() {
+        let now = 1_795_867_200;
+        for (end, ends) in [
+            (Some("2026-11-28T12:00:00.000Z"), Some("Nov 28")),
+            (Some("2026-12-01T12:00:00.000Z"), Some("Dec 1")),
+            (Some("2027-12-11T12:00:00.000Z"), Some("Dec 11, 2027")),
+            (Some("2025-12-11T12:00:00.000Z"), Some("Dec 11, 2025")),
+            (Some("2026-11-28T23:30:00.000Z"), Some("Nov 28")),
+            (Some("2026-11-28T22:00:00.000-0500"), Some("Nov 29")),
+            (Some("2026-12-31T22:00:00.000-0500"), Some("Jan 1, 2027")),
+            (Some("2026-01-02T12:00:00.000Z"), Some("Jan 2")),
+            (Some(""), None),
+            (Some("soon"), None),
+            (None, None),
+        ] {
+            assert_eq!(ending(end).ends(now).as_deref(), ends, "{end:?}");
+        }
+    }
+
+    fn sprint_board(rows: Vec<IssueRow>) -> BoardResult {
+        let mut held = cards(
+            "scrum",
+            &[
+                BoardColumn::new("To Do", &["1"]),
+                BoardColumn::new("Done", &["3"]),
+            ],
+            rows,
+        );
+        held.sprint = Some(ending(None));
+        BoardResult::Cards(Box::new(held))
+    }
+
+    fn in_sprints(ids: &[u64]) -> RowPatch {
+        RowPatch {
+            values: vec![RowValue::Sprints(ids.to_vec())],
+            ..RowPatch::default()
+        }
+    }
+
+    #[test]
+    fn a_card_moved_out_of_the_shown_sprint_leaves_and_returns_at_its_rank() {
+        let mut result = sprint_board(vec![
+            row("A-1", "1", Some(0)),
+            row("A-2", "1", Some(0)),
+            row("A-3", "1", Some(0)),
+        ]);
+        let all = [("To Do", vec!["A-1", "A-2", "A-3"]), ("Done", vec![])];
+        let without = [("To Do", vec!["A-1", "A-3"]), ("Done", vec![])];
+
+        for destination in [&[15][..], &[], &[13, 15]] {
+            result.set_saved("A-2", &in_sprints(destination));
+            assert_eq!(drawn(held(&result)), without, "{destination:?}");
+            assert!(held(&result).card("A-2").is_none());
+            result.set_saved("A-2", &in_sprints(&[13, 14]));
+            assert_eq!(drawn(held(&result)), all, "{destination:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_move_of_a_merged_patch_decides_whether_the_card_is_drawn() {
+        let mut result = sprint_board(vec![row("A-1", "1", Some(0))]);
+        let mut patch = in_sprints(&[15]);
+        patch.merge(&in_sprints(&[14]));
+
+        result.set_saved("A-1", &patch);
+
+        assert!(held(&result).card("A-1").is_some());
+    }
+
+    #[test]
+    fn a_kanban_board_ignores_a_sprint_value() {
+        let mut result = BoardResult::Cards(Box::new(cards(
+            "kanban",
+            &[BoardColumn::new("To Do", &["1"])],
+            vec![row("A-1", "1", Some(0))],
+        )));
+
+        result.set_saved("A-1", &in_sprints(&[]));
+
+        assert!(held(&result).card("A-1").is_some());
     }
 }

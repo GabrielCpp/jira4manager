@@ -29,11 +29,11 @@ fn sprints() -> PickAnswer {
     ])
 }
 
-fn held(id: u64, name: &str, state: &str) -> Value {
+pub(super) fn held(id: u64, name: &str, state: &str) -> Value {
     json!({"id": id, "name": name, "state": state})
 }
 
-fn in_sprint_14() -> Value {
+pub(super) fn in_sprint_14() -> Value {
     with_value(SPRINT, json!([held(14, "Sprint 14", "active")]))
 }
 
@@ -68,7 +68,7 @@ fn sprint_read(cmds: &[Cmd]) -> PickRead {
     }
 }
 
-fn open_sprints(model: &mut AppModel) -> PickRead {
+pub(super) fn open_sprints(model: &mut AppModel) -> PickRead {
     let read = sprint_read(&open_field(model, SPRINT));
     hold(model, &read, sprints());
     read
@@ -89,15 +89,15 @@ fn pick_sprint(model: &mut AppModel, token: &str) -> Vec<Cmd> {
     choose(model, token)
 }
 
-fn accepted(model: &mut AppModel) -> Vec<Cmd> {
+pub(super) fn accepted(model: &mut AppModel) -> Vec<Cmd> {
     sent_on(model, KEY, SPRINT, Ok(()))
 }
 
-fn read_back(model: &mut AppModel, value: Value) -> Vec<Cmd> {
+pub(super) fn read_back(model: &mut AppModel, value: Value) -> Vec<Cmd> {
     read_back_on(model, KEY, SPRINT, Ok(content_of(KEY, SPRINT, Some(value))))
 }
 
-fn refused(model: &mut AppModel, error: JiraError) -> Vec<Cmd> {
+pub(super) fn refused(model: &mut AppModel, error: JiraError) -> Vec<Cmd> {
     sent_on(model, KEY, SPRINT, Err(error))
 }
 

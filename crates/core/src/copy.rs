@@ -88,7 +88,7 @@ pub const BOARD: &str = "Board";
 pub const BOARD_FAILED: &str = "The board could not be loaded";
 pub const BOARD_EMPTY: &str = "No issue is in a board column yet";
 pub const BOARD_CAPPED: &str = "This board shows the first 1,000 issues.";
-pub const BOARD_SCRUM: &str = "Scrum boards show their cards in a later release.";
+pub const NO_SPRINT: &str = "No sprint is active on this board.";
 pub const NO_BOARD: &str = "This project has no board.";
 pub const BOARD_LOADING: &str = "Loading the board";
 pub const EPICS_FAILED: &str = "Couldn't load epics";
@@ -318,6 +318,19 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 pub fn board_line(name: &str, scrum: bool) -> String {
     let kind = if scrum { "Scrum" } else { "Kanban" };
     format!("Jira board {name} \u{b7} {kind}")
+}
+
+#[must_use]
+pub fn sprint_line(board_line: &str, sprint: &str, ends: Option<&str>) -> String {
+    match ends {
+        Some(date) => format!("{board_line} \u{b7} {sprint}, ends {date}"),
+        None => format!("{board_line} \u{b7} {sprint}"),
+    }
+}
+
+#[must_use]
+pub fn sprint_empty(sprint: &str) -> String {
+    format!("No issue in {sprint} is in a board column yet")
 }
 
 #[must_use]
@@ -1104,6 +1117,7 @@ mod tests {
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
         open_field_in_browser,
     };
+    use super::{board_line, sprint_empty, sprint_line};
     use super::{removal_kept, removal_reason, removal_refused, removal_unconfirmed};
     use jira_api::FieldError;
 
@@ -1648,6 +1662,28 @@ mod tests {
         assert_eq!(
             removal_unconfirmed("CASE-12", "CASE-100", "no response from Jira."),
             "CASE-12 removed from CASE-100, but Jira did not confirm it: no response from Jira. Refresh to check."
+        );
+    }
+
+    #[test]
+    fn a_scrum_board_line_adds_the_sprint_and_its_end_when_it_has_one() {
+        let board = board_line("CASE board", true);
+
+        assert_eq!(
+            sprint_line(&board, "Sprint 14", Some("Nov 28")),
+            "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28"
+        );
+        assert_eq!(
+            sprint_line(&board, "Sprint 14", None),
+            "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14"
+        );
+    }
+
+    #[test]
+    fn the_empty_sprint_line_names_the_sprint() {
+        assert_eq!(
+            sprint_empty("Sprint 14"),
+            "No issue in Sprint 14 is in a board column yet"
         );
     }
 }

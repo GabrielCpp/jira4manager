@@ -1,4 +1,15 @@
-use crate::snapshot::{BoardContent, BoardView, MainView, Screen, Snapshot};
+use std::time::Duration;
+
+use jira_api::fake::world::IssueRec;
+use jira_api::fake::{Call, FakeJira};
+
+use super::{CoreHarness, project_open, requests_of};
+use crate::Intent;
+use crate::snapshot::{
+    BoardContent, BoardIntent, BoardView, CardView, Indicator, MainView, Screen, Snapshot, ViewKind,
+};
+
+pub const NO_ANSWER: Duration = Duration::from_secs(30);
 
 fn board_main(snapshot: &Snapshot) -> Option<&MainView> {
     match &snapshot.screen {
@@ -40,4 +51,193 @@ pub fn named_columns(columns: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> 
             ((*name).to_owned(), keys)
         })
         .collect()
+}
+
+#[must_use]
+pub fn board_view(harness: &CoreHarness) -> BoardView {
+    board_of(&harness.snapshot())
+        .cloned()
+        .unwrap_or_else(|| panic!("no board view"))
+}
+
+#[must_use]
+pub fn board_content(harness: &CoreHarness) -> BoardContent {
+    board_view(harness).content
+}
+
+#[must_use]
+pub fn drawn_columns(harness: &CoreHarness) -> Vec<(String, Vec<String>)> {
+    board_columns(&board_content(harness))
+}
+
+#[must_use]
+pub fn column_keys(harness: &CoreHarness, name: &str) -> Vec<String> {
+    drawn_columns(harness)
+        .into_iter()
+        .find(|(held, _)| held == name)
+        .unwrap_or_else(|| panic!("no column {name}"))
+        .1
+}
+
+#[must_use]
+pub fn card_keys(harness: &CoreHarness) -> Vec<String> {
+    drawn_columns(harness)
+        .into_iter()
+        .flat_map(|(_, keys)| keys)
+        .collect()
+}
+
+#[must_use]
+pub fn column_counts(harness: &CoreHarness) -> Vec<String> {
+    match board_content(harness) {
+        BoardContent::Columns { columns, .. } => {
+            columns.into_iter().map(|column| column.count).collect()
+        }
+        other => panic!("expected columns, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn empty_line(harness: &CoreHarness) -> Option<String> {
+    match board_content(harness) {
+        BoardContent::Columns { empty, .. } => empty,
+        other => panic!("expected columns, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn capped_board(harness: &CoreHarness) -> bool {
+    match board_content(harness) {
+        BoardContent::Columns { capped, .. } => capped,
+        other => panic!("expected columns, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn drawn_card(harness: &CoreHarness, key: &str) -> Option<CardView> {
+    let BoardContent::Columns { columns, .. } = board_content(harness) else {
+        return None;
+    };
+    columns
+        .into_iter()
+        .flat_map(|column| column.cards)
+        .find(|card| card.key == key)
+}
+
+#[must_use]
+pub fn board_card(harness: &CoreHarness, key: &str) -> CardView {
+    drawn_card(harness, key).unwrap_or_else(|| panic!("no card {key}"))
+}
+
+#[must_use]
+pub fn board_line(harness: &CoreHarness) -> Option<String> {
+    board_line_of(&harness.snapshot())
+}
+
+#[must_use]
+pub fn board_sync(harness: &CoreHarness) -> Option<Indicator> {
+    board_main(&harness.snapshot())?.header.as_ref()?.sync
+}
+
+#[must_use]
+pub fn board_failure(harness: &CoreHarness) -> String {
+    match board_content(harness) {
+        BoardContent::Failed(line) => line,
+        other => panic!("expected the board failure, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn board_ready(fake: &FakeJira, project: &str) -> CoreHarness {
+    let harness = project_open(fake, project);
+    harness.settle();
+    fake.clear_requests();
+    harness
+}
+
+pub fn show_board(harness: &CoreHarness) {
+    harness.send(Intent::ShowView {
+        view: ViewKind::Board,
+    });
+}
+
+pub fn board_loaded(harness: &CoreHarness) {
+    harness.settle_until(|snapshot| {
+        board_of(snapshot).is_some_and(|board| board.content != BoardContent::Loading)
+    });
+    harness.settle();
+}
+
+#[must_use]
+pub fn board_open(fake: &FakeJira, project: &str) -> CoreHarness {
+    let harness = board_ready(fake, project);
+    show_board(&harness);
+    board_loaded(&harness);
+    harness
+}
+
+pub fn retry_board(harness: &CoreHarness) {
+    harness.send(Intent::Board(BoardIntent::Retry));
+}
+
+pub fn open_board_card(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::Board(BoardIntent::OpenCard {
+        key: key.to_owned(),
+    }));
+}
+
+pub fn await_sent(harness: &CoreHarness, call: Call, sent: usize) {
+    harness.settle_until(|_| requests_of(&harness.jira, call).len() >= sent);
+    harness.settle();
+    assert_eq!(requests_of(&harness.jira, call).len(), sent, "{call:?}");
+}
+
+#[must_use]
+pub fn sent_calls(fake: &FakeJira) -> Vec<Call> {
+    fake.requests()
+        .into_iter()
+        .map(|request| request.call)
+        .collect()
+}
+
+#[must_use]
+pub fn sent_details(fake: &FakeJira, call: Call) -> Vec<String> {
+    requests_of(fake, call)
+        .into_iter()
+        .map(|request| request.detail)
+        .collect()
+}
+
+#[must_use]
+pub fn column_status_id(fake: &FakeJira, board: &str, column: &str) -> String {
+    let body = fake
+        .with_world(|world| world.board_configuration(board))
+        .map_or_else(
+            |refusal| panic!("no board {board}: {}", refusal.status),
+            |answer| answer.body,
+        );
+    body["columnConfig"]["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|held| held["name"] == column)
+        .and_then(|held| held["statuses"][0]["id"].as_str())
+        .unwrap_or_else(|| panic!("no status in column {column}"))
+        .to_owned()
+}
+
+#[must_use]
+pub fn status_clause(fake: &FakeJira, board: &str, columns: &[&str]) -> String {
+    let ids: Vec<String> = columns
+        .iter()
+        .map(|column| column_status_id(fake, board, column))
+        .collect();
+    format!("status in ({})", ids.join(", "))
+}
+
+pub fn edit_issue_record(fake: &FakeJira, key: &str, change: impl FnOnce(&mut IssueRec)) {
+    fake.with_world(|world| match world.issue_mut(key) {
+        Some(issue) => change(issue),
+        None => panic!("no issue {key}"),
+    });
 }

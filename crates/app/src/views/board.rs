@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -158,8 +158,16 @@ fn content(
             let area = div().id("board-failure").flex().flex_col().items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()
         }
-        BoardContent::NoBoard => no_board(&board.project_key, handle, cx),
-        BoardContent::Scrum => holding("board-scrum", copy::BOARD_SCRUM, cx).into_any_element(),
+        BoardContent::NoBoard => {
+            with_browser("board-none", copy::NO_BOARD, &board.project_key, handle, cx)
+        }
+        BoardContent::NoSprint => with_browser(
+            "board-no-sprint",
+            copy::NO_SPRINT,
+            &board.project_key,
+            handle,
+            cx,
+        ),
         BoardContent::Columns {
             columns,
             empty,
@@ -168,10 +176,12 @@ fn content(
             .flex_1()
             .min_h_0()
             .gap_2()
-            .child(columns_row(columns, *empty, scroll, handle, cx))
-            .when(*empty, |area| {
-                area.child(quiet_line("board-empty", copy::BOARD_EMPTY, cx))
-            })
+            .child(columns_row(columns, empty.is_some(), scroll, handle, cx))
+            .children(
+                empty
+                    .as_deref()
+                    .map(|line| quiet_line("board-empty", line, cx)),
+            )
             .when(*capped, |area| {
                 area.child(quiet_line("board-cap", copy::BOARD_CAPPED, cx))
             })
@@ -186,14 +196,16 @@ fn quiet_line(id: &str, text: &str, cx: &App) -> impl IntoElement {
         .text_color(cx.theme().muted_foreground)
 }
 
-fn holding(id: &str, line: &str, cx: &App) -> gpui::Stateful<Div> {
-    centered(id, line)
+fn with_browser(
+    id: &str,
+    text: &str,
+    project: &str,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    centered(id, text)
         .text_color(cx.theme().foreground)
-        .child(line.to_owned())
-}
-
-fn no_board(project: &str, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
-    holding("board-none", copy::NO_BOARD, cx)
+        .child(text.to_owned())
         .child(browser_button("board-open-in-browser", project, handle))
         .into_any_element()
 }

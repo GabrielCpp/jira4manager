@@ -153,6 +153,25 @@ pub fn sprint_mix(fake: &FakeJira, end: Option<&str>) -> SprintMix {
     SprintMix { epic, keys }
 }
 
+#[must_use]
+pub fn sprint_mix_world() -> (FakeJira, SprintMix) {
+    let fake = FakeJira::mockup_world();
+    let mix = sprint_mix(&fake, Some(&utc_noon(2026, 11, 28)));
+    (fake, mix)
+}
+
+pub fn close_first_sprint(fake: &FakeJira) {
+    set_sprint(fake, 14, "closed", Some(&utc_noon(2026, 11, 28)));
+}
+
+pub fn start_second_sprint(fake: &FakeJira) -> String {
+    close_first_sprint(fake);
+    set_sprint(fake, 15, "active", Some(&utc_noon(2026, 12, 12)));
+    let key = add_issue(fake, "CASE", "Task", "Next sprint", "Done");
+    in_sprint(fake, &key, 15);
+    key
+}
+
 pub fn sprint_unmapped(fake: &FakeJira) -> String {
     fake.with_world(|world| world.add_status("CASE", "Blocked", "indeterminate"));
     set_boards(

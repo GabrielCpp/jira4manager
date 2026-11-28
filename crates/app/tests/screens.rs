@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 103] = [
+const STATES: [&str; 105] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -145,7 +145,9 @@ const STATES: [&str; 103] = [
     "board-empty-column",
     "board-skeleton",
     "board-no-board",
-    "board-scrum",
+    "board-sprint",
+    "board-sprint-empty",
+    "board-no-sprint",
     "board-failed",
     "board-refresh-failed",
     "board-refreshing",
@@ -898,7 +900,7 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
 fn board_project(state: &str) -> &'static str {
     match state {
         "board-capped" => "OPS",
-        "board-scrum" => "CASE",
+        "board-sprint" | "board-sprint-empty" | "board-no-sprint" => "CASE",
         _ => "CASE1",
     }
 }
@@ -906,7 +908,11 @@ fn board_project(state: &str) -> &'static str {
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
         "board-capped" => scenarios::board_cap(fake),
-        "board-empty" | "board-scrum" => {}
+        "board-empty" | "board-sprint-empty" => {}
+        "board-sprint" => {
+            scenarios::sprint_mix(fake, Some(&scenarios::utc_noon(2026, 11, 28)));
+        }
+        "board-no-sprint" => scenarios::set_sprint(fake, 14, "closed", None),
         "board-no-board" => set_boards(fake, "CASE1", Vec::new()),
         _ => scenarios::board_rank(fake),
     }
@@ -1637,12 +1643,12 @@ fn board_text_meets_wcag_aa_in_both_themes() {
                 theme.muted,
             ),
             (
-                "board line, empty line and cap line",
+                "board line with its sprint, empty and sprint empty lines and cap line",
                 theme.muted_foreground,
                 theme.background,
             ),
             (
-                "board scrum, no board and failure messages",
+                "board no sprint, no board and failure messages",
                 theme.foreground,
                 theme.background,
             ),

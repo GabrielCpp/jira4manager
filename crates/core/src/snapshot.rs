@@ -501,10 +501,10 @@ pub enum BoardContent {
     Loading,
     Failed(String),
     NoBoard,
-    Scrum,
+    NoSprint,
     Columns {
         columns: Vec<ColumnView>,
-        empty: bool,
+        empty: Option<String>,
         capped: bool,
     },
 }

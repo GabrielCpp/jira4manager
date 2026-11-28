@@ -1,0 +1,553 @@
+#![allow(clippy::unwrap_used)]
+
+use gpui::{Role, TestAppContext};
+use j4m_app::strings;
+use j4m_core::copy;
+use jira_api::fake::scenarios::{
+    SprintMix, add_issue, close_first_sprint, in_sprint, set_sprint, sprint_cap,
+    sprint_mix_world as mix_world, start_second_sprint, utc_noon,
+};
+use jira_api::fake::{Call, FakeJira};
+use support::board::{
+    SERVER_ERROR, adopt, assert_browser_button_opens, assert_cards_and_chips_are_stops,
+    assert_epic_pane, assert_failed, assert_issue_pane, assert_kept_board_in_every_frame,
+    assert_loading, assert_no_pane, await_loaded, await_that, board_content, calls_sent, card,
+    card_keys, cards_in, chip_of, column_headers, drawn_cards, frames_after, headers, pane_reads,
+    parts_of, refresh, retry_twice_with_the_board_list_held, signed_in_to_board,
+};
+use support::epics::{assert_role, focus_is};
+use support::{Ui, assert_named, none, some};
+
+mod support;
+
+const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
+const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
+const NO_SPRINT: &str = "No sprint is active on this board.";
+const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
+const SCRUM_READS: [Call; 4] = [
+    Call::Boards,
+    Call::BoardConfiguration,
+    Call::Sprints,
+    Call::SprintIssues,
+];
+
+fn mix_columns(ui: &mut Ui<'_>) -> [Vec<String>; 4] {
+    [0, 1, 2, 3].map(|at| card_keys(ui, at))
+}
+
+fn expected_columns(mix: &SprintMix) -> [Vec<String>; 4] {
+    let keys = &mix.keys;
+    [
+        keys[..3].to_vec(),
+        vec![keys[3].clone()],
+        Vec::new(),
+        vec![keys[4].clone()],
+    ]
+}
+
+fn mix_headers() -> Vec<(String, String)> {
+    headers(&[
+        ("To Do", "3"),
+        ("In Progress", "1"),
+        ("In Review", "0"),
+        ("Done", "1"),
+    ])
+}
+
+fn assert_no_backlog(ui: &mut Ui<'_>, state: &str) {
+    none(ui.ids_labelled("Backlog"));
+    assert_eq!(ui.label("header-view"), "Board", "{state}");
+}
+
+fn assert_no_sprint(ui: &mut Ui<'_>) {
+    let message = ui.node("board-no-sprint");
+    assert_eq!(
+        (message.role, message.label.as_str()),
+        (Role::Status, NO_SPRINT)
+    );
+    assert_role(
+        ui,
+        "board-open-in-browser",
+        Role::Button,
+        strings::OPEN_IN_BROWSER,
+    );
+    assert_eq!(board_content(&ui.nodes()), Vec::<String>::new());
+    none(ui.find("board-empty"));
+    none(ui.find("board-cap"));
+    assert_eq!(ui.label("board-line"), PLAIN_LINE);
+}
+
+#[gpui::test]
+fn a_scrum_board_draws_the_active_sprints_cards_in_the_boards_columns(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_eq!(column_headers(&mut ui), mix_headers());
+    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+    assert_eq!(ui.label("board-line"), LINE);
+    for absent in ["board-scrum", "board-no-sprint", "board-empty", "board-cap"] {
+        none(ui.find(absent));
+    }
+    for key in [&mix.keys[5], &mix.keys[6], &mix.epic] {
+        none(ui.find(&card(key)));
+    }
+    none(ui.ids_labelled("Scrum boards show their cards in a later release."));
+}
+
+#[gpui::test]
+fn a_scrum_card_shows_its_fields_chip_and_first_label(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let (first, second) = (&mix.keys[0], &mix.keys[1]);
+
+    assert_eq!(
+        ui.label(&card(first)),
+        format!("{first}, Story, Reassign a case from the review queue, Low, Ana Ruiz, intake")
+    );
+    assert_eq!(
+        parts_of(&mut ui, first),
+        [
+            "assignee", "epic", "key", "label", "priority", "summary", "type"
+        ]
+    );
+    assert_eq!(ui.label(&format!("card-{first}-label")), "intake");
+    assert_eq!(
+        ui.node(&chip_of(first)).tooltip,
+        Some(format!("{} Intake v2", mix.epic))
+    );
+    assert_eq!(
+        ui.label(&card(second)),
+        format!("{second}, Bug, Double-clicking Submit creates two cases, Highest, Unassigned")
+    );
+    assert_eq!(
+        parts_of(&mut ui, second),
+        ["assignee", "key", "priority", "summary", "type"]
+    );
+    assert_eq!(ui.label(&format!("card-{second}-assignee")), "Unassigned");
+}
+
+#[gpui::test]
+fn the_scrum_line_waits_for_the_load_and_shows_at_once_on_a_revisit(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    let held = fake.hold(Call::SprintIssues);
+    ui.show_board("CASE");
+    await_that(&mut ui, "the sprint page request", |ui| {
+        !ui.rig.requests_of(Call::SprintIssues).is_empty()
+    });
+
+    assert_loading(&mut ui);
+    none(ui.find("board-line"));
+
+    held.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(ui.label("board-line"), LINE);
+    assert!(ui.bounds("board-line").left() >= ui.bounds("header-view").right());
+    for view in ["project-CASE-issues", "project-CASE-epics"] {
+        ui.show_board("CASE");
+        await_loaded(&mut ui);
+        assert_eq!(ui.label("board-line"), LINE, "{view}");
+
+        ui.click(view);
+
+        none(ui.find("board-line"));
+    }
+    let list = fake.hold(Call::Boards);
+
+    ui.show_board("CASE");
+
+    assert_eq!(ui.label("board-line"), LINE);
+    list.release();
+    await_loaded(&mut ui);
+}
+
+#[gpui::test]
+fn a_failed_first_load_shows_no_scrum_line(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    fake.refuse_next(Call::BoardConfiguration, 500);
+
+    ui.show_board("CASE");
+    await_loaded(&mut ui);
+
+    assert_failed(&mut ui, SERVER_ERROR);
+    none(ui.find("board-line"));
+    none(ui.find("board-no-sprint"));
+    none(ui.find("board-open-in-browser"));
+}
+
+#[gpui::test]
+fn no_scrum_state_shows_a_backlog_tab_or_count(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    let held = fake.hold(Call::SprintIssues);
+    ui.show_board("CASE");
+    await_that(&mut ui, "the sprint page request", |ui| {
+        !ui.rig.requests_of(Call::SprintIssues).is_empty()
+    });
+    assert_no_backlog(&mut ui, "skeleton");
+    held.release();
+    await_loaded(&mut ui);
+    assert_no_backlog(&mut ui, "cards");
+
+    let list = fake.hold(Call::Boards);
+    ui.click("refresh");
+    assert_no_backlog(&mut ui, "refreshing");
+    list.release();
+    await_loaded(&mut ui);
+
+    fake.refuse_next(Call::Sprints, 500);
+    refresh(&mut ui);
+    some(ui.find("board-error"));
+    assert_no_backlog(&mut ui, "failure");
+
+    close_first_sprint(&fake);
+    refresh(&mut ui);
+    some(ui.find("board-no-sprint"));
+    assert_no_backlog(&mut ui, "no sprint");
+
+    set_sprint(&fake, 15, "active", None);
+    refresh(&mut ui);
+    assert_no_backlog(&mut ui, "another sprint");
+}
+
+#[gpui::test]
+fn the_scrum_skeleton_lasts_until_the_last_sprint_page_answered(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    sprint_cap(&fake, 101);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    let list = fake.hold(Call::Boards);
+
+    for frame in frames_after(&mut ui, "project-CASE-board") {
+        assert_eq!(board_content(&frame), ["board-skeleton"]);
+    }
+    assert_loading(&mut ui);
+
+    let first = fake.hold(Call::SprintIssues);
+    list.release();
+    await_that(&mut ui, "the first page request", |ui| {
+        ui.rig.requests_of(Call::SprintIssues).len() == 1
+    });
+    assert_loading(&mut ui);
+    let second = fake.hold(Call::SprintIssues);
+    first.release();
+    await_that(&mut ui, "the second page request", |ui| {
+        ui.rig.requests_of(Call::SprintIssues).len() == 2
+    });
+    assert_loading(&mut ui);
+
+    second.release();
+    await_loaded(&mut ui);
+
+    none(ui.find("board-skeleton"));
+    assert_eq!(drawn_cards(&mut ui).len(), 101);
+    assert_eq!(ui.label("refresh-status"), "Updated just now");
+}
+
+#[gpui::test]
+fn an_empty_sprint_shows_the_line_naming_it_below_the_headers(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[
+            ("To Do", "0"),
+            ("In Progress", "0"),
+            ("In Review", "0"),
+            ("Done", "0"),
+        ])
+    );
+    none(drawn_cards(&mut ui));
+    assert_role(
+        &mut ui,
+        "board-empty",
+        Role::Status,
+        "No issue in Sprint 14 is in a board column yet",
+    );
+    let line = ui.bounds("board-empty");
+    for at in 0..4 {
+        let header = ui.bounds(&format!("board-column-{at}-header"));
+        assert!(line.top() >= header.bottom(), "{line:?} {header:?}");
+    }
+
+    let key = add_issue(&fake, "CASE", "Task", "The first card", "Done");
+    in_sprint(&fake, &key, 14);
+    refresh(&mut ui);
+
+    assert_eq!(drawn_cards(&mut ui), [key]);
+    none(ui.find("board-empty"));
+}
+
+#[gpui::test]
+fn an_empty_scrum_column_among_full_ones_has_an_empty_body(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_eq!(ui.label("board-column-2-count"), "0");
+    assert_eq!(card_keys(&mut ui, 2), Vec::<String>::new());
+    none(ui.ids_labelled("Drop issues here"));
+    none(ui.find("board-empty"));
+}
+
+#[gpui::test]
+fn no_active_sprint_offers_the_projects_jira_page(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    close_first_sprint(&fake);
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_no_sprint(&mut ui);
+    assert_eq!(ui.rig.requests_of(Call::SprintIssues).len(), 0);
+    assert_browser_button_opens(&mut ui, CASE_URL);
+}
+
+#[gpui::test]
+fn a_clicked_or_entered_scrum_card_and_chip_open_the_pane(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let (first, second) = (mix.keys[0].clone(), mix.keys[1].clone());
+
+    ui.pointer_click_id(&card(&second));
+
+    assert_issue_pane(&mut ui, &second);
+    assert_eq!(pane_reads(&ui), (vec![second.clone()], 1));
+    ui.press("escape");
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, &card(&second));
+
+    ui.activate("enter");
+    assert_issue_pane(&mut ui, &second);
+    ui.press("escape");
+
+    ui.pointer_click_id(&chip_of(&first));
+
+    assert_epic_pane(&mut ui, &mix.epic);
+    assert!(ui.has(&format!("epic-child-{first}")));
+    ui.press("escape");
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, &chip_of(&first));
+
+    ui.activate("enter");
+    assert_epic_pane(&mut ui, &mix.epic);
+}
+
+#[gpui::test]
+fn tab_walks_scrum_cards_in_column_order_with_the_chip_after_its_card(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let mut walk = vec!["refresh".to_owned()];
+    walk.push(card(&mix.keys[0]));
+    walk.push(chip_of(&mix.keys[0]));
+    walk.extend(mix.keys[1..5].iter().map(|key| card(key)));
+    ui.tab_to("refresh");
+
+    let forward: Vec<Option<String>> = walk[1..].iter().cloned().map(Some).collect();
+    assert_eq!(ui.tab_stops(forward.len()), forward);
+
+    for expected in walk.iter().rev().skip(1) {
+        ui.press("shift-tab");
+        assert_eq!(ui.focused_id().as_deref(), Some(expected.as_str()));
+    }
+}
+
+#[gpui::test]
+fn try_again_without_a_kept_scrum_board_reads_from_the_board_list(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    fake.refuse_next(Call::Sprints, 500);
+    ui.show_board("CASE");
+    let list = retry_twice_with_the_board_list_held(&mut ui, &fake, Call::Sprints);
+
+    list.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(calls_sent(&ui), SCRUM_READS);
+    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+    assert_eq!(ui.label("refresh-status"), "Updated just now");
+}
+
+#[gpui::test]
+fn a_revisit_shows_the_kept_sprint_then_the_one_that_replaced_it(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let kept = mix_columns(&mut ui);
+    ui.click("project-CASE-issues");
+    let second = start_second_sprint(&fake);
+    let list = fake.hold(Call::Boards);
+
+    assert_kept_board_in_every_frame(&mut ui, "project-CASE-board", &kept.concat(), LINE);
+    assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
+
+    list.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(
+        ui.label("board-line"),
+        "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 15, ends Dec 12"
+    );
+    assert_eq!(drawn_cards(&mut ui), [mix.keys[5].clone(), second]);
+    assert_eq!(ui.label("refresh-status"), "Updated just now");
+}
+
+#[gpui::test]
+fn a_refresh_swaps_the_board_for_the_no_sprint_view_and_back(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    close_first_sprint(&fake);
+
+    refresh(&mut ui);
+
+    assert_no_sprint(&mut ui);
+
+    set_sprint(&fake, 14, "active", Some(&utc_noon(2026, 11, 28)));
+    refresh(&mut ui);
+
+    none(ui.find("board-no-sprint"));
+    none(ui.find("board-open-in-browser"));
+    assert_eq!(ui.label("board-line"), LINE);
+    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+}
+
+#[gpui::test]
+fn a_failed_refresh_keeps_the_scrum_board_and_the_no_sprint_view(cx: &mut TestAppContext) {
+    for sprintless in [false, true] {
+        let (fake, _) = mix_world();
+        if sprintless {
+            close_first_sprint(&fake);
+        }
+        let mut ui = signed_in_to_board(cx, &fake, "CASE");
+        let before = (board_content(&ui.nodes()), ui.label("board-line"));
+        fake.refuse_next(Call::Sprints, 500);
+
+        refresh(&mut ui);
+
+        assert_eq!(ui.node("board-error").role, Role::Alert);
+        assert_eq!(
+            ui.label("board-error"),
+            format!("{}. {SERVER_ERROR}", copy::BOARD_FAILED)
+        );
+        assert_eq!(ui.label("refresh-status"), "Refresh failed");
+        assert_eq!(
+            (board_content(&ui.nodes()), ui.label("board-line")),
+            before,
+            "{sprintless}"
+        );
+        assert_eq!(ui.has("board-no-sprint"), sprintless);
+        assert_eq!(ui.has("board-open-in-browser"), sprintless);
+
+        let list = fake.hold(Call::Boards);
+        ui.click("board-retry");
+
+        none(ui.find("board-error"));
+        none(ui.find("board-skeleton"));
+        assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
+        list.release();
+        await_loaded(&mut ui);
+        none(ui.find("board-error"));
+        assert_eq!(ui.label("refresh-status"), "Updated just now");
+    }
+}
+
+#[gpui::test]
+fn the_window_answers_while_the_sprint_issues_load(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE");
+    let held = fake.hold(Call::SprintIssues);
+    ui.show_board("CASE");
+    await_that(&mut ui, "the sprint page request", |ui| {
+        !ui.rig.requests_of(Call::SprintIssues).is_empty()
+    });
+
+    ui.click("project-CASE-issues");
+    assert_eq!(ui.label("header-view"), strings::ISSUES);
+
+    ui.filter_typing("portal");
+    assert_eq!(ui.filter_value(), "portal");
+
+    ui.click("project-CASE-board");
+    assert_loading(&mut ui);
+
+    ui.click("project-OPS");
+    assert_eq!(ui.current_projects(), ["OPS"]);
+    await_loaded(&mut ui);
+    assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
+
+    held.release();
+    ui.settle();
+    assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
+}
+
+#[gpui::test]
+fn every_scrum_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    adopt(&fake, &mix.keys[1], &mix.epic);
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_named(&mut ui);
+    assert_role(&mut ui, "board-line", Role::Label, LINE);
+    assert_role(&mut ui, "board-column-0", Role::List, "To Do, 3");
+    assert_role(&mut ui, "board-column-0-header", Role::Heading, "To Do");
+    let stops = [mix.keys[0].as_str(), mix.keys[1].as_str()];
+    assert_cards_and_chips_are_stops(&mut ui, &stops, &mix.epic);
+
+    fake.refuse_next(Call::Sprints, 500);
+    refresh(&mut ui);
+    assert_named(&mut ui);
+    assert_role(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
+    ui.tab_to("board-retry");
+
+    close_first_sprint(&fake);
+    refresh(&mut ui);
+    assert_named(&mut ui);
+    assert_no_sprint(&mut ui);
+    ui.tab_to("board-open-in-browser");
+}
+
+#[gpui::test]
+fn switching_project_never_shows_the_scrum_board_under_another(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let kept = mix_columns(&mut ui);
+    let late = fake.hold_on(Call::SprintIssues, "14");
+    ui.click("refresh");
+    await_that(&mut ui, "the refresh page request", |ui| {
+        ui.rig.requests_of(Call::SprintIssues).len() == 2
+    });
+    let list = fake.hold_on(Call::Boards, "CASE1");
+
+    for frame in frames_after(&mut ui, "project-CASE1") {
+        assert_eq!(board_content(&frame), ["board-skeleton"]);
+        none(frame.iter().filter(|node| node.id == "board-line"));
+    }
+
+    set_sprint(&fake, 14, "closed", None);
+    late.release();
+    ui.settle();
+
+    assert_loading(&mut ui);
+    none(ui.find("board-line"));
+    list.release();
+    await_loaded(&mut ui);
+    for key in &mix.keys {
+        none(ui.find(&card(key)));
+    }
+
+    let again = fake.hold_on(Call::Boards, "CASE");
+    for frame in frames_after(&mut ui, "project-CASE") {
+        assert_eq!(cards_in(&frame), kept.concat());
+        assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
+    }
+    assert_eq!(ui.label("board-line"), LINE);
+    again.release();
+}

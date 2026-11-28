@@ -161,7 +161,7 @@ impl AppModel {
     fn drawn_cards(&self) -> Option<&BoardCards> {
         match self.kept_board(self.board.as_ref()?)? {
             BoardResult::Cards(cards) => Some(cards),
-            BoardResult::NoBoard | BoardResult::Scrum(_) => None,
+            BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
         }
     }
 
@@ -224,11 +224,21 @@ impl AppModel {
     }
 
     pub(super) fn header_board_line(&self, load: &BoardLoad) -> Option<String> {
-        let line: Option<&BoardLine> = match self.kept_board(load) {
+        let kept = self.kept_board(load);
+        let line: Option<&BoardLine> = match kept {
             Some(kept) => kept.line(),
             None => load.listed.as_ref(),
         };
-        line.map(|line| copy::board_line(&line.name, line.kind == BoardKind::Scrum))
+        let sprint = kept.and_then(BoardResult::sprint);
+        line.map(|line| {
+            let board = copy::board_line(&line.name, line.kind == BoardKind::Scrum);
+            match sprint {
+                Some(sprint) => {
+                    copy::sprint_line(&board, &sprint.name, sprint.ends(self.now).as_deref())
+                }
+                None => board,
+            }
+        })
     }
 
     pub(super) fn board_view(&self, load: &BoardLoad) -> BoardView {
@@ -240,7 +250,7 @@ impl AppModel {
             (BoardState::Failed(line), _) => BoardContent::Failed(line.clone()),
             (_, None) => BoardContent::Loading,
             (_, Some(BoardResult::NoBoard)) => BoardContent::NoBoard,
-            (_, Some(BoardResult::Scrum(_))) => BoardContent::Scrum,
+            (_, Some(BoardResult::NoSprint(_))) => BoardContent::NoSprint,
             (_, Some(BoardResult::Cards(cards))) => self.columns_view(cards),
         };
         BoardView {
@@ -260,8 +270,17 @@ impl AppModel {
                 cards: rows.into_iter().map(|row| self.card_view(row)).collect(),
             })
             .collect();
+        let empty = columns
+            .iter()
+            .all(|column| column.cards.is_empty())
+            .then(|| {
+                held.sprint.as_ref().map_or_else(
+                    || copy::BOARD_EMPTY.to_owned(),
+                    |sprint| copy::sprint_empty(&sprint.name),
+                )
+            });
         BoardContent::Columns {
-            empty: columns.iter().all(|column| column.cards.is_empty()),
+            empty,
             capped: held.capped,
             columns,
         }

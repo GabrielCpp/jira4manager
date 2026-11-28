@@ -33,6 +33,7 @@ mod pills;
 mod properties;
 mod property_edit;
 mod remove;
+mod scrum_board;
 mod sprint_move;
 mod title;
 

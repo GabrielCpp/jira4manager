@@ -477,9 +477,13 @@ impl AppModel {
         let confirmed = read.is_some();
         let value = read.unwrap_or(save.pending);
         let updated = save.confirmed_at.unwrap_or(self.now);
+        let mut values: Vec<RowValue> = RowValue::of(id, &value).into_iter().collect();
+        if save.kind == FieldKind::Sprint {
+            values.push(RowValue::sprints(&value));
+        }
         let patch = RowPatch {
             updated: Some(format_jira_time(updated)),
-            values: RowValue::of(id, &value).into_iter().collect(),
+            values,
             ..RowPatch::default()
         };
         self.keep(key, patch);

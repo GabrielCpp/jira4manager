@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
+
 use jira_api::{BoardColumn, JiraError};
 
 use super::{failure_line, main, model, row, select, send, server_error, sign_in};
 use crate::app_model::{AppModel, Cmd, Msg};
+use crate::copy;
 use crate::snapshot::{
     BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, Screen, ViewKind,
 };
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult};
+use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint};
 use crate::state::issues::IssueList;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
@@ -26,7 +29,7 @@ const EVERY_STATE: [In; 5] = [
     In::RefreshFailed,
 ];
 
-fn line(id: u64, kind: BoardKind) -> BoardLine {
+pub(super) fn line(id: u64, kind: BoardKind) -> BoardLine {
     BoardLine {
         id,
         name: format!("Team {id}"),
@@ -34,28 +37,53 @@ fn line(id: u64, kind: BoardKind) -> BoardLine {
     }
 }
 
-fn line_text(id: u64, kind: &str) -> String {
+pub(super) fn line_text(id: u64, kind: &str) -> String {
     format!("Jira board Team {id} \u{b7} {kind}")
 }
 
 fn cards(id: u64, keys: &[&str]) -> BoardResult {
+    held_cards(line(id, BoardKind::Kanban), keys, None)
+}
+
+pub(super) fn held_cards(
+    line: BoardLine,
+    keys: &[&str],
+    sprint: Option<ShownSprint>,
+) -> BoardResult {
     let mut list = IssueList::default();
     let rows = keys.iter().map(|key| row(key, "To Do")).collect();
     let _ = list.append_rows(rows, None::<()>, 0);
     let column = |name: &str| BoardColumn::new(name, &[name]);
-    BoardResult::Cards(BoardCards {
-        line: line(id, BoardKind::Kanban),
+    BoardResult::Cards(Box::new(BoardCards {
+        line,
         columns: vec![column("To Do"), column("Done")],
         list,
         capped: false,
-    })
+        sprint,
+        left: BTreeSet::new(),
+    }))
+}
+
+pub(super) fn empty_columns(line: String) -> BoardContent {
+    BoardContent::Columns {
+        columns: ["To Do", "Done"]
+            .into_iter()
+            .map(|name| ColumnView {
+                name: name.to_owned(),
+                count: "0".to_owned(),
+                cards: Vec::new(),
+            })
+            .collect(),
+        empty: Some(line),
+        capped: false,
+    }
 }
 
 fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
     named_columns(&[("To Do", keys), ("Done", &[])])
 }
 
-fn load_of(cmds: &[Cmd]) -> (String, u64) {
+pub(super) fn load_of(cmds: &[Cmd]) -> (String, u64) {
     match cmds
         .iter()
         .filter(|cmd| !matches!(cmd, Cmd::StopIssues))
@@ -73,23 +101,23 @@ fn load_of(cmds: &[Cmd]) -> (String, u64) {
     }
 }
 
-fn show(model: &mut AppModel, view: ViewKind) -> Vec<Cmd> {
+pub(super) fn show(model: &mut AppModel, view: ViewKind) -> Vec<Cmd> {
     send(model, Intent::ShowView { view })
 }
 
-fn show_board(model: &mut AppModel) -> u64 {
+pub(super) fn show_board(model: &mut AppModel) -> u64 {
     load_of(&show(model, ViewKind::Board)).1
 }
 
-fn retry(model: &mut AppModel) -> Vec<Cmd> {
+pub(super) fn retry(model: &mut AppModel) -> Vec<Cmd> {
     send(model, Intent::Board(BoardIntent::Retry))
 }
 
-fn refresh(model: &mut AppModel) -> Vec<Cmd> {
+pub(super) fn refresh(model: &mut AppModel) -> Vec<Cmd> {
     send(model, Intent::Refresh)
 }
 
-fn open_card(model: &mut AppModel, key: &str) -> Vec<Cmd> {
+pub(super) fn open_card(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::Board(BoardIntent::OpenCard {
@@ -98,7 +126,7 @@ fn open_card(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     )
 }
 
-fn listed(model: &mut AppModel, project: &str, generation: u64, line: BoardLine) {
+pub(super) fn listed(model: &mut AppModel, project: &str, generation: u64, line: BoardLine) {
     let cmds = model.update(Msg::BoardListed {
         epoch: model.epoch,
         project: project.to_owned(),
@@ -108,7 +136,7 @@ fn listed(model: &mut AppModel, project: &str, generation: u64, line: BoardLine)
     assert!(cmds.is_empty());
 }
 
-fn loaded(
+pub(super) fn loaded(
     model: &mut AppModel,
     project: &str,
     generation: u64,
@@ -150,23 +178,23 @@ fn model_in(state: In) -> (AppModel, u64) {
     (model, generation)
 }
 
-fn board(model: &AppModel) -> BoardView {
+pub(super) fn board(model: &AppModel) -> BoardView {
     board_of(&model.snapshot()).cloned().unwrap()
 }
 
-fn content(model: &AppModel) -> BoardContent {
+pub(super) fn content(model: &AppModel) -> BoardContent {
     board(model).content
 }
 
-fn columns(model: &AppModel) -> Vec<(String, Vec<String>)> {
+pub(super) fn columns(model: &AppModel) -> Vec<(String, Vec<String>)> {
     board_columns(&content(model))
 }
 
-fn header_line(model: &AppModel) -> Option<String> {
+pub(super) fn header_line(model: &AppModel) -> Option<String> {
     board_line_of(&model.snapshot())
 }
 
-fn sync(model: &AppModel) -> Option<Indicator> {
+pub(super) fn sync(model: &AppModel) -> Option<Indicator> {
     main(model).header.unwrap().sync
 }
 
@@ -391,24 +419,13 @@ fn try_again_after_a_failed_refresh_keeps_the_result_drawn_and_drops_the_message
 
 #[test]
 fn a_first_load_draws_each_kind_of_result_whole_and_reads_updated() {
-    let empty = BoardContent::Columns {
-        columns: ["To Do", "Done"]
-            .into_iter()
-            .map(|name| ColumnView {
-                name: name.to_owned(),
-                count: "0".to_owned(),
-                cards: Vec::new(),
-            })
-            .collect(),
-        empty: true,
-        capped: false,
-    };
+    let empty = empty_columns(copy::BOARD_EMPTY.to_owned());
     for (result, drawn_as, drawn_line) in [
         (cards(1, &[]), empty, Some(line_text(1, "Kanban"))),
         (BoardResult::NoBoard, BoardContent::NoBoard, None),
         (
-            BoardResult::Scrum(line(2, BoardKind::Scrum)),
-            BoardContent::Scrum,
+            BoardResult::NoSprint(line(2, BoardKind::Scrum)),
+            BoardContent::NoSprint,
             Some(line_text(2, "Scrum")),
         ),
     ] {
@@ -425,11 +442,7 @@ fn a_first_load_draws_each_kind_of_result_whole_and_reads_updated() {
 
 #[test]
 fn the_board_line_shows_from_the_list_answer_and_stays_over_a_failed_first_load() {
-    for (kind, text) in [
-        (BoardKind::Kanban, "Kanban"),
-        (BoardKind::Simple, "Kanban"),
-        (BoardKind::Scrum, "Scrum"),
-    ] {
+    for (kind, text) in [(BoardKind::Kanban, "Kanban"), (BoardKind::Simple, "Kanban")] {
         let (mut model, generation) = model_in(In::Loading);
         assert_eq!(header_line(&model), None);
 
@@ -449,7 +462,7 @@ fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
         [
             cards(1, &["A-1"]),
             cards(3, &["A-3"]),
-            BoardResult::Scrum(line(2, BoardKind::Scrum)),
+            BoardResult::NoSprint(line(2, BoardKind::Scrum)),
             BoardResult::NoBoard,
         ]
     };
@@ -479,7 +492,7 @@ fn a_failed_refresh_keeps_each_kind_of_result_and_its_board_line() {
     for kept in [
         cards(1, &["A-1"]),
         cards(1, &[]),
-        BoardResult::Scrum(line(2, BoardKind::Scrum)),
+        BoardResult::NoSprint(line(2, BoardKind::Scrum)),
         BoardResult::NoBoard,
     ] {
         let mut model = model();
@@ -539,7 +552,7 @@ fn a_revisit_shows_what_was_kept_in_the_same_step_and_refreshes_it() {
 #[test]
 fn a_revisit_of_a_result_with_no_card_shows_it_with_no_skeleton() {
     for kept in [
-        BoardResult::Scrum(line(2, BoardKind::Scrum)),
+        BoardResult::NoSprint(line(2, BoardKind::Scrum)),
         BoardResult::NoBoard,
         cards(1, &[]),
     ] {

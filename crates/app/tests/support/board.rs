@@ -2,12 +2,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
+use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{FakeJira, scenarios};
+use jira_api::fake::{Call, FakeJira, Held, scenarios};
 
-use super::Ui;
+use super::epics::assert_role;
+use super::{Ui, none};
 
 pub const BOARD_NODES: [&str; 3] = ["board-column-", "card-", "board-skeleton"];
+pub const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
 
 impl Ui<'_> {
     pub fn show_board(&mut self, project: &str) {
@@ -161,4 +164,130 @@ pub fn frames_after(ui: &mut Ui<'_>, id: &str) -> Vec<Vec<Node>> {
     assert_ne!(frames.len(), 0, "{id} published no frame");
     ui.settle();
     frames
+}
+
+pub fn card(key: &str) -> String {
+    format!("card-{key}")
+}
+
+pub fn chip_of(key: &str) -> String {
+    format!("card-{key}-epic")
+}
+
+pub fn parts_of(ui: &mut Ui<'_>, key: &str) -> Vec<String> {
+    let prefix = format!("card-{key}-");
+    let mut parts: Vec<String> = ui
+        .nodes()
+        .into_iter()
+        .filter_map(|node| node.id.strip_prefix(&prefix).map(str::to_owned))
+        .collect();
+    parts.sort();
+    parts
+}
+
+pub fn calls_sent(ui: &Ui<'_>) -> Vec<Call> {
+    ui.rig
+        .jira
+        .requests()
+        .into_iter()
+        .map(|request| request.call)
+        .collect()
+}
+
+pub fn pane_reads(ui: &Ui<'_>) -> (Vec<String>, usize) {
+    (ui.read_keys(), ui.rig.requests_of(Call::Transitions).len())
+}
+
+pub fn assert_issue_pane(ui: &mut Ui<'_>, key: &str) {
+    assert_eq!(ui.pane_key().as_deref(), Some(key));
+    none(ui.find("epic-pane"));
+}
+
+pub fn assert_epic_pane(ui: &mut Ui<'_>, key: &str) {
+    assert_eq!(
+        ui.label("epic-pane"),
+        format!("{} {key}", strings::EPIC_PANE)
+    );
+    none(ui.find("issue-pane"));
+}
+
+pub fn assert_no_pane(ui: &mut Ui<'_>) {
+    none(ui.find("issue-pane"));
+    none(ui.find("epic-pane"));
+}
+
+pub fn assert_browser_button_opens(ui: &mut Ui<'_>, url: &str) {
+    let button = ui.node("board-open-in-browser");
+    assert_eq!(
+        (button.role, button.label.as_str()),
+        (Role::Button, strings::OPEN_IN_BROWSER)
+    );
+    assert_eq!(ui.opened_urls(), Vec::<String>::new());
+    ui.advance(Duration::from_secs(5));
+
+    ui.click("board-open-in-browser");
+
+    assert_eq!(ui.opened_urls(), [url]);
+    assert_eq!(ui.message(), None);
+
+    ui.rig.opener.refuse(true);
+    ui.tab_to("board-open-in-browser");
+    ui.activate("enter");
+    await_that(ui, "the browser failure toast", |ui| ui.message().is_some());
+
+    assert_eq!(ui.rig.opener.attempts(), [url, url]);
+    assert_eq!(ui.message(), Some(copy::browser_failed(url)));
+}
+
+pub fn retry_twice_with_the_board_list_held(
+    ui: &mut Ui<'_>,
+    fake: &FakeJira,
+    failing: Call,
+) -> Held {
+    await_loaded(ui);
+    assert_failed(ui, SERVER_ERROR);
+
+    fake.refuse_next(failing, 500);
+    ui.click("board-retry");
+    await_loaded(ui);
+    assert_failed(ui, SERVER_ERROR);
+
+    ui.rig.jira.clear_requests();
+    let list = fake.hold(Call::Boards);
+    ui.tab_to("board-retry");
+    ui.activate("enter");
+
+    assert_loading(ui);
+    none(ui.find("board-error"));
+    none(ui.find("board-retry"));
+    assert_eq!(calls_sent(ui), [Call::Boards]);
+    list
+}
+
+pub fn assert_cards_and_chips_are_stops(ui: &mut Ui<'_>, keys: &[&str], epic: &str) {
+    let opens = copy::open_epic_label(epic);
+    for key in keys {
+        assert_eq!(ui.node(&card(key)).role, Role::Button);
+        assert_role(ui, &chip_of(key), Role::Button, &opens);
+        for id in [card(key), chip_of(key)] {
+            ui.tab_to(&id);
+        }
+    }
+}
+
+pub fn assert_kept_board_in_every_frame(
+    ui: &mut Ui<'_>,
+    entry: &str,
+    cards: &[String],
+    line: &str,
+) {
+    for frame in frames_after(ui, entry) {
+        assert_eq!(cards_in(&frame), cards);
+        assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
+        assert!(
+            frame
+                .iter()
+                .any(|node| node.id == "board-line" && node.label == line)
+        );
+    }
 }
