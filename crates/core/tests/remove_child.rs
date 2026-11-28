@@ -16,8 +16,8 @@ use support::epics::{
 };
 use support::property::assert_no_token;
 use support::{
-    assert_toast_clears_at_four_seconds, assert_waits, count, group_views, just_under, main_view,
-    message_text, requests_to, toolbar_view,
+    MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_views, just_under,
+    main_view, message_text, requests_to, toolbar_view,
 };
 
 mod support;
@@ -558,6 +558,7 @@ fn two_removals_end_each_on_its_own_in_either_order() {
         harness.settle_until(|_| message_text(&harness).is_some());
         harness.settle();
         assert_eq!(saving_epics(&harness), std::slice::from_ref(&records.pair));
+        harness.advance(Duration::from_secs(2));
         second.release();
         await_removals(&harness);
 
@@ -578,6 +579,11 @@ fn two_removals_end_each_on_its_own_in_either_order() {
             )),
             "{refused_first}"
         );
+        let left = if refused_first { 2 } else { 4 };
+        harness.advance(just_under(Duration::from_secs(left)));
+        assert!(message_text(&harness).is_some(), "{refused_first}");
+        harness.advance(MILLI);
+        assert_eq!(message_text(&harness), None, "{refused_first}");
     }
 }
 
