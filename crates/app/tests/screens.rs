@@ -38,12 +38,13 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, NavigationKeys};
-use jira_api::fake::world::ScreenKind;
+use jira_api::fake::world::{MANAGER_ID, ScreenKind};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
+use support::board::{add, adopt, place, set_boards};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 92] = [
+const STATES: [&str; 103] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -136,6 +137,17 @@ const STATES: [&str; 92] = [
     "epic-row-removal-saving",
     "epic-children-emptied",
     "removal-refused-toast",
+    "board-cards",
+    "board-card-focused",
+    "board-capped",
+    "board-empty",
+    "board-empty-column",
+    "board-skeleton",
+    "board-no-board",
+    "board-scrum",
+    "board-failed",
+    "board-refresh-failed",
+    "board-refreshing",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -862,6 +874,9 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
     if state == "list-focused" {
         return Some("issue-list".to_owned());
     }
+    if state == "board-card-focused" {
+        return Some("card-CASE1-2".to_owned());
+    }
     if state == "epics-toolbar-new-epic" {
         return Some("epics-new-epic".to_owned());
     }
@@ -877,6 +892,69 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
         "nav-close-focused" => Some("pane-close".to_owned()),
         _ => None,
     }
+}
+
+fn board_project(state: &str) -> &'static str {
+    match state {
+        "board-capped" => "OPS",
+        "board-scrum" => "CASE",
+        _ => "CASE1",
+    }
+}
+
+fn board_world(fake: &FakeJira, state: &str) {
+    match state {
+        "board-capped" => scenarios::board_cap(fake),
+        "board-empty" | "board-scrum" => {}
+        "board-no-board" => set_boards(fake, "CASE1", Vec::new()),
+        _ => scenarios::board_rank(fake),
+    }
+    if !matches!(state, "board-cards" | "board-card-focused") {
+        return;
+    }
+    let epic = add(fake, "CASE1", "Epic", "Client portal sign in", "Backlog");
+    let other = add(fake, "CASE", "Epic", "Other platform", "To Do");
+    adopt(fake, "CASE1-2", &epic);
+    adopt(fake, "CASE1-3", &other);
+    place(fake, "CASE1-3", "In Progress");
+    add(
+        fake,
+        "CASE1",
+        "Task",
+        "Write down every step a client takes from the first email to the signed case file",
+        "To Do",
+    );
+    fake.with_world(|world| {
+        if let Some(issue) = world.issue_mut("CASE1-2") {
+            issue.assignee = Some(MANAGER_ID.to_owned());
+            issue.labels = vec!["ux".to_owned()];
+        }
+    });
+}
+
+fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
+    rig.handle.send(Intent::SelectProject {
+        key: board_project(state).to_owned(),
+    });
+    rig.quiet();
+    if state == "board-failed" {
+        rig.jira.refuse_next(Call::BoardConfiguration, 500);
+    }
+    let loading = (state == "board-skeleton").then(|| rig.hold(Call::BoardIssues));
+    rig.handle.send(Intent::ShowView {
+        view: ViewKind::Board,
+    });
+    rig.quiet();
+    if !state.starts_with("board-refresh") {
+        return loading;
+    }
+    let held = (state == "board-refreshing").then(|| rig.hold(Call::BoardConfiguration));
+    if state == "board-refresh-failed" {
+        rig.jira.refuse_next(Call::BoardConfiguration, 500);
+    }
+    rig.handle.send(Intent::Refresh);
+    rig.quiet();
+    held
 }
 
 fn shows_epics(state: &str) -> bool {
@@ -904,6 +982,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     rig.quiet();
     if shows_epics(state) {
         return show_epics(rig, state);
+    }
+    if state.starts_with("board-") {
+        return show_board(rig, state);
     }
     if NAV_STATES.contains(&state)
         || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
@@ -1055,6 +1136,7 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         "issues-failed" => fake.refuse_next(Call::Search, 503),
         "properties-revealed" => bug_with_root_cause(&fake),
         epics if shows_epics(epics) => epic_world(&fake, epics),
+        board if board.starts_with("board-") => board_world(&fake, board),
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
@@ -1368,7 +1450,7 @@ fn each_epic_dialog_state_draws_its_own_screen() {
     }
 }
 
-fn ring_pixel(mode: ThemeMode) -> [u8; 3] {
+fn ring_pixel(mode: ThemeMode) -> [f32; 3] {
     let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
@@ -1378,15 +1460,14 @@ fn ring_pixel(mode: ThemeMode) -> [u8; 3] {
         Theme::change(mode, None, app);
         ring_color(app).to_rgb()
     });
-    let byte = |channel: f32| (channel * 255.0).round() as u8;
-    [byte(rgb.r), byte(rgb.g), byte(rgb.b)]
+    [rgb.r, rgb.g, rgb.b].map(|channel| (channel * 255.0).round())
 }
 
 fn assert_ring_runs_along_the_list_edges(image: &RgbaImage, mode: ThemeMode) {
     let ring = ring_pixel(mode);
     let near = |x: u32, y: u32| {
         let pixel = image.get_pixel(x, y);
-        (0..3).all(|at| pixel[at].abs_diff(ring[at]) <= 3)
+        (0..3).all(|at| (f32::from(pixel[at]) - ring[at]).abs() <= 3.0)
     };
     let (width, height) = image.dimensions();
     let bottom = (height - 40..height).any(|y| near(width * 6 / 10, y));
@@ -1442,236 +1523,258 @@ fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
     }
 }
 
+fn list_state_pairs(app: &gpui::App) -> Vec<TextPair> {
+    let theme = app.theme();
+    vec![
+        (
+            "foreground on background",
+            theme.foreground,
+            theme.background,
+        ),
+        (
+            "muted foreground on background",
+            theme.muted_foreground,
+            theme.background,
+        ),
+        ("foreground on chip", theme.foreground, theme.muted),
+        (
+            "count tooltip text on its popover",
+            theme.popover_foreground,
+            theme.popover,
+        ),
+        (
+            "selected chip text on its fill",
+            theme.button_foreground,
+            theme.button_active,
+        ),
+        (
+            "filtered-empty heading on the list",
+            theme.foreground,
+            theme.background,
+        ),
+        (
+            "filtered-empty hint on the list",
+            theme.muted_foreground,
+            theme.background,
+        ),
+        (
+            "slash hint beside the box",
+            quiet_text(false, app),
+            theme.background,
+        ),
+        (
+            "quiet text on an unselected row",
+            quiet_text(false, app),
+            theme.background,
+        ),
+        (
+            "background on the done icon",
+            theme.background,
+            theme.muted_foreground,
+        ),
+        (
+            "detail line under a highlighted picker row",
+            quiet_text(true, app),
+            theme.accent,
+        ),
+        (
+            "read error on the open picker",
+            danger_text(app),
+            theme.popover,
+        ),
+        (
+            "re-read line under a property row",
+            theme.muted_foreground,
+            theme.background,
+        ),
+        (
+            "confirmation toast on the window",
+            success_text(app),
+            theme.background,
+        ),
+        (
+            "failure toast on the window",
+            danger_text(app),
+            theme.background,
+        ),
+        (
+            "foreground on the selected row",
+            theme.foreground,
+            selected_tint(app),
+        ),
+        (
+            "quiet text on the selected row",
+            quiet_text(true, app),
+            selected_tint(app),
+        ),
+    ]
+}
+
 #[test]
 fn list_state_text_meets_wcag_aa_in_both_themes() {
-    let text_system = text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
+    assert_contrast_floors(|app| at_least(4.5, list_state_pairs(app)).collect());
+}
+
+#[test]
+fn board_text_meets_wcag_aa_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let pairs = vec![
+            (
+                "board column name and card summary",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "board column count and card type, key and priority",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "board card chip and assignee initial",
+                theme.foreground,
+                theme.muted,
+            ),
+            (
+                "board line, empty line and cap line",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "board scrum, no board and failure messages",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "board failure status line",
+                theme.muted_foreground,
+                theme.background,
+            ),
+        ];
+        at_least(4.5, pairs).collect()
     });
-    cx.update(init);
-    for (name, mode) in THEMES {
-        let pairs = cx.update(|app| {
-            Theme::change(mode, None, app);
-            let theme = app.theme();
-            vec![
-                (
-                    "foreground on background",
-                    theme.foreground,
-                    theme.background,
-                ),
-                (
-                    "muted foreground on background",
-                    theme.muted_foreground,
-                    theme.background,
-                ),
-                ("foreground on chip", theme.foreground, theme.muted),
-                (
-                    "count tooltip text on its popover",
-                    theme.popover_foreground,
-                    theme.popover,
-                ),
-                (
-                    "selected chip text on its fill",
-                    theme.button_foreground,
-                    theme.button_active,
-                ),
-                (
-                    "filtered-empty heading on the list",
-                    theme.foreground,
-                    theme.background,
-                ),
-                (
-                    "filtered-empty hint on the list",
-                    theme.muted_foreground,
-                    theme.background,
-                ),
-                (
-                    "slash hint beside the box",
-                    quiet_text(false, app),
-                    theme.background,
-                ),
-                (
-                    "quiet text on an unselected row",
-                    quiet_text(false, app),
-                    theme.background,
-                ),
-                (
-                    "background on the done icon",
-                    theme.background,
-                    theme.muted_foreground,
-                ),
-                (
-                    "detail line under a highlighted picker row",
-                    quiet_text(true, app),
-                    theme.accent,
-                ),
-                (
-                    "read error on the open picker",
-                    danger_text(app),
-                    theme.popover,
-                ),
-                (
-                    "re-read line under a property row",
-                    theme.muted_foreground,
-                    theme.background,
-                ),
-                (
-                    "confirmation toast on the window",
-                    success_text(app),
-                    theme.background,
-                ),
-                (
-                    "failure toast on the window",
-                    danger_text(app),
-                    theme.background,
-                ),
-                (
-                    "foreground on the selected row",
-                    theme.foreground,
-                    selected_tint(app),
-                ),
-                (
-                    "quiet text on the selected row",
-                    quiet_text(true, app),
-                    selected_tint(app),
-                ),
-            ]
-        });
-        for (label, color, ground) in pairs {
-            let ratio = contrast(color, ground);
-            assert!(
-                ratio >= 4.5,
-                "{label} in the {name} theme has contrast {ratio}"
-            );
-        }
-    }
+}
+
+fn value_pill_text(app: &gpui::App) -> Vec<TextPair> {
+    let theme = app.theme();
+    vec![
+        (
+            "applied pill text on its fill",
+            theme.button_foreground,
+            theme.button_active,
+        ),
+        (
+            "pill text on the filter bar",
+            theme.foreground,
+            theme.background,
+        ),
+        (
+            "value text on the open list",
+            theme.popover_foreground,
+            theme.popover,
+        ),
+        (
+            "ticked value text on the selected tint",
+            theme.popover_foreground,
+            selected_tint(app),
+        ),
+        (
+            "footer text on the open list",
+            quiet_text(false, app),
+            theme.popover,
+        ),
+        (
+            "search text on the filter bar",
+            theme.foreground,
+            theme.background,
+        ),
+        (
+            "count text on the open list",
+            theme.popover_foreground,
+            theme.popover,
+        ),
+        (
+            "zero count text on the open list",
+            quiet_text(false, app),
+            theme.popover,
+        ),
+        (
+            "zero count text on the highlight",
+            quiet_text(true, app),
+            theme.accent,
+        ),
+        (
+            "zero value text on the open list",
+            quiet_text(true, app),
+            theme.popover,
+        ),
+        (
+            "zero value text on the highlight",
+            quiet_text(true, app),
+            theme.accent,
+        ),
+        (
+            "zero value text on the selected tint",
+            quiet_text(true, app),
+            selected_tint(app),
+        ),
+        (
+            "highlighted value text on the highlight",
+            theme.popover_foreground,
+            theme.accent,
+        ),
+        (
+            "group heading text on the open list",
+            quiet_text(false, app),
+            theme.popover,
+        ),
+        (
+            "key hint text on the open list",
+            quiet_text(false, app),
+            theme.popover,
+        ),
+        (
+            "row label chip text on the row",
+            theme.foreground,
+            theme.background,
+        ),
+        (
+            "row label chip text on the selected row",
+            theme.foreground,
+            selected_tint(app),
+        ),
+    ]
 }
 
 #[test]
 fn value_pill_text_and_focus_ring_meet_the_contrast_floors_in_both_themes() {
-    let text_system = text_system();
-    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let ring = vec![
+            ("ring on the open list", ring_color(app), theme.popover),
+            ("ring on the filter bar", ring_color(app), theme.background),
+            ("ring on the highlight", highlight_ring(app), theme.accent),
+            (
+                "ring on a ticked value",
+                ring_color(app),
+                selected_tint(app),
+            ),
+        ];
+        at_least(4.5, value_pill_text(app))
+            .chain(at_least(3.0, ring))
+            .collect()
     });
-    cx.update(init);
-    for (name, mode) in THEMES {
-        let (text, ring) = cx.update(|app| {
-            Theme::change(mode, None, app);
-            let theme = app.theme();
-            let text = vec![
-                (
-                    "applied pill text on its fill",
-                    theme.button_foreground,
-                    theme.button_active,
-                ),
-                (
-                    "pill text on the filter bar",
-                    theme.foreground,
-                    theme.background,
-                ),
-                (
-                    "value text on the open list",
-                    theme.popover_foreground,
-                    theme.popover,
-                ),
-                (
-                    "ticked value text on the selected tint",
-                    theme.popover_foreground,
-                    selected_tint(app),
-                ),
-                (
-                    "footer text on the open list",
-                    quiet_text(false, app),
-                    theme.popover,
-                ),
-                (
-                    "search text on the filter bar",
-                    theme.foreground,
-                    theme.background,
-                ),
-                (
-                    "count text on the open list",
-                    theme.popover_foreground,
-                    theme.popover,
-                ),
-                (
-                    "zero count text on the open list",
-                    quiet_text(false, app),
-                    theme.popover,
-                ),
-                (
-                    "zero count text on the highlight",
-                    quiet_text(true, app),
-                    theme.accent,
-                ),
-                (
-                    "zero value text on the open list",
-                    quiet_text(true, app),
-                    theme.popover,
-                ),
-                (
-                    "zero value text on the highlight",
-                    quiet_text(true, app),
-                    theme.accent,
-                ),
-                (
-                    "zero value text on the selected tint",
-                    quiet_text(true, app),
-                    selected_tint(app),
-                ),
-                (
-                    "highlighted value text on the highlight",
-                    theme.popover_foreground,
-                    theme.accent,
-                ),
-                (
-                    "group heading text on the open list",
-                    quiet_text(false, app),
-                    theme.popover,
-                ),
-                (
-                    "key hint text on the open list",
-                    quiet_text(false, app),
-                    theme.popover,
-                ),
-                (
-                    "row label chip text on the row",
-                    theme.foreground,
-                    theme.background,
-                ),
-                (
-                    "row label chip text on the selected row",
-                    theme.foreground,
-                    selected_tint(app),
-                ),
-            ];
-            let ring = vec![
-                ("ring on the open list", ring_color(app), theme.popover),
-                ("ring on the filter bar", ring_color(app), theme.background),
-                ("ring on the highlight", highlight_ring(app), theme.accent),
-                (
-                    "ring on a ticked value",
-                    ring_color(app),
-                    selected_tint(app),
-                ),
-            ];
-            (text, ring)
-        });
-        for (label, color, ground) in text {
-            let ratio = contrast(color, ground);
-            assert!(
-                ratio >= 4.5,
-                "{label} in the {name} theme has contrast {ratio}"
-            );
-        }
-        for (label, color, ground) in ring {
-            let ratio = contrast(color, ground);
-            assert!(
-                ratio >= 3.0,
-                "{label} in the {name} theme has contrast {ratio}"
-            );
-        }
-    }
+}
+
+type TextPair = (&'static str, gpui::Hsla, gpui::Hsla);
+
+fn at_least(
+    floor: f32,
+    pairs: Vec<TextPair>,
+) -> impl Iterator<Item = (&'static str, gpui::Hsla, gpui::Hsla, f32)> {
+    pairs
+        .into_iter()
+        .map(move |(label, color, ground)| (label, color, ground, floor))
 }
 
 fn assert_contrast_floors(
