@@ -11,13 +11,14 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::detail_pane::browser_button;
-use crate::views::issue_groups::epic_chip;
+use crate::views::issue_groups::{ChipFit, epic_chip};
 use crate::views::list_states::{self, Failure, centered, retry_button};
 use crate::views::send;
 use crate::widgets::{avatar, chip, focus_ring, note, pressable, region, ring_color};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
+const LABEL_MAX: f32 = 110.;
 const SKELETON_COLUMNS: usize = 3;
 const SKELETON_CARDS: usize = 3;
 const CARD_PREFIX: &str = "card-";
@@ -303,10 +304,16 @@ fn card(item: &CardView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement 
             card: item.key.clone(),
             epic: epic.key.clone(),
         });
-        chips = chips.child(epic_chip(&id, epic, Some(&epic.key), intent, handle, cx));
+        let shown = Some(epic.key.as_str());
+        let fit = ChipFit::Shrinks;
+        chips = chips.child(epic_chip(&id, epic, shown, fit, intent, handle, cx));
     }
     if let Some(label) = &item.label {
-        chips = chips.child(chip(&format!("{id}-label"), label, cx).min_w_0().truncate());
+        let tag = chip(&format!("{id}-label"), label, cx)
+            .flex_none()
+            .max_w(px(LABEL_MAX))
+            .truncate();
+        chips = chips.child(tag);
     }
     let foot = h_flex()
         .gap_2()

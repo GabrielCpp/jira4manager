@@ -18,6 +18,12 @@ use crate::widgets::{
 
 const EPIC_CHIP_MAX: f32 = 240.;
 
+#[derive(Clone, Copy)]
+pub enum ChipFit {
+    Whole,
+    Shrinks,
+}
+
 #[derive(Clone)]
 pub enum Entry<R = RowView> {
     Header { head: GroupHead, spaced: bool },
@@ -163,6 +169,7 @@ pub fn epic_chip(
     row_id: &str,
     epic: &EpicChip,
     shown_key: Option<&str>,
+    fit: ChipFit,
     intent: Intent,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -175,7 +182,7 @@ pub fn epic_chip(
             .truncate();
         return tip(&id, label, &epic.key).into_any_element();
     }
-    chip_button(
+    let button = chip_button(
         &id,
         &copy::open_epic_label(&epic.key),
         &copy::epic_chip_text(&epic.key, &epic.summary),
@@ -184,8 +191,11 @@ pub fn epic_chip(
         cx,
     )
     .on_click(alone(handle, intent))
-    .flex_none()
-    .max_w(px(EPIC_CHIP_MAX))
+    .max_w(px(EPIC_CHIP_MAX));
+    match fit {
+        ChipFit::Whole => button.flex_none(),
+        ChipFit::Shrinks => button.min_w_0(),
+    }
     .into_any_element()
 }
 
@@ -247,7 +257,8 @@ fn render_row(
             row: item.key.clone(),
             epic: epic.key.clone(),
         };
-        meta = meta.child(epic_chip(&id, epic, None, intent, handle, cx));
+        let fit = ChipFit::Whole;
+        meta = meta.child(epic_chip(&id, epic, None, fit, intent, handle, cx));
     }
     let mut line = row(&id, &label)
         .selected(item.selected)

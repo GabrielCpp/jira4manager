@@ -361,6 +361,46 @@ fn a_long_summary_is_cut_on_the_card_and_whole_in_its_label(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn long_epic_summaries_are_cut_so_the_chip_and_the_label_stay_on_the_card(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let long = "Client portal for the whole support organisation and its partners";
+    let own = add_issue(&fake, "CASE1", "Epic", long, "Backlog");
+    let foreign = add_issue(&fake, "OPS", "Epic", long, "Backlog");
+    let long_label = "waiting-on-the-external-security-review";
+    let cards: Vec<(String, &str)> = [(&own, "web"), (&own, long_label), (&foreign, "web")]
+        .into_iter()
+        .map(|(epic, label)| {
+            let key = add_issue(&fake, "CASE1", "Task", "Under a long epic", "To Do");
+            adopt(&fake, &key, epic);
+            fake.with_world(|world| {
+                world.issue_mut(&key).unwrap().labels = vec![label.to_owned()];
+            });
+            (key, label)
+        })
+        .collect();
+    let alone = add_issue(&fake, "CASE1", "Task", "In no epic", "To Do");
+    fake.with_world(|world| {
+        world.issue_mut(&alone).unwrap().labels = vec!["web".to_owned()];
+    });
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    let natural = ui.bounds(&format!("card-{alone}-label")).size.width;
+    for (key, label) in cards {
+        let whole = ui.bounds(&card(&key));
+        let chip = ui.bounds(&chip_of(&key));
+        let tag = ui.bounds(&format!("card-{key}-label"));
+        assert_within(chip, whole, &format!("the epic chip of {key}"));
+        assert_within(tag, whole, &format!("the label of {key}"));
+        assert!(chip.right() <= tag.left(), "{key}: {chip:?} covers {tag:?}");
+        assert!(chip.size.width >= px(80.), "{key}: {chip:?}");
+        if label == "web" {
+            assert_eq!(tag.size.width, natural, "{key}");
+        }
+    }
+}
+
+#[gpui::test]
 fn only_a_level_one_parent_makes_a_chip_and_only_this_projects_epic_is_a_stop(
     cx: &mut TestAppContext,
 ) {
