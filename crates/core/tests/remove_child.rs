@@ -7,7 +7,7 @@ use j4m_core::snapshot::{ChildrenView, Intent, Pill, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, RemovalProject, RemovalRecords, parent_of};
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::fake::{Call, FakeJira, Held, status_400};
 use serde_json::Value;
 use support::epics::{
     child_keys, child_rows, children, chip_of, choose_epic, counted, epic_parts, epic_rows,
@@ -781,6 +781,116 @@ fn an_epic_opened_from_an_unavailable_row_counts_its_own_children() {
 
     assert!(!child_keys(&harness).contains(&key));
     assert_eq!(section_bar(&harness), Some(counted(1, 0, 4)));
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    Confirmed,
+    Refused,
+    RateLimitedOnce,
+    RateLimitedOut,
+    ClearUnanswered,
+    ReadUnanswered,
+    ReadFailed,
+    ParentKept,
+}
+
+const ENDINGS: [Ending; 8] = [
+    Ending::Confirmed,
+    Ending::Refused,
+    Ending::RateLimitedOnce,
+    Ending::RateLimitedOut,
+    Ending::ClearUnanswered,
+    Ending::ReadUnanswered,
+    Ending::ReadFailed,
+    Ending::ParentKept,
+];
+
+impl Ending {
+    fn arrange(self, fake: &FakeJira, key: &str) -> Option<Held> {
+        match self {
+            Self::Refused => fake.refuse_next_on(Call::EditIssue, key, 500),
+            Self::RateLimitedOnce => rate_limit(fake, 1),
+            Self::RateLimitedOut => rate_limit(fake, 4),
+            Self::ReadFailed => fake.refuse_next(Call::ReadContent, 500),
+            Self::ParentKept => fake.ignore_next_on(Call::EditIssue, key),
+            Self::Confirmed | Self::ClearUnanswered | Self::ReadUnanswered => {}
+        }
+        match self {
+            Self::RateLimitedOnce | Self::RateLimitedOut => None,
+            Self::ReadUnanswered => Some(fake.hold(Call::ReadContent)),
+            _ => Some(fake.hold(Call::EditIssue)),
+        }
+    }
+
+    fn run(self, harness: &CoreHarness, held: Option<Held>, still_saving: impl Fn(&CoreHarness)) {
+        let waits: &[u64] = match self {
+            Self::RateLimitedOnce => &[1],
+            Self::RateLimitedOut => &[1, 2, 4],
+            _ => &[],
+        };
+        for (sent, seconds) in (1..).zip(waits) {
+            assert_waits(harness, Call::EditIssue, *seconds, sent, &still_saving);
+        }
+        match self {
+            Self::ClearUnanswered | Self::ReadUnanswered => {
+                harness.advance(just_under(Duration::from_secs(30)));
+                still_saving(harness);
+                harness.advance(Duration::from_secs(1));
+            }
+            _ => drop(held.map(Held::release)),
+        }
+    }
+
+    fn restores(self) -> bool {
+        matches!(
+            self,
+            Self::Refused | Self::RateLimitedOut | Self::ClearUnanswered | Self::ParentKept
+        )
+    }
+}
+
+fn rate_limit(fake: &FakeJira, times: usize) {
+    for _ in 0..times {
+        fake.fail_next(Call::EditIssue, JiraError::rate_limited(Some(1)));
+    }
+}
+
+#[test]
+fn the_issues_row_keeps_its_mark_through_every_wait_and_clears_it_on_every_ending() {
+    for ending in ENDINGS {
+        let (fake, records) = removal_world();
+        let records = records.case;
+        let harness = issues_loaded(&fake, "CASE", &records.full);
+        open_from_issues(&harness, &records.full);
+        let key = records.full_children[0].clone();
+        let held = ending.arrange(&fake, &key);
+        fake.clear_requests();
+        remove(&harness, &key);
+        let reload = fake.hold(Call::Search);
+        show(&harness, ViewKind::Issues);
+        harness.settle();
+        let still_saving = |harness: &CoreHarness| {
+            assert_eq!(
+                saving_issues(harness),
+                std::slice::from_ref(&key),
+                "{ending:?}"
+            );
+            assert_eq!(chip_of(harness, &key), None, "{ending:?}");
+        };
+        still_saving(&harness);
+
+        ending.run(&harness, held, still_saving);
+        harness.settle_until(|_| saving_issues(&harness).is_empty());
+        harness.settle();
+
+        let chip = ending.restores().then(|| records.full.clone());
+        assert_eq!(chip_of(&harness, &key), chip, "{ending:?}");
+        drop(reload);
+        show(&harness, ViewKind::Epics);
+        harness.settle();
+        assert_eq!(saving_epics(&harness), Vec::<String>::new(), "{ending:?}");
+    }
 }
 
 #[test]
