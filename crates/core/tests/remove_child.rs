@@ -16,7 +16,8 @@ use support::epics::{
 };
 use support::property::assert_no_token;
 use support::{
-    assert_waits, count, group_views, just_under, message_text, requests_to, toolbar_view,
+    assert_waits, count, group_views, just_under, main_view, message_text, requests_to,
+    toolbar_view,
 };
 
 mod support;
@@ -755,6 +756,64 @@ fn a_late_answer_lands_on_its_own_epic_after_the_manager_left() {
         assert_eq!(progress(&harness, &case.full), counted(1, 1, total));
         assert_eq!(saving_epics(&harness), Vec::<String>::new());
     }
+}
+
+type Leave = fn(&CoreHarness, &RemovalRecords);
+
+#[test]
+fn a_late_answer_shows_its_toast_wherever_the_manager_went() {
+    let places: [(&str, Leave); 4] = [
+        ("another epic", |harness, records| {
+            choose_epic(harness, &records.case.pair);
+        }),
+        ("the Issues view", |harness, _| {
+            show(harness, ViewKind::Issues);
+        }),
+        ("a closed pane", |harness, _| {
+            harness.send(Intent::ClosePane);
+        }),
+        ("another project", |harness, records| {
+            switch_project(harness, "CASE1", &records.case1.pair);
+        }),
+    ];
+    for (place, leave) in places {
+        for refused in [false, true] {
+            let (fake, records) = removal_world();
+            let full = records.case.full.clone();
+            let harness = open_epic(&fake, "CASE", &full);
+            harness.advance(Duration::from_secs(4));
+            let key = records.case.full_children[0].clone();
+            let sent = fake.hold(Call::EditIssue);
+            if refused {
+                fake.refuse_next_on(Call::EditIssue, &key, 500);
+            }
+            remove(&harness, &key);
+            leave(&harness, &records);
+            harness.settle();
+            let looked_at = shown_place(&harness);
+
+            sent.release();
+            harness.settle_until(|_| message_text(&harness).is_some());
+            harness.settle();
+
+            let expected = if refused {
+                refused_toast(&key, &full, "The fake refused this call with 500.")
+            } else {
+                format!("{key} removed from {full}")
+            };
+            assert_eq!(message_text(&harness), Some(expected), "{place} {refused}");
+            assert_eq!(shown_place(&harness), looked_at, "{place} {refused}");
+        }
+    }
+}
+
+fn shown_place(harness: &CoreHarness) -> (bool, bool, Option<String>) {
+    let main = main_view(harness);
+    (
+        main.issues.is_some(),
+        main.epics.is_some(),
+        main.pane.map(|pane| pane.key),
+    )
 }
 
 #[test]
