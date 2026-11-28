@@ -906,10 +906,14 @@ fn under(world: &mut World, parent: &str, key: &str) {
     }
 }
 
-fn attach_project(world: &mut World, project: &str) -> AttachProject {
+fn emptied_with_odd_categories(world: &mut World, project: &str) {
     world.remove_project_issues(project);
     world.add_status(project, "Triage", "mystery");
     world.add_status(project, "Parked", "");
+}
+
+fn attach_project(world: &mut World, project: &str) -> AttachProject {
+    emptied_with_odd_categories(world, project);
     let initial = world.initial_status(project);
     let first = epic(world, project, "Claims intake", initial);
     let empty = epic(world, project, "Attachments", initial);
@@ -1053,9 +1057,7 @@ fn removal_child(
 }
 
 fn removal_project(world: &mut World, project: &str) -> RemovalProject {
-    world.remove_project_issues(project);
-    world.add_status(project, "Triage", "mystery");
-    world.add_status(project, "Parked", "");
+    emptied_with_odd_categories(world, project);
     let initial = world.initial_status(project);
     let [full, single, pair] = ["Claims intake", "Audit trail", "Review queue"].map(|summary| {
         let key = epic(world, project, summary, initial);
