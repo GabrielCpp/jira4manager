@@ -401,6 +401,25 @@ fn long_epic_summaries_are_cut_so_the_chip_and_the_label_stay_on_the_card(cx: &m
 }
 
 #[gpui::test]
+fn a_scrum_first_board_shows_the_holding_line_and_no_column_card_or_skeleton(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_eq!(ui.label("board-line"), "Jira board CASE board \u{b7} Scrum");
+    assert_eq!(
+        ui.label("board-scrum"),
+        "Scrum boards show their cards in a later release."
+    );
+    none(board_content(&ui.nodes()));
+    none(ui.find("board-empty"));
+    none(ui.find("board-cap"));
+    none(ui.find("board-open-in-browser"));
+}
+
+#[gpui::test]
 fn only_a_level_one_parent_makes_a_chip_and_only_this_projects_epic_is_a_stop(
     cx: &mut TestAppContext,
 ) {
