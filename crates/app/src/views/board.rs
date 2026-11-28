@@ -9,11 +9,12 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::a11y;
+use crate::views::detail_pane::browser_button;
 use crate::views::issue_groups::epic_chip;
 use crate::views::list_states::{self, Failure, centered, retry_button};
 use crate::views::send;
-use crate::widgets::{avatar, button, chip, focus_ring, note, pressable, region, ring_color};
-use crate::{a11y, strings};
+use crate::widgets::{avatar, chip, focus_ring, note, pressable, region, ring_color};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
@@ -191,13 +192,8 @@ fn holding(id: &str, line: &str, cx: &App) -> gpui::Stateful<Div> {
 }
 
 fn no_board(project: &str, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
-    let open = Intent::OpenInBrowser {
-        key: project.to_owned(),
-    };
     holding("board-none", copy::NO_BOARD, cx)
-        .child(
-            button("board-open-in-browser", strings::OPEN_IN_BROWSER).on_click(send(handle, open)),
-        )
+        .child(browser_button("board-open-in-browser", project, handle))
         .into_any_element()
 }
 
