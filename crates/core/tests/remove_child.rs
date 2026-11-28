@@ -728,6 +728,61 @@ fn an_unavailable_epic_row_stays_so_after_a_removal_ends_and_its_retry_counts_ri
     }
 }
 
+fn removing_under_an_unavailable_row(
+    records: &RemovalProject,
+    fake: &FakeJira,
+    key: &str,
+) -> CoreHarness {
+    let harness = removing_from_the_issues_pane(records, fake, key);
+    fake.refuse_next(Call::SearchProgress, 500);
+    show(&harness, ViewKind::Epics);
+    harness.settle();
+    assert_eq!(progress(&harness, &records.full), ProgressView::Failed);
+    harness
+}
+
+#[test]
+fn a_retry_while_a_removal_saves_counts_the_epic_without_the_child() {
+    for refused in [false, true] {
+        let (fake, records) = removal_world();
+        let records = records.case;
+        let key = records.full_children[1].clone();
+        let sent = fake.hold(Call::EditIssue);
+        if refused {
+            fake.refuse_next_on(Call::EditIssue, &key, 500);
+        }
+        let harness = removing_under_an_unavailable_row(&records, &fake, &key);
+
+        harness.send(Intent::RetryEpicProgress);
+        harness.settle();
+
+        assert_eq!(progress(&harness, &records.full), counted(1, 0, 4));
+        sent.release();
+        await_removals(&harness);
+        let expected = if refused {
+            counted(1, 1, 5)
+        } else {
+            counted(1, 0, 4)
+        };
+        assert_eq!(progress(&harness, &records.full), expected, "{refused}");
+    }
+}
+
+#[test]
+fn an_epic_opened_from_an_unavailable_row_counts_its_own_children() {
+    let (fake, records) = removal_world();
+    let records = records.case;
+    let key = records.full_children[1].clone();
+    let _sent = fake.hold(Call::EditIssue);
+    let harness = removing_under_an_unavailable_row(&records, &fake, &key);
+
+    choose_epic(&harness, &records.full);
+    harness.settle();
+
+    assert!(!child_keys(&harness).contains(&key));
+    assert_eq!(section_bar(&harness), Some(counted(1, 0, 4)));
+}
+
 #[test]
 fn a_late_answer_lands_on_its_own_epic_after_the_manager_left() {
     for refused in [false, true] {
