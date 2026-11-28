@@ -84,6 +84,13 @@ pub fn render(
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM),
             )
+            .children(header.board_line.as_deref().map(|line| {
+                note("board-line", Role::Label, line)
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(muted)
+            }))
             .child(div().flex_1());
         if let Some(sync) = header.sync {
             bar = bar

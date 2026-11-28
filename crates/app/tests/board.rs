@@ -1,0 +1,1276 @@
+#![allow(clippy::unwrap_used)]
+
+use std::time::{Duration, Instant};
+
+use gpui::{Bounds, Pixels, Role, TestAppContext, px};
+use j4m_app::strings;
+use j4m_core::copy;
+use jira_api::fake::world::{MANAGER_ID, plain_document};
+use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
+use support::board::{
+    add, adopt, assert_failed, assert_loading, await_loaded, await_that, board_content, card_keys,
+    cards_in, column_headers, drawn_cards, frames_after, headers, place, rank_world, refresh,
+    set_boards, signed_in_to_board,
+};
+use support::epics::focus_is;
+use support::{Ui, assert_named, choose, created_key, none, some};
+
+mod support;
+
+const CASE1_LINE: &str = "Jira board CASE1 board \u{b7} Kanban";
+const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
+const CASE1_URL: &str = "https://acme-labs.atlassian.net/browse/CASE1";
+const NARROW: f32 = 860.;
+
+struct Chips {
+    fake: FakeJira,
+    epic: String,
+    other: String,
+    full: String,
+    foreign: String,
+    sub_task: String,
+    loose: String,
+}
+
+fn chips_world() -> Chips {
+    let fake = FakeJira::mockup_world();
+    let epic = add(&fake, "CASE1", "Epic", "Client portal", "Backlog");
+    let story = add(&fake, "CASE1", "Story", "Parent story", "Backlog");
+    let other = add(&fake, "CASE", "Epic", "Other platform", "To Do");
+    let full = add(&fake, "CASE1", "Story", "Show the case timeline", "To Do");
+    let foreign = add(&fake, "CASE1", "Task", "Under another project", "To Do");
+    let sub_task = add(&fake, "CASE1", "Sub-task", "A step", "To Do");
+    let loose = add(&fake, "CASE1", "Task", "In no epic", "To Do");
+    adopt(&fake, &full, &epic);
+    adopt(&fake, &foreign, &other);
+    adopt(&fake, &sub_task, &story);
+    fake.with_world(|world| {
+        let issue = world.issue_mut(&full).unwrap();
+        issue.assignee = Some(MANAGER_ID.to_owned());
+        issue.priority = Some("Highest".to_owned());
+        issue.labels = vec!["ux".to_owned(), "web".to_owned()];
+        world.issue_mut(&epic).unwrap().description = Some(plain_document("Let clients sign in."));
+    });
+    Chips {
+        fake,
+        epic,
+        other,
+        full,
+        foreign,
+        sub_task,
+        loose,
+    }
+}
+
+fn walk_world() -> (FakeJira, String) {
+    let fake = FakeJira::mockup_world();
+    place(&fake, "CASE1-1", "To Do");
+    let second = add(&fake, "CASE1", "Task", "Second", "To Do");
+    add(&fake, "CASE1", "Task", "Third", "In Progress");
+    let epic = add(&fake, "CASE1", "Epic", "Client portal", "Backlog");
+    adopt(&fake, &second, &epic);
+    (fake, epic)
+}
+
+fn card(key: &str) -> String {
+    format!("card-{key}")
+}
+
+fn chip_of(key: &str) -> String {
+    format!("card-{key}-epic")
+}
+
+fn assert_within(inner: Bounds<Pixels>, outer: Bounds<Pixels>, what: &str) {
+    assert!(
+        inner.left() >= outer.left()
+            && inner.right() <= outer.right()
+            && inner.top() >= outer.top()
+            && inner.bottom() <= outer.bottom(),
+        "{what}: {inner:?} is not inside {outer:?}"
+    );
+}
+
+fn parts_of(ui: &mut Ui<'_>, key: &str) -> Vec<String> {
+    let prefix = format!("card-{key}-");
+    let mut parts: Vec<String> = ui
+        .nodes()
+        .into_iter()
+        .filter_map(|node| node.id.strip_prefix(&prefix).map(str::to_owned))
+        .collect();
+    parts.sort();
+    parts
+}
+
+fn rank_columns(ui: &mut Ui<'_>) -> [Vec<String>; 3] {
+    [0, 1, 2].map(|at| card_keys(ui, at))
+}
+
+fn pane_reads(ui: &Ui<'_>) -> (Vec<String>, usize) {
+    (ui.read_keys(), ui.rig.requests_of(Call::Transitions).len())
+}
+
+fn assert_issue_pane(ui: &mut Ui<'_>, key: &str) {
+    assert_eq!(ui.pane_key().as_deref(), Some(key));
+    none(ui.find("epic-pane"));
+}
+
+fn assert_epic_pane(ui: &mut Ui<'_>, key: &str) {
+    assert_eq!(
+        ui.label("epic-pane"),
+        format!("{} {key}", strings::EPIC_PANE)
+    );
+    none(ui.find("issue-pane"));
+}
+
+fn assert_no_pane(ui: &mut Ui<'_>) {
+    none(ui.find("issue-pane"));
+    none(ui.find("epic-pane"));
+}
+
+#[gpui::test]
+fn the_board_entry_under_the_current_project_shows_that_projects_board(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.click("project-CASE1");
+
+    ui.show_board("CASE1");
+    await_loaded(&mut ui);
+
+    assert_eq!(ui.label("header-project"), "Case Portal CASE1");
+    assert_eq!(ui.label("header-view"), "Board");
+    assert!(ui.node("project-CASE1-board").selected);
+    assert!(!ui.node("project-CASE1-issues").selected);
+    assert!(!ui.node("project-CASE1-epics").selected);
+    assert_eq!(ui.label("board"), "Board");
+    none(ui.within("issues"));
+    none(ui.within("epics"));
+}
+
+#[gpui::test]
+fn the_board_line_follows_the_board_tab_and_leaves_with_the_view(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    let header: Vec<String> = ui.header().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(
+        header,
+        [
+            "header-project",
+            "header-view",
+            "board-line",
+            "refresh-status",
+            "refresh"
+        ]
+    );
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    assert!(ui.bounds("board-line").left() >= ui.bounds("header-view").right());
+    none(ui.ids_labelled("Backlog"));
+
+    for view in ["project-CASE1-issues", "project-CASE1-epics"] {
+        ui.show_board("CASE1");
+        await_loaded(&mut ui);
+        assert!(ui.has("board-line"), "{view}");
+
+        ui.click(view);
+
+        assert!(!ui.has("board-line"), "{view}");
+    }
+}
+
+#[gpui::test]
+fn the_line_shows_beside_the_skeleton_and_above_a_later_failure(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE1");
+    let held = fake.hold(Call::BoardConfiguration);
+    fake.refuse_next(Call::BoardConfiguration, 500);
+
+    ui.show_board("CASE1");
+    await_that(&mut ui, "the board list answer", |ui| ui.has("board-line"));
+
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    assert_loading(&mut ui);
+
+    held.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    assert_failed(&mut ui, SERVER_ERROR);
+    assert!(ui.bounds("board-line").bottom() <= ui.bounds("board-error").top());
+}
+
+#[gpui::test]
+fn a_failed_board_list_shows_no_line_and_no_way_to_the_browser(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE1");
+    fake.refuse_next(Call::Boards, 500);
+    ui.show_board("CASE1");
+    await_loaded(&mut ui);
+
+    assert_failed(&mut ui, SERVER_ERROR);
+    none(ui.find("board-line"));
+    none(ui.find("board-none"));
+    none(ui.find("board-open-in-browser"));
+}
+
+#[gpui::test]
+fn several_boards_name_the_first_in_a_plain_label_and_read_only_it(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    set_boards(
+        &fake,
+        "CASE1",
+        vec![
+            BoardDef::new(40, "Team A", "kanban", &[("Team A work", &["Backlog"])]),
+            BoardDef::new(41, "Team B", "kanban", &[("Team B work", &["Backlog"])]),
+        ],
+    );
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    let line = ui.node("board-line");
+    assert_eq!(line.label, "Jira board Team A \u{b7} Kanban");
+    assert_eq!(line.role, Role::Label);
+    assert!(line.handler.is_none(), "the board line can be pressed");
+    assert!(line.focus.is_none(), "the board line takes focus");
+    assert_eq!(column_headers(&mut ui), headers(&[("Team A work", "1")]));
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-1"]);
+    none(
+        ui.nodes()
+            .into_iter()
+            .filter(|node| node.label.contains("Team B")),
+    );
+    for call in [Call::BoardConfiguration, Call::BoardIssues] {
+        let targets: Vec<String> = ui
+            .rig
+            .requests_of(call)
+            .into_iter()
+            .map(|request| request.target)
+            .collect();
+        assert_eq!(targets, ["40"], "{call:?}");
+    }
+}
+
+#[gpui::test]
+fn a_board_with_no_backlog_column_draws_every_column(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[("To Do", "1"), ("In Progress", "0"), ("Done", "0")])
+    );
+    assert_eq!(card_keys(&mut ui, 0), ["OPS-1"]);
+    let lefts: Vec<Pixels> = (0..3)
+        .map(|at| ui.bounds(&format!("board-column-{at}")).left())
+        .collect();
+    assert!(lefts.is_sorted_by(|a, b| a < b), "{lefts:?}");
+}
+
+#[gpui::test]
+fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut TestAppContext) {
+    let world = chips_world();
+    let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
+    let (full, loose) = (card(&world.full), card(&world.loose));
+
+    assert_eq!(
+        ui.label(&full),
+        format!(
+            "{}, Story, Show the case timeline, Highest, Ana Ruiz, ux",
+            world.full
+        )
+    );
+    assert_eq!(
+        parts_of(&mut ui, &world.full),
+        [
+            "assignee", "epic", "key", "label", "priority", "summary", "type"
+        ]
+    );
+    for (part, text) in [
+        ("type", "Story"),
+        ("key", world.full.as_str()),
+        ("summary", "Show the case timeline"),
+        ("priority", "Highest"),
+        ("label", "ux"),
+        ("assignee", "A"),
+    ] {
+        assert_eq!(ui.label(&format!("{full}-{part}")), text, "{part}");
+    }
+    assert_eq!(
+        ui.node(&format!("{full}-assignee")).tooltip.as_deref(),
+        Some("Ana Ruiz")
+    );
+    let chip = ui.node(&chip_of(&world.full));
+    assert_eq!(chip.label, copy::open_epic_label(&world.epic));
+    assert_eq!(chip.tooltip, Some(format!("{} Client portal", world.epic)));
+    let around = ui.bounds(&full);
+    for part in parts_of(&mut ui, &world.full) {
+        let id = format!("{full}-{part}");
+        let drawn = ui.bounds(&id);
+        assert!(drawn.size.width > px(0.), "{id} has no width");
+        assert_within(drawn, around, &id);
+    }
+
+    assert_eq!(
+        ui.label(&loose),
+        format!("{}, Task, In no epic, Medium, Unassigned", world.loose)
+    );
+    assert_eq!(
+        parts_of(&mut ui, &world.loose),
+        ["assignee", "key", "priority", "summary", "type"]
+    );
+    assert_eq!(ui.label(&format!("{loose}-assignee")), "Unassigned");
+    assert_eq!(ui.node(&format!("{loose}-assignee")).tooltip, None);
+}
+
+#[gpui::test]
+fn a_card_chip_shows_the_key_and_summary_of_its_epic(cx: &mut TestAppContext) {
+    let world = chips_world();
+    let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
+    let chip = chip_of(&world.full);
+
+    assert!(ui.shown(&format!("{chip}-summary")), "no summary is drawn");
+    assert!(ui.shown(&format!("{chip}-key")), "the chip draws no key");
+}
+
+#[gpui::test]
+fn a_long_summary_is_cut_on_the_card_and_whole_in_its_label(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let long = format!("{:x<255}", "Show the whole summary ");
+    let cut = add(&fake, "CASE1", "Task", &long, "To Do");
+    let short = add(&fake, "CASE1", "Task", "Short", "To Do");
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    assert_eq!(long.chars().count(), 255);
+    assert_eq!(
+        ui.label(&card(&cut)),
+        format!("{cut}, Task, {long}, Medium, Unassigned")
+    );
+    let drawn = ui.bounds(&format!("card-{cut}-summary"));
+    let one_line = ui.bounds(&format!("card-{short}-summary"));
+    assert_eq!(drawn.size.height, one_line.size.height);
+    assert_within(drawn, ui.bounds(&card(&cut)), "the long summary");
+    assert_within(
+        ui.bounds(&card(&cut)),
+        ui.bounds("board-column-0"),
+        "the card",
+    );
+    assert_eq!(
+        ui.bounds(&card(&cut)).size.width,
+        ui.bounds(&card(&short)).size.width
+    );
+}
+
+#[gpui::test]
+fn only_a_level_one_parent_makes_a_chip_and_only_this_projects_epic_is_a_stop(
+    cx: &mut TestAppContext,
+) {
+    let world = chips_world();
+    let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
+
+    let opening = ui.node(&chip_of(&world.full));
+    assert_eq!(opening.role, Role::Button);
+    assert!(opening.handler.is_some());
+    let plain = ui.node(&chip_of(&world.foreign));
+    assert_eq!(plain.role, Role::Label);
+    assert_eq!(plain.label, format!("{} Other platform", world.other));
+    assert_eq!(
+        plain.tooltip.as_deref(),
+        Some(world.other.as_str()),
+        "the plain chip names no key"
+    );
+    assert!(plain.handler.is_none(), "the plain chip can be pressed");
+    assert!(plain.focus.is_none(), "the plain chip takes focus");
+    none(ui.find(&chip_of(&world.sub_task)));
+    none(ui.find(&chip_of(&world.loose)));
+    assert!(ui.has(&card(&world.sub_task)));
+
+    ui.tab_to(&card(&world.full));
+    let stops = ui.tab_stops(4);
+
+    let expected = [
+        chip_of(&world.full),
+        card(&world.foreign),
+        card(&world.sub_task),
+        card(&world.loose),
+    ];
+    assert_eq!(stops, expected.map(Some));
+    ui.pointer_click_id(&chip_of(&world.foreign));
+    none(ui.find("epic-pane"));
+}
+
+#[gpui::test]
+fn the_rank_fixture_lists_its_column_in_rank_order(cx: &mut TestAppContext) {
+    let fake = rank_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-1", "CASE1-2", "CASE1-3"]);
+    let tops: Vec<Pixels> = ["CASE1-1", "CASE1-2", "CASE1-3"]
+        .iter()
+        .map(|key| ui.bounds(&card(key)).top())
+        .collect();
+    assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
+}
+
+fn redraw_times(ui: &mut Ui<'_>) -> Vec<Duration> {
+    let mut times: Vec<Duration> = (0..9)
+        .map(|_| {
+            let start = Instant::now();
+            ui.redraw();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    times
+}
+
+#[gpui::test]
+fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    scenarios::board_cap(&fake);
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    assert_eq!(drawn_cards(&mut ui).len(), 3);
+    none(ui.find("board-cap"));
+    let small = redraw_times(&mut ui);
+
+    ui.click("project-OPS");
+    await_loaded(&mut ui);
+
+    let expected: Vec<String> = (1..=1000).map(|at| format!("OPS-{at}")).collect();
+    assert_eq!(card_keys(&mut ui, 0), expected);
+    assert_eq!(drawn_cards(&mut ui).len(), 1000);
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[("To Do", "1,000"), ("In Progress", "0"), ("Done", "0")])
+    );
+    assert_eq!(
+        ui.label("board-cap"),
+        "This board shows the first 1,000 issues."
+    );
+    assert_eq!(ui.node("board-cap").role, Role::Status);
+    assert!(ui.bounds("board-cap").top() >= ui.bounds("board-column-0").bottom());
+    ui.advance(Duration::from_secs(60));
+    let ops_reads = ui
+        .rig
+        .requests_of(Call::BoardIssues)
+        .into_iter()
+        .filter(|request| request.target == "3")
+        .count();
+    assert_eq!(ops_reads, 10);
+    let large = redraw_times(&mut ui);
+    for (cards, times) in [(3, small), (1000, large)] {
+        eprintln!(
+            "one redraw of a {cards}-card board: min {:?}, median {:?}, max {:?}",
+            times[0],
+            times[times.len() / 2],
+            times[times.len() - 1]
+        );
+    }
+}
+
+#[gpui::test]
+fn a_clicked_card_opens_in_the_pane_and_close_returns_focus_to_it(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    ui.pointer_click_id("card-CASE1-2");
+
+    assert_issue_pane(&mut ui, "CASE1-2");
+    assert_eq!(pane_reads(&ui), (vec!["CASE1-2".to_owned()], 1));
+    assert!(ui.has("card-CASE1-1"), "the board left");
+    assert!(ui.bounds("issue-pane").left() >= ui.bounds("board").right());
+
+    ui.tab_to("pane-open-in-browser");
+    ui.pointer_click_id("pane-close");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+#[gpui::test]
+fn enter_on_a_focused_card_opens_it_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2");
+    assert_no_pane(&mut ui);
+
+    ui.activate("enter");
+
+    assert_issue_pane(&mut ui, "CASE1-2");
+    assert_eq!(pane_reads(&ui), (vec!["CASE1-2".to_owned()], 1));
+
+    ui.press("escape");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2");
+
+    ui.activate("enter");
+    ui.tab_to("pane-close");
+    ui.activate("enter");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+#[gpui::test]
+fn a_clicked_chip_opens_the_epic_with_its_children_and_not_its_card(cx: &mut TestAppContext) {
+    let world = chips_world();
+    let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
+
+    ui.pointer_click_id(&chip_of(&world.full));
+
+    assert_epic_pane(&mut ui, &world.epic);
+    assert_eq!(ui.read_keys(), std::slice::from_ref(&world.epic));
+    assert_eq!(ui.label("pane-title"), "Client portal");
+    assert_eq!(ui.label("description-block-0"), "Let clients sign in.");
+    assert!(ui.has(&format!("epic-child-{}", world.full)));
+    assert!(ui.has(&card(&world.full)), "the board left at full width");
+    some(ui.find("epic-pane-close"));
+    none(ui.find("epic-pane-back"));
+
+    ui.pointer_click_id("epic-pane-close");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, &chip_of(&world.full));
+}
+
+#[gpui::test]
+fn enter_on_a_focused_chip_opens_the_epic_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    let (fake, epic) = walk_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2-epic");
+    assert_no_pane(&mut ui);
+
+    ui.activate("enter");
+
+    assert_epic_pane(&mut ui, &epic);
+    assert_eq!(ui.read_keys(), [epic]);
+
+    ui.press("escape");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2-epic");
+}
+
+#[gpui::test]
+fn at_860_px_a_chips_pane_covers_the_window_with_back_to_board(cx: &mut TestAppContext) {
+    let world = chips_world();
+    let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
+    ui.resize(NARROW, 800.);
+    none(ui.within("sidebar"));
+    some(ui.find("sidebar-menu"));
+    let chip = chip_of(&world.full);
+
+    ui.click(&chip);
+
+    let child = format!("epic-child-{}", world.full);
+    for (pane, close, back, next) in [
+        (
+            "epic-pane",
+            "epic-pane-close",
+            "epic-pane-back",
+            child.as_str(),
+        ),
+        ("issue-pane", "pane-close", "pane-back", "pane-epic"),
+        ("epic-pane", "epic-pane-close", "epic-pane-back", ""),
+    ] {
+        assert_eq!(ui.bounds(pane).size.width, px(NARROW), "{pane}");
+        let node = ui.node(back);
+        assert_eq!(
+            (node.role, node.label.as_str()),
+            (Role::Button, "Back to board")
+        );
+        none(ui.find(close));
+        none(ui.within("sidebar"));
+        if !next.is_empty() {
+            ui.click(next);
+        }
+    }
+    ui.tab_to("epic-pane-back");
+    ui.activate("enter");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, &chip);
+}
+
+#[gpui::test]
+fn at_860_px_a_cards_pane_keeps_the_issues_layout(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.resize(NARROW, 800.);
+
+    ui.click("card-CASE1-2");
+
+    assert_issue_pane(&mut ui, "CASE1-2");
+    some(ui.find("pane-close"));
+    none(ui.find("pane-back"));
+    some(ui.within("sidebar"));
+    none(ui.find("sidebar-menu"));
+    assert!(ui.has("card-CASE1-2"), "the pane covers the board");
+    assert!(ui.bounds("issue-pane").size.width < px(NARROW));
+    assert!(ui.bounds("issue-pane").left() >= ui.bounds("board").right());
+
+    ui.click("pane-close");
+
+    assert_no_pane(&mut ui);
+    none(ui.within("sidebar"));
+    some(ui.find("sidebar-menu"));
+    focus_is(&mut ui, "card-CASE1-2");
+
+    ui.activate("enter");
+    ui.press("escape");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+fn move_in_pane_to_backlog(ui: &mut Ui<'_>) {
+    assert!(ui.pick("Backlog"), "the pane offers no move to Backlog");
+    await_that(ui, "the card leaving the board", |ui| {
+        !ui.has("card-CASE1-2")
+    });
+}
+
+#[gpui::test]
+fn closing_the_pane_of_a_card_that_left_sends_focus_to_the_board(cx: &mut TestAppContext) {
+    for close in ["click", "escape"] {
+        let fake = rank_world();
+        let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+        ui.pointer_click_id("card-CASE1-2");
+        move_in_pane_to_backlog(&mut ui);
+        assert_issue_pane(&mut ui, "CASE1-2");
+
+        if close == "click" {
+            ui.click("pane-close");
+        } else {
+            ui.press("escape");
+        }
+
+        assert_no_pane(&mut ui);
+        assert_eq!(ui.focused_id().as_deref(), Some("board"), "{close}");
+    }
+}
+
+#[gpui::test]
+fn closing_an_epic_whose_chip_left_sends_focus_to_the_board(cx: &mut TestAppContext) {
+    let (fake, epic) = walk_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.pointer_click_id("card-CASE1-2-epic");
+    place(&fake, "CASE1-2", "Backlog");
+    refresh(&mut ui);
+    none(ui.find("card-CASE1-2-epic"));
+    assert_epic_pane(&mut ui, &epic);
+
+    ui.press("escape");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "board");
+}
+
+#[gpui::test]
+fn a_focused_card_a_refresh_removes_sends_focus_to_the_board(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2");
+    place(&fake, "CASE1-2", "Backlog");
+
+    refresh(&mut ui);
+
+    none(ui.find("card-CASE1-2"));
+    focus_is(&mut ui, "board");
+}
+
+#[gpui::test]
+fn a_focused_card_a_refresh_keeps_in_its_column_keeps_the_focus(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2");
+    place(&fake, "CASE1-1", "Done");
+
+    refresh(&mut ui);
+
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-2", "CASE1-3"]);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+#[gpui::test]
+fn a_focused_card_a_refresh_moves_to_another_column_keeps_the_focus(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2");
+    place(&fake, "CASE1-2", "In Progress");
+
+    refresh(&mut ui);
+
+    assert_eq!(card_keys(&mut ui, 1), ["CASE1-2"]);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+#[gpui::test]
+fn closing_the_pane_of_a_card_that_moved_column_returns_focus_to_it(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.pointer_click_id("card-CASE1-2");
+    assert!(ui.pick("In Progress"));
+    await_that(&mut ui, "the card moving", |ui| {
+        card_keys(ui, 1) == ["CASE1-2"]
+    });
+
+    ui.press("escape");
+
+    assert_no_pane(&mut ui);
+    focus_is(&mut ui, "card-CASE1-2");
+}
+
+#[gpui::test]
+fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAppContext) {
+    let (fake, _) = walk_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let walk = [
+        "refresh",
+        "card-CASE1-1",
+        "card-CASE1-2",
+        "card-CASE1-2-epic",
+        "card-CASE1-3",
+        "project-CASE",
+    ]
+    .map(|id| Some(id.to_owned()));
+    ui.tab_to("refresh");
+
+    assert_eq!(ui.tab_stops(5), walk[1..]);
+
+    let back: Vec<Option<String>> = (0..5)
+        .map(|_| {
+            ui.press("shift-tab");
+            ui.focused_id()
+        })
+        .collect();
+    let reversed: Vec<Option<String>> = walk.iter().rev().skip(1).cloned().collect();
+    assert_eq!(back, reversed);
+}
+
+#[gpui::test]
+fn arrows_and_h_j_k_l_change_nothing_on_the_board(cx: &mut TestAppContext) {
+    let (fake, _) = walk_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let cards = drawn_cards(&mut ui);
+    let sent = ui.rig.jira.requests().len();
+
+    for focused in [None, Some("card-CASE1-2")] {
+        if let Some(id) = focused {
+            ui.tab_to(id);
+        }
+        let before = ui.focused_id();
+        for key in ["up", "down", "left", "right", "h", "j", "k", "l"] {
+            ui.press(key);
+
+            assert_eq!(ui.focused_id(), before, "{key}");
+            assert_no_pane(&mut ui);
+            assert_eq!(drawn_cards(&mut ui), cards, "{key}");
+            assert_eq!(ui.rig.jira.requests().len(), sent, "{key}");
+        }
+    }
+}
+
+fn tall_world() -> (FakeJira, String) {
+    let fake = FakeJira::mockup_world();
+    for at in 2..=20 {
+        add(&fake, "OPS", "Task", &format!("Task {at}"), "To Do");
+    }
+    let done = add(&fake, "OPS", "Task", "Finished", "Done");
+    (fake, done)
+}
+
+fn tabbed_into_sight(ui: &mut Ui<'_>, key: &str, column: usize) {
+    ui.tab_to(&card(key));
+    ui.redraw();
+    let drawn = ui.bounds(&card(key));
+    let column = ui.bounds(&format!("board-column-{column}"));
+    assert_within(drawn, column, key);
+    assert_within(drawn, ui.bounds("board"), key);
+}
+
+#[gpui::test]
+fn a_tabbed_card_cut_off_below_or_beside_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (fake, done) = tall_world();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(900., 500.);
+    let board = ui.bounds("board");
+    assert!(
+        ui.bounds("card-OPS-20").bottom() > board.bottom(),
+        "the last card already fits"
+    );
+    assert!(
+        ui.bounds(&card(&done)).right() > board.right(),
+        "the third column already fits"
+    );
+
+    tabbed_into_sight(&mut ui, "OPS-20", 0);
+    tabbed_into_sight(&mut ui, &done, 2);
+    assert!(ui.bounds("board-column-0").left() < ui.bounds("board").left());
+
+    for _ in 0..20 {
+        ui.press("shift-tab");
+    }
+    ui.redraw();
+
+    focus_is(&mut ui, "card-OPS-1");
+    assert_within(ui.bounds("card-OPS-1"), ui.bounds("board"), "OPS-1");
+    assert_within(
+        ui.bounds("card-OPS-1"),
+        ui.bounds("board-column-0"),
+        "OPS-1",
+    );
+}
+
+#[gpui::test]
+fn a_focused_card_a_refresh_moves_out_of_sight_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (fake, _) = tall_world();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(900., 500.);
+    tabbed_into_sight(&mut ui, "OPS-1", 0);
+    place(&fake, "OPS-1", "Done");
+
+    refresh(&mut ui);
+    ui.redraw();
+
+    focus_is(&mut ui, "card-OPS-1");
+    assert_within(ui.bounds("card-OPS-1"), ui.bounds("board"), "OPS-1");
+}
+
+#[gpui::test]
+fn the_skeleton_shows_from_the_first_frame_until_every_page_answered(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_open_issues(&fake, "OPS", 101);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-OPS");
+    let list = fake.hold(Call::Boards);
+
+    for frame in frames_after(&mut ui, "project-OPS-board") {
+        assert_eq!(board_content(&frame), ["board-skeleton"]);
+    }
+    assert_loading(&mut ui);
+
+    let first = fake.hold(Call::BoardIssues);
+    list.release();
+    await_that(&mut ui, "the first page request", |ui| {
+        ui.rig.requests_of(Call::BoardIssues).len() == 1
+    });
+    assert_loading(&mut ui);
+
+    let second = fake.hold(Call::BoardIssues);
+    first.release();
+    await_that(&mut ui, "the second page request", |ui| {
+        ui.rig.requests_of(Call::BoardIssues).len() == 2
+    });
+    assert_loading(&mut ui);
+
+    second.release();
+    await_loaded(&mut ui);
+
+    none(ui.find("board-skeleton"));
+    assert_eq!(column_headers(&mut ui).len(), 3);
+    assert_eq!(drawn_cards(&mut ui).len(), 101);
+}
+
+fn assert_empty_board(ui: &mut Ui<'_>, names: &[&str]) {
+    let expected: Vec<(&str, &str)> = names.iter().map(|name| (*name, "0")).collect();
+    assert_eq!(column_headers(ui), headers(&expected));
+    none(drawn_cards(ui));
+    assert_eq!(ui.label("board-empty"), "No issue is in a board column yet");
+    let line = ui.bounds("board-empty");
+    for at in 0..names.len() {
+        let header = ui.bounds(&format!("board-column-{at}-header"));
+        assert!(line.top() >= header.bottom(), "{line:?} {header:?}");
+    }
+}
+
+#[gpui::test]
+fn a_board_with_no_card_shows_every_header_at_zero_and_the_empty_line(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    set_boards(
+        &fake,
+        "CASE",
+        vec![BoardDef::new(
+            40,
+            "Unmapped",
+            "kanban",
+            &[("Done", &["Done"])],
+        )],
+    );
+    fake.with_world(|world| {
+        world.remove_project_issues("CASE");
+        world.remove_project_issues("OPS");
+    });
+    add(&fake, "CASE", "Task", "In no column", "In Review");
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+
+    assert_empty_board(&mut ui, &["Done"]);
+    for (project, names) in [
+        ("CASE1", ["To Do", "In Progress", "Done"]),
+        ("OPS", ["To Do", "In Progress", "Done"]),
+    ] {
+        ui.click(&format!("project-{project}"));
+        await_loaded(&mut ui);
+        assert_empty_board(&mut ui, &names);
+    }
+
+    add(&fake, "OPS", "Task", "The first card", "Done");
+    refresh(&mut ui);
+
+    assert_eq!(drawn_cards(&mut ui).len(), 1);
+    none(ui.find("board-empty"));
+}
+
+#[gpui::test]
+fn an_empty_column_among_full_ones_has_an_empty_body(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[("To Do", "1"), ("In Progress", "0"), ("Done", "0")])
+    );
+    let board: Vec<String> = ui.within("board").into_iter().map(|node| node.id).collect();
+    let from = board.iter().position(|id| id == "board-column-0").unwrap();
+    assert_eq!(
+        board[from + 1..],
+        [
+            "board-column-1-header",
+            "board-column-1-count",
+            "board-column-1",
+            "board-column-2-header",
+            "board-column-2-count",
+            "board-column-2",
+        ]
+    );
+    none(ui.ids_labelled("Drop issues here"));
+    none(ui.find("board-empty"));
+}
+
+#[gpui::test]
+fn no_board_offers_the_projects_jira_page(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    set_boards(&fake, "CASE1", Vec::new());
+
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    assert_eq!(ui.label("board-none"), "This project has no board.");
+    none(board_content(&ui.nodes()));
+    none(ui.find("board-line"));
+    none(ui.find("board-empty"));
+    let button = ui.node("board-open-in-browser");
+    assert_eq!(
+        (button.role, button.label.as_str()),
+        (Role::Button, "Open in browser")
+    );
+    assert_eq!(ui.opened_urls(), Vec::<String>::new());
+    ui.advance(Duration::from_secs(5));
+
+    ui.click("board-open-in-browser");
+
+    assert_eq!(ui.opened_urls(), [CASE1_URL]);
+    assert_eq!(ui.message(), None);
+
+    ui.rig.opener.refuse(true);
+    ui.tab_to("board-open-in-browser");
+    ui.activate("enter");
+    await_that(&mut ui, "the browser failure toast", |ui| {
+        ui.message().is_some()
+    });
+
+    assert_eq!(ui.rig.opener.attempts(), [CASE1_URL, CASE1_URL]);
+    assert_eq!(ui.message(), Some(copy::browser_failed(CASE1_URL)));
+}
+
+fn calls_sent(ui: &Ui<'_>) -> Vec<Call> {
+    ui.rig
+        .jira
+        .requests()
+        .into_iter()
+        .map(|request| request.call)
+        .collect()
+}
+
+#[gpui::test]
+fn try_again_without_a_kept_board_shows_the_skeleton_and_reads_from_the_list(
+    cx: &mut TestAppContext,
+) {
+    let fake = rank_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE1");
+    fake.refuse_next(Call::BoardConfiguration, 500);
+    ui.show_board("CASE1");
+    await_loaded(&mut ui);
+    assert_failed(&mut ui, SERVER_ERROR);
+
+    fake.refuse_next(Call::BoardConfiguration, 500);
+    ui.click("board-retry");
+    await_loaded(&mut ui);
+
+    assert_failed(&mut ui, SERVER_ERROR);
+
+    ui.rig.jira.clear_requests();
+    let list = fake.hold(Call::Boards);
+    ui.tab_to("board-retry");
+    ui.activate("enter");
+
+    assert_loading(&mut ui);
+    none(ui.find("board-error"));
+    none(ui.find("board-retry"));
+    assert_eq!(calls_sent(&ui), [Call::Boards]);
+
+    list.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(
+        calls_sent(&ui),
+        [Call::Boards, Call::BoardConfiguration, Call::BoardIssues]
+    );
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-1", "CASE1-2", "CASE1-3"]);
+    none(ui.find("board-error"));
+}
+
+#[gpui::test]
+fn a_revisit_shows_the_kept_board_at_once_and_refreshes_it(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let kept = rank_columns(&mut ui);
+    ui.click("project-CASE1-issues");
+    let list = fake.hold(Call::Boards);
+    place(&fake, "CASE1-2", "In Progress");
+
+    for frame in frames_after(&mut ui, "project-CASE1-board") {
+        assert_eq!(cards_in(&frame), kept[0]);
+        assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
+        assert!(
+            frame
+                .iter()
+                .any(|node| node.id == "board-line" && node.label == CASE1_LINE)
+        );
+    }
+    assert_eq!(rank_columns(&mut ui), kept);
+    assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
+
+    list.release();
+    await_loaded(&mut ui);
+
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-1", "CASE1-3"]);
+    assert_eq!(card_keys(&mut ui, 1), ["CASE1-2"]);
+    assert_eq!(ui.label("refresh-status"), "Updated just now");
+}
+
+fn assert_banner_over_the_kept_board(ui: &mut Ui<'_>, kept: &[Vec<String>; 3]) {
+    let banner = ui.node("board-error");
+    assert_eq!(banner.role, Role::Alert);
+    assert_eq!(
+        banner.label,
+        format!("The board could not be loaded. {SERVER_ERROR}")
+    );
+    assert_eq!(ui.label("board-retry"), strings::TRY_AGAIN);
+    assert_eq!(&rank_columns(ui), kept);
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    assert_eq!(ui.label("refresh-status"), "Refresh failed");
+    assert!(ui.bounds("board-error").bottom() <= ui.bounds("board-column-0-header").top());
+}
+
+#[gpui::test]
+fn a_failed_refresh_keeps_the_board_under_the_message(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let kept = rank_columns(&mut ui);
+    place(&fake, "CASE1-2", "In Progress");
+    fake.refuse_next(Call::BoardConfiguration, 500);
+
+    refresh(&mut ui);
+
+    assert_banner_over_the_kept_board(&mut ui, &kept);
+
+    for fails in [true, false] {
+        if fails {
+            fake.refuse_next(Call::BoardConfiguration, 500);
+        }
+        let list = fake.hold(Call::Boards);
+
+        ui.click("board-retry");
+
+        none(ui.find("board-error"));
+        none(ui.find("board-retry"));
+        none(ui.find("board-skeleton"));
+        assert_eq!(rank_columns(&mut ui), kept);
+        assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
+        list.release();
+        await_loaded(&mut ui);
+        if fails {
+            assert_banner_over_the_kept_board(&mut ui, &kept);
+        }
+    }
+
+    none(ui.find("board-error"));
+    assert_eq!(ui.label("refresh-status"), "Updated just now");
+    assert_eq!(card_keys(&mut ui, 1), ["CASE1-2"]);
+}
+
+#[gpui::test]
+fn the_window_answers_while_the_board_loads(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.click("project-CASE1");
+    let held = fake.hold(Call::BoardIssues);
+    ui.show_board("CASE1");
+    await_that(&mut ui, "the page request", |ui| {
+        !ui.rig.requests_of(Call::BoardIssues).is_empty()
+    });
+    assert_loading(&mut ui);
+
+    ui.click("project-CASE1-issues");
+    assert_eq!(ui.label("header-view"), strings::ISSUES);
+    assert_eq!(ui.rows(), ["CASE1-1"]);
+
+    ui.filter_typing("portal");
+    assert_eq!(ui.filter_value(), "portal");
+    assert_eq!(ui.filter_text_in_snapshot(), "portal");
+
+    ui.click("project-CASE1-board");
+    assert_loading(&mut ui);
+
+    ui.click("project-OPS");
+    assert_eq!(ui.label("header-project"), "Operations OPS");
+    assert_eq!(ui.current_projects(), ["OPS"]);
+    assert_loading(&mut ui);
+
+    held.release();
+    await_loaded(&mut ui);
+    assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
+}
+
+fn assert_control(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
+    let node = ui.node(id);
+    assert_eq!((node.role, node.label.as_str()), (role, label), "{id}");
+}
+
+#[gpui::test]
+fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContext) {
+    let (fake, epic) = walk_world();
+    adopt(&fake, "CASE1-1", &epic);
+    scenarios::board_cap(&fake);
+    set_boards(&fake, "CASE", Vec::new());
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+
+    assert_named(&mut ui);
+    assert_control(&mut ui, "board-line", Role::Label, CASE1_LINE);
+    assert_control(&mut ui, "refresh", Role::Button, "Refresh");
+    assert_control(&mut ui, "board-column-0", Role::List, "To Do, 2");
+    assert_control(&mut ui, "board-column-0-header", Role::Heading, "To Do");
+    assert_control(&mut ui, "board-column-0-count", Role::Label, "2");
+    let opens = copy::open_epic_label(&epic);
+    for key in ["CASE1-1", "CASE1-2"] {
+        assert_eq!(ui.node(&card(key)).role, Role::Button);
+        assert_control(&mut ui, &chip_of(key), Role::Button, &opens);
+        for id in [card(key), chip_of(key)] {
+            ui.tab_to(&id);
+        }
+    }
+    ui.tab_to("card-CASE1-3");
+
+    fake.refuse_next(Call::Boards, 500);
+    refresh(&mut ui);
+    assert_named(&mut ui);
+    assert_control(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
+
+    fake.refuse_next(Call::Boards, 500);
+    ui.click("project-OPS");
+    await_loaded(&mut ui);
+    assert_named(&mut ui);
+    assert_failed(&mut ui, SERVER_ERROR);
+    assert_control(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
+
+    ui.click("board-retry");
+    await_loaded(&mut ui);
+    assert_named(&mut ui);
+    assert_control(&mut ui, "board-cap", Role::Status, copy::BOARD_CAPPED);
+
+    ui.click("project-CASE");
+    await_loaded(&mut ui);
+    assert_named(&mut ui);
+    assert_control(
+        &mut ui,
+        "board-open-in-browser",
+        Role::Button,
+        strings::OPEN_IN_BROWSER,
+    );
+}
+
+#[gpui::test]
+fn switching_project_never_shows_the_prior_board(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let kept = rank_columns(&mut ui);
+    let late = fake.hold_on(Call::BoardIssues, "2");
+    ui.click("refresh");
+    await_that(&mut ui, "the refresh page request", |ui| {
+        ui.rig.requests_of(Call::BoardIssues).len() == 2
+    });
+    let list = fake.hold_on(Call::Boards, "OPS");
+
+    for frame in frames_after(&mut ui, "project-OPS") {
+        assert_eq!(board_content(&frame), ["board-skeleton"]);
+        none(frame.iter().filter(|node| node.id == "board-line"));
+        let project = frame.iter().find(|node| node.id == "header-project");
+        assert_eq!(project.unwrap().label, "Operations OPS");
+    }
+
+    place(&fake, "CASE1-2", "Done");
+    late.release();
+    ui.settle();
+
+    assert_loading(&mut ui);
+    none(ui.find("board-line"));
+    assert_eq!(ui.label("header-project"), "Operations OPS");
+
+    list.release();
+    await_loaded(&mut ui);
+    assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
+
+    let again = fake.hold_on(Call::Boards, "CASE1");
+    for frame in frames_after(&mut ui, "project-CASE1") {
+        assert_eq!(cards_in(&frame), kept[0]);
+        assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
+    }
+    assert_eq!(rank_columns(&mut ui), kept);
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    again.release();
+}
+
+#[gpui::test]
+fn an_issue_created_from_the_board_adds_no_card_and_opens_in_issues(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    let before = rank_columns(&mut ui);
+    let reads = ui.rig.requests_of(Call::BoardIssues).len();
+
+    ui.press("c");
+    ui.await_has("create-submit");
+    choose(&mut ui, "Task");
+    ui.await_has("create-fields");
+    ui.type_summary("Raised from the board");
+    ui.click("create-submit");
+    ui.await_has("message-open");
+
+    let key = created_key(&mut ui);
+    assert_eq!(key, "CASE1-4");
+    assert_eq!(ui.label("header-view"), "Board");
+    assert_eq!(rank_columns(&mut ui), before);
+    assert_eq!(ui.rig.requests_of(Call::BoardIssues).len(), reads);
+
+    ui.click("message-open");
+
+    assert_eq!(ui.label("header-view"), strings::ISSUES);
+    none(ui.find("board"));
+    assert!(ui.rows().contains(&key), "{:?}", ui.rows());
+    assert_issue_pane(&mut ui, &key);
+}

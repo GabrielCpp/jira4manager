@@ -40,6 +40,7 @@ pub fn view_id(key: &str, view: ViewKind) -> String {
     let name = match view {
         ViewKind::Issues => "issues",
         ViewKind::Epics => "epics",
+        ViewKind::Board => "board",
     };
     format!("project-{key}-{name}")
 }

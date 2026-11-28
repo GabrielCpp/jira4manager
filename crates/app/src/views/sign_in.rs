@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{App, Entity, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{
+    App, AppContext as _, Entity, IntoElement, ParentElement as _, Role, Styled as _, Window, div,
+};
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::SignInView;
@@ -18,6 +20,14 @@ pub struct Form {
 }
 
 impl Form {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            site: cx.new(|cx| InputState::new(window, cx).placeholder(strings::SITE_PLACEHOLDER)),
+            email: cx.new(|cx| InputState::new(window, cx)),
+            token: cx.new(|cx| InputState::new(window, cx).masked(true)),
+        }
+    }
+
     #[must_use]
     pub fn intent(&self, cx: &App) -> Intent {
         Intent::SignIn {

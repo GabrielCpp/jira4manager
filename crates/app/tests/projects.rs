@@ -396,6 +396,7 @@ fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_proje
             "project-CASE",
             "project-CASE-issues",
             "project-CASE-epics",
+            "project-CASE-board",
             "project-CASE1",
             "project-OPS"
         ]
@@ -406,15 +407,7 @@ fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_proje
             "unexpected node {id}"
         );
     }
-    let labels: Vec<String> = ui
-        .within("sidebar")
-        .into_iter()
-        .map(|node| node.label)
-        .collect();
-    assert!(
-        !labels.iter().any(|label| label == "Board"),
-        "Board in the sidebar"
-    );
+    assert_eq!(ui.ids_labelled("Board"), ["project-CASE-board"]);
     ui.click("project-OPS");
     ui.only_issues_of("OPS");
 }

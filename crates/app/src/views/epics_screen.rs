@@ -17,7 +17,12 @@ pub fn narrow_width(width: Pixels) -> bool {
 
 #[must_use]
 pub fn is_narrow(main: &MainView, width: Pixels) -> bool {
-    main.view == ViewKind::Epics && narrow_width(width)
+    let menu_view = match main.view {
+        ViewKind::Issues => false,
+        ViewKind::Epics => true,
+        ViewKind::Board => main.nav.as_ref().is_none_or(|nav| nav.navigated),
+    };
+    menu_view && narrow_width(width)
 }
 
 #[must_use]
@@ -30,7 +35,8 @@ pub fn pane_fills(main: &MainView, width: Pixels) -> bool {
 }
 
 fn shown_project(main: &MainView) -> Option<&str> {
-    main.epics.as_ref().map(|epics| epics.project_key.as_str())
+    let epics = main.epics.as_ref().map(|epics| epics.project_key.as_str());
+    epics.or_else(|| main.board.as_ref().map(|board| board.project_key.as_str()))
 }
 
 fn selected_row(main: &MainView) -> Option<(String, usize)> {
@@ -147,7 +153,9 @@ impl EpicsScreen {
             self.pane_key = pane_key;
         }
         let Some(after) = after.filter(|main| main.view == ViewKind::Epics) else {
-            self.close_nav();
+            if after.is_none_or(|main| main.view != ViewKind::Board) {
+                self.close_nav();
+            }
             self.returning = None;
             self.held = None;
             self.after_create = None;
@@ -198,12 +206,12 @@ impl EpicsScreen {
                     .as_ref()
                     .is_some_and(|key| row_at(main, key).is_some())
         });
-        main.view == ViewKind::Epics
-            && (self.nav_due
-                || self.returning.is_some()
+        let epics_due = main.view == ViewKind::Epics
+            && (self.returning.is_some()
                 || self.held.is_some()
                 || create_due
-                || (narrow && main.nav.is_some()))
+                || (narrow && main.nav.is_some()));
+        epics_due || (main.view != ViewKind::Issues && self.nav_due)
     }
 
     fn settle_after_create<T: 'static>(
@@ -271,6 +279,9 @@ impl EpicsScreen {
             && let Some(project) = shown_project(main)
         {
             a11y::focus(&sidebar::view_id(project, main.view), window, cx);
+        }
+        if main.view != ViewKind::Epics {
+            return;
         }
         let held = self.held.take();
         if self.settle_after_create(main, homes, window, cx) {

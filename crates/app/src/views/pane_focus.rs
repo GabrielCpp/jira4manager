@@ -1,5 +1,5 @@
 use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
-use j4m_core::snapshot::{MainView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind};
+use j4m_core::snapshot::{MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind};
 
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
@@ -66,7 +66,9 @@ pub fn keep_focus<T: 'static>(
         } else {
             window.focus(&homes.epic, cx);
         }
-    } else if held.is_some() {
+    } else if let Some(held) = held
+        && !(main.view == ViewKind::Board && a11y::focus(held, window, cx))
+    {
         window.focus(&homes.list, cx);
     }
 }
@@ -134,10 +136,19 @@ fn issues_project(main: &MainView) -> Option<&str> {
         .map(|issues| issues.project_key.as_str())
 }
 
-fn stayed_in_issues(before: &MainView, after: &MainView) -> bool {
-    before.view == ViewKind::Issues
-        && after.view == ViewKind::Issues
-        && issues_project(before) == issues_project(after)
+fn board_project(main: &MainView) -> Option<&str> {
+    main.board.as_ref().map(|board| board.project_key.as_str())
+}
+
+fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> bool {
+    if before.view != after.view {
+        return false;
+    }
+    match after.view {
+        ViewKind::Issues => held.navigated && issues_project(before) == issues_project(after),
+        ViewKind::Board => board_project(before) == board_project(after),
+        ViewKind::Epics => false,
+    }
 }
 
 #[derive(Default)]
@@ -177,10 +188,9 @@ impl PaneFocus {
             }
             Some(_) => self.due = None,
             None => {
-                if let Some(origin) = held
-                    .filter(|held| held.navigated)
-                    .filter(|_| before.is_some_and(|before| stayed_in_issues(before, after)))
-                {
+                if let Some(origin) = held.filter(|held| {
+                    before.is_some_and(|before| returns_to_origin(held, before, after))
+                }) {
                     self.due = Some(Due::Origin {
                         id: origin.origin_id.clone(),
                         row: origin.origin_row.clone(),
@@ -222,7 +232,7 @@ impl PaneFocus {
     #[must_use]
     pub fn needs_focus(&self, main: &MainView) -> bool {
         self.due.is_some()
-            || (main.view == ViewKind::Issues && (self.held.is_some() || self.covers_list()))
+            || (main.view != ViewKind::Epics && (self.held.is_some() || self.covers_list()))
     }
 
     pub fn settle<T: 'static>(
@@ -248,7 +258,7 @@ impl PaneFocus {
             }
             None => {}
         }
-        if self.due.is_none() && main.view == ViewKind::Issues {
+        if self.due.is_none() && main.view != ViewKind::Epics {
             let covered = self.covers_list();
             keep_focus(main, covered, held.as_deref(), homes, window, cx);
         }

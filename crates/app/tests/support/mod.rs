@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod board;
 pub mod content;
 pub mod epics;
 pub mod screen_fields;
@@ -589,7 +590,11 @@ impl Ui<'_> {
     pub fn project_rows(&mut self) -> Vec<Node> {
         self.by_role("sidebar", Role::ListItem)
             .into_iter()
-            .filter(|node| !node.id.ends_with("-issues") && !node.id.ends_with("-epics"))
+            .filter(|node| {
+                ["-issues", "-epics", "-board"]
+                    .iter()
+                    .all(|view| !node.id.ends_with(view))
+            })
             .collect()
     }
 

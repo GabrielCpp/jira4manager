@@ -159,29 +159,27 @@ fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
     widgets::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
 }
 
-fn epic_chip(
+pub fn epic_chip(
     row_id: &str,
-    row: &str,
     epic: &EpicChip,
+    shown_key: Option<&str>,
+    intent: Intent,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
     let id = format!("{row_id}-epic");
     if !epic.opens {
-        let label = chip(&id, &epic.summary, cx)
+        let text = shown_key.map(|key| copy::epic_chip_text(key, &epic.summary));
+        let label = chip(&id, text.as_deref().unwrap_or(&epic.summary), cx)
             .max_w(px(EPIC_CHIP_MAX))
             .truncate();
         return tip(&id, label, &epic.key).into_any_element();
     }
-    let intent = Intent::OpenRowEpic {
-        row: row.to_owned(),
-        epic: epic.key.clone(),
-    };
     chip_button(
         &id,
         &copy::open_epic_label(&epic.key),
         &copy::epic_chip_text(&epic.key, &epic.summary),
-        None,
+        shown_key,
         &epic.summary,
         cx,
     )
@@ -245,7 +243,11 @@ fn render_row(
         meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle, press));
     }
     if let Some(epic) = &item.epic {
-        meta = meta.child(epic_chip(&id, &item.key, epic, handle, cx));
+        let intent = Intent::OpenRowEpic {
+            row: item.key.clone(),
+            epic: epic.key.clone(),
+        };
+        meta = meta.child(epic_chip(&id, epic, None, intent, handle, cx));
     }
     let mut line = row(&id, &label)
         .selected(item.selected)

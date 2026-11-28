@@ -20,6 +20,7 @@ use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
+use crate::views::board::BoardScroll;
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
@@ -41,8 +42,8 @@ use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
 use crate::views::{
-    detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send, sidebar,
-    sign_in,
+    board, detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send,
+    sidebar, sign_in,
 };
 use crate::widgets::{button, danger_text, note, region, success_text};
 use crate::{a11y, strings};
@@ -92,6 +93,7 @@ pub struct Shell {
     highlighted: Option<String>,
     reveal_due: bool,
     epics: EpicsScreen,
+    board: BoardScroll,
     pane_focus: PaneFocus,
     _subscriptions: Vec<Subscription>,
 }
@@ -103,10 +105,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let site = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SITE_PLACEHOLDER));
-        let email = cx.new(|cx| InputState::new(window, cx));
-        let token = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let form = Form { site, email, token };
+        let form = Form::new(window, cx);
         let mut subscriptions = Vec::new();
         for state in [&form.site, &form.email, &form.token] {
             subscriptions.push(Self::subscribe_enter(state, &form, &handle, window, cx));
@@ -197,6 +196,7 @@ impl Shell {
             highlighted: None,
             reveal_due: false,
             epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),
+            board: BoardScroll::default(),
             pane_focus: PaneFocus::default(),
             _subscriptions: subscriptions,
         };
@@ -646,6 +646,9 @@ impl Shell {
                         .as_ref()
                         .is_some_and(|epics| epics.new_epic == NewEpic::Enabled),
                 }),
+            board_menu: main_of(&self.snapshot)
+                .filter(|main| main.view == ViewKind::Board)
+                .map(|_| self.epics.nav_open()),
             create: self.create().cloned(),
             filters_enabled: !self.pane_focus.covers_list()
                 && self.filters().is_some_and(|filters| filters.enabled),
@@ -815,6 +818,14 @@ impl Shell {
             cx.notify();
         }
         self.revealed = focused;
+    }
+
+    fn reveal_focused_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = a11y::focused_id(window);
+        let board = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
+        if board.is_some_and(|board| self.board.reveal(board, focused)) {
+            cx.notify();
+        }
     }
 
     fn create_list_field(&self) -> Option<&str> {
@@ -998,6 +1009,7 @@ impl Shell {
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held);
+        self.board.apply(main_of(&self.snapshot));
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1083,6 +1095,7 @@ impl Shell {
                     .and_then(epics_list::selected)
                     .map(|(_, at)| at),
             ),
+            ViewKind::Board => return,
         };
         let Some(at) = at else {
             return;
@@ -1211,6 +1224,14 @@ impl Shell {
                         density,
                     };
                     area = area.child(epics_list::render(epics, &controls, &self.handle, cx));
+                }
+                if let Some(board) = &main.board {
+                    let controls = board::Controls {
+                        scroll: &self.board,
+                        focus: &self.list_focus,
+                        focused: self.list_focus.is_focused(window),
+                    };
+                    area = area.child(board::render(board, &controls, &self.handle, cx));
                 }
             }
         }
@@ -1614,6 +1635,7 @@ struct Keys {
     subject: Subject,
     in_main: bool,
     epics: Option<EpicKeys>,
+    board_menu: Option<bool>,
     create: Option<CreateView>,
     filters_enabled: bool,
     tip_shown: bool,
@@ -1668,10 +1690,40 @@ impl Keys {
         {
             return;
         }
-        match self.epics {
-            Some(epics) => self.press_in_epics(epics, keystroke, window, cx),
-            None => self.press_on_list(keystroke, window, cx),
+        match (self.epics, self.board_menu) {
+            (Some(epics), _) => self.press_in_epics(epics, keystroke, window, cx),
+            (None, Some(menu_open)) => self.press_in_board(menu_open, keystroke, window, cx),
+            (None, None) => self.press_on_list(keystroke, window, cx),
         }
+    }
+
+    fn press_in_board(
+        &self,
+        menu_open: bool,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        match keystroke.key.as_str() {
+            "escape" if menu_open => self.dismiss_menu(window, cx),
+            "j" | "k" | "up" | "down" => {
+                if self.subject == Subject::Epic && self.scroll_epic_pane(keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+            "enter" => {}
+            _ => self.press_on_list(keystroke, window, cx),
+        }
+    }
+
+    fn dismiss_menu(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.shell
+            .update(cx, |shell, cx| {
+                shell.epics.dismiss_nav(window, cx);
+                cx.notify();
+            })
+            .ok();
+        cx.stop_propagation();
     }
 
     fn press_in_epics(
@@ -1701,15 +1753,7 @@ impl Keys {
             return;
         }
         match keystroke.key.as_str() {
-            "escape" if epics.nav_open => {
-                self.shell
-                    .update(cx, |shell, cx| {
-                        shell.epics.dismiss_nav(window, cx);
-                        cx.notify();
-                    })
-                    .ok();
-                cx.stop_propagation();
-            }
+            "escape" if epics.nav_open => self.dismiss_menu(window, cx),
             "escape" if epics.pane_open => self.handle.send(Intent::ClosePane),
             _ => self.move_or_open(keystroke, window, cx),
         }
@@ -1962,6 +2006,9 @@ impl Render for Shell {
                 shell.epics.child_focus.pay(window, cx);
             })
         });
+        let board_reveal_after_frame = main_of(&self.snapshot)
+            .is_some_and(|main| main.board.is_some())
+            .then(|| after_prepaint(&shell, Shell::reveal_focused_card));
         let pane_focus_after_frame = main_of(&self.snapshot)
             .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
@@ -1995,5 +2042,6 @@ impl Render for Shell {
             .children(child_focus_after_frame)
             .children(pane_focus_after_frame)
             .children(epics_focus_after_frame)
+            .children(board_reveal_after_frame)
     }
 }
