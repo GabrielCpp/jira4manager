@@ -213,7 +213,20 @@ fn no_scrum_state_shows_a_backlog_tab_or_count(cx: &mut TestAppContext) {
 
     set_sprint(&fake, 15, "active", None);
     refresh(&mut ui);
+    assert_eq!(
+        ui.label("board-line"),
+        format!("{PLAIN_LINE} \u{b7} Sprint 15")
+    );
     assert_no_backlog(&mut ui, "another sprint");
+
+    set_sprint(&fake, 15, "closed", None);
+    set_sprint(&fake, 16, "active", None);
+    refresh(&mut ui);
+    assert_eq!(
+        ui.label("board-empty"),
+        "No issue in Sprint 16 is in a board column yet"
+    );
+    assert_no_backlog(&mut ui, "empty sprint");
 }
 
 #[gpui::test]

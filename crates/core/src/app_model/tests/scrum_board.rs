@@ -6,7 +6,7 @@ use super::board::{
     loaded, open_card, refresh, retry, show, show_board, sync,
 };
 use super::property_edit::{
-    KEY, SPRINT, answer_read, choose, pane_generation, read_of, with_value,
+    KEY, SPRINT, answer_read, choose, pane_generation, prop, read_of, text, values,
 };
 use super::sprint_move::{accepted, held, in_sprint_14, open_sprints, read_back, refused};
 use super::{model, server_error};
@@ -252,20 +252,12 @@ fn a_refresh_asked_before_a_move_keeps_the_card_out_when_its_old_answer_lands() 
 }
 
 #[test]
-fn a_move_from_a_card_the_sprint_never_listed_changes_no_card() {
-    let mut model = kept(sprint_cards(14, &["A-2"]));
-    show(&mut model, ViewKind::Issues);
-    show(&mut model, ViewKind::Board);
+fn a_move_into_the_shown_sprint_draws_no_card_for_an_issue_the_load_never_listed() {
+    let mut model = open_in_sprint_14(&values());
+    answered(&mut model, Ok(sprint_cards(14, &["A-2"])));
 
-    model.update(Msg::PropertyRead {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        field: SPRINT.to_owned(),
-        result: Ok(jira_api::IssueContent {
-            key: KEY.to_owned(),
-            fields: serde_json::from_value(with_value(SPRINT, json!([]))).unwrap(),
-        }),
-    });
+    move_to(&mut model, "14", "Sprint 14");
 
+    assert_eq!(prop(&model, SPRINT).value, text("Sprint 14"));
     assert_eq!(columns(&model), drawn(&["A-2"]));
 }
