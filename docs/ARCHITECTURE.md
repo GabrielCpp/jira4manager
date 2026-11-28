@@ -311,6 +311,29 @@ A removed issue is not pinned in a filtered list, so an Epic filter drops it at 
 A children or progress answer asked before a removal ended gets the kept parent applied, so it cannot count the issue again.
 No removal reads the epics again, whatever its end.
 
+## Board
+
+The sidebar's Board entry sits under the current project beside Issues and Epics.
+Opening it sends one `Cmd::LoadBoard`, and the runner answers it twice.
+`Msg::BoardListed` carries the first board of the board list, so the board line shows while the rest loads and after a later read fails.
+`Msg::BoardLoaded` carries the whole result or the error, so no partial board is drawn.
+A project with no board and a scrum first board read nothing after the list.
+Otherwise the runner reads the configuration, then every page of `GET /rest/software/1.0/board/{id}/issue` for the statuses of the visible columns.
+The Backlog column is the first column named exactly `Backlog`, and `visible_columns` leaves it out.
+A configuration with no status in a visible column sends no page read.
+The pages go through the runner's one pager, so the board shares the 1,000 cap, the dropping of a repeated key and the 429 rule with the issue search.
+The kept result is the ranked rows and the visible columns.
+The snapshot takes a column's cards from the rows whose status it holds, in list order, so no write sorts a column.
+A row of an epic or a sub-task level makes no card on a board of type `simple`.
+`AppModel::write_row` patches the kept boards as it patches the lists, and a confirmed status moves a card.
+A board answer replays the writes confirmed after its load began.
+Each project keeps its last board result for the session.
+A return shows it at once and refreshes it, and a failed refresh keeps it under the failure message.
+Every answer carries its load's generation, so a late answer for a left view or project is dropped.
+The app draws each column with its own scroll and draws every card.
+A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
+A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
+
 ## Epic type discovery
 
 An epic type is a type of hierarchy level 1, never a type named Epic.
