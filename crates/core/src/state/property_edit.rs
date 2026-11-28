@@ -821,7 +821,11 @@ mod tests {
         );
         assert_eq!(
             chosen.pending,
-            json!({"key": "A-2", "fields": {"summary": "New"}})
+            json!({"key": "A-2", "fields": {
+                "summary": "New",
+                "status": null,
+                "issuetype": {"hierarchyLevel": 1},
+            }})
         );
         assert_eq!(
             body(FieldKind::Parent, "parent", &held, &listed_row(NONE_TOKEN)),
