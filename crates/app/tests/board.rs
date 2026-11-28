@@ -791,6 +791,32 @@ fn tabbed_into_sight(ui: &mut Ui<'_>, key: &str, column: usize) {
 }
 
 #[gpui::test]
+fn the_wheel_moves_a_column_or_the_board_along_its_own_axis_alone(cx: &mut TestAppContext) {
+    let (fake, _) = tall_world();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(900., 500.);
+    let place = |ui: &mut Ui<'_>| {
+        (
+            ui.bounds("board-column-0").left(),
+            ui.bounds("card-OPS-1").top(),
+        )
+    };
+    let (left, top) = place(&mut ui);
+
+    ui.wheel("board-column-0", 0., 120.);
+
+    let (after_down, scrolled) = place(&mut ui);
+    assert_eq!(after_down, left, "a vertical wheel moved the columns");
+    assert!(scrolled < top, "the column did not scroll");
+
+    ui.wheel("board-column-0", 120., 0.);
+
+    let (across, held) = place(&mut ui);
+    assert!(across < left, "the board did not scroll across");
+    assert_eq!(held, scrolled, "a horizontal wheel moved the cards");
+}
+
+#[gpui::test]
 fn a_tabbed_card_cut_off_below_or_beside_is_scrolled_into_view(cx: &mut TestAppContext) {
     let (fake, done) = tall_world();
     let mut ui = signed_in_to_board(cx, &fake, "OPS");

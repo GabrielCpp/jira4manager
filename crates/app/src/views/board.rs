@@ -228,6 +228,7 @@ fn columns_row(
         .min_h_0()
         .when(!empty, gpui::Styled::flex_1)
         .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&scroll.across)
         .children(
             columns
@@ -272,6 +273,7 @@ fn column(
         .min_h_0()
         .p_1()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .children(held.cards.iter().map(|item| card(item, handle, cx)));
     if let Some(scroll) = scroll {
         cards = cards.track_scroll(scroll);

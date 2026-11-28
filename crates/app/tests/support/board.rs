@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gpui::{Role, TestAppContext};
+use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_core::copy;
 use jira_api::fake::{FakeJira, scenarios};
@@ -12,6 +12,16 @@ pub const BOARD_NODES: [&str; 3] = ["board-column-", "card-", "board-skeleton"];
 impl Ui<'_> {
     pub fn show_board(&mut self, project: &str) {
         self.click(&format!("project-{project}-board"));
+    }
+
+    pub fn wheel(&mut self, over: &str, across: f32, down: f32) {
+        let position = self.bounds(over).center();
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-across), px(-down))),
+            ..ScrollEvent::default()
+        });
+        self.redraw();
     }
 }
 
