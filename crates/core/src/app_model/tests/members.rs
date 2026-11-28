@@ -1,18 +1,16 @@
-use jira_api::{IssueRow, ParentRef};
+use jira_api::IssueRow;
 
 use super::create_child::{EPIC, child, progress_of, section_keys, section_progress};
 use super::create_epic::rows;
 use crate::app_model::AppModel;
 use crate::snapshot::{MessageKind, ProgressView};
+use crate::test_rows::parent_ref;
 
 pub(super) const OTHER: &str = "A-2";
 
 pub(super) fn under(key: &str, category: &str, parent: Option<&str>) -> IssueRow {
     let mut row = child(key, category);
-    row.fields.parent = parent.map(|parent| ParentRef {
-        key: parent.to_owned(),
-        fields: None,
-    });
+    row.fields.parent = parent.map(parent_ref);
     row
 }
 
