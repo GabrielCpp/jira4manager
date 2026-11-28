@@ -7,6 +7,7 @@ use crate::state::content::SaveKey;
 use crate::state::detail::{PARENT_ID, Pane};
 use crate::state::epics::{Children, RowProgress};
 use crate::state::field_kind::FieldKind;
+use crate::state::filters::EPIC_PARENT;
 use crate::state::issues::{ISSUE_CAP, RowPatch, RowValue};
 use crate::state::membership::ParentMove;
 use crate::state::property_edit::PropertySave;
@@ -72,7 +73,7 @@ impl AppModel {
             fields: Some(ParentFields {
                 summary: self.shown_title(pane).unwrap_or_default(),
                 status: Some(status),
-                issuetype: pane.issue_type().cloned(),
+                issuetype: Some(EPIC_PARENT),
             }),
         }
     }

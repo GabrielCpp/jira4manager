@@ -220,9 +220,7 @@ pub fn value_of(held: &Held, choices: &[AllowedValue]) -> Value {
             .map(|choice| choice_value(kind, choice))
             .collect(),
         field_value::Entry::One(None) => Value::Null,
-        field_value::Entry::One(Some(pick)) if kind == FieldKind::Parent => {
-            json!({ "key": pick.token, "fields": { "summary": pick.summary() } })
-        }
+        field_value::Entry::One(Some(pick)) if kind == FieldKind::Parent => json!(pick.parent()),
         field_value::Entry::One(Some(pick)) => person_value(pick),
         field_value::Entry::Many(picks) if kind == FieldKind::Labels => {
             picks.iter().map(|pick| json!(pick.token)).collect()

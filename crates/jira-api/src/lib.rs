@@ -18,8 +18,9 @@ pub use model::{
     AllowedValue, Board, BoardColumn, BoardConfiguration, BoardsPage, CreateField, Created,
     DetailFields, EditField, EditMeta, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueRow,
     IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, ParentFields, ParentRef,
-    Person, Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage,
-    Status, StatusCategory, StatusFields, SummaryFields, Transition, Transitions, TypeStatuses,
+    ParentType, Person, Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Sprint,
+    SprintPage, Status, StatusCategory, StatusFields, SummaryFields, Transition, Transitions,
+    TypeStatuses,
 };
 pub use port::{
     AssignableIn, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS, EPIC_FIELDS,

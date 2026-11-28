@@ -1547,6 +1547,26 @@ fn the_card_chip_follows_a_parent_pick_while_it_is_pending_and_once_confirmed() 
     assert_eq!(count(&harness, Call::EditIssue), 3);
 }
 
+#[test]
+fn the_card_keeps_a_picked_epic_when_the_read_back_fails() {
+    let (fake, first, _) = two_epics();
+    let harness = card_open(&fake);
+    fake.clear_requests();
+    fake.refuse_next(Call::ReadContent, 500);
+
+    open_field(&harness, "Epic");
+    choose(&harness, &format!("{first} Alpha epic"));
+    done(&harness, "Epic");
+    harness.settle();
+
+    assert_eq!(count(&harness, Call::ReadContent), 1);
+    assert!(!pane_view(&harness).saving);
+    assert_eq!(
+        card(&harness, CARD).epic,
+        Some(chip(&first, "Alpha epic", true))
+    );
+}
+
 fn saved_view(harness: &CoreHarness) -> (Option<String>, Option<View>) {
     let saved = harness.config.current().unwrap();
     (saved.last_project, saved.last_view)

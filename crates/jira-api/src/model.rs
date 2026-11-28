@@ -166,7 +166,14 @@ pub struct ParentFields {
     #[serde(default)]
     pub status: Option<Status>,
     #[serde(default)]
-    pub issuetype: Option<IssueType>,
+    pub issuetype: Option<ParentType>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentType {
+    #[serde(default)]
+    pub hierarchy_level: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,12 +7,9 @@ use crate::snapshot::{
     BoardContent, BoardIntent, BoardView, CardView, ColumnView, Indicator, ViewKind,
 };
 use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardLoad, BoardResult, BoardState};
-use crate::state::content::SaveKey;
-use crate::state::detail::PARENT_ID;
+use crate::state::filters::EPIC_LEVEL;
 use crate::state::navigation::Start;
 use crate::state::title_save::Kept;
-
-const EPIC_LEVEL: i32 = 1;
 
 impl AppModel {
     pub(super) fn board_intent(&mut self, intent: BoardIntent) -> Vec<Cmd> {
@@ -198,9 +195,6 @@ impl AppModel {
     }
 
     fn card_epic(&self, row: &IssueRow) -> Option<jira_api::ParentRef> {
-        let picked = self
-            .property_saves
-            .contains(&SaveKey::new(&row.key, PARENT_ID));
         self.shown_row(row)
             .into_owned()
             .fields
@@ -211,7 +205,7 @@ impl AppModel {
                     .as_ref()
                     .and_then(|fields| fields.issuetype.as_ref())
                     .and_then(|kind| kind.hierarchy_level);
-                picked || level == Some(EPIC_LEVEL)
+                level == Some(EPIC_LEVEL)
             })
     }
 

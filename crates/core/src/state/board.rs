@@ -1,9 +1,9 @@
 use jira_api::{Board, BoardColumn, IssueRow};
 
+use crate::state::filters::EPIC_LEVEL;
 use crate::state::issues::{IssueList, RowPatch};
 
 const BACKLOG: &str = "Backlog";
-const EPIC_LEVEL: i32 = 1;
 const SUBTASK_LEVEL: i32 = -1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

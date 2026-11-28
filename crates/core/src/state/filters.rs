@@ -1,9 +1,13 @@
 use std::collections::HashSet;
 
-use jira_api::{IssueRow, IssueType};
+use jira_api::{IssueRow, IssueType, ParentType};
 
 use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey, quote};
 
+pub const EPIC_LEVEL: i32 = 1;
+pub const EPIC_PARENT: ParentType = ParentType {
+    hierarchy_level: Some(EPIC_LEVEL),
+};
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
@@ -70,7 +74,7 @@ pub fn levelled_epic_types(
     creatable: &[IssueType],
     levels: Option<&[IssueType]>,
 ) -> Vec<IssueType> {
-    levelled_types(creatable, levels, 1)
+    levelled_types(creatable, levels, EPIC_LEVEL)
 }
 
 #[must_use]

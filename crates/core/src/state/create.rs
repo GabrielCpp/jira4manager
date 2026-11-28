@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use jira_api::{
-    CreateField, FieldError, IssueType, JiraError, Myself, NewIssue, ParentFields, ParentRef,
-    Priority, TypeStatuses,
+    CreateField, FieldError, IssueType, JiraError, Myself, NewIssue, ParentRef, Priority,
+    TypeStatuses,
 };
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ use crate::state::board::BoardKind;
 use crate::state::detail::PARENT_ID;
 use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
-use crate::state::filters::is_standard;
+use crate::state::filters::{EPIC_LEVEL, is_standard};
 use crate::state::option_list::{
     Clearing, ListField, ListRow, NONE_TOKEN, OptionList, ReadScope, clearing_label,
 };
@@ -336,7 +336,7 @@ impl CreateDialog {
     pub fn offer(&mut self, types: Vec<IssueType>) {
         self.epic_types = types
             .iter()
-            .filter(|kind| kind.hierarchy_level == Some(1))
+            .filter(|kind| kind.hierarchy_level == Some(EPIC_LEVEL))
             .map(|kind| kind.id.clone())
             .collect();
         let offered: Vec<IssueType> = types.into_iter().filter(is_standard).collect();
@@ -1025,14 +1025,7 @@ impl CreateDialog {
                     sent.labels = picks.iter().map(|pick| pick.token.clone()).collect();
                 }
                 FieldKind::Parent => {
-                    sent.parent = picks.first().map(|pick| ParentRef {
-                        key: pick.token.clone(),
-                        fields: Some(ParentFields {
-                            summary: pick.summary().to_owned(),
-                            status: None,
-                            issuetype: None,
-                        }),
-                    });
+                    sent.parent = picks.first().map(|pick| pick.parent());
                 }
                 FieldKind::Sprint => {
                     sent.sprint = picks.first().map(|pick| pick.label.clone());

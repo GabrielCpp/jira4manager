@@ -1,7 +1,10 @@
-use jira_api::{AllowedValue, CreateField, Person, civil_from_days, days_from_civil};
+use jira_api::{
+    AllowedValue, CreateField, ParentFields, ParentRef, Person, civil_from_days, days_from_civil,
+};
 use serde_json::{Number, Value};
 
 use super::field_kind::FieldKind;
+use super::filters::EPIC_PARENT;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
@@ -44,6 +47,18 @@ impl Pick {
                 format!("{key} {summary}")
             },
             detail: None,
+        }
+    }
+
+    #[must_use]
+    pub fn parent(&self) -> ParentRef {
+        ParentRef {
+            key: self.token.clone(),
+            fields: Some(ParentFields {
+                summary: self.summary().to_owned(),
+                status: None,
+                issuetype: Some(EPIC_PARENT),
+            }),
         }
     }
 
