@@ -170,20 +170,17 @@ impl AppModel {
     }
 
     fn open_card(&mut self, key: &str) -> Vec<Cmd> {
-        let Some(row) = self
-            .drawn_card(key)
-            .map(|row| self.shown_row(row).into_owned())
-        else {
+        if self.drawn_card(key).is_none() {
             return Vec::new();
-        };
-        let start = Start::BoardCard(row.key.clone());
-        if self.pane.as_ref().is_some_and(|pane| pane.key == row.key) {
+        }
+        let start = Start::BoardCard(key.to_owned());
+        if self.pane.as_ref().is_some_and(|pane| pane.key == key) {
             self.restart_from(start);
             let mut cmds = self.retry_issue();
             cmds.extend(self.retry_epic_children());
             return cmds;
         }
-        self.open_issue_pane(&row.key, Some(&row), start, false)
+        self.open_issue_pane(key, None, start, false)
     }
 
     fn open_card_epic(&mut self, card: &str, epic: &str) -> Vec<Cmd> {
