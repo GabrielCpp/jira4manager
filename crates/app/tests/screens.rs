@@ -652,19 +652,24 @@ fn first_child(snapshot: &Snapshot, key: &str) -> String {
     rows[0].key.clone()
 }
 
+fn open_listed_epic(rig: &support::Rig, project: &str, summary: &str) -> String {
+    rig.handle.send(Intent::SelectProject {
+        key: project.to_owned(),
+    });
+    rig.quiet();
+    let key = epic_named(rig, summary);
+    rig.handle.send(Intent::SelectEpic { key: key.clone() });
+    rig.quiet_until(|snapshot| children_read(snapshot, &key));
+    key
+}
+
 fn remove_child(rig: &support::Rig, state: &str) -> Option<Held> {
     let summary = if state == "epic-children-emptied" {
         "Audit trail"
     } else {
         "Claims intake"
     };
-    rig.handle.send(Intent::SelectProject {
-        key: "CASE".to_owned(),
-    });
-    rig.quiet();
-    let key = epic_named(rig, summary);
-    rig.handle.send(Intent::SelectEpic { key: key.clone() });
-    rig.quiet_until(|snapshot| children_read(snapshot, &key));
+    let key = open_listed_epic(rig, "CASE", summary);
     if state == "epic-child-remove-hovered" {
         return None;
     }
@@ -738,13 +743,7 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
         "epic-add-existing-empty" => ("CASE", "Attachments"),
         _ => ("CASE", "Claims intake"),
     };
-    rig.handle.send(Intent::SelectProject {
-        key: project.to_owned(),
-    });
-    rig.quiet();
-    let key = epic_named(rig, summary);
-    rig.handle.send(Intent::SelectEpic { key: key.clone() });
-    rig.quiet_until(|snapshot| children_read(snapshot, &key));
+    let key = open_listed_epic(rig, project, summary);
     if state.starts_with("epic-add-existing") {
         return None;
     }
