@@ -2678,13 +2678,6 @@ async fn each_epics_view_search_posts_its_query_and_fields_and_passes_the_token(
     }
 }
 
-fn column(name: &str, status_ids: &[&str]) -> BoardColumn {
-    BoardColumn {
-        name: name.to_owned(),
-        status_ids: status_ids.iter().map(|id| (*id).to_owned()).collect(),
-    }
-}
-
 #[tokio::test]
 async fn board_configuration_reads_the_captured_columns_and_sub_query() {
     let server = MockServer::start().await;
@@ -2701,11 +2694,11 @@ async fn board_configuration_reads_the_captured_columns_and_sub_query() {
     assert_eq!(
         configuration.columns,
         vec![
-            column("Backlog", &[]),
-            column("Backlog", &["10008"]),
-            column("Selected for Development", &["10006"]),
-            column("In Progress", &["3"]),
-            column("Done", &["10007"]),
+            BoardColumn::new("Backlog", &[]),
+            BoardColumn::new("Backlog", &["10008"]),
+            BoardColumn::new("Selected for Development", &["10006"]),
+            BoardColumn::new("In Progress", &["3"]),
+            BoardColumn::new("Done", &["10007"]),
         ]
     );
     assert_eq!(
@@ -2735,7 +2728,7 @@ async fn board_configuration_without_columns_or_sub_query_reads_as_none() {
     let bare = jira.board_configuration(9).await.unwrap();
     let empty = jira.board_configuration(10).await.unwrap();
 
-    assert_eq!(bare.columns, vec![column("To Do", &[])]);
+    assert_eq!(bare.columns, vec![BoardColumn::new("To Do", &[])]);
     assert_eq!(bare.sub_query, None);
     assert_eq!(empty.columns, vec![]);
 }

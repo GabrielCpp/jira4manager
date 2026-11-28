@@ -449,6 +449,16 @@ pub struct BoardColumn {
     pub status_ids: Vec<String>,
 }
 
+impl BoardColumn {
+    #[must_use]
+    pub fn new(name: &str, status_ids: &[&str]) -> Self {
+        Self {
+            name: name.to_owned(),
+            status_ids: status_ids.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigurationWire {

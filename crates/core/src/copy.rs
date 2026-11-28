@@ -84,6 +84,13 @@ pub const DONE_EPICS: &str = "Done epics";
 pub const PILL_KEY_HINT: &str = "↑ ↓ Enter toggles";
 pub const ISSUES: &str = "Issues";
 pub const EPICS: &str = "Epics";
+pub const BOARD: &str = "Board";
+pub const BOARD_FAILED: &str = "The board could not be loaded";
+pub const BOARD_EMPTY: &str = "No issue is in a board column yet";
+pub const BOARD_CAPPED: &str = "This board shows the first 1,000 issues.";
+pub const BOARD_SCRUM: &str = "Scrum boards show their cards in a later release.";
+pub const NO_BOARD: &str = "This project has no board.";
+pub const BOARD_LOADING: &str = "Loading the board";
 pub const EPICS_FAILED: &str = "Couldn't load epics";
 pub const NO_EPIC_TYPE: &str = "No epic type available";
 pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
@@ -103,6 +110,7 @@ pub const CHILDREN_FAILED: &str = "Couldn't load child issues";
 pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
 pub const BACK_TO_EPICS: &str = "Back to epics";
 pub const BACK_TO_ISSUES: &str = "Back to issues";
+pub const BACK_TO_BOARD: &str = "Back to board";
 pub const REFRESH: &str = "Refresh";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
@@ -304,6 +312,30 @@ pub fn issues_failure_line(error: &JiraError) -> String {
         (Some(code), None) => format!("Jira answered with {code}"),
         (None, _) => ISSUES_NOT_REACHED.to_string(),
     }
+}
+
+#[must_use]
+pub fn board_line(name: &str, scrum: bool) -> String {
+    let kind = if scrum { "Scrum" } else { "Kanban" };
+    format!("Jira board {name} \u{b7} {kind}")
+}
+
+#[must_use]
+pub fn card_count(count: usize) -> String {
+    if count < 1000 {
+        count.to_string()
+    } else {
+        format!("{},{:03}", count / 1000, count % 1000)
+    }
+}
+
+#[must_use]
+pub fn card_label(card: &[Option<&str>]) -> String {
+    card.iter()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[must_use]

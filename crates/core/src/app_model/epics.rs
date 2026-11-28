@@ -73,7 +73,7 @@ impl AppModel {
         }
         match intent {
             Intent::ShowView { view } => self.show_view(view),
-            Intent::Refresh => self.refresh_epics(),
+            Intent::Refresh => self.refresh_view(),
             Intent::RetryEpics => self.retry_epics(),
             Intent::RetryDoneEpics => self.retry_done_epics(),
             Intent::RetryEpicProgress => self.retry_epic_progress(),
@@ -379,6 +379,7 @@ impl AppModel {
         let start = from_epic.unwrap_or_else(|| match view {
             ViewKind::Epics => Start::EpicRow(epic.to_owned()),
             ViewKind::Issues => Start::IssueRow(key.to_owned()),
+            ViewKind::Board => Start::BoardCard(epic.to_owned()),
         });
         cmds.extend(self.open_issue_pane(key, None, start, true));
         cmds
@@ -402,24 +403,37 @@ impl AppModel {
         cmds
     }
 
+    fn refresh_view(&mut self) -> Vec<Cmd> {
+        match self.view {
+            ViewKind::Issues | ViewKind::Epics => self.refresh_epics(),
+            ViewKind::Board => self.refresh_board(),
+        }
+    }
+
     fn show_view(&mut self, view: ViewKind) -> Vec<Cmd> {
         let Some(project) = self.current.clone().filter(|_| self.view != view) else {
             return Vec::new();
         };
         let mut cmds = self.clear_detail();
-        match view {
-            ViewKind::Epics => {
+        cmds.extend(self.leave_view());
+        self.view = view;
+        cmds.extend(self.open_view(&project));
+        cmds
+    }
+
+    fn leave_view(&mut self) -> Option<Cmd> {
+        match self.view {
+            ViewKind::Issues => {
                 self.leave_project();
                 self.filters.values.close_list();
                 self.highlight = None;
                 self.issues = None;
-                cmds.push(Cmd::StopIssues);
+                return Some(Cmd::StopIssues);
             }
-            ViewKind::Issues => self.leave_epics(),
+            ViewKind::Epics => self.leave_epics(),
+            ViewKind::Board => self.leave_board(),
         }
-        self.view = view;
-        cmds.extend(self.open_view(&project));
-        cmds
+        None
     }
 
     pub(super) fn leave_epics(&mut self) {

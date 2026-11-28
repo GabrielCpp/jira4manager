@@ -17,16 +17,25 @@ pub struct IssueList {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Appended {
-    Next(PageRequest),
+pub enum Appended<N = PageRequest> {
+    Next(N),
     Complete,
     Capped,
 }
 
 impl IssueList {
     pub fn append(&mut self, page: IssuesPage, taken: usize) -> Appended {
+        self.append_rows(page.rows, page.next, taken)
+    }
+
+    pub fn append_rows<N>(
+        &mut self,
+        rows: Vec<IssueRow>,
+        next: Option<N>,
+        taken: usize,
+    ) -> Appended<N> {
         let mut dropped = false;
-        for row in page.rows {
+        for row in rows {
             if self.keys.contains(&row.key) {
                 continue;
             }
@@ -37,7 +46,7 @@ impl IssueList {
             self.keys.insert(row.key.clone());
             self.push(row);
         }
-        match page.next {
+        match next {
             Some(next) if taken + self.rows.len() < ISSUE_CAP => Appended::Next(next),
             Some(_) => Appended::Capped,
             None if dropped => Appended::Capped,

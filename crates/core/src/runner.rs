@@ -9,9 +9,9 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery,
-    IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope, SearchPage,
-    Sprint,
+    AssignableIn, BoardIssueQuery, CreateField, EPIC_ROW_FIELDS, IssueContent, IssueDetail,
+    IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS,
+    Scope, SearchPage, Sprint,
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -27,6 +27,7 @@ use crate::ports::{
 };
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::attach::Gather;
+use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, visible_columns};
 use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
@@ -747,8 +748,74 @@ impl Executor {
                     result,
                 });
             }
+            Cmd::LoadBoard {
+                epoch,
+                project,
+                generation,
+            } => {
+                let result = self.read_board(epoch, &project, generation).await;
+                self.send(Msg::BoardLoaded {
+                    epoch,
+                    project,
+                    generation,
+                    result,
+                });
+            }
             other => self.execute_attach(other).await,
         }
+    }
+
+    async fn read_board(
+        &self,
+        epoch: u64,
+        project: &str,
+        generation: u64,
+    ) -> Result<BoardResult, JiraError> {
+        let api = &self.api()?;
+        let list = || api.project_boards(project);
+        let boards = self.with_wait(Backoff::Growing, list).await?;
+        let Some(line) = boards.first().map(BoardLine::of) else {
+            return Ok(BoardResult::NoBoard);
+        };
+        self.send(Msg::BoardListed {
+            epoch,
+            project: project.to_owned(),
+            generation,
+            line: line.clone(),
+        });
+        if line.kind == BoardKind::Scrum {
+            return Ok(BoardResult::Scrum(line));
+        }
+        let configuration = || api.board_configuration(line.id);
+        let configuration = self.with_wait(Backoff::Growing, configuration).await?;
+        let columns = visible_columns(&configuration.columns);
+        let query = BoardIssueQuery {
+            board_id: line.id,
+            status_ids: columns
+                .iter()
+                .flat_map(|column| column.status_ids.iter().cloned())
+                .collect(),
+            sub_query: configuration.sub_query,
+        };
+        let gathered = if query.status_ids.is_empty() {
+            Gathered {
+                list: IssueList::default(),
+                capped: false,
+            }
+        } else {
+            let query = &query;
+            let read = |token: Option<String>| async move {
+                let page = api.board_issues_page(query, token.as_deref()).await?;
+                Ok(token_page(page))
+            };
+            self.gather(0, Backoff::AsAsked, read).await?
+        };
+        Ok(BoardResult::Cards(BoardCards {
+            line,
+            columns,
+            list: gathered.list,
+            capped: gathered.capped,
+        }))
     }
 
     async fn execute_attach(&self, cmd: Cmd) {
@@ -971,23 +1038,39 @@ impl Executor {
         query: &IssueQuery,
         backoff: Backoff,
     ) -> Result<Vec<IssueRow>, JiraError> {
-        Ok(self.gather(api, query, 0, backoff).await?.list.into_rows())
+        let gathered = self.gather_search(api, query, 0, backoff).await?;
+        Ok(gathered.list.into_rows())
     }
 
-    async fn gather(
+    async fn gather_search(
         &self,
         api: &Arc<dyn JiraApi>,
         query: &IssueQuery,
         listed_before: usize,
         backoff: Backoff,
     ) -> Result<Gathered, JiraError> {
+        let read = |token: Option<String>| async move {
+            let page = api.search_page(query, token.as_deref()).await?;
+            Ok(searched_page(page, query))
+        };
+        self.gather(listed_before, backoff, read).await
+    }
+
+    async fn gather<F>(
+        &self,
+        listed_before: usize,
+        backoff: Backoff,
+        read: impl Fn(Option<String>) -> F,
+    ) -> Result<Gathered, JiraError>
+    where
+        F: Future<Output = Result<(Vec<IssueRow>, Option<String>), JiraError>> + Send,
+    {
         let mut list = IssueList::default();
         let mut token: Option<String> = None;
         loop {
-            let read = || api.search_page(query, token.as_deref());
-            let page = self.with_wait(backoff, read).await?;
-            match list.append(issues_page_of(page, query), listed_before) {
-                Appended::Next(next) => token = next.token,
+            let (rows, next) = self.with_wait(backoff, || read(token.clone())).await?;
+            match list.append_rows(rows, next, listed_before) {
+                Appended::Next(next) => token = Some(next),
                 done => {
                     return Ok(Gathered {
                         capped: done == Appended::Capped,
@@ -1000,7 +1083,8 @@ impl Executor {
 
     async fn gathered(&self, query: &IssueQuery, taken: usize) -> Result<Gathered, JiraError> {
         let api = self.api()?;
-        self.gather(&api, query, taken, Backoff::AsAsked).await
+        self.gather_search(&api, query, taken, Backoff::AsAsked)
+            .await
     }
 
     async fn open_epic_list(
@@ -1023,7 +1107,9 @@ impl Executor {
             return Ok(EpicsOpened::NoType);
         }
         let query = IssueQuery::new(project, &type_ids, Scope::OpenEpicRows);
-        let gathered = self.gather(&api, &query, 0, Backoff::AsAsked).await?;
+        let gathered = self
+            .gather_search(&api, &query, 0, Backoff::AsAsked)
+            .await?;
         Ok(EpicsOpened::Listed { type_ids, gathered })
     }
 
@@ -1247,19 +1333,31 @@ fn ids_of(types: &[IssueType]) -> Vec<String> {
 }
 
 fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
-    let next = if page.continues() {
-        page.next_page_token.map(|token| PageRequest {
+    let (rows, next) = searched_page(page, query);
+    IssuesPage {
+        rows,
+        next: next.map(|token| PageRequest {
             query: query.clone(),
             token: Some(token),
-        })
-    } else {
-        None
-    };
-    let mut rows = page.issues;
+        }),
+    }
+}
+
+fn searched_page(page: SearchPage, query: &IssueQuery) -> (Vec<IssueRow>, Option<String>) {
+    let (mut rows, next) = token_page(page);
     if query.type_ids.is_empty() && matches!(query.scope, Scope::Open | Scope::DoneRecent) {
         rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
     }
-    IssuesPage { rows, next }
+    (rows, next)
+}
+
+fn token_page(mut page: SearchPage) -> (Vec<IssueRow>, Option<String>) {
+    let next = if page.continues() {
+        page.next_page_token.take()
+    } else {
+        None
+    };
+    (page.issues, next)
 }
 
 #[cfg(test)]

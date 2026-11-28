@@ -14,10 +14,11 @@ use crate::config::DebugSession;
 use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    ChildFocusMove, CreateReturn, CrumbView, HeaderView, Intent, MainView, MessageKind, PaneBody,
-    PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView, Snapshot,
-    ViewKind,
+    ChildFocusMove, CreateReturn, CrumbView, HeaderView, Indicator, Intent, MainView, MessageKind,
+    PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView,
+    Snapshot, ViewKind,
 };
+use crate::state::board::{BoardLine, BoardLoad, BoardResult};
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -297,6 +298,18 @@ pub enum Msg {
         generation: u64,
         result: Result<Vec<(IssueType, Vec<CreateField>)>, JiraError>,
     },
+    BoardListed {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        line: BoardLine,
+    },
+    BoardLoaded {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        result: Result<BoardResult, JiraError>,
+    },
 }
 
 impl Msg {
@@ -390,6 +403,11 @@ impl Msg {
             epoch,
             result: Err(error),
             ..
+        }
+        | Self::BoardLoaded {
+            epoch,
+            result: Err(error),
+            ..
         } = self
         {
             Some((*epoch, error))
@@ -466,7 +484,8 @@ impl Msg {
             | Self::AttachSent { .. }
             | Self::MembershipRead { .. }
             | Self::ParentCleared { .. }
-            | Self::RemovalRead { .. } => self
+            | Self::RemovalRead { .. }
+            | Self::BoardLoaded { .. } => self
                 .failed_answer()
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
@@ -494,6 +513,7 @@ impl Msg {
             | Self::PicksLoaded { .. }
             | Self::IssueCreated { .. }
             | Self::EpicTypesRead { .. }
+            | Self::BoardListed { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -646,6 +666,11 @@ pub enum Cmd {
         project_id: String,
         generation: u64,
     },
+    LoadBoard {
+        epoch: u64,
+        project: String,
+        generation: u64,
+    },
     LoadDoneEpics {
         epoch: u64,
         project: String,
@@ -701,6 +726,7 @@ impl Cmd {
         match self {
             Self::CheckAccount { .. }
             | Self::LoadProjects { .. }
+            | Self::LoadBoard { .. }
             | Self::LoadIssues { .. }
             | Self::LoadPage { .. }
             | Self::ReadIssue { .. }
@@ -791,6 +817,8 @@ pub struct AppModel {
     view: ViewKind,
     epics: Option<EpicsLoad>,
     epic_memories: HashMap<String, EpicsMemory>,
+    board: Option<BoardLoad>,
+    board_memories: HashMap<String, BoardResult>,
     epic_highlight: Option<String>,
     epic_pane: Option<EpicPane>,
     epic_kinds: HashMap<String, Option<IssueType>>,
@@ -848,6 +876,8 @@ impl AppModel {
             view: ViewKind::default(),
             epics: None,
             epic_memories: HashMap::new(),
+            board: None,
+            board_memories: HashMap::new(),
             epic_highlight: None,
             epic_pane: None,
             epic_kinds: HashMap::new(),
@@ -962,6 +992,9 @@ impl AppModel {
             | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
+            board @ (Msg::BoardListed { .. } | Msg::BoardLoaded { .. }) => {
+                self.board_answered(board)
+            }
             attach @ (Msg::CandidatesLoaded { .. }
             | Msg::AttachSent { .. }
             | Msg::MembershipRead { .. }) => self.attach_answered(attach),
@@ -1112,6 +1145,8 @@ impl AppModel {
         self.view = ViewKind::default();
         self.epics = None;
         self.epic_memories.clear();
+        self.board = None;
+        self.board_memories.clear();
         self.epic_highlight = None;
         self.epic_pane = None;
         self.epic_kinds.clear();
@@ -1410,6 +1445,7 @@ impl AppModel {
             | Intent::OpenCreatedEpic { .. }
             | Intent::OpenChildCreate { .. }
             | Intent::OpenCreatedChild { .. }) => self.epics_intent(intent),
+            Intent::Board(intent) => self.board_intent(intent),
             intent @ (Intent::OpenAttachPicker
             | Intent::SetAttachSearch { .. }
             | Intent::MoveAttachHighlight { .. }
@@ -2000,14 +2036,12 @@ impl AppModel {
         for memory in self.memories.values_mut() {
             memory.set_status(key, &status);
         }
-        if self.is_epic(key) {
-            let patch = RowPatch {
-                status: Some(status.clone()),
-                updated: Some(format_jira_time(updated)),
-                ..RowPatch::default()
-            };
-            self.keep(key, patch);
-        }
+        let patch = RowPatch {
+            status: Some(status.clone()),
+            updated: Some(format_jira_time(updated)),
+            ..RowPatch::default()
+        };
+        self.keep(key, patch);
         if let Some(pane) = self.pane.as_mut().filter(|pane| pane.key == key) {
             pane.status = status;
             pane.status_confirmed = true;
@@ -2090,6 +2124,7 @@ impl AppModel {
             .as_ref()
             .filter(|_| listed)
             .map(|load| self.epics_view(load));
+        let board = self.board.as_ref().filter(|_| listed);
         let nav = self.nav_view();
         let header = match (&self.projects, self.current.as_deref()) {
             (ProjectsState::Loaded(list), Some(key)) => list
@@ -2099,7 +2134,8 @@ impl AppModel {
                     key: project.key.clone(),
                     name: project.name.clone(),
                     view: self.view,
-                    sync: self.epics_indicator(),
+                    sync: self.view_indicator(),
+                    board_line: board.and_then(|load| self.header_board_line(load)),
                 }),
             _ => None,
         };
@@ -2110,10 +2146,19 @@ impl AppModel {
             issues,
             pane,
             epics,
+            board: board.map(|load| self.board_view(load)),
             create: self.create.as_ref().map(Self::create_view),
             create_return: self.create_return.clone(),
             signing_out: self.signing_out,
             nav,
+        }
+    }
+
+    fn view_indicator(&self) -> Option<Indicator> {
+        match self.view {
+            ViewKind::Issues => None,
+            ViewKind::Epics => self.epics_indicator(),
+            ViewKind::Board => self.board_indicator(),
         }
     }
 
@@ -2189,6 +2234,7 @@ impl AppModel {
 }
 
 mod attach;
+mod board;
 mod content;
 mod create;
 mod create_fields;

@@ -570,3 +570,65 @@ fn the_sandbox_creates_an_epic_through_the_epic_screen() {
     .unwrap();
     assert_eq!(row.fields.summary, summary);
 }
+
+#[test]
+#[ignore = "reads the first board of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+fn the_sandbox_lists_the_kanban_board() {
+    use std::io::Write as _;
+
+    let project = variable("JIRA4MANAGER_PROJECT");
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+
+    let boards = runtime.block_on(api.project_boards(&project)).unwrap();
+    writeln!(report, "{project} boards {boards:?}").unwrap();
+    let board = boards.first().unwrap();
+    writeln!(report, "{project} first board type {}", board.kind).unwrap();
+    let configuration = runtime.block_on(api.board_configuration(board.id)).unwrap();
+    for column in &configuration.columns {
+        writeln!(
+            report,
+            "column {} statuses {:?}",
+            column.name, column.status_ids
+        )
+        .unwrap();
+    }
+    writeln!(report, "sub-query {:?}", configuration.sub_query).unwrap();
+    let backlog = configuration
+        .columns
+        .iter()
+        .position(|column| column.name == "Backlog");
+    let status_ids: Vec<String> = configuration
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != backlog)
+        .flat_map(|(_, column)| column.status_ids.clone())
+        .collect();
+    assert_ne!(status_ids, Vec::<String>::new());
+    let query = jira_api::BoardIssueQuery {
+        board_id: board.id,
+        status_ids,
+        sub_query: configuration.sub_query,
+    };
+    writeln!(report, "board jql {}", query.jql()).unwrap();
+    let page = runtime
+        .block_on(api.board_issues_page(&query, None))
+        .unwrap();
+    for row in &page.issues {
+        let level = row
+            .fields
+            .issuetype
+            .as_ref()
+            .and_then(|kind| kind.hierarchy_level);
+        writeln!(report, "{} hierarchyLevel={level:?}", row.key).unwrap();
+    }
+    writeln!(
+        report,
+        "{project} rows on the first board page: {}, isLast {:?}",
+        page.issues.len(),
+        page.is_last
+    )
+    .unwrap();
+}

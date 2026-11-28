@@ -22,6 +22,7 @@ impl AppModel {
         let mut cmds = self.clear_detail();
         self.leave_project();
         self.leave_epics();
+        self.leave_board();
         self.current = Some(key.to_string());
         self.filters.reset();
         cmds.extend(self.open_view(key));
@@ -32,6 +33,7 @@ impl AppModel {
         match self.view {
             ViewKind::Issues => self.open_issues_view(key),
             ViewKind::Epics => self.open_epics_view(key),
+            ViewKind::Board => self.open_board_view(key),
         }
     }
 

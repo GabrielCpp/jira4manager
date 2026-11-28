@@ -1,8 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::fs::File;
-use std::sync::Mutex;
-
 use j4m_core::snapshot::{CreateView, Opens, Screen, Submit, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{Intent, copy};
@@ -14,7 +11,9 @@ use support::create::{
 };
 use support::epics::{child_rows, choose_epic, epic_keys, open_epic, show};
 use support::property::assert_no_token;
-use support::{group_views, message_text, requests_to, row_keys, sign_in_view, signed_in_to};
+use support::{
+    captured_log, group_views, message_text, requests_to, row_keys, sign_in_view, signed_in_to,
+};
 
 mod support;
 
@@ -270,12 +269,7 @@ fn a_parent_the_screen_requires_is_filled_by_the_epic() {
 
 #[test]
 fn no_line_toast_or_log_holds_the_token() {
-    let log = tempfile::NamedTempFile::new().unwrap();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(Mutex::new(File::create(log.path()).unwrap()))
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).unwrap();
+    let log = captured_log();
     let (fake, harness, _) = case_epic();
     fake.fail_next(Call::CreateFields, echoing_token());
     new_child(&harness);

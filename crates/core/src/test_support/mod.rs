@@ -1,3 +1,4 @@
+mod board;
 mod clock;
 mod content;
 mod create;
@@ -7,6 +8,7 @@ mod issues;
 mod navigate;
 mod stores;
 
+pub use board::{board_columns, board_line_of, board_of, named_columns};
 pub use clock::{GatedClock, ManualClock};
 pub use content::content_blocks;
 pub use create::epic_request;

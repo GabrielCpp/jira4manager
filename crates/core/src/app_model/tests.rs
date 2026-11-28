@@ -16,6 +16,7 @@ use crate::snapshot::{
 use crate::test_rows::{row_with, status};
 
 mod attach;
+mod board;
 mod content;
 mod create;
 mod create_child;
@@ -354,6 +355,7 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
             name: "Alpha".to_string(),
             view: ViewKind::Issues,
             sync: None,
+            board_line: None,
         })
     );
     assert!(loaded.issues.is_some());

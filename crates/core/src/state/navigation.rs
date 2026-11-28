@@ -3,13 +3,19 @@ pub enum Start {
     IssueRow(String),
     RowChip(String),
     EpicRow(String),
+    BoardCard(String),
+    CardChip(String),
 }
 
 impl Start {
     #[must_use]
     pub fn row(&self) -> &str {
         match self {
-            Self::IssueRow(row) | Self::RowChip(row) | Self::EpicRow(row) => row,
+            Self::IssueRow(row)
+            | Self::RowChip(row)
+            | Self::EpicRow(row)
+            | Self::BoardCard(row)
+            | Self::CardChip(row) => row,
         }
     }
 
@@ -19,6 +25,8 @@ impl Start {
             Self::IssueRow(row) => format!("issue-{row}"),
             Self::RowChip(row) => format!("issue-{row}-epic"),
             Self::EpicRow(row) => format!("epic-{row}"),
+            Self::BoardCard(row) => format!("card-{row}"),
+            Self::CardChip(row) => format!("card-{row}-epic"),
         }
     }
 }
@@ -61,6 +69,8 @@ mod tests {
             (Start::IssueRow(row.clone()), "issue-CASE-2"),
             (Start::RowChip(row.clone()), "issue-CASE-2-epic"),
             (Start::EpicRow(row.clone()), "epic-CASE-2"),
+            (Start::BoardCard(row.clone()), "card-CASE-2"),
+            (Start::CardChip(row.clone()), "card-CASE-2-epic"),
         ] {
             assert_eq!(start.control_id(), control);
             assert_eq!(start.row(), "CASE-2");

@@ -77,16 +77,18 @@ pub enum ViewKind {
     #[default]
     Issues,
     Epics,
+    Board,
 }
 
 impl ViewKind {
-    pub const ALL: [ViewKind; 2] = [ViewKind::Issues, ViewKind::Epics];
+    pub const ALL: [ViewKind; 3] = [ViewKind::Issues, ViewKind::Epics, ViewKind::Board];
 
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Issues => crate::copy::ISSUES,
             Self::Epics => crate::copy::EPICS,
+            Self::Board => crate::copy::BOARD,
         }
     }
 }
@@ -99,6 +101,7 @@ pub struct MainView {
     pub issues: Option<IssuesView>,
     pub pane: Option<PaneView>,
     pub epics: Option<EpicsView>,
+    pub board: Option<BoardView>,
     pub create: Option<CreateView>,
     pub create_return: Option<CreateReturn>,
     pub signing_out: bool,
@@ -320,6 +323,7 @@ pub struct HeaderView {
     pub name: String,
     pub view: ViewKind,
     pub sync: Option<Indicator>,
+    pub board_line: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +487,45 @@ pub struct EpicsView {
     pub show_done: ToggleView,
     pub count: Option<String>,
     pub content: EpicsContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardView {
+    pub project_key: String,
+    pub banner: Option<String>,
+    pub content: BoardContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardContent {
+    Loading,
+    Failed(String),
+    NoBoard,
+    Scrum,
+    Columns {
+        columns: Vec<ColumnView>,
+        empty: bool,
+        capped: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnView {
+    pub name: String,
+    pub count: String,
+    pub cards: Vec<CardView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardView {
+    pub key: String,
+    pub summary: String,
+    pub issue_type: Option<String>,
+    pub priority: Option<String>,
+    pub assignee: Option<String>,
+    pub label: Option<String>,
+    pub epic: Option<EpicChip>,
+    pub label_text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -778,6 +821,13 @@ pub struct PickerOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardIntent {
+    Retry,
+    OpenCard { key: String },
+    OpenEpic { card: String, epic: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     OpenRowEpic {
         row: String,
@@ -807,6 +857,7 @@ pub enum Intent {
     RetryEpics,
     RetryDoneEpics,
     RetryEpicProgress,
+    Board(BoardIntent),
     SelectEpic {
         key: String,
     },

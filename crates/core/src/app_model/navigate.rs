@@ -1,4 +1,4 @@
-use jira_api::{IssueRow, JiraError, Status};
+use jira_api::{IssueRow, JiraError, ParentRef, Status};
 
 use super::{AppModel, Cmd, Place, STATUS_ID, timer};
 use crate::copy::{self, Messages};
@@ -71,7 +71,7 @@ impl AppModel {
         })
     }
 
-    fn navigate_to_epic(&mut self, epic: &str, start: Start) -> Vec<Cmd> {
+    pub(super) fn navigate_to_epic(&mut self, epic: &str, start: Start) -> Vec<Cmd> {
         if self.pane_shows(epic) {
             self.set_nav(start, true);
             let mut cmds = self.retry_issue();
@@ -218,6 +218,7 @@ impl AppModel {
         let back = match self.view {
             ViewKind::Issues => copy::BACK_TO_ISSUES,
             ViewKind::Epics => copy::BACK_TO_EPICS,
+            ViewKind::Board => copy::BACK_TO_BOARD,
         };
         Some(NavView {
             serial: nav.serial,
@@ -234,21 +235,20 @@ impl AppModel {
             Some(save) => read_as(&save.pending),
             None => loaded.parent.clone(),
         }?;
-        let pending = self.title_saves.get(&parent.key);
-        Some(EpicChip {
-            summary: pending.map_or_else(
-                || {
-                    parent
-                        .fields
-                        .as_ref()
-                        .map(|fields| fields.summary.clone())
-                        .unwrap_or_default()
-                },
-                |save| save.pending.clone(),
-            ),
+        Some(self.chip_for(&parent))
+    }
+
+    pub(super) fn chip_for(&self, parent: &ParentRef) -> EpicChip {
+        let pending = self.title_saves.get(&parent.key).map(|save| &save.pending);
+        let held = parent.fields.as_ref().map(|fields| &fields.summary);
+        EpicChip {
+            summary: pending
+                .or(held.filter(|summary| !summary.is_empty()))
+                .unwrap_or(&parent.key)
+                .clone(),
             opens: self.in_selected_project(&parent.key),
-            key: parent.key,
-        })
+            key: parent.key.clone(),
+        }
     }
 
     pub(super) fn saves_running(&self, key: &str) -> bool {

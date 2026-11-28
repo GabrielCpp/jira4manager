@@ -234,6 +234,9 @@ impl AppModel {
         for memory in self.epic_memories.values_mut() {
             memory.set_saved(key, patch);
         }
+        for memory in self.board_memories.values_mut() {
+            memory.set_saved(key, patch);
+        }
         self.write_issue_rows(key, patch);
     }
 

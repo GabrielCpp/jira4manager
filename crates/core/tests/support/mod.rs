@@ -4,6 +4,8 @@ pub mod create;
 pub mod epics;
 pub mod property;
 
+use std::fs::File;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use j4m_core::Intent;
@@ -16,6 +18,17 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded};
 
 pub const MILLI: Duration = Duration::from_millis(1);
+
+#[allow(clippy::unwrap_used)]
+pub fn captured_log() -> tempfile::NamedTempFile {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(Mutex::new(File::create(log.path()).unwrap()))
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    log
+}
 
 pub fn just_under(time: Duration) -> Duration {
     time.checked_sub(MILLI).unwrap_or_default()
