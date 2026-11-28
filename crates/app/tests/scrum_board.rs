@@ -395,7 +395,15 @@ fn a_revisit_shows_the_kept_sprint_then_the_one_that_replaced_it(cx: &mut TestAp
         ui.label("board-line"),
         "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 15, ends Dec 12"
     );
-    assert_eq!(drawn_cards(&mut ui), [mix.keys[5].clone(), second]);
+    assert_eq!(
+        mix_columns(&mut ui),
+        [
+            vec![mix.keys[5].clone()],
+            vec![second],
+            Vec::new(),
+            Vec::new()
+        ]
+    );
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 

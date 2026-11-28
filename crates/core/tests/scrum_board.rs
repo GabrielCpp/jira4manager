@@ -523,7 +523,15 @@ fn a_revisit_shows_the_kept_sprint_then_the_new_one() {
         board_line(&harness).as_deref(),
         Some("Jira board CASE board \u{b7} Scrum \u{b7} Sprint 15, ends Dec 12")
     );
-    assert_eq!(card_keys(&harness), [mix.keys[5].clone(), second]);
+    assert_eq!(
+        drawn_columns(&harness),
+        named_columns(&[
+            ("To Do", &[&mix.keys[5]]),
+            ("In Progress", &[&second]),
+            ("In Review", &[]),
+            ("Done", &[]),
+        ])
+    );
 }
 
 #[test]

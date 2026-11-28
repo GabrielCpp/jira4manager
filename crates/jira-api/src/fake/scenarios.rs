@@ -173,7 +173,7 @@ pub fn close_first_sprint(fake: &FakeJira) {
 pub fn start_second_sprint(fake: &FakeJira) -> String {
     close_first_sprint(fake);
     set_sprint(fake, 15, "active", Some(&utc_noon(fake_year(), 12, 12)));
-    let key = add_issue(fake, "CASE", "Task", "Next sprint", "Done");
+    let key = add_issue(fake, "CASE", "Task", "Next sprint", "In Progress");
     in_sprint(fake, &key, 15);
     key
 }
