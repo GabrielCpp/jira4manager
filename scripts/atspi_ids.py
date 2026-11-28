@@ -60,6 +60,17 @@ def centre_of(wanted, seconds=20):
         time.sleep(0.5)
 
 
+def name_of(wanted, seconds=20):
+    deadline = time.monotonic() + seconds
+    while True:
+        node = find(Atspi.get_desktop(0), wanted)
+        if node is not None and node.get_name():
+            return node.get_name()
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.5)
+
+
 def gone(wanted, seconds=20):
     deadline = time.monotonic() + seconds
     while find(Atspi.get_desktop(0), wanted) is not None:
@@ -75,10 +86,17 @@ if __name__ == "__main__":
     parser.add_argument("--no-button", action="append", default=[])
     parser.add_argument("--bounds")
     parser.add_argument("--gone")
+    parser.add_argument("--name")
     asked = parser.parse_args()
     if asked.gone:
         if not gone(asked.gone):
             sys.exit("AT-SPI still holds " + asked.gone)
+        sys.exit(0)
+    if asked.name:
+        name = name_of(asked.name)
+        if name is None:
+            sys.exit("AT-SPI holds no name for " + asked.name)
+        print(name)
         sys.exit(0)
     if asked.bounds:
         centre = centre_of(asked.bounds)
@@ -87,7 +105,7 @@ if __name__ == "__main__":
         print(*centre)
         sys.exit(0)
     if not asked.ids:
-        parser.error("name an accessible_id or --bounds")
+        parser.error("name an accessible_id, --bounds, --gone or --name")
     absent, buttons = region_ids_reach_atspi(asked.ids)
     if absent:
         sys.exit("AT-SPI holds no accessible_id " + ", ".join(absent))

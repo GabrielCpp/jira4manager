@@ -87,7 +87,7 @@ click_id() {
   timeout 20 "${xdo[@]}" mousemove "$x" "$y" click 1
 }
 
-default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3"
+default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3 --scenario board-rank"
 J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
 . "$root/scripts/x11-build-env.sh"
@@ -352,6 +352,29 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   fi
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
+
+  click_id project-CASE1
+  click_id project-CASE1-board
+  shows board-line card-CASE1-1 card-CASE1-2 card-CASE1-3
+  board_line="$(shows --name board-line)" || exit 1
+  if [ "$board_line" != "Jira board CASE1 board · Kanban" ]; then
+    echo "the board line reads: $board_line" >&2
+    exit 1
+  fi
+  above=0
+  for card in card-CASE1-1 card-CASE1-2 card-CASE1-3; do
+    card_at="$(shows --bounds "$card")" || exit 1
+    read -r _ card_y <<<"$card_at"
+    if [ "$card_y" -le "$above" ]; then
+      echo "$card is not below the card ranked before it" >&2
+      exit 1
+    fi
+    above="$card_y"
+  done
+  sleep 2
+  shot 02o6b-board
+  click_id project-CASE
+
   issues_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-issues)" || exit 1
   read -r issues_x issues_y <<<"$issues_at"
   timeout 20 "${xdo[@]}" mousemove "$issues_x" "$issues_y" click 1
