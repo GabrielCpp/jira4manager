@@ -365,7 +365,7 @@ Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed)
 - An edit with `{"fields":{"parent":null}}` on the same issue answered 204 and cleared the parent, so the app sends this shape.
 - `the_sandbox_clears_a_parent_with_a_null_parent_field` repeats the second check.
 - The edit screen lists `parent` with the operation `set` alone and marks it not required.
-- The sandbox holds no company-managed project, so only the team-managed style was checked.
+- The sandbox held no company-managed project then, so only the team-managed style was checked.
 
 Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed), by `the_sandbox_lists_the_epics_of_the_project`:
 
@@ -377,7 +377,22 @@ Confirmed on 2026-11-25 against the sandbox site, project `SCRUM` (team-managed)
 A removal from an epic sends `{"fields":{"parent":null}}`.
 
 - `SCRUM` (team-managed), checked on 2026-11-25 by `the_sandbox_clears_a_parent_with_a_null_parent_field`: the edit of a Task under a level 1 issue answered 204, and a read of the Task then showed no parent. Nobody opened the Task in Jira's web UI.
-- Company-managed: open, because the sandbox holds no company-managed project. An operator removes a child from an epic there, checks for the 204 and for no parent in Jira's web UI, and records the result here.
+- Company-managed: open, because the sandbox held no company-managed project on that day. An operator removes a child from an epic there, checks for the 204 and for no parent in Jira's web UI, and records the result here.
+
+## Kanban board sub-filter
+
+Checked on 2026-11-27 against the sandbox site, on the team-managed kanban project `CASE1` and the company-managed kanban project `OPS`, both created for this check.
+
+- The software board issue list does not apply the board's sub-filter. `OPS` has the sub-query `fixVersion in unreleasedVersions() OR fixVersion is EMPTY`. The list returned an issue of a released version, and Jira's board drew no card for it.
+- The list asked with `status in (<ids>) AND (<subQuery.query>)` answered the cards Jira's board drew, page by page too. So the app adds the sub-query to every page when the configuration holds one.
+- The configuration of `CASE1` holds no `subQuery`.
+- The board of `CASE1` reports the type `simple`, and the board of `OPS` reports `kanban`.
+- Jira draws no card for an epic or a sub-task on the team-managed board, though the list returns both. The app drops the rows of level 1 and -1 on a `simple` board.
+- Jira draws the epic and the sub-task on the company-managed board, so the app keeps every row on any other board.
+- The configuration of `OPS` lists a `Backlog` column with no status and then a `Backlog` column that holds one. Jira draws the second, as the app does when it hides the first column of that name.
+- `SCRUM`, a team-managed project with sprints, also reports `simple`. The app draws it as a kanban board with the issues of every column, where Jira draws the active sprint.
+- Jira's board was read from the data its page renders: `boardScope` of the GraphQL gateway for the team-managed board, and `/rest/greenhopper/1.0/xboard/work/allData.json` for the company-managed one. No browser login is stored, so nobody compared the page itself.
+- Whether the list keeps done issues that Jira's board stops drawing after a time was not observed.
 
 ## Unconfirmed
 
@@ -389,11 +404,11 @@ No create screen of `SCRUM` holds a radio button field on 2026-11-24, so `RADIO_
 The fixture `createmeta-choice-fields.json` is the fake's own answer for a Story. It holds a `float` Story Points and a paragraph field that the sandbox Story screen does not hold.
 The port reads no custom field back, so the sandbox check of each stored value is the QA step of opening the issue in Jira's web view.
 
-The sandbox holds only `SCRUM`, so the projects `CASE`, `CASE1` and `OPS` of the mockup world do not exist there.
-Two answers stay open until `cargo xtask seed-sandbox` has built them:
+The sandbox holds `SCRUM`, and since 2026-11-27 `CASE1` and `OPS`, each with a few issues made for the board check. It holds no `CASE`.
+Two answers were open before `CASE1` and `OPS` existed, and the first is still open:
 
 - Whether a company-managed kanban project lands a new Task in its first category `new` status.
-- Whether the board of a company-managed project reports `scrum` or `kanban`.
+- Whether the board of a company-managed project reports `scrum` or `kanban`. The board of the company-managed kanban `OPS` reports `kanban`.
 
 A Task with no assignee key stored no assignee on `SCRUM`, so its default assignee is Unassigned and the `null` case did not differ from it.
 Whether `null` keeps a project whose default assignee is a person unassigned is not observed here, and the book decision `an-empty-single-person-is-sent-as-null` rests on Atlassian's documentation.

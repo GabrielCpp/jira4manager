@@ -103,7 +103,7 @@ The dialog sends Epic Name only when createmeta lists it as required. It sends t
 | When | Request | What it gives |
 | --- | --- | --- |
 | Open a scrum board | `GET /rest/software/1.0/sprint/{activeSprintId}/issue?fields=<row fields>&maxResults=100` | The cards of the active sprint, in rank order. |
-| Open a kanban board | `GET /rest/software/1.0/board/{boardId}/issue?jql=status in (<statuses of the visible columns>)&fields=<row fields>&maxResults=100` | The cards outside the backlog. UNCONFIRMED: whether the board's kanban sub-filter applies to this list. |
+| Open a kanban board | `GET /rest/software/1.0/board/{boardId}/issue?jql=status in (<statuses of the visible columns>)&fields=<row fields>&maxResults=100` | The cards outside the backlog. The list ignores the board's kanban sub-filter, so a configuration with a `subQuery.query` adds `AND (<subQuery.query>)` to the `jql`. |
 | Drop a card on a column | `GET /rest/api/3/issue/{key}/transitions?expand=transitions.fields`, then `POST /rest/api/3/issue/{key}/transitions` | The transition to the first status of the column that has one. |
 | Switch boards | The configuration and sprint reads for the chosen board, then its issues | The other board's columns and cards. |
 
