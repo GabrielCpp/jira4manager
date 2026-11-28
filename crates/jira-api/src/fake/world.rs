@@ -2493,23 +2493,22 @@ impl World {
 
     #[must_use]
     pub fn board_def(&self, id: u32) -> Option<BoardDef> {
-        self.projects
-            .iter()
-            .flat_map(|def| self.boards_of(def))
-            .find(|board| board.id == id)
+        self.find_board(id).map(|(_, board)| board)
+    }
+
+    fn find_board(&self, wanted: u32) -> Option<(&ProjectDef, BoardDef)> {
+        self.projects.iter().find_map(|def| {
+            self.boards_of(def)
+                .into_iter()
+                .find(|board| board.id == wanted)
+                .map(|board| (def, board))
+        })
     }
 
     fn board(&self, id: &str) -> Result<(&ProjectDef, BoardDef), Refusal> {
-        id.parse::<u32>()
+        id.parse()
             .ok()
-            .and_then(|wanted| {
-                self.projects.iter().find_map(|def| {
-                    self.boards_of(def)
-                        .into_iter()
-                        .find(|board| board.id == wanted)
-                        .map(|board| (def, board))
-                })
-            })
+            .and_then(|wanted| self.find_board(wanted))
             .ok_or_else(|| Refusal::new(404, MISSING_BOARD))
     }
 
