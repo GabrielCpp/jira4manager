@@ -60,51 +60,8 @@ impl Node {
 }
 
 #[derive(Default)]
-struct Registry {
-    nodes: Vec<Node>,
-    places: HashMap<String, usize>,
-}
-
-impl State {
-    fn nodes(&self, window: WindowId) -> &[Node] {
-        self.windows
-            .get(&window)
-            .map_or(&[], |registry| &registry.nodes)
-    }
-
-    fn node(&self, window: WindowId, id: &str) -> Option<&Node> {
-        self.windows
-            .get(&window)
-            .and_then(|registry| registry.node(id))
-    }
-}
-
-impl Registry {
-    fn add(&mut self, node: Node) {
-        let known = self.places.contains_key(&node.id);
-        assert!(
-            !(cfg!(debug_assertions) && known),
-            "duplicate accessible id {}",
-            node.id
-        );
-        if !known {
-            self.places.insert(node.id.clone(), self.nodes.len());
-        }
-        self.nodes.push(node);
-    }
-
-    fn node(&self, id: &str) -> Option<&Node> {
-        self.places.get(id).and_then(|at| self.nodes.get(*at))
-    }
-
-    fn node_mut(&mut self, id: &str) -> Option<&mut Node> {
-        self.places.get(id).and_then(|at| self.nodes.get_mut(*at))
-    }
-}
-
-#[derive(Default)]
 struct State {
-    windows: HashMap<WindowId, Registry>,
+    nodes: HashMap<WindowId, Vec<Node>>,
     current: Option<WindowId>,
     scopes: Vec<String>,
 }
@@ -118,7 +75,7 @@ pub fn begin_frame(window: &Window) {
     STATE.with_borrow_mut(|state| {
         state.current = Some(id);
         state.scopes.clear();
-        state.windows.insert(id, Registry::default());
+        state.nodes.insert(id, Vec::new());
     });
 }
 
@@ -128,7 +85,13 @@ pub fn register(mut node: Node) {
             return;
         };
         node.scope.clone_from(&state.scopes);
-        state.windows.entry(window).or_default().add(node);
+        let nodes = state.nodes.entry(window).or_default();
+        assert!(
+            !(cfg!(debug_assertions) && nodes.iter().any(|known| known.id == node.id)),
+            "duplicate accessible id {}",
+            node.id
+        );
+        nodes.push(node);
     });
 }
 
@@ -138,9 +101,9 @@ pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
             return;
         };
         if let Some(node) = state
-            .windows
+            .nodes
             .get_mut(&window)
-            .and_then(|registry| registry.node_mut(id))
+            .and_then(|nodes| nodes.iter_mut().find(|node| node.id == id))
         {
             change(node);
         }
@@ -151,7 +114,9 @@ pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let window_id = window.window_handle().window_id();
     let handle = STATE.with_borrow(|state| {
         state
-            .node(window_id, id)
+            .nodes
+            .get(&window_id)
+            .and_then(|nodes| nodes.iter().find(|node| node.id == id))
             .and_then(|node| node.focus.clone())
     });
     handle.is_some_and(|handle| {
@@ -163,22 +128,28 @@ pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
 #[must_use]
 pub fn drawn(id: &str, window: &Window) -> bool {
     let window = window.window_handle().window_id();
-    STATE.with_borrow(|state| state.node(window, id).is_some())
+    STATE.with_borrow(|state| {
+        state
+            .nodes
+            .get(&window)
+            .is_some_and(|nodes| nodes.iter().any(|node| node.id == id))
+    })
 }
 
 #[must_use]
 pub fn focused_id(window: &Window) -> Option<String> {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {
-        state
-            .nodes(id)
-            .iter()
-            .find(|node| {
-                node.focus
-                    .as_ref()
-                    .is_some_and(|focus| focus.is_focused(window))
-            })
-            .map(|node| node.id.clone())
+        state.nodes.get(&id).and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|node| {
+                    node.focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window))
+                })
+                .map(|node| node.id.clone())
+        })
     })
 }
 
@@ -186,12 +157,14 @@ pub fn focused_id(window: &Window) -> Option<String> {
 pub fn text_input_focused(window: &Window) -> bool {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {
-        state.nodes(id).iter().any(|node| {
-            matches!(node.role, Role::TextInput | Role::PasswordInput)
-                && node
-                    .focus
-                    .as_ref()
-                    .is_some_and(|focus| focus.is_focused(window))
+        state.nodes.get(&id).is_some_and(|nodes| {
+            nodes.iter().any(|node| {
+                matches!(node.role, Role::TextInput | Role::PasswordInput)
+                    && node
+                        .focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.is_focused(window))
+            })
         })
     })
 }
@@ -225,12 +198,12 @@ pub mod query {
 
     #[must_use]
     pub fn all(window: WindowId) -> Vec<Node> {
-        STATE.with_borrow(|state| state.nodes(window).to_vec())
+        STATE.with_borrow(|state| state.nodes.get(&window).cloned().unwrap_or_default())
     }
 
     #[must_use]
     pub fn find(window: WindowId, id: &str) -> Option<Node> {
-        STATE.with_borrow(|state| state.node(window, id).cloned())
+        all(window).into_iter().find(|node| node.id == id)
     }
 
     #[must_use]
