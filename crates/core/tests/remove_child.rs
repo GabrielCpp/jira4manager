@@ -16,8 +16,8 @@ use support::epics::{
 };
 use support::property::assert_no_token;
 use support::{
-    assert_waits, count, group_views, just_under, main_view, message_text, requests_to,
-    toolbar_view,
+    assert_toast_clears_at_four_seconds, assert_waits, count, group_views, just_under, main_view,
+    message_text, requests_to, toolbar_view,
 };
 
 mod support;
@@ -209,10 +209,7 @@ fn a_removal_sends_one_null_parent_edit_and_one_read_and_confirms() {
         ] {
             assert_eq!(count(&harness, call), 0, "{project} {call:?}");
         }
-        harness.advance(just_under(Duration::from_secs(4)));
-        assert!(message_text(&harness).is_some());
-        harness.advance(Duration::from_secs(1));
-        assert_eq!(message_text(&harness), None);
+        assert_toast_clears_at_four_seconds(&harness);
     }
 }
 
