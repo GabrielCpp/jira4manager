@@ -26,9 +26,9 @@ use support::create::{dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
 use support::property::{choose, done, list_labels, open_field, search};
 use support::{
-    MILLI, assert_revoked_session_keeps_no_board, assert_token_stays_out, assert_waits,
-    captured_log, count, just_under, main_view, message_text, pane_view, rate_limited, requests_to,
-    row_keys, select_project, token_echoes,
+    MILLI, assert_board_read_tried_four_times_at_most, assert_revoked_session_keeps_no_board,
+    assert_token_stays_out, assert_waits, captured_log, count, just_under, main_view, message_text,
+    pane_view, rate_limited, requests_to, row_keys, select_project, token_echoes,
 };
 
 const BOARD_READS: [Call; 3] = [Call::Boards, Call::BoardConfiguration, Call::BoardIssues];
@@ -603,30 +603,8 @@ fn a_rate_limited_list_or_configuration_read_is_tried_four_times_at_most() {
     for call in [Call::Boards, Call::BoardConfiguration] {
         for refusals in [3, 4] {
             let fake = FakeJira::mockup_world();
-            let harness = ready(&fake, "OPS");
-            for _ in 0..refusals {
-                fake.fail_next(call, rate_limited(Some(1)));
-            }
-            show(&harness, ViewKind::Board);
-            await_sent(&harness, call, 1);
-
-            for sent in 2..5 {
-                still_loading(&harness);
-                harness.advance(Duration::from_secs(10));
-                await_sent(&harness, call, sent);
-            }
-            loaded(&harness);
-            harness.advance(Duration::from_secs(60));
-
-            assert_eq!(count(&harness, call), 4, "{call:?} {refusals}");
-            if refusals == 3 {
-                assert_eq!(all_keys(&harness), ["OPS-1"], "{call:?}");
-            } else {
-                assert_eq!(
-                    failure(&harness),
-                    "Jira answered with 429 Too Many Requests"
-                );
-            }
+            let cards = ["OPS-1".to_owned()];
+            assert_board_read_tried_four_times_at_most(&fake, "OPS", call, refusals, &cards);
         }
     }
 }

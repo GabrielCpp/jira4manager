@@ -10,10 +10,13 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    BoardContent, GroupView, IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView,
-    ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
+    BoardContent, GroupView, Indicator, IssuesState, IssuesView, MainView, PaneBody, PaneView,
+    PickerView, ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
 };
-use j4m_core::test_support::{CoreHarness, TEST_TOKEN, board_content, board_line, show_board};
+use j4m_core::test_support::{
+    CoreHarness, TEST_TOKEN, await_sent, board_content, board_failure, board_line, board_loaded,
+    board_ready, board_sync, card_keys, show_board,
+};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded};
@@ -249,6 +252,40 @@ pub fn pick(harness: &CoreHarness, key: &str) {
 
 pub fn rate_limited(seconds: Option<u64>) -> JiraError {
     JiraError::rate_limited(seconds)
+}
+
+pub fn assert_board_read_tried_four_times_at_most(
+    fake: &FakeJira,
+    project: &str,
+    call: Call,
+    refusals: usize,
+    cards: &[String],
+) {
+    let harness = board_ready(fake, project);
+    for _ in 0..refusals {
+        fake.fail_next(call, rate_limited(Some(1)));
+    }
+    show_board(&harness);
+    await_sent(&harness, call, 1);
+
+    for sent in 2..5 {
+        assert_eq!(board_content(&harness), BoardContent::Loading);
+        assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
+        harness.advance(Duration::from_secs(10));
+        await_sent(&harness, call, sent);
+    }
+    board_loaded(&harness);
+    harness.advance(Duration::from_secs(60));
+
+    assert_eq!(count(&harness, call), 4, "{call:?} {refusals}");
+    if refusals < 4 {
+        assert_eq!(card_keys(&harness), cards, "{call:?}");
+    } else {
+        assert_eq!(
+            board_failure(&harness),
+            "Jira answered with 429 Too Many Requests"
+        );
+    }
 }
 
 pub fn select_project(harness: &CoreHarness, key: &str) {

@@ -22,9 +22,9 @@ use jira_api::fake::scenarios::{
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::property::{done, pick};
 use support::{
-    MILLI, assert_revoked_session_keeps_no_board, assert_token_stays_out, assert_waits,
-    captured_log, count, just_under, pane_view, rate_limited, requests_to, select_project,
-    token_echoes,
+    MILLI, assert_board_read_tried_four_times_at_most, assert_revoked_session_keeps_no_board,
+    assert_token_stays_out, assert_waits, captured_log, count, just_under, pane_view, rate_limited,
+    requests_to, select_project, token_echoes,
 };
 
 const SCRUM_READS: [Call; 4] = [
@@ -485,6 +485,20 @@ fn a_rate_limited_sprint_page_is_asked_again_on_the_same_token() {
     assert_eq!(sent.len(), 3);
     assert!(sent[1].token.is_some());
     assert_eq!(sent[2].token, sent[1].token);
+}
+
+#[test]
+fn every_scrum_board_read_is_tried_four_times_at_most() {
+    for call in SCRUM_READS {
+        for refusals in [3, 4] {
+            let (fake, mix) = mix_world();
+            let cards: Vec<String> = mix_columns(&mix)
+                .into_iter()
+                .flat_map(|(_, keys)| keys)
+                .collect();
+            assert_board_read_tried_four_times_at_most(&fake, "CASE", call, refusals, &cards);
+        }
+    }
 }
 
 #[test]
