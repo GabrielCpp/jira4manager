@@ -1,6 +1,7 @@
 use jira_api::{IssueContent, IssueRow, JiraError};
 use serde_json::{Value, json};
 
+use super::attach::{choose, listing};
 use super::create_child::{
     EPIC, answer_children, answer_progress, children_of, counted, epic_parts, epics_listed,
     gathered, offered, pane_generation, pane_open, pane_with, progress_of, refresh_children,
@@ -182,30 +183,8 @@ fn an_unlisted_key_and_a_row_with_a_parent_write_in_flight_send_nothing() {
     let mut model = opened();
     assert!(remove(&mut model, "A-99").is_empty());
     assert!(remove(&mut model, "A-30").is_empty());
-    let serial = send(&mut model, Intent::OpenAttachPicker)
-        .iter()
-        .find_map(|cmd| match cmd {
-            Cmd::LoadCandidates { serial, .. } => Some(*serial),
-            _ => None,
-        })
-        .unwrap();
-    model.update(Msg::CandidatesLoaded {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        epic: EPIC.to_owned(),
-        serial,
-        result: Ok(crate::app_model::Candidates {
-            rows: vec![under("A-31", "new", Some(OTHER))],
-            more: false,
-            type_ids: vec!["1".to_owned()],
-        }),
-    });
-    send(
-        &mut model,
-        Intent::ChooseAttachRow {
-            token: "A-31".to_owned(),
-        },
-    );
+    listing(&mut model, vec![under("A-31", "new", Some(OTHER))]);
+    choose(&mut model, "A-31");
 
     assert_eq!(
         action_of(&model, "A-31").map(|action| action.enabled),

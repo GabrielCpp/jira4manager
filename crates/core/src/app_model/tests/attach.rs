@@ -81,7 +81,7 @@ fn loaded(model: &mut AppModel, serial: u64, result: Result<(Vec<IssueRow>, bool
     });
 }
 
-fn listing(model: &mut AppModel, rows: Vec<IssueRow>) {
+pub(super) fn listing(model: &mut AppModel, rows: Vec<IssueRow>) {
     let serial = open_picker(model);
     loaded(model, serial, Ok((rows, false)));
 }
@@ -106,7 +106,7 @@ fn highlighted(model: &AppModel) -> Option<String> {
         .map(|row| row.token)
 }
 
-fn choose(model: &mut AppModel, key: &str) -> Vec<Cmd> {
+pub(super) fn choose(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::ChooseAttachRow {
