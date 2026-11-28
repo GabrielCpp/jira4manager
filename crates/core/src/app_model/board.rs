@@ -100,7 +100,7 @@ impl AppModel {
                 generation,
                 result,
             } if self.answers_board(epoch, &project, generation) => {
-                self.board_loaded(project, generation, result);
+                return self.board_loaded(project, generation, result);
             }
             _ => {}
         }
@@ -120,10 +120,10 @@ impl AppModel {
         project: String,
         asked: u64,
         result: Result<BoardResult, JiraError>,
-    ) {
+    ) -> Vec<Cmd> {
         let result = result.map_err(|error| self.without_token(copy::issues_failure_line(&error)));
         let Some(load) = self.board.as_mut() else {
-            return;
+            return Vec::new();
         };
         match result {
             Ok(mut result) => {
@@ -136,7 +136,9 @@ impl AppModel {
                         result.set_saved(key, &patch);
                     }
                 }
+                let cmds = self.persist_choice(&project);
                 self.board_memories.insert(project, result);
+                cmds
             }
             Err(line) => {
                 load.state = if self.board_memories.contains_key(&project) {
@@ -147,6 +149,7 @@ impl AppModel {
                 } else {
                     BoardState::Failed(line)
                 };
+                Vec::new()
             }
         }
     }

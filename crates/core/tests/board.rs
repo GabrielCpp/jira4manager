@@ -4,6 +4,7 @@ mod support;
 
 use std::time::Duration;
 
+use j4m_core::ports::View;
 use j4m_core::snapshot::{
     BoardContent, BoardIntent, BoardView, CardView, ChildrenView, EpicChip, Indicator, Opens,
     PaneBody, Screen, TitleControl, ViewKind,
@@ -1544,6 +1545,67 @@ fn the_card_chip_follows_a_parent_pick_while_it_is_pending_and_once_confirmed() 
         assert_eq!(card(&harness, CARD).epic, wanted, "{label}");
     }
     assert_eq!(count(&harness, Call::EditIssue), 3);
+}
+
+fn saved_view(harness: &CoreHarness) -> (Option<String>, Option<View>) {
+    let saved = harness.config.current().unwrap();
+    (saved.last_project, saved.last_view)
+}
+
+fn saved(project: &str) -> (Option<String>, Option<View>) {
+    (Some(project.to_owned()), Some(View::Issues))
+}
+
+#[test]
+fn a_project_chosen_in_board_is_saved_once_its_board_answers() {
+    for (project, boards) in [("OPS", None), ("CASE", None), ("CASE", Some(Vec::new()))] {
+        let fake = FakeJira::mockup_world();
+        if let Some(boards) = boards {
+            set_boards(&fake, project, boards);
+        }
+        let harness = open_board(&fake, "CASE1");
+        let held = fake.hold(Call::Boards);
+
+        select_project(&harness, project);
+
+        assert_eq!(saved_view(&harness), saved("CASE1"), "{project}");
+        held.release();
+        loaded(&harness);
+        assert_eq!(
+            saved_view(&harness),
+            saved(project),
+            "{:?}",
+            content(&harness)
+        );
+    }
+}
+
+#[test]
+fn a_board_that_fails_or_is_left_before_it_answers_saves_no_project() {
+    let fake = FakeJira::mockup_world();
+    let harness = open_board(&fake, "CASE1");
+    fake.refuse_next(Call::Boards, 500);
+
+    select_project(&harness, "OPS");
+    loaded(&harness);
+
+    assert_eq!(
+        failure(&harness),
+        "Jira answered with 500 Internal Server Error"
+    );
+    assert_eq!(saved_view(&harness), saved("CASE1"));
+
+    let held = fake.hold(Call::BoardConfiguration);
+    select_project(&harness, "OPS");
+    harness.settle_until(|snapshot| board_line_of(snapshot).is_some());
+    fake.refuse_next(Call::Boards, 500);
+    select_project(&harness, "CASE");
+    loaded(&harness);
+    held.release();
+    harness.settle();
+
+    assert_eq!(line(&harness), None);
+    assert_eq!(saved_view(&harness), saved("CASE1"));
 }
 
 #[test]
