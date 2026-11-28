@@ -314,15 +314,24 @@ No removal reads the epics again, whatever its end.
 ## Board
 
 The sidebar's Board entry sits under the current project beside Issues and Epics.
-Opening it sends one `Cmd::LoadBoard`, and the runner answers it twice.
-`Msg::BoardListed` carries the first board of the board list, so the board line shows while the rest loads and after a later read fails.
+Opening it sends one `Cmd::LoadBoard`.
+`Msg::BoardListed` carries a first board that is not scrum, so its line shows while the rest loads and after a later read fails.
+A scrum board posts none, so its line shows only once its load succeeded or a result is kept.
 `Msg::BoardLoaded` carries the whole result or the error, so no partial board is drawn.
-A project with no board and a scrum first board read nothing after the list.
-Otherwise the runner reads the configuration, then every page of `GET /rest/software/1.0/board/{id}/issue` for the statuses of the visible columns.
+A project with no board reads nothing after the board list.
+A kanban board reads its configuration, then every page of `GET /rest/software/1.0/board/{id}/issue` for the statuses of the visible columns.
+A scrum board reads its configuration, then one page of `GET /rest/agile/1.0/board/{id}/sprint?state=active`.
+With no active sprint the result is `BoardResult::NoSprint`, and no issue read follows.
+Otherwise the runner reads every page of `GET /rest/software/1.0/sprint/{id}/issue` for the first sprint.
+That list is narrowed to `project = <KEY> AND status in (<ids>)` with every status of every column.
+A scrum board hides no column, and a failed sprint list fails the load.
 The Backlog column is the first column named exactly `Backlog`, and `visible_columns` leaves it out.
 A configuration with no status in a visible column sends no page read.
 The pages go through the runner's one pager, so the board shares the 1,000 cap, the dropping of a repeated key and the 429 rule with the issue search.
-The kept result is the ranked rows and the visible columns.
+The kept result is the ranked rows and the drawn columns, plus the shown sprint on a scrum board.
+The board line names that sprint and the UTC day of its end date, with the year only when it is not the current one.
+A confirmed Sprint write adds the key to the result's `left` set when the new ids lack the shown sprint, and removes it when they hold it.
+`BoardCards::columns` skips the `left` keys, so a card that comes back keeps its rank place.
 The snapshot takes a column's cards from the rows whose status it holds, in list order, so no write sorts a column.
 A row of an epic or a sub-task level makes no card on a board of type `simple`.
 `AppModel::write_row` patches the kept boards as it patches the lists, and a confirmed status moves a card.
