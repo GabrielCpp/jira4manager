@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::world::{MANAGER_ID, plain_document};
+use jira_api::fake::scenarios::{add_issue, rich_card, set_boards, set_status};
+use jira_api::fake::world::plain_document;
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
 use support::board::{
-    add, adopt, assert_failed, assert_loading, await_loaded, await_that, board_content, card_keys,
-    cards_in, column_headers, drawn_cards, frames_after, headers, place, rank_world, refresh,
-    set_boards, signed_in_to_board,
+    adopt, assert_failed, assert_loading, await_loaded, await_that, board_content, card_keys,
+    cards_in, column_headers, drawn_cards, frames_after, headers, rank_world, refresh,
+    signed_in_to_board,
 };
-use support::epics::focus_is;
+use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, choose, created_key, none, some};
 
 mod support;
@@ -34,21 +35,18 @@ struct Chips {
 
 fn chips_world() -> Chips {
     let fake = FakeJira::mockup_world();
-    let epic = add(&fake, "CASE1", "Epic", "Client portal", "Backlog");
-    let story = add(&fake, "CASE1", "Story", "Parent story", "Backlog");
-    let other = add(&fake, "CASE", "Epic", "Other platform", "To Do");
-    let full = add(&fake, "CASE1", "Story", "Show the case timeline", "To Do");
-    let foreign = add(&fake, "CASE1", "Task", "Under another project", "To Do");
-    let sub_task = add(&fake, "CASE1", "Sub-task", "A step", "To Do");
-    let loose = add(&fake, "CASE1", "Task", "In no epic", "To Do");
+    let epic = add_issue(&fake, "CASE1", "Epic", "Client portal", "Backlog");
+    let story = add_issue(&fake, "CASE1", "Story", "Parent story", "Backlog");
+    let other = add_issue(&fake, "CASE", "Epic", "Other platform", "To Do");
+    let full = add_issue(&fake, "CASE1", "Story", "Show the case timeline", "To Do");
+    let foreign = add_issue(&fake, "CASE1", "Task", "Under another project", "To Do");
+    let sub_task = add_issue(&fake, "CASE1", "Sub-task", "A step", "To Do");
+    let loose = add_issue(&fake, "CASE1", "Task", "In no epic", "To Do");
     adopt(&fake, &full, &epic);
     adopt(&fake, &foreign, &other);
     adopt(&fake, &sub_task, &story);
+    rich_card(&fake, &full);
     fake.with_world(|world| {
-        let issue = world.issue_mut(&full).unwrap();
-        issue.assignee = Some(MANAGER_ID.to_owned());
-        issue.priority = Some("Highest".to_owned());
-        issue.labels = vec!["ux".to_owned(), "web".to_owned()];
         world.issue_mut(&epic).unwrap().description = Some(plain_document("Let clients sign in."));
     });
     Chips {
@@ -64,10 +62,10 @@ fn chips_world() -> Chips {
 
 fn walk_world() -> (FakeJira, String) {
     let fake = FakeJira::mockup_world();
-    place(&fake, "CASE1-1", "To Do");
-    let second = add(&fake, "CASE1", "Task", "Second", "To Do");
-    add(&fake, "CASE1", "Task", "Third", "In Progress");
-    let epic = add(&fake, "CASE1", "Epic", "Client portal", "Backlog");
+    set_status(&fake, "CASE1-1", "To Do");
+    let second = add_issue(&fake, "CASE1", "Task", "Second", "To Do");
+    add_issue(&fake, "CASE1", "Task", "Third", "In Progress");
+    let epic = add_issue(&fake, "CASE1", "Epic", "Client portal", "Backlog");
     adopt(&fake, &second, &epic);
     (fake, epic)
 }
@@ -337,8 +335,8 @@ fn a_card_chip_shows_the_key_and_summary_of_its_epic(cx: &mut TestAppContext) {
 fn a_long_summary_is_cut_on_the_card_and_whole_in_its_label(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let long = format!("{:x<255}", "Show the whole summary ");
-    let cut = add(&fake, "CASE1", "Task", &long, "To Do");
-    let short = add(&fake, "CASE1", "Task", "Short", "To Do");
+    let cut = add_issue(&fake, "CASE1", "Task", &long, "To Do");
+    let short = add_issue(&fake, "CASE1", "Task", "Short", "To Do");
 
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
@@ -658,7 +656,7 @@ fn closing_an_epic_whose_chip_left_sends_focus_to_the_board(cx: &mut TestAppCont
     let (fake, epic) = walk_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.pointer_click_id("card-CASE1-2-epic");
-    place(&fake, "CASE1-2", "Backlog");
+    set_status(&fake, "CASE1-2", "Backlog");
     refresh(&mut ui);
     none(ui.find("card-CASE1-2-epic"));
     assert_epic_pane(&mut ui, &epic);
@@ -674,7 +672,7 @@ fn a_focused_card_a_refresh_removes_sends_focus_to_the_board(cx: &mut TestAppCon
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.tab_to("card-CASE1-2");
-    place(&fake, "CASE1-2", "Backlog");
+    set_status(&fake, "CASE1-2", "Backlog");
 
     refresh(&mut ui);
 
@@ -687,7 +685,7 @@ fn a_focused_card_a_refresh_keeps_in_its_column_keeps_the_focus(cx: &mut TestApp
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.tab_to("card-CASE1-2");
-    place(&fake, "CASE1-1", "Done");
+    set_status(&fake, "CASE1-1", "Done");
 
     refresh(&mut ui);
 
@@ -700,7 +698,7 @@ fn a_focused_card_a_refresh_moves_to_another_column_keeps_the_focus(cx: &mut Tes
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.tab_to("card-CASE1-2");
-    place(&fake, "CASE1-2", "In Progress");
+    set_status(&fake, "CASE1-2", "In Progress");
 
     refresh(&mut ui);
 
@@ -777,9 +775,9 @@ fn arrows_and_h_j_k_l_change_nothing_on_the_board(cx: &mut TestAppContext) {
 fn tall_world() -> (FakeJira, String) {
     let fake = FakeJira::mockup_world();
     for at in 2..=20 {
-        add(&fake, "OPS", "Task", &format!("Task {at}"), "To Do");
+        add_issue(&fake, "OPS", "Task", &format!("Task {at}"), "To Do");
     }
-    let done = add(&fake, "OPS", "Task", "Finished", "Done");
+    let done = add_issue(&fake, "OPS", "Task", "Finished", "Done");
     (fake, done)
 }
 
@@ -831,7 +829,7 @@ fn a_focused_card_a_refresh_moves_out_of_sight_is_scrolled_into_view(cx: &mut Te
     let mut ui = signed_in_to_board(cx, &fake, "OPS");
     ui.resize(900., 500.);
     tabbed_into_sight(&mut ui, "OPS-1", 0);
-    place(&fake, "OPS-1", "Done");
+    set_status(&fake, "OPS-1", "Done");
 
     refresh(&mut ui);
     ui.redraw();
@@ -904,7 +902,7 @@ fn a_board_with_no_card_shows_every_header_at_zero_and_the_empty_line(cx: &mut T
         world.remove_project_issues("CASE");
         world.remove_project_issues("OPS");
     });
-    add(&fake, "CASE", "Task", "In no column", "In Review");
+    add_issue(&fake, "CASE", "Task", "In no column", "In Review");
 
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
 
@@ -918,7 +916,7 @@ fn a_board_with_no_card_shows_every_header_at_zero_and_the_empty_line(cx: &mut T
         assert_empty_board(&mut ui, &names);
     }
 
-    add(&fake, "OPS", "Task", "The first card", "Done");
+    add_issue(&fake, "OPS", "Task", "The first card", "Done");
     refresh(&mut ui);
 
     assert_eq!(drawn_cards(&mut ui).len(), 1);
@@ -1042,7 +1040,7 @@ fn a_revisit_shows_the_kept_board_at_once_and_refreshes_it(cx: &mut TestAppConte
     let kept = rank_columns(&mut ui);
     ui.click("project-CASE1-issues");
     let list = fake.hold(Call::Boards);
-    place(&fake, "CASE1-2", "In Progress");
+    set_status(&fake, "CASE1-2", "In Progress");
 
     for frame in frames_after(&mut ui, "project-CASE1-board") {
         assert_eq!(cards_in(&frame), kept[0]);
@@ -1083,7 +1081,7 @@ fn a_failed_refresh_keeps_the_board_under_the_message(cx: &mut TestAppContext) {
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let kept = rank_columns(&mut ui);
-    place(&fake, "CASE1-2", "In Progress");
+    set_status(&fake, "CASE1-2", "In Progress");
     fake.refuse_next(Call::BoardConfiguration, 500);
 
     refresh(&mut ui);
@@ -1148,11 +1146,6 @@ fn the_window_answers_while_the_board_loads(cx: &mut TestAppContext) {
     assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
 }
 
-fn assert_control(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
-    let node = ui.node(id);
-    assert_eq!((node.role, node.label.as_str()), (role, label), "{id}");
-}
-
 #[gpui::test]
 fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContext) {
     let (fake, epic) = walk_world();
@@ -1162,15 +1155,15 @@ fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
     assert_named(&mut ui);
-    assert_control(&mut ui, "board-line", Role::Label, CASE1_LINE);
-    assert_control(&mut ui, "refresh", Role::Button, "Refresh");
-    assert_control(&mut ui, "board-column-0", Role::List, "To Do, 2");
-    assert_control(&mut ui, "board-column-0-header", Role::Heading, "To Do");
-    assert_control(&mut ui, "board-column-0-count", Role::Label, "2");
+    assert_role(&mut ui, "board-line", Role::Label, CASE1_LINE);
+    assert_role(&mut ui, "refresh", Role::Button, "Refresh");
+    assert_role(&mut ui, "board-column-0", Role::List, "To Do, 2");
+    assert_role(&mut ui, "board-column-0-header", Role::Heading, "To Do");
+    assert_role(&mut ui, "board-column-0-count", Role::Label, "2");
     let opens = copy::open_epic_label(&epic);
     for key in ["CASE1-1", "CASE1-2"] {
         assert_eq!(ui.node(&card(key)).role, Role::Button);
-        assert_control(&mut ui, &chip_of(key), Role::Button, &opens);
+        assert_role(&mut ui, &chip_of(key), Role::Button, &opens);
         for id in [card(key), chip_of(key)] {
             ui.tab_to(&id);
         }
@@ -1180,24 +1173,24 @@ fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
     fake.refuse_next(Call::Boards, 500);
     refresh(&mut ui);
     assert_named(&mut ui);
-    assert_control(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
+    assert_role(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
 
     fake.refuse_next(Call::Boards, 500);
     ui.click("project-OPS");
     await_loaded(&mut ui);
     assert_named(&mut ui);
     assert_failed(&mut ui, SERVER_ERROR);
-    assert_control(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
+    assert_role(&mut ui, "board-retry", Role::Button, strings::TRY_AGAIN);
 
     ui.click("board-retry");
     await_loaded(&mut ui);
     assert_named(&mut ui);
-    assert_control(&mut ui, "board-cap", Role::Status, copy::BOARD_CAPPED);
+    assert_role(&mut ui, "board-cap", Role::Status, copy::BOARD_CAPPED);
 
     ui.click("project-CASE");
     await_loaded(&mut ui);
     assert_named(&mut ui);
-    assert_control(
+    assert_role(
         &mut ui,
         "board-open-in-browser",
         Role::Button,
@@ -1224,7 +1217,7 @@ fn switching_project_never_shows_the_prior_board(cx: &mut TestAppContext) {
         assert_eq!(project.unwrap().label, "Operations OPS");
     }
 
-    place(&fake, "CASE1-2", "Done");
+    set_status(&fake, "CASE1-2", "Done");
     late.release();
     ui.settle();
 

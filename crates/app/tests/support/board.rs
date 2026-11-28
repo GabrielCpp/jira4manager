@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::{Role, TestAppContext};
 use j4m_app::a11y::{Node, query};
 use j4m_core::copy;
-use jira_api::fake::{BoardDef, FakeJira, scenarios};
+use jira_api::fake::{FakeJira, scenarios};
 
 use super::Ui;
 
@@ -33,20 +33,8 @@ pub fn rank_world() -> FakeJira {
     fake
 }
 
-pub fn add(fake: &FakeJira, project: &str, kind: &str, summary: &str, status: &str) -> String {
-    fake.with_world(|world| world.add_issue(project, kind, summary, status, "Medium"))
-}
-
-pub fn place(fake: &FakeJira, key: &str, status: &str) {
-    fake.with_world(|world| status.clone_into(&mut world.issue_mut(key).unwrap().status));
-}
-
 pub fn adopt(fake: &FakeJira, child: &str, parent: &str) {
     fake.with_world(|world| world.issue_mut(child).unwrap().parent = Some(parent.to_owned()));
-}
-
-pub fn set_boards(fake: &FakeJira, project: &str, boards: Vec<BoardDef>) {
-    fake.with_world(|world| world.set_boards(project, boards));
 }
 
 pub fn await_that(ui: &mut Ui<'_>, what: &str, reached: impl Fn(&mut Ui<'_>) -> bool) {

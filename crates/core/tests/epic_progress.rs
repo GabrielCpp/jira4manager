@@ -38,10 +38,6 @@ fn keys_named(jql: &str) -> usize {
     }
 }
 
-fn move_to(fake: &FakeJira, key: &str, status: &str) {
-    fake.with_world(|world| world.issue_mut(key).unwrap().status = status.to_string());
-}
-
 #[test]
 fn an_epic_with_no_children_shows_no_issues() {
     let fake = FakeJira::mockup_world();
@@ -59,12 +55,12 @@ fn a_changed_child_shows_after_a_revisit_and_after_a_refresh() {
     let epics = scenarios::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
 
-    move_to(&fake, &epics.children[0], "Done");
+    scenarios::set_status(&fake, &epics.children[0], "Done");
     show(&harness, ViewKind::Issues);
     show(&harness, ViewKind::Epics);
     assert_eq!(progress(&harness, &epics.with_children), counted(2, 1, 3));
 
-    move_to(&fake, &epics.children[1], "Done");
+    scenarios::set_status(&fake, &epics.children[1], "Done");
     refresh(&harness);
     assert_eq!(progress(&harness, &epics.with_children), counted(3, 0, 3));
 }
@@ -74,7 +70,7 @@ fn a_refresh_keeps_the_old_count_until_the_new_one_arrives() {
     let fake = FakeJira::mockup_world();
     let epics = scenarios::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
-    move_to(&fake, &epics.children[0], "Done");
+    scenarios::set_status(&fake, &epics.children[0], "Done");
     let held = fake.hold(Call::SearchProgress);
 
     refresh(&harness);
@@ -244,7 +240,7 @@ fn show_done_off_during_its_read_still_counts_the_open_epics() {
     let epics = scenarios::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     toggle_done(&harness);
-    move_to(&fake, &epics.children[0], "Done");
+    scenarios::set_status(&fake, &epics.children[0], "Done");
     let held = fake.hold(Call::SearchDoneEpics);
     refresh(&harness);
     assert_eq!(progress(&harness, &epics.with_children), counted(1, 1, 3));

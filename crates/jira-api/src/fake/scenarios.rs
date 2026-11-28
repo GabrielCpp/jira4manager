@@ -4,7 +4,7 @@ use super::world::{
     LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id, generated_project,
     plain_document,
 };
-use super::{Call, FakeJira, descriptions};
+use super::{BoardDef, Call, FakeJira, descriptions};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
@@ -60,15 +60,49 @@ pub fn board_rank(fake: &FakeJira) {
 }
 
 pub fn board_cap(fake: &FakeJira) {
+    ops_tasks(fake, BOARD_CAP_ISSUES);
+}
+
+pub fn ops_tasks(fake: &FakeJira, total: usize) {
+    for at in 2..=total {
+        add_issue(
+            fake,
+            "OPS",
+            "Task",
+            &format!("Operations task {at}"),
+            "To Do",
+        );
+    }
+}
+
+pub fn add_issue(
+    fake: &FakeJira,
+    project: &str,
+    kind: &str,
+    summary: &str,
+    status: &str,
+) -> String {
+    fake.with_world(|world| world.add_issue(project, kind, summary, status, "Medium"))
+}
+
+pub fn set_status(fake: &FakeJira, key: &str, status: &str) {
     fake.with_world(|world| {
-        for at in 2..=BOARD_CAP_ISSUES {
-            world.add_issue(
-                "OPS",
-                "Task",
-                &format!("Operations task {at}"),
-                "To Do",
-                "Medium",
-            );
+        if let Some(issue) = world.issue_mut(key) {
+            status.clone_into(&mut issue.status);
+        }
+    });
+}
+
+pub fn set_boards(fake: &FakeJira, project: &str, boards: Vec<BoardDef>) {
+    fake.with_world(|world| world.set_boards(project, boards));
+}
+
+pub fn rich_card(fake: &FakeJira, key: &str) {
+    fake.with_world(|world| {
+        if let Some(issue) = world.issue_mut(key) {
+            issue.assignee = Some(MANAGER_ID.to_owned());
+            issue.priority = Some("Highest".to_owned());
+            issue.labels = vec!["ux".to_owned(), "web".to_owned()];
         }
     });
 }

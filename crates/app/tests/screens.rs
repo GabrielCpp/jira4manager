@@ -38,10 +38,11 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{self, AttachProject, NavigationKeys};
+use jira_api::fake::scenarios::{add_issue, set_boards, set_status};
 use jira_api::fake::world::{MANAGER_ID, ScreenKind};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
-use support::board::{add, adopt, place, set_boards};
+use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
 const STATES: [&str; 103] = [
@@ -912,12 +913,12 @@ fn board_world(fake: &FakeJira, state: &str) {
     if !matches!(state, "board-cards" | "board-card-focused") {
         return;
     }
-    let epic = add(fake, "CASE1", "Epic", "Client portal sign in", "Backlog");
-    let other = add(fake, "CASE", "Epic", "Other platform", "To Do");
+    let epic = add_issue(fake, "CASE1", "Epic", "Client portal sign in", "Backlog");
+    let other = add_issue(fake, "CASE", "Epic", "Other platform", "To Do");
     adopt(fake, "CASE1-2", &epic);
     adopt(fake, "CASE1-3", &other);
-    place(fake, "CASE1-3", "In Progress");
-    add(
+    set_status(fake, "CASE1-3", "In Progress");
+    add_issue(
         fake,
         "CASE1",
         "Task",

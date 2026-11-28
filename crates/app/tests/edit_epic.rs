@@ -6,7 +6,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, EpicEditProject};
+use jira_api::fake::scenarios::{self, EpicEditProject, set_status};
 use jira_api::fake::world::MANAGER_NAME;
 use jira_api::fake::{Call, FakeJira, ScreenKind, status_400};
 use serde_json::{Value, json};
@@ -100,10 +100,6 @@ fn allowed_priorities(fake: &FakeJira, key: &str) -> Vec<String> {
         .iter()
         .map(|value| value["name"].as_str().unwrap().to_owned())
         .collect()
-}
-
-fn set_status(fake: &FakeJira, key: &str, status: &str) {
-    fake.with_world(|world| status.clone_into(&mut world.issue_mut(key).unwrap().status));
 }
 
 fn assert_node(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {

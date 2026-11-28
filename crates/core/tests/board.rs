@@ -13,7 +13,8 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::world::{IssueRec, MANAGER_ID};
+use jira_api::fake::scenarios::{add_issue, rich_card, set_boards};
+use jira_api::fake::world::IssueRec;
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
 use support::create::{dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
@@ -194,16 +195,8 @@ fn status_clause(fake: &FakeJira, board: &str, names: &[&str]) -> String {
     format!("status in ({})", ids.join(", "))
 }
 
-fn add(fake: &FakeJira, project: &str, kind: &str, summary: &str, status: &str) -> String {
-    fake.with_world(|world| world.add_issue(project, kind, summary, status, "Medium"))
-}
-
 fn edit(fake: &FakeJira, key: &str, change: impl FnOnce(&mut IssueRec)) {
     fake.with_world(|world| change(world.issue_mut(key).unwrap()));
-}
-
-fn set_boards(fake: &FakeJira, project: &str, boards: Vec<BoardDef>) {
-    fake.with_world(|world| world.set_boards(project, boards));
 }
 
 fn rank_before(fake: &FakeJira, key: &str, other: &str) {
@@ -212,9 +205,7 @@ fn rank_before(fake: &FakeJira, key: &str, other: &str) {
 
 fn ops_world(total: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    for at in 2..=total {
-        add(&fake, "OPS", "Task", &format!("Task {at}"), "To Do");
-    }
+    scenarios::ops_tasks(&fake, total);
     fake
 }
 
@@ -250,7 +241,7 @@ fn a_scrum_first_board_shows_the_holding_line_after_one_board_list_read() {
 fn a_kanban_board_draws_its_columns_without_backlog_and_asks_their_statuses_in_order() {
     let fake = FakeJira::mockup_world();
     for status in ["To Do", "To Do", "In Progress", "Done"] {
-        add(&fake, "CASE1", "Task", status, status);
+        add_issue(&fake, "CASE1", "Task", status, status);
     }
 
     let harness = open_board(&fake, "CASE1");
@@ -283,7 +274,7 @@ fn a_kanban_board_draws_its_columns_without_backlog_and_asks_their_statuses_in_o
 #[test]
 fn an_issue_in_a_backlog_status_is_not_asked_for_and_has_no_card() {
     let fake = FakeJira::mockup_world();
-    add(&fake, "CASE1", "Task", "Shown", "To Do");
+    add_issue(&fake, "CASE1", "Task", "Shown", "To Do");
     let backlog = status_id(&fake, "2", "Backlog");
 
     let harness = open_board(&fake, "CASE1");
@@ -310,7 +301,7 @@ fn a_board_with_no_status_in_a_visible_column_reads_no_issue_and_says_it_is_empt
     ];
     for (configured, visible) in cases {
         let fake = FakeJira::mockup_world();
-        add(&fake, "CASE1", "Task", "Waiting", "To Do");
+        add_issue(&fake, "CASE1", "Task", "Waiting", "To Do");
         set_boards(
             &fake,
             "CASE1",
@@ -383,8 +374,8 @@ fn an_empty_sub_query_adds_nothing_to_the_board_request() {
 fn each_column_lists_its_cards_in_rank_order_against_key_and_priority() {
     let fake = FakeJira::mockup_world();
     scenarios::board_rank(&fake);
-    add(&fake, "CASE1", "Task", "Earlier", "In Progress");
-    add(&fake, "CASE1", "Task", "Later", "In Progress");
+    add_issue(&fake, "CASE1", "Task", "Earlier", "In Progress");
+    add_issue(&fake, "CASE1", "Task", "Later", "In Progress");
     rank_before(&fake, "CASE1-5", "CASE1-1");
     rank_before(&fake, "CASE1-3", "CASE1-1");
 
@@ -403,8 +394,8 @@ fn each_column_lists_its_cards_in_rank_order_against_key_and_priority() {
 #[test]
 fn an_issue_in_a_status_no_column_holds_makes_no_card_and_no_column() {
     let fake = FakeJira::mockup_world();
-    add(&fake, "OPS", "Task", "Unmapped", "In Progress");
-    add(&fake, "OPS", "Task", "Closed", "Done");
+    add_issue(&fake, "OPS", "Task", "Unmapped", "In Progress");
+    add_issue(&fake, "OPS", "Task", "Closed", "Done");
     set_boards(
         &fake,
         "OPS",
@@ -878,7 +869,7 @@ fn a_failed_refresh_keeps_the_board_under_its_message() {
     let fake = FakeJira::mockup_world();
     let harness = open_board(&fake, "OPS");
     let kept = (content(&harness), line(&harness));
-    add(&fake, "OPS", "Task", "New", "To Do");
+    add_issue(&fake, "OPS", "Task", "New", "To Do");
     fake.fail_next(Call::BoardConfiguration, JiraError::status(500, Vec::new()));
 
     harness.send(Intent::Refresh);
@@ -1028,16 +1019,16 @@ struct Cards {
 
 fn cards_world() -> Cards {
     let fake = FakeJira::mockup_world();
-    let epic = add(&fake, "CASE1", "Epic", "Client portal", "Backlog");
-    let done_epic = add(&fake, "CASE1", "Epic", "Old portal", "Done");
-    let foreign_epic = add(&fake, "OPS", "Epic", "Backups", "To Do");
-    let story = add(&fake, "CASE1", "Story", "Parent story", "Backlog");
+    let epic = add_issue(&fake, "CASE1", "Epic", "Client portal", "Backlog");
+    let done_epic = add_issue(&fake, "CASE1", "Epic", "Old portal", "Done");
+    let foreign_epic = add_issue(&fake, "OPS", "Epic", "Backups", "To Do");
+    let story = add_issue(&fake, "CASE1", "Story", "Parent story", "Backlog");
     let long = format!("{:.<255}", "Show the whole summary ");
-    let full = add(&fake, "CASE1", "Story", &long, "To Do");
-    let bare = add(&fake, "CASE1", "Task", "Bare", "To Do");
-    let under_done = add(&fake, "CASE1", "Task", "Under a done epic", "To Do");
-    let under_foreign = add(&fake, "CASE1", "Task", "Under a foreign epic", "To Do");
-    let sub_task = add(&fake, "CASE1", "Sub-task", "A step", "To Do");
+    let full = add_issue(&fake, "CASE1", "Story", &long, "To Do");
+    let bare = add_issue(&fake, "CASE1", "Task", "Bare", "To Do");
+    let under_done = add_issue(&fake, "CASE1", "Task", "Under a done epic", "To Do");
+    let under_foreign = add_issue(&fake, "CASE1", "Task", "Under a foreign epic", "To Do");
+    let sub_task = add_issue(&fake, "CASE1", "Sub-task", "A step", "To Do");
     edit(&fake, &full, |issue| issue.parent = Some(epic.clone()));
     edit(&fake, &under_done, |issue| {
         issue.parent = Some(done_epic.clone());
@@ -1046,13 +1037,8 @@ fn cards_world() -> Cards {
         issue.parent = Some(foreign_epic.clone());
     });
     edit(&fake, &sub_task, |issue| issue.parent = Some(story.clone()));
-    fake.with_world(|world| {
-        let issue = world.issue_mut(&full).unwrap();
-        issue.assignee = Some(MANAGER_ID.to_owned());
-        issue.priority = Some("Highest".to_owned());
-        issue.labels = vec!["ux".to_owned(), "web".to_owned()];
-        world.issue_mut(&bare).unwrap().priority = None;
-    });
+    rich_card(&fake, &full);
+    fake.with_world(|world| world.issue_mut(&bare).unwrap().priority = None);
     Cards {
         fake,
         epic,
@@ -1241,8 +1227,8 @@ fn write_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
     scenarios::board_rank(&fake);
     scenarios::with_create_people(&fake);
-    let before = add(&fake, "CASE1", "Task", "Ranked before", "In Progress");
-    add(&fake, "CASE1", "Task", "Ranked after", "In Progress");
+    let before = add_issue(&fake, "CASE1", "Task", "Ranked before", "In Progress");
+    add_issue(&fake, "CASE1", "Task", "Ranked after", "In Progress");
     rank_before(&fake, &before, CARD);
     edit(&fake, "CASE1-2", |issue| {
         issue.labels = vec!["triaged".to_owned()];
@@ -1523,8 +1509,8 @@ fn a_write_made_in_issues_shows_on_the_kept_board_at_the_next_visit() {
 fn two_epics() -> (FakeJira, String, String) {
     let fake = FakeJira::mockup_world();
     edit(&fake, CARD, |issue| "To Do".clone_into(&mut issue.status));
-    let first = add(&fake, "CASE1", "Epic", "Alpha epic", "Backlog");
-    let second = add(&fake, "CASE1", "Epic", "Beta epic", "Backlog");
+    let first = add_issue(&fake, "CASE1", "Epic", "Alpha epic", "Backlog");
+    let second = add_issue(&fake, "CASE1", "Epic", "Beta epic", "Backlog");
     (fake, first, second)
 }
 
