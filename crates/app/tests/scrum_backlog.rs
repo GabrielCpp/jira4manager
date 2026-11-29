@@ -414,10 +414,13 @@ fn a_narrow_section_header_keeps_its_dates_and_counts(cx: &mut TestAppContext) {
 
     ui.resize(1100., 720.);
     assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+    let height = ui.bounds(SPRINT_14).size.height;
     ui.pointer_click_id(&row_of(&mix.keys[1]));
     assert_issue_pane(&mut ui, &mix.keys[1]);
 
     assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+    assert_eq!(ui.bounds(SPRINT_14).size.height, height);
+    assert!(ui.bounds("backlog-sprint-14-goal").size.width > gpui::px(0.));
 }
 
 #[gpui::test]

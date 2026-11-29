@@ -23,7 +23,8 @@ pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
 const BROWSER_ID: &str = "backlog-open-in-browser";
 const ROW_PREFIX: &str = "backlog-row-";
-const SPARE_MIN: f32 = 80.;
+const GLYPH_WIDTH: f32 = 14.;
+const UNDER_NAME: f32 = 22.;
 const SKELETON_SECTIONS: usize = 3;
 const SKELETON_ROWS: usize = 3;
 
@@ -200,41 +201,22 @@ fn head(
     let part = |name: &str, text: &str| note(&format!("{id}-{name}"), Role::Label, text);
     let quiet = |name: &str, text: &str| part(name, text).text_color(muted);
     let spare = |name: &str, text: Option<&str>| {
-        text.map(|text| quiet(name, text).flex_1().min_w(px(SPARE_MIN)).truncate())
+        text.map(|text| quiet(name, text).flex_1().min_w_0().truncate())
     };
     let glyph = if section.expanded { "▾" } else { "▸" };
     let toggle = Intent::Board(BoardIntent::ToggleSection {
         section: section.key,
     });
     let title = h_flex()
-        .min_w_0()
         .gap_2()
         .items_center()
-        .child(div().flex_none().w(px(14.)).child(glyph))
+        .child(div().flex_none().w(px(GLYPH_WIDTH)).child(glyph))
         .child(
             part("name", &section.name)
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD),
-        );
-    let tally = h_flex()
-        .flex_none()
-        .ml_auto()
-        .gap_2()
-        .items_center()
-        .children(section.counts.iter().map(|held| category(id, held, cx)))
-        .child(quiet("count", &section.count_text));
-    header(id, &section.label, section.expanded)
-        .on_click(send(handle, toggle))
-        .when(spaced, gpui::Styled::mt_2)
-        .flex()
-        .flex_none()
-        .flex_wrap()
-        .items_center()
-        .gap_x_2()
-        .px_2()
-        .py_1()
-        .child(title)
+        )
         .children(
             section
                 .state
@@ -246,10 +228,31 @@ fn head(
                 .dates
                 .as_deref()
                 .map(|dates| quiet("dates", dates).flex_none()),
-        )
+        );
+    let tally = h_flex()
+        .flex_none()
+        .ml_auto()
+        .gap_2()
+        .items_center()
+        .children(section.counts.iter().map(|held| category(id, held, cx)))
+        .child(quiet("count", &section.count_text));
+    let facts = h_flex()
+        .gap_2()
+        .items_center()
+        .pl(px(UNDER_NAME))
         .children(spare("subtitle", section.subtitle.as_deref()))
         .children(spare("goal", section.goal.as_deref()))
-        .child(tally)
+        .child(tally);
+    header(id, &section.label, section.expanded)
+        .on_click(send(handle, toggle))
+        .when(spaced, gpui::Styled::mt_2)
+        .flex()
+        .flex_none()
+        .flex_col()
+        .px_2()
+        .py_1()
+        .child(title)
+        .child(facts)
 }
 
 fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
