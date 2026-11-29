@@ -135,6 +135,32 @@ fn a_sign_in_writes_no_remembered_board() {
 }
 
 #[test]
+fn a_second_sign_in_starts_with_no_remembered_board() {
+    let (fake, _) = squad_world();
+    let harness = relaunched(&fake, remembering(&[("MULTI", 5)]));
+    harness.send(Intent::SignOut);
+    harness.settle();
+    let earlier = harness.config.saves().len();
+
+    harness.sign_in();
+    harness.settle();
+    select_project(&harness, "MULTI");
+    show_board(&harness);
+    loaded(&harness);
+
+    assert_eq!(
+        current(&harness).as_deref(),
+        Some("MULTI scrum \u{b7} Scrum")
+    );
+    let later = harness.config.saves().split_off(earlier);
+    assert!(!later.is_empty(), "the new session saved its project");
+    assert!(
+        later.iter().all(|saved| saved.boards.is_empty()),
+        "{later:?}"
+    );
+}
+
+#[test]
 fn the_picker_names_the_scrum_board_before_the_sprint_and_adds_it_before_the_cards() {
     let (fake, _) = squad_world();
     let harness = board_ready(&fake, "MULTI");
