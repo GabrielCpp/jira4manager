@@ -17,6 +17,7 @@ pub const SIGN_OUT: &str = "Sign out";
 pub const SIGNING_OUT: &str = "Signing out…";
 pub const PROJECTS: &str = "Projects";
 pub const LOADING_PROJECTS: &str = "Loading projects";
+pub const BOARD_VIEWS: &str = "Board views";
 pub const TRY_AGAIN: &str = "Try again";
 pub const RETRY: &str = "Retry";
 pub const SAVING: &str = "Saving";

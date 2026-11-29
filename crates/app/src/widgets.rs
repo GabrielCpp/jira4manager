@@ -66,6 +66,7 @@ pub struct Btn {
     height: Option<Pixels>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     body: Option<AnyElement>,
+    suffix: Option<AnyElement>,
     tooltip: Option<SharedString>,
 }
 
@@ -93,6 +94,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         height: None,
         highlights: Vec::new(),
         body: None,
+        suffix: None,
         tooltip: None,
     }
 }
@@ -243,6 +245,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn suffix(mut self, element: impl IntoElement) -> Self {
+        self.suffix = Some(element.into_any_element());
+        self
+    }
+
+    #[must_use]
     pub fn line(mut self, body: impl IntoElement) -> Self {
         self.variant = Variant::Line;
         self.body = Some(body.into_any_element());
@@ -387,6 +395,9 @@ impl Btn {
             Variant::Value => as_value(button, self.body, cx),
             Variant::Line => as_line(button, self.body, cx),
         };
+        if let Some(suffix) = self.suffix {
+            button = button.child(suffix);
+        }
         if let Some(height) = self.height {
             button = button.h(height);
             if bare {
@@ -801,6 +812,7 @@ pub fn chip_button(
 pub fn header(id: &str, label: &str, expanded: bool) -> Row {
     let mut header = focusable(id, label, Role::Button);
     header.expanded = Some(expanded);
+    a11y::update(id, |node| node.expanded = Some(expanded));
     header
 }
 

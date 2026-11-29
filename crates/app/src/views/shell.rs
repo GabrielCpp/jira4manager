@@ -20,6 +20,7 @@ use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
+use crate::views::backlog::{self, BacklogScroll};
 use crate::views::board::BoardScroll;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::content_editor::EditorParts;
@@ -97,6 +98,7 @@ pub struct Shell {
     reveal_due: bool,
     epics: EpicsScreen,
     board: BoardScroll,
+    backlog: BacklogScroll,
     pane_focus: PaneFocus,
     _subscriptions: Vec<Subscription>,
 }
@@ -201,6 +203,7 @@ impl Shell {
             reveal_due: false,
             epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),
             board: BoardScroll::default(),
+            backlog: BacklogScroll::default(),
             pane_focus: PaneFocus::default(),
             _subscriptions: subscriptions,
         };
@@ -838,10 +841,17 @@ impl Shell {
         self.revealed = focused;
     }
 
-    fn reveal_focused_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reveal_focused_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = a11y::focused_id(window);
-        let board = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
-        if board.is_some_and(|board| self.board.reveal(board, focused)) {
+        let Some(main) = main_of(&self.snapshot) else {
+            return;
+        };
+        let moved = match (&main.board, &main.backlog) {
+            (Some(board), _) => self.board.reveal(board, focused),
+            (None, Some(backlog)) => self.backlog.reveal(backlog, focused),
+            (None, None) => false,
+        };
+        if moved {
             cx.notify();
         }
     }
@@ -1035,6 +1045,7 @@ impl Shell {
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held);
         self.board.apply(main_of(&self.snapshot));
+        self.backlog.apply(main_of(&self.snapshot));
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1209,10 +1220,8 @@ impl Shell {
             }
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
-                    let beside_pane = sidebar::WIDTH + FULL_ROWS_WIDTH + detail_pane::PANE_WIDTH;
                     let controls = issues_list::Controls {
-                        compact_rows: main.nav.is_some()
-                            && window.viewport_size().width < px(beside_pane),
+                        compact_rows: compact_rows(main, window),
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
@@ -1257,6 +1266,15 @@ impl Shell {
                         focused: self.list_focus.is_focused(window),
                     };
                     area = area.child(board::render(board, &controls, &self.handle, cx));
+                }
+                if let Some(shown) = &main.backlog {
+                    let controls = backlog::Controls {
+                        scroll: &self.backlog,
+                        focus: &self.list_focus,
+                        focused: self.list_focus.is_focused(window),
+                        compact_rows: compact_rows(main, window),
+                    };
+                    area = area.child(backlog::render(shown, &controls, &self.handle, cx));
                 }
             }
         }
@@ -1324,6 +1342,7 @@ impl Shell {
                 },
                 cx,
             ))
+            .children(header::tab_row(main.header.as_ref(), &self.handle, cx))
             .child(
                 self.main_area(main, window, cx)
                     .relative()
@@ -1428,6 +1447,11 @@ impl Shell {
         }
         layout
     }
+}
+
+fn compact_rows(main: &MainView, window: &Window) -> bool {
+    let beside_pane = sidebar::WIDTH + FULL_ROWS_WIDTH + detail_pane::PANE_WIDTH;
+    main.nav.is_some() && window.viewport_size().width < px(beside_pane)
 }
 
 fn main_of(snapshot: &Snapshot) -> Option<&MainView> {
@@ -2039,8 +2063,8 @@ impl Render for Shell {
             })
         });
         let board_reveal_after_frame = main_of(&self.snapshot)
-            .is_some_and(|main| main.board.is_some())
-            .then(|| after_prepaint(&shell, Shell::reveal_focused_card));
+            .is_some_and(|main| main.board.is_some() || main.backlog.is_some())
+            .then(|| after_prepaint(&shell, Shell::reveal_focused_item));
         let pane_focus_after_frame = main_of(&self.snapshot)
             .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));

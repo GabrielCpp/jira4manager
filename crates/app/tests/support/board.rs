@@ -17,6 +17,10 @@ impl Ui<'_> {
         self.click(&format!("project-{project}-board"));
     }
 
+    pub fn show_backlog(&mut self) {
+        self.click("board-tab-backlog");
+    }
+
     pub fn wheel(&mut self, over: &str, across: f32, down: f32) {
         let position = self.bounds(over).center();
         self.cx.simulate_event(ScrollEvent {
@@ -26,6 +30,17 @@ impl Ui<'_> {
         });
         self.redraw();
     }
+}
+
+pub fn signed_in_to_backlog<'c>(
+    cx: &'c mut TestAppContext,
+    jira: &FakeJira,
+    project: &str,
+) -> Ui<'c> {
+    let mut ui = signed_in_to_board(cx, jira, project);
+    ui.show_backlog();
+    await_backlog(&mut ui);
+    ui
 }
 
 pub fn signed_in_to_board<'c>(
@@ -217,7 +232,11 @@ pub fn assert_no_pane(ui: &mut Ui<'_>) {
 }
 
 pub fn assert_browser_button_opens(ui: &mut Ui<'_>, url: &str) {
-    let button = ui.node("board-open-in-browser");
+    assert_button_opens(ui, "board-open-in-browser", url);
+}
+
+pub fn assert_button_opens(ui: &mut Ui<'_>, id: &str, url: &str) {
+    let button = ui.node(id);
     assert_eq!(
         (button.role, button.label.as_str()),
         (Role::Button, strings::OPEN_IN_BROWSER)
@@ -225,13 +244,13 @@ pub fn assert_browser_button_opens(ui: &mut Ui<'_>, url: &str) {
     assert_eq!(ui.opened_urls(), Vec::<String>::new());
     ui.advance(Duration::from_secs(5));
 
-    ui.click("board-open-in-browser");
+    ui.click(id);
 
     assert_eq!(ui.opened_urls(), [url]);
     assert_eq!(ui.message(), None);
 
     ui.rig.opener.refuse(true);
-    ui.tab_to("board-open-in-browser");
+    ui.tab_to(id);
     ui.activate("enter");
     await_that(ui, "the browser failure toast", |ui| ui.message().is_some());
 
@@ -290,4 +309,64 @@ pub fn assert_kept_board_in_every_frame(
                 .any(|node| node.id == "board-line" && node.label == line)
         );
     }
+}
+
+pub fn await_backlog(ui: &mut Ui<'_>) {
+    await_that(ui, "the end of the backlog load", |ui| {
+        ui.has("backlog")
+            && ui
+                .find("refresh-status")
+                .is_some_and(|node| node.label != copy::SYNC_REFRESHING)
+    });
+}
+
+pub fn tab_label(ui: &mut Ui<'_>) -> String {
+    ui.label("board-tab-backlog")
+}
+
+fn section_of(id: &str) -> bool {
+    id == "backlog-section"
+        || id
+            .strip_prefix("backlog-sprint-")
+            .is_some_and(|rest| rest.parse::<u32>().is_ok())
+}
+
+pub fn heads_in(nodes: &[Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| node.role == Role::Button && section_of(&node.id))
+        .map(|node| node.id.clone())
+        .collect()
+}
+
+pub fn section_heads(ui: &mut Ui<'_>) -> Vec<String> {
+    heads_in(&ui.nodes())
+}
+
+pub fn backlog_rows_in(nodes: &[Node]) -> Vec<(String, Vec<String>)> {
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    for node in nodes {
+        if node.role == Role::Button && section_of(&node.id) {
+            sections.push((node.id.clone(), Vec::new()));
+        } else if node.role == Role::ListItem
+            && let Some(key) = node.id.strip_prefix("backlog-row-")
+            && let Some((_, keys)) = sections.last_mut()
+        {
+            keys.push(key.to_owned());
+        }
+    }
+    sections
+}
+
+pub fn section_rows(ui: &mut Ui<'_>) -> Vec<(String, Vec<String>)> {
+    backlog_rows_in(&ui.nodes())
+}
+
+pub fn section_counts(ui: &mut Ui<'_>, section: &str) -> [String; 4] {
+    ["-count-todo", "-count-progress", "-count-done", "-count"]
+        .map(|part| ui.label(&format!("{section}{part}")))
+}
+
+pub fn row_of(key: &str) -> String {
+    format!("backlog-row-{key}")
 }

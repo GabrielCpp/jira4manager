@@ -1,22 +1,67 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
-    Styled as _, div, px,
+    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, Stateful, Styled as _, div, px,
 };
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::{CoreHandle, Intent};
 
-use crate::strings;
 use crate::views::send;
-use crate::widgets::{button, note, region};
+use crate::widgets::{button, focus_ring, note, region, ring_color};
+use crate::{a11y, strings};
 
 pub struct Failure<'a> {
     pub prefix: &'a str,
     pub heading: &'a str,
     pub line: &'a str,
     pub retry: Intent,
+}
+
+pub struct Area<'a> {
+    pub id: &'static str,
+    pub label: &'a str,
+    pub heading: &'a str,
+    pub banner: Option<&'a str>,
+    pub retry: Intent,
+    pub focus: &'a FocusHandle,
+    pub focused: bool,
+}
+
+pub fn area(
+    area: Area,
+    content: impl FnOnce() -> AnyElement,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
+    let focus = area.focus.clone().tab_index(0).tab_stop(false);
+    let stored = focus.clone();
+    let held = region(area.id, area.label, Role::Group)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .gap_2()
+        .track_focus(&focus);
+    a11y::update(area.id, |node| node.focus = Some(stored));
+    let shown = area.banner.map(|line| {
+        banner(
+            &format!("{}-error", area.id),
+            &format!("{}. {line}", area.heading),
+            retry_button(area.id, area.retry, handle),
+            cx,
+        )
+    });
+    let ring = area.focused.then(|| focus_ring(ring_color(cx)));
+    v_flex()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .child(held.children(shown).child(content()))
+        .children(ring)
 }
 
 pub fn failure(

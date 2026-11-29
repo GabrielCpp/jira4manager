@@ -6,7 +6,9 @@ use gpui::{
     ParentElement as _, Role, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{BoardLineView, BoardPickerView, HeaderView, NewEpic, ViewKind};
+use j4m_core::snapshot::{
+    BoardIntent, BoardLineView, BoardPickerView, BoardTab, HeaderView, NewEpic, TabsView, ViewKind,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::board_picker::{self, PickerControls};
@@ -91,6 +93,45 @@ fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElem
             .into_any_element()
     });
     std::iter::once(name.into_any_element()).chain(sprint)
+}
+
+fn tabs(view: &TabsView, handle: &Rc<CoreHandle>) -> impl IntoElement {
+    let tab = |id: &str, label: &str, shows: BoardTab| {
+        button(id, label)
+            .role(Role::Tab)
+            .ghost()
+            .height(26.)
+            .selected(view.selected == shows)
+            .on_click(send(
+                handle,
+                Intent::Board(BoardIntent::ShowTab { tab: shows }),
+            ))
+    };
+    let mut backlog = tab("board-tab-backlog", &view.backlog_label, BoardTab::Backlog);
+    if let Some(count) = &view.backlog_count {
+        let count = note("board-tab-backlog-count", Role::Label, count);
+        backlog = backlog.text(copy::BACKLOG).suffix(count);
+    }
+    region("board-tabs", strings::BOARD_VIEWS, Role::TabList)
+        .flex()
+        .flex_none()
+        .gap_1()
+        .child(tab("board-tab-board", copy::BOARD, BoardTab::Board))
+        .child(backlog)
+}
+
+pub fn tab_row(header: Option<&HeaderView>, handle: &Rc<CoreHandle>, cx: &App) -> Option<Div> {
+    let view = header?.tabs.as_ref()?;
+    let row = div()
+        .flex()
+        .flex_none()
+        .px(px(10.))
+        .py_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .text_size(px(13.))
+        .child(tabs(view, handle));
+    Some(row)
 }
 
 pub fn render(

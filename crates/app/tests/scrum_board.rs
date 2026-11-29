@@ -54,8 +54,12 @@ fn mix_headers() -> Vec<(String, String)> {
     ])
 }
 
-fn assert_no_backlog(ui: &mut Ui<'_>, state: &str) {
-    none(ui.ids_labelled("Backlog"));
+fn assert_both_tabs(ui: &mut Ui<'_>, state: &str) {
+    assert_role(ui, "board-tab-board", Role::Tab, "Board");
+    assert_role(ui, "board-tab-backlog", Role::Tab, "Backlog");
+    assert!(ui.node("board-tab-board").selected, "{state}");
+    assert!(!ui.node("board-tab-backlog").selected, "{state}");
+    none(ui.find("board-tab-backlog-count"));
     assert_eq!(ui.label("header-view"), "Board", "{state}");
 }
 
@@ -195,35 +199,38 @@ fn a_failed_first_load_shows_no_scrum_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn no_scrum_state_shows_a_backlog_tab_or_count(cx: &mut TestAppContext) {
+fn both_tabs_stand_in_every_scrum_state_and_on_no_kanban_board(cx: &mut TestAppContext) {
     let (fake, _) = mix_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE");
-    let held = fake.hold(Call::SprintIssues);
+    let boards = fake.hold(Call::Boards);
     ui.show_board("CASE");
+    none(ui.find("board-tabs"));
+    let held = fake.hold(Call::SprintIssues);
+    boards.release();
     await_that(&mut ui, "the sprint page request", |ui| {
         !ui.rig.requests_of(Call::SprintIssues).is_empty()
     });
-    assert_no_backlog(&mut ui, "skeleton");
+    assert_both_tabs(&mut ui, "skeleton");
     held.release();
     await_loaded(&mut ui);
-    assert_no_backlog(&mut ui, "cards");
+    assert_both_tabs(&mut ui, "cards");
 
     let list = fake.hold(Call::Boards);
     ui.click("refresh");
-    assert_no_backlog(&mut ui, "refreshing");
+    assert_both_tabs(&mut ui, "refreshing");
     list.release();
     await_loaded(&mut ui);
 
     fake.refuse_next(Call::Sprints, 500);
     refresh(&mut ui);
     some(ui.find("board-error"));
-    assert_no_backlog(&mut ui, "failure");
+    assert_both_tabs(&mut ui, "failure");
 
     close_first_sprint(&fake);
     refresh(&mut ui);
     some(ui.find("board-no-sprint"));
-    assert_no_backlog(&mut ui, "no sprint");
+    assert_both_tabs(&mut ui, "no sprint");
 
     set_sprint(&fake, 15, "active", None);
     refresh(&mut ui);
@@ -231,7 +238,7 @@ fn no_scrum_state_shows_a_backlog_tab_or_count(cx: &mut TestAppContext) {
         ui.label("board-line"),
         format!("{PLAIN_LINE} \u{b7} Sprint 15")
     );
-    assert_no_backlog(&mut ui, "another sprint");
+    assert_both_tabs(&mut ui, "another sprint");
 
     set_sprint(&fake, 15, "closed", None);
     set_sprint(&fake, 16, "active", None);
@@ -240,7 +247,12 @@ fn no_scrum_state_shows_a_backlog_tab_or_count(cx: &mut TestAppContext) {
         ui.label("board-empty"),
         "No issue in Sprint 16 is in a board column yet"
     );
-    assert_no_backlog(&mut ui, "empty sprint");
+    assert_both_tabs(&mut ui, "empty sprint");
+
+    ui.click("project-CASE1");
+    await_loaded(&mut ui);
+    some(ui.find("board-column-0"));
+    none(ui.find("board-tabs"));
 }
 
 #[gpui::test]
@@ -416,7 +428,9 @@ fn a_long_sprint_name_is_cut_before_refresh_leaves_the_header(cx: &mut TestAppCo
 fn tab_walks_scrum_cards_in_column_order_with_the_chip_after_its_card(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    let tabs = ["board-tab-board", "board-tab-backlog"];
     let mut walk = vec!["refresh".to_owned()];
+    walk.extend(tabs.map(str::to_owned));
     walk.push(card(&mix.keys[0]));
     walk.push(chip_of(&mix.keys[0]));
     walk.extend(mix.keys[1..5].iter().map(|key| card(key)));

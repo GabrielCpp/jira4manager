@@ -1,6 +1,6 @@
 use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
 use j4m_core::snapshot::{
-    BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind,
+    BacklogView, BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind,
 };
 
 use crate::a11y;
@@ -138,16 +138,22 @@ fn issues_project(main: &MainView) -> Option<&str> {
         .map(|issues| issues.project_key.as_str())
 }
 
+type Drawn<'a> = Option<(&'a str, Option<u64>)>;
+
+fn board_pages(main: &MainView) -> [Drawn<'_>; 2] {
+    [
+        main.board.as_ref().map(BoardView::drawn),
+        main.backlog.as_ref().map(BacklogView::drawn),
+    ]
+}
+
 fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> bool {
     if before.view != after.view {
         return false;
     }
     match after.view {
         ViewKind::Issues => held.navigated && issues_project(before) == issues_project(after),
-        ViewKind::Board => {
-            before.board.as_ref().map(BoardView::drawn)
-                == after.board.as_ref().map(BoardView::drawn)
-        }
+        ViewKind::Board => board_pages(before) == board_pages(after),
         ViewKind::Epics => false,
     }
 }

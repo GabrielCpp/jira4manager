@@ -1,4 +1,5 @@
 pub mod attach_picker;
+pub mod backlog;
 pub mod board;
 pub mod board_picker;
 pub mod child_row;

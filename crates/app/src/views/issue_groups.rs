@@ -13,15 +13,28 @@ use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{
-    self, avatar, button, chip_button, header, note, quiet_text, region, row, saving_mark, tip,
+    self, Row, avatar, button, chip_button, header, note, quiet_text, region, row, saving_mark, tip,
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
+const LABEL_MAX: f32 = 110.;
 
 #[derive(Clone, Copy)]
 pub enum ChipFit {
     Whole,
     Shrinks,
+}
+
+pub enum LabelChips<'a> {
+    Filter(&'a LabelPress),
+    Plain,
+}
+
+pub struct RowControls<'a> {
+    pub id: String,
+    pub open: Intent,
+    pub epic: fn(String, String) -> Intent,
+    pub labels: LabelChips<'a>,
 }
 
 #[derive(Clone)]
@@ -212,7 +225,7 @@ fn label_chip(
     text: &str,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let name = format!("{} {text}", strings::FILTER_BY_LABEL);
     let intent = Intent::TickLabel {
         label: text.to_owned(),
@@ -238,6 +251,36 @@ fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpu
     }
 }
 
+fn label_cells(
+    meta: Div,
+    item: &RowView,
+    id: &str,
+    labels: &LabelChips,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
+    let named = item
+        .labels
+        .iter()
+        .enumerate()
+        .map(|(at, text)| (format!("{id}-label-{at}"), text));
+    match labels {
+        LabelChips::Filter(press) => {
+            meta.children(named.map(|(id, text)| label_chip(&id, text, handle, press)))
+        }
+        LabelChips::Plain => meta
+            .children(
+                named
+                    .map(|(id, text)| widgets::chip(&id, text, cx).max_w(px(LABEL_MAX)).truncate()),
+            )
+            .children(
+                item.more_labels
+                    .as_deref()
+                    .map(|more| widgets::chip(&format!("{id}-more-labels"), more, cx)),
+            ),
+    }
+}
+
 fn render_row(
     item: &RowView,
     handle: &Rc<CoreHandle>,
@@ -245,29 +288,37 @@ fn render_row(
     compact: bool,
     cx: &App,
 ) -> impl IntoElement {
+    let controls = RowControls {
+        id: format!("issue-{}", item.key),
+        open: Intent::SelectIssue {
+            key: item.key.clone(),
+        },
+        epic: |row, epic| Intent::OpenRowEpic { row, epic },
+        labels: LabelChips::Filter(press),
+    };
+    issue_row(item, controls, compact, handle, cx)
+}
+
+pub fn issue_row(
+    item: &RowView,
+    controls: RowControls,
+    compact: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Row {
     let quiet = quiet_text(item.selected, cx);
-    let id = format!("issue-{}", item.key);
+    let id = controls.id;
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();
-    for (at, text) in item.labels.iter().enumerate() {
-        meta = meta.child(label_chip(&format!("{id}-label-{at}"), text, handle, press));
-    }
+    meta = label_cells(meta, item, &id, &controls.labels, handle, cx);
     if let Some(epic) = &item.epic {
-        let intent = Intent::OpenRowEpic {
-            row: item.key.clone(),
-            epic: epic.key.clone(),
-        };
+        let intent = (controls.epic)(item.key.clone(), epic.key.clone());
         let fit = ChipFit::Whole;
         meta = meta.child(epic_chip(&id, epic, None, fit, intent, handle, cx));
     }
     let mut line = row(&id, &label)
         .selected(item.selected)
-        .on_click(send(
-            handle,
-            Intent::SelectIssue {
-                key: item.key.clone(),
-            },
-        ))
+        .on_click(send(handle, controls.open))
         .pl_8()
         .pr_2()
         .py_1()
@@ -306,7 +357,7 @@ fn render_row(
                 )
                 .child(meta)
                 .child(avatar(
-                    &format!("issue-{}-assignee", item.key),
+                    &format!("{id}-assignee"),
                     item.assignee.as_deref(),
                     copy::UNASSIGNED,
                     cx,

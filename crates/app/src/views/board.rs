@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -12,9 +12,9 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::views::detail_pane::browser_button;
 use crate::views::issue_groups::{ChipFit, epic_chip};
-use crate::views::list_states::{self, Failure, centered, retry_button};
+use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
-use crate::widgets::{avatar, chip, focus_ring, note, pressable, region, ring_color};
+use crate::widgets::{avatar, chip, note, pressable, region};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
@@ -99,43 +99,19 @@ pub struct Controls<'a> {
     pub focused: bool,
 }
 
-pub fn render(
-    board: &BoardView,
-    controls: &Controls,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+pub fn render(board: &BoardView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
     let _scope = a11y::enter("board");
-    let focus = controls.focus.clone().tab_index(0).tab_stop(false);
-    let stored = focus.clone();
-    let area = region(REGION_ID, copy::BOARD, Role::Group)
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .gap_2()
-        .track_focus(&focus);
-    a11y::update(REGION_ID, |node| node.focus = Some(stored));
-    let banner = board.banner.as_deref().map(|line| {
-        list_states::banner(
-            "board-error",
-            &format!("{}. {line}", copy::BOARD_FAILED),
-            retry_button("board", retry(), handle),
-            cx,
-        )
-    });
-    let ring = controls.focused.then(|| focus_ring(ring_color(cx)));
-    v_flex()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .p_3()
-        .child(
-            area.children(banner)
-                .child(content(board, controls.scroll, handle, cx)),
-        )
-        .children(ring)
+    let area = Area {
+        id: REGION_ID,
+        label: copy::BOARD,
+        heading: copy::BOARD_FAILED,
+        banner: board.banner.as_deref(),
+        retry: retry(),
+        focus: controls.focus,
+        focused: controls.focused,
+    };
+    let content = || content(board, controls.scroll, handle, cx);
+    list_states::area(area, content, handle, cx)
 }
 
 fn retry() -> Intent {
