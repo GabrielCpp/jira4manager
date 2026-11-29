@@ -199,6 +199,18 @@ fn the_open_list_starts_on_the_shown_board_and_stops_at_both_ends() {
 }
 
 #[test]
+fn the_list_opens_on_a_shown_board_listed_after_the_first() {
+    let mut model = model();
+    model.board_choices.insert("A".to_owned(), 3);
+    let generation = show_board(&mut model);
+    listed_of(&mut model, "A", generation, &squad());
+
+    picker_intent(&mut model, BoardIntent::OpenPicker);
+
+    assert_eq!(open_row(&model), Some(3));
+}
+
+#[test]
 fn choosing_the_shown_board_closes_the_list_and_sends_nothing() {
     for state in EVERY_STATE {
         for choose in [BoardIntent::ChooseFocused, BoardIntent::Choose { board: 1 }] {

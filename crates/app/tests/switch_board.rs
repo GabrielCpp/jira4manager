@@ -156,6 +156,8 @@ fn the_picker_works_by_keyboard_alone(cx: &mut TestAppContext) {
     held.release();
     await_loaded(&mut ui);
     assert_eq!(column_headers(&mut ui), flow_columns());
+    ui.activate("enter");
+    focus_is(&mut ui, FLOW);
 }
 
 #[gpui::test]
