@@ -17,11 +17,11 @@ use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
     BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
     IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person,
-    ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
+    ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{
-    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, SectionQuery,
-    SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE,
+    SectionQuery, SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -165,19 +165,47 @@ impl HttpJira {
     async fn token_list(
         &self,
         path: &str,
-        jql: String,
+        jql: Option<String>,
         fields: &[&str],
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let mut parameters = vec![
-            ("jql", jql),
             ("fields", fields.join(",")),
             ("maxResults", PAGE_SIZE.to_string()),
         ];
+        if let Some(jql) = jql {
+            parameters.insert(0, ("jql", jql));
+        }
         if let Some(token) = next_page_token {
             parameters.push(("nextPageToken", token.to_owned()));
         }
         self.read_once(path, &parameters).await
+    }
+
+    async fn search_jql(
+        &self,
+        jql: &str,
+        fields: &[&str],
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let mut body = json!({
+            "jql": jql,
+            "maxResults": PAGE_SIZE,
+            "fields": fields,
+        });
+        if let Some(token) = next_page_token {
+            body["nextPageToken"] = json!(token);
+        }
+        let response = self
+            .send(
+                Method::POST,
+                "/rest/api/3/search/jql",
+                &[],
+                Some(&body),
+                Retry::Never,
+            )
+            .await?;
+        decode(response).await
     }
 
     async fn read_once<T: DeserializeOwned>(
@@ -411,7 +439,8 @@ impl JiraApi for HttpJira {
         query: &BoardIssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.token_list(&query.path(), query.jql(), &CARD_FIELDS, next_page_token)
+        let jql = Some(query.jql());
+        self.token_list(&query.path(), jql, &CARD_FIELDS, next_page_token)
             .await
     }
 
@@ -483,6 +512,22 @@ impl JiraApi for HttpJira {
             .await
     }
 
+    async fn filter_jql(&self, filter_id: &str) -> Result<String, JiraError> {
+        let filter: SavedFilter = self
+            .read_once(&format!("/rest/api/3/filter/{filter_id}"), &[])
+            .await?;
+        Ok(filter.jql)
+    }
+
+    async fn backlog_search_page(
+        &self,
+        query: &BacklogSearch,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.search_jql(&query.jql, query.fields(), next_page_token)
+            .await
+    }
+
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {
         self.send_move(&format!("/rest/agile/1.0/sprint/{sprint_id}/issue"), keys)
             .await
@@ -520,24 +565,8 @@ impl JiraApi for HttpJira {
         query: &IssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        let mut body = json!({
-            "jql": query.jql(),
-            "maxResults": PAGE_SIZE,
-            "fields": query.fields(),
-        });
-        if let Some(token) = next_page_token {
-            body["nextPageToken"] = json!(token);
-        }
-        let response = self
-            .send(
-                Method::POST,
-                "/rest/api/3/search/jql",
-                &[],
-                Some(&body),
-                Retry::Never,
-            )
-            .await?;
-        decode(response).await
+        self.search_jql(&query.jql(), query.fields(), next_page_token)
+            .await
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

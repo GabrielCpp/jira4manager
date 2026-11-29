@@ -1119,3 +1119,56 @@ async fn the_sprint_list_route_pages_by_start_at_and_max_results() {
     assert_eq!(page["values"][0]["name"], json!("Sprint 15"));
     assert_eq!(page["isLast"], json!(false));
 }
+
+#[tokio::test]
+async fn the_filter_and_rank_routes_serve_the_boards_filter_and_move_the_rank() {
+    let (fake, app) = app();
+    let rank = scenarios::kanban_rank(&fake);
+
+    let (status, configuration) =
+        send(&app, "GET", "/rest/agile/1.0/board/2/configuration", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = configuration["filter"]["id"].as_str().unwrap();
+    let (status, filter) = send(&app, "GET", &format!("/rest/api/3/filter/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(filter["jql"], json!("project = CASE1 ORDER BY Rank ASC"));
+    let (status, _) = send(&app, "GET", "/rest/api/3/filter/999", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let moved = json!({"issues": [rank.medium], "rankBeforeIssue": rank.low});
+    let (status, answer) = send(&app, "PUT", "/rest/agile/1.0/issue/rank", Some(moved)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(answer, Value::Null);
+    let (_, listed) = send(&app, "GET", "/rest/software/1.0/board/2/backlog", None).await;
+    assert_eq!(listed["issues"][0]["key"], json!(rank.medium));
+
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::BoardConfiguration,
+            Call::Filter,
+            Call::Filter,
+            Call::RankIssues,
+            Call::BoardBacklog,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_ranked_fallback_search_is_logged_as_a_search() {
+    let (fake, app) = app();
+    let jql = "(project = CASE1) AND status in (20010) AND labels = j4m-x ORDER BY Rank ASC";
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": jql, "fields": ["summary"], "maxResults": 100})),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let seen = fake.requests().pop().unwrap();
+    assert_eq!((seen.call, seen.target.as_str()), (Call::Search, "CASE1"));
+}

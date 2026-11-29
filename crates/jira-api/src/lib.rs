@@ -23,8 +23,8 @@ pub use model::{
     TypeStatuses,
 };
 pub use port::{
-    AssignableIn, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS, CardList,
-    EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, MEMBERSHIP_FIELDS, PAGE_SIZE,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS,
+    CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, MEMBERSHIP_FIELDS, PAGE_SIZE,
     PROGRESS_FIELDS, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
 };
 pub use time::{

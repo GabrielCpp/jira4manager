@@ -959,7 +959,7 @@ impl Executor {
         for (list, head) in lists {
             let key = match list {
                 SectionList::Sprint(id) => SectionKey::Sprint(id),
-                SectionList::Backlog(_) => SectionKey::Backlog,
+                SectionList::Backlog(_) | SectionList::Kanban(_) => SectionKey::Backlog,
             };
             let query = &SectionQuery {
                 list,

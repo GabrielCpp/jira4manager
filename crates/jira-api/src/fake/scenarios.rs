@@ -4,7 +4,7 @@ use super::world::{
     FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id,
     generated_project, plain_document,
 };
-use super::{BoardDef, Call, FakeJira, descriptions};
+use super::{BacklogFault, BoardDef, Call, FakeJira, descriptions};
 use crate::time::civil_from_days;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -14,7 +14,8 @@ priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, 
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
 loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint, \
-board-unreadable=<board>, board-list-fails=<project>, alpha-to-zulu, omega";
+board-unreadable=<board>, board-list-fails=<project>, \
+backlog-400=<board>, backlog-fail=<board>, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -510,6 +511,143 @@ pub fn board_unreadable(fake: &FakeJira, board: &str, unreadable: bool) -> Resul
 
 pub fn board_list_fails(fake: &FakeJira, project: &str, failing: bool) {
     fake.with_world(|world| world.fail_board_list(project, failing));
+}
+
+pub fn fault_backlog(
+    fake: &FakeJira,
+    board: &str,
+    fault: Option<BacklogFault>,
+) -> Result<(), String> {
+    fake.with_world(|world| {
+        let id = world
+            .board_id_named(board)
+            .ok_or_else(|| format!("no board is named {board}"))?;
+        world.set_backlog_fault(id, fault);
+        Ok(())
+    })
+}
+
+const WAITING: &str = "Backlog";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KanbanRank {
+    pub low: String,
+    pub highest: String,
+    pub medium: String,
+    pub started: String,
+}
+
+fn empty_waiting(world: &mut World) {
+    let waiting: Vec<String> = world
+        .issues
+        .iter()
+        .filter(|issue| issue.project == "CASE1" && issue.status == WAITING)
+        .map(|issue| issue.key.clone())
+        .collect();
+    for key in waiting {
+        world.forget_issue(&key);
+    }
+}
+
+pub fn kanban_empty(fake: &FakeJira) {
+    fake.with_world(empty_waiting);
+}
+
+pub fn kanban_rank(fake: &FakeJira) -> KanbanRank {
+    fake.with_world(|world| {
+        empty_waiting(world);
+        world.number_after("CASE1", 50);
+        let mut add = |kind, summary, status, priority| {
+            world.add_issue("CASE1", kind, summary, status, priority)
+        };
+        KanbanRank {
+            low: add("Task", "Check colour contrast on buttons", WAITING, "Low"),
+            highest: add(
+                "Story",
+                "Show the case timeline to the client",
+                WAITING,
+                "Highest",
+            ),
+            medium: add("Bug", "Fix the upload on a slow link", WAITING, "Medium"),
+            started: add("Task", "Name every icon button", "To Do", "Medium"),
+        }
+    })
+}
+
+pub const KANBAN_CAP_ISSUES: usize = 1250;
+
+pub fn kanban_cap(fake: &FakeJira) {
+    fake.with_world(|world| {
+        empty_waiting(world);
+        world.number_after("CASE1", 100);
+        for at in 1..=KANBAN_CAP_ISSUES {
+            let summary = format!("Waiting issue {at}");
+            world.add_issue("CASE1", "Task", &summary, WAITING, "Medium");
+        }
+    });
+}
+
+pub const KANBAN_AGES: [i64; 9] = [0, 59, 60, 3_599, 3_600, 86_399, 86_400, 400 * 86_400, -10];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KanbanShapes {
+    pub simple: u32,
+    pub iced: u32,
+    pub bare: u32,
+    pub epic: String,
+    pub subtask: String,
+    pub frozen: String,
+    pub aged: Vec<(String, i64)>,
+}
+
+pub fn kanban_shapes(fake: &FakeJira) -> KanbanShapes {
+    let (simple, iced, bare) = (31, 32, 33);
+    fake.with_world(|world| {
+        empty_waiting(world);
+        world.add_status("CASE1", "Icebox", "new");
+        let board = |id, name, kind, waiting: &[&str]| {
+            let columns: [(&str, &[&str]); 4] = [
+                (WAITING, waiting),
+                ("To Do", &["To Do"]),
+                ("In Progress", &["In Progress"]),
+                ("Done", &["Done"]),
+            ];
+            BoardDef::new(id, name, kind, &columns)
+        };
+        world.set_boards(
+            "CASE1",
+            vec![
+                board(2, "CASE1 board", "kanban", &[WAITING]),
+                board(simple, "CASE1 simple", "simple", &[WAITING]),
+                board(iced, "CASE1 icebox", "kanban", &[WAITING, "Icebox"]),
+                board(bare, "CASE1 bare", "kanban", &[]),
+            ],
+        );
+        let mut add =
+            |kind, summary: &str, status| world.add_issue("CASE1", kind, summary, status, "Medium");
+        let epic = add("Epic", "Portal accessibility", WAITING);
+        let subtask = add("Sub-task", "Label the upload field", WAITING);
+        let frozen = add("Task", "Revisit the print layout", "Icebox");
+        let aged: Vec<(String, i64)> = KANBAN_AGES
+            .iter()
+            .map(|age| (add("Task", &format!("Changed {age} s ago"), WAITING), *age))
+            .collect();
+        let now = world.now();
+        for (key, age) in &aged {
+            if let Some(issue) = world.issue_mut(key) {
+                issue.updated = now - age;
+            }
+        }
+        KanbanShapes {
+            simple,
+            iced,
+            bare,
+            epic,
+            subtask,
+            frozen,
+            aged,
+        }
+    })
 }
 
 pub fn rich_card(fake: &FakeJira, key: &str) {
@@ -1758,6 +1896,16 @@ pub fn epic_edit_records(fake: &FakeJira) -> EpicEditRecords {
     })
 }
 
+fn board_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let board = arg.ok_or_else(|| format!("{name} needs <board>"))?;
+    let refuse = |status| fault_backlog(fake, board, Some(BacklogFault { status, after: 0 }));
+    match name {
+        "backlog-400" => refuse(400),
+        "backlog-fail" => refuse(500),
+        _ => board_unreadable(fake, board, true),
+    }
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -1824,10 +1972,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             bare(name, arg)?;
             multi_no_sprint(fake);
         }
-        "board-unreadable" => {
-            let board = arg.ok_or_else(|| format!("{name} needs <board>"))?;
-            board_unreadable(fake, board, true)?;
-        }
+        "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

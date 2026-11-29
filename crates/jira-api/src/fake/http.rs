@@ -187,6 +187,9 @@ fn search_call(text: &str, fields: &[String]) -> Call {
     if fields.iter().map(String::as_str).eq(CANDIDATE_FIELDS) {
         return Call::SearchCandidates;
     }
+    if text.ends_with("ORDER BY Rank ASC") {
+        return Call::Search;
+    }
     let by_parent =
         jql::parse(text).is_ok_and(|query| query.filters.iter().any(|f| f.field == Field::Parent));
     if by_parent {
@@ -210,7 +213,7 @@ fn search_call(text: &str, fields: &[String]) -> Call {
     }
 }
 
-fn project_of(text: &str) -> String {
+pub(super) fn project_of(text: &str) -> String {
     jql::parse(text)
         .ok()
         .and_then(|query| {
@@ -337,6 +340,25 @@ async fn route(
                     number(query, "maxResults"),
                 )
             })
+            .await
+        }
+        ("GET", ["rest", "api", "3", "filter", id]) => {
+            fake.run(Some(Call::Filter), id, id, false, |w| w.read_filter(id))
+                .await
+        }
+        ("PUT", ["rest", "agile", "1.0", "issue", "rank"]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let moved = moved_target(&payload);
+            fake.run(
+                Some(Call::RankIssues),
+                &moved,
+                &payload.to_string(),
+                true,
+                |w| w.rank_issues(&payload),
+            )
             .await
         }
         ("POST", ["rest", "api", "3", "search", "jql"]) => {

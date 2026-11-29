@@ -6,11 +6,12 @@ use std::time::Duration;
 use jira_api::fake::scenarios::parent_of;
 use jira_api::fake::world::{SprintDef, World, plain_document};
 use jira_api::fake::{
-    BoardDef, Call, FakeJira, PageAsk, ScreenKind, descriptions, scenarios, status_400,
+    BacklogFault, BoardDef, Call, FakeJira, PageAsk, ScreenKind, descriptions, scenarios,
+    status_400,
 };
 use jira_api::{
-    BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError,
-    ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
+    BacklogSearch, BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi,
+    JiraError, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
 };
 use serde_json::{Value, json};
 
@@ -4885,5 +4886,329 @@ fn the_backlog_mix_seeds_the_story_fixtures() {
             Some(&mix.keys[2])
         );
         assert_eq!(world.issue(&mix.retired).unwrap().status, "Done");
+    });
+}
+
+const NO_BACKLOG: &str = "The board does not support a backlog.";
+const NO_READ: &str = "The backlog could not be read.";
+const NO_FILTER: &str = "The selected filter is not available to you, perhaps it has been deleted or had its permissions changed.";
+
+fn backlog_keys(world: &mut World, board: &str) -> Vec<String> {
+    let ask = PageAsk {
+        fields: &["summary".to_owned()],
+        ..PageAsk::default()
+    };
+    keys(&body(world.board_backlog(board, &ask)))
+}
+
+fn searched(world: &mut World, jql: &str) -> Vec<String> {
+    keys(&body(world.search(
+        jql,
+        None,
+        &["summary".to_owned()],
+        None,
+    )))
+}
+
+fn status_id(world: &World, board: &str, column: &str) -> Vec<String> {
+    let configuration = body(world.board_configuration(board));
+    let columns = configuration["columnConfig"]["columns"].as_array().unwrap();
+    let found = columns.iter().find(|held| held["name"] == json!(column));
+    found.unwrap()["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|status| status["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn each_boards_filter_reads_back_with_its_projects_rank_query_and_no_other_id_does() {
+    let world = World::mockup();
+    for (board, name, project) in [
+        ("1", "CASE board", "CASE"),
+        ("2", "CASE1 board", "CASE1"),
+        ("4", "MULTI scrum", "MULTI"),
+        ("5", "MULTI flow", "MULTI"),
+        ("6", "MULTI lite", "MULTI"),
+    ] {
+        let configuration = body(world.board_configuration(board));
+        let id = configuration["filter"]["id"].as_str().unwrap();
+
+        let filter = body(world.read_filter(id));
+
+        assert_eq!(filter["id"], json!(id));
+        assert_eq!(filter["name"], json!(format!("Filter for {name}")));
+        assert_eq!(
+            filter["jql"],
+            json!(format!("project = {project} ORDER BY Rank ASC"))
+        );
+    }
+    for id in ["999", "abc"] {
+        let refusal = world.read_filter(id).unwrap_err();
+        assert_eq!(refusal.status, 400, "{id}");
+        assert_eq!(refusal.messages(), [NO_FILTER]);
+    }
+}
+
+#[test]
+fn a_rank_change_moves_the_issue_in_the_backlog_list_and_in_a_ranked_search() {
+    let fake = FakeJira::mockup_world();
+    let rank = scenarios::kanban_rank(&fake);
+    fake.with_world(|world| {
+        let waiting = status_id(world, "2", "Backlog").join(", ");
+        let jql = format!("project = CASE1 AND status in ({waiting}) ORDER BY Rank ASC");
+        assert_eq!(
+            backlog_keys(world, "2"),
+            [rank.low.clone(), rank.highest.clone(), rank.medium.clone()]
+        );
+
+        let answer = world
+            .rank_issues(&json!({"issues": [rank.medium], "rankBeforeIssue": rank.low}))
+            .unwrap();
+
+        let moved = [rank.medium.clone(), rank.low.clone(), rank.highest.clone()];
+        assert_eq!(answer.status, 204);
+        assert_eq!(backlog_keys(world, "2"), moved);
+        assert_eq!(searched(world, &jql), moved);
+        let mut reversed = moved.to_vec();
+        reversed.reverse();
+        assert_eq!(searched(world, &jql.replace("ASC", "DESC")), reversed);
+        assert_eq!(
+            searched(world, &jql.replace("Rank", "created")),
+            [rank.low.clone(), rank.highest.clone(), rank.medium.clone()]
+        );
+    });
+}
+
+#[test]
+fn a_rank_change_without_issues_or_a_target_is_refused_and_moves_nothing() {
+    let fake = FakeJira::mockup_world();
+    let rank = scenarios::kanban_rank(&fake);
+    fake.with_world(|world| {
+        for payload in [
+            json!({"rankBeforeIssue": rank.low}),
+            json!({"issues": [rank.medium]}),
+            json!({"issues": rank.medium, "rankBeforeIssue": rank.low}),
+            json!({"issues": [7], "rankBeforeIssue": rank.low}),
+        ] {
+            let refusal = world.rank_issues(&payload).unwrap_err();
+            assert_eq!(refusal.status, 400, "{payload}");
+        }
+        assert_eq!(
+            backlog_keys(world, "2"),
+            [rank.low.clone(), rank.highest.clone(), rank.medium.clone()]
+        );
+    });
+}
+
+#[test]
+fn a_backlog_fault_answers_every_list_request_after_the_ones_it_lets_through() {
+    for (status, message) in [(400, NO_BACKLOG), (500, NO_READ)] {
+        let fake = FakeJira::mockup_world();
+        scenarios::fault_backlog(
+            &fake,
+            "CASE1 board",
+            Some(BacklogFault { status, after: 1 }),
+        )
+        .unwrap();
+        fake.with_world(|world| {
+            let ask = PageAsk {
+                token: Some("not-a-page-token"),
+                ..PageAsk::default()
+            };
+            assert_eq!(
+                world
+                    .board_backlog("2", &PageAsk::default())
+                    .unwrap()
+                    .status,
+                200
+            );
+            for _ in 0..2 {
+                let refusal = world.board_backlog("2", &PageAsk::default()).unwrap_err();
+                assert_eq!(refusal.status, status);
+                assert_eq!(refusal.messages(), [message]);
+            }
+            assert_eq!(world.board_backlog("2", &ask).unwrap_err().status, status);
+            assert_eq!(world.board_backlog("99", &ask).unwrap_err().status, 404);
+            assert!(world.board_backlog("1", &PageAsk::default()).is_ok());
+        });
+
+        scenarios::fault_backlog(&fake, "CASE1 board", None).unwrap();
+
+        fake.with_world(|world| {
+            assert!(world.board_backlog("2", &PageAsk::default()).is_ok());
+        });
+    }
+}
+
+#[test]
+fn the_backlog_settings_refuse_and_fail_the_named_boards_list() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "backlog-400=CASE1 board").unwrap();
+    scenarios::apply(&fake, "backlog-fail=MULTI flow").unwrap();
+
+    fake.with_world(|world| {
+        let ask = PageAsk::default();
+        let refused = world.board_backlog("2", &ask).unwrap_err();
+        let failed = world.board_backlog("5", &ask).unwrap_err();
+        assert_eq!(
+            (refused.status, refused.messages()),
+            (400, vec![NO_BACKLOG.to_owned()])
+        );
+        assert_eq!(
+            (failed.status, failed.messages()),
+            (500, vec![NO_READ.to_owned()])
+        );
+    });
+    for (spec, needle) in [
+        ("backlog-400=Nowhere", "no board"),
+        ("backlog-fail=Nowhere", "no board"),
+        ("backlog-400", "needs"),
+        ("backlog-fail", "needs"),
+    ] {
+        let error = scenarios::apply(&fake, spec).unwrap_err();
+        assert!(error.contains(needle), "{spec}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn the_port_reads_the_filter_and_the_fallback_search_under_their_calls() {
+    let fake = FakeJira::mockup_world();
+    let rank = scenarios::kanban_rank(&fake);
+    let statuses = fake.with_world(|world| status_id(world, "2", "Backlog"));
+
+    let listed = fake
+        .section_page(
+            &SectionQuery {
+                list: SectionList::Kanban(2),
+                project_key: "CASE1".to_owned(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let filter = fake.filter_jql("10001").await.unwrap();
+    let search = BacklogSearch::new(&filter, &statuses);
+    let found = fake.backlog_search_page(&search, None).await.unwrap();
+
+    let of = |page: &jira_api::SearchPage| -> Vec<String> {
+        page.issues.iter().map(|row| row.key.clone()).collect()
+    };
+    let expected = [rank.low, rank.highest, rank.medium];
+    assert_eq!(of(&listed), expected);
+    assert_eq!(of(&found), expected);
+    assert_ne!(found.issues[0].fields.updated, "");
+    let calls: Vec<(Call, String, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|request| (request.call, request.target, request.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (Call::BoardBacklog, "2".to_owned(), String::new()),
+            (Call::Filter, "10001".to_owned(), "10001".to_owned()),
+            (Call::Search, "CASE1".to_owned(), search.jql.clone()),
+        ]
+    );
+}
+
+#[test]
+fn the_kanban_rank_seed_ranks_three_waiting_issues_and_starts_a_fourth() {
+    let fake = FakeJira::mockup_world();
+
+    let rank = scenarios::kanban_rank(&fake);
+
+    assert_eq!(
+        [&rank.low, &rank.highest, &rank.medium, &rank.started],
+        ["CASE1-51", "CASE1-52", "CASE1-53", "CASE1-54"]
+    );
+    fake.with_world(|world| {
+        let held: Vec<(String, String, Option<String>)> = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == "CASE1")
+            .map(|issue| {
+                (
+                    issue.key.clone(),
+                    issue.status.clone(),
+                    issue.priority.clone(),
+                )
+            })
+            .collect();
+        let issue = |key: &str, status: &str, priority: &str| {
+            (key.to_owned(), status.to_owned(), Some(priority.to_owned()))
+        };
+        assert_eq!(
+            held,
+            [
+                issue("CASE1-51", "Backlog", "Low"),
+                issue("CASE1-52", "Backlog", "Highest"),
+                issue("CASE1-53", "Backlog", "Medium"),
+                issue("CASE1-54", "To Do", "Medium"),
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_empty_and_cap_seeds_leave_none_and_1250_waiting_in_key_order() {
+    let empty = FakeJira::mockup_world();
+    scenarios::kanban_empty(&empty);
+    empty.with_world(|world| assert_eq!(backlog_keys(world, "2"), Vec::<String>::new()));
+
+    let capped = FakeJira::mockup_world();
+    scenarios::kanban_cap(&capped);
+
+    capped.with_world(|world| {
+        let waiting: Vec<&str> = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == "CASE1" && issue.status == "Backlog")
+            .map(|issue| issue.key.as_str())
+            .collect();
+        let expected: Vec<String> = (101..=1350).map(|n| format!("CASE1-{n}")).collect();
+        assert_eq!(waiting, expected);
+    });
+}
+
+#[test]
+fn the_kanban_shapes_seed_holds_each_backlog_column_and_age() {
+    let fake = FakeJira::mockup_world();
+
+    let shapes = scenarios::kanban_shapes(&fake);
+
+    fake.with_world(|world| {
+        let kind = |board: u32| body(world.board_configuration(&board.to_string()))["type"].clone();
+        assert_eq!(kind(shapes.simple), json!("simple"));
+        assert_eq!(
+            status_id(world, &shapes.iced.to_string(), "Backlog").len(),
+            2
+        );
+        assert_eq!(
+            status_id(world, &shapes.bare.to_string(), "Backlog"),
+            Vec::<String>::new()
+        );
+        let waiting = backlog_keys(world, &shapes.simple.to_string());
+        for key in [&shapes.epic, &shapes.subtask] {
+            assert!(waiting.contains(key), "{key}");
+        }
+        assert!(backlog_keys(world, &shapes.iced.to_string()).contains(&shapes.frozen));
+        let held = |key: &str| world.issue(key).unwrap().clone();
+        assert_eq!(held(&shapes.epic).issue_type, "Epic");
+        assert_eq!(held(&shapes.subtask).issue_type, "Sub-task");
+        assert_eq!(held(&shapes.frozen).status, "Icebox");
+        let ages: Vec<i64> = shapes
+            .aged
+            .iter()
+            .map(|(key, _)| world.now() - held(key).updated)
+            .collect();
+        let asked: Vec<i64> = shapes.aged.iter().map(|(_, age)| *age).collect();
+        assert_eq!(ages, asked);
+        assert_eq!(
+            asked,
+            [0, 59, 60, 3_599, 3_600, 86_399, 86_400, 400 * 86_400, -10]
+        );
     });
 }

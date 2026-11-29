@@ -107,6 +107,7 @@ impl BoardIssueQuery {
 pub enum SectionList {
     Sprint(u64),
     Backlog(u64),
+    Kanban(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,21 +121,81 @@ impl SectionQuery {
     pub fn path(&self) -> String {
         match self.list {
             SectionList::Sprint(sprint_id) => sprint_issue_path(sprint_id),
-            SectionList::Backlog(board_id) => {
+            SectionList::Backlog(board_id) | SectionList::Kanban(board_id) => {
                 format!("/rest/software/1.0/board/{board_id}/backlog")
             }
         }
     }
 
     #[must_use]
-    pub fn jql(&self) -> String {
-        format!("project = {}", self.project_key)
+    pub fn jql(&self) -> Option<String> {
+        match self.list {
+            SectionList::Sprint(_) | SectionList::Backlog(_) => {
+                Some(format!("project = {}", self.project_key))
+            }
+            SectionList::Kanban(_) => None,
+        }
     }
 
     #[must_use]
     pub fn fields(&self) -> &'static [&'static str] {
         &ROW_FIELDS
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogSearch {
+    pub jql: String,
+}
+
+impl BacklogSearch {
+    #[must_use]
+    pub fn new(filter_jql: &str, status_ids: &[String]) -> Self {
+        let ranked = format!("status in ({}) ORDER BY Rank ASC", status_ids.join(", "));
+        let clause = without_order(filter_jql);
+        let jql = if clause.is_empty() {
+            ranked
+        } else {
+            format!("({clause}) AND {ranked}")
+        };
+        Self { jql }
+    }
+
+    #[must_use]
+    pub fn fields(&self) -> &'static [&'static str] {
+        &ROW_FIELDS
+    }
+}
+
+fn without_order(jql: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, found) in jql.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if found == '\\' => escaped = true,
+            Some(open) if found == open => quote = None,
+            None if found == '"' || found == '\'' => quote = Some(found),
+            None if starts_order_by(jql, at) => return jql[..at].trim(),
+            Some(_) | None => {}
+        }
+    }
+    jql.trim()
+}
+
+fn starts_order_by(jql: &str, at: usize) -> bool {
+    let joined = jql[..at]
+        .chars()
+        .next_back()
+        .is_some_and(|before| before.is_alphanumeric() || before == '_');
+    let mut words = jql[at..].split_whitespace();
+    !joined
+        && words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("order"))
+        && words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("by"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +358,12 @@ pub trait JiraApi: Send + Sync {
         query: &SectionQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError>;
+    async fn filter_jql(&self, filter_id: &str) -> Result<String, JiraError>;
+    async fn backlog_search_page(
+        &self,
+        query: &BacklogSearch,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError>;
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError>;
     async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError>;
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError>;
@@ -392,8 +459,62 @@ mod tests {
         assert_eq!(sprint.path(), "/rest/software/1.0/sprint/14/issue");
         assert_eq!(backlog.path(), "/rest/software/1.0/board/1/backlog");
         for query in [sprint, backlog] {
-            assert_eq!(query.jql(), "project = CASE");
+            assert_eq!(query.jql().as_deref(), Some("project = CASE"));
             assert_eq!(query.fields(), ROW_FIELDS);
+        }
+    }
+
+    #[test]
+    fn the_kanban_backlog_list_takes_the_backlog_path_and_asks_no_jql() {
+        let kanban = SectionQuery {
+            list: SectionList::Kanban(2),
+            project_key: "CASE1".to_owned(),
+        };
+
+        assert_eq!(kanban.path(), "/rest/software/1.0/board/2/backlog");
+        assert_eq!(kanban.jql(), None);
+        assert_eq!(kanban.fields(), ROW_FIELDS);
+    }
+
+    #[test]
+    fn a_backlog_search_brackets_the_filter_clause_and_ranks_the_column_statuses() {
+        for (filter, expected) in [
+            (
+                "project = CASE1 ORDER BY Rank ASC",
+                "(project = CASE1) AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "project = A OR project = B",
+                "(project = A OR project = B) AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "project = CASE1 order  by priority DESC",
+                "(project = CASE1) AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "summary ~ \"order by\" ORDER BY key",
+                "(summary ~ \"order by\") AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "summary ~ 'say \\' order by' order by key",
+                "(summary ~ 'say \\' order by') AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "(project = CASE1)ORDER BY Rank",
+                "((project = CASE1)) AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            (
+                "reorder by = 1",
+                "(reorder by = 1) AND status in (1, 2) ORDER BY Rank ASC",
+            ),
+            ("ORDER BY Rank", "status in (1, 2) ORDER BY Rank ASC"),
+            ("  ", "status in (1, 2) ORDER BY Rank ASC"),
+            ("", "status in (1, 2) ORDER BY Rank ASC"),
+        ] {
+            let search = BacklogSearch::new(filter, &status_ids(&["1", "2"]));
+
+            assert_eq!(search.jql, expected, "{filter:?}");
+            assert_eq!(search.fields(), ROW_FIELDS);
         }
     }
 

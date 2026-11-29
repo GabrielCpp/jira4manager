@@ -6,10 +6,11 @@ use gpui::TestAppContext;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    AllowedValue, AssignableIn, BoardConfiguration, BoardIssueQuery, BoardsPage, CreateField,
-    Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
-    IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, SectionQuery, SprintPage, SprintStates, Transition, TypeStatuses,
+    AllowedValue, AssignableIn, BacklogSearch, BoardConfiguration, BoardIssueQuery, BoardsPage,
+    CreateField, Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail,
+    IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError,
+    Myself, NewIssue, Person, ProjectPage, SearchPage, SectionQuery, SprintPage, SprintStates,
+    Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -174,6 +175,18 @@ impl JiraApi for ExtendedJira {
             detail.fields.values.insert(field.id.clone(), value.clone());
         }
         Ok(detail)
+    }
+
+    async fn filter_jql(&self, filter_id: &str) -> Result<String, JiraError> {
+        self.inner.filter_jql(filter_id).await
+    }
+
+    async fn backlog_search_page(
+        &self,
+        query: &BacklogSearch,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.inner.backlog_search_page(query, next_page_token).await
     }
 
     async fn myself(&self) -> Result<Myself, JiraError> {

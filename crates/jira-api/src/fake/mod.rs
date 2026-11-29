@@ -10,12 +10,13 @@ use tokio::sync::watch;
 use crate::error::{FieldError, JiraError};
 use crate::model::{
     BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
-    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
+    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
+    SavedFilter, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
-    AssignableIn, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi, PAGE_SIZE, Scope,
-    SectionList, SectionQuery, SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi,
+    PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
 };
 
 pub mod descriptions;
@@ -25,7 +26,8 @@ pub mod scenarios;
 pub mod world;
 
 pub use world::{
-    Answer, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind, SprintDef, World,
+    Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
+    SprintDef, World,
 };
 
 #[must_use]
@@ -81,10 +83,12 @@ pub enum Call {
     BoardConfiguration,
     BoardIssues,
     BoardBacklog,
+    Filter,
+    RankIssues,
 }
 
 impl Call {
-    pub const ALL: [Call; 34] = [
+    pub const ALL: [Call; 36] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -119,6 +123,8 @@ impl Call {
         Call::BoardConfiguration,
         Call::BoardIssues,
         Call::BoardBacklog,
+        Call::Filter,
+        Call::RankIssues,
     ];
 }
 
@@ -746,15 +752,40 @@ impl JiraApi for FakeJira {
     ) -> Result<SearchPage, JiraError> {
         let (call, id, list): (Call, u64, ListedIssues) = match query.list {
             SectionList::Sprint(sprint_id) => (Call::SprintIssues, sprint_id, World::sprint_issues),
-            SectionList::Backlog(board_id) => (Call::BoardBacklog, board_id, World::board_backlog),
+            SectionList::Backlog(board_id) | SectionList::Kanban(board_id) => {
+                (Call::BoardBacklog, board_id, World::board_backlog)
+            }
         };
         let listing = Listing {
             call,
             id: id.to_string(),
-            jql: query.jql(),
+            jql: query.jql().unwrap_or_default(),
             fields: query.fields(),
         };
         self.token_listed(listing, next_page_token, list).await
+    }
+
+    async fn filter_jql(&self, filter_id: &str) -> Result<String, JiraError> {
+        let filter: SavedFilter = self
+            .typed(Call::Filter, filter_id, filter_id, |w| {
+                w.read_filter(filter_id)
+            })
+            .await?;
+        Ok(filter.jql)
+    }
+
+    async fn backlog_search_page(
+        &self,
+        query: &BacklogSearch,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let jql = &query.jql;
+        let fields: Vec<String> = query.fields().iter().map(|f| (*f).to_owned()).collect();
+        let project = http::project_of(jql);
+        self.typed_with_token(Call::Search, &project, jql, next_page_token, |w| {
+            w.search(jql, Some(PAGE_SIZE), &fields, next_page_token)
+        })
+        .await
     }
 
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {

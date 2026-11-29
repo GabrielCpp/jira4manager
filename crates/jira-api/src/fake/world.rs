@@ -14,6 +14,9 @@ pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
 const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
 const MISSING_PROJECT_ID: &str = "The projectId parameter is required.";
 const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
+const NO_BACKLOG: &str = "The board does not support a backlog.";
+const UNREADABLE_BACKLOG: &str = "The backlog could not be read.";
+const MISSING_FILTER: &str = "The selected filter is not available to you, perhaps it has been deleted or had its permissions changed.";
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
 const MISSING_SPRINT: &str = "Sprint does not exist or you do not have permission to see it.";
 const TOO_MANY_ISSUES: &str = "Cannot move more than 50 issues at once.";
@@ -789,6 +792,12 @@ impl ProjectDef {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BacklogFault {
+    pub status: u16,
+    pub after: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardDef {
     pub id: u32,
@@ -1026,6 +1035,7 @@ pub struct World {
     board_page: Option<usize>,
     unreadable_boards: BTreeSet<u32>,
     failing_board_lists: BTreeSet<String>,
+    backlog_faults: BTreeMap<u32, BacklogFault>,
 }
 
 fn marked_required(entries: Vec<&'static str>) -> Vec<(&'static str, bool)> {
@@ -1899,13 +1909,15 @@ impl World {
         })
     }
 
-    fn compare(&self, a: &IssueRec, b: &IssueRec, order: Order) -> Ordering {
+    fn compare(&self, ranked: usize, other: usize, order: Order) -> Ordering {
+        let (a, b) = (&self.issues[ranked], &self.issues[other]);
         let position = |issue: &IssueRec| {
             self.project(&issue.project)
                 .and_then(|d| d.flow().iter().position(|(n, _)| *n == issue.status))
                 .unwrap_or(0)
         };
         let ord = match order.field {
+            OrderField::Rank => ranked.cmp(&other),
             OrderField::Priority => priority_value_rank(a.priority.as_deref())
                 .cmp(&priority_value_rank(b.priority.as_deref())),
             OrderField::Updated => a.updated.cmp(&b.updated),
@@ -1962,7 +1974,7 @@ impl World {
             hits.sort_by(|a, b| {
                 order
                     .iter()
-                    .map(|o| self.compare(&self.issues[*a], &self.issues[*b], *o))
+                    .map(|o| self.compare(*a, *b, *o))
                     .find(|o| o.is_ne())
                     .unwrap_or(Ordering::Equal)
             });
@@ -2671,23 +2683,49 @@ impl World {
                 json!({"name": name, "statuses": statuses})
             })
             .collect();
-        let first = self.boards_of(def).first().map(|held| held.id);
-        let filter = if first == Some(board.id) {
-            10_000 + def.ordinal
-        } else {
-            20_000 + board.id
-        };
+        let filter = self.filter_of(def, &board);
         let mut body = json!({
             "id": board.id,
             "name": board.name,
             "type": board.kind,
-            "filter": {"id": filter.to_string()},
+            "filter": {"id": filter},
             "columnConfig": {"columns": columns},
         });
         if let Some(query) = &board.sub_query {
             body["subQuery"] = json!({"query": query});
         }
         ok(body)
+    }
+
+    fn filter_of(&self, def: &ProjectDef, board: &BoardDef) -> String {
+        let first = self.boards_of(def).first().map(|held| held.id);
+        let filter = if first == Some(board.id) {
+            10_000 + def.ordinal
+        } else {
+            20_000 + board.id
+        };
+        filter.to_string()
+    }
+
+    pub fn read_filter(&self, id: &str) -> Outcome {
+        self.projects
+            .iter()
+            .flat_map(|def| {
+                self.boards_of(def)
+                    .into_iter()
+                    .map(move |board| (def, board))
+            })
+            .find(|(def, board)| self.filter_of(def, board) == id)
+            .map_or_else(
+                || Err(Refusal::new(400, MISSING_FILTER)),
+                |(def, board)| {
+                    ok(json!({
+                        "id": id,
+                        "name": format!("Filter for {}", board.name),
+                        "jql": format!("project = {} ORDER BY Rank ASC", def.key),
+                    }))
+                },
+            )
     }
 
     pub fn board_issues(&mut self, id: &str, ask: &PageAsk) -> Outcome {
@@ -2701,7 +2739,32 @@ impl World {
         self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
     }
 
+    pub fn set_backlog_fault(&mut self, board: u32, fault: Option<BacklogFault>) {
+        match fault {
+            Some(fault) => self.backlog_faults.insert(board, fault),
+            None => self.backlog_faults.remove(&board),
+        };
+    }
+
+    fn meet_backlog_fault(&mut self, id: &str) -> Result<(), Refusal> {
+        let board = self.board(id)?.1.id;
+        let Some(fault) = self.backlog_faults.get_mut(&board) else {
+            return Ok(());
+        };
+        if fault.after > 0 {
+            fault.after -= 1;
+            return Ok(());
+        }
+        let message = if fault.status == 400 {
+            NO_BACKLOG
+        } else {
+            UNREADABLE_BACKLOG
+        };
+        Err(Refusal::new(fault.status, message))
+    }
+
     pub fn board_backlog(&mut self, id: &str, ask: &PageAsk) -> Outcome {
+        self.meet_backlog_fault(id)?;
         let (scope, hits) = self.board_hits("backlog", id, ask, |board, issue| {
             let planned = self.in_a_sprint(issue, |sprint| sprint.state != "closed");
             board.keeps_in_backlog(&issue.status, planned)
@@ -2750,6 +2813,24 @@ impl World {
             .position(|issue| issue.key == other)
             .unwrap_or(self.issues.len());
         self.issues.insert(to, moved);
+    }
+
+    pub fn rank_issues(&mut self, payload: &Value) -> Outcome {
+        let moved: Vec<&str> = payload
+            .get("issues")
+            .and_then(Value::as_array)
+            .ok_or_else(bad_payload)?
+            .iter()
+            .map(|key| key.as_str().ok_or_else(bad_payload))
+            .collect::<Result<_, _>>()?;
+        let before = payload
+            .get("rankBeforeIssue")
+            .and_then(Value::as_str)
+            .ok_or_else(bad_payload)?;
+        for key in moved {
+            self.rank_before(key, before);
+        }
+        Ok(done(204, Value::Null))
     }
 
     pub fn board_sprints(

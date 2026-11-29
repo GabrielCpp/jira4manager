@@ -452,6 +452,7 @@ pub struct BoardsPage {
 pub struct BoardConfiguration {
     pub columns: Vec<BoardColumn>,
     pub sub_query: Option<String>,
+    pub filter_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -477,6 +478,35 @@ struct ConfigurationWire {
     column_config: ColumnConfigWire,
     #[serde(default)]
     sub_query: Option<SubQueryWire>,
+    #[serde(default)]
+    filter: Option<FilterRefWire>,
+}
+
+#[derive(Deserialize)]
+struct FilterRefWire {
+    #[serde(default)]
+    id: Option<IdWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IdWire {
+    Text(String),
+    Number(u64),
+}
+
+impl IdWire {
+    fn into_text(self) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::Number(number) => number.to_string(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SavedFilter {
+    pub(crate) jql: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -521,6 +551,10 @@ impl From<ConfigurationWire> for BoardConfiguration {
                 })
                 .collect(),
             sub_query: wire.sub_query.map(|sub| sub.query),
+            filter_id: wire
+                .filter
+                .and_then(|filter| filter.id)
+                .map(IdWire::into_text),
         }
     }
 }

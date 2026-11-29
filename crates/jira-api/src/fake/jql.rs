@@ -38,6 +38,7 @@ pub struct Filter {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderField {
+    Rank,
     Priority,
     Updated,
     Created,
@@ -312,7 +313,8 @@ fn parse_order(tokens: &[Token]) -> Result<Vec<Order>, JqlError> {
         let field = match name.to_ascii_lowercase().as_str() {
             "priority" => OrderField::Priority,
             "updated" => OrderField::Updated,
-            "created" | "rank" => OrderField::Created,
+            "created" => OrderField::Created,
+            "rank" => OrderField::Rank,
             "status" => OrderField::Status,
             "key" => OrderField::Key,
             _ => {

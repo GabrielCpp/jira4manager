@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
-    AllowedValue, AssignableIn, BoardColumn, BoardIssueQuery, CardList, Credentials,
+    AllowedValue, AssignableIn, BacklogSearch, BoardColumn, BoardIssueQuery, CardList, Credentials,
     EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
     MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, SectionList, SectionQuery, Site,
     SprintStates, Token, client_resolving_with, default_client,
@@ -2747,6 +2747,147 @@ async fn board_configuration_reads_the_captured_columns_and_sub_query() {
         configuration.sub_query.as_deref(),
         Some("fixVersion in unreleasedVersions() OR fixVersion is EMPTY")
     );
+    assert_eq!(configuration.filter_id.as_deref(), Some("10002"));
+}
+
+#[tokio::test]
+async fn board_configuration_reads_a_numeric_filter_id_and_none_when_it_names_no_filter() {
+    let server = MockServer::start().await;
+    for (board, body) in [
+        (11, json!({"id": 11, "filter": {"id": 10005}})),
+        (12, json!({"id": 12, "filter": {}})),
+        (13, json!({"id": 13})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/rest/agile/1.0/board/{board}/configuration")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    let jira = client_for(&server);
+
+    let numbered = jira.board_configuration(11).await.unwrap();
+    let nameless = jira.board_configuration(12).await.unwrap();
+    let bare = jira.board_configuration(13).await.unwrap();
+
+    assert_eq!(numbered.filter_id.as_deref(), Some("10005"));
+    assert_eq!(nameless.filter_id, None);
+    assert_eq!(bare.filter_id, None);
+}
+
+#[tokio::test]
+async fn the_kanban_backlog_list_is_asked_by_token_with_no_jql_or_start() {
+    let fields = ROW_FIELDS.join(",");
+    let first_page = fixture("issues/board-issues-page.json");
+    let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
+    let route = "/rest/software/1.0/board/2/backlog";
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(query_param("fields", fields.as_str()))
+        .and(query_param("maxResults", "100"))
+        .and(query_param("nextPageToken", token.as_str()))
+        .and(query_param_is_missing("jql"))
+        .and(query_param_is_missing("startAt"))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(query_param("fields", fields.as_str()))
+        .and(query_param("maxResults", "100"))
+        .and(query_param_is_missing("nextPageToken"))
+        .and(query_param_is_missing("jql"))
+        .and(query_param_is_missing("startAt"))
+        .respond_with(json_answer("issues/board-issues-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+    let query = SectionQuery {
+        list: SectionList::Kanban(2),
+        project_key: "CASE1".to_owned(),
+    };
+
+    let first = jira.section_page(&query, None).await.unwrap();
+    jira.section_page(&query, first.next_page_token.as_deref())
+        .await
+        .unwrap();
+
+    assert_eq!(first.issues.len(), 2);
+}
+
+#[tokio::test]
+async fn the_filter_read_gives_its_jql_and_a_filter_without_one_is_unreadable() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/filter/10002"))
+        .and(header("authorization", basic().as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "10002",
+            "name": "Filter for CASE1 board",
+            "jql": "project = CASE1 ORDER BY Rank ASC",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/filter/10003"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "10003"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/filter/10004"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let jql = jira.filter_jql("10002").await.unwrap();
+    let nameless = jira.filter_jql("10003").await.unwrap_err();
+    let limited = jira.filter_jql("10004").await.unwrap_err();
+
+    assert_eq!(jql, "project = CASE1 ORDER BY Rank ASC");
+    assert!(matches!(nameless, JiraError::Decode(_)), "{nameless:?}");
+    assert_eq!(limited, JiraError::rate_limited(Some(2)));
+}
+
+#[tokio::test]
+async fn the_backlog_search_posts_its_jql_with_the_row_fields_by_token() {
+    let search = BacklogSearch::new("project = CASE1 ORDER BY Rank ASC", &["10008".to_owned()]);
+    let jql = "(project = CASE1) AND status in (10008) ORDER BY Rank ASC";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(json!({
+            "jql": jql,
+            "fields": ROW_FIELDS,
+            "maxResults": 100,
+        })))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(json!({
+            "jql": jql,
+            "fields": ROW_FIELDS,
+            "maxResults": 100,
+            "nextPageToken": "next-1",
+        })))
+        .respond_with(json_answer("issues/search-empty.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    jira.backlog_search_page(&search, None).await.unwrap();
+    jira.backlog_search_page(&search, Some("next-1"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
