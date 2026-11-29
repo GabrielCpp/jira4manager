@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+mod session_support;
 mod support;
 
 use std::collections::BTreeMap;
@@ -7,18 +8,18 @@ use std::time::Duration;
 
 use j4m_core::snapshot::{BoardContent, BoardIntent, Indicator, Pill, Screen, ViewKind};
 use j4m_core::test_support::{
-    CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN, await_sent, board_content as content,
-    board_failure as failure, board_line as line, board_loaded as loaded, board_named, board_open,
-    board_ready, board_sync as sync, board_view as view, card_keys, choice_of,
-    choose_board as choose, drawn_columns, named_columns, picker_of, retry_board, sent_calls,
-    sent_details, show_board,
+    CoreHarness, TEST_TOKEN, await_sent, board_content as content, board_failure as failure,
+    board_line as line, board_loaded as loaded, board_named, board_open, board_ready,
+    board_sync as sync, board_view as view, card_keys, choice_of, choose_board as choose,
+    drawn_columns, named_columns, picker_of, retry_board, sent_calls, sent_details, show_board,
 };
-use j4m_core::{Config, Intent, View};
+use j4m_core::{Config, Intent};
 use jira_api::fake::scenarios::{
     add_namesake_flow_board, board_list_fails, board_unreadable, listed_boards, set_boards,
     squad_world,
 };
 use jira_api::fake::{Call, FakeJira, Recorded};
+use session_support::{config_builder, saved_config};
 use support::{
     captured_log, choose_type, count, message_text, pick_value, rate_limited, row_keys,
     select_project, toolbar_view,
@@ -33,23 +34,16 @@ const LITE_LINE: &str = "Jira board MULTI lite \u{b7} Kanban";
 
 fn remembering(boards: &[(&str, u64)]) -> Config {
     Config {
-        site: TEST_SITE.to_owned(),
-        email: TEST_EMAIL.to_owned(),
-        last_project: None,
-        last_view: Some(View::Issues),
         boards: boards
             .iter()
             .map(|(project, id)| ((*project).to_owned(), *id))
             .collect(),
+        ..saved_config(None)
     }
 }
 
 fn relaunched(fake: &FakeJira, config: Config) -> CoreHarness {
-    let harness = CoreHarness::builder()
-        .jira(fake.clone())
-        .config(config)
-        .stored_token(TEST_TOKEN)
-        .start();
+    let harness = config_builder(fake, config).start();
     harness.settle();
     harness
 }
@@ -60,8 +54,8 @@ fn stored_boards(harness: &CoreHarness) -> BTreeMap<String, u64> {
 
 fn on_multi(entries: &[(&str, u64)]) -> Config {
     Config {
-        last_project: Some("MULTI".to_owned()),
-        ..remembering(entries)
+        boards: remembering(entries).boards,
+        ..saved_config(Some("MULTI"))
     }
 }
 
@@ -350,13 +344,7 @@ fn a_relaunch_opens_the_last_chosen_board_even_when_it_failed() {
     pick_and_load(&harness, FLOW);
     board_unreadable(&fake, LITE, true).unwrap();
     pick_and_load(&harness, LITE);
-    assert_eq!(
-        harness.config.current(),
-        Some(Config {
-            last_project: Some("MULTI".to_owned()),
-            ..remembering(&[("MULTI", 6)])
-        })
-    );
+    assert_eq!(harness.config.current(), Some(on_multi(&[("MULTI", 6)])));
     fake.clear_requests();
 
     let harness = harness.relaunch();
@@ -537,10 +525,7 @@ fn a_switch_leaves_the_issues_filters_and_rows_alone() {
 fn a_refused_config_write_keeps_the_choice_for_the_session_and_logs_it() {
     let log = captured_log();
     let (fake, _) = squad_world();
-    let harness = CoreHarness::builder()
-        .jira(fake.clone())
-        .config(on_multi(&[]))
-        .stored_token(TEST_TOKEN)
+    let harness = config_builder(&fake, on_multi(&[]))
         .config_unwritable()
         .start();
     harness.settle();

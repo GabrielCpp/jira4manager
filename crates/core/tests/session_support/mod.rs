@@ -30,9 +30,13 @@ pub fn saved_config(last_project: Option<&str>) -> Config {
 }
 
 pub fn saved_builder(jira: &FakeJira, last_project: Option<&str>) -> HarnessBuilder {
+    config_builder(jira, saved_config(last_project))
+}
+
+pub fn config_builder(jira: &FakeJira, config: Config) -> HarnessBuilder {
     CoreHarness::builder()
         .jira(jira.clone())
-        .config(saved_config(last_project))
+        .config(config)
         .stored_token(TEST_TOKEN)
 }
 
