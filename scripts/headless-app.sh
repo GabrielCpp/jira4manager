@@ -394,6 +394,20 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   esac
   sleep 2
   shot 02o6c-scrum-board
+  click_id board-tab-backlog
+  shows backlog-sprint-14 backlog-row-CASE-1 backlog-note
+  backlog_tab="$(shows --name board-tab-backlog)" || exit 1
+  case "$backlog_tab" in
+  "Backlog, "[0-9]*) ;;
+  *)
+    echo "the backlog tab reads: $backlog_tab" >&2
+    exit 1
+    ;;
+  esac
+  sleep 2
+  shot 02o6f-scrum-backlog
+  click_id board-tab-board
+  shows board-column-0-header card-CASE-1
 
   click_id project-MULTI
   click_id project-MULTI-board
