@@ -167,7 +167,12 @@ fn projects_rows_show_name_and_key_with_the_first_current(cx: &mut TestAppContex
     let mut ui = Ui::signed_in(cx);
     assert_eq!(
         ui.project_labels(),
-        ["Case Platform CASE", "Case Portal CASE1", "Operations OPS"]
+        [
+            "Case Platform CASE",
+            "Case Portal CASE1",
+            "Operations OPS",
+            "Squad Delivery MULTI"
+        ]
     );
     assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS", "MULTI"]);
     assert_eq!(ui.current_projects(), ["CASE"]);
@@ -398,7 +403,8 @@ fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_proje
             "project-CASE-epics",
             "project-CASE-board",
             "project-CASE1",
-            "project-OPS"
+            "project-OPS",
+            "project-MULTI"
         ]
     );
     for (id, _) in &nodes {
@@ -595,11 +601,13 @@ fn projects_a_switch_sends_no_write_and_leaves_the_token_where_it_was(cx: &mut T
 fn projects_rows_and_try_again_carry_a_role_a_label_and_an_id(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     let rows = ui.project_rows();
-    assert_eq!(rows.len(), 3);
-    for (node, label) in
-        rows.iter()
-            .zip(["Case Platform CASE", "Case Portal CASE1", "Operations OPS"])
-    {
+    assert_eq!(rows.len(), 4);
+    for (node, label) in rows.iter().zip([
+        "Case Platform CASE",
+        "Case Portal CASE1",
+        "Operations OPS",
+        "Squad Delivery MULTI",
+    ]) {
         assert_eq!(node.label, label);
         assert!(node.id.starts_with("project-"));
     }
