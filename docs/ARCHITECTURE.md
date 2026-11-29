@@ -356,9 +356,13 @@ The sprint joins that line during a first load only when the project has several
 An answer for a board the manager switched away from fills that board's kept result without a change on screen, and its error is dropped.
 Leaving the Board view or the project drops every later answer.
 The core holds the picker's open state and focused row, and the app sends `BoardIntent` messages and draws the snapshot.
+The open list holds the keyboard: no unmodified key reaches the screen behind it.
+A click outside the list leaves focus on the picker unless it lands on another control.
+When a new list drops the focused row, focus moves to the row of the shown board.
 Choosing another board saves it under `boards` in the config file, one board id per project key.
 The runner numbers each save and skips one older than the last written.
 The app draws each column with its own scroll and draws every card.
+`BoardView::drawn` names the project and board on screen, and a change of either starts the columns unscrolled.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
 
