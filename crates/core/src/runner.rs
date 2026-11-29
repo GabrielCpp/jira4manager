@@ -164,6 +164,20 @@ impl ConfigWrites {
     }
 }
 
+fn write_in_order(
+    writes: &Mutex<ConfigWrites>,
+    store: &dyn ConfigStore,
+    serial: u64,
+    config: &Config,
+) -> Result<(), ConfigError> {
+    let mut writes = writes.lock().unwrap_or_else(PoisonError::into_inner);
+    if writes.admit(serial) {
+        store.save(config)
+    } else {
+        Ok(())
+    }
+}
+
 pub struct Core;
 
 impl Core {
@@ -1042,12 +1056,7 @@ impl Executor {
         let store = Arc::clone(&self.ports.config);
         let writes = Arc::clone(&self.config_writes);
         let saved = tokio::task::spawn_blocking(move || {
-            let mut writes = writes.lock().unwrap_or_else(PoisonError::into_inner);
-            if writes.admit(serial) {
-                store.save(&config)
-            } else {
-                Ok(())
-            }
+            write_in_order(&writes, store.as_ref(), serial, &config)
         })
         .await;
         if let Ok(Err(error)) = saved {
@@ -1480,9 +1489,62 @@ fn token_page(mut page: SearchPage) -> (Vec<IssueRow>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use super::{Backoff, ConfigWrites, growing_wait, jitter};
+    use super::{Backoff, ConfigWrites, growing_wait, jitter, write_in_order};
+    use crate::ports::{Config, ConfigError, ConfigStore};
+    use crate::test_support::MemoryConfig;
+
+    fn choosing(board: u64) -> Config {
+        Config {
+            site: String::new(),
+            email: String::new(),
+            last_project: None,
+            last_view: None,
+            boards: BTreeMap::from([("MULTI".to_owned(), board)]),
+        }
+    }
+
+    #[derive(Default)]
+    struct OrderProbe {
+        writes: Mutex<ConfigWrites>,
+        left_open: AtomicBool,
+    }
+
+    impl ConfigStore for OrderProbe {
+        fn load(&self) -> Result<Option<Config>, ConfigError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &Config) -> Result<(), ConfigError> {
+            let open = self.writes.try_lock().is_ok();
+            self.left_open.store(open, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_older_choice_that_reaches_the_file_late_leaves_the_newer_one() {
+        let writes = Mutex::new(ConfigWrites::default());
+        let file = MemoryConfig::new();
+
+        write_in_order(&writes, &file, 2, &choosing(6)).unwrap();
+        write_in_order(&writes, &file, 1, &choosing(5)).unwrap();
+
+        assert_eq!(file.current(), Some(choosing(6)));
+    }
+
+    #[test]
+    fn no_other_config_write_can_start_while_one_is_being_written() {
+        let probe = OrderProbe::default();
+
+        write_in_order(&probe.writes, &probe, 1, &choosing(5)).unwrap();
+
+        assert!(!probe.left_open.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn a_save_that_arrives_after_a_newer_one_is_not_written() {
