@@ -21,6 +21,11 @@ fn is_done(row: &IssueRow) -> bool {
     Category::of(&row.fields.status) == Category::Done
 }
 
+fn one_line(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SprintHead {
     pub id: u64,
@@ -40,7 +45,7 @@ impl SprintHead {
             active: sprint.state == ACTIVE,
             start: sprint.start_date.clone(),
             end: sprint.end_date.clone(),
-            goal: sprint.goal.clone().filter(|goal| !goal.trim().is_empty()),
+            goal: sprint.goal.as_deref().and_then(one_line),
         }
     }
 }
@@ -326,6 +331,10 @@ mod tests {
             (Some(""), None),
             (Some("  \n"), None),
             (Some("Intake v2"), Some("Intake v2")),
+            (
+                Some(" Intake v2\non staging\r\n\n\tnow "),
+                Some("Intake v2 on staging now"),
+            ),
         ] {
             let listed = Sprint {
                 goal: goal.map(str::to_owned),
