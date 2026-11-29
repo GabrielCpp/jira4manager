@@ -378,6 +378,65 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     assert_tabs_stand_under_the_header(&mut ui, tabs, "board");
 }
 
+fn assert_head_holds_its_parts(ui: &mut Ui<'_>, head: &str, dates: gpui::Pixels) {
+    let area = ui.bounds("backlog-sections");
+    let drawn = ui.bounds(head);
+    assert!(drawn.right() <= area.right(), "{drawn:?} {area:?}");
+    assert_eq!(ui.bounds(&format!("{head}-dates")).size.width, dates);
+    for part in [
+        "name",
+        "state",
+        "dates",
+        "count-todo",
+        "count-progress",
+        "count-done",
+        "count",
+    ] {
+        let part = ui.bounds(&format!("{head}-{part}"));
+        assert!(
+            part.size.width > gpui::px(0.)
+                && part.left() >= drawn.left()
+                && part.right() <= drawn.right()
+                && part.bottom() <= drawn.bottom(),
+            "{part:?} {drawn:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_narrow_section_header_keeps_its_dates_and_counts(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let goal = "Move every intake form, its audit trail and the reassignment queue to staging";
+    goal_sprint(&fake, 14, Some(goal));
+    let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
+    ui.resize(1600., 800.);
+    let dates = ui.bounds("backlog-sprint-14-dates").size.width;
+
+    ui.resize(1100., 720.);
+    assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+    ui.pointer_click_id(&row_of(&mix.keys[1]));
+    assert_issue_pane(&mut ui, &mix.keys[1]);
+
+    assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+}
+
+#[gpui::test]
+fn a_long_sprint_name_is_cut_inside_its_header(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    fake.with_world(|world| {
+        world.sprint_mut(14).unwrap().name = "Intake and audit hardening ".repeat(6);
+    });
+    let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
+    ui.resize(1600., 800.);
+    let dates = ui.bounds("backlog-sprint-14-dates").size.width;
+
+    ui.resize(1100., 800.);
+    ui.pointer_click_id(&row_of(&mix.keys[1]));
+    assert_issue_pane(&mut ui, &mix.keys[1]);
+
+    assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+}
+
 #[gpui::test]
 fn a_row_shows_its_fields_and_draws_nothing_for_an_absent_part(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
