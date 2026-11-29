@@ -11,6 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::detail_pane::browser_button;
+use crate::views::drawn_page::DrawnPage;
 use crate::views::issue_groups::{ChipFit, epic_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
@@ -26,7 +27,7 @@ const CARD_PREFIX: &str = "card-";
 pub struct BoardScroll {
     across: ScrollHandle,
     columns: Vec<ScrollHandle>,
-    drawn: Option<(String, Option<u64>)>,
+    page: DrawnPage,
     revealed: Option<Revealed>,
 }
 
@@ -40,12 +41,9 @@ struct Revealed {
 impl BoardScroll {
     pub fn apply(&mut self, after: Option<&MainView>) {
         let board = after.and_then(|main| main.board.as_ref());
-        let drawn = board
-            .map(BoardView::drawn)
-            .map(|(project, board)| (project.to_owned(), board));
-        if drawn != self.drawn {
+        if let Some(page) = self.page.turned_to(board) {
             *self = Self {
-                drawn,
+                page,
                 ..Self::default()
             };
         }

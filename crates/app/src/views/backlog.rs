@@ -14,6 +14,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::detail_pane::browser_button;
+use crate::views::drawn_page::DrawnPage;
 use crate::views::issue_groups::{LabelChips, RowControls, category_icon, issue_row};
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
@@ -77,19 +78,16 @@ fn items(sections: &[SectionView]) -> Vec<Item<'_>> {
 #[derive(Default)]
 pub struct BacklogScroll {
     sections: ScrollHandle,
-    drawn: Option<(String, Option<u64>)>,
+    page: DrawnPage,
     revealed: Option<(String, usize)>,
 }
 
 impl BacklogScroll {
     pub fn apply(&mut self, after: Option<&MainView>) {
-        let drawn = after
-            .and_then(|main| main.backlog.as_ref())
-            .map(BacklogView::drawn)
-            .map(|(project, board)| (project.to_owned(), board));
-        if drawn != self.drawn {
+        let backlog = after.and_then(|main| main.backlog.as_ref());
+        if let Some(page) = self.page.turned_to(backlog) {
             *self = Self {
-                drawn,
+                page,
                 ..Self::default()
             };
         }
