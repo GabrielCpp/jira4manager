@@ -190,10 +190,14 @@ pub(super) fn loaded(
     let board = match &result {
         Ok(answer) => answer.line().map(|line| line.id),
         Err(_) => held.and_then(|load| {
-            load.loads
+            let asked: Vec<u64> = load
+                .loads
                 .iter()
-                .find(|(_, asked)| **asked == generation)
+                .filter(|(_, asked)| **asked == generation)
                 .map(|(board, _)| *board)
+                .collect();
+            assert!(asked.len() <= 1, "name the failed board: {asked:?}");
+            asked.first().copied()
         }),
     };
     if let Ok(answer) = &result
@@ -564,7 +568,7 @@ fn a_failed_refresh_keeps_each_kind_of_result_and_its_board_line() {
 
         listed(&mut model, "A", generation, line(7, BoardKind::Kanban));
         assert_eq!((content(&model), header_line(&model)), before, "{kept:?}");
-        loaded(&mut model, "A", generation, Err(server_error()));
+        answer_of(&mut model, "A", generation, Some(7), Err(server_error()));
 
         assert_eq!((content(&model), header_line(&model)), before, "{kept:?}");
         assert_eq!(board(&model).banner, Some(failure_line(503)));
