@@ -4,7 +4,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::a11y::Node;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
-    MultiMix, board_unreadable, multi_mix, multi_no_sprint, set_boards,
+    add_namesake_flow_board, board_unreadable, multi_no_sprint, set_boards, squad_world,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::board::{
@@ -29,12 +29,6 @@ const LITE_LINE: &str = "Jira board MULTI lite \u{b7} Kanban";
 const MULTI_URL: &str = "https://acme-labs.atlassian.net/browse/MULTI";
 const NOT_FOUND: &str = "Jira answered with 404 Not Found";
 const LONG_NAME: &str = "Digital platform engineering and delivery for the whole programme";
-
-fn squad() -> (FakeJira, MultiMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = multi_mix(&fake);
-    (fake, mix)
-}
 
 fn on_multi<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     signed_in_to_board(cx, fake, "MULTI")
@@ -67,20 +61,16 @@ fn options(ui: &mut Ui<'_>) -> Vec<Node> {
         .collect()
 }
 
-fn columns_of(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    headers(expected)
-}
-
 fn scrum_columns() -> Vec<(String, String)> {
-    columns_of(&[("To Do", "1"), ("In Progress", "1"), ("Done", "1")])
+    headers(&[("To Do", "1"), ("In Progress", "1"), ("Done", "1")])
 }
 
 fn flow_columns() -> Vec<(String, String)> {
-    columns_of(&[("Selected", "1"), ("Doing", "2"), ("Shipped", "1")])
+    headers(&[("Selected", "1"), ("Doing", "2"), ("Shipped", "1")])
 }
 
 fn lite_columns() -> Vec<(String, String)> {
-    columns_of(&[("Queue", "2"), ("Closed", "1")])
+    headers(&[("Queue", "2"), ("Closed", "1")])
 }
 
 fn assert_closed_on_line(ui: &mut Ui<'_>) {
@@ -109,7 +99,7 @@ fn a_one_board_project_draws_the_plain_line_and_no_picker(cx: &mut TestAppContex
 
 #[gpui::test]
 fn the_picker_shows_on_board_alone(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     assert_line(&mut ui, SCRUM_LINE);
 
@@ -126,7 +116,7 @@ fn the_picker_shows_on_board_alone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_picker_works_by_keyboard_alone(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     ui.tab_to(PICKER);
 
@@ -169,7 +159,7 @@ fn the_picker_works_by_keyboard_alone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_closes_the_list_before_the_open_pane(cx: &mut TestAppContext) {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let mut ui = on_multi(cx, &fake);
     ui.click(&card(&mix.ready));
     await_that(&mut ui, "the pane", |ui| ui.pane_key().is_some());
@@ -183,7 +173,7 @@ fn escape_closes_the_list_before_the_open_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pointer_opens_chooses_and_closes_the_list(cx: &mut TestAppContext) {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let mut ui = on_multi(cx, &fake);
 
     ui.pointer_click(PICKER);
@@ -217,7 +207,7 @@ fn a_pointer_opens_chooses_and_closes_the_list(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_holds_every_board_in_order_and_marks_the_shown_one(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     choose(&mut ui, FLOW);
 
@@ -250,20 +240,8 @@ fn the_list_holds_every_board_in_order_and_marks_the_shown_one(cx: &mut TestAppC
 
 #[gpui::test]
 fn the_picker_and_its_rows_have_roles_labels_and_unique_ids(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
-    let mut boards: Vec<BoardDef> = fake.with_world(|world| {
-        [4, 5, 6]
-            .into_iter()
-            .filter_map(|id| world.board_def(id))
-            .collect()
-    });
-    boards.push(BoardDef::new(
-        7,
-        "MULTI flow",
-        "kanban",
-        &[("Closed", &["Done"])],
-    ));
-    set_boards(&fake, "MULTI", boards);
+    let (fake, _) = squad_world();
+    add_namesake_flow_board(&fake);
     let mut ui = on_multi(cx, &fake);
 
     open_picker(&mut ui);
@@ -290,7 +268,7 @@ fn the_picker_and_its_rows_have_roles_labels_and_unique_ids(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_switch_replaces_the_columns_cards_and_header(cx: &mut TestAppContext) {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let mut ui = on_multi(cx, &fake);
     assert_eq!(column_headers(&mut ui), scrum_columns());
 
@@ -314,7 +292,7 @@ fn a_switch_replaces_the_columns_cards_and_header(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn each_pick_keeps_the_manager_on_board(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
 
     for option in [FLOW, LITE, SCRUM] {
@@ -327,7 +305,7 @@ fn each_pick_keeps_the_manager_on_board(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_scrum_board_with_no_sprint_says_so_and_names_no_sprint(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     choose(&mut ui, FLOW);
     multi_no_sprint(&fake);
@@ -347,7 +325,7 @@ fn a_scrum_board_with_no_sprint_says_so_and_names_no_sprint(cx: &mut TestAppCont
 
 #[gpui::test]
 fn the_first_load_of_a_picked_board_shows_the_skeleton_then_the_board(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     open_picker(&mut ui);
     let held = fake.hold_on(Call::BoardConfiguration, "5");
@@ -371,7 +349,7 @@ fn the_first_load_of_a_picked_board_shows_the_skeleton_then_the_board(cx: &mut T
 #[gpui::test]
 fn a_kept_board_shows_at_once_and_refreshes(cx: &mut TestAppContext) {
     for succeeds in [true, false] {
-        let (fake, mix) = squad();
+        let (fake, mix) = squad_world();
         let mut ui = on_multi(cx, &fake);
         choose(&mut ui, FLOW);
         choose(&mut ui, SCRUM);
@@ -406,7 +384,7 @@ fn a_kept_board_shows_at_once_and_refreshes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_third_pick_draws_while_the_second_still_loads(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     let held = fake.hold_on(Call::BoardConfiguration, "5");
     choose_held(&mut ui, FLOW);
@@ -425,7 +403,7 @@ fn a_third_pick_draws_while_the_second_still_loads(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_failed_board_keeps_the_picker_and_try_again_reads_it_again(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     board_unreadable(&fake, "MULTI lite", true).unwrap();
     let mut ui = on_multi(cx, &fake);
     choose(&mut ui, LITE);
@@ -451,7 +429,7 @@ fn a_failed_board_keeps_the_picker_and_try_again_reads_it_again(cx: &mut TestApp
 
 #[gpui::test]
 fn try_again_over_a_kept_board_keeps_it_drawn(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
     choose(&mut ui, FLOW);
     fake.refuse_next(Call::BoardIssues, 500);
@@ -473,7 +451,7 @@ fn try_again_over_a_kept_board_keeps_it_drawn(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pick_over_a_failure_removes_it_in_the_next_frame(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     board_unreadable(&fake, "MULTI lite", true).unwrap();
     let mut ui = on_multi(cx, &fake);
     choose(&mut ui, LITE);
@@ -495,7 +473,7 @@ fn a_pick_over_a_failure_removes_it_in_the_next_frame(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_switch_closes_the_pane_and_switching_back_opens_none(cx: &mut TestAppContext) {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let mut ui = on_multi(cx, &fake);
     ui.click(&card(&mix.ready));
     await_that(&mut ui, "the pane", |ui| ui.pane_key().is_some());
@@ -511,7 +489,7 @@ fn a_switch_closes_the_pane_and_switching_back_opens_none(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_narrow_header_keeps_the_picker_and_its_sprint_before_refresh(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
 
     ui.resize(640., 720.);
@@ -531,7 +509,7 @@ fn a_narrow_header_keeps_the_picker_and_its_sprint_before_refresh(cx: &mut TestA
 
 #[gpui::test]
 fn a_narrow_header_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let columns: &[(&str, &[&str])] = &[("To Do", &["To Do"])];
     set_boards(
         &fake,
@@ -578,7 +556,7 @@ fn a_narrow_header_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppC
 
 #[gpui::test]
 fn the_open_list_leaves_the_picker_line_in_view(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
 
     open_picker(&mut ui);
@@ -590,7 +568,7 @@ fn the_open_list_leaves_the_picker_line_in_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_project_with_no_board_shows_no_picker(cx: &mut TestAppContext) {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     set_boards(&fake, "MULTI", Vec::new());
 
     let mut ui = on_multi(cx, &fake);

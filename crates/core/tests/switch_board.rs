@@ -15,9 +15,10 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Config, Intent, View};
 use jira_api::fake::scenarios::{
-    MultiMix, board_list_fails, board_unreadable, multi_mix, set_boards,
+    add_namesake_flow_board, board_list_fails, board_unreadable, listed_boards, set_boards,
+    squad_world,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira, Recorded};
+use jira_api::fake::{Call, FakeJira, Recorded};
 use support::{
     captured_log, choose_type, count, message_text, pick_value, rate_limited, row_keys,
     select_project, toolbar_view,
@@ -29,12 +30,6 @@ const LITE: &str = "MULTI lite";
 const SCRUM_LINE: &str = "Jira board MULTI scrum \u{b7} Scrum";
 const FLOW_LINE: &str = "Jira board MULTI flow \u{b7} Kanban";
 const LITE_LINE: &str = "Jira board MULTI lite \u{b7} Kanban";
-
-fn squad() -> (FakeJira, MultiMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = multi_mix(&fake);
-    (fake, mix)
-}
 
 fn remembering(boards: &[(&str, u64)]) -> Config {
     Config {
@@ -141,7 +136,7 @@ fn a_sign_in_writes_no_remembered_board() {
 
 #[test]
 fn the_picker_names_the_scrum_board_before_the_sprint_and_adds_it_before_the_cards() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_ready(&fake, "MULTI");
     let sprints = fake.hold_on(Call::Sprints, "4");
     let issues = fake.hold(Call::SprintIssues);
@@ -164,7 +159,7 @@ fn the_picker_names_the_scrum_board_before_the_sprint_and_adds_it_before_the_car
 
 #[test]
 fn choosing_the_current_board_sends_no_request_and_stores_nothing() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     fake.clear_requests();
     let saves = harness.config.saves().len();
@@ -181,15 +176,8 @@ fn choosing_the_current_board_sends_no_request_and_stores_nothing() {
 
 #[test]
 fn a_board_list_over_several_pages_lists_each_board_once_in_order() {
-    let (fake, _) = squad();
-    let mut boards: Vec<BoardDef> = fake.with_world(|world| {
-        [4, 5, 6]
-            .into_iter()
-            .filter_map(|id| world.board_def(id))
-            .collect()
-    });
-    boards.push(BoardDef::new(7, FLOW, "kanban", &[("Closed", &["Done"])]));
-    set_boards(&fake, "MULTI", boards);
+    let (fake, _) = squad_world();
+    add_namesake_flow_board(&fake);
     fake.with_world(|world| world.page_boards(1));
 
     let harness = board_open(&fake, "MULTI");
@@ -220,7 +208,7 @@ fn a_board_list_over_several_pages_lists_each_board_once_in_order() {
 
 #[test]
 fn a_switch_reads_the_chosen_board_alone_and_writes_nothing_to_jira() {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let harness = board_open(&fake, "MULTI");
     fake.clear_requests();
 
@@ -258,7 +246,7 @@ fn a_switch_reads_the_chosen_board_alone_and_writes_nothing_to_jira() {
 
 #[test]
 fn a_left_boards_late_success_never_reaches_the_screen_and_is_kept() {
-    let (fake, mix) = squad();
+    let (fake, mix) = squad_world();
     let harness = board_open(&fake, "MULTI");
     let held = fake.hold_on(Call::BoardConfiguration, "5");
     choose(&harness, FLOW);
@@ -278,7 +266,7 @@ fn a_left_boards_late_success_never_reaches_the_screen_and_is_kept() {
 
 #[test]
 fn a_left_boards_late_failure_shows_nowhere_and_keeps_nothing() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     fake.refuse_next_on(Call::BoardConfiguration, "5", 500);
     let held = fake.hold_on(Call::BoardConfiguration, "5");
@@ -298,7 +286,7 @@ fn a_left_boards_late_failure_shows_nowhere_and_keeps_nothing() {
 
 #[test]
 fn a_failed_board_list_shows_no_picker_until_try_again_reads_it() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     board_list_fails(&fake, "MULTI", true);
     let harness = board_failing_open(&fake, on_multi(&[("MULTI", 5)]));
 
@@ -331,7 +319,7 @@ fn a_failed_board_list_shows_no_picker_until_try_again_reads_it() {
 
 #[test]
 fn a_relaunch_opens_the_last_chosen_board_even_when_it_failed() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     pick_and_load(&harness, FLOW);
     board_unreadable(&fake, LITE, true).unwrap();
@@ -360,7 +348,7 @@ fn a_relaunch_opens_the_last_chosen_board_even_when_it_failed() {
 
 #[test]
 fn three_quick_picks_leave_the_last_one_in_the_file() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     let snapshot = harness.snapshot();
 
@@ -378,7 +366,7 @@ fn three_quick_picks_leave_the_last_one_in_the_file() {
 
 #[test]
 fn a_project_with_no_choice_opens_the_first_board_and_stores_none() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
 
     let harness = board_failing_open(&fake, on_multi(&[]));
 
@@ -391,7 +379,7 @@ fn a_project_with_no_choice_opens_the_first_board_and_stores_none() {
 
 #[test]
 fn a_stale_remembered_board_opens_the_first_one_quietly_until_a_pick() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
 
     let harness = board_failing_open(&fake, on_multi(&[("MULTI", 999)]));
 
@@ -413,7 +401,7 @@ fn a_stale_remembered_board_opens_the_first_one_quietly_until_a_pick() {
 
 #[test]
 fn each_project_keeps_its_own_choice() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     pick_and_load(&harness, FLOW);
     select_project(&harness, "CASE");
@@ -441,7 +429,7 @@ fn each_project_keeps_its_own_choice() {
 #[test]
 fn a_rate_limited_switch_read_is_tried_four_times_at_most() {
     for refusals in [1, 4] {
-        let (fake, mix) = squad();
+        let (fake, mix) = squad_world();
         let harness = board_open(&fake, "MULTI");
         fake.clear_requests();
         for _ in 0..refusals {
@@ -502,7 +490,7 @@ fn a_one_board_project_sends_the_reads_it_sent_before() {
 
 #[test]
 fn a_switch_leaves_the_issues_filters_and_rows_alone() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_ready(&fake, "MULTI");
     choose_type(&harness, "Task");
     pick_value(&harness, Pill::Status, "In Progress");
@@ -522,7 +510,7 @@ fn a_switch_leaves_the_issues_filters_and_rows_alone() {
 #[test]
 fn a_refused_config_write_keeps_the_choice_for_the_session_and_logs_it() {
     let log = captured_log();
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = CoreHarness::builder()
         .jira(fake.clone())
         .config(on_multi(&[]))
@@ -550,16 +538,10 @@ fn a_refused_config_write_keeps_the_choice_for_the_session_and_logs_it() {
 
 #[test]
 fn a_refresh_that_lost_the_shown_board_keeps_it_until_the_first_one_answers() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     pick_and_load(&harness, FLOW);
-    let kept: Vec<BoardDef> = fake.with_world(|world| {
-        [4, 6]
-            .into_iter()
-            .filter_map(|id| world.board_def(id))
-            .collect()
-    });
-    set_boards(&fake, "MULTI", kept);
+    set_boards(&fake, "MULTI", listed_boards(&fake, &[4, 6]));
     let held = fake.hold_on(Call::BoardConfiguration, "4");
 
     harness.send(Intent::Refresh);
@@ -579,7 +561,7 @@ fn a_refresh_that_lost_the_shown_board_keeps_it_until_the_first_one_answers() {
 
 #[test]
 fn a_revoked_token_on_a_left_boards_load_returns_to_sign_in() {
-    let (fake, _) = squad();
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     let held = fake.hold_on(Call::BoardConfiguration, "5");
     choose(&harness, FLOW);

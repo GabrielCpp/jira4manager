@@ -262,6 +262,29 @@ pub struct MultiMix {
 }
 
 #[must_use]
+pub fn squad_world() -> (FakeJira, MultiMix) {
+    let fake = FakeJira::mockup_world();
+    let mix = multi_mix(&fake);
+    (fake, mix)
+}
+
+#[must_use]
+pub fn listed_boards(fake: &FakeJira, ids: &[u32]) -> Vec<BoardDef> {
+    fake.with_world(|world| ids.iter().filter_map(|id| world.board_def(*id)).collect())
+}
+
+pub fn add_namesake_flow_board(fake: &FakeJira) {
+    let mut boards = listed_boards(fake, &[4, 5, 6]);
+    boards.push(BoardDef::new(
+        7,
+        "MULTI flow",
+        "kanban",
+        &[("Closed", &["Done"])],
+    ));
+    set_boards(fake, "MULTI", boards);
+}
+
+#[must_use]
 pub fn multi_mix(fake: &FakeJira) -> MultiMix {
     let task = |summary: &str, status: &str| add_issue(fake, "MULTI", "Task", summary, status);
     let mix = MultiMix {
