@@ -32,8 +32,8 @@ use j4m_app::widgets::{
     danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
 };
 use j4m_core::snapshot::{
-    ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView, MainView, PaneBody,
-    PickerView, Screen, Tab, ViewKind,
+    BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
+    MainView, PaneBody, PickerView, Screen, SectionKey, Tab, ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 108] = [
+const STATES: [&str; 113] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -154,6 +154,11 @@ const STATES: [&str; 108] = [
     "board-picker-closed",
     "board-picker-open",
     "board-picker-narrow",
+    "backlog-sections",
+    "backlog-collapsed",
+    "backlog-skeleton",
+    "backlog-failed",
+    "backlog-refresh-failed",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -1013,6 +1018,37 @@ fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
+    rig.handle.send(Intent::SelectProject {
+        key: "CASE".to_owned(),
+    });
+    rig.quiet();
+    rig.handle.send(Intent::ShowView {
+        view: ViewKind::Board,
+    });
+    rig.quiet();
+    if state == "backlog-failed" {
+        rig.jira.refuse_next(Call::BoardBacklog, 500);
+    }
+    let loading = (state == "backlog-skeleton").then(|| rig.hold(Call::BoardBacklog));
+    rig.handle.send(Intent::Board(BoardIntent::ShowTab {
+        tab: BoardTab::Backlog,
+    }));
+    rig.quiet();
+    if state == "backlog-collapsed" {
+        rig.handle.send(Intent::Board(BoardIntent::ToggleSection {
+            section: SectionKey::Sprint(14),
+        }));
+        rig.quiet();
+    }
+    if state == "backlog-refresh-failed" {
+        rig.jira.refuse_next(Call::BoardBacklog, 500);
+        rig.handle.send(Intent::Refresh);
+        rig.quiet();
+    }
+    loading
+}
+
 fn shows_epics(state: &str) -> bool {
     state.starts_with("epic")
         || state.starts_with("child-dialog")
@@ -1041,6 +1077,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("board-") {
         return show_board(rig, state);
+    }
+    if state.starts_with("backlog-") {
+        return show_backlog(rig, state);
     }
     if NAV_STATES.contains(&state)
         || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
@@ -1194,6 +1233,9 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         "properties-revealed" => bug_with_root_cause(&fake),
         epics if shows_epics(epics) => epic_world(&fake, epics),
         board if board.starts_with("board-") => board_world(&fake, board),
+        backlog if backlog.starts_with("backlog-") => {
+            let _ = scenarios::backlog_mix(&fake);
+        }
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
@@ -1748,6 +1790,51 @@ fn board_text_meets_wcag_aa_in_both_themes() {
             ),
             (
                 "board failure status line",
+                theme.muted_foreground,
+                theme.background,
+            ),
+        ];
+        at_least(4.5, pairs).collect()
+    });
+}
+
+#[test]
+fn backlog_text_meets_the_contrast_floors_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let pairs = vec![
+            (
+                "backlog sprint name, category counts and marks, and tab labels",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "backlog sprint dates, goal, subtitle and issue count",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "backlog sprint state and row labels",
+                theme.foreground,
+                theme.muted,
+            ),
+            (
+                "backlog done mark",
+                theme.background,
+                theme.muted_foreground,
+            ),
+            (
+                "backlog empty line, cap line and Jira note",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "backlog failure message",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "backlog failure status line",
                 theme.muted_foreground,
                 theme.background,
             ),
