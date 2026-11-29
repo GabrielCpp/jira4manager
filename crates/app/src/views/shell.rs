@@ -12,15 +12,16 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead, ListView, MainView,
-    MessageKind, NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView, Pill, PillList,
-    ProjectsView, Screen, Tab, TitleControl, ViewKind,
+    BoardPickerView, ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead,
+    ListView, MainView, MessageKind, NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView,
+    Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::board::BoardScroll;
+use crate::views::board_picker::{self, PickerControls};
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::CountTip;
 use crate::views::create_dialog::{self, DialogControls};
@@ -52,6 +53,7 @@ const LIST_MIN_WIDTH: f32 = 360.;
 const OPEN_LIST_WIDTH: f32 = 560.;
 const FULL_ROWS_WIDTH: f32 = 620.;
 const FULL_EPIC_ROWS_WIDTH: f32 = 700.;
+const PICKER_MARGIN: f32 = 96.;
 const TOAST_BOTTOM: f32 = 18.;
 const TOAST_PRIORITY: usize = 3;
 
@@ -73,6 +75,7 @@ pub struct Shell {
     create_focus: FocusHandle,
     create_inputs: CreateInputs,
     pill_scroll: HighlightScroll,
+    picker_scroll: HighlightScroll,
     pane_reveal: Reveal,
     revealed: Option<String>,
     title: InlineInput<u64>,
@@ -176,6 +179,7 @@ impl Shell {
             create_focus: cx.focus_handle(),
             create_inputs,
             pill_scroll: HighlightScroll::default(),
+            picker_scroll: HighlightScroll::default(),
             pane_reveal: Reveal::default(),
             revealed: None,
             title: InlineInput::new(title),
@@ -722,6 +726,16 @@ impl Shell {
             || self.list_focus.is_focused(window)
     }
 
+    fn picker(&self) -> Option<&BoardPickerView> {
+        main_of(&self.snapshot)?
+            .header
+            .as_ref()?
+            .board_line
+            .as_ref()?
+            .picker
+            .as_ref()
+    }
+
     fn open_list(&self) -> Option<(Pill, &PillList)> {
         self.filters()?
             .pills
@@ -753,7 +767,9 @@ impl Shell {
         let property = option_list::highlight(property_controls::open_list(self.pane()));
         let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
         let attach = option_list::highlight(attach_picker::open_list(self.pane()));
+        let picked = self.picker().and_then(board_picker::focused_row);
         let moved = [
+            self.picker_scroll.follow(picked),
             self.pill_scroll.follow(value),
             self.attach.scroll.follow(attach),
             self.properties.list_scroll.follow(property),
@@ -768,7 +784,9 @@ impl Shell {
         self.open_list().is_some()
             || self.pane_list().is_some()
             || self.create_list_field().is_some()
+            || self.picker().is_some_and(|picker| picker.open)
             || [
+                &self.picker_scroll,
                 &self.pill_scroll,
                 &self.attach.scroll,
                 &self.properties.list_scroll,
@@ -889,7 +907,7 @@ impl Shell {
             return;
         };
         let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
-        let id = value_pills::target_id(target, pills);
+        let id = value_pills::target_id(target, pills, self.picker());
         if !a11y::focus(&id, window, cx) {
             window.focus(&self.list_focus, cx);
         }
@@ -1290,6 +1308,13 @@ impl Shell {
                 narrow,
                 main.epics.as_ref().map(|epics| epics.new_epic),
                 &self.handle,
+                PickerControls {
+                    pending: &self.pending_focus,
+                    scroll: &self.picker_scroll.handle,
+                    press: &self.label_press,
+                    max_height: (window.viewport_size().height - px(PICKER_MARGIN)).max(px(0.)),
+                    text: window.text_system(),
+                },
                 cx,
             ))
             .child(

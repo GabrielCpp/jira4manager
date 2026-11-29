@@ -19,8 +19,8 @@ use gpui_component::Root;
 use gpui_component::input::InputState;
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use image::RgbaImage;
+use j4m_app::app::init;
 use j4m_app::assets::AppAssets;
-use j4m_app::theme::init;
 use j4m_app::views::attach_picker::{ATTACH_ACTIONS, ATTACH_PREFIX};
 use j4m_app::views::create_fields::{LIST_ACTIONS as CREATE_ACTIONS, LIST_PREFIX as CREATE_PREFIX};
 use j4m_app::views::description::palette;
@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 105] = [
+const STATES: [&str; 108] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -151,6 +151,9 @@ const STATES: [&str; 105] = [
     "board-failed",
     "board-refresh-failed",
     "board-refreshing",
+    "board-picker-closed",
+    "board-picker-open",
+    "board-picker-narrow",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -292,6 +295,45 @@ fn tab_to(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, target: &s
         }
     }
     panic!("tab never reached {target}");
+}
+
+fn press_key(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.update_window(window, |_, window, app| {
+        let down = gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        window.dispatch_event(gpui::PlatformInput::KeyDown(down), app);
+        let up = gpui::KeyUpEvent {
+            keystroke: keystroke.clone(),
+        };
+        window.dispatch_event(gpui::PlatformInput::KeyUp(up), app);
+    })
+    .unwrap();
+    draw(cx, window);
+}
+
+fn open_picker_on_the_second_row(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    rig: &support::Rig,
+) {
+    tab_to(cx, window, "board-picker");
+    press_key(cx, window, "enter");
+    rig.quiet();
+    draw(cx, window);
+    press_key(cx, window, "down");
+    rig.quiet();
+    draw(cx, window);
+    let id = window.window_id();
+    let row = j4m_app::a11y::query::find(id, "board-option-5").and_then(|node| node.focus);
+    let focused = row.is_some_and(|handle| {
+        cx.update_window(window, |_, window, _| handle.is_focused(window))
+            .unwrap()
+    });
+    assert!(focused, "the second board row never took the focus");
 }
 
 fn wheel_to_the_end(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
@@ -901,6 +943,7 @@ fn board_project(state: &str) -> &'static str {
     match state {
         "board-capped" => "OPS",
         "board-sprint" | "board-sprint-empty" | "board-no-sprint" => "CASE",
+        picker if picker.starts_with("board-picker-") => "MULTI",
         _ => "CASE1",
     }
 }
@@ -917,6 +960,9 @@ fn board_world(fake: &FakeJira, state: &str) {
         }
         "board-no-sprint" => scenarios::set_sprint(fake, 14, "closed", None),
         "board-no-board" => set_boards(fake, "CASE1", Vec::new()),
+        picker if picker.starts_with("board-picker-") => {
+            let _ = scenarios::multi_mix(fake);
+        }
         _ => scenarios::board_rank(fake),
     }
     if !matches!(state, "board-cards" | "board-card-focused") {
@@ -1122,6 +1168,7 @@ fn window_size(state: &str) -> (f32, f32) {
     let width = match state {
         "pane-narrow-back" => 700.0,
         "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
+        "board-picker-narrow" => 640.0,
         _ => 1100.0,
     };
     let height = if state == "epic-properties-revealed" {
@@ -1182,6 +1229,10 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     }
     if state == "filter-tooltip" {
         focus_count(&mut cx, window.into());
+    }
+    if state == "board-picker-open" {
+        draw(&mut cx, window.into());
+        open_picker_on_the_second_row(&mut cx, window.into(), &rig);
     }
     if let Some(keys) = &keys {
         draw(&mut cx, window.into());
@@ -1623,6 +1674,46 @@ fn list_state_pairs(app: &gpui::App) -> Vec<TextPair> {
 #[test]
 fn list_state_text_meets_wcag_aa_in_both_themes() {
     assert_contrast_floors(|app| at_least(4.5, list_state_pairs(app)).collect());
+}
+
+#[test]
+fn board_picker_text_marks_and_rings_meet_the_contrast_floors_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let text = vec![
+            (
+                "closed picker label",
+                quiet_text(true, app),
+                theme.background,
+            ),
+            ("hovered picker label", quiet_text(true, app), theme.accent),
+            (
+                "board row and its current mark",
+                theme.popover_foreground,
+                theme.popover,
+            ),
+            (
+                "board row and its current mark on the highlight",
+                theme.foreground,
+                theme.accent,
+            ),
+        ];
+        let marks = vec![
+            ("ring on the open list", ring_color(app), theme.popover),
+            ("ring on the header", ring_color(app), theme.background),
+            (
+                "highlight border on the list",
+                highlight_ring(app),
+                theme.popover,
+            ),
+            (
+                "highlight border on the highlight",
+                highlight_ring(app),
+                theme.accent,
+            ),
+        ];
+        at_least(4.5, text).chain(at_least(3.0, marks)).collect()
+    });
 }
 
 #[test]

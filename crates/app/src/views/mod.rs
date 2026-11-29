@@ -1,5 +1,6 @@
 pub mod attach_picker;
 pub mod board;
+pub mod board_picker;
 pub mod child_row;
 pub mod content_editor;
 pub mod count_tip;

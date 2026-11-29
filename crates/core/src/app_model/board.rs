@@ -456,7 +456,8 @@ impl AppModel {
             None => load.sprint.as_ref().filter(|_| several),
         };
         Some(BoardLineView {
-            board: copy::board_line(&line.name, line.kind == BoardKind::Scrum),
+            board: copy::board_name(&line.name),
+            kind: copy::board_kind(line.kind == BoardKind::Scrum),
             sprint: sprint
                 .map(|sprint| copy::sprint_suffix(&sprint.name, sprint.ends(self.now).as_deref())),
             picker: several.then(|| BoardPickerView {

@@ -243,7 +243,7 @@ impl Rig {
 
     pub fn open(self, cx: &mut TestAppContext) -> Ui<'_> {
         cx.executor().allow_parking();
-        cx.update(j4m_app::theme::init);
+        cx.update(j4m_app::app::init);
         let handle = Rc::clone(&self.handle);
         let opener = Arc::clone(&self.opener);
         let mut shell = None;

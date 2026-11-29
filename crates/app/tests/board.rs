@@ -172,7 +172,7 @@ fn a_failed_board_list_shows_no_line_and_no_way_to_the_browser(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn several_boards_name_the_first_in_a_plain_label_and_read_only_it(cx: &mut TestAppContext) {
+fn several_boards_open_the_first_in_a_picker_and_read_only_it(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     set_boards(
         &fake,
@@ -185,11 +185,11 @@ fn several_boards_name_the_first_in_a_plain_label_and_read_only_it(cx: &mut Test
 
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
-    let line = ui.node("board-line");
-    assert_eq!(line.label, "Jira board Team A \u{b7} Kanban");
-    assert_eq!(line.role, Role::Label);
-    assert!(line.handler.is_none(), "the board line can be pressed");
-    assert!(line.focus.is_none(), "the board line takes focus");
+    assert_eq!(
+        ui.label("board-picker"),
+        copy::board_picker_label("Jira board Team A \u{b7} Kanban")
+    );
+    none(ui.find("board-line"));
     assert_eq!(column_headers(&mut ui), headers(&[("Team A work", "1")]));
     assert_eq!(card_keys(&mut ui, 0), ["CASE1-1"]);
     none(

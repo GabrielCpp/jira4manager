@@ -7,12 +7,14 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
-use j4m_core::snapshot::{EpicGroup, LabelMode, Pill, PillFooter, PillList, PillView, ValueView};
+use j4m_core::snapshot::{
+    BoardPickerView, EpicGroup, LabelMode, Pill, PillFooter, PillList, PillView, ValueView,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
-use crate::views::send;
+use crate::views::{board_picker, send};
 use crate::widgets::{
     button, highlight_frame, list_moves, note, popover_panel, quiet_text, region, select_option,
     text_input, tick_glyph,
@@ -23,6 +25,8 @@ pub enum FocusTarget {
     Pill(Pill),
     Search(Pill),
     Highlighted(Pill),
+    BoardLine,
+    BoardFocused,
 }
 
 pub type Pending = Rc<Cell<Option<FocusTarget>>>;
@@ -82,8 +86,16 @@ pub fn value_id(pill: Pill, token: &str) -> String {
 }
 
 #[must_use]
-pub fn target_id(target: FocusTarget, pills: &[PillView]) -> String {
+pub fn target_id(
+    target: FocusTarget,
+    pills: &[PillView],
+    picker: Option<&BoardPickerView>,
+) -> String {
     match target {
+        FocusTarget::BoardLine => board_picker::PICKER_ID.to_owned(),
+        FocusTarget::BoardFocused => picker
+            .and_then(board_picker::focused_row)
+            .map_or_else(|| board_picker::PICKER_ID.to_owned(), |(id, _)| id),
         FocusTarget::Pill(pill) => pill_id(pill),
         FocusTarget::Search(pill) => search_id(pill),
         FocusTarget::Highlighted(pill) => pills

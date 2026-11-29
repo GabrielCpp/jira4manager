@@ -5,14 +5,15 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, Styled as _, div, px,
 };
-use gpui_component::ActiveTheme as _;
-use j4m_core::snapshot::{BoardLineView, HeaderView, NewEpic, ViewKind};
+use gpui_component::{ActiveTheme as _, h_flex};
+use j4m_core::snapshot::{BoardLineView, BoardPickerView, HeaderView, NewEpic, ViewKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::board_picker::{self, PickerControls};
 use crate::views::detail_pane::LEADING_SHRINK;
 use crate::views::sidebar::Chosen;
 use crate::views::{epics_list, issues_toolbar, send};
-use crate::widgets::{button, note, project_dot, region, region_of};
+use crate::widgets::{button, note, project_dot, quiet_text, region, region_of};
 use crate::{a11y, strings};
 
 pub const MENU_ID: &str = "sidebar-menu";
@@ -26,6 +27,50 @@ pub struct Menu {
     pub toggle: Chosen,
 }
 
+fn picker_line(
+    line: &BoardLineView,
+    picker: &BoardPickerView,
+    color: Hsla,
+    handle: &Rc<CoreHandle>,
+    controls: PickerControls,
+    cx: &App,
+) -> AnyElement {
+    let kept = |selector: &'static str, text: String| {
+        div()
+            .debug_selector(move || selector.to_owned())
+            .flex_none()
+            .whitespace_nowrap()
+            .child(text)
+    };
+    let name = div()
+        .debug_selector(|| "board-picker-name".to_owned())
+        .min_w_0()
+        .truncate()
+        .child(line.board.clone());
+    let tail: Vec<&str> = std::iter::once(line.kind.as_str())
+        .chain(line.sprint.as_deref())
+        .collect();
+    let floor = board_picker::floor_width(&tail, controls, cx);
+    let body = h_flex()
+        .min_w_0()
+        .text_color(color)
+        .child(name)
+        .child(kept("board-picker-kind", line.kind.clone()))
+        .children(
+            line.sprint
+                .clone()
+                .map(|sprint| kept("board-picker-sprint", sprint)),
+        );
+    div()
+        .flex()
+        .min_w(floor)
+        .flex_shrink(FIRST_TO_GIVE_WAY)
+        .child(board_picker::render(
+            line, picker, body, handle, controls, cx,
+        ))
+        .into_any_element()
+}
+
 fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElement> {
     let part = |element: Div| {
         element
@@ -34,8 +79,8 @@ fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElem
             .text_size(px(12.))
             .text_color(color)
     };
-    let name =
-        region_of(part(div()), "board-line", &line.text(), Role::Label).child(line.board.clone());
+    let name = region_of(part(div()), "board-line", &line.text(), Role::Label)
+        .child([line.board.as_str(), line.kind.as_str()].concat());
     let sprint = line.sprint.clone();
     let name = name.when(sprint.is_some(), |name| name.flex_shrink(FIRST_TO_GIVE_WAY));
     let sprint = sprint.map(|sprint| {
@@ -54,6 +99,7 @@ pub fn render(
     narrow: bool,
     new_epic: Option<NewEpic>,
     handle: &Rc<CoreHandle>,
+    controls: PickerControls,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("header");
@@ -81,10 +127,10 @@ pub fn render(
             )
         });
     if let Some(header) = header {
-        let sprint_shown = header
+        let line_holds = header
             .board_line
             .as_ref()
-            .is_some_and(|line| line.sprint.is_some());
+            .is_some_and(|line| line.sprint.is_some() || line.picker.is_some());
         let project = region(
             "header-project",
             &format!("{} {}", header.name, header.key),
@@ -94,7 +140,7 @@ pub fn render(
         .items_center()
         .gap_2()
         .min_w_0()
-        .when(sprint_shown, |project| {
+        .when(line_holds, |project| {
             project.overflow_hidden().flex_shrink(LEADING_SHRINK)
         })
         .font_weight(FontWeight::MEDIUM)
@@ -111,6 +157,15 @@ pub fn render(
                 .text_color(muted)
                 .child(header.key.clone()),
         );
+        let line = header.board_line.iter().flat_map(|line| {
+            line.picker.as_ref().map_or_else(
+                || board_line(line, muted).collect(),
+                |picker| {
+                    let color = quiet_text(true, cx);
+                    vec![picker_line(line, picker, color, handle, controls, cx)]
+                },
+            )
+        });
         bar = bar
             .child(project)
             .child(div().flex_none().text_color(muted).child("›"))
@@ -119,19 +174,14 @@ pub fn render(
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(
-                header
-                    .board_line
-                    .iter()
-                    .flat_map(|line| board_line(line, muted)),
-            )
+            .children(line)
             .child(div().flex_1());
         if let Some(sync) = header.sync {
             bar = bar
                 .child(
                     div()
                         .min_w_0()
-                        .when(sprint_shown, |sync| sync.flex_shrink(FIRST_TO_GIVE_WAY))
+                        .when(line_holds, |sync| sync.flex_shrink(FIRST_TO_GIVE_WAY))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_size(px(12.))

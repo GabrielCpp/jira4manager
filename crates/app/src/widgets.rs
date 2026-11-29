@@ -31,6 +31,7 @@ enum Variant {
     InlineLink,
     Title,
     Value,
+    Line,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -241,6 +242,13 @@ impl Btn {
         self
     }
 
+    #[must_use]
+    pub fn line(mut self, body: impl IntoElement) -> Self {
+        self.variant = Variant::Line;
+        self.body = Some(body.into_any_element());
+        self
+    }
+
     disabled_builder!();
 
     #[must_use]
@@ -377,6 +385,7 @@ impl Btn {
             Variant::InlineLink => as_inline_link(button, shown, self.highlights, window, cx),
             Variant::Title => as_title(button, shown, cx),
             Variant::Value => as_value(button, self.body, cx),
+            Variant::Line => as_line(button, self.body, cx),
         };
         if let Some(height) = self.height {
             button = button.h(height);
@@ -492,6 +501,23 @@ fn as_value(button: Button, body: Option<AnyElement>, cx: &App) -> Button {
         .px_1()
         .py_0()
         .child(div().w_full().min_w_0().overflow_hidden().children(body))
+}
+
+fn as_line(button: Button, body: Option<AnyElement>, cx: &App) -> Button {
+    let theme = cx.theme();
+    button
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(quiet_text(true, cx))
+                .hover(theme.accent)
+                .active(theme.accent),
+        )
+        .h(px(24.))
+        .min_w_0()
+        .flex_shrink(1.)
+        .px_1()
+        .py_0()
+        .children(body)
 }
 
 fn as_title(button: Button, text: SharedString, cx: &App) -> Button {

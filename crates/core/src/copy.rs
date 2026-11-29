@@ -317,13 +317,18 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 
 #[must_use]
 pub fn board_option(name: &str, scrum: bool) -> String {
-    let kind = if scrum { "Scrum" } else { "Kanban" };
-    format!("{name} \u{b7} {kind}")
+    format!("{name}{}", board_kind(scrum))
 }
 
 #[must_use]
-pub fn board_line(name: &str, scrum: bool) -> String {
-    format!("Jira board {}", board_option(name, scrum))
+pub fn board_kind(scrum: bool) -> String {
+    let kind = if scrum { "Scrum" } else { "Kanban" };
+    format!(" \u{b7} {kind}")
+}
+
+#[must_use]
+pub fn board_name(name: &str) -> String {
+    format!("Jira board {name}")
 }
 
 #[must_use]

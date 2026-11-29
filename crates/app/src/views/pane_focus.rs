@@ -136,8 +136,15 @@ fn issues_project(main: &MainView) -> Option<&str> {
         .map(|issues| issues.project_key.as_str())
 }
 
-fn board_project(main: &MainView) -> Option<&str> {
-    main.board.as_ref().map(|board| board.project_key.as_str())
+fn board_shown(main: &MainView) -> Option<(&str, Option<u64>)> {
+    let board = main.board.as_ref()?;
+    let chosen = main
+        .header
+        .as_ref()
+        .and_then(|header| header.board_line.as_ref()?.picker.as_ref())
+        .and_then(|picker| picker.rows.iter().find(|row| row.current))
+        .map(|row| row.id);
+    Some((board.project_key.as_str(), chosen))
 }
 
 fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> bool {
@@ -146,7 +153,7 @@ fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> boo
     }
     match after.view {
         ViewKind::Issues => held.navigated && issues_project(before) == issues_project(after),
-        ViewKind::Board => board_project(before) == board_project(after),
+        ViewKind::Board => board_shown(before) == board_shown(after),
         ViewKind::Epics => false,
     }
 }
