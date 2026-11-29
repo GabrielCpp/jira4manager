@@ -120,8 +120,9 @@ The dialog sends Epic Name only when createmeta lists it as required. It sends t
 
 | When | Request | What it gives |
 | --- | --- | --- |
-| Open on a scrum board | `GET /rest/software/1.0/sprint/{sprintId}/issue?fields=<row fields>` for each active and future sprint | One section per sprint, in rank order. |
-| Open on a scrum board | `GET /rest/software/1.0/board/{boardId}/backlog?fields=<row fields>` | The Backlog section. |
+| Open on a scrum board | `GET /rest/agile/1.0/board/{boardId}/sprint?state=active,future`, then `&startAt=<sprints read>` until a page says `isLast: true` or adds no new sprint | The active sprints, then the future ones, each with its name, dates and goal. |
+| Open on a scrum board | `GET /rest/software/1.0/sprint/{sprintId}/issue?jql=project = <KEY>&fields=<row fields>&maxResults=100`, token paged, for each active and future sprint | One section per sprint, in rank order. |
+| Open on a scrum board | `GET /rest/software/1.0/board/{boardId}/backlog?jql=project = <KEY>&fields=<row fields>&maxResults=100`, token paged | The Backlog section. |
 | Open on a kanban board | `GET /rest/software/1.0/board/{boardId}/backlog?fields=<row fields>` | The backlog rows. UNCONFIRMED: a community report says this answers 400 on kanban. The fallback reads the board filter with `GET /rest/api/3/filter/{filterId}` and searches `(<filter jql>) AND status in (<backlog column statuses>)`. The first board story settles which path runs. |
 | Move to a sprint, by drag, menu or M | `POST /rest/agile/1.0/sprint/{sprintId}/issue` with `issues: [...]`, at most 50 a call | Answers 204. A refused batch rolls the whole move back. |
 | Move to the backlog | `POST /rest/agile/1.0/backlog/issue` with `issues: [...]`, at most 50 a call | Answers 204. |

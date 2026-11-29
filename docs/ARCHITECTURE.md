@@ -366,6 +366,25 @@ The app draws each column with its own scroll and draws every card.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
 
+A scrum board has a Backlog tab beside the Board tab, and a kanban board has neither.
+The app draws the two tabs on their own row under the header, once a board list has answered with a scrum board.
+Choosing the sidebar's Board entry or another project returns to the Board tab.
+`Cmd::LoadBacklog` carries a `BoardRead` like the board load, and only the Backlog tab sends it.
+Opening the tab, Refresh and Retry on it send a full load, and a pick of another scrum board reads that board alone.
+A load reads the board list, every page of `GET /rest/agile/1.0/board/{id}/sprint?state=active,future`, then each section's pages, and no configuration.
+`section_heads` orders the active sprints before the future ones, each group in Jira's order.
+Each sprint section reads `GET /rest/software/1.0/sprint/{id}/issue`, and the Backlog section reads `GET /rest/software/1.0/board/{id}/backlog` last.
+Every section list carries `project = <KEY>` and pages by token.
+`SectionRows` keeps the standard issue types, drops done rows from the Backlog section and keeps each key in one section.
+A section stops at 1,000 kept rows and reads as capped only when a further row would be kept.
+`Msg::BacklogSprintsRead` lets the board line name the active sprint before the sections answer.
+`Msg::BacklogLoaded` carries every section or the error, so no partial backlog is drawn.
+`BoardMemory` keeps one backlog result per board and the collapsed sections per board for the session.
+The tab's count is the row count of the last drawn Backlog section.
+A refresh that finds the board no longer scrum shows the Board tab.
+A confirmed Sprint write names the open sprints alone, and each kept section hides or restores the key.
+`BoardTab` and the section list state live in the core, and the app sends `BoardIntent::ShowTab` and `BoardIntent::ToggleSection`.
+
 ## Epic type discovery
 
 An epic type is a type of hierarchy level 1, never a type named Epic.
