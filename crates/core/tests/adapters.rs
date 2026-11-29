@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use j4m_core::adapters::ConfigFile;
@@ -12,6 +12,7 @@ fn sample() -> Config {
         email: "boss@acme.test".to_owned(),
         last_project: Some("PLAT".to_owned()),
         last_view: Some(View::Issues),
+        boards: BTreeMap::new(),
     }
 }
 
@@ -219,4 +220,75 @@ fn the_system_clock_answers_an_offset_within_a_day_of_utc() {
     let offset = j4m_core::adapters::TokioClock.offset_at(1_790_000_000);
 
     assert!(offset.abs() <= 86_400);
+}
+
+fn with_boards(boards: &[(&str, u64)]) -> Config {
+    Config {
+        boards: boards
+            .iter()
+            .map(|(project, id)| ((*project).to_owned(), *id))
+            .collect(),
+        ..sample()
+    }
+}
+
+fn loaded_text(text: &str) -> Result<Option<Config>, ConfigError> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), text).unwrap();
+    ConfigFile::in_dir(dir.path().to_path_buf()).load()
+}
+
+const ACCOUNT: &str = "site = \"https://acme.atlassian.net\"\nemail = \"boss@acme.test\"\n";
+
+#[test]
+fn config_file_round_trips_the_chosen_board_of_each_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+    let saved = with_boards(&[("CASE", 2), ("MULTI", 5)]);
+
+    file.save(&saved).unwrap();
+
+    assert_eq!(file.load().unwrap(), Some(saved));
+    let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    assert!(text.contains("[boards]"), "{text}");
+    assert!(text.contains("MULTI = 5"), "{text}");
+    assert!(!text.to_lowercase().contains("token"));
+}
+
+#[test]
+fn config_file_reads_a_file_written_before_boards_were_stored() {
+    let loaded = loaded_text(ACCOUNT).unwrap().unwrap();
+
+    assert_eq!(loaded.boards, BTreeMap::new());
+}
+
+#[test]
+fn config_file_writes_no_boards_table_when_none_is_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+
+    file.save(&sample()).unwrap();
+
+    let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    assert!(!text.contains("boards"), "{text}");
+}
+
+#[test]
+fn config_file_reports_a_boards_entry_that_is_no_board_id_as_unreadable() {
+    for entry in [
+        "boards = 3",
+        "boards = \"MULTI\"",
+        "[boards]\nMULTI = \"x\"",
+        "[boards]\nMULTI = 0",
+        "[boards]\nMULTI = -2",
+        "[boards]\nMULTI = 1.5",
+        "[boards.MULTI]\nid = 4",
+    ] {
+        let result = loaded_text(&format!("{ACCOUNT}{entry}\n"));
+
+        assert!(
+            matches!(result, Err(ConfigError::Unreadable(_))),
+            "{entry}: {result:?}"
+        );
+    }
 }

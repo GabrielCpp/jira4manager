@@ -108,6 +108,7 @@ fn a_project_switch_shows_no_toast() {
             email: TEST_EMAIL.to_string(),
             last_project: Some("CASE".to_string()),
             last_view: Some(View::Issues),
+            boards: std::collections::BTreeMap::new(),
         })
         .start();
     assert!(harness.snapshot().message.is_none());

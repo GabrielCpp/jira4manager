@@ -25,6 +25,7 @@ pub fn saved_config(last_project: Option<&str>) -> Config {
         email: TEST_EMAIL.to_string(),
         last_project: last_project.map(str::to_string),
         last_view: last_project.map(|_| View::Issues),
+        boards: std::collections::BTreeMap::new(),
     }
 }
 

@@ -1276,6 +1276,7 @@ fn only_commands_that_reach_jira_report_it() {
             email: "me@example.com".to_string(),
             last_project: None,
             last_view: None,
+            boards: std::collections::BTreeMap::new(),
         }),
         Cmd::DeleteToken {
             epoch: 1,

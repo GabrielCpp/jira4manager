@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use adf::is_web_address;
@@ -802,6 +802,7 @@ pub struct AppModel {
     saved: Option<Config>,
     pending: Option<Pending>,
     restore_project: Option<String>,
+    board_choices: BTreeMap<String, u64>,
     session: Option<Session>,
     signing_out: bool,
     projects: ProjectsState,
@@ -861,6 +862,7 @@ impl AppModel {
             saved: None,
             pending: None,
             restore_project: None,
+            board_choices: BTreeMap::new(),
             session: None,
             signing_out: false,
             projects: ProjectsState::Loading,
@@ -1228,6 +1230,7 @@ impl AppModel {
         });
         self.forget_project_state();
         self.forget_saves();
+        self.board_choices.clear();
         self.form.error = None;
         self.form.mark = Mark::None;
         self.form.checking = false;
@@ -1332,6 +1335,7 @@ impl AppModel {
                     return Vec::new();
                 };
                 self.enter_main(site, config.email, true, credentials.token);
+                self.board_choices = config.boards;
                 vec![Cmd::LoadProjects { epoch: self.epoch }]
             }
             Err(error) => {
@@ -1683,6 +1687,7 @@ impl AppModel {
                 email: session.email.clone(),
                 last_project: Some(project.to_string()),
                 last_view: Some(View::Issues),
+                boards: self.board_choices.clone(),
             })],
             _ => Vec::new(),
         }

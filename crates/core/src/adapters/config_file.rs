@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::DebugOverrides;
@@ -70,6 +71,27 @@ fn filled(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+fn boards_of(table: &toml::Table) -> Result<BTreeMap<String, u64>, ConfigError> {
+    let entries = match table.get("boards") {
+        None => return Ok(BTreeMap::new()),
+        Some(toml::Value::Table(entries)) => entries,
+        Some(_) => return Err(ConfigError::Unreadable("boards is not a table".to_owned())),
+    };
+    entries
+        .iter()
+        .map(|(project, value)| {
+            value
+                .as_integer()
+                .and_then(|id| u64::try_from(id).ok())
+                .filter(|id| *id > 0)
+                .map(|id| (project.clone(), id))
+                .ok_or_else(|| {
+                    ConfigError::Unreadable(format!("boards.{project} is not a board id"))
+                })
+        })
+        .collect()
+}
+
 fn classify(table: &toml::Table) -> Result<Option<Config>, ConfigError> {
     let site = filled(text_of(table, "site")?);
     let email = filled(text_of(table, "email")?);
@@ -83,6 +105,7 @@ fn classify(table: &toml::Table) -> Result<Option<Config>, ConfigError> {
             ));
         }
     }
+    let boards = boards_of(table)?;
     let last_view = match table.get("last_view") {
         None => None,
         Some(toml::Value::String(name)) => {
@@ -98,6 +121,7 @@ fn classify(table: &toml::Table) -> Result<Option<Config>, ConfigError> {
             email,
             last_project,
             last_view,
+            boards,
         }),
         _ => None,
     })

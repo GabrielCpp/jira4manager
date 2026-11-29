@@ -120,6 +120,7 @@ pub fn saved_config(project: Option<&str>) -> Config {
         email: EMAIL.to_string(),
         last_project: project.map(str::to_string),
         last_view: project.map(|_| View::Issues),
+        boards: std::collections::BTreeMap::new(),
     }
 }
 

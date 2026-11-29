@@ -1,5 +1,5 @@
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -144,6 +144,23 @@ struct Executor {
     messages: Sender<Msg>,
     pending: Arc<AtomicU64>,
     events: Sender<CoreEvent>,
+    config_serial: AtomicU64,
+    config_writes: Arc<Mutex<ConfigWrites>>,
+}
+
+#[derive(Debug, Default)]
+struct ConfigWrites {
+    written: u64,
+}
+
+impl ConfigWrites {
+    fn admit(&mut self, serial: u64) -> bool {
+        if serial <= self.written {
+            return false;
+        }
+        self.written = serial;
+        true
+    }
 }
 
 pub struct Core;
@@ -173,6 +190,8 @@ impl Core {
             messages: messages.clone(),
             pending: Arc::clone(&pending),
             events: event_tx,
+            config_serial: AtomicU64::new(0),
+            config_writes: Arc::new(Mutex::new(ConfigWrites::default())),
         });
         let published = Arc::clone(&latest);
         let counter = Arc::clone(&revision);
@@ -239,6 +258,15 @@ impl Executor {
             }
             _ => {}
         }
+        let cmd = match cmd {
+            Cmd::SaveConfig(config) => {
+                let serial = self.config_serial.fetch_add(1, Ordering::SeqCst) + 1;
+                let executor = Arc::clone(self);
+                tokio::spawn(async move { executor.save_config(serial, config).await });
+                return;
+            }
+            other => other,
+        };
         let tracked = cmd.uses_jira();
         let executor = Arc::clone(self);
         let handle = tokio::spawn(async move { executor.execute(cmd).await });
@@ -334,7 +362,6 @@ impl Executor {
                 origin,
             } => self.check_account(&credentials, origin).await,
             Cmd::SaveSignIn { credentials } => self.save_sign_in(credentials).await,
-            Cmd::SaveConfig(config) => self.save_config(config).await,
             Cmd::DeleteToken {
                 epoch,
                 reason,
@@ -941,6 +968,7 @@ impl Executor {
                 email: credentials.email.clone(),
                 last_project: None,
                 last_view: None,
+                boards: BTreeMap::new(),
             });
             if saved.is_err() {
                 let restored = match &earlier {
@@ -959,9 +987,18 @@ impl Executor {
         self.send(Msg::SignInSaved(result));
     }
 
-    async fn save_config(&self, config: Config) {
+    async fn save_config(&self, serial: u64, config: Config) {
         let store = Arc::clone(&self.ports.config);
-        let saved = tokio::task::spawn_blocking(move || store.save(&config)).await;
+        let writes = Arc::clone(&self.config_writes);
+        let saved = tokio::task::spawn_blocking(move || {
+            let mut writes = writes.lock().unwrap_or_else(PoisonError::into_inner);
+            if writes.admit(serial) {
+                store.save(&config)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
         if let Ok(Err(error)) = saved {
             tracing::warn!(%error, "the settings file was not written");
         }
@@ -1394,7 +1431,17 @@ fn token_page(mut page: SearchPage) -> (Vec<IssueRow>, Option<String>) {
 mod tests {
     use std::time::Duration;
 
-    use super::{Backoff, growing_wait, jitter};
+    use super::{Backoff, ConfigWrites, growing_wait, jitter};
+
+    #[test]
+    fn a_save_that_arrives_after_a_newer_one_is_not_written() {
+        let mut writes = ConfigWrites::default();
+
+        assert!(writes.admit(2));
+        assert!(!writes.admit(1));
+        assert!(!writes.admit(2));
+        assert!(writes.admit(3));
+    }
 
     #[test]
     fn a_growing_wait_is_at_least_retry_after_and_doubles_each_attempt() {
