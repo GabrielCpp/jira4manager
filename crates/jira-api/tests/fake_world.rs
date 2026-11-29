@@ -4871,10 +4871,9 @@ fn the_backlog_mix_seeds_the_story_fixtures() {
                 (json!("future"), Value::Null, Value::Null, Value::Null),
             ]
         );
-        let now = world.now();
-        let age = |world: &World, key: &str| now - world.issue(key).unwrap().updated;
-        assert_eq!(age(world, &mix.keys[0]), 3 * 86_400);
-        assert_eq!(age(world, &mix.keys[1]), 30);
+        let updated = |key: &str| world.issue(key).unwrap().updated;
+        assert_eq!(updated(&mix.keys[0]), -3 * 86_400);
+        assert_eq!(world.now() - updated(&mix.keys[1]), 30);
         let level = |key: &str| {
             let rows = body(world.read_issue(key, Some("issuetype"), None));
             rows["fields"]["issuetype"]["hierarchyLevel"].clone()

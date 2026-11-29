@@ -16,6 +16,7 @@ use crate::snapshot::{
 use crate::test_rows::{row_with, status};
 
 mod attach;
+mod backlog;
 mod board;
 mod content;
 mod create;
@@ -358,6 +359,7 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
             view: ViewKind::Issues,
             sync: None,
             board_line: None,
+            tabs: None,
         })
     );
     assert!(loaded.issues.is_some());

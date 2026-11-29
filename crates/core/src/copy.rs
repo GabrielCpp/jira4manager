@@ -5,6 +5,7 @@ use jira_api::{FieldError, JiraError};
 use crate::snapshot::KeyHint;
 use crate::state::detail::PARENT_ID;
 use crate::state::groups::Category;
+use crate::state::issues::ISSUE_CAP;
 use crate::state::value_filters::{LabelMode, Pill};
 
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -92,6 +93,14 @@ pub const NO_SPRINT: &str = "No sprint is active on this board.";
 pub const NO_BOARD: &str = "This project has no board.";
 pub const BOARD_LOADING: &str = "Loading the board";
 pub const BOARD_LIST: &str = "Boards";
+pub const BACKLOG_FAILED: &str = "The backlog could not be loaded";
+pub const BACKLOG_LOADING: &str = "Loading the backlog";
+pub const BACKLOG_SUBTITLE: &str = "Open issues in no sprint";
+pub const BACKLOG_EMPTY: &str = "Every open issue is in a sprint";
+pub const SPRINT_ACTIVE: &str = "Active";
+pub const SPRINT_FUTURE: &str = "Future";
+pub const SECTION_CAPPED: &str = "This section shows the first 1,000 issues.";
+pub const JIRA_SPRINTS_NOTE: &str = "Sprints are created, started and completed in Jira.";
 pub const EPICS_FAILED: &str = "Couldn't load epics";
 pub const NO_EPIC_TYPE: &str = "No epic type available";
 pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
@@ -112,6 +121,7 @@ pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
 pub const BACK_TO_EPICS: &str = "Back to epics";
 pub const BACK_TO_ISSUES: &str = "Back to issues";
 pub const BACK_TO_BOARD: &str = "Back to board";
+pub const BACK_TO_BACKLOG: &str = "Back to backlog";
 pub const REFRESH: &str = "Refresh";
 pub const HAS_ANY_OF: &str = "Has any of";
 pub const HAS_ALL_OF: &str = "Has all of";
@@ -347,6 +357,50 @@ pub fn sprint_suffix(sprint: &str, ends: Option<&str>) -> String {
 #[must_use]
 pub fn sprint_empty(sprint: &str) -> String {
     format!("No issue in {sprint} is in a board column yet")
+}
+
+#[must_use]
+pub fn sprint_starts(day: &str) -> String {
+    format!("starts {day}")
+}
+
+#[must_use]
+pub fn sprint_ends(day: &str) -> String {
+    format!("ends {day}")
+}
+
+#[must_use]
+pub fn sprint_section_empty(sprint: &str) -> String {
+    format!("No issues in {sprint} yet")
+}
+
+#[must_use]
+pub fn section_issue_count(rows: usize, capped: bool) -> String {
+    let count = backlog_tab_count(rows, capped);
+    if count == "1" {
+        format!("{count} issue")
+    } else {
+        format!("{count} issues")
+    }
+}
+
+#[must_use]
+pub fn backlog_tab_count(rows: usize, capped: bool) -> String {
+    if capped {
+        format!("{}+", grouped(ISSUE_CAP))
+    } else {
+        grouped(rows)
+    }
+}
+
+#[must_use]
+pub fn backlog_tab_label(count: Option<&str>) -> String {
+    count.map_or_else(|| BACKLOG.to_owned(), |count| format!("{BACKLOG}, {count}"))
+}
+
+#[must_use]
+pub fn more_labels(more: usize) -> String {
+    format!("+{more}")
 }
 
 #[must_use]
@@ -1122,6 +1176,24 @@ pub fn locked_label(name: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use jira_api::JiraError;
+
+    #[test]
+    fn a_section_counts_one_issue_many_with_a_comma_and_a_capped_list_as_more() {
+        for (rows, capped, count, tab) in [
+            (0, false, "0 issues", "0"),
+            (1, false, "1 issue", "1"),
+            (2, false, "2 issues", "2"),
+            (1_000, false, "1,000 issues", "1,000"),
+            (1_000, true, "1,000+ issues", "1,000+"),
+            (999, true, "1,000+ issues", "1,000+"),
+        ] {
+            assert_eq!(super::section_issue_count(rows, capped), count);
+            assert_eq!(super::backlog_tab_count(rows, capped), tab);
+        }
+        assert_eq!(super::backlog_tab_label(None), "Backlog");
+        assert_eq!(super::backlog_tab_label(Some("0")), "Backlog, 0");
+        assert_eq!(super::more_labels(2), "+2");
+    }
 
     use super::{
         ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,

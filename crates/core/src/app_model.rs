@@ -14,10 +14,11 @@ use crate::config::DebugSession;
 use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    ChildFocusMove, CreateReturn, CrumbView, HeaderView, Indicator, Intent, MainView, MessageKind,
-    PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView,
-    Snapshot, ViewKind,
+    BoardTab, ChildFocusMove, CreateReturn, CrumbView, HeaderView, Indicator, Intent, MainView,
+    MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen,
+    SignInView, Snapshot, ViewKind,
 };
+use crate::state::backlog::BacklogResult;
 use crate::state::board::{BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint};
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
@@ -319,6 +320,27 @@ pub enum Msg {
         board: Option<u64>,
         result: Result<BoardResult, JiraError>,
     },
+    BacklogListed {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        boards: Vec<BoardLine>,
+        chosen: Option<BoardLine>,
+    },
+    BacklogSprintsRead {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        board: u64,
+        sprint: Option<ShownSprint>,
+    },
+    BacklogLoaded {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        board: Option<u64>,
+        result: Result<BacklogResult, JiraError>,
+    },
 }
 
 impl Msg {
@@ -412,8 +434,70 @@ impl Msg {
             epoch,
             result: Err(error),
             ..
+        } = self
+        {
+            Some((*epoch, error))
+        } else {
+            None
+        }
+    }
+
+    fn failed_read(&self) -> Option<(u64, &JiraError)> {
+        if let Self::ProjectsLoaded {
+            epoch,
+            result: Err(error),
+        }
+        | Self::IssuesOpened {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::PageLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::IssueRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::TransitionsLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::CreateTypesLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::CreateFieldsLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::ChildScreensLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::PicksLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::IssueCreated {
+            epoch,
+            result: Err(error),
+            ..
         }
         | Self::BoardLoaded {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::BacklogLoaded {
             epoch,
             result: Err(error),
             ..
@@ -427,55 +511,6 @@ impl Msg {
 
     fn rejected_epoch(&self) -> Option<u64> {
         match self {
-            Self::ProjectsLoaded {
-                epoch,
-                result: Err(error),
-            }
-            | Self::IssuesOpened {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::PageLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::IssueRead {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::TransitionsLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::CreateTypesLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::CreateFieldsLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::ChildScreensLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::PicksLoaded {
-                epoch,
-                result: Err(error),
-                ..
-            }
-            | Self::IssueCreated {
-                epoch,
-                result: Err(error),
-                ..
-            } if error.status_code() == Some(401) => Some(*epoch),
             Self::TransitionRan { .. }
             | Self::StatusRead { .. }
             | Self::TitleSent { .. }
@@ -494,8 +529,20 @@ impl Msg {
             | Self::MembershipRead { .. }
             | Self::ParentCleared { .. }
             | Self::RemovalRead { .. }
-            | Self::BoardLoaded { .. } => self
+            | Self::ProjectsLoaded { .. }
+            | Self::IssuesOpened { .. }
+            | Self::PageLoaded { .. }
+            | Self::IssueRead { .. }
+            | Self::TransitionsLoaded { .. }
+            | Self::CreateTypesLoaded { .. }
+            | Self::CreateFieldsLoaded { .. }
+            | Self::ChildScreensLoaded { .. }
+            | Self::PicksLoaded { .. }
+            | Self::IssueCreated { .. }
+            | Self::BoardLoaded { .. }
+            | Self::BacklogLoaded { .. } => self
                 .failed_answer()
+                .or_else(|| self.failed_read())
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
             Self::LandingLoaded {
@@ -511,19 +558,11 @@ impl Msg {
             | Self::AccountChecked { .. }
             | Self::SignInSaved(_)
             | Self::TokenDeleted { .. }
-            | Self::ProjectsLoaded { .. }
-            | Self::IssuesOpened { .. }
-            | Self::PageLoaded { .. }
-            | Self::IssueRead { .. }
-            | Self::TransitionsLoaded { .. }
-            | Self::CreateTypesLoaded { .. }
-            | Self::CreateFieldsLoaded { .. }
-            | Self::ChildScreensLoaded { .. }
-            | Self::PicksLoaded { .. }
-            | Self::IssueCreated { .. }
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
             | Self::BoardSprintRead { .. }
+            | Self::BacklogListed { .. }
+            | Self::BacklogSprintsRead { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -682,6 +721,12 @@ pub enum Cmd {
         generation: u64,
         read: BoardRead,
     },
+    LoadBacklog {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        read: BoardRead,
+    },
     LoadDoneEpics {
         epoch: u64,
         project: String,
@@ -738,6 +783,7 @@ impl Cmd {
             Self::CheckAccount { .. }
             | Self::LoadProjects { .. }
             | Self::LoadBoard { .. }
+            | Self::LoadBacklog { .. }
             | Self::LoadIssues { .. }
             | Self::LoadPage { .. }
             | Self::ReadIssue { .. }
@@ -1008,6 +1054,9 @@ impl AppModel {
             board @ (Msg::BoardListed { .. }
             | Msg::BoardSprintRead { .. }
             | Msg::BoardLoaded { .. }) => self.board_answered(board),
+            backlog @ (Msg::BacklogListed { .. }
+            | Msg::BacklogSprintsRead { .. }
+            | Msg::BacklogLoaded { .. }) => self.backlog_answered(backlog),
             attach @ (Msg::CandidatesLoaded { .. }
             | Msg::AttachSent { .. }
             | Msg::MembershipRead { .. }) => self.attach_answered(attach),
@@ -2152,6 +2201,7 @@ impl AppModel {
                     view: self.view,
                     sync: self.view_indicator(),
                     board_line: board.and_then(|load| self.header_board_line(load)),
+                    tabs: board.and_then(|load| self.tabs_view(load)),
                 }),
             _ => None,
         };
@@ -2162,7 +2212,12 @@ impl AppModel {
             issues,
             pane,
             epics,
-            board: board.map(|load| self.board_view(load)),
+            board: board
+                .filter(|load| load.tab == BoardTab::Board)
+                .map(|load| self.board_view(load)),
+            backlog: board
+                .filter(|load| load.tab == BoardTab::Backlog)
+                .map(|load| self.backlog_view(load)),
             create: self.create.as_ref().map(Self::create_view),
             create_return: self.create_return.clone(),
             signing_out: self.signing_out,
@@ -2250,6 +2305,7 @@ impl AppModel {
 }
 
 mod attach;
+mod backlog;
 mod board;
 mod content;
 mod create;

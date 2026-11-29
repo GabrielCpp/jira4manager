@@ -237,6 +237,7 @@ impl AppModel {
         for memory in self.board_memories.values_mut() {
             memory.set_saved(key, patch);
         }
+        self.recount_shown_backlog();
         self.write_issue_rows(key, patch);
     }
 

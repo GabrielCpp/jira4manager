@@ -7,9 +7,9 @@ use super::issues::assignee_of;
 use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, Place, timer};
 use crate::copy;
 use crate::snapshot::{
-    ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
-    EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView, RemoveView,
-    ToggleView, ViewKind,
+    BoardTab, ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView,
+    EpicsContent, EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView,
+    RemoveView, ToggleView, ViewKind,
 };
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::epics::{
@@ -72,7 +72,7 @@ impl AppModel {
             return Vec::new();
         }
         match intent {
-            Intent::ShowView { view } => self.show_view(view),
+            Intent::ShowView { view } => self.choose_view(view),
             Intent::Refresh => self.refresh_view(),
             Intent::RetryEpics => self.retry_epics(),
             Intent::RetryDoneEpics => self.retry_done_epics(),
@@ -379,6 +379,7 @@ impl AppModel {
         let start = from_epic.unwrap_or_else(|| match view {
             ViewKind::Epics => Start::EpicRow(epic.to_owned()),
             ViewKind::Issues => Start::IssueRow(key.to_owned()),
+            ViewKind::Board if self.on_backlog() => Start::BacklogRow(epic.to_owned()),
             ViewKind::Board => Start::BoardCard(epic.to_owned()),
         });
         cmds.extend(self.open_issue_pane(key, None, start, true));
@@ -408,6 +409,15 @@ impl AppModel {
             ViewKind::Issues | ViewKind::Epics => self.refresh_epics(),
             ViewKind::Board => self.refresh_board(),
         }
+    }
+
+    fn choose_view(&mut self, view: ViewKind) -> Vec<Cmd> {
+        if view == ViewKind::Board && self.view == view && self.on_backlog() {
+            let mut cmds = self.clear_detail();
+            cmds.extend(self.show_tab(BoardTab::Board));
+            return cmds;
+        }
+        self.show_view(view)
     }
 
     fn show_view(&mut self, view: ViewKind) -> Vec<Cmd> {

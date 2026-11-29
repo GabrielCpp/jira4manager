@@ -5,6 +5,8 @@ pub enum Start {
     EpicRow(String),
     BoardCard(String),
     CardChip(String),
+    BacklogRow(String),
+    BacklogChip(String),
 }
 
 impl Start {
@@ -15,7 +17,9 @@ impl Start {
             | Self::RowChip(row)
             | Self::EpicRow(row)
             | Self::BoardCard(row)
-            | Self::CardChip(row) => row,
+            | Self::CardChip(row)
+            | Self::BacklogRow(row)
+            | Self::BacklogChip(row) => row,
         }
     }
 
@@ -27,6 +31,8 @@ impl Start {
             Self::EpicRow(row) => format!("epic-{row}"),
             Self::BoardCard(row) => format!("card-{row}"),
             Self::CardChip(row) => format!("card-{row}-epic"),
+            Self::BacklogRow(row) => format!("backlog-row-{row}"),
+            Self::BacklogChip(row) => format!("backlog-row-{row}-epic"),
         }
     }
 }
@@ -71,6 +77,8 @@ mod tests {
             (Start::EpicRow(row.clone()), "epic-CASE-2"),
             (Start::BoardCard(row.clone()), "card-CASE-2"),
             (Start::CardChip(row.clone()), "card-CASE-2-epic"),
+            (Start::BacklogRow(row.clone()), "backlog-row-CASE-2"),
+            (Start::BacklogChip(row.clone()), "backlog-row-CASE-2-epic"),
         ] {
             assert_eq!(start.control_id(), control);
             assert_eq!(start.row(), "CASE-2");

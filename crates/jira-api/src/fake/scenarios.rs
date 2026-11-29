@@ -303,9 +303,10 @@ pub fn backlog_mix(fake: &FakeJira) -> BacklogMix {
         if let Some(issue) = world.issue_mut(&subtask) {
             issue.parent = Some(mix.keys[2].clone());
         }
-        for (key, age) in [(&mix.keys[0], 3 * 86_400), (&mix.keys[1], 30)] {
+        let seeded = [(&mix.keys[0], -3 * 86_400), (&mix.keys[1], now - 30)];
+        for (key, updated) in seeded {
             if let Some(issue) = world.issue_mut(key) {
-                issue.updated = now - age;
+                issue.updated = updated;
             }
         }
     });
@@ -377,7 +378,13 @@ pub fn swap_sprints(fake: &FakeJira, mix: &BacklogMix) {
 pub fn backlog_cap(fake: &FakeJira, count: usize) -> Vec<String> {
     let _ = backlog_mix(fake);
     fake.with_world(|world| world.remove_project_issues("CASE"));
-    section_cap(fake, count, Some(15))
+    cap_issues(fake, count, Some(15))
+}
+
+#[must_use]
+pub fn cap_issues(fake: &FakeJira, count: usize, sprint: Option<u32>) -> Vec<String> {
+    fake.with_world(|world| world.number_after("CASE", 1000));
+    section_cap(fake, count, sprint)
 }
 
 pub fn ops_tasks(fake: &FakeJira, total: usize) {

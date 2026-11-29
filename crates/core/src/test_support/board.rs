@@ -6,8 +6,8 @@ use jira_api::fake::{Call, FakeJira};
 use super::{CoreHarness, project_open, requests_of};
 use crate::Intent;
 use crate::snapshot::{
-    BoardContent, BoardIntent, BoardPickerView, BoardView, CardView, Indicator, MainView, Screen,
-    Snapshot, ViewKind,
+    BacklogContent, BacklogView, BoardContent, BoardIntent, BoardPickerView, BoardTab, BoardView,
+    CardView, Indicator, MainView, Screen, SectionKey, SectionView, Snapshot, TabsView, ViewKind,
 };
 
 pub const NO_ANSWER: Duration = Duration::from_secs(30);
@@ -274,4 +274,99 @@ pub fn edit_issue_record(fake: &FakeJira, key: &str, change: impl FnOnce(&mut Is
         Some(issue) => change(issue),
         None => panic!("no issue {key}"),
     });
+}
+
+#[must_use]
+pub fn backlog_of(snapshot: &Snapshot) -> Option<&BacklogView> {
+    board_main(snapshot)?.backlog.as_ref()
+}
+
+#[must_use]
+pub fn tabs_of(snapshot: &Snapshot) -> Option<&TabsView> {
+    board_main(snapshot)?.header.as_ref()?.tabs.as_ref()
+}
+
+#[must_use]
+pub fn tab_label(harness: &CoreHarness) -> Option<String> {
+    tabs_of(&harness.snapshot()).map(|tabs| tabs.backlog_label.clone())
+}
+
+#[must_use]
+pub fn backlog_view(harness: &CoreHarness) -> BacklogView {
+    backlog_of(&harness.snapshot())
+        .cloned()
+        .unwrap_or_else(|| panic!("no backlog view"))
+}
+
+#[must_use]
+pub fn sections_of(content: &BacklogContent) -> &[SectionView] {
+    match content {
+        BacklogContent::Sections(sections) => sections,
+        BacklogContent::Loading | BacklogContent::Failed(_) => &[],
+    }
+}
+
+#[must_use]
+pub fn backlog_sections(harness: &CoreHarness) -> Vec<SectionView> {
+    sections_of(&backlog_view(harness).content).to_vec()
+}
+
+#[must_use]
+pub fn section_keys(sections: &[SectionView]) -> Vec<(String, Vec<String>)> {
+    sections
+        .iter()
+        .map(|section| {
+            let keys = section.rows.iter().map(|row| row.key.clone()).collect();
+            (section.name.clone(), keys)
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn drawn_section(harness: &CoreHarness, name: &str) -> SectionView {
+    backlog_sections(harness)
+        .into_iter()
+        .find(|section| section.name == name)
+        .unwrap_or_else(|| panic!("no section {name}"))
+}
+
+#[must_use]
+pub fn backlog_failure(harness: &CoreHarness) -> String {
+    match backlog_view(harness).content {
+        BacklogContent::Failed(line) => line,
+        other => panic!("expected the backlog failure, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn show_tab(tab: BoardTab) -> Intent {
+    Intent::Board(BoardIntent::ShowTab { tab })
+}
+
+#[must_use]
+pub fn toggle_of(section: SectionKey) -> Intent {
+    Intent::Board(BoardIntent::ToggleSection { section })
+}
+
+pub fn show_backlog(harness: &CoreHarness) {
+    harness.send(show_tab(BoardTab::Backlog));
+}
+
+pub fn backlog_loaded(harness: &CoreHarness) {
+    harness.settle_until(|snapshot| {
+        backlog_of(snapshot).is_some_and(|view| view.content != BacklogContent::Loading)
+            && board_main(snapshot)
+                .and_then(|main| main.header.as_ref()?.sync)
+                .is_some_and(|sync| sync != Indicator::Refreshing)
+    });
+    harness.settle();
+}
+
+#[must_use]
+pub fn backlog_open(fake: &FakeJira, project: &str) -> CoreHarness {
+    let harness = board_open(fake, project);
+    fake.clear_requests();
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    harness
 }

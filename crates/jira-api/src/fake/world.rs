@@ -1440,6 +1440,10 @@ impl World {
         self.counters.insert(project.to_owned(), 0);
     }
 
+    pub fn number_after(&mut self, project: &str, last: u32) {
+        self.counters.insert(project.to_owned(), last);
+    }
+
     pub fn forget_issue(&mut self, key: &str) {
         self.issues.retain(|issue| issue.key != key);
     }

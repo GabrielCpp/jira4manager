@@ -1,0 +1,560 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use jira_api::{IssueRow, Sprint};
+
+use crate::copy;
+use crate::snapshot::SectionKey;
+use crate::state::board::{BoardLine, BoardState, ShownSprint};
+use crate::state::groups::Category;
+use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue};
+use crate::state::when::{Zone, instant_day_text};
+
+const ACTIVE: &str = "active";
+const FUTURE: &str = "future";
+const STANDARD_LEVEL: i32 = 0;
+
+fn is_work(row: &IssueRow) -> bool {
+    row.fields.issuetype.as_ref().is_none_or(|kind| {
+        kind.hierarchy_level
+            .map_or(!kind.subtask, |level| level == STANDARD_LEVEL)
+    })
+}
+
+fn is_done(row: &IssueRow) -> bool {
+    Category::of(&row.fields.status) == Category::Done
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintHead {
+    pub id: u64,
+    pub name: String,
+    pub active: bool,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub goal: Option<String>,
+}
+
+impl SprintHead {
+    #[must_use]
+    pub fn of(sprint: &Sprint) -> Self {
+        Self {
+            id: sprint.id,
+            name: sprint.name.clone(),
+            active: sprint.state == ACTIVE,
+            start: sprint.start_date.clone(),
+            end: sprint.end_date.clone(),
+            goal: sprint.goal.clone().filter(|goal| !goal.trim().is_empty()),
+        }
+    }
+}
+
+#[must_use]
+pub fn section_heads(sprints: &[Sprint]) -> Vec<SprintHead> {
+    let mut listed = HashSet::new();
+    [ACTIVE, FUTURE]
+        .iter()
+        .flat_map(|state| sprints.iter().filter(move |sprint| sprint.state == *state))
+        .filter(|sprint| listed.insert(sprint.id))
+        .map(SprintHead::of)
+        .collect()
+}
+
+#[must_use]
+pub fn sprint_span(start: Option<&str>, end: Option<&str>, now: i64) -> Option<String> {
+    let day = |text: Option<&str>| instant_day_text(text?, now, &Zone::default());
+    match (day(start), day(end)) {
+        (Some(start), Some(end)) => Some(copy::date_range(&start, &end)),
+        (Some(start), None) => Some(copy::sprint_starts(&start)),
+        (None, Some(end)) => Some(copy::sprint_ends(&end)),
+        (None, None) => None,
+    }
+}
+
+#[derive(Debug)]
+pub struct SectionRows<'a> {
+    backlog: bool,
+    taken: &'a HashSet<String>,
+    list: IssueList,
+    capped: bool,
+}
+
+impl<'a> SectionRows<'a> {
+    #[must_use]
+    pub fn new(backlog: bool, taken: &'a HashSet<String>) -> Self {
+        Self {
+            backlog,
+            taken,
+            list: IssueList::default(),
+            capped: false,
+        }
+    }
+
+    pub fn append(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
+        for row in rows {
+            if !is_work(&row) || self.backlog && is_done(&row) || self.taken.contains(&row.key) {
+                continue;
+            }
+            if self.list.len() < ISSUE_CAP {
+                self.list.keep(row);
+            } else if !self.list.rows().iter().any(|held| held.key == row.key) {
+                self.capped = true;
+                return Appended::Capped;
+            }
+        }
+        next.map_or(Appended::Complete, Appended::Next)
+    }
+
+    #[must_use]
+    pub fn into_section(self, key: SectionKey, sprint: Option<SprintHead>) -> Section {
+        Section::new(key, sprint, self.list, self.capped)
+    }
+}
+
+impl PageSink for SectionRows<'_> {
+    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
+        self.append(rows, next)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub key: SectionKey,
+    pub sprint: Option<SprintHead>,
+    pub list: IssueList,
+    pub capped: bool,
+    pub left: BTreeSet<String>,
+}
+
+impl Section {
+    #[must_use]
+    pub fn new(key: SectionKey, sprint: Option<SprintHead>, list: IssueList, capped: bool) -> Self {
+        Self {
+            key,
+            sprint,
+            list,
+            capped,
+            left: BTreeSet::new(),
+        }
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &IssueRow> {
+        let backlog = self.key == SectionKey::Backlog;
+        self.list
+            .rows()
+            .iter()
+            .filter(move |row| !(self.left.contains(&row.key) || backlog && is_done(row)))
+    }
+
+    #[must_use]
+    pub fn counts(&self) -> [usize; 3] {
+        let mut counts = [0; 3];
+        for row in self.rows() {
+            let at = match Category::of(&row.fields.status) {
+                Category::ToDo | Category::Unknown => 0,
+                Category::InProgress => 1,
+                Category::Done => 2,
+            };
+            counts[at] += 1;
+        }
+        counts
+    }
+
+    fn set_saved(&mut self, key: &str, patch: &RowPatch) {
+        self.list.set_saved(key, patch);
+        for value in &patch.values {
+            if let RowValue::Sprints(ids) = value {
+                let stays = match self.key {
+                    SectionKey::Sprint(id) => ids.contains(&id),
+                    SectionKey::Backlog => ids.is_empty(),
+                };
+                if stays {
+                    self.left.remove(key);
+                } else {
+                    self.left.insert(key.to_owned());
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionCount {
+    pub rows: usize,
+    pub capped: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogResult {
+    pub line: BoardLine,
+    pub active: Option<ShownSprint>,
+    pub sections: Vec<Section>,
+}
+
+impl BacklogResult {
+    #[must_use]
+    pub fn backlog_count(&self) -> SectionCount {
+        let backlog = self
+            .sections
+            .iter()
+            .find(|section| section.key == SectionKey::Backlog);
+        SectionCount {
+            rows: backlog.map_or(0, |section| section.rows().count()),
+            capped: backlog.is_some_and(|section| section.capped),
+        }
+    }
+
+    #[must_use]
+    pub fn row(&self, key: &str) -> Option<(SectionKey, &IssueRow)> {
+        self.sections.iter().find_map(|section| {
+            let row = section.rows().find(|row| row.key == key)?;
+            Some((section.key, row))
+        })
+    }
+
+    pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
+        for section in &mut self.sections {
+            section.set_saved(key, patch);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptBacklog {
+    pub result: BacklogResult,
+    pub count: Option<SectionCount>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BacklogLoad {
+    pub state: BoardState,
+    pub full: Option<u64>,
+    pub loads: HashMap<u64, u64>,
+    pub pending_list: Option<Vec<BoardLine>>,
+    pub sprints: Option<SprintsRead>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SprintsRead {
+    pub active: Option<ShownSprint>,
+}
+
+impl Default for BacklogLoad {
+    fn default() -> Self {
+        Self {
+            state: BoardState::FirstLoad,
+            full: None,
+            loads: HashMap::new(),
+            pending_list: None,
+            sprints: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jira_api::{Board, IssueType, StatusCategory};
+
+    use super::*;
+    use crate::test_rows::{dated_sprint, row_with, sprint, status};
+
+    fn row(key: &str, level: Option<i32>, subtask: bool, category: Option<&str>) -> IssueRow {
+        let mut row = row_with(key, key, "Status");
+        row.fields.issuetype = Some(IssueType {
+            id: "10".to_owned(),
+            name: "Type".to_owned(),
+            hierarchy_level: level,
+            subtask,
+        });
+        row.fields.status.status_category = category.map(|key| StatusCategory {
+            key: key.to_owned(),
+        });
+        row
+    }
+
+    fn open(key: &str) -> IssueRow {
+        row(key, Some(0), false, Some("new"))
+    }
+
+    fn keys(section: &Section) -> Vec<&str> {
+        section.rows().map(|row| row.key.as_str()).collect()
+    }
+
+    fn section(key: SectionKey, rows: Vec<IssueRow>) -> Section {
+        let mut list = IssueList::default();
+        for row in rows {
+            list.keep(row);
+        }
+        Section::new(key, None, list, false)
+    }
+
+    fn taken_by(backlog: bool, taken: &[&str], rows: Vec<IssueRow>) -> Vec<String> {
+        let taken = taken.iter().map(|key| (*key).to_owned()).collect();
+        let mut sink = SectionRows::new(backlog, &taken);
+        assert_eq!(sink.append(rows, None), Appended::Complete);
+        let held = sink.into_section(SectionKey::Backlog, None);
+        held.list.rows().iter().map(|row| row.key.clone()).collect()
+    }
+
+    #[test]
+    fn the_heads_are_the_active_sprints_then_the_future_ones_each_once() {
+        let listed = [
+            sprint(15, "Sprint 15", "future"),
+            sprint(14, "Sprint 14", "active"),
+            sprint(13, "Sprint 13", "closed"),
+            sprint(16, "Sprint 16", "active"),
+            sprint(15, "Sprint 15", "future"),
+        ];
+
+        let heads: Vec<(u64, bool)> = section_heads(&listed)
+            .iter()
+            .map(|head| (head.id, head.active))
+            .collect();
+
+        assert_eq!(heads, [(14, true), (16, true), (15, false)]);
+    }
+
+    #[test]
+    fn a_head_carries_the_dates_and_drops_a_goal_that_says_nothing() {
+        let dated = dated_sprint(14, "Sprint 14", "active", "from", "to");
+        for (goal, shown) in [
+            (None, None),
+            (Some(""), None),
+            (Some("  \n"), None),
+            (Some("Intake v2"), Some("Intake v2")),
+        ] {
+            let listed = Sprint {
+                goal: goal.map(str::to_owned),
+                ..dated.clone()
+            };
+
+            let head = SprintHead::of(&listed);
+
+            assert_eq!(head.goal.as_deref(), shown, "{goal:?}");
+            assert!(head.active);
+            assert_eq!(head.start.as_deref(), Some("from"));
+            assert_eq!(head.end.as_deref(), Some("to"));
+        }
+    }
+
+    #[test]
+    fn the_span_names_the_utc_days_it_has_with_the_year_only_outside_this_one() {
+        let now = 1_795_867_200;
+        for (start, end, span) in [
+            (
+                Some("2026-11-14T12:00:00.000Z"),
+                Some("2026-11-28T12:00:00.000Z"),
+                Some("Nov 14 to Nov 28"),
+            ),
+            (
+                Some("2026-11-14T12:00:00.000Z"),
+                None,
+                Some("starts Nov 14"),
+            ),
+            (None, Some("2026-12-12T12:00:00.000Z"), Some("ends Dec 12")),
+            (None, None, None),
+            (
+                Some("2026-11-13T22:00:00.000-0500"),
+                Some("2026-11-28T22:00:00.000-0500"),
+                Some("Nov 14 to Nov 29"),
+            ),
+            (
+                Some("2026-12-28T12:00:00.000Z"),
+                Some("2027-01-08T12:00:00.000Z"),
+                Some("Dec 28 to Jan 8, 2027"),
+            ),
+            (
+                Some("2027-01-11T12:00:00.000Z"),
+                Some("2027-01-22T12:00:00.000Z"),
+                Some("Jan 11, 2027 to Jan 22, 2027"),
+            ),
+            (
+                Some("2025-12-28T12:00:00.000Z"),
+                Some("2026-01-08T12:00:00.000Z"),
+                Some("Dec 28, 2025 to Jan 8"),
+            ),
+            (
+                None,
+                Some("2027-01-08T12:00:00.000Z"),
+                Some("ends Jan 8, 2027"),
+            ),
+            (
+                Some("2026-11-14T08:00:00.000Z"),
+                Some("2026-11-14T20:00:00.000Z"),
+                Some("Nov 14 to Nov 14"),
+            ),
+            (Some("2026-12-01T12:00:00.000Z"), None, Some("starts Dec 1")),
+            (
+                Some("soon"),
+                Some("2026-11-28T12:00:00.000Z"),
+                Some("ends Nov 28"),
+            ),
+            (Some(""), Some("later"), None),
+        ] {
+            assert_eq!(
+                sprint_span(start, end, now).as_deref(),
+                span,
+                "{start:?} {end:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_keeps_standard_issues_and_the_backlog_only_the_unfinished_ones() {
+        let page = || {
+            vec![
+                row("EPIC-1", Some(1), false, Some("new")),
+                row("SUB-1", Some(-1), true, Some("new")),
+                row("STD-1", Some(0), false, Some("new")),
+                row("BARE-1", None, false, Some("indeterminate")),
+                row("BARE-2", None, true, Some("new")),
+                row("DONE-1", Some(0), false, Some("done")),
+                open("TAKEN-1"),
+                open("STD-1"),
+            ]
+        };
+
+        assert_eq!(
+            taken_by(false, &["TAKEN-1"], page()),
+            ["STD-1", "BARE-1", "DONE-1"]
+        );
+        assert_eq!(taken_by(true, &["TAKEN-1"], page()), ["STD-1", "BARE-1"]);
+    }
+
+    #[test]
+    fn a_section_is_capped_only_when_a_row_past_the_thousandth_arrives() {
+        let full: Vec<IssueRow> = (0..ISSUE_CAP).map(|at| open(&format!("A-{at}"))).collect();
+        let dropped = vec![
+            row("EPIC-1", Some(1), false, Some("new")),
+            row("DONE-1", Some(0), false, Some("done")),
+        ];
+        let taken = HashSet::new();
+        let after = |text: &str| Some(text.to_owned());
+
+        let mut sink = SectionRows::new(true, &taken);
+        assert_eq!(
+            sink.append(full.clone(), after("b")),
+            Appended::Next("b".to_owned())
+        );
+        assert_eq!(
+            sink.append(dropped.clone(), after("c")),
+            Appended::Next("c".to_owned())
+        );
+        assert_eq!(
+            sink.append(vec![open("A-over")], after("d")),
+            Appended::Capped
+        );
+        let held = sink.into_section(SectionKey::Backlog, None);
+        assert!(held.capped);
+        assert_eq!(held.rows().count(), ISSUE_CAP);
+
+        let mut sink = SectionRows::new(true, &taken);
+        let _ = sink.append(full, after("b"));
+        assert_eq!(sink.append(dropped, None), Appended::Complete);
+        assert!(!sink.into_section(SectionKey::Backlog, None).capped);
+    }
+
+    #[test]
+    fn the_counts_sum_to_the_rows_and_an_unknown_category_is_to_do() {
+        let held = section(
+            SectionKey::Sprint(14),
+            vec![
+                row("A-1", Some(0), false, Some("new")),
+                row("A-2", Some(0), false, Some("indeterminate")),
+                row("A-3", Some(0), false, Some("done")),
+                row("A-4", Some(0), false, Some("undefined")),
+                row("A-5", Some(0), false, None),
+            ],
+        );
+
+        assert_eq!(held.counts(), [3, 1, 1]);
+    }
+
+    fn finished() -> RowPatch {
+        RowPatch {
+            status: Some(jira_api::Status {
+                status_category: Some(StatusCategory {
+                    key: "done".to_owned(),
+                }),
+                ..status("Done")
+            }),
+            ..RowPatch::default()
+        }
+    }
+
+    fn in_sprints(ids: &[u64]) -> RowPatch {
+        RowPatch {
+            values: vec![RowValue::Sprints(ids.to_vec())],
+            ..RowPatch::default()
+        }
+    }
+
+    fn result(sections: Vec<Section>) -> BacklogResult {
+        BacklogResult {
+            line: BoardLine::of(&Board {
+                id: 1,
+                name: "Board".to_owned(),
+                kind: "scrum".to_owned(),
+            }),
+            active: None,
+            sections,
+        }
+    }
+
+    fn drawn(result: &BacklogResult) -> Vec<Vec<&str>> {
+        result.sections.iter().map(keys).collect()
+    }
+
+    #[test]
+    fn a_saved_done_status_leaves_the_backlog_and_stays_in_a_sprint() {
+        let mut held = result(vec![
+            section(SectionKey::Sprint(14), vec![open("A-1")]),
+            section(SectionKey::Backlog, vec![open("A-2"), open("A-3")]),
+        ]);
+
+        held.set_saved("A-1", &finished());
+        held.set_saved("A-2", &finished());
+
+        assert_eq!(drawn(&held), [vec!["A-1"], vec!["A-3"]]);
+        assert_eq!(held.sections[0].counts(), [0, 0, 1]);
+        assert_eq!(
+            held.backlog_count(),
+            SectionCount {
+                rows: 1,
+                capped: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_saved_sprint_move_takes_the_row_out_of_the_section_it_left() {
+        let mut held = result(vec![
+            section(SectionKey::Sprint(14), vec![open("A-1"), open("A-2")]),
+            section(SectionKey::Backlog, vec![open("A-3"), open("A-4")]),
+        ]);
+
+        held.set_saved("A-1", &in_sprints(&[15]));
+        held.set_saved("A-3", &in_sprints(&[14]));
+        assert_eq!(drawn(&held), [vec!["A-2"], vec!["A-4"]]);
+
+        held.set_saved("A-1", &in_sprints(&[14]));
+        held.set_saved("A-3", &in_sprints(&[]));
+        assert_eq!(drawn(&held), [vec!["A-1", "A-2"], vec!["A-3", "A-4"]]);
+    }
+
+    #[test]
+    fn a_capped_section_that_loses_a_row_stays_capped() {
+        let mut backlog = section(SectionKey::Backlog, vec![open("A-1"), open("A-2")]);
+        backlog.capped = true;
+        let mut held = result(vec![backlog]);
+
+        held.set_saved("A-1", &finished());
+
+        assert_eq!(
+            held.backlog_count(),
+            SectionCount {
+                rows: 1,
+                capped: true
+            }
+        );
+    }
+}

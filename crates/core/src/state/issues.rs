@@ -127,6 +127,10 @@ impl IssueList {
     }
 }
 
+pub trait PageSink {
+    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowValue {
     Priority(Option<Priority>),
@@ -195,6 +199,7 @@ impl RowValue {
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|sprint| sprint.get("state").and_then(Value::as_str) != Some("closed"))
             .filter_map(|sprint| sprint.get("id")?.as_u64())
             .collect();
         Self::Sprints(ids)
@@ -498,13 +503,14 @@ mod tests {
     }
 
     #[test]
-    fn a_sprint_value_keeps_every_sprint_id_and_none_for_a_cleared_one() {
+    fn a_sprint_value_keeps_the_open_sprint_ids_and_none_for_a_cleared_one() {
         let held = serde_json::json!([
             {"id": 13, "state": "closed"},
+            {"id": 14, "state": "active"},
             {"id": 15, "name": "Sprint 15"}
         ]);
 
-        assert_eq!(RowValue::sprints(&held), RowValue::Sprints(vec![13, 15]));
+        assert_eq!(RowValue::sprints(&held), RowValue::Sprints(vec![14, 15]));
         assert_eq!(
             RowValue::sprints(&serde_json::Value::Null),
             RowValue::Sprints(Vec::new())

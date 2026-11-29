@@ -93,6 +93,19 @@ impl ViewKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BoardTab {
+    #[default]
+    Board,
+    Backlog,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SectionKey {
+    Sprint(u64),
+    Backlog,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainView {
     pub view: ViewKind,
@@ -102,6 +115,7 @@ pub struct MainView {
     pub pane: Option<PaneView>,
     pub epics: Option<EpicsView>,
     pub board: Option<BoardView>,
+    pub backlog: Option<BacklogView>,
     pub create: Option<CreateView>,
     pub create_return: Option<CreateReturn>,
     pub signing_out: bool,
@@ -324,6 +338,14 @@ pub struct HeaderView {
     pub view: ViewKind,
     pub sync: Option<Indicator>,
     pub board_line: Option<BoardLineView>,
+    pub tabs: Option<TabsView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabsView {
+    pub selected: BoardTab,
+    pub backlog_count: Option<String>,
+    pub backlog_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -524,14 +546,17 @@ pub struct EpicsView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardView {
+pub struct BoardPage<C> {
     pub project_key: String,
     pub board: Option<u64>,
     pub banner: Option<String>,
-    pub content: BoardContent,
+    pub content: C,
 }
 
-impl BoardView {
+pub type BoardView = BoardPage<BoardContent>;
+pub type BacklogView = BoardPage<BacklogContent>;
+
+impl<C> BoardPage<C> {
     #[must_use]
     pub fn drawn(&self) -> (&str, Option<u64>) {
         (&self.project_key, self.board)
@@ -568,6 +593,37 @@ pub struct CardView {
     pub label: Option<String>,
     pub epic: Option<EpicChip>,
     pub label_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BacklogContent {
+    Loading,
+    Failed(String),
+    Sections(Vec<SectionView>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionView {
+    pub key: SectionKey,
+    pub id: String,
+    pub name: String,
+    pub state: Option<String>,
+    pub dates: Option<String>,
+    pub goal: Option<String>,
+    pub subtitle: Option<String>,
+    pub counts: [CategoryCount; 3],
+    pub count_text: String,
+    pub expanded: bool,
+    pub rows: Vec<RowView>,
+    pub empty: Option<String>,
+    pub capped: bool,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCount {
+    pub category: Category,
+    pub count: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,6 +767,7 @@ pub struct RowView {
     pub priority: Option<String>,
     pub issue_type: Option<String>,
     pub labels: Vec<String>,
+    pub more_labels: Option<String>,
     pub epic: Option<EpicChip>,
     pub assignee: Option<String>,
     pub age: String,
@@ -872,6 +929,10 @@ pub enum BoardIntent {
     MovePicker { down: bool },
     ChooseFocused,
     Choose { board: u64 },
+    ShowTab { tab: BoardTab },
+    ToggleSection { section: SectionKey },
+    OpenRow { key: String },
+    OpenRowEpic { row: String, epic: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

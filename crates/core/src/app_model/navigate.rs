@@ -218,6 +218,7 @@ impl AppModel {
         let back = match self.view {
             ViewKind::Issues => copy::BACK_TO_ISSUES,
             ViewKind::Epics => copy::BACK_TO_EPICS,
+            ViewKind::Board if self.on_backlog() => copy::BACK_TO_BACKLOG,
             ViewKind::Board => copy::BACK_TO_BOARD,
         };
         Some(NavView {

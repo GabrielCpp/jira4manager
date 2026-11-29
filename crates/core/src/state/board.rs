@@ -2,6 +2,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, Sprint};
 
+use crate::snapshot::{BoardTab, SectionKey};
+use crate::state::backlog::{BacklogLoad, KeptBacklog, SprintHead};
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::issues::{IssueList, RowPatch, RowValue};
 use crate::state::when::{Zone, instant_day_text};
@@ -81,6 +83,15 @@ impl ShownSprint {
             id: sprint.id,
             name: sprint.name.clone(),
             end: sprint.end_date.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn of_head(head: &SprintHead) -> Self {
+        Self {
+            id: head.id,
+            name: head.name.clone(),
+            end: head.end.clone(),
         }
     }
 
@@ -193,6 +204,8 @@ pub enum BoardState {
 pub struct BoardMemory {
     pub list: Option<Vec<BoardLine>>,
     pub kept: HashMap<u64, BoardResult>,
+    pub backlogs: HashMap<u64, KeptBacklog>,
+    pub collapsed: HashMap<u64, BTreeSet<SectionKey>>,
 }
 
 impl BoardMemory {
@@ -204,6 +217,9 @@ impl BoardMemory {
     pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         for result in self.kept.values_mut() {
             result.set_saved(key, patch);
+        }
+        for held in self.backlogs.values_mut() {
+            held.result.set_saved(key, patch);
         }
     }
 }
@@ -233,6 +249,31 @@ impl BoardListing {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landing {
+    pub follows: bool,
+    pub current: bool,
+}
+
+pub fn landing(
+    full: Option<u64>,
+    loads: &mut HashMap<u64, u64>,
+    shown: Option<&BoardLine>,
+    board: Option<u64>,
+    asked: u64,
+) -> Option<Landing> {
+    let follows = full == Some(asked);
+    let current = match board {
+        None if follows => true,
+        Some(board) if loads.get(&board) == Some(&asked) => {
+            loads.remove(&board);
+            follows || shown.is_some_and(|line| line.id == board)
+        }
+        _ => return None,
+    };
+    Some(Landing { follows, current })
+}
+
 #[must_use]
 pub fn chosen(list: &[BoardLine], choice: Option<u64>) -> Option<&BoardLine> {
     choice
@@ -256,6 +297,8 @@ pub struct BoardLoad {
     pub loads: HashMap<u64, u64>,
     pub sprint: Option<ShownSprint>,
     pub picker: Option<u64>,
+    pub tab: BoardTab,
+    pub backlog: BacklogLoad,
 }
 
 impl BoardLoad {
@@ -270,6 +313,8 @@ impl BoardLoad {
             loads: HashMap::new(),
             sprint: None,
             picker: None,
+            tab: BoardTab::default(),
+            backlog: BacklogLoad::default(),
         }
     }
 

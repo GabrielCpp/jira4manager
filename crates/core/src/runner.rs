@@ -1,5 +1,5 @@
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +11,7 @@ use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, Board, BoardIssueQuery, CardList, CreateField, EPIC_ROW_FIELDS, IssueContent,
     IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType, JiraApi, JiraError, MEMBERSHIP_FIELDS,
-    ROW_FIELDS, Scope, SearchPage, Sprint, SprintStates,
+    ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 
@@ -25,8 +25,9 @@ use crate::ports::{
     Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
     SaveFailure,
 };
-use crate::snapshot::{CoreEvent, Intent, Snapshot};
+use crate::snapshot::{CoreEvent, Intent, SectionKey, Snapshot};
 use crate::state::attach::Gather;
+use crate::state::backlog::{BacklogResult, SectionRows, section_heads};
 use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardListing, BoardRead, BoardResult, ShownSprint, chosen,
     visible_columns,
@@ -35,7 +36,7 @@ use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
-use crate::state::issues::{Appended, IssueList};
+use crate::state::issues::{Appended, IssueList, PageSink};
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
 
@@ -799,6 +800,12 @@ impl Executor {
                 generation,
                 read,
             } => self.load_board(epoch, project, generation, read).await,
+            Cmd::LoadBacklog {
+                epoch,
+                project,
+                generation,
+                read,
+            } => self.load_backlog(epoch, project, generation, read).await,
             other => self.execute_attach(other).await,
         }
     }
@@ -831,11 +838,10 @@ impl Executor {
         generation: u64,
         choice: Option<u64>,
     ) -> (Option<u64>, Result<BoardResult, JiraError>) {
-        let boards = match self.all_boards(project).await {
-            Ok(boards) => boards,
+        let (boards, line) = match self.listed_choice(project, choice).await {
+            Ok(listed) => listed,
             Err(error) => return (None, Err(error)),
         };
-        let line = chosen(&boards, choice).cloned();
         self.send(Msg::BoardListed {
             epoch,
             project: project.to_owned(),
@@ -849,6 +855,110 @@ impl Executor {
         let board = line.id;
         let result = self.read_board(epoch, project, generation, line).await;
         (Some(board), result)
+    }
+
+    async fn listed_choice(
+        &self,
+        project: &str,
+        choice: Option<u64>,
+    ) -> Result<(Vec<BoardLine>, Option<BoardLine>), JiraError> {
+        let boards = self.all_boards(project).await?;
+        let line = chosen(&boards, choice).cloned();
+        Ok((boards, line))
+    }
+
+    async fn load_backlog(&self, epoch: u64, project: String, generation: u64, read: BoardRead) {
+        let line = match read {
+            BoardRead::Board(line) => line,
+            BoardRead::Full { choice } => {
+                let (boards, line) = match self.listed_choice(&project, choice).await {
+                    Ok(listed) => listed,
+                    Err(error) => {
+                        self.send(Msg::BacklogLoaded {
+                            epoch,
+                            project,
+                            generation,
+                            board: None,
+                            result: Err(error),
+                        });
+                        return;
+                    }
+                };
+                self.send(Msg::BacklogListed {
+                    epoch,
+                    project: project.clone(),
+                    generation,
+                    boards,
+                    chosen: line.clone(),
+                });
+                match line {
+                    Some(line) if line.kind == BoardKind::Scrum => line,
+                    _ => return,
+                }
+            }
+        };
+        let board = line.id;
+        let result = self.read_backlog(epoch, &project, generation, line).await;
+        self.send(Msg::BacklogLoaded {
+            epoch,
+            project,
+            generation,
+            board: Some(board),
+            result,
+        });
+    }
+
+    async fn read_backlog(
+        &self,
+        epoch: u64,
+        project: &str,
+        generation: u64,
+        line: BoardLine,
+    ) -> Result<BacklogResult, JiraError> {
+        let api = &self.api()?;
+        let heads = section_heads(&self.all_sprints(api, line.id).await?);
+        let active = heads
+            .iter()
+            .find(|head| head.active)
+            .map(ShownSprint::of_head);
+        self.send(Msg::BacklogSprintsRead {
+            epoch,
+            project: project.to_owned(),
+            generation,
+            board: line.id,
+            sprint: active.clone(),
+        });
+        let board = line.id;
+        let lists = heads
+            .into_iter()
+            .map(|head| (SectionList::Sprint(head.id), Some(head)))
+            .chain([(SectionList::Backlog(board), None)]);
+        let mut taken = HashSet::new();
+        let mut sections = Vec::new();
+        for (list, head) in lists {
+            let key = match list {
+                SectionList::Sprint(id) => SectionKey::Sprint(id),
+                SectionList::Backlog(_) => SectionKey::Backlog,
+            };
+            let query = &SectionQuery {
+                list,
+                project_key: project.to_owned(),
+            };
+            let read = |token: Option<String>| async move {
+                let page = api.section_page(query, token.as_deref()).await?;
+                Ok(token_page(page))
+            };
+            let mut rows = SectionRows::new(key == SectionKey::Backlog, &taken);
+            self.gather_into(&mut rows, Backoff::AsAsked, read).await?;
+            let section = rows.into_section(key, head);
+            taken.extend(section.list.rows().iter().map(|row| row.key.clone()));
+            sections.push(section);
+        }
+        Ok(BacklogResult {
+            line,
+            active,
+            sections,
+        })
     }
 
     async fn all_boards(&self, project: &str) -> Result<Vec<BoardLine>, JiraError> {
@@ -1190,18 +1300,32 @@ impl Executor {
     where
         F: Future<Output = Result<(Vec<IssueRow>, Option<String>), JiraError>> + Send,
     {
-        let mut list = IssueList::default();
+        let mut listed = Listed {
+            list: IssueList::default(),
+            before: listed_before,
+        };
+        let capped = self.gather_into(&mut listed, backoff, read).await?;
+        Ok(Gathered {
+            capped,
+            list: listed.list,
+        })
+    }
+
+    async fn gather_into<F>(
+        &self,
+        sink: &mut (impl PageSink + Send),
+        backoff: Backoff,
+        read: impl Fn(Option<String>) -> F,
+    ) -> Result<bool, JiraError>
+    where
+        F: Future<Output = Result<(Vec<IssueRow>, Option<String>), JiraError>> + Send,
+    {
         let mut token: Option<String> = None;
         loop {
             let (rows, next) = self.with_wait(backoff, || read(token.clone())).await?;
-            match list.append_rows(rows, next, listed_before) {
+            match sink.take(rows, next) {
                 Appended::Next(next) => token = Some(next),
-                done => {
-                    return Ok(Gathered {
-                        capped: done == Appended::Capped,
-                        list,
-                    });
-                }
+                done => return Ok(done == Appended::Capped),
             }
         }
     }
@@ -1413,14 +1537,20 @@ impl Executor {
         board_id: u64,
     ) -> Result<Vec<Sprint>, JiraError> {
         let mut sprints = Vec::new();
+        let mut listed = HashSet::new();
         let mut start = 0;
         for _ in 0..SPRINT_PAGES {
             let read = || api.board_sprints(board_id, SprintStates::ActiveAndFuture, start);
             let page = self.with_wait(Backoff::Growing, read).await?;
             let count = u32::try_from(page.values.len()).unwrap_or(u32::MAX);
             start = start.saturating_add(count);
-            sprints.extend(page.values);
-            if page.is_last || count == 0 {
+            let before = sprints.len();
+            sprints.extend(
+                page.values
+                    .into_iter()
+                    .filter(|sprint| listed.insert(sprint.id)),
+            );
+            if page.is_last || sprints.len() == before {
                 break;
             }
         }
@@ -1445,6 +1575,17 @@ impl Executor {
                 other => return other,
             }
         }
+    }
+}
+
+struct Listed {
+    list: IssueList,
+    before: usize,
+}
+
+impl PageSink for Listed {
+    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
+        self.list.append_rows(rows, next, self.before)
     }
 }
 

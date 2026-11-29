@@ -977,12 +977,29 @@ impl AppModel {
 
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {
         let shown = self.shown_row(row);
-        let row = shown.as_ref();
+        let epic = shown.fields.parent.as_ref().map(|parent| EpicChip {
+            opens: self.in_selected_project(&parent.key),
+            key: parent.key.clone(),
+            summary: Some(epic_summary(parent, &memory.epics))
+                .filter(|summary| !summary.is_empty())
+                .unwrap_or_else(|| parent.key.clone()),
+        });
+        let selected = selected == Some(shown.key.as_str());
+        self.row_view_with(&shown, selected, epic, None)
+    }
+
+    pub(super) fn row_view_with(
+        &self,
+        row: &IssueRow,
+        selected: bool,
+        epic: Option<EpicChip>,
+        more_labels: Option<String>,
+    ) -> RowView {
         RowView {
             key: row.key.clone(),
             summary: row.fields.summary.clone(),
             status: self.shown_status(&row.key, &row.fields.status),
-            selected: selected == Some(row.key.as_str()),
+            selected,
             saving: self.issue_saving(&row.key),
             priority: row
                 .fields
@@ -991,13 +1008,8 @@ impl AppModel {
                 .map(|priority| priority.name.clone()),
             issue_type: row.fields.issuetype.as_ref().map(|kind| kind.name.clone()),
             labels: row.fields.labels.iter().take(2).cloned().collect(),
-            epic: row.fields.parent.as_ref().map(|parent| EpicChip {
-                opens: self.in_selected_project(&parent.key),
-                key: parent.key.clone(),
-                summary: Some(epic_summary(parent, &memory.epics))
-                    .filter(|summary| !summary.is_empty())
-                    .unwrap_or_else(|| parent.key.clone()),
-            }),
+            more_labels,
+            epic,
             assignee: assignee_of(row),
             age: self.age_of(row, copy::age),
         }
