@@ -5,19 +5,16 @@ use jira_api::{IssueRow, Sprint};
 use crate::copy;
 use crate::snapshot::SectionKey;
 use crate::state::board::{BoardLine, BoardState, ShownSprint};
+use crate::state::filters::is_standard;
 use crate::state::groups::Category;
 use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue};
 use crate::state::when::{Zone, instant_day_text};
 
 const ACTIVE: &str = "active";
 const FUTURE: &str = "future";
-const STANDARD_LEVEL: i32 = 0;
 
 fn is_work(row: &IssueRow) -> bool {
-    row.fields.issuetype.as_ref().is_none_or(|kind| {
-        kind.hierarchy_level
-            .map_or(!kind.subtask, |level| level == STANDARD_LEVEL)
-    })
+    row.fields.issuetype.as_ref().is_none_or(is_standard)
 }
 
 fn is_done(row: &IssueRow) -> bool {
@@ -275,6 +272,14 @@ mod tests {
         row(key, Some(0), false, Some("new"))
     }
 
+    fn unlevelled_epic(key: &str) -> IssueRow {
+        let mut row = row(key, None, false, Some("new"));
+        if let Some(kind) = row.fields.issuetype.as_mut() {
+            "Epic".clone_into(&mut kind.name);
+        }
+        row
+    }
+
     fn keys(section: &Section) -> Vec<&str> {
         section.rows().map(|row| row.key.as_str()).collect()
     }
@@ -408,6 +413,8 @@ mod tests {
                 row("BARE-1", None, false, Some("indeterminate")),
                 row("BARE-2", None, true, Some("new")),
                 row("DONE-1", Some(0), false, Some("done")),
+                row("ODD-1", Some(0), true, Some("new")),
+                unlevelled_epic("BARE-3"),
                 open("TAKEN-1"),
                 open("STD-1"),
             ]
