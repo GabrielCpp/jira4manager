@@ -1,8 +1,8 @@
 use jira_api::{IssueRow, StatusCategory};
 
 use super::board::{
-    board, columns, drawn, header_line, held_cards, line, line_text, load_of, loaded, refresh,
-    show, show_board, sync,
+    board, columns, content, drawn, header_line, held_cards, line, line_text, load_of, loaded,
+    refresh, show, show_board, sync,
 };
 use super::{model, send, server_error};
 use crate::Intent;
@@ -433,4 +433,42 @@ fn a_backlog_refresh_that_drops_the_focused_board_focuses_the_one_it_lands_on() 
     succeed(&mut model, generation, result(2, vec![open_row("A-9")]));
 
     assert_eq!(picker_focus(&model), Some(2));
+}
+
+#[test]
+fn a_failed_board_list_on_board_keeps_the_tabs_and_the_kept_backlog() {
+    let mut model = failed_board();
+    let generation = open_backlog(&mut model);
+    listed(&mut model, generation, &[scrum(1)]);
+    succeed(&mut model, generation, holding(&["A-7"]));
+    let generation = load_of(&tab(&mut model, BoardTab::Board)).1;
+
+    super::board::answer_of(&mut model, "A", generation, None, Err(server_error()));
+
+    assert!(matches!(content(&model), BoardContent::Failed(_)));
+    assert!(tabs_of(&model.snapshot()).is_some());
+    assert_eq!(count(&model).as_deref(), Some("1"));
+    assert_eq!(header_line(&model), None);
+    show(&mut model, ViewKind::Issues);
+    show(&mut model, ViewKind::Board);
+    assert!(tabs_of(&model.snapshot()).is_some());
+    tab(&mut model, BoardTab::Backlog);
+    assert_eq!(rows(&model), ["A-7"]);
+}
+
+#[test]
+fn a_failed_board_list_after_a_failed_first_load_keeps_the_tabs() {
+    let mut model = failed_board();
+    let generation = load_of(&send(&mut model, Intent::Board(BoardIntent::Retry))).1;
+
+    super::board::answer_of(&mut model, "A", generation, None, Err(server_error()));
+
+    assert!(matches!(content(&model), BoardContent::Failed(_)));
+    assert!(tabs_of(&model.snapshot()).is_some());
+    assert_eq!(header_line(&model), None);
+    let (read, generation) = load(&tab(&mut model, BoardTab::Backlog));
+    assert!(matches!(read, BoardRead::Full { .. }), "{read:?}");
+    listed(&mut model, generation, &[scrum(1)]);
+    sprints_read(&mut model, generation, None);
+    assert!(header_line(&model).is_some());
 }

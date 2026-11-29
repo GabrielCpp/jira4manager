@@ -297,6 +297,7 @@ pub struct BoardLoad {
     pub loads: HashMap<u64, u64>,
     pub sprint: Option<ShownSprint>,
     pub picker: Option<u64>,
+    pub unlisted: bool,
     pub tab: BoardTab,
     pub backlog: BacklogLoad,
 }
@@ -313,9 +314,15 @@ impl BoardLoad {
             loads: HashMap::new(),
             sprint: None,
             picker: None,
+            unlisted: false,
             tab: BoardTab::default(),
             backlog: BacklogLoad::default(),
         }
+    }
+
+    #[must_use]
+    pub fn hides_line(&self) -> bool {
+        self.unlisted && self.tab == BoardTab::Board
     }
 
     pub fn settle_picker(&mut self, list: &[BoardLine]) {

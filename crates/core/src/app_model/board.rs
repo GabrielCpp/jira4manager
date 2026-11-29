@@ -93,6 +93,7 @@ impl AppModel {
         load.full = Some(generation);
         load.pending_list = None;
         load.sprint = None;
+        load.unlisted = false;
         vec![Cmd::LoadBoard {
             epoch: self.epoch,
             project: load.project.clone(),
@@ -126,7 +127,7 @@ impl AppModel {
     }
 
     fn picker_list(&self) -> Option<(&BoardLoad, &[BoardLine])> {
-        let load = self.board.as_ref()?;
+        let load = self.board.as_ref().filter(|load| !load.hides_line())?;
         load.shown.as_ref()?;
         let list = self.board_memories.get(&load.project)?.list.as_deref()?;
         (list.len() > 1).then_some((load, list))
@@ -213,6 +214,7 @@ impl AppModel {
         load.full = None;
         load.pending_list = None;
         load.sprint = None;
+        load.unlisted = false;
         load.loads.insert(line.id, generation);
         vec![Cmd::LoadBoard {
             epoch: self.epoch,
@@ -373,9 +375,7 @@ impl AppModel {
                 } else {
                     load.state = BoardState::Failed(line);
                     if board.is_none() {
-                        memory.list = None;
-                        load.shown = None;
-                        load.picker = None;
+                        fail_listing(load, memory);
                     }
                 }
                 Vec::new()
@@ -473,6 +473,9 @@ impl AppModel {
     }
 
     pub(super) fn header_board_line(&self, load: &BoardLoad) -> Option<BoardLineView> {
+        if load.hides_line() {
+            return None;
+        }
         let list = self.board_memories.get(&load.project)?.list.as_deref()?;
         let shown = load.shown.as_ref()?;
         let several = list.len() > 1;
@@ -653,6 +656,20 @@ fn holds_view(memory: &BoardMemory, shown: Option<&BoardLine>) -> bool {
         || memory.no_board(),
         |line| memory.kept.contains_key(&line.id),
     )
+}
+
+fn fail_listing(load: &mut BoardLoad, memory: &mut BoardMemory) {
+    load.picker = None;
+    let scrum = load
+        .shown
+        .as_ref()
+        .is_some_and(|line| line.kind == BoardKind::Scrum);
+    if scrum && memory.list.is_some() {
+        load.unlisted = true;
+    } else {
+        memory.list = None;
+        load.shown = None;
+    }
 }
 
 fn view_kept(load: &BoardLoad, memory: &BoardMemory) -> bool {
