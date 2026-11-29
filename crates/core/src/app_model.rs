@@ -18,7 +18,7 @@ use crate::snapshot::{
     PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen, SignInView,
     Snapshot, ViewKind,
 };
-use crate::state::board::{BoardLine, BoardLoad, BoardResult};
+use crate::state::board::{BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint};
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -302,12 +302,21 @@ pub enum Msg {
         epoch: u64,
         project: String,
         generation: u64,
-        line: BoardLine,
+        boards: Vec<BoardLine>,
+        chosen: Option<BoardLine>,
+    },
+    BoardSprintRead {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        board: u64,
+        sprint: Option<ShownSprint>,
     },
     BoardLoaded {
         epoch: u64,
         project: String,
         generation: u64,
+        board: Option<u64>,
         result: Result<BoardResult, JiraError>,
     },
 }
@@ -514,6 +523,7 @@ impl Msg {
             | Self::IssueCreated { .. }
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
+            | Self::BoardSprintRead { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -670,6 +680,7 @@ pub enum Cmd {
         epoch: u64,
         project: String,
         generation: u64,
+        read: BoardRead,
     },
     LoadDoneEpics {
         epoch: u64,
@@ -819,7 +830,7 @@ pub struct AppModel {
     epics: Option<EpicsLoad>,
     epic_memories: HashMap<String, EpicsMemory>,
     board: Option<BoardLoad>,
-    board_memories: HashMap<String, BoardResult>,
+    board_memories: HashMap<String, BoardMemory>,
     epic_highlight: Option<String>,
     epic_pane: Option<EpicPane>,
     epic_kinds: HashMap<String, Option<IssueType>>,
@@ -994,9 +1005,9 @@ impl AppModel {
             | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
-            board @ (Msg::BoardListed { .. } | Msg::BoardLoaded { .. }) => {
-                self.board_answered(board)
-            }
+            board @ (Msg::BoardListed { .. }
+            | Msg::BoardSprintRead { .. }
+            | Msg::BoardLoaded { .. }) => self.board_answered(board),
             attach @ (Msg::CandidatesLoaded { .. }
             | Msg::AttachSent { .. }
             | Msg::MembershipRead { .. }) => self.attach_answered(attach),

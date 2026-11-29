@@ -8,12 +8,12 @@ use crate::copy;
 use crate::snapshot::{
     BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, Screen, ViewKind,
 };
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint};
+use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint, chosen};
 use crate::state::issues::IssueList;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum In {
+pub(super) enum In {
     Loading,
     Kept,
     Failed,
@@ -21,7 +21,7 @@ enum In {
     RefreshFailed,
 }
 
-const EVERY_STATE: [In; 5] = [
+pub(super) const EVERY_STATE: [In; 5] = [
     In::Loading,
     In::Kept,
     In::Failed,
@@ -41,7 +41,7 @@ pub(super) fn line_text(id: u64, kind: &str) -> String {
     format!("Jira board Team {id} \u{b7} {kind}")
 }
 
-fn cards(id: u64, keys: &[&str]) -> BoardResult {
+pub(super) fn cards(id: u64, keys: &[&str]) -> BoardResult {
     held_cards(line(id, BoardKind::Kanban), keys, None)
 }
 
@@ -79,7 +79,7 @@ pub(super) fn empty_columns(line: String) -> BoardContent {
     }
 }
 
-fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
+pub(super) fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
     named_columns(&[("To Do", keys), ("Done", &[])])
 }
 
@@ -127,13 +127,57 @@ pub(super) fn open_card(model: &mut AppModel, key: &str) -> Vec<Cmd> {
 }
 
 pub(super) fn listed(model: &mut AppModel, project: &str, generation: u64, line: BoardLine) {
+    listed_of(model, project, generation, &[line]);
+}
+
+pub(super) fn listed_of(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    boards: &[BoardLine],
+) {
+    let choice = model.board_choices.get(project).copied();
     let cmds = model.update(Msg::BoardListed {
         epoch: model.epoch,
         project: project.to_owned(),
         generation,
-        line,
+        boards: boards.to_vec(),
+        chosen: chosen(boards, choice).cloned(),
     });
     assert!(cmds.is_empty());
+}
+
+pub(super) fn sprint_read(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    board: u64,
+    sprint: Option<ShownSprint>,
+) {
+    let cmds = model.update(Msg::BoardSprintRead {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        generation,
+        board,
+        sprint,
+    });
+    assert!(cmds.is_empty());
+}
+
+pub(super) fn answer_of(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    board: Option<u64>,
+    result: Result<BoardResult, JiraError>,
+) -> Vec<Cmd> {
+    model.update(Msg::BoardLoaded {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        generation,
+        board,
+        result,
+    })
 }
 
 pub(super) fn loaded(
@@ -142,21 +186,38 @@ pub(super) fn loaded(
     generation: u64,
     result: Result<BoardResult, JiraError>,
 ) {
-    model.update(Msg::BoardLoaded {
-        epoch: model.epoch,
-        project: project.to_owned(),
-        generation,
-        result,
-    });
+    let held = model.board.as_ref();
+    let board = match &result {
+        Ok(answer) => answer.line().map(|line| line.id),
+        Err(_) => held.and_then(|load| {
+            load.loads
+                .iter()
+                .find(|(_, asked)| **asked == generation)
+                .map(|(board, _)| *board)
+        }),
+    };
+    if let Ok(answer) = &result
+        && let Some(line) = answer.line()
+        && held.is_some_and(|load| {
+            load.full == Some(generation) && load.loads.get(&line.id) != Some(&generation)
+        })
+    {
+        listed(model, project, generation, line.clone());
+    }
+    answer_of(model, project, generation, board, result);
 }
 
 fn every_late_answer(model: &mut AppModel, project: &str, generation: u64) {
     listed(model, project, generation, line(9, BoardKind::Scrum));
+    sprint_read(model, project, generation, 9, None);
     loaded(model, project, generation, Ok(cards(9, &["Z-9"])));
     loaded(model, project, generation, Err(server_error()));
+    answer_of(model, project, generation, None, Err(server_error()));
+    answer_of(model, project, generation, Some(9), Ok(cards(9, &["Z-9"])));
+    answer_of(model, project, generation, Some(1), Err(server_error()));
 }
 
-fn model_in(state: In) -> (AppModel, u64) {
+pub(super) fn model_in(state: In) -> (AppModel, u64) {
     let mut model = model();
     let mut generation = show_board(&mut model);
     match state {
@@ -512,7 +573,7 @@ fn a_failed_refresh_keeps_each_kind_of_result_and_its_board_line() {
 }
 
 #[test]
-fn leaving_during_a_first_load_drops_its_answers_and_keeps_nothing() {
+fn leaving_during_a_first_load_drops_its_answers_and_keeps_no_result() {
     for away in [ViewKind::Issues, ViewKind::Epics] {
         let (mut model, generation) = model_in(In::Loading);
         listed(&mut model, "A", generation, line(1, BoardKind::Kanban));
@@ -525,9 +586,13 @@ fn leaving_during_a_first_load_drops_its_answers_and_keeps_nothing() {
         assert_eq!(main(&model).board, None);
         let again = show_board(&mut model);
         assert_ne!(again, generation);
-        assert_eq!(shown(&model), skeleton());
+        let held = Shown {
+            line: Some(line_text(1, "Kanban")),
+            ..skeleton()
+        };
+        assert_eq!(shown(&model), held);
         every_late_answer(&mut model, "A", generation);
-        assert_eq!(shown(&model), skeleton());
+        assert_eq!(shown(&model), held);
     }
 }
 
@@ -645,7 +710,7 @@ fn switching_project_shows_nothing_of_the_prior_board_and_drops_its_late_answers
 fn switching_to_a_project_with_a_kept_board_shows_that_board_at_once() {
     let (mut model, _) = model_in(In::Kept);
     select(&mut model, "B");
-    let of_b = model.board.as_ref().unwrap().generation;
+    let of_b = model.board.as_ref().unwrap().full.unwrap();
     loaded(&mut model, "B", of_b, Ok(cards(2, &["B-1"])));
     select(&mut model, "A");
 
@@ -667,7 +732,15 @@ fn an_answer_of_another_session_changes_nothing() {
         epoch,
         project: "A".to_owned(),
         generation,
-        line: line(1, BoardKind::Kanban),
+        boards: vec![line(1, BoardKind::Kanban)],
+        chosen: Some(line(1, BoardKind::Kanban)),
+    });
+    model.update(Msg::BoardSprintRead {
+        epoch,
+        project: "A".to_owned(),
+        generation,
+        board: 1,
+        sprint: None,
     });
     for result in [
         Ok(cards(1, &["A-1"])),
@@ -677,6 +750,7 @@ fn an_answer_of_another_session_changes_nothing() {
             epoch,
             project: "A".to_owned(),
             generation,
+            board: Some(1),
             result,
         });
     }

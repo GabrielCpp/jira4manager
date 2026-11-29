@@ -6,7 +6,8 @@ use jira_api::fake::{Call, FakeJira};
 use super::{CoreHarness, project_open, requests_of};
 use crate::Intent;
 use crate::snapshot::{
-    BoardContent, BoardIntent, BoardView, CardView, Indicator, MainView, Screen, Snapshot, ViewKind,
+    BoardContent, BoardIntent, BoardPickerView, BoardView, CardView, Indicator, MainView, Screen,
+    Snapshot, ViewKind,
 };
 
 pub const NO_ANSWER: Duration = Duration::from_secs(30);
@@ -27,6 +28,38 @@ pub fn board_of(snapshot: &Snapshot) -> Option<&BoardView> {
 pub fn board_line_of(snapshot: &Snapshot) -> Option<String> {
     let line = board_main(snapshot)?.header.as_ref()?.board_line.as_ref()?;
     Some(line.text())
+}
+
+#[must_use]
+pub fn picker_of(snapshot: &Snapshot) -> Option<BoardPickerView> {
+    let line = board_main(snapshot)?.header.as_ref()?.board_line.as_ref()?;
+    line.picker.clone()
+}
+
+#[must_use]
+pub fn board_named(snapshot: &Snapshot) -> Option<String> {
+    picker_of(snapshot)?
+        .rows
+        .into_iter()
+        .find(|row| row.current)
+        .map(|row| row.label)
+}
+
+pub fn choose_board(harness: &CoreHarness, name: &str) {
+    harness.send_without_settling(choice_of(&harness.snapshot(), name));
+    harness.settle();
+}
+
+#[must_use]
+pub fn choice_of(snapshot: &Snapshot, name: &str) -> Intent {
+    let prefix = format!("{name} \u{b7} ");
+    let board = picker_of(snapshot)
+        .into_iter()
+        .flat_map(|picker| picker.rows)
+        .find(|row| row.label.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("no board {name} in the picker"))
+        .id;
+    Intent::Board(BoardIntent::Choose { board })
 }
 
 #[must_use]

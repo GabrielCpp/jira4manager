@@ -330,6 +330,21 @@ pub struct HeaderView {
 pub struct BoardLineView {
     pub board: String,
     pub sprint: Option<String>,
+    pub picker: Option<BoardPickerView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardPickerView {
+    pub open: bool,
+    pub focused: Option<u64>,
+    pub rows: Vec<BoardOptionView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardOptionView {
+    pub id: u64,
+    pub label: String,
+    pub current: bool,
 }
 
 impl BoardLineView {
@@ -842,6 +857,11 @@ pub enum BoardIntent {
     Retry,
     OpenCard { key: String },
     OpenEpic { card: String, epic: String },
+    OpenPicker,
+    ClosePicker,
+    MovePicker { down: bool },
+    ChooseFocused,
+    Choose { board: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

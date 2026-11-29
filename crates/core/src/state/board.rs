@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use jira_api::{Board, BoardColumn, IssueRow, Sprint};
+use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, Sprint};
 
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::issues::{IssueList, RowPatch, RowValue};
@@ -189,12 +189,109 @@ pub enum BoardState {
     },
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct BoardMemory {
+    pub list: Option<Vec<BoardLine>>,
+    pub kept: HashMap<u64, BoardResult>,
+}
+
+impl BoardMemory {
+    #[must_use]
+    pub fn no_board(&self) -> bool {
+        self.list.as_ref().is_some_and(Vec::is_empty)
+    }
+
+    pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
+        for result in self.kept.values_mut() {
+            result.set_saved(key, patch);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct BoardListing {
+    pub lines: Vec<BoardLine>,
+    read: u32,
+}
+
+impl BoardListing {
+    #[must_use]
+    pub fn next_start(&self) -> u32 {
+        self.read
+    }
+
+    pub fn append(&mut self, page: &BoardsPage) -> bool {
+        let count = u32::try_from(page.values.len()).unwrap_or(u32::MAX);
+        self.read = self.read.saturating_add(count);
+        let before = self.lines.len();
+        for board in &page.values {
+            if !self.lines.iter().any(|line| line.id == board.id) {
+                self.lines.push(BoardLine::of(board));
+            }
+        }
+        page.is_last != Some(true) && self.lines.len() > before
+    }
+}
+
+#[must_use]
+pub fn chosen(list: &[BoardLine], choice: Option<u64>) -> Option<&BoardLine> {
+    choice
+        .and_then(|id| list.iter().find(|line| line.id == id))
+        .or_else(|| list.first())
+}
+
+#[must_use]
+pub fn step(list: &[BoardLine], focused: u64, down: bool) -> u64 {
+    let Some(at) = list.iter().position(|line| line.id == focused) else {
+        return focused;
+    };
+    let next = if down { at + 1 } else { at.saturating_sub(1) };
+    list.get(next).map_or(focused, |line| line.id)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardRead {
+    Full { choice: Option<u64> },
+    Board(BoardLine),
+}
+
 #[derive(Debug, Clone)]
 pub struct BoardLoad {
     pub project: String,
-    pub generation: u64,
-    pub listed: Option<BoardLine>,
+    pub shown: Option<BoardLine>,
     pub state: BoardState,
+    pub full: Option<u64>,
+    pub pending_list: Option<Vec<BoardLine>>,
+    pub loads: HashMap<u64, u64>,
+    pub sprint: Option<ShownSprint>,
+    pub picker: Option<u64>,
+}
+
+impl BoardLoad {
+    #[must_use]
+    pub fn new(project: &str) -> Self {
+        Self {
+            project: project.to_owned(),
+            shown: None,
+            state: BoardState::FirstLoad,
+            full: None,
+            pending_list: None,
+            loads: HashMap::new(),
+            sprint: None,
+            picker: None,
+        }
+    }
+
+    pub fn settle_picker(&mut self, list: &[BoardLine]) {
+        let Some(focused) = self.picker else {
+            return;
+        };
+        if list.len() < 2 {
+            self.picker = None;
+        } else if !list.iter().any(|line| line.id == focused) {
+            self.picker = self.shown.as_ref().map(|line| line.id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -405,6 +502,102 @@ mod tests {
             drawn(held(&result)),
             [("To Do", vec![]), ("Done", vec!["A-1", "A-3"])]
         );
+    }
+
+    fn page(ids: &[u64], is_last: Option<bool>) -> BoardsPage {
+        BoardsPage {
+            values: ids
+                .iter()
+                .map(|id| Board {
+                    id: *id,
+                    name: format!("Team {id}"),
+                    kind: "kanban".to_owned(),
+                })
+                .collect(),
+            is_last,
+        }
+    }
+
+    #[test]
+    fn the_board_list_reads_on_until_the_last_an_empty_or_a_repeated_page() {
+        type Pages = &'static [(&'static [u64], Option<bool>)];
+        let cases: [(Pages, &[u64], u32); 5] = [
+            (&[(&[4], Some(true))], &[4], 1),
+            (&[(&[4, 5], Some(false)), (&[6], Some(true))], &[4, 5, 6], 3),
+            (&[(&[4, 5], None), (&[], None)], &[4, 5], 2),
+            (
+                &[(&[4, 5], Some(false)), (&[5, 4], Some(false))],
+                &[4, 5],
+                4,
+            ),
+            (
+                &[(&[4, 5], None), (&[5, 6], None), (&[6], None)],
+                &[4, 5, 6],
+                5,
+            ),
+        ];
+        for (pages, ids, read) in cases {
+            let mut listing = BoardListing::default();
+
+            let reads_on: Vec<bool> = pages
+                .iter()
+                .map(|(ids, is_last)| listing.append(&page(ids, *is_last)))
+                .collect();
+
+            let mut wanted = vec![true; pages.len() - 1];
+            wanted.push(false);
+            assert_eq!(reads_on, wanted, "{pages:?}");
+            let held: Vec<u64> = listing.lines.iter().map(|line| line.id).collect();
+            assert_eq!(held, ids, "{pages:?}");
+            assert_eq!(listing.next_start(), read, "{pages:?}");
+        }
+    }
+
+    fn listing(ids: &[u64]) -> Vec<BoardLine> {
+        ids.iter()
+            .map(|id| BoardLine {
+                id: *id,
+                name: format!("Team {id}"),
+                kind: BoardKind::Kanban,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_full_load_draws_the_listed_choice_and_otherwise_the_first_board() {
+        for (listed, choice, drawn) in [
+            (&[4, 5, 6][..], None, Some(4)),
+            (&[4, 5, 6], Some(4), Some(4)),
+            (&[4, 5, 6], Some(6), Some(6)),
+            (&[4, 5, 6], Some(999), Some(4)),
+            (&[4, 5, 6], Some(1), Some(4)),
+            (&[4], None, Some(4)),
+            (&[4], Some(6), Some(4)),
+            (&[], None, None),
+            (&[], Some(4), None),
+        ] {
+            let list = listing(listed);
+
+            let line = chosen(&list, choice).map(|line| line.id);
+
+            assert_eq!(line, drawn, "{listed:?} {choice:?}");
+        }
+    }
+
+    #[test]
+    fn the_picker_steps_one_row_and_stops_at_both_ends() {
+        let list = listing(&[4, 5, 6]);
+        for (focused, down, next) in [
+            (4, false, 4),
+            (4, true, 5),
+            (5, false, 4),
+            (5, true, 6),
+            (6, false, 5),
+            (6, true, 6),
+            (9, true, 9),
+        ] {
+            assert_eq!(step(&list, focused, down), next, "{focused} {down}");
+        }
     }
 
     #[test]

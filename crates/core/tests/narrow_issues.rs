@@ -11,7 +11,7 @@ use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{
-    issues_view, row_keys, shown_rows, signed_in, signed_in_to,
+    choose_type, issues_view, pick_value, row_keys, shown_rows, signed_in, signed_in_to,
     signed_in_to_case1_with_a_triage_task, toolbar_view,
 };
 
@@ -21,21 +21,6 @@ fn counts(fake: &FakeJira) -> Vec<usize> {
         .iter()
         .map(|call| all.iter().filter(|request| request.call == *call).count())
         .collect()
-}
-
-fn chip_id(harness: &CoreHarness, name: &str) -> Option<String> {
-    toolbar_view(harness)
-        .filters
-        .types
-        .into_iter()
-        .find(|chip| chip.name == name)
-        .unwrap_or_else(|| panic!("expected a chip named {name}"))
-        .id
-}
-
-fn choose(harness: &CoreHarness, name: &str) {
-    let id = chip_id(harness, name);
-    harness.send(Intent::ChooseType { id });
 }
 
 fn type_text(harness: &CoreHarness, text: &str) {
@@ -79,7 +64,7 @@ fn narrowing_by_type_then_text_then_clearing_sends_no_request() {
     let before = counts(&fake);
     let bugs = keys_of_type(&fake, "Bug");
 
-    choose(&harness, "Bug");
+    choose_type(&harness, "Bug");
     assert_eq!(counts(&fake), before);
     let mut shown = row_keys(&harness);
     shown.sort();
@@ -109,7 +94,7 @@ fn every_type_choice_and_every_text_change_leaves_the_request_log_alone() {
     let before = counts(&fake);
 
     for name in ["Bug", "Story", "Task", "All types"] {
-        choose(&harness, name);
+        choose_type(&harness, name);
         assert_eq!(counts(&fake), before, "after choosing {name}");
     }
     for text in ["c", "ca", "case", ""] {
@@ -205,20 +190,6 @@ fn pill_count(harness: &CoreHarness) -> usize {
     toolbar_view(harness).filters.pills.len()
 }
 
-fn pick(harness: &CoreHarness, pill: Pill, text: &str) {
-    harness.send(Intent::TogglePill { pill });
-    let token = toolbar_view(harness)
-        .filters
-        .pills
-        .into_iter()
-        .find(|view| view.pill == pill)
-        .and_then(|view| view.list)
-        .and_then(|list| list.values.into_iter().find(|value| value.text == text))
-        .unwrap_or_else(|| panic!("no value {text:?} in the {pill:?} list"))
-        .token;
-    harness.send(Intent::ToggleValue { pill, token });
-}
-
 fn mixed() -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "value-mix=CASE").unwrap();
@@ -233,11 +204,11 @@ fn every_pill_action_leaves_the_request_log_alone() {
     let before = counts(&fake);
     assert_eq!(pill_count(&harness), 5);
 
-    pick(&harness, Pill::Priority, "High");
-    pick(&harness, Pill::Label, "backend");
-    pick(&harness, Pill::Assignee, "Unassigned");
-    pick(&harness, Pill::Epic, "No epic");
-    pick(&harness, Pill::Status, "To Do");
+    pick_value(&harness, Pill::Priority, "High");
+    pick_value(&harness, Pill::Label, "backend");
+    pick_value(&harness, Pill::Assignee, "Unassigned");
+    pick_value(&harness, Pill::Epic, "No epic");
+    pick_value(&harness, Pill::Status, "To Do");
     harness.send(Intent::SetLabelMode {
         mode: LabelMode::All,
     });
@@ -260,8 +231,8 @@ fn the_value_mix_narrows_by_each_pill_and_the_tooltip_follows() {
     let (_fake, harness) = mixed();
     let all = row_keys(&harness).len();
 
-    pick(&harness, Pill::Label, "backend");
-    pick(&harness, Pill::Priority, "High");
+    pick_value(&harness, Pill::Label, "backend");
+    pick_value(&harness, Pill::Priority, "High");
 
     let narrowed = row_keys(&harness);
     assert!(!narrowed.is_empty() && narrowed.len() < all);

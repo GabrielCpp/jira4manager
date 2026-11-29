@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use j4m_core::snapshot::{
     BoardContent, GroupView, Indicator, IssuesState, IssuesView, MainView, PaneBody, PaneView,
-    PickerView, ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
+    PickerView, Pill, ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, board_content, board_failure, board_line, board_loaded,
@@ -128,6 +128,31 @@ pub fn group_views(harness: &CoreHarness) -> Vec<GroupView> {
 
 pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
     issues_view(harness).toolbar
+}
+
+pub fn choose_type(harness: &CoreHarness, name: &str) {
+    let id = toolbar_view(harness)
+        .filters
+        .types
+        .into_iter()
+        .find(|chip| chip.name == name)
+        .unwrap_or_else(|| panic!("expected a chip named {name}"))
+        .id;
+    harness.send(Intent::ChooseType { id });
+}
+
+pub fn pick_value(harness: &CoreHarness, pill: Pill, text: &str) {
+    harness.send(Intent::TogglePill { pill });
+    let token = toolbar_view(harness)
+        .filters
+        .pills
+        .into_iter()
+        .find(|view| view.pill == pill)
+        .and_then(|view| view.list)
+        .and_then(|list| list.values.into_iter().find(|value| value.text == text))
+        .unwrap_or_else(|| panic!("no value {text:?} in the {pill:?} list"))
+        .token;
+    harness.send(Intent::ToggleValue { pill, token });
 }
 
 pub fn group_names(harness: &CoreHarness) -> Vec<String> {

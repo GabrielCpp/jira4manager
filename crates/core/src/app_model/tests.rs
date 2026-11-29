@@ -35,6 +35,7 @@ mod property_edit;
 mod remove;
 mod scrum_board;
 mod sprint_move;
+mod switch_board;
 mod title;
 
 fn row(key: &str, status_name: &str) -> IssueRow {

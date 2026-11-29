@@ -91,6 +91,7 @@ pub const BOARD_CAPPED: &str = "This board shows the first 1,000 issues.";
 pub const NO_SPRINT: &str = "No sprint is active on this board.";
 pub const NO_BOARD: &str = "This project has no board.";
 pub const BOARD_LOADING: &str = "Loading the board";
+pub const BOARD_LIST: &str = "Boards";
 pub const EPICS_FAILED: &str = "Couldn't load epics";
 pub const NO_EPIC_TYPE: &str = "No epic type available";
 pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
@@ -315,9 +316,19 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 }
 
 #[must_use]
-pub fn board_line(name: &str, scrum: bool) -> String {
+pub fn board_option(name: &str, scrum: bool) -> String {
     let kind = if scrum { "Scrum" } else { "Kanban" };
-    format!("Jira board {name} \u{b7} {kind}")
+    format!("{name} \u{b7} {kind}")
+}
+
+#[must_use]
+pub fn board_line(name: &str, scrum: bool) -> String {
+    format!("Jira board {}", board_option(name, scrum))
+}
+
+#[must_use]
+pub fn board_picker_label(line: &str) -> String {
+    format!("{line}. Choose a board")
 }
 
 #[must_use]

@@ -520,7 +520,10 @@ fn a_failed_second_page_discards_the_first_and_try_again_starts_at_the_board_lis
     let list = fake.hold(Call::Boards);
     retry(&harness);
     assert_eq!(content(&harness), BoardContent::Loading);
-    assert_eq!(line(&harness), None);
+    assert_eq!(
+        line(&harness).as_deref(),
+        Some("Jira board OPS board \u{b7} Kanban")
+    );
     list.release();
     loaded(&harness);
     assert_eq!(all_keys(&harness), ops_keys(1..=101));
@@ -740,7 +743,10 @@ fn a_switch_during_a_first_load_keeps_nothing_of_it() {
     select_project(&harness, "CASE1");
 
     assert_eq!(content(&harness), BoardContent::Loading);
-    assert_eq!(line(&harness), None);
+    assert_eq!(
+        line(&harness).as_deref(),
+        Some("Jira board CASE1 board \u{b7} Kanban")
+    );
     held.release();
 }
 

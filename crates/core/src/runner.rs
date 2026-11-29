@@ -28,7 +28,8 @@ use crate::ports::{
 use crate::snapshot::{CoreEvent, Intent, Snapshot};
 use crate::state::attach::Gather;
 use crate::state::board::{
-    BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint, visible_columns,
+    BoardCards, BoardKind, BoardLine, BoardListing, BoardRead, BoardResult, ShownSprint, chosen,
+    visible_columns,
 };
 use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
@@ -782,16 +783,70 @@ impl Executor {
                 epoch,
                 project,
                 generation,
-            } => {
-                let result = self.read_board(epoch, &project, generation).await;
-                self.send(Msg::BoardLoaded {
-                    epoch,
-                    project,
-                    generation,
-                    result,
-                });
-            }
+                read,
+            } => self.load_board(epoch, project, generation, read).await,
             other => self.execute_attach(other).await,
+        }
+    }
+
+    async fn load_board(&self, epoch: u64, project: String, generation: u64, read: BoardRead) {
+        let (board, result) = match read {
+            BoardRead::Full { choice } => {
+                self.full_board_load(epoch, &project, generation, choice)
+                    .await
+            }
+            BoardRead::Board(line) => {
+                let board = line.id;
+                let result = self.read_board(epoch, &project, generation, line).await;
+                (Some(board), result)
+            }
+        };
+        self.send(Msg::BoardLoaded {
+            epoch,
+            project,
+            generation,
+            board,
+            result,
+        });
+    }
+
+    async fn full_board_load(
+        &self,
+        epoch: u64,
+        project: &str,
+        generation: u64,
+        choice: Option<u64>,
+    ) -> (Option<u64>, Result<BoardResult, JiraError>) {
+        let boards = match self.all_boards(project).await {
+            Ok(boards) => boards,
+            Err(error) => return (None, Err(error)),
+        };
+        let line = chosen(&boards, choice).cloned();
+        self.send(Msg::BoardListed {
+            epoch,
+            project: project.to_owned(),
+            generation,
+            boards,
+            chosen: line.clone(),
+        });
+        let Some(line) = line else {
+            return (None, Ok(BoardResult::NoBoard));
+        };
+        let board = line.id;
+        let result = self.read_board(epoch, project, generation, line).await;
+        (Some(board), result)
+    }
+
+    async fn all_boards(&self, project: &str) -> Result<Vec<BoardLine>, JiraError> {
+        let api = &self.api()?;
+        let mut listing = BoardListing::default();
+        loop {
+            let start = listing.next_start();
+            let read = || api.project_boards(project, start);
+            let page = self.with_wait(Backoff::Growing, read).await?;
+            if !listing.append(&page) {
+                return Ok(listing.lines);
+            }
         }
     }
 
@@ -800,25 +855,21 @@ impl Executor {
         epoch: u64,
         project: &str,
         generation: u64,
+        line: BoardLine,
     ) -> Result<BoardResult, JiraError> {
         let api = &self.api()?;
-        let list = || api.project_boards(project, 0);
-        let boards = self.with_wait(Backoff::Growing, list).await?.values;
-        let Some(line) = boards.first().map(BoardLine::of) else {
-            return Ok(BoardResult::NoBoard);
-        };
-        if line.kind != BoardKind::Scrum {
-            self.send(Msg::BoardListed {
-                epoch,
-                project: project.to_owned(),
-                generation,
-                line: line.clone(),
-            });
-        }
         let configuration = || api.board_configuration(line.id);
         let configuration = self.with_wait(Backoff::Growing, configuration).await?;
         let (columns, list, sprint) = if line.kind == BoardKind::Scrum {
-            let Some(sprint) = self.active_sprint(api, line.id).await? else {
+            let sprint = self.active_sprint(api, line.id).await?;
+            self.send(Msg::BoardSprintRead {
+                epoch,
+                project: project.to_owned(),
+                generation,
+                board: line.id,
+                sprint: sprint.clone(),
+            });
+            let Some(sprint) = sprint else {
                 return Ok(BoardResult::NoSprint(line));
             };
             let list = CardList::Sprint {

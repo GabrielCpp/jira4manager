@@ -4,9 +4,13 @@ use super::issues::assignee_of;
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{
-    BoardContent, BoardIntent, BoardLineView, BoardView, CardView, ColumnView, Indicator, ViewKind,
+    BoardContent, BoardIntent, BoardLineView, BoardOptionView, BoardPickerView, BoardView,
+    CardView, ColumnView, Indicator, ViewKind,
 };
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardLoad, BoardResult, BoardState};
+use crate::state::board::{
+    BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, BoardState,
+    ShownSprint, chosen, step,
+};
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::navigation::Start;
 use crate::state::title_save::Kept;
@@ -20,11 +24,50 @@ impl AppModel {
             BoardIntent::Retry => self.retry_board(),
             BoardIntent::OpenCard { key } => self.open_card(&key),
             BoardIntent::OpenEpic { card, epic } => self.open_card_epic(&card, &epic),
+            BoardIntent::OpenPicker => {
+                self.open_board_list();
+                Vec::new()
+            }
+            BoardIntent::ClosePicker => {
+                if let Some(load) = self.board.as_mut() {
+                    load.picker = None;
+                }
+                Vec::new()
+            }
+            BoardIntent::MovePicker { down } => {
+                self.move_board_focus(down);
+                Vec::new()
+            }
+            BoardIntent::ChooseFocused => match self.board.as_ref().and_then(|load| load.picker) {
+                Some(board) => self.choose_board(board),
+                None => Vec::new(),
+            },
+            BoardIntent::Choose { board } => self.choose_board(board),
         }
     }
 
     pub(super) fn open_board_view(&mut self, project: &str) -> Vec<Cmd> {
-        let state = if self.board_memories.contains_key(project) {
+        self.board = Some(BoardLoad::new(project));
+        self.full_load()
+    }
+
+    pub(super) fn leave_board(&mut self) {
+        self.board = None;
+    }
+
+    fn full_load(&mut self) -> Vec<Cmd> {
+        let generation = self.next_generation();
+        let Some(load) = self.board.as_mut() else {
+            return Vec::new();
+        };
+        let choice = self.board_choices.get(&load.project).copied();
+        let memory = self.board_memories.get(&load.project);
+        let shown = memory
+            .and_then(|memory| memory.list.as_deref())
+            .and_then(|list| chosen(list, choice))
+            .cloned();
+        let kept = memory.is_some_and(|memory| holds_view(memory, shown.as_ref()));
+        load.state = if kept {
             BoardState::Shown {
                 refreshing: true,
                 failure: None,
@@ -32,25 +75,18 @@ impl AppModel {
         } else {
             BoardState::FirstLoad
         };
-        self.load_board(project.to_owned(), state)
-    }
-
-    pub(super) fn leave_board(&mut self) {
-        self.board = None;
-    }
-
-    fn load_board(&mut self, project: String, state: BoardState) -> Vec<Cmd> {
-        let generation = self.next_generation();
-        self.board = Some(BoardLoad {
-            project: project.clone(),
-            generation,
-            listed: None,
-            state,
-        });
+        if let Some(line) = &shown {
+            load.loads.insert(line.id, generation);
+        }
+        load.shown = shown;
+        load.full = Some(generation);
+        load.pending_list = None;
+        load.sprint = None;
         vec![Cmd::LoadBoard {
             epoch: self.epoch,
-            project,
+            project: load.project.clone(),
             generation,
+            read: BoardRead::Full { choice },
         }]
     }
 
@@ -69,14 +105,91 @@ impl AppModel {
     }
 
     pub(super) fn refresh_board(&mut self) -> Vec<Cmd> {
-        let Some(load) = &self.board else {
+        match &self.board {
+            Some(load) if load.state != BoardState::FirstLoad => self.full_load(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn picker_list(&self) -> Option<(&BoardLoad, &[BoardLine])> {
+        let load = self.board.as_ref()?;
+        load.shown.as_ref()?;
+        let list = self.board_memories.get(&load.project)?.list.as_deref()?;
+        (list.len() > 1).then_some((load, list))
+    }
+
+    fn open_board_list(&mut self) {
+        let Some(shown) = self
+            .picker_list()
+            .and_then(|(load, _)| load.shown.as_ref())
+            .map(|line| line.id)
+        else {
+            return;
+        };
+        if let Some(load) = self.board.as_mut() {
+            load.picker = Some(shown);
+        }
+    }
+
+    fn move_board_focus(&mut self, down: bool) {
+        let Some(next) = self
+            .picker_list()
+            .and_then(|(load, list)| load.picker.map(|focused| step(list, focused, down)))
+        else {
+            return;
+        };
+        if let Some(load) = self.board.as_mut() {
+            load.picker = Some(next);
+        }
+    }
+
+    fn choose_board(&mut self, board: u64) -> Vec<Cmd> {
+        let Some(line) = self
+            .picker_list()
+            .and_then(|(_, list)| list.iter().find(|line| line.id == board))
+            .cloned()
+        else {
             return Vec::new();
         };
-        if load.state == BoardState::FirstLoad {
+        let Some(load) = self.board.as_mut() else {
+            return Vec::new();
+        };
+        load.picker = None;
+        if load.shown.as_ref().is_some_and(|shown| shown.id == board) {
             return Vec::new();
         }
         let project = load.project.clone();
-        self.open_board_view(&project)
+        self.board_choices.insert(project.clone(), board);
+        let mut cmds = self.persist_choice(&project);
+        cmds.extend(self.clear_detail());
+        let generation = self.next_generation();
+        let kept = self
+            .board_memories
+            .get(&project)
+            .is_some_and(|memory| memory.kept.contains_key(&board));
+        let Some(load) = self.board.as_mut() else {
+            return cmds;
+        };
+        load.state = if kept {
+            BoardState::Shown {
+                refreshing: true,
+                failure: None,
+            }
+        } else {
+            BoardState::FirstLoad
+        };
+        load.shown = Some(line.clone());
+        load.full = None;
+        load.pending_list = None;
+        load.sprint = None;
+        load.loads.insert(board, generation);
+        cmds.push(Cmd::LoadBoard {
+            epoch: self.epoch,
+            project,
+            generation,
+            read: BoardRead::Board(line),
+        });
+        cmds
     }
 
     pub(super) fn board_answered(&mut self, answer: Msg) -> Vec<Cmd> {
@@ -85,75 +198,180 @@ impl AppModel {
                 epoch,
                 project,
                 generation,
-                line,
-            } if self.answers_board(epoch, &project, generation) => {
-                if let Some(load) = self.board.as_mut() {
-                    load.listed = Some(line);
-                }
+                boards,
+                chosen,
+            } if self.in_board(epoch, &project) => {
+                self.board_listed(generation, boards, chosen);
+            }
+            Msg::BoardSprintRead {
+                epoch,
+                project,
+                generation,
+                board,
+                sprint,
+            } if self.in_board(epoch, &project) => {
+                self.sprint_read(generation, board, sprint);
             }
             Msg::BoardLoaded {
                 epoch,
                 project,
                 generation,
+                board,
                 result,
-            } if self.answers_board(epoch, &project, generation) => {
-                return self.board_loaded(project, generation, result);
+            } if self.in_board(epoch, &project) => {
+                return self.board_loaded(project, generation, board, result);
             }
             _ => {}
         }
         Vec::new()
     }
 
-    fn answers_board(&self, epoch: u64, project: &str, generation: u64) -> bool {
+    fn in_board(&self, epoch: u64, project: &str) -> bool {
         self.in_main(epoch)
             && self
                 .board
                 .as_ref()
-                .is_some_and(|load| load.project == project && load.generation == generation)
+                .is_some_and(|load| load.project == project)
+    }
+
+    fn board_listed(&mut self, asked: u64, boards: Vec<BoardLine>, chosen: Option<BoardLine>) {
+        let Some(load) = self.board.as_mut() else {
+            return;
+        };
+        if load.full != Some(asked) {
+            return;
+        }
+        if let Some(line) = &chosen {
+            load.loads.insert(line.id, asked);
+        }
+        let memory = self.board_memories.entry(load.project.clone()).or_default();
+        if view_kept(load, memory) {
+            load.pending_list = Some(boards);
+        } else {
+            load.shown = chosen;
+            load.settle_picker(&boards);
+            memory.list = Some(boards);
+        }
+    }
+
+    fn sprint_read(&mut self, asked: u64, board: u64, sprint: Option<ShownSprint>) {
+        let Some(load) = self.board.as_mut() else {
+            return;
+        };
+        let wanted = load.loads.get(&board) == Some(&asked)
+            && load.shown.as_ref().is_some_and(|line| line.id == board)
+            && load.state == BoardState::FirstLoad;
+        if wanted {
+            load.sprint = sprint;
+        }
     }
 
     fn board_loaded(
         &mut self,
         project: String,
         asked: u64,
+        board: Option<u64>,
         result: Result<BoardResult, JiraError>,
     ) -> Vec<Cmd> {
         let result = result.map_err(|error| self.without_token(copy::issues_failure_line(&error)));
         let Some(load) = self.board.as_mut() else {
             return Vec::new();
         };
+        let follows = load.full == Some(asked);
+        let viewed = match board {
+            None if follows => true,
+            Some(board) if load.loads.get(&board) == Some(&asked) => {
+                load.loads.remove(&board);
+                follows || load.shown.as_ref().is_some_and(|line| line.id == board)
+            }
+            _ => return Vec::new(),
+        };
+        if viewed {
+            if follows {
+                load.full = None;
+            }
+            self.viewed_board_loaded(project, asked, board, result)
+        } else {
+            if let (Some(board), Ok(mut result)) = (board, result) {
+                self.replay_kept(&mut result, asked);
+                let memory = self.board_memories.entry(project).or_default();
+                memory.kept.insert(board, result);
+            }
+            Vec::new()
+        }
+    }
+
+    fn viewed_board_loaded(
+        &mut self,
+        project: String,
+        asked: u64,
+        board: Option<u64>,
+        result: Result<BoardResult, String>,
+    ) -> Vec<Cmd> {
         match result {
             Ok(mut result) => {
+                self.replay_kept(&mut result, asked);
+                let Some(load) = self.board.as_mut() else {
+                    return Vec::new();
+                };
+                let memory = self.board_memories.entry(project.clone()).or_default();
                 load.state = BoardState::Shown {
                     refreshing: false,
                     failure: None,
                 };
-                for (key, ends) in &self.kept {
-                    if let Some(patch) = Kept::merged_since(ends, asked) {
-                        result.set_saved(key, &patch);
+                load.sprint = None;
+                let listed = load.pending_list.take();
+                load.shown = result.line().cloned();
+                if let Some(board) = board {
+                    if let Some(listed) = listed {
+                        load.settle_picker(&listed);
+                        memory.list = Some(listed);
                     }
+                    memory.kept.insert(board, result);
+                } else {
+                    load.picker = None;
+                    memory.list = Some(Vec::new());
                 }
-                let cmds = self.persist_choice(&project);
-                self.board_memories.insert(project, result);
-                cmds
+                self.persist_choice(&project)
             }
             Err(line) => {
-                load.state = if self.board_memories.contains_key(&project) {
-                    BoardState::Shown {
+                let Some(load) = self.board.as_mut() else {
+                    return Vec::new();
+                };
+                let memory = self.board_memories.entry(project).or_default();
+                load.pending_list = None;
+                if view_kept(load, memory) {
+                    load.state = BoardState::Shown {
                         refreshing: false,
                         failure: Some(line),
-                    }
+                    };
                 } else {
-                    BoardState::Failed(line)
-                };
+                    load.state = BoardState::Failed(line);
+                    if board.is_none() {
+                        memory.list = None;
+                        load.shown = None;
+                        load.picker = None;
+                    }
+                }
                 Vec::new()
+            }
+        }
+    }
+
+    fn replay_kept(&self, result: &mut BoardResult, asked: u64) {
+        for (key, ends) in &self.kept {
+            if let Some(patch) = Kept::merged_since(ends, asked) {
+                result.set_saved(key, &patch);
             }
         }
     }
 
     fn kept_board(&self, load: &BoardLoad) -> Option<&BoardResult> {
         match load.state {
-            BoardState::Shown { .. } => self.board_memories.get(&load.project),
+            BoardState::Shown { .. } => {
+                let memory = self.board_memories.get(&load.project)?;
+                memory.kept.get(&load.shown.as_ref()?.id)
+            }
             BoardState::FirstLoad | BoardState::Failed(_) => None,
         }
     }
@@ -224,16 +442,35 @@ impl AppModel {
     }
 
     pub(super) fn header_board_line(&self, load: &BoardLoad) -> Option<BoardLineView> {
+        let list = self.board_memories.get(&load.project)?.list.as_deref()?;
+        let shown = load.shown.as_ref()?;
         let kept = self.kept_board(load);
-        let line: Option<&BoardLine> = match kept {
-            Some(kept) => kept.line(),
-            None => load.listed.as_ref(),
+        let several = list.len() > 1;
+        let line = match kept.and_then(BoardResult::line) {
+            Some(line) => line,
+            None if several || shown.kind != BoardKind::Scrum => shown,
+            None => return None,
         };
-        let sprint = kept.and_then(BoardResult::sprint);
-        line.map(|line| BoardLineView {
+        let sprint = match kept {
+            Some(kept) => kept.sprint(),
+            None => load.sprint.as_ref().filter(|_| several),
+        };
+        Some(BoardLineView {
             board: copy::board_line(&line.name, line.kind == BoardKind::Scrum),
             sprint: sprint
                 .map(|sprint| copy::sprint_suffix(&sprint.name, sprint.ends(self.now).as_deref())),
+            picker: several.then(|| BoardPickerView {
+                open: load.picker.is_some(),
+                focused: load.picker,
+                rows: list
+                    .iter()
+                    .map(|board| BoardOptionView {
+                        id: board.id,
+                        label: copy::board_option(&board.name, board.kind == BoardKind::Scrum),
+                        current: board.id == shown.id,
+                    })
+                    .collect(),
+            }),
         })
     }
 
@@ -242,8 +479,14 @@ impl AppModel {
             BoardState::Shown { failure, .. } => failure.clone(),
             BoardState::FirstLoad | BoardState::Failed(_) => None,
         };
+        let no_board = load.shown.is_none()
+            && self
+                .board_memories
+                .get(&load.project)
+                .is_some_and(BoardMemory::no_board);
         let content = match (&load.state, self.kept_board(load)) {
             (BoardState::Failed(line), _) => BoardContent::Failed(line.clone()),
+            (BoardState::Shown { .. }, _) if no_board => BoardContent::NoBoard,
             (_, None) => BoardContent::Loading,
             (_, Some(BoardResult::NoBoard)) => BoardContent::NoBoard,
             (_, Some(BoardResult::NoSprint(_))) => BoardContent::NoSprint,
@@ -312,4 +555,15 @@ impl AppModel {
             label_text,
         }
     }
+}
+
+fn holds_view(memory: &BoardMemory, shown: Option<&BoardLine>) -> bool {
+    shown.map_or_else(
+        || memory.no_board(),
+        |line| memory.kept.contains_key(&line.id),
+    )
+}
+
+fn view_kept(load: &BoardLoad, memory: &BoardMemory) -> bool {
+    matches!(load.state, BoardState::Shown { .. }) && holds_view(memory, load.shown.as_ref())
 }
