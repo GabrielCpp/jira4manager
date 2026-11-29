@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement as _,
     Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use gpui_component::input::InputState;
@@ -55,6 +55,30 @@ pub fn own_press(
             });
         });
     }
+}
+
+pub fn close_on_click_outside<E: InteractiveElement>(
+    element: E,
+    press: &LabelPress,
+    close: impl Fn(&mut Window) + 'static,
+) -> E {
+    let down_press = Rc::clone(press);
+    let press = Rc::clone(press);
+    element
+        .on_mouse_down_out(move |_, window, cx| {
+            let press = Rc::clone(&down_press);
+            window.defer(cx, move |_, _| {
+                if press.get() != Press::Label {
+                    press.set(Press::Armed);
+                }
+            });
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, window, _| {
+            if press.get() == Press::Armed {
+                press.set(Press::Idle);
+                close(window);
+            }
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -362,50 +386,36 @@ fn wire_list_keys(
     let esc_pending = Rc::clone(controls.pending);
     let close: Rc<dyn Fn()> = Rc::new(move || close_to_pill(pill, &esc_handle, &esc_pending));
     let out_handle = Rc::clone(handle);
-    let press = Rc::clone(controls.label_press);
-    let down_press = Rc::clone(&press);
-    list_moves(wrapper, step, close)
-        .on_key_down(move |event, window, cx| {
-            if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
-                return;
-            }
-            match event.keystroke.key.as_str() {
-                "down" => step_from_value(
-                    pill,
-                    &list_for_keys,
-                    true,
-                    &key_handle,
-                    &key_pending,
-                    window,
-                ),
-                "up" => step_from_value(
-                    pill,
-                    &list_for_keys,
-                    false,
-                    &key_handle,
-                    &key_pending,
-                    window,
-                ),
-                "escape" => close_to_pill(pill, &key_handle, &key_pending),
-                "j" | "k" | "/" => {}
-                _ => return,
-            }
-            cx.stop_propagation();
-        })
-        .on_mouse_down_out(move |_, window, cx| {
-            let press = Rc::clone(&down_press);
-            window.defer(cx, move |_, _| {
-                if press.get() != Press::Label {
-                    press.set(Press::Armed);
-                }
-            });
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
-            if press.get() == Press::Armed {
-                press.set(Press::Idle);
-                out_handle.send(Intent::ClosePill);
-            }
-        })
+    let wrapper = close_on_click_outside(wrapper, controls.label_press, move |_| {
+        out_handle.send(Intent::ClosePill);
+    });
+    list_moves(wrapper, step, close).on_key_down(move |event, window, cx| {
+        if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "down" => step_from_value(
+                pill,
+                &list_for_keys,
+                true,
+                &key_handle,
+                &key_pending,
+                window,
+            ),
+            "up" => step_from_value(
+                pill,
+                &list_for_keys,
+                false,
+                &key_handle,
+                &key_pending,
+                window,
+            ),
+            "escape" => close_to_pill(pill, &key_handle, &key_pending),
+            "j" | "k" | "/" => {}
+            _ => return,
+        }
+        cx.stop_propagation();
+    })
 }
 
 fn render_pill(

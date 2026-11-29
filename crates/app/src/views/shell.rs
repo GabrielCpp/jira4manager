@@ -41,7 +41,7 @@ use crate::views::pane_focus::{Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
-use crate::views::value_pills::{self, LabelPress, Pending, PillControls};
+use crate::views::value_pills::{self, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::{
     board, detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send,
     sidebar, sign_in,
@@ -1025,6 +1025,13 @@ impl Shell {
         let before = std::mem::replace(&mut self.snapshot, snapshot);
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
+        if let Some(held) = &held
+            && self
+                .picker()
+                .is_some_and(|picker| board_picker::lost_row(picker, held))
+        {
+            self.pending_focus.set(Some(FocusTarget::BoardFocused));
+        }
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held);
         self.board.apply(main_of(&self.snapshot));

@@ -4,7 +4,8 @@ use gpui::{Role, TestAppContext};
 use j4m_app::a11y::Node;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
-    add_namesake_flow_board, board_unreadable, multi_no_sprint, set_boards, squad_world,
+    add_namesake_flow_board, board_unreadable, listed_boards, multi_no_sprint, set_boards,
+    squad_world,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::board::{
@@ -567,6 +568,37 @@ fn the_open_list_leaves_the_picker_line_in_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_open_list_keeps_the_screen_shortcuts_from_the_pane_behind_it(cx: &mut TestAppContext) {
+    let (fake, mix) = squad_world();
+    let mut ui = on_multi(cx, &fake);
+    ui.click(&card(&mix.ready));
+    await_that(&mut ui, "the pane", |ui| ui.pane_key().is_some());
+    open_picker(&mut ui);
+
+    for key in ["s", "a", "p", "e", "l", "c", "j", "k", "/"] {
+        ui.press(key);
+
+        focus_is(&mut ui, SCRUM);
+        assert!(ui.has(LIST), "{key} closed the list");
+    }
+    ui.press("escape");
+
+    assert_closed_on_line(&mut ui);
+    assert_eq!(ui.pane_key(), Some(mix.ready));
+}
+
+#[gpui::test]
+fn a_click_on_empty_board_space_leaves_focus_on_the_picker(cx: &mut TestAppContext) {
+    let (fake, _) = squad_world();
+    let mut ui = on_multi(cx, &fake);
+    ui.pointer_click(PICKER);
+
+    ui.pointer_click("board");
+
+    assert_closed_on_line(&mut ui);
+}
+
+#[gpui::test]
 fn a_chosen_board_starts_unscrolled(cx: &mut TestAppContext) {
     let (fake, mix) = squad_world();
     let mut ui = on_multi(cx, &fake);
@@ -581,6 +613,26 @@ fn a_chosen_board_starts_unscrolled(cx: &mut TestAppContext) {
     choose(&mut ui, FLOW);
 
     assert_eq!(ui.bounds("board-column-0-header").left(), left);
+}
+
+#[gpui::test]
+fn an_open_list_keeps_the_keyboard_when_a_refresh_drops_its_focused_board(cx: &mut TestAppContext) {
+    let (fake, _) = squad_world();
+    let mut ui = on_multi(cx, &fake);
+    let held = fake.hold(Call::Boards);
+    ui.click("refresh");
+    open_picker(&mut ui);
+    ui.press("down");
+    ui.press("down");
+    focus_is(&mut ui, LITE);
+    set_boards(&fake, "MULTI", listed_boards(&fake, &[4, 5]));
+
+    held.release();
+    await_loaded(&mut ui);
+
+    focus_is(&mut ui, SCRUM);
+    ui.press("escape");
+    assert_closed_on_line(&mut ui);
 }
 
 #[gpui::test]

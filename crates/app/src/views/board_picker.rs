@@ -2,16 +2,18 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
-    ParentElement as _, Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TextRun, Window, WindowTextSystem, actions, anchored, deferred, div, font, px,
+    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TextRun, Window,
+    WindowTextSystem, actions, anchored, deferred, div, font, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardIntent, BoardLineView, BoardOptionView, BoardPickerView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
-use crate::views::value_pills::{FocusTarget, LabelPress, Pending, Press, own_press};
+use crate::views::value_pills::{
+    FocusTarget, LabelPress, Pending, close_on_click_outside, own_press,
+};
 use crate::widgets::{button, highlight_frame, list_moves, popover_panel, region, select_option};
 
 pub const PICKER_ID: &str = "board-picker";
@@ -182,8 +184,6 @@ fn list(
         let focused = picker.focused == Some(row.id);
         rows = rows.child(option_row(row, focused, handle, controls.pending, cx));
     }
-    let press = Rc::clone(controls.press);
-    let down_press = Rc::clone(&press);
     let out_handle = Rc::clone(handle);
     let out_pending = Rc::clone(controls.pending);
     let panel = popover_panel(cx)
@@ -192,29 +192,29 @@ fn list(
         .min_w(px(LIST_MIN_WIDTH))
         .shadow_lg()
         .text_size(px(13.))
-        .child(rows)
-        .on_mouse_down_out(move |_, window, cx| {
-            let press = Rc::clone(&down_press);
-            window.defer(cx, move |_, _| {
-                if press.get() != Press::Label {
-                    press.set(Press::Armed);
-                }
-            });
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, window, _| {
-            if press.get() == Press::Armed {
-                press.set(Press::Idle);
-                if holds_no_other_focus(window) {
-                    out_pending.set(Some(FocusTarget::BoardLine));
-                }
-                out_handle.send(Intent::Board(BoardIntent::ClosePicker));
-            }
-        });
+        .child(rows);
+    let panel = close_on_click_outside(panel, controls.press, move |window| {
+        if on_no_control(window) {
+            out_pending.set(Some(FocusTarget::BoardLine));
+        }
+        out_handle.send(Intent::Board(BoardIntent::ClosePicker));
+    });
     deferred(anchored().snap_to_window().child(panel)).with_priority(1)
 }
 
-fn holds_no_other_focus(window: &Window) -> bool {
+fn on_no_control(window: &Window) -> bool {
     a11y::focused_id(window).is_none_or(|id| id.starts_with(OPTION_PREFIX))
+        || matches!(
+            a11y::focused_role(window),
+            Some(Role::Group | Role::Complementary)
+        )
+}
+
+#[must_use]
+pub fn lost_row(picker: &BoardPickerView, held: &str) -> bool {
+    picker.open
+        && held.starts_with(OPTION_PREFIX)
+        && picker.rows.iter().all(|row| option_id(row.id) != held)
 }
 
 fn trigger(
@@ -294,8 +294,7 @@ pub fn render(
             "down" => step(&keys, true, &key_handle, &key_pending),
             "up" => step(&keys, false, &key_handle, &key_pending),
             "escape" => close(&key_handle, &key_pending),
-            "j" | "k" | "/" | "c" => {}
-            _ => return,
+            _ => {}
         }
         cx.stop_propagation();
     })

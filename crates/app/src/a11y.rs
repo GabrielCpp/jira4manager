@@ -138,6 +138,15 @@ pub fn drawn(id: &str, window: &Window) -> bool {
 
 #[must_use]
 pub fn focused_id(window: &Window) -> Option<String> {
+    on_focused(window, |node| node.id.clone())
+}
+
+#[must_use]
+pub fn focused_role(window: &Window) -> Option<Role> {
+    on_focused(window, |node| node.role)
+}
+
+fn on_focused<T>(window: &Window, read: impl FnOnce(&Node) -> T) -> Option<T> {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {
         state.nodes.get(&id).and_then(|nodes| {
@@ -148,7 +157,7 @@ pub fn focused_id(window: &Window) -> Option<String> {
                         .as_ref()
                         .is_some_and(|focus| focus.is_focused(window))
                 })
-                .map(|node| node.id.clone())
+                .map(read)
         })
     })
 }
