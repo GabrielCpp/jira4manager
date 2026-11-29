@@ -17,7 +17,7 @@ use crate::views::detail_pane::browser_button;
 use crate::views::issue_groups::{LabelChips, RowControls, category_icon, issue_row};
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
-use crate::widgets::{chip, header, note, region};
+use crate::widgets::{chip, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -178,10 +178,10 @@ fn content(
                 }
                 Item::Row(row) => line_of(row, controls.compact_rows, handle, cx),
                 Item::Empty { section, line } => {
-                    quiet_line(&format!("{}-empty", section.id), line, cx)
+                    section_line(&format!("{}-empty", section.id), line, cx)
                 }
                 Item::Cap(section) => {
-                    quiet_line(&format!("{}-cap", section.id), copy::SECTION_CAPPED, cx)
+                    section_line(&format!("{}-cap", section.id), copy::SECTION_CAPPED, cx)
                 }
                 Item::Footer => footer(&backlog.project_key, handle, cx),
             }))
@@ -288,14 +288,8 @@ fn line_of(item: &RowView, compact: bool, handle: &Rc<CoreHandle>, cx: &App) -> 
         .into_any_element()
 }
 
-fn quiet_line(id: &str, text: &str, cx: &App) -> AnyElement {
-    note(id, Role::Status, text)
-        .flex_none()
-        .pl_8()
-        .py_1()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .into_any_element()
+fn section_line(id: &str, text: &str, cx: &App) -> AnyElement {
+    quiet_line(id, text, cx).pl_8().py_1().into_any_element()
 }
 
 fn footer(project: &str, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {

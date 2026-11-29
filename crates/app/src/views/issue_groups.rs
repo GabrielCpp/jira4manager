@@ -17,7 +17,6 @@ use crate::widgets::{
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
-const LABEL_MAX: f32 = 110.;
 
 #[derive(Clone, Copy)]
 pub enum ChipFit {
@@ -269,10 +268,7 @@ fn label_cells(
             meta.children(named.map(|(id, text)| label_chip(&id, text, handle, press)))
         }
         LabelChips::Plain => meta
-            .children(
-                named
-                    .map(|(id, text)| widgets::chip(&id, text, cx).max_w(px(LABEL_MAX)).truncate()),
-            )
+            .children(named.map(|(id, text)| widgets::label_tag(&id, text, cx)))
             .children(
                 item.more_labels
                     .as_deref()

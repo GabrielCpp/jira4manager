@@ -22,6 +22,8 @@ use gpui_component::{
 use crate::a11y::{self, Handler, Node};
 use crate::strings;
 
+const LABEL_MAX: f32 = 110.;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant {
     Plain,
@@ -1056,6 +1058,19 @@ pub fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
         .bg(cx.theme().muted)
         .text_color(cx.theme().foreground)
         .text_xs()
+}
+
+#[must_use]
+pub fn label_tag(id: &str, text: &str, cx: &App) -> Stateful<Div> {
+    chip(id, text, cx).max_w(px(LABEL_MAX)).truncate()
+}
+
+#[must_use]
+pub fn quiet_line(id: &str, text: &str, cx: &App) -> Stateful<Div> {
+    note(id, Role::Status, text)
+        .flex_none()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
 }
 
 #[must_use]

@@ -14,11 +14,10 @@ use crate::views::detail_pane::browser_button;
 use crate::views::issue_groups::{ChipFit, epic_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
-use crate::widgets::{avatar, chip, note, pressable, region};
+use crate::widgets::{avatar, label_tag, note, pressable, quiet_line, region};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
-const LABEL_MAX: f32 = 110.;
 const SKELETON_COLUMNS: usize = 3;
 const SKELETON_CARDS: usize = 3;
 const CARD_PREFIX: &str = "card-";
@@ -167,13 +166,6 @@ fn content(
     }
 }
 
-fn quiet_line(id: &str, text: &str, cx: &App) -> impl IntoElement {
-    note(id, Role::Status, text)
-        .flex_none()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-}
-
 fn with_browser(
     id: &str,
     text: &str,
@@ -299,10 +291,7 @@ fn card(item: &CardView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement 
         chips = chips.child(epic_chip(&id, epic, shown, fit, intent, handle, cx));
     }
     if let Some(label) = &item.label {
-        let tag = chip(&format!("{id}-label"), label, cx)
-            .flex_none()
-            .max_w(px(LABEL_MAX))
-            .truncate();
+        let tag = label_tag(&format!("{id}-label"), label, cx).flex_none();
         chips = chips.child(tag);
     }
     let foot = h_flex()
