@@ -52,6 +52,8 @@ pub struct Sprint {
     pub start_date: Option<String>,
     #[serde(default)]
     pub end_date: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
 }
 
 const fn yes() -> bool {

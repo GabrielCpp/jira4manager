@@ -8,8 +8,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use super::jql::{self, Field};
-use super::world::{MANAGER_EMAIL, Outcome, Refusal};
-use super::{Call, FakeJira};
+use super::world::{MANAGER_EMAIL, Outcome, Refusal, World};
+use super::{Call, FakeJira, ListedIssues, PageAsk};
 use crate::port::{CANDIDATE_FIELDS, EPIC_ROW_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS};
 
 const TOKEN: &str = "fake-jira-token";
@@ -246,6 +246,25 @@ async fn moved(fake: &FakeJira, bytes: &Bytes, sprint: Option<&str>) -> Outcome 
     .await
 }
 
+async fn listed(
+    fake: &FakeJira,
+    call: Call,
+    id: &str,
+    detail: &str,
+    query: &[(String, String)],
+    list: ListedIssues,
+) -> Outcome {
+    let fields = listed_fields(query);
+    let ask = PageAsk {
+        text: param(query, "jql"),
+        max_results: number(query, "maxResults"),
+        fields: &fields,
+        token: param(query, "nextPageToken"),
+    };
+    fake.run(Some(call), id, detail, false, |w| list(w, id, &ask))
+        .await
+}
+
 #[allow(clippy::too_many_lines)]
 async fn route(
     fake: &FakeJira,
@@ -442,42 +461,28 @@ async fn route(
         }
         ("GET", ["rest", "agile", "1.0", "board", id, "sprint"]) => {
             fake.run(Some(Call::Sprints), id, raw_query, false, |w| {
-                w.board_sprints(id, param(query, "state"), number(query, "startAt"))
+                w.board_sprints(
+                    id,
+                    param(query, "state"),
+                    number(query, "startAt"),
+                    number(query, "maxResults"),
+                )
             })
             .await
         }
         ("GET", ["rest", "software", "1.0", "board", id, "issue"]) => {
-            let fields = listed_fields(query);
-            let jql = param(query, "jql");
-            fake.run(
-                Some(Call::BoardIssues),
-                id,
-                jql.unwrap_or_default(),
-                false,
-                |w| {
-                    w.board_issues(
-                        id,
-                        jql,
-                        number(query, "maxResults"),
-                        &fields,
-                        param(query, "nextPageToken"),
-                    )
-                },
-            )
-            .await
+            let jql = param(query, "jql").unwrap_or_default();
+            let call = Call::BoardIssues;
+            listed(fake, call, id, jql, query, World::board_issues).await
+        }
+        ("GET", ["rest", "software", "1.0", "board", id, "backlog"]) => {
+            let jql = param(query, "jql").unwrap_or_default();
+            let call = Call::BoardBacklog;
+            listed(fake, call, id, jql, query, World::board_backlog).await
         }
         ("GET", ["rest", "software", "1.0", "sprint", id, "issue"]) => {
-            let fields = listed_fields(query);
-            fake.run(Some(Call::SprintIssues), id, raw_query, false, |w| {
-                w.sprint_issues(
-                    id,
-                    param(query, "jql"),
-                    number(query, "maxResults"),
-                    &fields,
-                    param(query, "nextPageToken"),
-                )
-            })
-            .await
+            let call = Call::SprintIssues;
+            listed(fake, call, id, raw_query, query, World::sprint_issues).await
         }
         ("POST", ["rest", "agile", "1.0", "sprint", id, "issue"]) => {
             moved(fake, bytes, Some(id)).await

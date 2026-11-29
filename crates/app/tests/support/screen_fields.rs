@@ -9,7 +9,7 @@ use jira_api::{
     AllowedValue, AssignableIn, BoardConfiguration, BoardIssueQuery, BoardsPage, CreateField,
     Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
     IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, SprintPage, SprintStates, Transition, TypeStatuses,
+    ProjectPage, SearchPage, SectionQuery, SprintPage, SprintStates, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -251,6 +251,14 @@ impl JiraApi for ExtendedJira {
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         self.inner.board_issues_page(query, next_page_token).await
+    }
+
+    async fn section_page(
+        &self,
+        query: &SectionQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.inner.section_page(query, next_page_token).await
     }
 
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {

@@ -20,7 +20,8 @@ use crate::model::{
     ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{
-    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, SprintStates,
+    AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, SectionQuery,
+    SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -159,6 +160,24 @@ impl HttpJira {
         query: &[(&str, String)],
     ) -> Result<T, JiraError> {
         self.get(path, query, Retry::Safe).await
+    }
+
+    async fn token_list(
+        &self,
+        path: &str,
+        jql: String,
+        fields: &[&str],
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let mut parameters = vec![
+            ("jql", jql),
+            ("fields", fields.join(",")),
+            ("maxResults", PAGE_SIZE.to_string()),
+        ];
+        if let Some(token) = next_page_token {
+            parameters.push(("nextPageToken", token.to_owned()));
+        }
+        self.read_once(path, &parameters).await
     }
 
     async fn read_once<T: DeserializeOwned>(
@@ -392,15 +411,8 @@ impl JiraApi for HttpJira {
         query: &BoardIssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        let mut parameters = vec![
-            ("jql", query.jql()),
-            ("fields", CARD_FIELDS.join(",")),
-            ("maxResults", PAGE_SIZE.to_string()),
-        ];
-        if let Some(token) = next_page_token {
-            parameters.push(("nextPageToken", token.to_owned()));
-        }
-        self.read_once(&query.path(), &parameters).await
+        self.token_list(&query.path(), query.jql(), &CARD_FIELDS, next_page_token)
+            .await
     }
 
     async fn assignable_people(
@@ -460,6 +472,15 @@ impl JiraApi for HttpJira {
             ],
         )
         .await
+    }
+
+    async fn section_page(
+        &self,
+        query: &SectionQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.token_list(&query.path(), query.jql(), query.fields(), next_page_token)
+            .await
     }
 
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {

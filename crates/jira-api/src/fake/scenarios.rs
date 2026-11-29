@@ -197,13 +197,187 @@ pub fn sprint_unmapped(fake: &FakeJira) -> String {
 }
 
 pub fn sprint_cap(fake: &FakeJira, count: usize) -> Vec<String> {
+    section_cap(fake, count, Some(14))
+}
+
+pub fn section_cap(fake: &FakeJira, count: usize, sprint: Option<u32>) -> Vec<String> {
     (1..=count)
         .map(|at| {
             let key = add_issue(fake, "CASE", "Task", &format!("Sprint task {at}"), "To Do");
-            in_sprint(fake, &key, 14);
+            if let Some(sprint) = sprint {
+                in_sprint(fake, &key, sprint);
+            }
             key
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogMix {
+    pub epic: String,
+    pub keys: Vec<String>,
+    pub working: String,
+    pub subtask: String,
+    pub retired: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BacklogDates {
+    StartOnly,
+    Years,
+    Neither,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BacklogShape {
+    NoActive,
+    NoFuture,
+    Neither,
+}
+
+pub fn date_sprint(fake: &FakeJira, id: u32, start: Option<String>, end: Option<String>) {
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(id) {
+            sprint.start = start;
+            sprint.end = end;
+        }
+    });
+}
+
+pub fn sprint_state(fake: &FakeJira, id: u32, state: &str) {
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(id) {
+            state.clone_into(&mut sprint.state);
+        }
+    });
+}
+
+pub fn goal_sprint(fake: &FakeJira, id: u32, goal: Option<&str>) {
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(id) {
+            sprint.goal = goal.map(str::to_owned);
+        }
+    });
+}
+
+fn unplan(fake: &FakeJira, keys: &[String]) {
+    let payload = json!({ "issues": keys });
+    fake.with_world(|world| drop(world.move_to_backlog(&payload)));
+}
+
+#[must_use]
+pub fn backlog_mix(fake: &FakeJira) -> BacklogMix {
+    fake.with_world(|world| world.remove_project_issues("CASE"));
+    let year = fake_year();
+    let mix = sprint_mix(fake, None);
+    date_sprint(
+        fake,
+        14,
+        Some(utc_noon(year, 11, 14)),
+        Some(utc_noon(year, 11, 28)),
+    );
+    date_sprint(
+        fake,
+        15,
+        Some(utc_noon(year, 11, 30)),
+        Some(utc_noon(year, 12, 12)),
+    );
+    let working = add_issue(
+        fake,
+        "CASE",
+        "Bug",
+        "The queue count lags a refresh",
+        "In Progress",
+    );
+    in_sprint(fake, &working, 15);
+    let subtask = add_issue(
+        fake,
+        "CASE",
+        "Sub-task",
+        "Draft the claimant query",
+        "To Do",
+    );
+    let retired = add_issue(fake, "CASE", "Task", "Retire the fax intake", "Done");
+    fake.with_world(|world| {
+        let now = world.now();
+        if let Some(issue) = world.issue_mut(&subtask) {
+            issue.parent = Some(mix.keys[2].clone());
+        }
+        for (key, age) in [(&mix.keys[0], 3 * 86_400), (&mix.keys[1], 30)] {
+            if let Some(issue) = world.issue_mut(key) {
+                issue.updated = now - age;
+            }
+        }
+    });
+    BacklogMix {
+        epic: mix.epic,
+        keys: mix.keys,
+        working,
+        subtask,
+        retired,
+    }
+}
+
+pub fn backlog_dates(fake: &FakeJira, dates: BacklogDates) {
+    let year = fake_year();
+    match dates {
+        BacklogDates::StartOnly => {
+            date_sprint(fake, 14, Some(utc_noon(year, 11, 14)), None);
+            date_sprint(fake, 15, None, Some(utc_noon(year, 12, 12)));
+        }
+        BacklogDates::Years => {
+            date_sprint(
+                fake,
+                15,
+                Some(utc_noon(year, 12, 28)),
+                Some(utc_noon(year + 1, 1, 8)),
+            );
+            date_sprint(
+                fake,
+                16,
+                Some(utc_noon(year + 1, 1, 11)),
+                Some(utc_noon(year + 1, 1, 22)),
+            );
+        }
+        BacklogDates::Neither => date_sprint(fake, 14, None, None),
+    }
+}
+
+pub fn empty_backlog(fake: &FakeJira, mix: &BacklogMix) {
+    in_sprint(fake, &mix.keys[6], 15);
+    fake.with_world(|world| world.rank_before(&mix.keys[6], &mix.subtask));
+}
+
+pub fn backlog_shape(fake: &FakeJira, mix: &BacklogMix, shape: BacklogShape) {
+    let mut future = vec![mix.keys[5].clone(), mix.working.clone()];
+    let (unplanned, closed) = match shape {
+        BacklogShape::NoActive => (mix.keys[..5].to_vec(), vec![14]),
+        BacklogShape::NoFuture => (future, vec![15, 16]),
+        BacklogShape::Neither => {
+            future.extend(mix.keys[..5].iter().cloned());
+            (future, vec![14, 15, 16])
+        }
+    };
+    unplan(fake, &unplanned);
+    for sprint in closed {
+        sprint_state(fake, sprint, "closed");
+    }
+}
+
+pub fn two_active(fake: &FakeJira) {
+    sprint_state(fake, 16, "active");
+}
+
+pub fn swap_sprints(fake: &FakeJira, mix: &BacklogMix) {
+    backlog_shape(fake, mix, BacklogShape::NoActive);
+    sprint_state(fake, 15, "active");
+}
+
+#[must_use]
+pub fn backlog_cap(fake: &FakeJira, count: usize) -> Vec<String> {
+    let _ = backlog_mix(fake);
+    fake.with_world(|world| world.remove_project_issues("CASE"));
+    section_cap(fake, count, Some(15))
 }
 
 pub fn ops_tasks(fake: &FakeJira, total: usize) {

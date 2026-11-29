@@ -8,8 +8,8 @@ use base64::engine::general_purpose::STANDARD;
 use jira_api::{
     AllowedValue, AssignableIn, BoardColumn, BoardIssueQuery, CardList, Credentials,
     EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
-    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, Site, SprintStates, Token,
-    client_resolving_with, default_client,
+    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, SectionList, SectionQuery, Site,
+    SprintStates, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -2098,6 +2098,11 @@ async fn board_sprints_ask_for_active_and_future_and_keep_jiras_order() {
         Some("2026-11-23T13:00:00.000Z")
     );
     assert_eq!(page.values[1].start_date, None);
+    assert_eq!(page.values[0].goal.as_deref(), Some("Intake v2 on staging"));
+    assert_eq!(
+        page.values[1].goal.as_deref(),
+        Some("Audit trail, first slice")
+    );
     assert!(page.is_last);
     assert_eq!((page.start_at, page.max_results), (0, 50));
 }
@@ -2924,6 +2929,58 @@ async fn the_board_list_asks_the_jql_card_fields_and_page_size_and_sends_the_tok
     assert!(first.continues());
     let keys: Vec<&str> = first.issues.iter().map(|row| row.key.as_str()).collect();
     assert_eq!(keys, ["OPS-1", "OPS-2"]);
+}
+
+#[tokio::test]
+async fn each_section_list_asks_the_row_fields_under_the_project_clause_by_token() {
+    let fields = ROW_FIELDS.join(",");
+    let first_page = fixture("issues/board-issues-page.json");
+    let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
+    for (list, route) in [
+        (
+            SectionList::Sprint(14),
+            "/rest/software/1.0/sprint/14/issue",
+        ),
+        (
+            SectionList::Backlog(1),
+            "/rest/software/1.0/board/1/backlog",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(route))
+            .and(query_param("jql", "project = CASE"))
+            .and(query_param("fields", fields.as_str()))
+            .and(query_param("maxResults", "100"))
+            .and(query_param("nextPageToken", token.as_str()))
+            .respond_with(json_answer("issues/search-empty.json"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(route))
+            .and(query_param("jql", "project = CASE"))
+            .and(query_param("fields", fields.as_str()))
+            .and(query_param("maxResults", "100"))
+            .and(query_param_is_missing("nextPageToken"))
+            .respond_with(json_answer("issues/board-issues-page.json"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let jira = client_for(&server);
+        let query = SectionQuery {
+            list,
+            project_key: "CASE".to_owned(),
+        };
+
+        let first = jira.section_page(&query, None).await.unwrap();
+        jira.section_page(&query, first.next_page_token.as_deref())
+            .await
+            .unwrap();
+
+        let keys: Vec<&str> = first.issues.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["OPS-1", "OPS-2"], "{route}");
+    }
 }
 
 #[tokio::test]

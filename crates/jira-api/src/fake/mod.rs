@@ -15,7 +15,7 @@ use crate::model::{
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
     AssignableIn, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi, PAGE_SIZE, Scope,
-    SprintStates,
+    SectionList, SectionQuery, SprintStates,
 };
 
 pub mod descriptions;
@@ -25,7 +25,7 @@ pub mod scenarios;
 pub mod world;
 
 pub use world::{
-    Answer, BoardDef, FAKE_EPOCH, Outcome, Refusal, Screen, ScreenKind, SprintDef, World,
+    Answer, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind, SprintDef, World,
 };
 
 #[must_use]
@@ -80,10 +80,11 @@ pub enum Call {
     SearchCandidates,
     BoardConfiguration,
     BoardIssues,
+    BoardBacklog,
 }
 
 impl Call {
-    pub const ALL: [Call; 33] = [
+    pub const ALL: [Call; 34] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -117,6 +118,7 @@ impl Call {
         Call::SearchCandidates,
         Call::BoardConfiguration,
         Call::BoardIssues,
+        Call::BoardBacklog,
     ];
 }
 
@@ -126,6 +128,15 @@ pub struct Recorded {
     pub target: String,
     pub detail: String,
     pub token: Option<String>,
+}
+
+pub(crate) type ListedIssues = fn(&mut World, &str, &PageAsk) -> Outcome;
+
+struct Listing<'a> {
+    call: Call,
+    id: String,
+    jql: String,
+    fields: &'a [&'a str],
 }
 
 #[derive(Debug, Clone)]
@@ -498,6 +509,31 @@ impl FakeJira {
         self.typed_with_token(call, target, detail, None, op).await
     }
 
+    async fn token_listed(
+        &self,
+        listing: Listing<'_>,
+        next_page_token: Option<&str>,
+        list: ListedIssues,
+    ) -> Result<SearchPage, JiraError> {
+        let fields: Vec<String> = listing.fields.iter().map(|f| (*f).to_owned()).collect();
+        self.typed_with_token(
+            listing.call,
+            &listing.id,
+            &listing.jql,
+            next_page_token,
+            |w| {
+                let ask = PageAsk {
+                    text: Some(&listing.jql),
+                    max_results: Some(PAGE_SIZE),
+                    fields: &fields,
+                    token: next_page_token,
+                };
+                list(w, &listing.id, &ask)
+            },
+        )
+        .await
+    }
+
     async fn typed_with_token<T: DeserializeOwned>(
         &self,
         call: Call,
@@ -641,28 +677,19 @@ impl JiraApi for FakeJira {
         query: &BoardIssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        let (call, id) = match &query.list {
-            CardList::Board { board_id, .. } => (Call::BoardIssues, board_id),
-            CardList::Sprint { sprint_id, .. } => (Call::SprintIssues, sprint_id),
+        let (call, id, list): (Call, u64, ListedIssues) = match &query.list {
+            CardList::Board { board_id, .. } => (Call::BoardIssues, *board_id, World::board_issues),
+            CardList::Sprint { sprint_id, .. } => {
+                (Call::SprintIssues, *sprint_id, World::sprint_issues)
+            }
         };
-        let id = id.to_string();
-        let jql = query.jql();
-        let fields: Vec<String> = CARD_FIELDS.iter().map(|f| (*f).to_owned()).collect();
-        self.typed_with_token(call, &id, &jql, next_page_token, |w| {
-            let list = match query.list {
-                CardList::Board { .. } => World::board_issues,
-                CardList::Sprint { .. } => World::sprint_issues,
-            };
-            list(
-                w,
-                &id,
-                Some(&jql),
-                Some(PAGE_SIZE),
-                &fields,
-                next_page_token,
-            )
-        })
-        .await
+        let listing = Listing {
+            call,
+            id: id.to_string(),
+            jql: query.jql(),
+            fields: &CARD_FIELDS,
+        };
+        self.token_listed(listing, next_page_token, list).await
     }
 
     async fn assignable_people(
@@ -707,9 +734,27 @@ impl JiraApi for FakeJira {
         let states = states.query();
         let detail = format!("state={states}&startAt={start_at}");
         self.typed(Call::Sprints, &id, &detail, |w| {
-            w.board_sprints(&id, Some(states), Some(start_at))
+            w.board_sprints(&id, Some(states), Some(start_at), None)
         })
         .await
+    }
+
+    async fn section_page(
+        &self,
+        query: &SectionQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let (call, id, list): (Call, u64, ListedIssues) = match query.list {
+            SectionList::Sprint(sprint_id) => (Call::SprintIssues, sprint_id, World::sprint_issues),
+            SectionList::Backlog(board_id) => (Call::BoardBacklog, board_id, World::board_backlog),
+        };
+        let listing = Listing {
+            call,
+            id: id.to_string(),
+            jql: query.jql(),
+            fields: query.fields(),
+        };
+        self.token_listed(listing, next_page_token, list).await
     }
 
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError> {

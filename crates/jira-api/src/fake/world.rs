@@ -872,14 +872,31 @@ impl BoardDef {
         })
     }
 
-    fn shows(&self, status: &str) -> bool {
-        let backlog = self
-            .columns
+    fn backlog_column(&self) -> Option<usize> {
+        self.columns
             .iter()
-            .position(|(name, _)| self.kind != "scrum" && name == "Backlog");
-        self.columns.iter().enumerate().any(|(at, (_, statuses))| {
-            Some(at) != backlog && statuses.iter().any(|held| held == status)
-        })
+            .position(|(name, _)| self.kind != "scrum" && name == "Backlog")
+    }
+
+    fn column_holds(&self, at: usize, status: &str) -> bool {
+        self.columns
+            .get(at)
+            .is_some_and(|(_, statuses)| statuses.iter().any(|held| held == status))
+    }
+
+    fn shows(&self, status: &str) -> bool {
+        let backlog = self.backlog_column();
+        (0..self.columns.len()).any(|at| Some(at) != backlog && self.column_holds(at, status))
+    }
+
+    fn keeps_in_backlog(&self, status: &str, planned: bool) -> bool {
+        if self.kind == "scrum" {
+            let last = self.columns.len().checked_sub(1);
+            !planned && !last.is_some_and(|at| self.column_holds(at, status))
+        } else {
+            self.backlog_column()
+                .is_some_and(|at| self.column_holds(at, status))
+        }
     }
 }
 
@@ -905,6 +922,20 @@ pub struct IssueRec {
 pub struct Offer {
     pub id: String,
     pub target: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PageAsk<'a> {
+    pub text: Option<&'a str>,
+    pub max_results: Option<u32>,
+    pub fields: &'a [String],
+    pub token: Option<&'a str>,
+}
+
+impl<'a> PageAsk<'a> {
+    fn stated_text(&self) -> Option<&'a str> {
+        self.text.filter(|text| !text.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1893,21 +1924,14 @@ impl World {
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
 
-    pub fn sprint_issues(
-        &mut self,
-        sprint: &str,
-        text: Option<&str>,
-        max_results: Option<u32>,
-        fields: &[String],
-        next_page_token: Option<&str>,
-    ) -> Outcome {
+    pub fn sprint_issues(&mut self, sprint: &str, ask: &PageAsk) -> Outcome {
         let wanted = sprint
             .parse()
             .ok()
             .and_then(|id: u32| self.sprint_def(id))
             .ok_or_else(|| missing_sprint(sprint))?
             .id;
-        let text = text.filter(|text| !text.trim().is_empty());
+        let text = ask.stated_text();
         let query = text.map(parse_query).transpose()?;
         let order = query
             .as_ref()
@@ -1923,7 +1947,7 @@ impl World {
             &order,
         );
         let scope = format!("sprint {wanted} {}", text.unwrap_or_default());
-        self.token_page(&scope, &hits, max_results, fields, next_page_token)
+        self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
     }
 
     fn ordered(&self, keep: impl Fn(&IssueRec) -> bool, order: &[Order]) -> Vec<usize> {
@@ -2662,38 +2686,53 @@ impl World {
         ok(body)
     }
 
-    pub fn board_issues(
-        &mut self,
-        id: &str,
-        text: Option<&str>,
-        max_results: Option<u32>,
-        fields: &[String],
-        next_page_token: Option<&str>,
-    ) -> Outcome {
-        let (def, board) = self.board(id)?;
-        let project = def.key.clone();
-        let text = text.filter(|text| !text.trim().is_empty());
-        let query = text.map(parse_query).transpose()?;
-        let active: Vec<u32> = self
-            .sprints
+    pub fn board_issues(&mut self, id: &str, ask: &PageAsk) -> Outcome {
+        let (scope, hits) = self.board_hits("board", id, ask, |board, issue| {
+            board.shows(&issue.status)
+                && (board.kind != "scrum"
+                    || self.in_a_sprint(issue, |sprint| {
+                        sprint.board == board.id && sprint.state == "active"
+                    }))
+        })?;
+        self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
+    }
+
+    pub fn board_backlog(&mut self, id: &str, ask: &PageAsk) -> Outcome {
+        let (scope, hits) = self.board_hits("backlog", id, ask, |board, issue| {
+            let planned = self.in_a_sprint(issue, |sprint| sprint.state != "closed");
+            board.keeps_in_backlog(&issue.status, planned)
+        })?;
+        self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
+    }
+
+    fn in_a_sprint(&self, issue: &IssueRec, wanted: impl Fn(&SprintDef) -> bool) -> bool {
+        self.sprints
             .iter()
-            .filter(|sprint| sprint.board == board.id && sprint.state == "active")
-            .map(|sprint| sprint.id)
-            .collect();
+            .any(|sprint| wanted(sprint) && holds_sprint(issue, sprint.id))
+    }
+
+    fn board_hits(
+        &self,
+        list: &str,
+        id: &str,
+        ask: &PageAsk,
+        keeps: impl Fn(&BoardDef, &IssueRec) -> bool,
+    ) -> Result<(String, Vec<usize>), Refusal> {
+        let (def, board) = self.board(id)?;
+        let text = ask.stated_text();
+        let query = text.map(parse_query).transpose()?;
         let hits = self.ordered(
             |issue| {
-                issue.project == project
-                    && board.shows(&issue.status)
-                    && (board.kind != "scrum"
-                        || active.iter().any(|sprint| holds_sprint(issue, *sprint)))
+                issue.project == def.key
+                    && keeps(&board, issue)
                     && query
                         .as_ref()
                         .is_none_or(|query| self.matches(issue, query))
             },
             &[],
         );
-        let scope = format!("board {} {}", board.id, text.unwrap_or_default());
-        self.token_page(&scope, &hits, max_results, fields, next_page_token)
+        let scope = format!("{list} {} {}", board.id, text.unwrap_or_default());
+        Ok((scope, hits))
     }
 
     pub fn rank_before(&mut self, key: &str, other: &str) {
@@ -2709,7 +2748,13 @@ impl World {
         self.issues.insert(to, moved);
     }
 
-    pub fn board_sprints(&self, id: &str, state: Option<&str>, start_at: Option<u32>) -> Outcome {
+    pub fn board_sprints(
+        &self,
+        id: &str,
+        state: Option<&str>,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+    ) -> Outcome {
         let (_, board) = self.board(id)?;
         if board.kind != "scrum" {
             return Err(Refusal::new(400, "The board does not support sprints"));
@@ -2722,7 +2767,7 @@ impl World {
             .filter(|sprint| wanted.is_empty() || wanted.contains(&sprint.state.as_str()))
             .map(|sprint| sprint_value(sprint, false))
             .collect();
-        let size = self.sprint_page.unwrap_or(DEFAULT_PAGE);
+        let size = clamp(max_results, self.sprint_page.unwrap_or(DEFAULT_PAGE), 100);
         let start = start_at.map_or(0, |at| usize::try_from(at).unwrap_or(usize::MAX));
         let values = paged(&listed, start, size);
         let is_last = start.saturating_add(values.len()) >= listed.len();

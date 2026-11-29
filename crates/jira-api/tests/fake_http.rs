@@ -1070,3 +1070,52 @@ async fn the_board_list_route_pages_by_start_at_and_max_results() {
     assert_eq!(page["isLast"], json!(false));
     assert_eq!(fake.requests().len(), 1);
 }
+
+#[tokio::test]
+async fn the_backlog_route_answers_rank_order_pages_and_refusals() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    let app = router(fake.clone());
+    let uri =
+        "/rest/software/1.0/board/1/backlog?jql=project%20%3D%20CASE&fields=summary&maxResults=2";
+
+    let (status, first) = send(&app, "GET", uri, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["issues"][0]["key"], json!(mix.epic));
+    assert_eq!(first["issues"][1]["key"], json!(mix.keys[6]));
+    let token = first["nextPageToken"].as_str().unwrap();
+    let (status, second) = send(&app, "GET", &format!("{uri}&nextPageToken={token}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["issues"][0]["key"], json!(mix.subtask));
+    assert_eq!(second["isLast"], json!(true));
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("{uri}&nextPageToken=not-a-page-token"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(&app, "GET", "/rest/software/1.0/board/99/backlog", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(calls, [Call::BoardBacklog; 4]);
+}
+
+#[tokio::test]
+async fn the_sprint_list_route_pages_by_start_at_and_max_results() {
+    let (_, app) = app();
+
+    let (status, page) = send(
+        &app,
+        "GET",
+        "/rest/agile/1.0/board/1/sprint?state=active,future&startAt=1&maxResults=1",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["values"].as_array().unwrap().len(), 1);
+    assert_eq!(page["values"][0]["name"], json!("Sprint 15"));
+    assert_eq!(page["isLast"], json!(false));
+}

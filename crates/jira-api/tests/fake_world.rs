@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use jira_api::fake::scenarios::parent_of;
 use jira_api::fake::world::{SprintDef, World, plain_document};
-use jira_api::fake::{BoardDef, Call, FakeJira, ScreenKind, descriptions, scenarios, status_400};
+use jira_api::fake::{
+    BoardDef, Call, FakeJira, PageAsk, ScreenKind, descriptions, scenarios, status_400,
+};
 use jira_api::{
     BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi, JiraError,
-    ROW_FIELDS, Scope, SprintStates,
+    ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
 };
 use serde_json::{Value, json};
 
@@ -761,10 +763,13 @@ fn boards_and_sprints_follow_the_book() {
         config["columnConfig"]["columns"].as_array().unwrap().len(),
         4
     );
-    let sprints = body(world.board_sprints("1", Some("active,future"), None));
+    let sprints = body(world.board_sprints("1", Some("active,future"), None, None));
     assert_eq!(sprints["values"].as_array().unwrap().len(), 3);
     assert_eq!(
-        world.board_sprints("2", None, None).unwrap_err().status,
+        world
+            .board_sprints("2", None, None, None)
+            .unwrap_err()
+            .status,
         400
     );
     assert_eq!(world.board_configuration("9").unwrap_err().status, 404);
@@ -2860,7 +2865,7 @@ fn an_issues_sprint_field_carries_what_jira_gives_it_and_the_board_list_keeps_it
     assert!(on_future.get("originBoardId").is_none());
     assert!(on_future.get("startDate").is_none());
     assert_eq!(on_future["goal"], json!("Audit trail, first slice"));
-    let listed = body(world.board_sprints("1", Some("active,future"), None));
+    let listed = body(world.board_sprints("1", Some("active,future"), None, None));
     assert_eq!(listed["values"][0]["originBoardId"], json!(1));
     assert!(listed["values"][0].get("boardId").is_none());
     assert!(listed["values"][0]["startDate"].is_string());
@@ -3311,11 +3316,41 @@ fn a_sprint_list_holds_its_issues_in_rank_order_and_pages_by_token() {
     let fields = ["summary".to_owned()];
     let jql = Some("labels = ranked");
 
-    let all = body(world.sprint_issues("16", jql, None, &fields, None));
-    let first = body(world.sprint_issues("16", jql, Some(2), &fields, None));
+    let all = body(world.sprint_issues(
+        "16",
+        &PageAsk {
+            text: jql,
+            fields: &fields,
+            ..PageAsk::default()
+        },
+    ));
+    let first = body(world.sprint_issues(
+        "16",
+        &PageAsk {
+            text: jql,
+            max_results: Some(2),
+            fields: &fields,
+            ..PageAsk::default()
+        },
+    ));
     let token = first["nextPageToken"].as_str().unwrap().to_owned();
-    let rest = body(world.sprint_issues("16", jql, Some(2), &fields, Some(&token)));
-    let other = body(world.sprint_issues("15", jql, None, &fields, None));
+    let rest = body(world.sprint_issues(
+        "16",
+        &PageAsk {
+            text: jql,
+            max_results: Some(2),
+            fields: &fields,
+            token: Some(&token),
+        },
+    ));
+    let other = body(world.sprint_issues(
+        "15",
+        &PageAsk {
+            text: jql,
+            fields: &fields,
+            ..PageAsk::default()
+        },
+    ));
 
     assert_eq!(keys(&all), made);
     assert_eq!(keys(&first), made[..2]);
@@ -3324,7 +3359,14 @@ fn a_sprint_list_holds_its_issues_in_rank_order_and_pages_by_token() {
     assert_eq!(keys(&other), Vec::<String>::new());
     for unknown in ["999999", "not-an-id"] {
         let refusal = world
-            .sprint_issues(unknown, jql, None, &fields, None)
+            .sprint_issues(
+                unknown,
+                &PageAsk {
+                    text: jql,
+                    fields: &fields,
+                    ..PageAsk::default()
+                },
+            )
             .unwrap_err();
         assert_eq!(refusal.status, 404);
         assert_eq!(
@@ -3334,7 +3376,15 @@ fn a_sprint_list_holds_its_issues_in_rank_order_and_pages_by_token() {
     }
     assert_eq!(
         world
-            .sprint_issues("16", None, Some(2), &fields, Some(&token))
+            .sprint_issues(
+                "16",
+                &PageAsk {
+                    max_results: Some(2),
+                    fields: &fields,
+                    token: Some(&token),
+                    ..PageAsk::default()
+                }
+            )
             .unwrap_err()
             .status,
         400
@@ -3349,8 +3399,8 @@ fn a_sprint_list_pages_and_filters_by_the_boards_own_sprints() {
     }
     world.page_sprints(50);
 
-    let first = body(world.board_sprints("1", Some("active,future"), Some(0)));
-    let second = body(world.board_sprints("1", Some("active,future"), Some(50)));
+    let first = body(world.board_sprints("1", Some("active,future"), Some(0), None));
+    let second = body(world.board_sprints("1", Some("active,future"), Some(50), None));
 
     assert_eq!(first["values"].as_array().unwrap().len(), 50);
     assert_eq!(first["isLast"], json!(false));
@@ -3977,7 +4027,15 @@ fn status_ids(world: &World, board: &str, names: &[&str]) -> Vec<String> {
 }
 
 fn board_list(world: &mut World, board: &str, jql: &str, size: u32, token: Option<&str>) -> Value {
-    body(world.board_issues(board, Some(jql), Some(size), &["summary".to_owned()], token))
+    body(world.board_issues(
+        board,
+        &PageAsk {
+            text: Some(jql),
+            max_results: Some(size),
+            fields: &["summary".to_owned()],
+            token,
+        },
+    ))
 }
 
 fn statuses_clause(world: &World, board: &str, names: &[&str]) -> String {
@@ -4022,7 +4080,12 @@ fn a_board_list_narrows_by_status_ids_and_by_parent() {
         100,
         None,
     );
-    let unasked = body(world.board_issues("2", None, None, &[], None));
+    let unasked = body(world.board_issues(
+        "2",
+        &PageAsk {
+            ..PageAsk::default()
+        },
+    ));
 
     assert_eq!(keys(&one_column), std::slice::from_ref(&doing));
     assert_eq!(keys(&under_epic), std::slice::from_ref(&under));
@@ -4041,10 +4104,26 @@ fn a_board_list_pages_by_token_and_refuses_a_token_it_never_gave() {
     let token = first["nextPageToken"].as_str().unwrap().to_owned();
     let second = board_list(&mut world, "3", &jql, 2, Some(&token));
     let foreign = world
-        .board_issues("3", Some(&jql), Some(2), &[], Some("not-a-page-token"))
+        .board_issues(
+            "3",
+            &PageAsk {
+                text: Some(&jql),
+                max_results: Some(2),
+                token: Some("not-a-page-token"),
+                ..PageAsk::default()
+            },
+        )
         .unwrap_err();
     let other_jql = world
-        .board_issues("3", Some("status in (1)"), Some(2), &[], Some(&token))
+        .board_issues(
+            "3",
+            &PageAsk {
+                text: Some("status in (1)"),
+                max_results: Some(2),
+                token: Some(&token),
+                ..PageAsk::default()
+            },
+        )
         .unwrap_err();
 
     assert_eq!(keys(&first), ["OPS-1", "OPS-2"]);
@@ -4060,7 +4139,14 @@ fn a_board_list_pages_by_token_and_refuses_a_token_it_never_gave() {
 fn an_unknown_board_refuses_its_list_and_configuration_with_404() {
     let mut world = World::mockup();
 
-    let list = world.board_issues("77", None, None, &[], None).unwrap_err();
+    let list = world
+        .board_issues(
+            "77",
+            &PageAsk {
+                ..PageAsk::default()
+            },
+        )
+        .unwrap_err();
     let configuration = world.board_configuration("77").unwrap_err();
 
     assert_eq!(list.status, 404);
@@ -4095,10 +4181,13 @@ fn set_boards_lists_none_several_or_a_scrum_board_first() {
         Some("simple".to_owned())
     );
     assert_eq!(
-        world.board_sprints("41", None, None).unwrap_err().status,
+        world
+            .board_sprints("41", None, None, None)
+            .unwrap_err()
+            .status,
         400
     );
-    assert!(world.board_sprints("40", None, None).is_ok());
+    assert!(world.board_sprints("40", None, None, None).is_ok());
     assert_eq!(world.board_configuration("2").unwrap_err().status, 404);
 }
 
@@ -4200,7 +4289,15 @@ async fn the_port_reads_a_board_configuration_and_its_list() {
 }
 
 fn sprint_list(world: &mut World, jql: &str, size: u32, token: Option<&str>) -> Value {
-    body(world.sprint_issues("14", Some(jql), Some(size), &["summary".to_owned()], token))
+    body(world.sprint_issues(
+        "14",
+        &PageAsk {
+            text: Some(jql),
+            max_results: Some(size),
+            fields: &["summary".to_owned()],
+            token,
+        },
+    ))
 }
 
 fn case_clause(world: &World) -> String {
@@ -4259,7 +4356,15 @@ fn a_sprint_list_pages_by_token_and_refuses_a_token_it_never_gave() {
         let token = first["nextPageToken"].as_str().unwrap().to_owned();
         let second = sprint_list(world, &jql, 2, Some(&token));
         let foreign = world
-            .sprint_issues("14", Some(&jql), Some(2), &[], Some("not-a-page-token"))
+            .sprint_issues(
+                "14",
+                &PageAsk {
+                    text: Some(&jql),
+                    max_results: Some(2),
+                    token: Some("not-a-page-token"),
+                    ..PageAsk::default()
+                },
+            )
             .unwrap_err();
 
         assert_eq!(keys(&first), made[..2]);
@@ -4274,7 +4379,7 @@ fn two_active_sprints_list_in_the_order_the_sprints_stand_in() {
     let fake = FakeJira::mockup_world();
     scenarios::set_sprint(&fake, 15, "active", Some("2027-01-01T12:00:00.000Z"));
     fake.with_world(|world| {
-        let listed = body(world.board_sprints("1", Some("active"), Some(0)));
+        let listed = body(world.board_sprints("1", Some("active"), Some(0), None));
         let ids: Vec<u64> = listed["values"]
             .as_array()
             .unwrap()
@@ -4450,7 +4555,7 @@ fn each_board_names_its_own_filter() {
 fn only_the_scrum_board_of_multi_has_a_dated_active_sprint() {
     let world = World::mockup();
 
-    let active = body(world.board_sprints("4", Some("active"), Some(0)));
+    let active = body(world.board_sprints("4", Some("active"), Some(0), None));
 
     assert_eq!(active["values"][0]["name"], json!("MULTI Sprint 1"));
     assert!(active["values"][0]["startDate"].is_string());
@@ -4459,7 +4564,7 @@ fn only_the_scrum_board_of_multi_has_a_dated_active_sprint() {
     for kanban in ["5", "6"] {
         assert_eq!(
             world
-                .board_sprints(kanban, Some("active"), Some(0))
+                .board_sprints(kanban, Some("active"), Some(0), None)
                 .unwrap_err()
                 .status,
             400
@@ -4473,10 +4578,25 @@ fn each_squad_board_draws_its_own_cards_over_one_set_of_tasks() {
     let mix = scenarios::multi_mix(&fake);
     let summaries = ["summary".to_owned()];
     let listed = |board: &str| {
-        keys(&fake.with_world(|w| body(w.board_issues(board, None, None, &summaries, None))))
+        keys(&fake.with_world(|w| {
+            body(w.board_issues(
+                board,
+                &PageAsk {
+                    fields: &summaries,
+                    ..PageAsk::default()
+                },
+            ))
+        }))
     };
-    let sprint =
-        fake.with_world(|w| keys(&body(w.sprint_issues("101", None, None, &summaries, None))));
+    let sprint = fake.with_world(|w| {
+        keys(&body(w.sprint_issues(
+            "101",
+            &PageAsk {
+                fields: &summaries,
+                ..PageAsk::default()
+            },
+        )))
+    });
 
     assert_eq!(
         sprint,
@@ -4526,7 +4646,7 @@ fn the_squad_settings_close_the_sprint_break_a_board_and_break_the_list() {
     scenarios::apply(&fake, "board-list-fails=MULTI").unwrap();
 
     fake.with_world(|w| {
-        let active = body(w.board_sprints("4", Some("active"), Some(0)));
+        let active = body(w.board_sprints("4", Some("active"), Some(0), None));
         assert_eq!(active["values"], json!([]));
         assert_eq!(w.board_configuration("6").unwrap_err().status, 404);
         assert!(w.board_configuration("5").is_ok());
@@ -4554,4 +4674,217 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         let error = scenarios::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
+}
+
+fn listed(world: &mut World, board: &str, jql: &str, size: u32, token: Option<&str>) -> Value {
+    body(world.board_backlog(
+        board,
+        &PageAsk {
+            text: Some(jql),
+            max_results: Some(size),
+            fields: &["summary".to_owned()],
+            token,
+        },
+    ))
+}
+
+#[test]
+fn a_backlog_list_holds_the_unplanned_open_issues_of_the_boards_project_in_rank_order() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    fake.with_world(|world| world.add_sprint(SprintDef::new(CLOSED, "Sprint 13", "closed")));
+    let closed_only = scenarios::add_issue(&fake, "CASE", "Task", "Left behind", "To Do");
+    scenarios::in_sprint(&fake, &closed_only, CLOSED);
+    let foreign = scenarios::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
+    fake.with_world(|world| {
+        let all = listed(world, "1", "project = CASE", 100, None);
+
+        assert_eq!(
+            keys(&all),
+            [
+                mix.epic.clone(),
+                mix.keys[6].clone(),
+                mix.subtask.clone(),
+                closed_only.clone(),
+            ]
+        );
+        assert_eq!(all["isLast"], json!(true));
+        let everywhere = listed(world, "1", "statusCategory != Done", 100, None);
+        assert!(!keys(&everywhere).contains(&foreign));
+
+        world.rank_before(&closed_only, &mix.epic);
+
+        assert_eq!(
+            keys(&listed(world, "1", "project = CASE", 100, None))[0],
+            closed_only
+        );
+    });
+}
+
+#[test]
+fn a_backlog_list_pages_by_token_and_refuses_a_foreign_token_and_board() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    fake.with_world(|world| {
+        let first = listed(world, "1", "project = CASE", 2, None);
+        let token = first["nextPageToken"].as_str().unwrap().to_owned();
+        let rest = listed(world, "1", "project = CASE", 2, Some(&token));
+
+        assert_eq!(keys(&first), [mix.epic.clone(), mix.keys[6].clone()]);
+        assert_eq!(first["isLast"], json!(false));
+        assert_eq!(keys(&rest), std::slice::from_ref(&mix.subtask));
+        assert_eq!(rest["isLast"], json!(true));
+        for (board, jql, token, status) in [
+            ("1", "project = CASE", "not-a-page-token", 400),
+            ("1", "project = OPS", token.as_str(), 400),
+            ("99", "project = CASE", token.as_str(), 404),
+        ] {
+            let refusal = world
+                .board_backlog(
+                    board,
+                    &PageAsk {
+                        text: Some(jql),
+                        max_results: Some(2),
+                        token: Some(token),
+                        ..PageAsk::default()
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(refusal.status, status, "{board} {jql} {token}");
+        }
+    });
+}
+
+#[test]
+fn a_kanban_backlog_list_holds_the_backlog_columns_statuses() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "board-rank").unwrap();
+    let waiting = scenarios::add_issue(&fake, "CASE1", "Task", "Not yet planned", "Backlog");
+    fake.with_world(|world| {
+        let listed = keys(&listed(world, "2", "project = CASE1", 100, None));
+
+        assert!(listed.contains(&waiting), "{listed:?}");
+        assert!(!listed.contains(&"CASE1-1".to_owned()), "{listed:?}");
+    });
+}
+
+#[test]
+fn a_sprint_list_pages_by_the_max_results_the_call_asks() {
+    let world = World::mockup();
+
+    let second = body(world.board_sprints("1", Some("active,future"), Some(1), Some(1)));
+    let past = body(world.board_sprints("1", Some("active,future"), Some(3), Some(1)));
+
+    assert_eq!(second["values"].as_array().unwrap().len(), 1);
+    assert_eq!(second["values"][0]["name"], json!("Sprint 15"));
+    assert_eq!(second["isLast"], json!(false));
+    assert_eq!(second["maxResults"], json!(1));
+    assert_eq!(past["values"], json!([]));
+    assert_eq!(past["isLast"], json!(true));
+}
+
+#[tokio::test]
+async fn the_port_reads_each_section_list_under_its_own_call() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    let section = |list| SectionQuery {
+        list,
+        project_key: "CASE".to_owned(),
+    };
+
+    let sprint = fake
+        .section_page(&section(SectionList::Sprint(15)), None)
+        .await
+        .unwrap();
+    let backlog = fake
+        .section_page(&section(SectionList::Backlog(1)), None)
+        .await
+        .unwrap();
+
+    let listed = |page: &jira_api::SearchPage| -> Vec<String> {
+        page.issues.iter().map(|row| row.key.clone()).collect()
+    };
+    assert_eq!(listed(&sprint), [mix.keys[5].clone(), mix.working.clone()]);
+    assert_eq!(
+        listed(&backlog),
+        [mix.epic.clone(), mix.keys[6].clone(), mix.subtask.clone()]
+    );
+    assert_ne!(sprint.issues[0].fields.updated, "");
+    let calls: Vec<(Call, String, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|request| (request.call, request.target, request.detail))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (
+                Call::SprintIssues,
+                "15".to_owned(),
+                "project = CASE".to_owned()
+            ),
+            (
+                Call::BoardBacklog,
+                "1".to_owned(),
+                "project = CASE".to_owned()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn the_backlog_mix_seeds_the_story_fixtures() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    let year = scenarios::fake_year();
+    fake.with_world(|world| {
+        let sprints = body(world.board_sprints("1", Some("active,future"), None, None));
+        let dated: Vec<(Value, Value, Value, Value)> = sprints["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sprint| {
+                (
+                    sprint["state"].clone(),
+                    sprint["startDate"].clone(),
+                    sprint["endDate"].clone(),
+                    sprint["goal"].clone(),
+                )
+            })
+            .collect();
+        let noon = |month, day| json!(scenarios::utc_noon(year, month, day));
+        assert_eq!(
+            dated,
+            [
+                (
+                    json!("active"),
+                    noon(11, 14),
+                    noon(11, 28),
+                    json!("Intake v2 on staging")
+                ),
+                (
+                    json!("future"),
+                    noon(11, 30),
+                    noon(12, 12),
+                    json!("Audit trail, first slice")
+                ),
+                (json!("future"), Value::Null, Value::Null, Value::Null),
+            ]
+        );
+        let now = world.now();
+        let age = |world: &World, key: &str| now - world.issue(key).unwrap().updated;
+        assert_eq!(age(world, &mix.keys[0]), 3 * 86_400);
+        assert_eq!(age(world, &mix.keys[1]), 30);
+        let level = |key: &str| {
+            let rows = body(world.read_issue(key, Some("issuetype"), None));
+            rows["fields"]["issuetype"]["hierarchyLevel"].clone()
+        };
+        assert_eq!(level(&mix.epic), json!(1));
+        assert_eq!(level(&mix.subtask), json!(-1));
+        assert_eq!(
+            world.issue(&mix.subtask).unwrap().parent.as_ref(),
+            Some(&mix.keys[2])
+        );
+        assert_eq!(world.issue(&mix.retired).unwrap().status, "Done");
+    });
 }

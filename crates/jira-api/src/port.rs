@@ -9,6 +9,10 @@ use crate::model::{
 
 pub const PAGE_SIZE: u32 = 100;
 
+fn sprint_issue_path(sprint_id: u64) -> String {
+    format!("/rest/software/1.0/sprint/{sprint_id}/issue")
+}
+
 pub const ROW_FIELDS: [&str; 8] = [
     "summary",
     "status",
@@ -74,9 +78,7 @@ impl BoardIssueQuery {
             CardList::Board { board_id, .. } => {
                 format!("/rest/software/1.0/board/{board_id}/issue")
             }
-            CardList::Sprint { sprint_id, .. } => {
-                format!("/rest/software/1.0/sprint/{sprint_id}/issue")
-            }
+            CardList::Sprint { sprint_id, .. } => sprint_issue_path(*sprint_id),
         }
     }
 
@@ -98,6 +100,40 @@ impl BoardIssueQuery {
                 format!("project = {project_key} AND {statuses}")
             }
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionList {
+    Sprint(u64),
+    Backlog(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionQuery {
+    pub list: SectionList,
+    pub project_key: String,
+}
+
+impl SectionQuery {
+    #[must_use]
+    pub fn path(&self) -> String {
+        match self.list {
+            SectionList::Sprint(sprint_id) => sprint_issue_path(sprint_id),
+            SectionList::Backlog(board_id) => {
+                format!("/rest/software/1.0/board/{board_id}/backlog")
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn jql(&self) -> String {
+        format!("project = {}", self.project_key)
+    }
+
+    #[must_use]
+    pub fn fields(&self) -> &'static [&'static str] {
+        &ROW_FIELDS
     }
 }
 
@@ -256,6 +292,11 @@ pub trait JiraApi: Send + Sync {
         query: &BoardIssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError>;
+    async fn section_page(
+        &self,
+        query: &SectionQuery,
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError>;
     async fn move_to_sprint(&self, sprint_id: u64, keys: &[String]) -> Result<(), JiraError>;
     async fn move_to_backlog(&self, keys: &[String]) -> Result<(), JiraError>;
     async fn create_issue(&self, issue: &NewIssue) -> Result<Created, JiraError>;
@@ -337,6 +378,23 @@ mod tests {
             "/rest/software/1.0/board/2/issue"
         );
         assert_eq!(sprint(&["1"]).path(), "/rest/software/1.0/sprint/14/issue");
+    }
+
+    #[test]
+    fn a_section_list_asks_the_project_alone_with_the_row_fields() {
+        let section = |list| SectionQuery {
+            list,
+            project_key: "CASE".to_owned(),
+        };
+        let sprint = section(SectionList::Sprint(14));
+        let backlog = section(SectionList::Backlog(1));
+
+        assert_eq!(sprint.path(), "/rest/software/1.0/sprint/14/issue");
+        assert_eq!(backlog.path(), "/rest/software/1.0/board/1/backlog");
+        for query in [sprint, backlog] {
+            assert_eq!(query.jql(), "project = CASE");
+            assert_eq!(query.fields(), ROW_FIELDS);
+        }
     }
 
     #[test]
