@@ -60,8 +60,34 @@ impl Node {
 }
 
 #[derive(Default)]
+struct Frame {
+    nodes: Vec<Node>,
+    at: HashMap<String, usize>,
+}
+
+impl Frame {
+    fn add(&mut self, node: Node) {
+        let known = *self.at.entry(node.id.clone()).or_insert(self.nodes.len());
+        assert!(
+            !(cfg!(debug_assertions) && known < self.nodes.len()),
+            "duplicate accessible id {}",
+            node.id
+        );
+        self.nodes.push(node);
+    }
+
+    fn get(&self, id: &str) -> Option<&Node> {
+        self.at.get(id).and_then(|at| self.nodes.get(*at))
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut Node> {
+        self.at.get(id).and_then(|at| self.nodes.get_mut(*at))
+    }
+}
+
+#[derive(Default)]
 struct State {
-    nodes: HashMap<WindowId, Vec<Node>>,
+    frames: HashMap<WindowId, Frame>,
     current: Option<WindowId>,
     scopes: Vec<String>,
 }
@@ -75,7 +101,7 @@ pub fn begin_frame(window: &Window) {
     STATE.with_borrow_mut(|state| {
         state.current = Some(id);
         state.scopes.clear();
-        state.nodes.insert(id, Vec::new());
+        state.frames.insert(id, Frame::default());
     });
 }
 
@@ -85,13 +111,7 @@ pub fn register(mut node: Node) {
             return;
         };
         node.scope.clone_from(&state.scopes);
-        let nodes = state.nodes.entry(window).or_default();
-        assert!(
-            !(cfg!(debug_assertions) && nodes.iter().any(|known| known.id == node.id)),
-            "duplicate accessible id {}",
-            node.id
-        );
-        nodes.push(node);
+        state.frames.entry(window).or_default().add(node);
     });
 }
 
@@ -101,9 +121,9 @@ pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
             return;
         };
         if let Some(node) = state
-            .nodes
+            .frames
             .get_mut(&window)
-            .and_then(|nodes| nodes.iter_mut().find(|node| node.id == id))
+            .and_then(|frame| frame.get_mut(id))
         {
             change(node);
         }
@@ -114,9 +134,9 @@ pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let window_id = window.window_handle().window_id();
     let handle = STATE.with_borrow(|state| {
         state
-            .nodes
+            .frames
             .get(&window_id)
-            .and_then(|nodes| nodes.iter().find(|node| node.id == id))
+            .and_then(|frame| frame.get(id))
             .and_then(|node| node.focus.clone())
     });
     handle.is_some_and(|handle| {
@@ -130,9 +150,9 @@ pub fn drawn(id: &str, window: &Window) -> bool {
     let window = window.window_handle().window_id();
     STATE.with_borrow(|state| {
         state
-            .nodes
+            .frames
             .get(&window)
-            .is_some_and(|nodes| nodes.iter().any(|node| node.id == id))
+            .is_some_and(|frame| frame.get(id).is_some())
     })
 }
 
@@ -149,8 +169,9 @@ pub fn focused_role(window: &Window) -> Option<Role> {
 fn on_focused<T>(window: &Window, read: impl FnOnce(&Node) -> T) -> Option<T> {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {
-        state.nodes.get(&id).and_then(|nodes| {
-            nodes
+        state.frames.get(&id).and_then(|frame| {
+            frame
+                .nodes
                 .iter()
                 .find(|node| {
                     node.focus
@@ -166,8 +187,8 @@ fn on_focused<T>(window: &Window, read: impl FnOnce(&Node) -> T) -> Option<T> {
 pub fn text_input_focused(window: &Window) -> bool {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {
-        state.nodes.get(&id).is_some_and(|nodes| {
-            nodes.iter().any(|node| {
+        state.frames.get(&id).is_some_and(|frame| {
+            frame.nodes.iter().any(|node| {
                 matches!(node.role, Role::TextInput | Role::PasswordInput)
                     && node
                         .focus
@@ -207,7 +228,13 @@ pub mod query {
 
     #[must_use]
     pub fn all(window: WindowId) -> Vec<Node> {
-        STATE.with_borrow(|state| state.nodes.get(&window).cloned().unwrap_or_default())
+        STATE.with_borrow(|state| {
+            state
+                .frames
+                .get(&window)
+                .map(|frame| frame.nodes.clone())
+                .unwrap_or_default()
+        })
     }
 
     #[must_use]
@@ -249,5 +276,43 @@ pub mod query {
         }
         cx.update(|window, app| handler(window, app));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(ids: &[&str]) -> Frame {
+        let mut frame = Frame::default();
+        for id in ids {
+            frame.add(Node::new(id, Role::Button, id));
+        }
+        frame
+    }
+
+    #[test]
+    fn a_lookup_by_id_reaches_that_node_and_keeps_the_drawing_order() {
+        let mut frame = frame(&["first", "second", "third"]);
+
+        frame.get_mut("second").unwrap().selected = true;
+
+        let drawn: Vec<(&str, bool)> = frame
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node.selected))
+            .collect();
+        assert_eq!(
+            drawn,
+            [("first", false), ("second", true), ("third", false)]
+        );
+        assert!(frame.get("fourth").is_none());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "duplicate accessible id first")]
+    fn a_second_node_under_one_id_is_refused() {
+        frame(&["first", "second", "first"]);
     }
 }
