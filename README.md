@@ -59,4 +59,4 @@ Run `make help` to list them.
 
 ## Guides
 
-- [Work on the project board](docs/guide/BOARD.md): open a project's board and see its active sprint.
+- [Work on the project board](docs/guide/BOARD.md): open a project's board, see its active sprint and choose which board shows.
