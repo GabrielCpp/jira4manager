@@ -83,7 +83,7 @@ impl IssueList {
         Some(self.rows.remove(at))
     }
 
-    pub fn insert_created(&mut self, row: IssueRow) -> bool {
+    pub fn keep(&mut self, row: IssueRow) -> bool {
         if !self.keys.insert(row.key.clone()) {
             return false;
         }
@@ -382,7 +382,7 @@ impl Refresh {
         Option<Vec<IssueType>>,
     ) {
         for row in self.created {
-            self.list.insert_created(row);
+            self.list.keep(row);
         }
         (self.list, self.statuses, self.epics, self.types)
     }

@@ -260,7 +260,7 @@ impl AppModel {
             Children::Failed(_) | Children::Listed { capped: true, .. } => (false, false),
             Children::Listed { list, .. } if list.rows().len() >= ISSUE_CAP => (true, false),
             Children::Listed { list, .. } => {
-                list.insert_created(row.clone());
+                list.keep(row.clone());
                 if pane.rereading {
                     pane.held.push(row.clone());
                 }
@@ -1068,7 +1068,7 @@ impl AppModel {
                 if !capped {
                     for row in held {
                         if list.rows().len() < ISSUE_CAP {
-                            list.insert_created(row);
+                            list.keep(row);
                         }
                     }
                 }

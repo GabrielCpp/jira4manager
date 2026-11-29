@@ -43,7 +43,7 @@ pub fn settle_children(
     for (key, moving) in moves {
         list.remove(key);
         if moving.arrives_in(epic) && !capped && list.len() < ISSUE_CAP {
-            list.insert_created(moving.row.clone());
+            list.keep(moving.row.clone());
         }
     }
 }
@@ -63,7 +63,7 @@ pub fn settle_progress(list: &mut IssueList, keys: &[String], moves: &HashMap<St
     for (key, moving) in moves {
         list.remove(key);
         if keys.iter().any(|asked| moving.arrives_in(asked)) {
-            list.insert_created(moving.row.clone());
+            list.keep(moving.row.clone());
         }
     }
 }

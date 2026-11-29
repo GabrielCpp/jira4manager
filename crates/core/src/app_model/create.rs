@@ -702,7 +702,7 @@ impl AppModel {
         memory
             .collapsed
             .remove(&group_id(category, &row.fields.status.name));
-        memory.open.insert_created(row)
+        memory.open.keep(row)
     }
 
     pub(super) fn create_view(dialog: &CreateDialog) -> CreateView {

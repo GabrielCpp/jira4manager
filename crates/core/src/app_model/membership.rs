@@ -97,7 +97,7 @@ impl AppModel {
             if let Some(Children::Listed { list, capped }) = self.section_of(epic)
                 && (joining == Joining::Back || (!*capped && list.len() < ISSUE_CAP))
             {
-                list.insert_created(row.clone());
+                list.keep(row.clone());
             }
             if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
                 counted.add(&row.fields.status);

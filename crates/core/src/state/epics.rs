@@ -61,7 +61,7 @@ impl EpicsMemory {
             self.progress
                 .insert(row.key.clone(), RowProgress::Counted(Tally::default()));
         }
-        self.open.insert_created(row);
+        self.open.keep(row);
     }
 
     pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
@@ -87,7 +87,7 @@ impl EpicsMemory {
         } else {
             &mut self.open
         };
-        list.insert_created(row);
+        list.keep(row);
     }
 
     #[must_use]
