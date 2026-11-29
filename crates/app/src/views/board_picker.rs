@@ -14,7 +14,9 @@ use crate::a11y;
 use crate::views::value_pills::{
     FocusTarget, LabelPress, Pending, close_on_click_outside, own_press,
 };
-use crate::widgets::{button, highlight_frame, list_moves, popover_panel, region, select_option};
+use crate::widgets::{
+    button, highlight_frame, list_keys, list_moves, popover_panel, region, select_option,
+};
 
 pub const PICKER_ID: &str = "board-picker";
 pub const LIST_ID: &str = "board-picker-list";
@@ -278,26 +280,21 @@ pub fn render(
     let move_pending = Rc::clone(controls.pending);
     let esc_handle = Rc::clone(handle);
     let esc_pending = Rc::clone(controls.pending);
+    let esc: Rc<dyn Fn()> = Rc::new(move || close(&esc_handle, &esc_pending));
     let leave_handle = Rc::clone(handle);
     let leave_pending = Rc::clone(controls.pending);
-    list_moves(
+    let anchor = list_moves(
         anchor,
         Rc::new(move |down| step(&moves, down, &move_handle, &move_pending)),
-        Rc::new(move || close(&esc_handle, &esc_pending)),
+        Rc::clone(&esc),
     )
-    .on_action(move |_: &LeaveList, _, _| close(&leave_handle, &leave_pending))
-    .on_key_down(move |event, window, cx| {
-        if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "down" => step(&keys, true, &key_handle, &key_pending),
-            "up" => step(&keys, false, &key_handle, &key_pending),
-            "escape" => close(&key_handle, &key_pending),
-            _ => {}
-        }
-        cx.stop_propagation();
-    })
+    .on_action(move |_: &LeaveList, _, _| close(&leave_handle, &leave_pending));
+    list_keys(
+        anchor,
+        move |down, _| step(&keys, down, &key_handle, &key_pending),
+        esc,
+        |_| true,
+    )
     .child(div().child(list(picker, handle, controls, cx)))
     .into_any_element()
 }

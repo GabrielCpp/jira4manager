@@ -16,8 +16,8 @@ use crate::a11y;
 use crate::strings;
 use crate::views::{board_picker, send};
 use crate::widgets::{
-    button, highlight_frame, list_moves, note, popover_panel, quiet_text, region, select_option,
-    text_input, tick_glyph,
+    button, highlight_frame, list_keys, list_moves, note, popover_panel, quiet_text, region,
+    select_option, text_input, tick_glyph,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,33 +389,21 @@ fn wire_list_keys(
     let wrapper = close_on_click_outside(wrapper, controls.label_press, move |_| {
         out_handle.send(Intent::ClosePill);
     });
-    list_moves(wrapper, step, close).on_key_down(move |event, window, cx| {
-        if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "down" => step_from_value(
+    list_keys(
+        list_moves(wrapper, step, Rc::clone(&close)),
+        move |down, window| {
+            step_from_value(
                 pill,
                 &list_for_keys,
-                true,
+                down,
                 &key_handle,
                 &key_pending,
                 window,
-            ),
-            "up" => step_from_value(
-                pill,
-                &list_for_keys,
-                false,
-                &key_handle,
-                &key_pending,
-                window,
-            ),
-            "escape" => close_to_pill(pill, &key_handle, &key_pending),
-            "j" | "k" | "/" => {}
-            _ => return,
-        }
-        cx.stop_propagation();
-    })
+            );
+        },
+        close,
+        |key| matches!(key, "j" | "k" | "/"),
+    )
 }
 
 fn render_pill(

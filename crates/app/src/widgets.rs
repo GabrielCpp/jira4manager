@@ -1096,6 +1096,27 @@ pub fn list_moves(
         })
 }
 
+pub fn list_keys(
+    wrapper: Stateful<Div>,
+    step: impl Fn(bool, &mut Window) + 'static,
+    close: Rc<dyn Fn()>,
+    swallows: impl Fn(&str) -> bool + 'static,
+) -> Stateful<Div> {
+    wrapper.on_key_down(move |event, window, cx| {
+        if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "down" => step(true, window),
+            "up" => step(false, window),
+            "escape" => close(),
+            key if swallows(key) => {}
+            _ => return,
+        }
+        cx.stop_propagation();
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
