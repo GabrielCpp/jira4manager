@@ -495,6 +495,7 @@ impl AppModel {
         };
         BoardView {
             project_key: load.project.clone(),
+            board: load.shown.as_ref().map(|line| line.id),
             banner,
             content,
         }

@@ -567,6 +567,23 @@ fn the_open_list_leaves_the_picker_line_in_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_chosen_board_starts_unscrolled(cx: &mut TestAppContext) {
+    let (fake, mix) = squad_world();
+    let mut ui = on_multi(cx, &fake);
+    ui.resize(640., 720.);
+    let left = ui.bounds("board-column-0-header").left();
+    ui.tab_to(&card(&mix.shipped));
+    assert!(
+        ui.bounds("board-column-0-header").left() < left,
+        "the board did not scroll"
+    );
+
+    choose(&mut ui, FLOW);
+
+    assert_eq!(ui.bounds("board-column-0-header").left(), left);
+}
+
+#[gpui::test]
 fn a_project_with_no_board_shows_no_picker(cx: &mut TestAppContext) {
     let (fake, _) = squad_world();
     set_boards(&fake, "MULTI", Vec::new());

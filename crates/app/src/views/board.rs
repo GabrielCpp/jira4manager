@@ -27,7 +27,7 @@ const CARD_PREFIX: &str = "card-";
 pub struct BoardScroll {
     across: ScrollHandle,
     columns: Vec<ScrollHandle>,
-    project: Option<String>,
+    drawn: Option<(String, Option<u64>)>,
     revealed: Option<Revealed>,
 }
 
@@ -41,10 +41,12 @@ struct Revealed {
 impl BoardScroll {
     pub fn apply(&mut self, after: Option<&MainView>) {
         let board = after.and_then(|main| main.board.as_ref());
-        let project = board.map(|board| board.project_key.clone());
-        if project != self.project {
+        let drawn = board
+            .map(BoardView::drawn)
+            .map(|(project, board)| (project.to_owned(), board));
+        if drawn != self.drawn {
             *self = Self {
-                project,
+                drawn,
                 ..Self::default()
             };
         }

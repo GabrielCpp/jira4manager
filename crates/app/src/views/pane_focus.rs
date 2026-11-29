@@ -1,5 +1,7 @@
 use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
-use j4m_core::snapshot::{MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind};
+use j4m_core::snapshot::{
+    BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind,
+};
 
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
@@ -136,24 +138,16 @@ fn issues_project(main: &MainView) -> Option<&str> {
         .map(|issues| issues.project_key.as_str())
 }
 
-fn board_shown(main: &MainView) -> Option<(&str, Option<u64>)> {
-    let board = main.board.as_ref()?;
-    let chosen = main
-        .header
-        .as_ref()
-        .and_then(|header| header.board_line.as_ref()?.picker.as_ref())
-        .and_then(|picker| picker.rows.iter().find(|row| row.current))
-        .map(|row| row.id);
-    Some((board.project_key.as_str(), chosen))
-}
-
 fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> bool {
     if before.view != after.view {
         return false;
     }
     match after.view {
         ViewKind::Issues => held.navigated && issues_project(before) == issues_project(after),
-        ViewKind::Board => board_shown(before) == board_shown(after),
+        ViewKind::Board => {
+            before.board.as_ref().map(BoardView::drawn)
+                == after.board.as_ref().map(BoardView::drawn)
+        }
         ViewKind::Epics => false,
     }
 }

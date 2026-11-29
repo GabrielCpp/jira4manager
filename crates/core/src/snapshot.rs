@@ -526,8 +526,16 @@ pub struct EpicsView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardView {
     pub project_key: String,
+    pub board: Option<u64>,
     pub banner: Option<String>,
     pub content: BoardContent,
+}
+
+impl BoardView {
+    #[must_use]
+    pub fn drawn(&self) -> (&str, Option<u64>) {
+        (&self.project_key, self.board)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
