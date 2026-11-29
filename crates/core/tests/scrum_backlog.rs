@@ -20,6 +20,7 @@ use jira_api::fake::scenarios::{
     empty_backlog, set_boards, swap_sprints,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
+use serde_json::json;
 use support::property::{done, pick};
 use support::{
     assert_token_stays_out, captured_log, count, pane_view, pick_status, rate_limited, requests_to,
@@ -300,6 +301,24 @@ fn nothing_is_drawn_until_every_list_has_answered() {
     backlog_loaded(&harness);
 
     assert_eq!(drawn(&harness), mix_sections(&mix));
+}
+
+#[test]
+fn an_issue_that_moves_between_two_section_reads_stays_one_row() {
+    let (fake, mix) = mix_world();
+    let harness = board_open(&fake, "CASE");
+    let held = fake.hold(Call::BoardBacklog);
+    show_backlog(&harness);
+    harness.settle();
+    let moved = mix.keys[5].clone();
+    fake.with_world(|world| world.move_to_backlog(&json!({ "issues": [moved] })))
+        .unwrap();
+
+    held.release();
+    backlog_loaded(&harness);
+
+    assert_eq!(drawn(&harness), mix_sections(&mix));
+    assert_eq!(drawn_section(&harness, "Backlog").count_text, "1 issue");
 }
 
 #[test]
