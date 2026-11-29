@@ -169,6 +169,12 @@ fn a_failed_board_list_shows_no_line_and_no_way_to_the_browser(cx: &mut TestAppC
     none(ui.find("board-line"));
     none(ui.find("board-none"));
     none(ui.find("board-open-in-browser"));
+
+    ui.click("board-retry");
+    await_loaded(&mut ui);
+
+    assert_eq!(ui.label("board-line"), CASE1_LINE);
+    none(ui.find("board-error"));
 }
 
 #[gpui::test]
