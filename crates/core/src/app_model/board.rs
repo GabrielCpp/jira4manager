@@ -9,9 +9,10 @@ use crate::snapshot::{
 };
 use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, BoardState,
-    ShownSprint, chosen, step,
+    ShownSprint, chosen,
 };
 use crate::state::filters::EPIC_LEVEL;
+use crate::state::highlight;
 use crate::state::navigation::Start;
 use crate::state::title_save::Kept;
 
@@ -132,10 +133,13 @@ impl AppModel {
     }
 
     fn move_board_focus(&mut self, down: bool) {
-        let Some(next) = self
-            .picker_list()
-            .and_then(|(load, list)| load.picker.map(|focused| step(list, focused, down)))
-        else {
+        let Some(next) = self.picker_list().and_then(|(load, list)| {
+            let focused = load.picker?;
+            let at = list.iter().position(|line| line.id == focused);
+            highlight::step(list.len(), at, down)
+                .and_then(|row| list.get(row))
+                .map(|line| line.id)
+        }) else {
             return;
         };
         if let Some(load) = self.board.as_mut() {

@@ -240,15 +240,6 @@ pub fn chosen(list: &[BoardLine], choice: Option<u64>) -> Option<&BoardLine> {
         .or_else(|| list.first())
 }
 
-#[must_use]
-pub fn step(list: &[BoardLine], focused: u64, down: bool) -> u64 {
-    let Some(at) = list.iter().position(|line| line.id == focused) else {
-        return focused;
-    };
-    let next = if down { at + 1 } else { at.saturating_sub(1) };
-    list.get(next).map_or(focused, |line| line.id)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardRead {
     Full { choice: Option<u64> },
@@ -581,22 +572,6 @@ mod tests {
             let line = chosen(&list, choice).map(|line| line.id);
 
             assert_eq!(line, drawn, "{listed:?} {choice:?}");
-        }
-    }
-
-    #[test]
-    fn the_picker_steps_one_row_and_stops_at_both_ends() {
-        let list = listing(&[4, 5, 6]);
-        for (focused, down, next) in [
-            (4, false, 4),
-            (4, true, 5),
-            (5, false, 4),
-            (5, true, 6),
-            (6, false, 5),
-            (6, true, 6),
-            (9, true, 9),
-        ] {
-            assert_eq!(step(&list, focused, down), next, "{focused} {down}");
         }
     }
 
