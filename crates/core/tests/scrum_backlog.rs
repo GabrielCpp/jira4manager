@@ -17,7 +17,7 @@ use j4m_core::test_support::{
 };
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, add_issue, backlog_cap, backlog_mix, backlog_shape, cap_issues,
-    empty_backlog, set_boards, swap_sprints,
+    empty_backlog, label_issue, set_boards, swap_sprints,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::json;
@@ -175,9 +175,7 @@ fn the_backlog_draws_each_sprint_then_the_backlog_with_its_rows_and_counts() {
 #[test]
 fn a_backlog_row_shows_its_chip_two_labels_age_and_an_absent_part_as_nothing() {
     let (fake, mix) = mix_world();
-    fake.with_world(|world| {
-        world.issue_mut(&mix.keys[2]).unwrap().labels = ["a", "b", "c"].map(str::to_owned).to_vec();
-    });
+    label_issue(&fake, &mix.keys[2], &["a", "b", "c"]);
 
     let harness = backlog_open(&fake, "CASE");
 

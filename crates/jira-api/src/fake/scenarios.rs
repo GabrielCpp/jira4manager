@@ -260,6 +260,14 @@ pub fn goal_sprint(fake: &FakeJira, id: u32, goal: Option<&str>) {
     });
 }
 
+pub fn label_issue(fake: &FakeJira, key: &str, labels: &[&str]) {
+    fake.with_world(|world| {
+        if let Some(issue) = world.issue_mut(key) {
+            issue.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        }
+    });
+}
+
 fn unplan(fake: &FakeJira, keys: &[String]) {
     let payload = json!({ "issues": keys });
     fake.with_world(|world| drop(world.move_to_backlog(&payload)));

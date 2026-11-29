@@ -5,23 +5,21 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, backlog_cap, backlog_mix, backlog_shape, cap_issues,
-    close_first_sprint, empty_backlog, goal_sprint, sprint_state, swap_sprints, two_active,
+    close_first_sprint, empty_backlog, goal_sprint, label_issue, sprint_state, swap_sprints,
+    two_active,
 };
 use jira_api::fake::{Call, FakeJira, Held};
 use support::board::{
-    SERVER_ERROR, assert_button_opens, assert_epic_pane, assert_issue_pane, assert_no_pane,
-    await_backlog, await_loaded, await_that, backlog_rows_in, calls_sent, column_headers,
-    frames_after, heads_in, refresh, row_of, section_counts, section_heads, section_rows,
-    signed_in_to_backlog, signed_in_to_board, tab_label,
+    CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, assert_button_opens, assert_epic_pane,
+    assert_issue_pane, assert_no_pane, await_backlog, await_loaded, await_that, backlog_rows_in,
+    calls_sent, column_headers, frames_after, heads_in, refresh, row_of, section_counts,
+    section_heads, section_rows, signed_in_to_backlog, signed_in_to_board, tab_label,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
 mod support;
 
-const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
-const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
-const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
 const SPRINT_14: &str = "backlog-sprint-14";
 const SPRINT_15: &str = "backlog-sprint-15";
 const SPRINT_16: &str = "backlog-sprint-16";
@@ -443,9 +441,7 @@ fn a_long_sprint_name_is_cut_inside_its_header(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_row_shows_its_fields_and_draws_nothing_for_an_absent_part(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
-    fake.with_world(|world| {
-        world.issue_mut(&mix.keys[2]).unwrap().labels = ["a", "b", "c"].map(str::to_owned).to_vec();
-    });
+    label_issue(&fake, &mix.keys[2], &["a", "b", "c"]);
 
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
 

@@ -11,6 +11,9 @@ use super::{Ui, none};
 
 pub const BOARD_NODES: [&str; 3] = ["board-column-", "card-", "board-skeleton"];
 pub const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
+pub const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
+pub const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
+pub const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
 
 impl Ui<'_> {
     pub fn show_board(&mut self, project: &str) {

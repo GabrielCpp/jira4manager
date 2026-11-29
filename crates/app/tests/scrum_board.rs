@@ -9,21 +9,19 @@ use jira_api::fake::scenarios::{
 };
 use jira_api::fake::{Call, FakeJira};
 use support::board::{
-    SERVER_ERROR, adopt, assert_browser_button_opens, assert_cards_and_chips_are_stops,
-    assert_epic_pane, assert_failed, assert_issue_pane, assert_kept_board_in_every_frame,
-    assert_loading, assert_no_pane, await_loaded, await_that, board_content, calls_sent, card,
-    card_keys, cards_in, chip_of, column_headers, drawn_cards, frames_after, headers, pane_reads,
-    parts_of, refresh, retry_twice_with_the_board_list_held, signed_in_to_board,
+    CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, adopt, assert_browser_button_opens,
+    assert_cards_and_chips_are_stops, assert_epic_pane, assert_failed, assert_issue_pane,
+    assert_kept_board_in_every_frame, assert_loading, assert_no_pane, await_loaded, await_that,
+    board_content, calls_sent, card, card_keys, cards_in, chip_of, column_headers, drawn_cards,
+    frames_after, headers, pane_reads, parts_of, refresh, retry_twice_with_the_board_list_held,
+    signed_in_to_board,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
 mod support;
 
-const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
-const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
 const NO_SPRINT: &str = "No sprint is active on this board.";
-const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
 const SCRUM_READS: [Call; 4] = [
     Call::Boards,
     Call::BoardConfiguration,
