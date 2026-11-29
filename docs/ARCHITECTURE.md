@@ -314,11 +314,18 @@ No removal reads the epics again, whatever its end.
 ## Board
 
 The sidebar's Board entry sits under the current project beside Issues and Epics.
-Opening it sends one `Cmd::LoadBoard`.
-`Msg::BoardListed` carries a first board that is not scrum, so its line shows while the rest loads and after a later read fails.
-A scrum board posts none, so its line shows only once its load succeeded or a result is kept.
-`Msg::BoardLoaded` carries the whole result or the error, so no partial board is drawn.
+`Cmd::LoadBoard` carries a `BoardRead`.
+Opening the view, Refresh and Retry send a full load, `BoardRead::Full`, with the saved choice.
+A choice in the picker sends a board load, `BoardRead::Board`, which reads that board and no board list.
+A full load reads the board list through the runner's `all_boards`.
+It asks by `startAt` and stops on `isLast: true` or on a page that adds no new board id.
+It keeps each id once, in Jira's order.
+`chosen` picks the saved board when the list holds it, and the first board otherwise.
+`Msg::BoardListed` carries the list and the chosen board.
+A scrum load posts `Msg::BoardSprintRead` after the sprint list.
+`Msg::BoardLoaded` carries the board and the whole result or the error, so no partial board is drawn.
 A project with no board reads nothing after the board list.
+The create dialog and the Sprint picker still take the first board of the first page.
 A kanban board reads its configuration, then every page of `GET /rest/software/1.0/board/{id}/issue` for the statuses of the visible columns.
 A scrum board reads its configuration, then one page of `GET /rest/agile/1.0/board/{id}/sprint?state=active`.
 With no active sprint the result is `BoardResult::NoSprint`, and no issue read follows.
@@ -331,16 +338,26 @@ The pages go through the runner's one pager, so the board shares the 1,000 cap, 
 The kept result is the ranked rows and the drawn columns, plus the shown sprint on a scrum board.
 The board line names that sprint and the UTC day of its end date, with the year only when it is not the current one.
 `HeaderView` carries the line as the board part and the sprint part.
-In a narrow header with a sprint shown, the board name and the sync indicator are cut first, the project name next and the sprint part last.
+In a narrow header with a sprint or a picker shown, the board name and the sync indicator are cut first, the project name next and the sprint part last.
+The picker draws the kind apart from the name, and a minimum width measured from the kind and the sprint keeps both whole.
 A confirmed Sprint write adds the key to the result's `left` set when the new ids lack the shown sprint, and removes it when they hold it.
 `BoardCards::columns` skips the `left` keys, so a card that comes back keeps its rank place.
 The snapshot takes a column's cards from the rows whose status it holds, in list order, so no write sorts a column.
 A row of an epic or a sub-task level makes no card on a board of type `simple`.
 `AppModel::write_row` patches the kept boards as it patches the lists, and a confirmed status moves a card.
 A board answer replays the writes confirmed after its load began.
-Each project keeps its last board result for the session.
-A return shows it at once and refreshes it, and a failed refresh keeps it under the failure message.
-Every answer carries its load's generation, so a late answer for a left view or project is dropped.
+A `BoardMemory` per project keeps the last board list and one result per board for the session.
+A return or a choice of a kept board shows its result at once and refreshes it.
+A failed refresh keeps that result under the failure message.
+While a kept result shows, a full load holds a new list back until its board answers, and a failure drops the list.
+The line shows during a first load when the project has several boards or the board is not scrum.
+The sprint joins that line during a first load only when the project has several boards.
+`BoardLoad::loads` holds the generation of the newest load of each board, and an older answer is dropped.
+An answer for a board the manager switched away from fills that board's kept result without a change on screen, and its error is dropped.
+Leaving the Board view or the project drops every later answer.
+The core holds the picker's open state and focused row, and the app sends `BoardIntent` messages and draws the snapshot.
+Choosing another board saves it under `boards` in the config file, one board id per project key.
+The runner numbers each save and skips one older than the last written.
 The app draws each column with its own scroll and draws every card.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.

@@ -113,7 +113,8 @@ The dialog sends Epic Name only when createmeta lists it as required. It sends t
 | Open a scrum board | `GET /rest/agile/1.0/board/{boardId}/sprint?state=active`, then `GET /rest/software/1.0/sprint/{sprintId}/issue?jql=project = <KEY> AND status in (<statuses of every column>)&fields=<card fields>&maxResults=100`, token paged | The first active sprint, then its cards of this project in rank order. No active sprint sends no issue read. |
 | Open a kanban board | `GET /rest/software/1.0/board/{boardId}/issue?jql=status in (<statuses of the visible columns>)&fields=<row fields>&maxResults=100` | The cards outside the backlog. The list ignores the board's kanban sub-filter, so a configuration with a `subQuery.query` adds `AND (<subQuery.query>)` to the `jql`. |
 | Drop a card on a column | `GET /rest/api/3/issue/{key}/transitions?expand=transitions.fields`, then `POST /rest/api/3/issue/{key}/transitions` | The transition to the first status of the column that has one. |
-| Switch boards | The configuration and sprint reads for the chosen board, then its issues | The other board's columns and cards. |
+| Open or refresh the Board view | `GET /rest/agile/1.0/board?projectKeyOrId={key}`, then `&startAt=<boards read>` until a page says `isLast: true` or adds no new board | Every board of the project, for the picker. |
+| Switch boards | `GET /rest/agile/1.0/board/{boardId}/configuration`, then for a scrum board `GET /rest/agile/1.0/board/{boardId}/sprint?state=active`, then the issue pages above. No board list. | The other board's columns and cards. |
 
 ## Backlog tab
 
