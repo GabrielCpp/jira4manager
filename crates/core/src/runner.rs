@@ -14,7 +14,9 @@ use jira_api::{
     ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
+use tokio::task::JoinError;
 
+use crate::activity::{Busy, counted};
 use crate::app_model::{
     AppModel, Candidates, Cmd, DeleteReason, EpicsOpened, Gathered, IssuesPage, Msg, NewRow,
     Opened, Origin, PageRequest,
@@ -55,20 +57,20 @@ pub struct CoreHandle {
     events: Receiver<CoreEvent>,
     latest: Arc<Mutex<Snapshot>>,
     revision: Arc<AtomicU64>,
-    pending: Arc<AtomicU64>,
+    outstanding: Arc<AtomicU64>,
     runtime: Option<Runtime>,
 }
 
-fn post(messages: &Sender<Msg>, pending: &AtomicU64, msg: Msg) {
-    pending.fetch_add(1, Ordering::SeqCst);
+fn post(messages: &Sender<Msg>, outstanding: &AtomicU64, msg: Msg) {
+    outstanding.fetch_add(1, Ordering::SeqCst);
     if messages.try_send(msg).is_err() {
-        pending.fetch_sub(1, Ordering::SeqCst);
+        outstanding.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl CoreHandle {
     pub fn send(&self, intent: Intent) {
-        post(&self.messages, &self.pending, Msg::Intent(intent));
+        post(&self.messages, &self.outstanding, Msg::Intent(intent));
     }
 
     #[must_use]
@@ -96,7 +98,12 @@ impl CoreHandle {
 
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.pending.load(Ordering::SeqCst) == 0
+        self.waits_only_on(0)
+    }
+
+    #[must_use]
+    pub fn waits_only_on(&self, held_calls: u64) -> bool {
+        self.outstanding.load(Ordering::SeqCst) <= held_calls
     }
 }
 
@@ -144,7 +151,7 @@ struct Executor {
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     messages: Sender<Msg>,
-    pending: Arc<AtomicU64>,
+    outstanding: Arc<AtomicU64>,
     events: Sender<CoreEvent>,
     config_serial: AtomicU64,
     config_writes: Arc<Mutex<ConfigWrites>>,
@@ -191,7 +198,7 @@ impl Core {
         model.set_zone(Zone::of(Arc::clone(&ports.clock)));
         let latest = Arc::new(Mutex::new(model.snapshot()));
         let revision = Arc::new(AtomicU64::new(0));
-        let pending = Arc::new(AtomicU64::new(0));
+        let outstanding = Arc::new(AtomicU64::new(0));
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -204,14 +211,14 @@ impl Core {
             reading: Mutex::new(None),
             session: Mutex::new(Vec::new()),
             messages: messages.clone(),
-            pending: Arc::clone(&pending),
+            outstanding: Arc::clone(&outstanding),
             events: event_tx,
             config_serial: AtomicU64::new(0),
             config_writes: Arc::new(Mutex::new(ConfigWrites::default())),
         });
         let published = Arc::clone(&latest);
         let counter = Arc::clone(&revision);
-        let outstanding = Arc::clone(&pending);
+        let unfinished = Arc::clone(&outstanding);
         let body = async move {
             let mut last = published
                 .lock()
@@ -230,27 +237,27 @@ impl Core {
                 for cmd in cmds {
                     executor.dispatch(cmd);
                 }
-                outstanding.fetch_sub(1, Ordering::SeqCst);
+                unfinished.fetch_sub(1, Ordering::SeqCst);
             }
         };
         if let Some(runtime) = runtime.as_ref() {
             runtime.spawn(body);
         }
-        post(&messages, &pending, Msg::Boot);
+        post(&messages, &outstanding, Msg::Boot);
         CoreHandle {
             messages,
             snapshots,
             events,
             latest,
             revision,
-            pending,
+            outstanding,
             runtime,
         }
     }
 }
 
 fn keychain_task(
-    joined: Result<Result<(), KeychainError>, tokio::task::JoinError>,
+    joined: Result<Result<(), KeychainError>, JoinError>,
 ) -> Result<(), KeychainError> {
     joined.unwrap_or(Err(KeychainError::Unavailable))
 }
@@ -278,14 +285,18 @@ impl Executor {
             Cmd::SaveConfig(config) => {
                 let serial = self.config_serial.fetch_add(1, Ordering::SeqCst) + 1;
                 let executor = Arc::clone(self);
-                tokio::spawn(async move { executor.save_config(serial, config).await });
+                tokio::spawn(counted(&self.outstanding, async move {
+                    executor.save_config(serial, config).await;
+                }));
                 return;
             }
             other => other,
         };
         let tracked = cmd.uses_jira();
         let executor = Arc::clone(self);
-        let handle = tokio::spawn(async move { executor.execute(cmd).await });
+        let handle = tokio::spawn(counted(&self.outstanding, async move {
+            executor.execute(cmd).await;
+        }));
         if tracked {
             let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
             session.retain(|held| !held.is_finished());
@@ -347,7 +358,17 @@ impl Executor {
     }
 
     fn send(&self, msg: Msg) {
-        post(&self.messages, &self.pending, msg);
+        post(&self.messages, &self.outstanding, msg);
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, JoinError> {
+        let busy = Busy::new(&self.outstanding);
+        tokio::task::spawn_blocking(move || (work(), busy))
+            .await
+            .map(|(done, _busy)| done)
     }
 
     fn api(&self) -> Result<Arc<dyn JiraApi>, JiraError> {
@@ -1101,8 +1122,7 @@ impl Executor {
 
     async fn delete_token(&self, epoch: u64, reason: DeleteReason, issued_for: jira_api::Token) {
         let store = Arc::clone(&self.ports.credentials);
-        let result =
-            keychain_task(tokio::task::spawn_blocking(move || store.delete(&issued_for)).await);
+        let result = keychain_task(self.blocking(move || store.delete(&issued_for)).await);
         self.send(Msg::TokenDeleted {
             epoch,
             reason,
@@ -1112,7 +1132,8 @@ impl Executor {
 
     async fn load_config(&self) {
         let store = Arc::clone(&self.ports.config);
-        let result = tokio::task::spawn_blocking(move || store.load())
+        let result = self
+            .blocking(move || store.load())
             .await
             .unwrap_or_else(|_| {
                 Err(ConfigError::Unreadable(
@@ -1124,7 +1145,8 @@ impl Executor {
 
     async fn read_token(&self) {
         let store = Arc::clone(&self.ports.credentials);
-        let result = tokio::task::spawn_blocking(move || store.read())
+        let result = self
+            .blocking(move || store.read())
             .await
             .unwrap_or(Err(KeychainError::Unavailable));
         self.send(Msg::TokenRead(result));
@@ -1133,42 +1155,42 @@ impl Executor {
     async fn save_sign_in(&self, credentials: jira_api::Credentials) {
         let store = Arc::clone(&self.ports.credentials);
         let config = Arc::clone(&self.ports.config);
-        let result = tokio::task::spawn_blocking(move || {
-            let earlier = store.read().ok().flatten();
-            store
-                .write(&credentials.token)
-                .map_err(SaveFailure::Keychain)?;
-            let saved = config.save(&Config {
-                site: credentials.site.as_str().to_string(),
-                email: credentials.email.clone(),
-                last_project: None,
-                last_view: None,
-                boards: BTreeMap::new(),
-            });
-            if saved.is_err() {
-                let restored = match &earlier {
-                    Some(token) => store.write(token),
-                    None => store.delete(&credentials.token),
-                };
-                if let Err(error) = restored {
-                    tracing::warn!(%error, "the earlier keychain entry was not restored");
+        let result = self
+            .blocking(move || {
+                let earlier = store.read().ok().flatten();
+                store
+                    .write(&credentials.token)
+                    .map_err(SaveFailure::Keychain)?;
+                let saved = config.save(&Config {
+                    site: credentials.site.as_str().to_string(),
+                    email: credentials.email.clone(),
+                    last_project: None,
+                    last_view: None,
+                    boards: BTreeMap::new(),
+                });
+                if saved.is_err() {
+                    let restored = match &earlier {
+                        Some(token) => store.write(token),
+                        None => store.delete(&credentials.token),
+                    };
+                    if let Err(error) = restored {
+                        tracing::warn!(%error, "the earlier keychain entry was not restored");
+                    }
+                    return Err(SaveFailure::Settings);
                 }
-                return Err(SaveFailure::Settings);
-            }
-            Ok(())
-        })
-        .await
-        .unwrap_or(Err(SaveFailure::Keychain(KeychainError::Unavailable)));
+                Ok(())
+            })
+            .await
+            .unwrap_or(Err(SaveFailure::Keychain(KeychainError::Unavailable)));
         self.send(Msg::SignInSaved(result));
     }
 
     async fn save_config(&self, serial: u64, config: Config) {
         let store = Arc::clone(&self.ports.config);
         let writes = Arc::clone(&self.config_writes);
-        let saved = tokio::task::spawn_blocking(move || {
-            write_in_order(&writes, store.as_ref(), serial, &config)
-        })
-        .await;
+        let saved = self
+            .blocking(move || write_in_order(&writes, store.as_ref(), serial, &config))
+            .await;
         if let Ok(Err(error)) = saved {
             tracing::warn!(%error, "the settings file was not written");
         }

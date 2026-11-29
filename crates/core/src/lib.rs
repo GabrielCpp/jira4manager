@@ -5,6 +5,7 @@ pub mod ports;
 pub mod runner;
 pub mod snapshot;
 
+mod activity;
 mod app_model;
 mod check;
 mod state;

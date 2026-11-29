@@ -310,7 +310,8 @@ impl CoreHarness {
         while quiet < 20 && Instant::now() < deadline {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
-            if now == last && self.handle.is_idle() {
+            let held = self.keychain.held_calls() + self.config.held_calls();
+            if now == last && self.handle.waits_only_on(held) {
                 quiet += 1;
             } else {
                 quiet = 0;

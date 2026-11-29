@@ -225,7 +225,8 @@ impl Rig {
         while still < 20 && Instant::now() < deadline {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
-            still = if now == seen && self.handle.is_idle() {
+            let held = self.keychain.held_calls() + self.config.held_calls();
+            still = if now == seen && self.handle.waits_only_on(held) {
                 still + 1
             } else {
                 0

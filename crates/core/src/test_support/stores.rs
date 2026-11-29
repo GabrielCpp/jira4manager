@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -46,12 +47,44 @@ impl StoreOp {
 
 #[derive(Debug)]
 pub struct StoreHold {
-    gate: Sender<()>,
+    _gate: Sender<()>,
+    released: Arc<AtomicBool>,
 }
 
 impl StoreHold {
     pub fn release(self) {
-        let _ = self.gate.send(());
+        drop(self);
+    }
+}
+
+impl Drop for StoreHold {
+    fn drop(&mut self) {
+        self.released.store(true, Ordering::SeqCst);
+    }
+}
+
+struct Gate {
+    open: Receiver<()>,
+    released: Arc<AtomicBool>,
+}
+
+fn gate() -> (StoreHold, Gate) {
+    let (sender, open) = channel();
+    let released = Arc::new(AtomicBool::new(false));
+    let hold = StoreHold {
+        _gate: sender,
+        released: Arc::clone(&released),
+    };
+    (hold, Gate { open, released })
+}
+
+#[derive(Default)]
+struct Blocked(Vec<Arc<AtomicBool>>);
+
+impl Blocked {
+    fn count(&self) -> u64 {
+        let held = self.0.iter().filter(|done| !done.load(Ordering::SeqCst));
+        held.map(|_| 1).sum()
     }
 }
 
@@ -60,7 +93,8 @@ struct Keychain {
     entry: Option<String>,
     calls: Vec<StoreCall>,
     deletions: Vec<String>,
-    holds: Vec<(StoreOp, Receiver<()>)>,
+    holds: Vec<(StoreOp, Gate)>,
+    blocked: Blocked,
 }
 
 pub struct FakeCredentialStore {
@@ -77,6 +111,7 @@ impl FakeCredentialStore {
                 calls: Vec::new(),
                 deletions: Vec::new(),
                 holds: Vec::new(),
+                blocked: Blocked::default(),
             }),
         }
     }
@@ -115,23 +150,32 @@ impl FakeCredentialStore {
 
     #[must_use]
     pub fn hold(&self, op: StoreOp) -> StoreHold {
-        let (gate, receiver) = channel();
-        self.lock().holds.push((op, receiver));
-        StoreHold { gate }
+        let (hold, gate) = gate();
+        self.lock().holds.push((op, gate));
+        hold
+    }
+
+    #[must_use]
+    pub fn held_calls(&self) -> u64 {
+        self.lock().blocked.count()
     }
 
     fn arrive(&self, op: StoreOp) {
         let held = {
             let mut inner = self.lock();
             inner.calls.push(op.call());
-            inner
+            let held = inner
                 .holds
                 .iter()
                 .position(|(held, _)| *held == op)
-                .map(|at| inner.holds.remove(at).1)
+                .map(|at| inner.holds.remove(at).1);
+            if let Some(gate) = &held {
+                inner.blocked.0.push(Arc::clone(&gate.released));
+            }
+            held
         };
         if let Some(gate) = held {
-            let _ = gate.recv();
+            let _ = gate.open.recv();
         }
     }
 }
@@ -180,7 +224,8 @@ struct Memory {
     unreadable: bool,
     unwritable: bool,
     saves: Vec<Config>,
-    load_holds: Vec<Receiver<()>>,
+    load_holds: Vec<Gate>,
+    blocked: Blocked,
 }
 
 #[derive(Default)]
@@ -222,17 +267,29 @@ impl MemoryConfig {
 
     #[must_use]
     pub fn hold_load(&self) -> StoreHold {
-        let (gate, receiver) = channel();
-        self.lock().load_holds.push(receiver);
-        StoreHold { gate }
+        let (hold, gate) = gate();
+        self.lock().load_holds.push(gate);
+        hold
+    }
+
+    #[must_use]
+    pub fn held_calls(&self) -> u64 {
+        self.lock().blocked.count()
     }
 }
 
 impl ConfigStore for MemoryConfig {
     fn load(&self) -> Result<Option<Config>, ConfigError> {
-        let held = self.lock().load_holds.pop();
+        let held = {
+            let mut inner = self.lock();
+            let held = inner.load_holds.pop();
+            if let Some(gate) = &held {
+                inner.blocked.0.push(Arc::clone(&gate.released));
+            }
+            held
+        };
         if let Some(gate) = held {
-            let _ = gate.recv();
+            let _ = gate.open.recv();
         }
         let inner = self.lock();
         if inner.unreadable {
