@@ -32,3 +32,10 @@ reasons = [
   "the issue pane's import block names the pane snapshot types and the editor, property and status helpers the pane draws with, so it changes when the pane gains or drops a part",
   "the grouped rows' import block names the group head and row snapshot types and the helpers a group header and row draw with, so it changes when the grouped list gains or drops a row part",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/backlog.rs", "crates/app/src/views/board.rs"]
+reasons = [
+  "the backlog view's import block names the section snapshot types and the issue row and header widgets its sections draw with, so it changes when a backlog section or row gains or drops a part",
+  "the board view's import block names the column and card snapshot types and the chip and avatar widgets its cards draw with, so it changes when a board column or card gains or drops a part",
+]
