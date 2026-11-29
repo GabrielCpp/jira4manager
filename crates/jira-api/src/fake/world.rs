@@ -2643,11 +2643,17 @@ impl World {
                 json!({"name": name, "statuses": statuses})
             })
             .collect();
+        let first = self.boards_of(def).first().map(|held| held.id);
+        let filter = if first == Some(board.id) {
+            10_000 + def.ordinal
+        } else {
+            20_000 + board.id
+        };
         let mut body = json!({
             "id": board.id,
             "name": board.name,
             "type": board.kind,
-            "filter": {"id": (10_000 + def.ordinal).to_string()},
+            "filter": {"id": filter.to_string()},
             "columnConfig": {"columns": columns},
         });
         if let Some(query) = &board.sub_query {

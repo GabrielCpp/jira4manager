@@ -4430,6 +4430,23 @@ fn each_squad_board_holds_its_own_columns_in_order() {
 }
 
 #[test]
+fn each_board_names_its_own_filter() {
+    let world = World::mockup();
+
+    let filters: Vec<String> = ["1", "4", "5", "6"]
+        .iter()
+        .map(|id| {
+            body(world.board_configuration(id))["filter"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+
+    assert_eq!(filters, ["10000", "10020", "20005", "20006"]);
+}
+
+#[test]
 fn only_the_scrum_board_of_multi_has_a_dated_active_sprint() {
     let world = World::mockup();
 
