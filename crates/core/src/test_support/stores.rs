@@ -82,9 +82,22 @@ fn gate() -> (StoreHold, Gate) {
 struct Blocked(Vec<Arc<AtomicBool>>);
 
 impl Blocked {
+    fn admit(&mut self, gate: Option<Gate>) -> Option<Gate> {
+        if let Some(gate) = &gate {
+            self.0.push(Arc::clone(&gate.released));
+        }
+        gate
+    }
+
     fn count(&self) -> u64 {
         let held = self.0.iter().filter(|done| !done.load(Ordering::SeqCst));
         held.map(|_| 1).sum()
+    }
+}
+
+fn wait_on(gate: Option<Gate>) {
+    if let Some(gate) = gate {
+        let _ = gate.open.recv();
     }
 }
 
@@ -169,14 +182,9 @@ impl FakeCredentialStore {
                 .iter()
                 .position(|(held, _)| *held == op)
                 .map(|at| inner.holds.remove(at).1);
-            if let Some(gate) = &held {
-                inner.blocked.0.push(Arc::clone(&gate.released));
-            }
-            held
+            inner.blocked.admit(held)
         };
-        if let Some(gate) = held {
-            let _ = gate.open.recv();
-        }
+        wait_on(held);
     }
 }
 
@@ -283,14 +291,9 @@ impl ConfigStore for MemoryConfig {
         let held = {
             let mut inner = self.lock();
             let held = inner.load_holds.pop();
-            if let Some(gate) = &held {
-                inner.blocked.0.push(Arc::clone(&gate.released));
-            }
-            held
+            inner.blocked.admit(held)
         };
-        if let Some(gate) = held {
-            let _ = gate.open.recv();
-        }
+        wait_on(held);
         let inner = self.lock();
         if inner.unreadable {
             return Err(ConfigError::Unreadable(
