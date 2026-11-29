@@ -54,6 +54,7 @@ Run `make help` to list them.
 | `make dev` | Runs a debug build of the app. |
 | `make build` | Builds the release app. |
 | `make run` | Runs the release app. |
+| `make test` | Runs the workspace tests. |
 | `make lint` | Checks formatting and runs clippy. |
 | `make fake-jira` | Serves the fake Jira on port 8788. Set `FAKE_PORT` to change the port, and `FAKE_SCENARIOS` to seed other states. |
 
