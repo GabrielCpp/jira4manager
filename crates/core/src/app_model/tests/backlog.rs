@@ -15,7 +15,7 @@ use crate::snapshot::{
 use crate::state::backlog::{BacklogResult, SectionRows, SprintHead};
 use crate::state::board::{BoardKind, BoardLine, BoardRead, ShownSprint};
 use crate::test_rows::{dated_sprint, row_with};
-use crate::test_support::{backlog_of, section_keys, sections_of, show_tab, tabs_of};
+use crate::test_support::{backlog_of, picker_of, section_keys, sections_of, show_tab, tabs_of};
 
 const NOW: i64 = 1_795_867_200;
 
@@ -149,6 +149,10 @@ fn rows(model: &AppModel) -> Vec<String> {
 
 fn count(model: &AppModel) -> Option<String> {
     tabs_of(&model.snapshot()).and_then(|tabs| tabs.backlog_count.clone())
+}
+
+fn picker_focus(model: &AppModel) -> Option<u64> {
+    picker_of(&model.snapshot()).and_then(|picker| picker.focused)
 }
 
 #[test]
@@ -412,4 +416,21 @@ fn a_late_board_answer_still_lands_while_the_backlog_shows() {
 
     assert_eq!(rows(&model), ["A-7"]);
     assert_eq!(view(&model).board, Some(1));
+}
+
+#[test]
+fn a_backlog_refresh_that_drops_the_focused_board_focuses_the_one_it_lands_on() {
+    let mut model = shown_backlog(&["A-7"]);
+    let three = [scrum(1), scrum(2), scrum(3)];
+    let generation = load(&send(&mut model, Intent::Refresh)).1;
+    listed(&mut model, generation, &three);
+    succeed(&mut model, generation, holding(&["A-7"]));
+    let generation = load(&send(&mut model, Intent::Refresh)).1;
+    send(&mut model, Intent::Board(BoardIntent::OpenPicker));
+    assert_eq!(picker_focus(&model), Some(1));
+
+    listed(&mut model, generation, &three[1..]);
+    succeed(&mut model, generation, result(2, vec![open_row("A-9")]));
+
+    assert_eq!(picker_focus(&model), Some(2));
 }

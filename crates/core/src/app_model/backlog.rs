@@ -245,11 +245,11 @@ impl AppModel {
             refreshing: false,
             failure: None,
         };
+        load.shown = Some(line);
         if let Some(listed) = load.backlog.pending_list.take() {
             load.settle_picker(&listed);
             memory.list = Some(listed);
         }
-        load.shown = Some(line);
         self.recount_shown_backlog();
         self.persist_choice(project)
     }
