@@ -69,3 +69,4 @@ localInstructions:
       - service-book
     paths:
       - "."
+    includeReadme: false
