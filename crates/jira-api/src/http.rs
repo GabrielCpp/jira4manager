@@ -15,9 +15,9 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    Board, BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail,
-    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
-    Person, ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
+    BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
+    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person,
+    ProjectPage, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{
     AssignableIn, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE, SprintStates,
@@ -367,14 +367,16 @@ impl JiraApi for HttpJira {
         .await
     }
 
-    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
-        let page: BoardsPage = self
-            .read_once(
-                "/rest/agile/1.0/board",
-                &[("projectKeyOrId", project_key.to_owned())],
-            )
-            .await?;
-        Ok(page.values)
+    async fn project_boards(
+        &self,
+        project_key: &str,
+        start_at: u32,
+    ) -> Result<BoardsPage, JiraError> {
+        let mut parameters = vec![("projectKeyOrId", project_key.to_owned())];
+        if start_at > 0 {
+            parameters.push(("startAt", start_at.to_string()));
+        }
+        self.read_once("/rest/agile/1.0/board", &parameters).await
     }
 
     async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {

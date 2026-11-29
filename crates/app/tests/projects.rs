@@ -129,7 +129,7 @@ fn projects_load_error_offers_try_again(cx: &mut TestAppContext) {
     held.release();
     ui.settle();
     assert!(!ui.has("projects-error"));
-    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS"]);
+    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS", "MULTI"]);
 }
 
 fn loading_everywhere(ui: &mut Ui<'_>) {
@@ -169,7 +169,7 @@ fn projects_rows_show_name_and_key_with_the_first_current(cx: &mut TestAppContex
         ui.project_labels(),
         ["Case Platform CASE", "Case Portal CASE1", "Operations OPS"]
     );
-    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS"]);
+    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS", "MULTI"]);
     assert_eq!(ui.current_projects(), ["CASE"]);
     assert_eq!(
         ui.header(),
@@ -214,7 +214,7 @@ fn projects_progress_ends_when_the_last_page_arrives(cx: &mut TestAppContext) {
     held.release();
     ui.settle();
     no_progress(&mut ui);
-    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS"]);
+    assert_eq!(ui.projects(), ["CASE", "CASE1", "OPS", "MULTI"]);
 }
 
 #[gpui::test]

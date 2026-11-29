@@ -152,7 +152,7 @@ fn a_refused_project_load_names_the_status_and_try_again_lists_the_projects() {
     assert_eq!(main_view(&harness).projects, ProjectsView::Loading);
     held.release();
     harness.settle();
-    assert_eq!(project_keys(&harness), ["CASE", "CASE1", "OPS"]);
+    assert_eq!(project_keys(&harness), ["CASE", "CASE1", "OPS", "MULTI"]);
     assert_eq!(saved_project(&harness).as_deref(), Some("CASE"));
 }
 
@@ -339,7 +339,7 @@ fn a_project_repeated_across_pages_is_listed_once_at_its_first_place() {
         world.projects.push(copy);
     });
     let harness = signed_in_to(&fake);
-    assert_eq!(project_keys(&harness), ["CASE", "CASE1", "OPS"]);
+    assert_eq!(project_keys(&harness), ["CASE", "CASE1", "OPS", "MULTI"]);
 }
 
 #[test]

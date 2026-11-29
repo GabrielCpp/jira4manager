@@ -1,0 +1,9 @@
+{
+  "maxResults": 50,
+  "startAt": 2,
+  "total": 3,
+  "isLast": true,
+  "values": [
+    {"id": 9, "self": "https://acme.atlassian.net/rest/agile/1.0/board/9", "name": "CASE third", "type": "kanban", "location": {"projectId": 10000, "projectKey": "CASE", "displayName": "Case Platform (CASE)"}}
+  ]
+}

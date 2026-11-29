@@ -314,7 +314,10 @@ fn sign_in_writes_the_account_and_the_token_and_lists_the_projects() {
     harness.sign_in();
     assert_eq!(stored_token(&harness).as_deref(), Some(TEST_TOKEN));
     assert_eq!(harness.config.saves()[0], saved_account_only());
-    assert_eq!(project_keys(&harness), vec!["CASE", "CASE1", "OPS"]);
+    assert_eq!(
+        project_keys(&harness),
+        vec!["CASE", "CASE1", "OPS", "MULTI"]
+    );
     let view = main_view(&harness);
     assert_eq!(view.issues.unwrap().project_key, "CASE");
     assert_eq!(

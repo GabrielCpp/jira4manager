@@ -2,7 +2,7 @@ use async_trait::async_trait;
 
 use crate::error::JiraError;
 use crate::model::{
-    Board, BoardConfiguration, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
+    BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
     IssueRow, IssueStatus, IssueSummary, IssueType, Myself, NewIssue, Person, ProjectPage,
     SearchPage, SprintPage, Transition, TypeStatuses,
 };
@@ -232,7 +232,11 @@ pub trait JiraApi: Send + Sync {
         project_key: &str,
         type_id: &str,
     ) -> Result<Vec<CreateField>, JiraError>;
-    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError>;
+    async fn project_boards(
+        &self,
+        project_key: &str,
+        start_at: u32,
+    ) -> Result<BoardsPage, JiraError>;
     async fn assignable_people(
         &self,
         scope: AssignableIn<'_>,

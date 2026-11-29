@@ -9,9 +9,8 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    Board, BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail,
-    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
-    SprintPage,
+    BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
+    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
@@ -615,13 +614,18 @@ impl JiraApi for FakeJira {
         Ok(page.items)
     }
 
-    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
-        let page: BoardsPage = self
-            .typed(Call::Boards, project_key, "", |w| {
-                w.boards(Some(project_key))
-            })
-            .await?;
-        Ok(page.values)
+    async fn project_boards(
+        &self,
+        project_key: &str,
+        start_at: u32,
+    ) -> Result<BoardsPage, JiraError> {
+        self.typed(
+            Call::Boards,
+            project_key,
+            &format!("startAt={start_at}"),
+            |w| w.boards(Some(project_key), Some(start_at), None),
+        )
+        .await
     }
 
     async fn board_configuration(&self, board_id: u64) -> Result<BoardConfiguration, JiraError> {

@@ -35,7 +35,15 @@ fn projects_come_sorted_by_name_without_case() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Case Platform", "Case Portal", "Operations"]);
+    assert_eq!(
+        names,
+        [
+            "Case Platform",
+            "Case Portal",
+            "Operations",
+            "Squad Delivery"
+        ]
+    );
     assert_eq!(page["values"][1]["simplified"], json!(true));
     assert_eq!(page["isLast"], json!(true));
 }
@@ -745,7 +753,7 @@ fn updated_advances_on_every_write() {
 #[test]
 fn boards_and_sprints_follow_the_book() {
     let world = World::mockup();
-    let boards = body(world.boards(Some("CASE")));
+    let boards = body(world.boards(Some("CASE"), None, None));
     assert_eq!(boards["values"][0]["name"], json!("CASE board"));
     assert_eq!(boards["values"][0]["type"], json!("scrum"));
     let config = body(world.board_configuration("1"));
@@ -1122,7 +1130,7 @@ async fn the_port_reads_the_world() {
     let me = fake.myself().await.unwrap();
     assert_eq!(me.display_name, "Ana Ruiz");
     let projects = fake.projects_page(0).await.unwrap();
-    assert_eq!(projects.values.len(), 3);
+    assert_eq!(projects.values.len(), 4);
     let types = fake.creatable_types("CASE").await.unwrap();
     assert_eq!(types.len(), 4);
     let ids: Vec<String> = types
@@ -1586,12 +1594,13 @@ async fn the_port_reads_a_create_screen_in_order_and_the_first_board() {
     let id = task_id(&fake, "CASE").await;
 
     let fields = fake.create_fields("CASE", &id).await.unwrap();
-    let boards = fake.project_boards("CASE1").await.unwrap();
+    let boards = fake.project_boards("CASE1", 0).await.unwrap().values;
 
     assert_eq!(fields[0].field_id, "summary");
     assert!(fields.iter().any(|f| f.field_id == "description"));
     assert_eq!(boards[0].kind, "kanban");
-    assert_eq!(fake.project_boards("CASE").await.unwrap()[0].kind, "scrum");
+    let case = fake.project_boards("CASE", 0).await.unwrap().values;
+    assert_eq!(case[0].kind, "scrum");
     let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
     assert!(calls.contains(&Call::CreateFields) && calls.contains(&Call::Boards));
 }
@@ -4063,7 +4072,7 @@ fn set_boards_lists_none_several_or_a_scrum_board_first() {
     let mut world = World::mockup();
 
     world.set_boards("CASE1", Vec::new());
-    let none = body(world.boards(Some("CASE1")));
+    let none = body(world.boards(Some("CASE1"), None, None));
     world.set_boards(
         "CASE1",
         vec![
@@ -4071,7 +4080,7 @@ fn set_boards_lists_none_several_or_a_scrum_board_first() {
             BoardDef::new(41, "Flow", "simple", &[("To Do", &["To Do"])]),
         ],
     );
-    let two = body(world.boards(Some("CASE1")));
+    let two = body(world.boards(Some("CASE1"), None, None));
 
     assert_eq!(none["values"], json!([]));
     assert_eq!(
@@ -4317,4 +4326,215 @@ async fn the_port_reads_a_sprint_list_under_its_own_call() {
             (Call::SprintIssues, query.jql()),
         ]
     );
+}
+
+fn board_names(page: &Value) -> Vec<(u64, String, String)> {
+    page["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|board| {
+            (
+                board["id"].as_u64().unwrap(),
+                board["name"].as_str().unwrap().to_owned(),
+                board["type"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn squad_board(id: u64, name: &str, kind: &str) -> (u64, String, String) {
+    (id, name.to_owned(), kind.to_owned())
+}
+
+#[test]
+fn multi_lists_its_three_boards_in_order_whole_and_by_page() {
+    let world = World::mockup();
+    let expected = [
+        squad_board(4, "MULTI scrum", "scrum"),
+        squad_board(5, "MULTI flow", "kanban"),
+        squad_board(6, "MULTI lite", "kanban"),
+    ];
+
+    let whole = body(world.boards(Some("MULTI"), None, None));
+    assert_eq!(board_names(&whole), expected);
+    assert_eq!(whole["isLast"], json!(true));
+    assert_eq!(whole["total"], json!(3));
+
+    for (start, board) in (0_u32..).zip(&expected) {
+        let page = body(world.boards(Some("MULTI"), Some(start), Some(1)));
+        assert_eq!(board_names(&page), std::slice::from_ref(board));
+        assert_eq!(page["startAt"], json!(start));
+        assert_eq!(page["maxResults"], json!(1));
+        assert_eq!(page["isLast"], json!(start == 2), "start {start}");
+    }
+
+    let past = body(world.boards(Some("MULTI"), Some(3), Some(1)));
+    assert_eq!(past["values"], json!([]));
+    assert_eq!(past["isLast"], json!(true));
+
+    let two = body(world.boards(Some("MULTI"), Some(0), Some(2)));
+    assert_eq!(two["isLast"], json!(false));
+    let rest = body(world.boards(Some("MULTI"), Some(2), Some(2)));
+    assert_eq!(board_names(&rest), expected[2..]);
+}
+
+#[test]
+fn a_page_size_setting_pages_a_board_list_the_client_did_not_size() {
+    let mut world = World::mockup();
+    world.page_boards(1);
+
+    let first = body(world.boards(Some("MULTI"), None, None));
+
+    assert_eq!(first["values"].as_array().unwrap().len(), 1);
+    assert_eq!(first["isLast"], json!(false));
+}
+
+#[test]
+fn each_squad_board_holds_its_own_columns_in_order() {
+    let world = World::mockup();
+    let columns = |id: &str| -> Vec<(String, usize)> {
+        body(world.board_configuration(id))["columnConfig"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| {
+                (
+                    column["name"].as_str().unwrap().to_owned(),
+                    column["statuses"].as_array().unwrap().len(),
+                )
+            })
+            .collect()
+    };
+    let named = |pairs: &[(&str, usize)]| -> Vec<(String, usize)> {
+        pairs
+            .iter()
+            .map(|(name, count)| ((*name).to_owned(), *count))
+            .collect()
+    };
+
+    assert_eq!(
+        columns("4"),
+        named(&[("To Do", 1), ("In Progress", 1), ("Done", 1)])
+    );
+    assert_eq!(
+        columns("5"),
+        named(&[
+            ("Backlog", 1),
+            ("Selected", 1),
+            ("Doing", 1),
+            ("Shipped", 1)
+        ])
+    );
+    assert_eq!(columns("6"), named(&[("Queue", 2), ("Closed", 1)]));
+}
+
+#[test]
+fn only_the_scrum_board_of_multi_has_a_dated_active_sprint() {
+    let world = World::mockup();
+
+    let active = body(world.board_sprints("4", Some("active"), Some(0)));
+
+    assert_eq!(active["values"][0]["name"], json!("MULTI Sprint 1"));
+    assert!(active["values"][0]["startDate"].is_string());
+    assert!(active["values"][0]["endDate"].is_string());
+    assert_eq!(active["values"].as_array().unwrap().len(), 1);
+    for kanban in ["5", "6"] {
+        assert_eq!(
+            world
+                .board_sprints(kanban, Some("active"), Some(0))
+                .unwrap_err()
+                .status,
+            400
+        );
+    }
+}
+
+#[test]
+fn each_squad_board_draws_its_own_cards_over_one_set_of_tasks() {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::multi_mix(&fake);
+    let summaries = ["summary".to_owned()];
+    let listed = |board: &str| {
+        keys(&fake.with_world(|w| body(w.board_issues(board, None, None, &summaries, None))))
+    };
+    let sprint =
+        fake.with_world(|w| keys(&body(w.sprint_issues("101", None, None, &summaries, None))));
+
+    assert_eq!(
+        sprint,
+        [mix.ready.clone(), mix.doing.clone(), mix.shipped.clone()]
+    );
+    assert_eq!(
+        listed("5"),
+        [
+            mix.ready.clone(),
+            mix.doing.clone(),
+            mix.shipped.clone(),
+            mix.loose.clone()
+        ]
+    );
+    assert_eq!(listed("6"), [mix.queued, mix.ready, mix.shipped]);
+}
+
+#[tokio::test]
+async fn multi_offers_a_task_and_an_epic_and_starts_a_task_in_to_do() {
+    let fake = FakeJira::mockup_world();
+    let types: Vec<String> = fake
+        .creatable_types("MULTI")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|kind| kind.name)
+        .collect();
+    let key = fake.with_world(|w| w.add_issue("MULTI", "Task", "New", "To Do", "Medium"));
+    let (initial, projects) = fake.with_world(|w| {
+        (
+            w.initial_status("MULTI"),
+            body(w.search_projects(None, None, Some("name"))),
+        )
+    });
+
+    assert_eq!(types, ["Task", "Epic"]);
+    assert_eq!(initial, "To Do");
+    assert_eq!(projects["values"][3]["key"], json!("MULTI"));
+    assert_eq!(key, "MULTI-1");
+}
+
+#[test]
+fn the_squad_settings_close_the_sprint_break_a_board_and_break_the_list() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "multi-no-sprint").unwrap();
+    scenarios::apply(&fake, "board-unreadable=MULTI lite").unwrap();
+    scenarios::apply(&fake, "board-list-fails=MULTI").unwrap();
+
+    fake.with_world(|w| {
+        let active = body(w.board_sprints("4", Some("active"), Some(0)));
+        assert_eq!(active["values"], json!([]));
+        assert_eq!(w.board_configuration("6").unwrap_err().status, 404);
+        assert!(w.board_configuration("5").is_ok());
+        assert_eq!(w.boards(Some("MULTI"), None, None).unwrap_err().status, 500);
+        assert!(w.boards(Some("CASE"), None, None).is_ok());
+    });
+
+    scenarios::board_unreadable(&fake, "MULTI lite", false).unwrap();
+    scenarios::board_list_fails(&fake, "MULTI", false);
+    fake.with_world(|w| {
+        assert!(w.board_configuration("6").is_ok());
+        assert!(w.boards(Some("MULTI"), None, None).is_ok());
+    });
+}
+
+#[test]
+fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
+    let fake = FakeJira::mockup_world();
+    for (spec, needle) in [
+        ("board-unreadable=Nowhere", "no board"),
+        ("board-unreadable", "needs"),
+        ("board-list-fails=NOPE", "project"),
+        ("multi-no-sprint=1", "takes no"),
+    ] {
+        let error = scenarios::apply(&fake, spec).unwrap_err();
+        assert!(error.contains(needle), "{spec}: {error}");
+    }
 }

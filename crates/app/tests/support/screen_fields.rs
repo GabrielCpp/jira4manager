@@ -6,8 +6,8 @@ use gpui::TestAppContext;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
-    AllowedValue, AssignableIn, Board, BoardConfiguration, BoardIssueQuery, CreateField, Created,
-    Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
+    AllowedValue, AssignableIn, BoardConfiguration, BoardIssueQuery, BoardsPage, CreateField,
+    Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueQuery,
     IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError, Myself, NewIssue, Person,
     ProjectPage, SearchPage, SprintPage, SprintStates, Transition, TypeStatuses,
 };
@@ -208,8 +208,12 @@ impl JiraApi for ExtendedJira {
         self.inner.create_fields(project_key, type_id).await
     }
 
-    async fn project_boards(&self, project_key: &str) -> Result<Vec<Board>, JiraError> {
-        self.inner.project_boards(project_key).await
+    async fn project_boards(
+        &self,
+        project_key: &str,
+        start_at: u32,
+    ) -> Result<BoardsPage, JiraError> {
+        self.inner.project_boards(project_key, start_at).await
     }
 
     async fn assignable_people(

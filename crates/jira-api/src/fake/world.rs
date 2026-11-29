@@ -68,6 +68,12 @@ const OPS_FLOW: [(&str, &str); 3] = [
     ("In Progress", "indeterminate"),
     ("Done", "done"),
 ];
+const SQUAD_ORDINAL: u32 = 20;
+const SQUAD_SPRINT: u32 = 101;
+const SQUAD_SCRUM_BOARD: u32 = 4;
+const SQUAD_FLOW_BOARD: u32 = 5;
+const SQUAD_LITE_BOARD: u32 = 6;
+const BOARD_LIST_FAILED: &str = "The board list could not be read.";
 
 pub(super) const LEADING: [&str; 4] = ["summary!", "issuetype!", "project!", "description"];
 
@@ -472,19 +478,27 @@ pub enum Profile {
     Case,
     Portal,
     Ops,
+    Squad,
 }
 
 impl Profile {
     fn flow(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Case => &CASE_FLOW,
-            Self::Portal => &PORTAL_FLOW,
+            Self::Portal | Self::Squad => &PORTAL_FLOW,
             Self::Ops => &OPS_FLOW,
         }
     }
 
     fn initial(self) -> &'static str {
-        self.flow()[0].0
+        match self {
+            Self::Squad => "To Do",
+            Self::Case | Self::Portal | Self::Ops => self.flow()[0].0,
+        }
+    }
+
+    fn creates(self, type_name: &str) -> bool {
+        self != Self::Squad || matches!(type_name, "Task" | "Epic" | "Sub-task")
     }
 
     fn forbidden(self, from: &str, to: &str) -> bool {
@@ -493,7 +507,7 @@ impl Profile {
 
     fn default_of(self, type_name: &str, label: &str) -> Option<&'static str> {
         match (self, type_name, label) {
-            (Self::Case | Self::Ops, _, "priority") => Some(DEFAULT_PRIORITY),
+            (Self::Case | Self::Ops | Self::Squad, _, "priority") => Some(DEFAULT_PRIORITY),
             (Self::Ops, "Story", "cf[Escalation]") => Some(ESCALATIONS[0]),
             _ => None,
         }
@@ -618,6 +632,8 @@ impl Profile {
                 "duedate",
                 "cf[Escalation]!",
             ],
+            (Self::Squad, "Task") => &["priority", "assignee", "parent", "cf[Sprint]", "labels"],
+            (Self::Squad, "Epic") => &["priority", "assignee", "labels"],
             (_, "Sub-task") => &["priority", "assignee", "parent", "labels"],
             _ => &[],
         }
@@ -628,7 +644,7 @@ fn components_of(profile: Profile) -> &'static [&'static str] {
     match profile {
         Profile::Case => &["Intake", "Review queue", "Audit", "Attachments"],
         Profile::Ops => &["Backups", "Databases", "Email"],
-        Profile::Portal => &[],
+        Profile::Portal | Profile::Squad => &[],
     }
 }
 
@@ -692,6 +708,13 @@ impl ProjectDef {
         }
     }
 
+    fn types(&self) -> impl Iterator<Item = (&'static str, i32)> {
+        let profile = self.profile;
+        TYPES
+            .into_iter()
+            .filter(move |(name, _)| profile.creates(name))
+    }
+
     fn type_id(&self, type_name: &str) -> Option<String> {
         let at = TYPES.iter().position(|(name, _)| *name == type_name)?;
         let stride = u32::try_from(TYPES.len()).ok()?;
@@ -699,19 +722,17 @@ impl ProjectDef {
     }
 
     fn type_with_id(&self, id: &str) -> Option<&'static str> {
-        TYPES
-            .iter()
+        self.types()
             .find(|(name, _)| self.type_id(name).as_deref() == Some(id))
-            .map(|(name, _)| *name)
+            .map(|(name, _)| name)
     }
 
     fn type_named(&self, text: &str) -> Option<&'static str> {
-        TYPES
-            .iter()
+        self.types()
             .find(|(name, _)| {
                 self.type_id(name).as_deref() == Some(text) || name.eq_ignore_ascii_case(text)
             })
-            .map(|(name, _)| *name)
+            .map(|(name, _)| name)
     }
 
     fn status_id(&self, status: &str) -> Option<String> {
@@ -778,6 +799,45 @@ pub struct BoardDef {
 }
 
 impl BoardDef {
+    fn of_squad() -> Vec<Self> {
+        vec![
+            Self::new(
+                SQUAD_SCRUM_BOARD,
+                "MULTI scrum",
+                "scrum",
+                &[
+                    ("To Do", &["To Do"]),
+                    ("In Progress", &["In Progress"]),
+                    ("Done", &["Done"]),
+                ],
+            ),
+            Self::new(
+                SQUAD_FLOW_BOARD,
+                "MULTI flow",
+                "kanban",
+                &[
+                    ("Backlog", &["Backlog"]),
+                    ("Selected", &["To Do"]),
+                    ("Doing", &["In Progress"]),
+                    ("Shipped", &["Done"]),
+                ],
+            ),
+            Self::new(
+                SQUAD_LITE_BOARD,
+                "MULTI lite",
+                "kanban",
+                &[("Queue", &["Backlog", "To Do"]), ("Closed", &["Done"])],
+            ),
+        ]
+    }
+
+    fn seeded(def: &ProjectDef) -> Vec<Self> {
+        if def.profile == Profile::Squad {
+            return Self::of_squad();
+        }
+        Self::derived(def).into_iter().collect()
+    }
+
     #[must_use]
     pub fn new(id: u32, name: &str, kind: &str, columns: &[(&str, &[&str])]) -> Self {
         Self {
@@ -879,6 +939,11 @@ impl SprintDef {
         self
     }
 
+    fn on_board(mut self, board: u32) -> Self {
+        self.board = board;
+        self
+    }
+
     fn goal(mut self, goal: &str) -> Self {
         self.goal = Some(goal.to_owned());
         self
@@ -892,6 +957,9 @@ fn seeded_sprints() -> Vec<SprintDef> {
             .goal("Intake v2 on staging"),
         SprintDef::new(15, "Sprint 15", "future").goal("Audit trail, first slice"),
         SprintDef::new(16, "Sprint 16", "future"),
+        SprintDef::new(SQUAD_SPRINT, "MULTI Sprint 1", "active")
+            .dated(ACTIVE_SPRINT_START, ACTIVE_SPRINT_END)
+            .on_board(SQUAD_SCRUM_BOARD),
     ]
 }
 
@@ -924,6 +992,9 @@ pub struct World {
     issue_screens: BTreeMap<String, Vec<&'static str>>,
     issue_flows: BTreeMap<String, Vec<(String, String)>>,
     board_overrides: BTreeMap<String, Vec<BoardDef>>,
+    board_page: Option<usize>,
+    unreadable_boards: BTreeSet<u32>,
+    failing_board_lists: BTreeSet<String>,
 }
 
 fn marked_required(entries: Vec<&'static str>) -> Vec<(&'static str, bool)> {
@@ -1038,6 +1109,26 @@ impl World {
         self.sprint_page = Some(size);
     }
 
+    pub fn page_boards(&mut self, size: usize) {
+        self.board_page = Some(size);
+    }
+
+    pub fn make_board_unreadable(&mut self, id: u32, unreadable: bool) {
+        if unreadable {
+            self.unreadable_boards.insert(id);
+        } else {
+            self.unreadable_boards.remove(&id);
+        }
+    }
+
+    pub fn fail_board_list(&mut self, project: &str, failing: bool) {
+        if failing {
+            self.failing_board_lists.insert(project.to_owned());
+        } else {
+            self.failing_board_lists.remove(project);
+        }
+    }
+
     pub fn require_on_edit(&mut self, project: &str, type_name: &str, label: &str) {
         self.required_on_edit
             .insert((project.to_owned(), type_name.to_owned(), label.to_owned()));
@@ -1058,6 +1149,7 @@ impl World {
             ProjectDef::new("CASE", "Case Platform", 0, Profile::Case),
             ProjectDef::new("CASE1", "Case Portal", 1, Profile::Portal),
             ProjectDef::new("OPS", "Operations", 2, Profile::Ops),
+            ProjectDef::new("MULTI", "Squad Delivery", SQUAD_ORDINAL, Profile::Squad),
         ];
         world.seed();
         world.add_person_with_email(MANAGER_ID, MANAGER_NAME, Some(MANAGER_EMAIL));
@@ -1491,8 +1583,8 @@ impl World {
         let start = clamp(start_at, 0, usize::MAX);
         let size = clamp(max_results, DEFAULT_PAGE, 200);
         let quirks = self.type_quirks.get(&def.key);
-        let all: Vec<Value> = TYPES
-            .iter()
+        let all: Vec<Value> = def
+            .types()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
             .filter(|(_, level)| *level != 1 || !quirks.is_some_and(|q| q.withheld_level_one))
             .map(|(name, _)| {
@@ -1550,8 +1642,8 @@ impl World {
         let def = self.projects.iter().find(|p| p.id() == id).ok_or_else(|| {
             Refusal::new(404, &format!("No project could be found with id '{id}'."))
         })?;
-        let types: Vec<Value> = TYPES
-            .iter()
+        let types: Vec<Value> = def
+            .types()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
             .map(|(name, _)| self.type_value(def, name))
             .collect();
@@ -1566,14 +1658,14 @@ impl World {
             .filter(|(name, _)| !def.hidden_statuses.iter().any(|hidden| hidden == name))
             .map(|(name, _)| def.status(name))
             .collect();
-        let entries: Vec<Value> = TYPES
-            .iter()
+        let entries: Vec<Value> = def
+            .types()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
             .map(|(name, level)| {
                 json!({
                     "id": def.type_id(name).unwrap_or_default(),
                     "name": self.type_value(def, name)["name"],
-                    "subtask": *level < 0,
+                    "subtask": level < 0,
                     "statuses": statuses,
                 })
             })
@@ -2452,13 +2544,27 @@ impl World {
         Ok(())
     }
 
-    pub fn boards(&self, project: Option<&str>) -> Outcome {
-        let values: Vec<Value> = self
+    pub fn boards(
+        &self,
+        project: Option<&str>,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+    ) -> Outcome {
+        let listed: Vec<&ProjectDef> = self
             .projects
             .iter()
             .filter(|p| {
                 project.is_none_or(|text| p.key.eq_ignore_ascii_case(text) || p.id() == text)
             })
+            .collect();
+        if listed
+            .iter()
+            .any(|p| self.failing_board_lists.contains(&p.key))
+        {
+            return Err(Refusal::new(500, BOARD_LIST_FAILED));
+        }
+        let all: Vec<Value> = listed
+            .into_iter()
             .flat_map(|p| self.boards_of(p))
             .map(|board| {
                 json!({
@@ -2468,12 +2574,14 @@ impl World {
                 })
             })
             .collect();
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, self.board_page.unwrap_or(DEFAULT_PAGE), 100);
         ok(json!({
-            "values": values,
-            "startAt": 0,
-            "maxResults": 50,
-            "total": values.len(),
-            "isLast": true,
+            "values": paged(&all, start, size),
+            "startAt": start,
+            "maxResults": size,
+            "total": all.len(),
+            "isLast": start.saturating_add(size) >= all.len(),
         }))
     }
 
@@ -2481,11 +2589,20 @@ impl World {
         self.board_overrides
             .get(&def.key)
             .cloned()
-            .unwrap_or_else(|| BoardDef::derived(def).into_iter().collect())
+            .unwrap_or_else(|| BoardDef::seeded(def))
     }
 
     pub fn set_boards(&mut self, project: &str, boards: Vec<BoardDef>) {
         self.board_overrides.insert(project.to_owned(), boards);
+    }
+
+    #[must_use]
+    pub fn board_id_named(&self, name: &str) -> Option<u32> {
+        self.projects
+            .iter()
+            .flat_map(|def| self.boards_of(def))
+            .find(|board| board.name == name)
+            .map(|board| board.id)
     }
 
     #[must_use]
@@ -2511,6 +2628,9 @@ impl World {
 
     pub fn board_configuration(&self, id: &str) -> Outcome {
         let (def, board) = self.board(id)?;
+        if self.unreadable_boards.contains(&board.id) {
+            return Err(Refusal::new(404, MISSING_BOARD));
+        }
         let columns: Vec<Value> = board
             .columns
             .iter()

@@ -570,11 +570,12 @@ impl Executor {
             } => {
                 let (boards, statuses) = match self.api() {
                     Ok(api) => {
-                        let boards = || api.project_boards(&project);
-                        futures::join!(
+                        let boards = || api.project_boards(&project, 0);
+                        let (boards, statuses) = futures::join!(
                             self.with_wait(Backoff::Growing, boards),
                             self.race(api.project_statuses(&project)),
-                        )
+                        );
+                        (boards.map(|page| page.values), statuses)
                     }
                     Err(error) => (Err(error.clone()), Err(error)),
                 };
@@ -774,8 +775,8 @@ impl Executor {
         generation: u64,
     ) -> Result<BoardResult, JiraError> {
         let api = &self.api()?;
-        let list = || api.project_boards(project);
-        let boards = self.with_wait(Backoff::Growing, list).await?;
+        let list = || api.project_boards(project, 0);
+        let boards = self.with_wait(Backoff::Growing, list).await?.values;
         let Some(line) = boards.first().map(BoardLine::of) else {
             return Ok(BoardResult::NoBoard);
         };
@@ -1234,8 +1235,8 @@ impl Executor {
                 epic_picks(&self.open_epics(api, &project, types).await?)
             }
             PickWhat::Sprints { project } => {
-                let read = || api.project_boards(&project);
-                let boards = self.with_wait(Backoff::Growing, read).await?;
+                let read = || api.project_boards(&project, 0);
+                let boards = self.with_wait(Backoff::Growing, read).await?.values;
                 let scrum =
                     |board: &&Board| BoardKind::parse(&board.kind) == Some(BoardKind::Scrum);
                 let Some(board) = boards.first().filter(scrum) else {

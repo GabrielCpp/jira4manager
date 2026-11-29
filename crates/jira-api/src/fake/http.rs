@@ -400,8 +400,12 @@ async fn route(
         }
         ("GET", ["rest", "agile", "1.0", "board"]) => {
             let project = param(query, "projectKeyOrId").unwrap_or_default();
-            fake.run(Some(Call::Boards), project, "", false, |w| {
-                w.boards(param(query, "projectKeyOrId"))
+            fake.run(Some(Call::Boards), project, raw_query, false, |w| {
+                w.boards(
+                    param(query, "projectKeyOrId"),
+                    number(query, "startAt"),
+                    number(query, "maxResults"),
+                )
             })
             .await
         }

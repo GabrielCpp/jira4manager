@@ -13,7 +13,8 @@ done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
-loose-tasks=<project>:<count>, board-rank, board-cap, alpha-to-zulu, omega";
+loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint, \
+board-unreadable=<board>, board-list-fails=<project>, alpha-to-zulu, omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -237,6 +238,66 @@ pub fn set_status(fake: &FakeJira, key: &str, status: &str) {
 
 pub fn set_boards(fake: &FakeJira, project: &str, boards: Vec<BoardDef>) {
     fake.with_world(|world| world.set_boards(project, boards));
+}
+
+pub fn multi_no_sprint(fake: &FakeJira) {
+    fake.with_world(|world| {
+        let sprint = world
+            .sprints
+            .iter_mut()
+            .find(|sprint| sprint.name == "MULTI Sprint 1");
+        if let Some(sprint) = sprint {
+            "closed".clone_into(&mut sprint.state);
+        }
+    });
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiMix {
+    pub queued: String,
+    pub ready: String,
+    pub doing: String,
+    pub shipped: String,
+    pub loose: String,
+}
+
+#[must_use]
+pub fn multi_mix(fake: &FakeJira) -> MultiMix {
+    let task = |summary: &str, status: &str| add_issue(fake, "MULTI", "Task", summary, status);
+    let mix = MultiMix {
+        queued: task("Retention policy for audit records", "Backlog"),
+        ready: task("Check colour contrast on buttons", "To Do"),
+        doing: task("Record who changed a case status", "In Progress"),
+        shipped: task("Upgrade the PDF renderer", "Done"),
+        loose: task("Rotate the signing keys", "In Progress"),
+    };
+    let sprint = fake.with_world(|world| {
+        world
+            .sprints
+            .iter()
+            .find(|sprint| sprint.name == "MULTI Sprint 1")
+            .map(|sprint| sprint.id)
+    });
+    if let Some(sprint) = sprint {
+        for key in [&mix.ready, &mix.doing, &mix.shipped] {
+            in_sprint(fake, key, sprint);
+        }
+    }
+    mix
+}
+
+pub fn board_unreadable(fake: &FakeJira, board: &str, unreadable: bool) -> Result<(), String> {
+    fake.with_world(|world| {
+        let id = world
+            .board_id_named(board)
+            .ok_or_else(|| format!("no board is named {board}"))?;
+        world.make_board_unreadable(id, unreadable);
+        Ok(())
+    })
+}
+
+pub fn board_list_fails(fake: &FakeJira, project: &str, failing: bool) {
+    fake.with_world(|world| world.fail_board_list(project, failing));
 }
 
 pub fn rich_card(fake: &FakeJira, key: &str) {
@@ -1543,6 +1604,19 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             bare(name, arg)?;
             board_cap(fake);
         }
+        "multi-mix" => {
+            bare(name, arg)?;
+            let _ = multi_mix(fake);
+        }
+        "multi-no-sprint" => {
+            bare(name, arg)?;
+            multi_no_sprint(fake);
+        }
+        "board-unreadable" => {
+            let board = arg.ok_or_else(|| format!("{name} needs <board>"))?;
+            board_unreadable(fake, board, true)?;
+        }
+        "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
             with_no_open_issues_in(fake, key);

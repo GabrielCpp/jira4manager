@@ -441,6 +441,8 @@ pub struct Board {
 pub struct BoardsPage {
     #[serde(default)]
     pub values: Vec<Board>,
+    #[serde(default, rename = "isLast")]
+    pub is_last: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

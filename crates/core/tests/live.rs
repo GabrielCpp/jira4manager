@@ -68,7 +68,10 @@ fn the_sandbox_answers_the_create_questions() {
         .iter()
         .find(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
         .unwrap();
-    let boards = runtime.block_on(api.project_boards(&project)).unwrap();
+    let boards = runtime
+        .block_on(api.project_boards(&project, 0))
+        .unwrap()
+        .values;
     writeln!(report, "{project} boards {boards:?}").unwrap();
     let statuses = runtime.block_on(api.project_statuses(&project)).unwrap();
     let first = statuses
@@ -581,7 +584,10 @@ fn the_sandbox_lists_the_kanban_board() {
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
 
-    let boards = runtime.block_on(api.project_boards(&project)).unwrap();
+    let boards = runtime
+        .block_on(api.project_boards(&project, 0))
+        .unwrap()
+        .values;
     writeln!(report, "{project} boards {boards:?}").unwrap();
     let board = boards.first().unwrap();
     writeln!(report, "{project} first board type {}", board.kind).unwrap();

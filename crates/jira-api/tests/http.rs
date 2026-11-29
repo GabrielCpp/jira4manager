@@ -13,7 +13,7 @@ use jira_api::{
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
-use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::matchers::{body_json, header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const TOKEN: &str = "tok-SECRET-9f3a";
@@ -1646,7 +1646,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
         .await
         .unwrap_err();
     let keys = ["CASE-3".to_owned()];
-    let boards = jira.project_boards("CASE").await.unwrap_err();
+    let boards = jira.project_boards("CASE", 0).await.unwrap_err();
     let sprints = jira
         .board_sprints(1, SprintStates::ActiveAndFuture, 0)
         .await
@@ -1922,15 +1922,38 @@ async fn project_boards_asks_for_the_project_and_keeps_jiras_order() {
     Mock::given(method("GET"))
         .and(path("/rest/agile/1.0/board"))
         .and(query_param("projectKeyOrId", "CASE"))
+        .and(query_param_is_missing("startAt"))
         .respond_with(json_answer("configuration/boards.json"))
         .expect(1)
         .mount(&server)
         .await;
 
-    let boards = client_for(&server).project_boards("CASE").await.unwrap();
+    let boards = client_for(&server)
+        .project_boards("CASE", 0)
+        .await
+        .unwrap()
+        .values;
 
     let kinds: Vec<_> = boards.iter().map(|b| (b.id, b.kind.as_str())).collect();
     assert_eq!(kinds, [(1, "scrum"), (7, "kanban")]);
+}
+
+#[tokio::test]
+async fn project_boards_asks_for_a_later_page_by_start_at_and_reads_is_last() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/agile/1.0/board"))
+        .and(query_param("projectKeyOrId", "CASE"))
+        .and(query_param("startAt", "2"))
+        .respond_with(json_answer("configuration/boards-last-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server).project_boards("CASE", 2).await.unwrap();
+
+    assert_eq!(page.is_last, Some(true));
+    assert_eq!(page.values.iter().map(|b| b.id).collect::<Vec<_>>(), [9]);
 }
 
 #[tokio::test]
@@ -2539,7 +2562,7 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
     let jira = client_for(&server);
 
     let answers = [
-        jira.project_boards("CASE").await.map(|_| ()),
+        jira.project_boards("CASE", 0).await.map(|_| ()),
         jira.assignable_people(AssignableIn::Issue("CASE-3"), None)
             .await
             .map(|_| ()),

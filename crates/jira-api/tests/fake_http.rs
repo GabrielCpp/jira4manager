@@ -1051,3 +1051,22 @@ async fn the_sprint_route_narrows_by_the_scrum_jql_and_keeps_rank_order() {
         .collect();
     assert_eq!(keys, mix.keys[..3]);
 }
+
+#[tokio::test]
+async fn the_board_list_route_pages_by_start_at_and_max_results() {
+    let (fake, app) = app();
+
+    let (status, page) = send(
+        &app,
+        "GET",
+        "/rest/agile/1.0/board?projectKeyOrId=MULTI&startAt=1&maxResults=1",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["values"][0]["name"], json!("MULTI flow"));
+    assert_eq!(page["startAt"], json!(1));
+    assert_eq!(page["isLast"], json!(false));
+    assert_eq!(fake.requests().len(), 1);
+}
