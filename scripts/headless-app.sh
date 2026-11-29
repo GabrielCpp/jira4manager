@@ -87,7 +87,7 @@ click_id() {
   timeout 20 "${xdo[@]}" mousemove "$x" "$y" click 1
 }
 
-default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3 --scenario board-rank"
+default_fake_args="--scenario epic=CASE --scenario create-people --scenario description-panel-table-image=CASE-3 --scenario board-rank --scenario multi-mix"
 J4M_FAKE_ARGS="${J4M_FAKE_ARGS-$default_fake_args}"
 
 . "$root/scripts/x11-build-env.sh"
@@ -395,6 +395,35 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   sleep 2
   shot 02o6c-scrum-board
 
+  click_id project-MULTI
+  click_id project-MULTI-board
+  shows card-MULTI-3
+  click_id board-picker
+  shows board-picker-list board-option-5
+  timeout 20 "${xdo[@]}" key Escape
+  shows --gone board-picker-list
+  timeout 20 "${xdo[@]}" key Return
+  shows board-picker-list board-option-5
+  timeout 20 "${xdo[@]}" key Down
+  sleep 2
+  shot 02o6d-board-picker
+  timeout 20 "${xdo[@]}" key Return
+  shows --gone board-picker-list
+  shows board-column-0-header card-MULTI-5
+  switched="$(shows --name board-column-0-header)" || exit 1
+  if [ "$switched" != "Selected" ]; then
+    echo "the first column of the chosen board reads: $switched" >&2
+    exit 1
+  fi
+  picked="$(shows --name board-picker)" || exit 1
+  if [ "$picked" != "Jira board MULTI flow · Kanban. Choose a board" ]; then
+    echo "the board picker reads: $picked" >&2
+    exit 1
+  fi
+  sleep 2
+  shot 02o6e-board-switched
+
+  click_id project-CASE
   issues_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds project-CASE-issues)" || exit 1
   read -r issues_x issues_y <<<"$issues_at"
   timeout 20 "${xdo[@]}" mousemove "$issues_x" "$issues_y" click 1
