@@ -45,11 +45,8 @@ fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
 }
 
 fn sprint_text(id: u64) -> String {
-    copy::sprint_line(
-        &line_text(1, "Scrum"),
-        &format!("Sprint {id}"),
-        Some("Nov 30"),
-    )
+    let suffix = copy::sprint_suffix(&format!("Sprint {id}"), Some("Nov 30"));
+    format!("{}{suffix}", line_text(1, "Scrum"))
 }
 
 fn empty_view(id: u64) -> BoardContent {

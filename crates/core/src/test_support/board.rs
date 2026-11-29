@@ -25,7 +25,8 @@ pub fn board_of(snapshot: &Snapshot) -> Option<&BoardView> {
 
 #[must_use]
 pub fn board_line_of(snapshot: &Snapshot) -> Option<String> {
-    board_main(snapshot)?.header.as_ref()?.board_line.clone()
+    let line = board_main(snapshot)?.header.as_ref()?.board_line.as_ref()?;
+    Some(line.text())
 }
 
 #[must_use]

@@ -323,7 +323,24 @@ pub struct HeaderView {
     pub name: String,
     pub view: ViewKind,
     pub sync: Option<Indicator>,
-    pub board_line: Option<String>,
+    pub board_line: Option<BoardLineView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardLineView {
+    pub board: String,
+    pub sprint: Option<String>,
+}
+
+impl BoardLineView {
+    #[must_use]
+    pub fn text(&self) -> String {
+        [
+            self.board.as_str(),
+            self.sprint.as_deref().unwrap_or_default(),
+        ]
+        .concat()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

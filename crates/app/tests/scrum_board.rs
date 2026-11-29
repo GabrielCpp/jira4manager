@@ -59,6 +59,20 @@ fn assert_no_backlog(ui: &mut Ui<'_>, state: &str) {
     assert_eq!(ui.label("header-view"), "Board", "{state}");
 }
 
+fn assert_sprint_ends_before_refresh(ui: &mut Ui<'_>) {
+    let sprint = ui.bounds("board-line-sprint");
+    let refresh = ui.bounds("refresh");
+    assert!(
+        sprint.left() >= ui.bounds("header-view").right(),
+        "{sprint:?}"
+    );
+    assert!(sprint.right() <= refresh.left(), "{sprint:?} {refresh:?}");
+    assert!(
+        refresh.right() <= ui.bounds("header").right(),
+        "{refresh:?}"
+    );
+}
+
 fn assert_no_sprint(ui: &mut Ui<'_>) {
     let message = ui.node("board-no-sprint");
     assert_eq!(
@@ -351,6 +365,51 @@ fn a_clicked_or_entered_scrum_card_and_chip_open_the_pane(cx: &mut TestAppContex
 
     ui.activate("enter");
     assert_epic_pane(&mut ui, &mix.epic);
+}
+
+#[gpui::test]
+fn an_open_card_cuts_the_other_header_parts_before_the_sprint_and_its_date(
+    cx: &mut TestAppContext,
+) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    ui.resize(1600., 800.);
+    let whole = ui.bounds("board-line-sprint").size.width;
+    assert_eq!(
+        ui.bounds("board-line").right(),
+        ui.bounds("board-line-sprint").left()
+    );
+    ui.resize(1100., 800.);
+
+    ui.pointer_click_id(&card(&mix.keys[1]));
+
+    assert_issue_pane(&mut ui, &mix.keys[1]);
+    let sprint = ui.bounds("board-line-sprint");
+    assert_eq!(sprint.size.width, whole);
+    assert_sprint_ends_before_refresh(&mut ui);
+    assert_eq!(ui.label("board-line"), LINE);
+}
+
+#[gpui::test]
+fn a_long_sprint_name_is_cut_before_refresh_leaves_the_header(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let name = "Intake hardening and rollout, second half";
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(14) {
+            name.clone_into(&mut sprint.name);
+        }
+    });
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    ui.resize(1100., 800.);
+
+    ui.pointer_click_id(&card(&mix.keys[1]));
+
+    assert_issue_pane(&mut ui, &mix.keys[1]);
+    assert_sprint_ends_before_refresh(&mut ui);
+    assert_eq!(
+        ui.label("board-line"),
+        format!("{PLAIN_LINE} \u{b7} {name}, ends Nov 28")
+    );
 }
 
 #[gpui::test]

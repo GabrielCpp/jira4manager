@@ -4,7 +4,7 @@ use super::issues::assignee_of;
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{
-    BoardContent, BoardIntent, BoardView, CardView, ColumnView, Indicator, ViewKind,
+    BoardContent, BoardIntent, BoardLineView, BoardView, CardView, ColumnView, Indicator, ViewKind,
 };
 use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardLoad, BoardResult, BoardState};
 use crate::state::filters::EPIC_LEVEL;
@@ -223,21 +223,17 @@ impl AppModel {
         })
     }
 
-    pub(super) fn header_board_line(&self, load: &BoardLoad) -> Option<String> {
+    pub(super) fn header_board_line(&self, load: &BoardLoad) -> Option<BoardLineView> {
         let kept = self.kept_board(load);
         let line: Option<&BoardLine> = match kept {
             Some(kept) => kept.line(),
             None => load.listed.as_ref(),
         };
         let sprint = kept.and_then(BoardResult::sprint);
-        line.map(|line| {
-            let board = copy::board_line(&line.name, line.kind == BoardKind::Scrum);
-            match sprint {
-                Some(sprint) => {
-                    copy::sprint_line(&board, &sprint.name, sprint.ends(self.now).as_deref())
-                }
-                None => board,
-            }
+        line.map(|line| BoardLineView {
+            board: copy::board_line(&line.name, line.kind == BoardKind::Scrum),
+            sprint: sprint
+                .map(|sprint| copy::sprint_suffix(&sprint.name, sprint.ends(self.now).as_deref())),
         })
     }
 

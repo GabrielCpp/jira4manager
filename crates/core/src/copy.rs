@@ -321,10 +321,10 @@ pub fn board_line(name: &str, scrum: bool) -> String {
 }
 
 #[must_use]
-pub fn sprint_line(board_line: &str, sprint: &str, ends: Option<&str>) -> String {
+pub fn sprint_suffix(sprint: &str, ends: Option<&str>) -> String {
     match ends {
-        Some(date) => format!("{board_line} \u{b7} {sprint}, ends {date}"),
-        None => format!("{board_line} \u{b7} {sprint}"),
+        Some(date) => format!(" \u{b7} {sprint}, ends {date}"),
+        None => format!(" \u{b7} {sprint}"),
     }
 }
 
@@ -1117,8 +1117,8 @@ mod tests {
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
         open_field_in_browser,
     };
-    use super::{board_line, sprint_empty, sprint_line};
     use super::{removal_kept, removal_reason, removal_refused, removal_unconfirmed};
+    use super::{sprint_empty, sprint_suffix};
     use jira_api::FieldError;
 
     fn refused(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -1666,17 +1666,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scrum_board_line_adds_the_sprint_and_its_end_when_it_has_one() {
-        let board = board_line("CASE board", true);
-
+    fn a_sprint_suffix_names_the_sprint_and_its_end_when_it_has_one() {
         assert_eq!(
-            sprint_line(&board, "Sprint 14", Some("Nov 28")),
-            "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28"
+            sprint_suffix("Sprint 14", Some("Nov 28")),
+            " \u{b7} Sprint 14, ends Nov 28"
         );
-        assert_eq!(
-            sprint_line(&board, "Sprint 14", None),
-            "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14"
-        );
+        assert_eq!(sprint_suffix("Sprint 14", None), " \u{b7} Sprint 14");
     }
 
     #[test]

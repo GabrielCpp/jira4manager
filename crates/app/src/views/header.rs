@@ -1,23 +1,51 @@
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{App, FontWeight, IntoElement, ParentElement as _, Role, Styled as _, div, px};
+use gpui::{
+    AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, Styled as _, div, px,
+};
 use gpui_component::ActiveTheme as _;
-use j4m_core::snapshot::{HeaderView, NewEpic, ViewKind};
+use j4m_core::snapshot::{BoardLineView, HeaderView, NewEpic, ViewKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::detail_pane::LEADING_SHRINK;
 use crate::views::sidebar::Chosen;
 use crate::views::{epics_list, issues_toolbar, send};
-use crate::widgets::{button, note, project_dot, region};
+use crate::widgets::{button, note, project_dot, region, region_of};
 use crate::{a11y, strings};
 
 pub const MENU_ID: &str = "sidebar-menu";
 const HEIGHT: f32 = 44.;
+const GAP: f32 = 10.;
+const FIRST_TO_GIVE_WAY: f32 = LEADING_SHRINK * LEADING_SHRINK;
 const REFRESH_ICON: &str = "icons/refresh-cw.svg";
 
 pub struct Menu {
     pub open: bool,
     pub toggle: Chosen,
+}
+
+fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElement> {
+    let part = |element: Div| {
+        element
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.))
+            .text_color(color)
+    };
+    let name =
+        region_of(part(div()), "board-line", &line.text(), Role::Label).child(line.board.clone());
+    let sprint = line.sprint.clone();
+    let name = name.when(sprint.is_some(), |name| name.flex_shrink(FIRST_TO_GIVE_WAY));
+    let sprint = sprint.map(|sprint| {
+        part(div())
+            .debug_selector(|| "board-line-sprint".to_owned())
+            .ml(px(-GAP))
+            .child(sprint)
+            .into_any_element()
+    });
+    std::iter::once(name.into_any_element()).chain(sprint)
 }
 
 pub fn render(
@@ -35,7 +63,7 @@ pub fn render(
         .flex()
         .flex_none()
         .h(px(HEIGHT))
-        .gap(px(10.))
+        .gap(px(GAP))
         .items_center()
         .pl(px(14.))
         .pr(px(10.))
@@ -53,6 +81,10 @@ pub fn render(
             )
         });
     if let Some(header) = header {
+        let sprint_shown = header
+            .board_line
+            .as_ref()
+            .is_some_and(|line| line.sprint.is_some());
         let project = region(
             "header-project",
             &format!("{} {}", header.name, header.key),
@@ -62,6 +94,9 @@ pub fn render(
         .items_center()
         .gap_2()
         .min_w_0()
+        .when(sprint_shown, |project| {
+            project.overflow_hidden().flex_shrink(LEADING_SHRINK)
+        })
         .font_weight(FontWeight::MEDIUM)
         .child(project_dot(&header.name, cx))
         .child(div().min_w_0().truncate().child(header.name.clone()))
@@ -84,19 +119,19 @@ pub fn render(
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(header.board_line.as_deref().map(|line| {
-                note("board-line", Role::Label, line)
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(muted)
-            }))
+            .children(
+                header
+                    .board_line
+                    .iter()
+                    .flat_map(|line| board_line(line, muted)),
+            )
             .child(div().flex_1());
         if let Some(sync) = header.sync {
             bar = bar
                 .child(
                     div()
                         .min_w_0()
+                        .when(sprint_shown, |sync| sync.flex_shrink(FIRST_TO_GIVE_WAY))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_size(px(12.))

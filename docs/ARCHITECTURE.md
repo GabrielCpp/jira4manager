@@ -330,6 +330,8 @@ A configuration with no status in a visible column sends no page read.
 The pages go through the runner's one pager, so the board shares the 1,000 cap, the dropping of a repeated key and the 429 rule with the issue search.
 The kept result is the ranked rows and the drawn columns, plus the shown sprint on a scrum board.
 The board line names that sprint and the UTC day of its end date, with the year only when it is not the current one.
+`HeaderView` carries the line as the board part and the sprint part.
+In a narrow header with a sprint shown, the board name and the sync indicator are cut first, the project name next and the sprint part last.
 A confirmed Sprint write adds the key to the result's `left` set when the new ids lack the shown sprint, and removes it when they hold it.
 `BoardCards::columns` skips the `left` keys, so a card that comes back keeps its rank place.
 The snapshot takes a column's cards from the rows whose status it holds, in list order, so no write sorts a column.
