@@ -1,9 +1,18 @@
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jira_api::Token;
 
 use crate::ports::{Config, ConfigError, ConfigStore, CredentialStore, KeychainError};
+
+#[must_use]
+pub fn remembered_boards(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
+    entries
+        .iter()
+        .map(|(project, board)| ((*project).to_owned(), *board))
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeychainMode {

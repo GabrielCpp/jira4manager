@@ -11,7 +11,8 @@ use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, board_content as content, board_failure as failure,
     board_line as line, board_loaded as loaded, board_named, board_open, board_ready,
     board_sync as sync, board_view as view, card_keys, choice_of, choose_board as choose,
-    drawn_columns, named_columns, picker_of, retry_board, sent_calls, sent_details, show_board,
+    drawn_columns, named_columns, picker_of, remembered_boards, retry_board, sent_calls,
+    sent_details, show_board,
 };
 use j4m_core::{Config, Intent};
 use jira_api::fake::scenarios::{
@@ -34,10 +35,7 @@ const LITE_LINE: &str = "Jira board MULTI lite \u{b7} Kanban";
 
 fn remembering(boards: &[(&str, u64)]) -> Config {
     Config {
-        boards: boards
-            .iter()
-            .map(|(project, id)| ((*project).to_owned(), *id))
-            .collect(),
+        boards: remembered_boards(boards),
         ..saved_config(None)
     }
 }

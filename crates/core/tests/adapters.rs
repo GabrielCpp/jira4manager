@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use j4m_core::adapters::ConfigFile;
+use j4m_core::test_support::remembered_boards;
 use j4m_core::{Clock as _, Config, ConfigError, ConfigStore, DebugOverrides, View};
 
 fn sample() -> Config {
@@ -224,10 +225,7 @@ fn the_system_clock_answers_an_offset_within_a_day_of_utc() {
 
 fn with_boards(boards: &[(&str, u64)]) -> Config {
     Config {
-        boards: boards
-            .iter()
-            .map(|(project, id)| ((*project).to_owned(), *id))
-            .collect(),
+        boards: remembered_boards(boards),
         ..sample()
     }
 }
