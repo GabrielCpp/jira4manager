@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 119] = [
+const STATES: [&str; 126] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -165,6 +165,13 @@ const STATES: [&str; 119] = [
     "kanban-backlog-skeleton",
     "kanban-backlog-failed",
     "kanban-backlog-refresh-failed",
+    "board-filtered",
+    "board-no-match",
+    "backlog-filtered",
+    "backlog-section-no-match",
+    "kanban-backlog-no-match",
+    "board-bar-disabled",
+    "board-count-tip",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -272,7 +279,7 @@ fn narrow(rig: &support::Rig, state: &str) {
     }
 }
 
-fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, tooltip: &str) {
     let id = window.window_id();
     for _ in 0..40 {
         cx.update_window(window, |_, window, app| {
@@ -280,7 +287,7 @@ fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
         })
         .unwrap();
         draw(cx, window);
-        if j4m_app::a11y::query::find(id, "issues-count-jql").is_some() {
+        if j4m_app::a11y::query::find(id, tooltip).is_some() {
             return;
         }
     }
@@ -953,7 +960,8 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
 fn board_project(state: &str) -> &'static str {
     match state {
         "board-capped" => "OPS",
-        "board-sprint" | "board-sprint-empty" | "board-no-sprint" => "CASE",
+        "board-sprint" | "board-sprint-empty" | "board-no-sprint" | "board-filtered"
+        | "board-no-match" | "board-bar-disabled" | "board-count-tip" => "CASE",
         picker if picker.starts_with("board-picker-") => "MULTI",
         _ => "CASE1",
     }
@@ -962,6 +970,9 @@ fn board_project(state: &str) -> &'static str {
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
         "board-capped" => scenarios::board_cap(fake),
+        "board-filtered" | "board-no-match" | "board-bar-disabled" | "board-count-tip" => {
+            let _ = scenarios::filter_mix(fake);
+        }
         "board-empty" | "board-sprint-empty" => {}
         "board-sprint" => {
             scenarios::sprint_mix(
@@ -1007,7 +1018,11 @@ fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "board-failed" {
         rig.jira.refuse_next(Call::BoardConfiguration, 500);
     }
-    let loading = (state == "board-skeleton").then(|| rig.hold(Call::BoardIssues));
+    let loading = match state {
+        "board-skeleton" => Some(rig.hold(Call::BoardIssues)),
+        "board-bar-disabled" => Some(rig.hold(Call::SprintIssues)),
+        _ => None,
+    };
     rig.handle.send(Intent::ShowView {
         view: ViewKind::Board,
     });
@@ -1028,6 +1043,9 @@ fn kanban_backlog_world(fake: &FakeJira, state: &str) {
     match state {
         "kanban-backlog-empty" => scenarios::kanban_empty(fake),
         "kanban-backlog-capped" => scenarios::kanban_cap(fake),
+        "kanban-backlog-no-match" => {
+            let _ = scenarios::kanban_filter_mix(fake);
+        }
         _ => {
             let rank = scenarios::kanban_rank(fake);
             let epic = add_issue(fake, "CASE1", "Epic", "Client portal sign in", "To Do");
@@ -1076,6 +1094,22 @@ fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
     loading
 }
 
+fn filter_view(rig: &support::Rig, state: &str) {
+    let text = |text: &str| Intent::SetFilterText {
+        text: text.to_owned(),
+    };
+    let intent = match state {
+        "board-filtered" | "board-count-tip" | "backlog-filtered" => text("the"),
+        "board-no-match" | "kanban-backlog-no-match" => text("zzz-no-such-issue"),
+        "backlog-section-no-match" => Intent::TickLabel {
+            label: "urgent".to_owned(),
+        },
+        _ => return,
+    };
+    rig.handle.send(intent);
+    rig.quiet();
+}
+
 fn shows_epics(state: &str) -> bool {
     state.starts_with("epic")
         || state.starts_with("child-dialog")
@@ -1103,10 +1137,14 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         return show_epics(rig, state);
     }
     if state.starts_with("board-") {
-        return show_board(rig, state);
+        let held = show_board(rig, state);
+        filter_view(rig, state);
+        return held;
     }
     if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
-        return show_backlog(rig, state);
+        let held = show_backlog(rig, state);
+        filter_view(rig, state);
+        return held;
     }
     if NAV_STATES.contains(&state)
         || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
@@ -1260,6 +1298,9 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         "properties-revealed" => bug_with_root_cause(&fake),
         epics if shows_epics(epics) => epic_world(&fake, epics),
         board if board.starts_with("board-") => board_world(&fake, board),
+        "backlog-filtered" | "backlog-section-no-match" => {
+            let _ = scenarios::filter_mix(&fake);
+        }
         backlog if backlog.starts_with("backlog-") => {
             let _ = scenarios::backlog_mix(&fake);
         }
@@ -1298,7 +1339,11 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         show_search(&mut cx, window.into(), &shell, &rig, text);
     }
     if state == "filter-tooltip" {
-        focus_count(&mut cx, window.into());
+        focus_count(&mut cx, window.into(), "issues-count-jql");
+    }
+    if state == "board-count-tip" {
+        draw(&mut cx, window.into());
+        focus_count(&mut cx, window.into(), "board-count-jql");
     }
     if state == "board-picker-open" {
         draw(&mut cx, window.into());
@@ -1825,6 +1870,26 @@ fn board_text_meets_wcag_aa_in_both_themes() {
                 theme.muted_foreground,
                 theme.background,
             ),
+            (
+                "board filter bar chips, pills and search text",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "board selected chip and applied pill text",
+                theme.button_foreground,
+                theme.button_active,
+            ),
+            (
+                "board n of m column counts, issue count and no-match line",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "board count tooltip text on its popover",
+                theme.popover_foreground,
+                theme.popover,
+            ),
         ];
         at_least(4.5, pairs).collect()
     });
@@ -1869,6 +1934,26 @@ fn backlog_text_meets_the_contrast_floors_in_both_themes() {
                 "backlog failure status line",
                 theme.muted_foreground,
                 theme.background,
+            ),
+            (
+                "backlog filter bar chips, pills and search text",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "backlog selected chip and applied pill text",
+                theme.button_foreground,
+                theme.button_active,
+            ),
+            (
+                "backlog n of m section counts and section and list no-match lines",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            (
+                "backlog count tooltip text on its popover",
+                theme.popover_foreground,
+                theme.popover,
             ),
         ];
         at_least(4.5, pairs).collect()
