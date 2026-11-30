@@ -420,7 +420,8 @@ No filter action sends a request.
 A tab draws its bar disabled while it loads or after its load fails, and no bar with no board or no active sprint.
 Filters, counts and pill values read the confirmed row values, so a pending or refused write never hides a card or a row.
 A parent that is not at the epic level counts as no epic.
-A capped list counts as 1,000 loaded issues and keeps its `+` under a filter.
+A capped Backlog section or kanban Backlog counts as 1,000 loaded issues and keeps its `+` under a filter.
+A capped Board counts the cards it draws and keeps its `+`.
 The count tooltip's scope is `sprint = <id>` on a scrum Board, the open sprints and the open backlog on a scrum Backlog, and the column status names on kanban.
 The app draws one filter bar for Issues, Board and Backlog, and `Bar` prefixes its ids with `issues` or `board`.
 A change of bar loads the new view's text into the search box and closes the count tooltip.
