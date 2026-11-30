@@ -498,14 +498,14 @@ Checked on 2026-11-29 against the sandbox site, on the team-managed kanban proje
 
 - `GET /rest/software/1.0/board/2/backlog` with the row fields and `maxResults=100` answered 400. The message was "Les backlogs ne sont pas pris en charge par ce tableau.", French for a board that does not support a backlog.
 - The app's rule for a 400 on the first page is the filter fallback. That run did not drive the app against the site.
-- The backlog feature of the board was off that day, although [agent-test-environment.md](design/agent-test-environment.md) lists it as turned on. A separate read of `GET /rest/agile/1.0/board/2/features`, which the test does not make, reported `jsw.agility.backlog` as `DISABLED`.
+- The backlog feature of the board was off that day. [agent-test-environment.md](design/agent-test-environment.md) lists turning it on as a step done by hand. A separate read of `GET /rest/agile/1.0/board/2/features`, which the test does not make, reported `jsw.agility.backlog` as `DISABLED`.
 - The configuration listed To Do, In Progress, In Review and Done, with no Backlog column. By the app's rule such a board gets no Backlog tab, so the app asks it neither the list nor the fallback.
 - `GET /rest/api/3/filter/10001` answered the JQL `project = "CASE1" ORDER BY Rank ASC`.
 - The board had no Backlog column, so the test sent the fallback search with the To Do status: `(project = "CASE1") AND status in (10003) ORDER BY Rank ASC`. It answered 200 with `isLast: true` and 13 issues, `CASE1-1` to `CASE1-4` and `CASE1-7` to `CASE1-15` in that order.
 - The filter answer and the refusal are captured, with the site and the account redacted, in `crates/jira-api/fixtures/jira/configuration/filter-case1.json` and `crates/jira-api/fixtures/jira/issues/kanban-backlog-case1.json`.
-- Checked again on 2026-11-30. The list answered 400 with the same message, `jsw.agility.backlog` read `DISABLED`, and the configuration listed the same four columns.
-- On 2026-11-30 a debug build of the app ran against the site with no display. It drew the `CASE1` board with the Board tab alone and no Backlog tab. So a manager cannot open Backlog on this board, and the app takes neither the list nor the fallback.
-- Open: what the list answers with the backlog turned on, which path the app takes when a manager opens Backlog, and whether the rows match Jira's Backlog. An operator turns Backlog on in the settings of the `CASE1` board, runs the test again, opens Backlog in the app, compares it with Jira and records the results here.
+- On 2026-11-30 the `CASE1` board had its backlog off. The list answered 400 with the same message, `jsw.agility.backlog` read `DISABLED`, and the configuration listed the same four columns with no Backlog column.
+- That day a debug build of the app ran against the site with no display. It drew the `CASE1` board with the Board tab alone. So a manager cannot open Backlog on this board, and the choice between the list and the fallback is unobserved on the live site.
+- Open: criteria 13 and 14 of the story `show-kanban-backlog` are not met. On 2026-11-30 the operator accepted them as open, waiting on one manual step. The step is to open the `CASE1` project settings, then Features, and turn Backlog on. After it, run `the_sandbox_reads_the_kanban_backlog` again. Then open Backlog in a debug build of the app against the site, and compare the rows and their order with Jira's own Backlog. Record here what the list answered, which path the app took and whether the rows matched.
 
 ## Unconfirmed
 

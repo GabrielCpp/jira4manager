@@ -42,7 +42,7 @@ Fixtures are written by hand from the shapes in the research notes. They hold no
 `FakeJira::mockup_world()` builds the world the milestone mockups show:
 
 - `CASE`, company-managed, scrum board, Sprint 14 active, Sprints 15 and 16 future. Its Bug create screen requires Severity. It has Reviewer, QA engineer, Severity, Acceptance criteria and Root cause, a cascading select.
-- `CASE1`, team-managed, kanban board with its backlog turned on. It has Story point estimate, Designer and Browsers.
+- `CASE1`, team-managed, kanban board with its backlog turned on. It has Story point estimate, Designer and Browsers. On the live sandbox the `CASE1` backlog is off today. A person turns it on by hand, as the manual steps under [The site's content](#the-sites-content) say.
 - `OPS`, company-managed, kanban board. Its Bug create screen requires Affected service, a cascading select the app cannot edit.
 
 Tests change the world through knobs that match the mockups' knobs: refuse the next write with a status, refuse a field with Jira's message, delay every answer, and require a field on a transition. A test reads the world back to check what a write did.
