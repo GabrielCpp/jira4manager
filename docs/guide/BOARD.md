@@ -13,7 +13,7 @@ The Case Platform `CASE` project has a scrum board whose active sprint holds no 
 ## See the active sprint
 
 1. In the sidebar, click the project, then click Board beneath it.
-2. The board line in the header names the board, its kind and the active sprint with its end date.
+2. The board line, after the last tab under the header, names the board, its kind and the active sprint with its end date.
    For example: "Jira board MULTI scrum · Scrum · MULTI Sprint 1, ends Nov 30".
 3. The columns are the board's own columns, each with a card count.
    The cards are the issues of the active sprint.

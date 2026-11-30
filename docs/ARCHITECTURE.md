@@ -337,8 +337,8 @@ A configuration with no status in a visible column sends no page read.
 The pages go through the runner's one pager, so the board shares the 1,000 cap, the dropping of a repeated key and the 429 rule with the issue search.
 The kept result is the ranked rows and the drawn columns, plus the shown sprint on a scrum board.
 The board line names that sprint and the UTC day of its end date, with the year only when it is not the current one.
-`HeaderView` carries the line as the board part and the sprint part.
-In a narrow header with a sprint or a picker shown, the board name and the sync indicator are cut first, the project name next and the sprint part last.
+`HeaderView` carries the line as the board part and the sprint part, and the app draws it in the tab row.
+In a narrow row the board name is cut before anything else.
 The picker draws the kind apart from the name, and a minimum width measured from the kind and the sprint keeps both whole.
 A confirmed Sprint write adds the key to the result's `left` set when the new ids lack the shown sprint, and removes it when they hold it.
 `BoardCards::columns` skips the `left` keys, so a card that comes back keeps its rank place.
@@ -366,12 +366,21 @@ The app draws each column with its own scroll and draws every card.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
 
-A scrum board has a Backlog tab beside the Board tab, and a kanban board has neither.
-The app draws the two tabs on their own row under the header, once a board list has answered with a scrum board.
+Every board has a tab row under the header once a board list has answered and a board is shown, and the board line follows the last tab.
+The row holds a Board tab.
+It also holds a Backlog tab on a scrum board, on a kanban board whose kept configuration has a Backlog column, and while the manager stands on Backlog.
+The Backlog column is the first column named exactly `Backlog`.
+The runner posts `Msg::BoardConfigured` as soon as the configuration of a board that is not scrum answers, before any issue page.
+`BoardMemory::configure` keeps the newest answer of each board for the session, and a failed read posts nothing.
+A configuration with no Backlog column for the board an open Backlog loads moves the manager to Board and loads that board.
 Choosing the sidebar's Board entry or another project returns to the Board tab.
 `Cmd::LoadBacklog` carries a `BoardRead` like the board load, and only the Backlog tab sends it.
-Opening the tab, Refresh and Retry on it send a full load, and a pick of another scrum board reads that board alone.
-A load reads the board list, every page of `GET /rest/agile/1.0/board/{id}/sprint?state=active,future`, then each section's pages, and no configuration.
+Opening the tab, Refresh and Retry on it send a full load, and a pick that stays on Backlog reads that board alone.
+A pick or a full load stays on Backlog when a scrum Backlog resolves to a scrum board.
+It also stays when it resolves to a kanban board whose configuration is not known to lack the column.
+Any other resolves to the Board tab of that board.
+`Cmd::LoadBacklog` carries `scrum`, so a full load from a kanban Backlog reads no sprint of a scrum board.
+A scrum load reads the board list, every page of `GET /rest/agile/1.0/board/{id}/sprint?state=active,future`, then each section's pages, and no configuration.
 `section_heads` orders the active sprints before the future ones, each group in Jira's order.
 Each sprint section reads `GET /rest/software/1.0/sprint/{id}/issue`, and the Backlog section reads `GET /rest/software/1.0/board/{id}/backlog` last.
 Every section list carries `project = <KEY>` and pages by token.
@@ -380,8 +389,18 @@ A section stops at 1,000 kept rows and reads as capped only when a further row w
 `Msg::BacklogSprintsRead` lets the board line name the active sprint before the sections answer.
 `Msg::BacklogLoaded` carries every section or the error, so no partial backlog is drawn.
 `BoardMemory` keeps one backlog result per board and the collapsed sections per board for the session.
-The tab's count is the row count of the last drawn Backlog section.
-A refresh that finds the board no longer scrum shows the Board tab.
+A scrum tab's count is the row count of the last drawn Backlog section.
+A kanban tab's count is the number of rows drawn, in plain digits.
+
+A kanban load reads the board configuration, after the board list on a full load, then every page of `GET /rest/software/1.0/board/{id}/backlog` with the row fields, `maxResults=100` and no `jql`.
+A 400 on the first page switches to the fallback, and the refused list is not read again.
+The fallback reads `GET /rest/api/3/filter/{filterId}` and pages `POST /rest/api/3/search/jql`.
+`BacklogSearch` builds its JQL as `(<filter jql>) AND status in (<ids>) ORDER BY Rank ASC`, with the filter's own `ORDER BY` cut off.
+Any other failure, and a later 400, fails the load.
+Each read repeats on a 429 up to four attempts, with a growing wait.
+A Backlog column with no status sends no list, filter or search read and shows the empty message.
+`KanbanRows` keeps the rows of the column's statuses, drops epics and sub-tasks on a `simple` board, and stops at 1,000.
+`KanbanList::rows` hides a row whose confirmed status leaves the column and restores it at its rank place.
 A confirmed Sprint write names the open sprints alone, and each kept section hides or restores the key.
 `BoardTab` and the section list state live in the core, and the app sends `BoardIntent::ShowTab` and `BoardIntent::ToggleSection`.
 
@@ -467,6 +486,19 @@ Checked on 2026-11-27 against the sandbox site, on the team-managed kanban proje
 - `SCRUM`, a team-managed project with sprints, also reports `simple`. The app draws it as a kanban board with the issues of every column, where Jira draws the active sprint.
 - Jira's board was read from the data its page renders: `boardScope` of the GraphQL gateway for the team-managed board, and `/rest/greenhopper/1.0/xboard/work/allData.json` for the company-managed one. No browser login is stored, so nobody compared the page itself.
 - Whether the list keeps done issues that Jira's board stops drawing after a time was not observed.
+
+## Kanban backlog list
+
+Checked on 2026-11-29 against the sandbox site, on the team-managed kanban project `CASE1`, by `the_sandbox_reads_the_kanban_backlog`.
+
+- `GET /rest/software/1.0/board/2/backlog` with the row fields and `maxResults=100` answered 400. The message was "Les backlogs ne sont pas pris en charge par ce tableau.", French for a board that does not support a backlog.
+- The path the app takes on that answer is the filter fallback.
+- The backlog feature of the board was off that day. `GET /rest/agile/1.0/board/2/features` reported `jsw.agility.backlog` as `DISABLED`.
+- The configuration listed To Do, In Progress, In Review and Done, with no Backlog column. So the app drew no Backlog tab on `CASE1` and asked neither the list nor the fallback.
+- `GET /rest/api/3/filter/10001` answered the JQL `project = "CASE1" ORDER BY Rank ASC`.
+- The board had no Backlog column, so the test sent the fallback search with the To Do status: `(project = "CASE1") AND status in (10003) ORDER BY Rank ASC`. It answered 200 with `isLast: true` and 13 issues, `CASE1-1` to `CASE1-4` and `CASE1-7` to `CASE1-15` in that order.
+- The filter answer and the refusal are captured, with the site and the account redacted, in `crates/jira-api/fixtures/jira/configuration/filter-case1.json` and `crates/jira-api/fixtures/jira/issues/kanban-backlog-case1.json`.
+- Open: what the list answers with the backlog turned on, and whether the rows match Jira's Backlog. An operator turns Backlog on in the settings of the `CASE1` board, runs the test again, compares the app with Jira and records both here.
 
 ## Unconfirmed
 
