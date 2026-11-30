@@ -358,12 +358,14 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     let tabs = ["board-tab-board", "board-tab-backlog"].map(|id| ui.bounds(id).size.width);
     ui.resize(1100., 800.);
     let row = row_of(&mix.keys[1]);
+    let bar = ui.bounds("board-filters").top();
     let before = below_the_bar(&mut ui, &row);
 
     ui.pointer_click_id(&row);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
+    assert_eq!(ui.bounds("board-filters").top(), bar);
     assert_eq!(below_the_bar(&mut ui, &row), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "backlog");
 
@@ -371,12 +373,14 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     ui.click("board-tab-board");
     await_loaded(&mut ui);
     let card = format!("card-{}", mix.keys[1]);
+    let bar = ui.bounds("board-filters").top();
     let before = below_the_bar(&mut ui, &card);
 
     ui.pointer_click_id(&card);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
+    assert_eq!(ui.bounds("board-filters").top(), bar);
     assert_eq!(below_the_bar(&mut ui, &card), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "board");
 }
