@@ -22,8 +22,9 @@ use jira_api::fake::scenarios::{
 use jira_api::fake::{BacklogFault, BoardDef, Call, FakeJira};
 use serde_json::json;
 use support::{
-    assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, pane_view,
-    pick_status, rate_limited, retry_a_backlog_that_shows_nothing, select_project, token_echoes,
+    assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, open_row,
+    pane_view, pick_status, rate_limited, refresh_done, retry_a_backlog_that_shows_nothing,
+    select_project, settle_refresh, token_echoes,
 };
 
 const LINE: &str = "Jira board CASE1 board \u{b7} Kanban";
@@ -56,16 +57,6 @@ fn capped_keys() -> Vec<String> {
     (101..101 + ROW_CAP).map(|n| format!("CASE1-{n}")).collect()
 }
 
-fn settle_refresh(harness: &CoreHarness) {
-    harness.settle_until(|_| board_sync(harness) != Some(Indicator::Refreshing));
-    harness.settle();
-}
-
-fn refresh(harness: &CoreHarness) {
-    harness.send(Intent::Refresh);
-    settle_refresh(harness);
-}
-
 fn retry(harness: &CoreHarness) {
     harness.send(Intent::Board(BoardIntent::Retry));
     settle_refresh(harness);
@@ -73,13 +64,6 @@ fn retry(harness: &CoreHarness) {
 
 fn shown_count(harness: &CoreHarness) -> Option<String> {
     tab_strip(harness).and_then(|(_, backlog)| backlog.flatten())
-}
-
-fn open_row(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::Board(BoardIntent::OpenRow {
-        key: key.to_owned(),
-    }));
-    harness.settle();
 }
 
 fn failed_with_nothing(harness: &CoreHarness) -> String {
@@ -137,7 +121,7 @@ fn a_failed_first_configuration_draws_no_tab_and_a_later_failure_keeps_it() {
     backlog_loaded(&harness);
 
     board_unreadable(&fake, BOARD, true).unwrap();
-    refresh(&harness);
+    refresh_done(&harness);
 
     assert_eq!(
         tab_strip(&harness),
@@ -172,14 +156,14 @@ fn a_new_waiting_issue_and_a_new_rank_show_after_a_refresh() {
     let harness = backlog_open(&fake, "CASE1");
     let fresh = add_issue(&fake, "CASE1", "Task", "Label every field", "Backlog");
 
-    refresh(&harness);
+    refresh_done(&harness);
     assert_eq!(
         kanban_keys(&harness),
         [&three(&rank)[..], std::slice::from_ref(&fresh)].concat()
     );
 
     fake.with_world(|world| world.rank_before(&rank.medium, &rank.low));
-    refresh(&harness);
+    refresh_done(&harness);
 
     assert_eq!(kanban_keys(&harness)[0], rank.medium);
 }
@@ -282,7 +266,7 @@ fn a_status_the_project_does_not_list_is_named_from_a_row_and_one_with_neither_i
     assert!(line.contains("Backlog and Icebox statuses"), "{line}");
 
     fake.with_world(|world| world.forget_issue(&shapes.frozen));
-    refresh(&harness);
+    refresh_done(&harness);
 
     let line = kanban_backlog(&harness).line.unwrap();
     assert!(line.contains("in the Backlog status,"), "{line}");
@@ -327,7 +311,7 @@ fn a_project_reached_from_board_names_every_column_status_and_keeps_the_names() 
 
     line_names(&harness, &["Backlog", "Icebox"]);
     fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
-    refresh(&harness);
+    refresh_done(&harness);
     assert_eq!(backlog_view(&harness).banner, None);
     line_names(&harness, &["Backlog", "Icebox"]);
     assert_eq!(count(&harness, Call::ProjectStatuses), 2);
@@ -343,7 +327,7 @@ fn a_failed_statuses_read_draws_the_backlog_with_the_names_its_rows_hold() {
 
     assert_eq!(backlog_view(&harness).banner, None);
     line_names(&harness, &["Backlog"]);
-    refresh(&harness);
+    refresh_done(&harness);
     line_names(&harness, &["Backlog", "Icebox"]);
 }
 
@@ -480,7 +464,7 @@ fn a_first_page_400_reads_the_filter_once_and_searches_with_no_message() {
 
     fake.clear_requests();
     clear_fault(&fake);
-    refresh(&harness);
+    refresh_done(&harness);
 
     assert_eq!(
         sent_calls(&fake),
@@ -648,7 +632,7 @@ fn a_failed_refresh_keeps_the_rows_under_the_message_until_a_retry_succeeds() {
     fault(&fake, 500, 1);
     let harness = backlog_open(&fake, "CASE1");
 
-    refresh(&harness);
+    refresh_done(&harness);
 
     for round in 0..2 {
         assert!(backlog_view(&harness).banner.is_some(), "{round}");
@@ -1018,9 +1002,9 @@ fn opening_falling_back_and_retrying_send_only_reads() {
     let (fake, _) = ranked();
     let harness = backlog_open(&fake, "CASE1");
     fault(&fake, 400, 0);
-    refresh(&harness);
+    refresh_done(&harness);
     fault(&fake, 500, 0);
-    refresh(&harness);
+    refresh_done(&harness);
     clear_fault(&fake);
     retry(&harness);
 

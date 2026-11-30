@@ -23,9 +23,9 @@ use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::json;
 use support::property::{done, pick};
 use support::{
-    assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, pane_view,
-    pick_status, rate_limited, requests_to, retry_a_backlog_that_shows_nothing, select_project,
-    token_echoes,
+    assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, open_row,
+    pane_view, pick_status, rate_limited, refresh_done, requests_to,
+    retry_a_backlog_that_shows_nothing, select_project, token_echoes,
 };
 
 const BACKLOG_READS: [Call; 6] = [
@@ -76,19 +76,6 @@ fn counts(section: &SectionView) -> Vec<&str> {
         .iter()
         .map(|held| held.count.as_str())
         .collect()
-}
-
-fn refresh_done(harness: &CoreHarness) {
-    harness.send(Intent::Refresh);
-    harness.settle_until(|_| board_sync(harness) != Some(Indicator::Refreshing));
-    harness.settle();
-}
-
-fn open_row(harness: &CoreHarness, key: &str) {
-    harness.send(Intent::Board(BoardIntent::OpenRow {
-        key: key.to_owned(),
-    }));
-    harness.settle();
 }
 
 #[test]

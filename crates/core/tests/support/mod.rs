@@ -440,6 +440,23 @@ pub fn token_echoes() -> [JiraError; 3] {
 }
 
 #[allow(clippy::unwrap_used)]
+pub fn settle_refresh(harness: &CoreHarness) {
+    harness.settle_until(|_| board_sync(harness) != Some(Indicator::Refreshing));
+    harness.settle();
+}
+
+pub fn refresh_done(harness: &CoreHarness) {
+    harness.send(Intent::Refresh);
+    settle_refresh(harness);
+}
+
+pub fn open_row(harness: &CoreHarness, key: &str) {
+    harness.send(Intent::Board(BoardIntent::OpenRow {
+        key: key.to_owned(),
+    }));
+    harness.settle();
+}
+
 pub fn retry_a_backlog_that_shows_nothing(harness: &CoreHarness, held: Held) {
     harness.send(Intent::Board(BoardIntent::Retry));
     assert_eq!(backlog_view(harness).content, BacklogContent::Loading);
