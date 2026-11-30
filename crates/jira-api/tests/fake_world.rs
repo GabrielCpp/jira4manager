@@ -4986,15 +4986,46 @@ fn a_rank_change_without_issues_or_a_target_is_refused_and_moves_nothing() {
     let fake = FakeJira::mockup_world();
     let rank = scenarios::kanban_rank(&fake);
     fake.with_world(|world| {
-        for payload in [
-            json!({"rankBeforeIssue": rank.low}),
-            json!({"issues": [rank.medium]}),
-            json!({"issues": rank.medium, "rankBeforeIssue": rank.low}),
-            json!({"issues": [7], "rankBeforeIssue": rank.low}),
+        let many = vec![rank.medium.clone(); 51];
+        for (status, payload) in [
+            (400, json!({"rankBeforeIssue": rank.low})),
+            (400, json!({"issues": [rank.medium]})),
+            (
+                400,
+                json!({"issues": rank.medium, "rankBeforeIssue": rank.low}),
+            ),
+            (400, json!({"issues": [7], "rankBeforeIssue": rank.low})),
+            (400, json!({"issues": many, "rankBeforeIssue": rank.low})),
+            (
+                404,
+                json!({"issues": [rank.medium], "rankBeforeIssue": "CASE1-999"}),
+            ),
+            (
+                404,
+                json!({"issues": ["CASE1-999"], "rankBeforeIssue": rank.low}),
+            ),
+            (
+                404,
+                json!({"issues": [rank.medium, "CASE1-999"], "rankBeforeIssue": rank.low}),
+            ),
         ] {
             let refusal = world.rank_issues(&payload).unwrap_err();
-            assert_eq!(refusal.status, 400, "{payload}");
+            assert_eq!(refusal.status, status, "{payload}");
         }
+        assert_eq!(
+            backlog_keys(world, "2"),
+            [rank.low.clone(), rank.highest.clone(), rank.medium.clone()]
+        );
+    });
+}
+
+#[test]
+fn an_issue_ranked_before_itself_keeps_its_place() {
+    let fake = FakeJira::mockup_world();
+    let rank = scenarios::kanban_rank(&fake);
+    fake.with_world(|world| {
+        let payload = json!({"issues": [rank.highest], "rankBeforeIssue": rank.highest});
+        assert_eq!(world.rank_issues(&payload).unwrap().status, 204);
         assert_eq!(
             backlog_keys(world, "2"),
             [rank.low.clone(), rank.highest.clone(), rank.medium.clone()]

@@ -2816,18 +2816,16 @@ impl World {
     }
 
     pub fn rank_issues(&mut self, payload: &Value) -> Outcome {
-        let moved: Vec<&str> = payload
-            .get("issues")
-            .and_then(Value::as_array)
-            .ok_or_else(bad_payload)?
-            .iter()
-            .map(|key| key.as_str().ok_or_else(bad_payload))
-            .collect::<Result<_, _>>()?;
+        let moved = moved_keys(payload)?;
         let before = payload
             .get("rankBeforeIssue")
             .and_then(Value::as_str)
             .ok_or_else(bad_payload)?;
-        for key in moved {
+        let mut named = moved.iter().map(String::as_str).chain([before]);
+        if named.any(|key| self.issue(key).is_none()) {
+            return Err(missing_issue());
+        }
+        for key in moved.iter().filter(|key| *key != before) {
             self.rank_before(key, before);
         }
         Ok(done(204, Value::Null))
