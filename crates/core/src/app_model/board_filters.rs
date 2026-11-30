@@ -10,8 +10,9 @@ use crate::copy;
 use crate::snapshot::{BoardBarView, ClearView, FilterBarView, ViewKind};
 use crate::state::backlog::{BacklogLists, BacklogResult, Section};
 use crate::state::board::{BoardCards, BoardKind};
-use crate::state::filters::{EPIC_LEVEL, Filters, status_scope};
+use crate::state::filters::{EPIC_LEVEL, Filters};
 use crate::state::groups::StatusBook;
+use crate::state::value_filters::status_in;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterScope {
@@ -193,7 +194,7 @@ impl AppModel {
                 BacklogLists::Kanban(held) => (held.status_ids.clone(), tab.rows()),
             },
         };
-        status_scope(&kanban_line_names(
+        status_in(&kanban_line_names(
             &status_ids,
             self.status_book(project),
             &rows,

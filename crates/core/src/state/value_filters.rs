@@ -175,6 +175,12 @@ pub(super) fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+#[must_use]
+pub(crate) fn status_in(names: &[&str]) -> Option<String> {
+    let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
+    (!quoted.is_empty()).then(|| format!("status in ({})", quoted.join(", ")))
+}
+
 fn either(listed: Option<String>, empty: Option<String>) -> Option<String> {
     match (listed, empty) {
         (Some(listed), Some(empty)) => Some(format!("({listed} OR {empty})")),
@@ -447,15 +453,15 @@ impl ValueFilters {
     }
 
     fn status_clause(&self) -> Option<String> {
-        let names: Vec<String> = self
+        let names: Vec<&str> = self
             .sorted(Pill::Status)
             .into_iter()
             .filter_map(|key| match key {
-                ValueKey::Status(name) => Some(quote(name)),
+                ValueKey::Status(name) => Some(name.as_str()),
                 _ => None,
             })
             .collect();
-        (!names.is_empty()).then(|| format!("status in ({})", names.join(", ")))
+        status_in(&names)
     }
 }
 
@@ -602,6 +608,15 @@ mod tests {
         let keys = sorted(vec![label("a"), ValueKey::None]);
 
         assert_eq!(keys, vec![ValueKey::None, label("a")]);
+    }
+
+    #[test]
+    fn a_status_clause_quotes_and_escapes_each_name_and_is_absent_with_none() {
+        assert_eq!(
+            status_in(&["To Do", "Say \"go\"", "a\\b"]).as_deref(),
+            Some("status in (\"To Do\", \"Say \\\"go\\\"\", \"a\\\\b\")")
+        );
+        assert_eq!(status_in(&[]), None);
     }
 
     #[test]

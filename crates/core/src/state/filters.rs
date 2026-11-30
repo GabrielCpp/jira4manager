@@ -56,12 +56,6 @@ pub fn type_chips<'a>(
     std::iter::once(all).chain(typed).collect()
 }
 
-#[must_use]
-pub fn status_scope(names: &[&str]) -> Option<String> {
-    let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
-    (!quoted.is_empty()).then(|| format!("status in ({})", quoted.join(", ")))
-}
-
 fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
     let mut clauses = vec![match type_name {
         None => "issuetype in standardIssueTypes()".to_string(),
@@ -515,15 +509,6 @@ mod tests {
             Filters::board_jql("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
             "project = CASE1 AND issuetype = Bug ORDER BY Rank ASC"
         );
-    }
-
-    #[test]
-    fn a_status_scope_quotes_and_escapes_each_name_and_is_absent_with_none() {
-        assert_eq!(
-            status_scope(&["To Do", "Say \"go\"", "a\\b"]).as_deref(),
-            Some("status in (\"To Do\", \"Say \\\"go\\\"\", \"a\\\\b\")")
-        );
-        assert_eq!(status_scope(&[]), None);
     }
 
     #[test]
