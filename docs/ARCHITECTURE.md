@@ -492,13 +492,13 @@ Checked on 2026-11-27 against the sandbox site, on the team-managed kanban proje
 Checked on 2026-11-29 against the sandbox site, on the team-managed kanban project `CASE1`, by `the_sandbox_reads_the_kanban_backlog`.
 
 - `GET /rest/software/1.0/board/2/backlog` with the row fields and `maxResults=100` answered 400. The message was "Les backlogs ne sont pas pris en charge par ce tableau.", French for a board that does not support a backlog.
-- The path the app takes on that answer is the filter fallback.
-- The backlog feature of the board was off that day. `GET /rest/agile/1.0/board/2/features` reported `jsw.agility.backlog` as `DISABLED`.
-- The configuration listed To Do, In Progress, In Review and Done, with no Backlog column. So the app drew no Backlog tab on `CASE1` and asked neither the list nor the fallback.
+- The app's rule for a 400 on the first page is the filter fallback. The run did not drive the app against the site.
+- The backlog feature of the board was off that day, although [agent-test-environment.md](design/agent-test-environment.md) lists it as turned on. A separate read of `GET /rest/agile/1.0/board/2/features`, which the test does not make, reported `jsw.agility.backlog` as `DISABLED`.
+- The configuration listed To Do, In Progress, In Review and Done, with no Backlog column. By the app's rule such a board gets no Backlog tab, so the app asks it neither the list nor the fallback.
 - `GET /rest/api/3/filter/10001` answered the JQL `project = "CASE1" ORDER BY Rank ASC`.
 - The board had no Backlog column, so the test sent the fallback search with the To Do status: `(project = "CASE1") AND status in (10003) ORDER BY Rank ASC`. It answered 200 with `isLast: true` and 13 issues, `CASE1-1` to `CASE1-4` and `CASE1-7` to `CASE1-15` in that order.
 - The filter answer and the refusal are captured, with the site and the account redacted, in `crates/jira-api/fixtures/jira/configuration/filter-case1.json` and `crates/jira-api/fixtures/jira/issues/kanban-backlog-case1.json`.
-- Open: what the list answers with the backlog turned on, and whether the rows match Jira's Backlog. An operator turns Backlog on in the settings of the `CASE1` board, runs the test again, compares the app with Jira and records both here.
+- Open: what the list answers with the backlog turned on, which path the app takes when a manager opens Backlog, and whether the rows match Jira's Backlog. An operator turns Backlog on in the settings of the `CASE1` board, runs the test again, opens Backlog in the app, compares it with Jira and records the results here.
 
 ## Unconfirmed
 
