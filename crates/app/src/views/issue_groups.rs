@@ -17,6 +17,8 @@ use crate::widgets::{
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
+pub const AGE_WIDTH: f32 = 36.;
+pub const SPELLED_AGE_WIDTH: f32 = 56.;
 
 #[derive(Clone, Copy)]
 pub enum ChipFit {
@@ -34,6 +36,7 @@ pub struct RowControls<'a> {
     pub open: Intent,
     pub epic: fn(String, String) -> Intent,
     pub labels: LabelChips<'a>,
+    pub age_width: f32,
 }
 
 #[derive(Clone)]
@@ -291,6 +294,7 @@ fn render_row(
         },
         epic: |row, epic| Intent::OpenRowEpic { row, epic },
         labels: LabelChips::Filter(press),
+        age_width: AGE_WIDTH,
     };
     issue_row(item, controls, compact, handle, cx)
 }
@@ -360,7 +364,9 @@ pub fn issue_row(
                 ))
                 .child(
                     note(&format!("{id}-age"), Role::Label, &item.age)
-                        .w(px(36.))
+                        .flex_none()
+                        .min_w(px(controls.age_width))
+                        .whitespace_nowrap()
                         .text_color(quiet)
                         .text_xs(),
                 ),

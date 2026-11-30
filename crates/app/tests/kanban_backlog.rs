@@ -88,6 +88,13 @@ fn the_ranked_rows_stand_under_their_line_with_the_count_on_the_tab(cx: &mut Tes
     assert_eq!(ui.label("refresh-status"), copy::UPDATED_JUST_NOW);
     let line = ui.bounds("backlog-kanban-line");
     assert!(line.bottom() <= ui.bounds(&row_of(&rank.low)).top());
+    let low = row_of(&rank.low);
+    let age = ui.bounds(&format!("{low}-age"));
+    assert_eq!(ui.label(&format!("{low}-age")), "just now");
+    assert!(
+        age.size.height <= ui.bounds(&format!("{low}-priority")).size.height,
+        "the age wraps: {age:?}"
+    );
     for absent in [
         "backlog-cap",
         "backlog-empty",

@@ -15,7 +15,9 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
-use crate::views::issue_groups::{LabelChips, RowControls, category_icon, issue_row};
+use crate::views::issue_groups::{
+    AGE_WIDTH, LabelChips, RowControls, SPELLED_AGE_WIDTH, category_icon, issue_row,
+};
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
 use crate::widgets::{chip, header, note, quiet_line, region};
@@ -198,6 +200,12 @@ fn list(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
+    let age_width = match backlog.content {
+        BacklogContent::Kanban(_) => SPELLED_AGE_WIDTH,
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
+            AGE_WIDTH
+        }
+    };
     region(id, copy::BACKLOG, Role::List)
         .flex()
         .flex_col()
@@ -207,7 +215,7 @@ fn list(
         .track_scroll(&controls.scroll.list)
         .children(drawn.into_iter().map(|item| match item {
             Item::Head { section, spaced } => head(section, spaced, handle, cx).into_any_element(),
-            Item::Row(row) => line_of(row, controls.compact_rows, handle, cx),
+            Item::Row(row) => line_of(row, controls.compact_rows, age_width, handle, cx),
             Item::Empty { section, line } => {
                 section_line(&format!("{}-empty", section.id), line, cx)
             }
@@ -308,7 +316,13 @@ fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
         ))
 }
 
-fn line_of(item: &RowView, compact: bool, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+fn line_of(
+    item: &RowView,
+    compact: bool,
+    age_width: f32,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
     let controls = RowControls {
         id: format!("{ROW_PREFIX}{}", item.key),
         open: Intent::Board(BoardIntent::OpenRow {
@@ -316,6 +330,7 @@ fn line_of(item: &RowView, compact: bool, handle: &Rc<CoreHandle>, cx: &App) -> 
         }),
         epic: |row, epic| Intent::Board(BoardIntent::OpenRowEpic { row, epic }),
         labels: LabelChips::Plain,
+        age_width,
     };
     issue_row(item, controls, compact, handle, cx)
         .flex_none()
