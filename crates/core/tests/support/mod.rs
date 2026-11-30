@@ -158,6 +158,12 @@ pub fn value_token(list: PillList, text: &str) -> String {
         .token
 }
 
+pub fn type_text(harness: &CoreHarness, text: &str) {
+    harness.send(Intent::SetFilterText {
+        text: text.to_owned(),
+    });
+}
+
 pub fn choose_type(harness: &CoreHarness, name: &str) {
     let id = type_id(toolbar_view(harness).filters, name);
     harness.send(Intent::ChooseType { id });

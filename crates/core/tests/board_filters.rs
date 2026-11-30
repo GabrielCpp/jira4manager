@@ -28,7 +28,7 @@ use session_support::{assert_revoked_screen, config_builder, saved_config};
 use support::property::{self, done};
 use support::{
     choose_type, core_budget, count, open_row, pick_status, pill_list, refresh_done, row_keys,
-    select_project, settle_refresh, toolbar_view, type_id, value_token,
+    select_project, settle_refresh, toolbar_view, type_id, type_text, value_token,
 };
 
 const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
@@ -158,12 +158,6 @@ fn assert_unfiltered(harness: &CoreHarness) {
 fn choose(harness: &CoreHarness, name: &str) {
     let id = type_id(bar(harness).filters, name);
     harness.send(Intent::ChooseType { id });
-}
-
-fn type_text(harness: &CoreHarness, text: &str) {
-    harness.send(Intent::SetFilterText {
-        text: text.to_owned(),
-    });
 }
 
 fn open_list(harness: &CoreHarness, pill: Pill) -> PillList {

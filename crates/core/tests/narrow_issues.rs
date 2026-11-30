@@ -12,7 +12,7 @@ use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{
     choose_type, core_budget, issues_view, pick_value, pill_list, row_keys, shown_rows, signed_in,
-    signed_in_to, signed_in_to_case1_with_a_triage_task, toolbar_view,
+    signed_in_to, signed_in_to_case1_with_a_triage_task, toolbar_view, type_text,
 };
 
 fn counts(fake: &FakeJira) -> Vec<usize> {
@@ -21,12 +21,6 @@ fn counts(fake: &FakeJira) -> Vec<usize> {
         .iter()
         .map(|call| all.iter().filter(|request| request.call == *call).count())
         .collect()
-}
-
-fn type_text(harness: &CoreHarness, text: &str) {
-    harness.send(Intent::SetFilterText {
-        text: text.to_string(),
-    });
 }
 
 fn chip_names(harness: &CoreHarness) -> Vec<String> {
