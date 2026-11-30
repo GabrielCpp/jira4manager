@@ -14,8 +14,8 @@ use support::epics::{
 };
 use support::property::{choose, done, list_labels, named, open_field, text};
 use support::{
-    IN_PROGRESS, current_projects, issues_view, main_view, message_text, pane_view, pick_status,
-    picker, requests_to, row_view, select, select_project,
+    IN_PROGRESS, current_projects, issues_view, main_view, message_text, option_id, pane_view,
+    pick_status, picker, requests_to, row_view, select, select_project,
 };
 
 mod support;
@@ -754,14 +754,7 @@ fn a_confirmed_status_change_reads_the_children_again_and_keeps_the_rows() {
 
 fn pick_done(harness: &CoreHarness, key: &str) {
     harness.settle_until(|_| matches!(picker(harness), PickerView::Ready { .. }));
-    let PickerView::Ready { options, .. } = picker(harness) else {
-        panic!("no status options");
-    };
-    let done = options
-        .into_iter()
-        .find(|option| option.name == "Done")
-        .unwrap();
-    pick_status(harness, key, &done.status_id);
+    pick_status(harness, key, &option_id(harness, "Done"));
 }
 
 fn choose_parent(harness: &CoreHarness, epic: &str) {

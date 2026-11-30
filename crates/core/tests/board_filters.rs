@@ -27,8 +27,8 @@ use jira_api::fake::{Call, FakeJira};
 use session_support::{assert_revoked_screen, config_builder, saved_config};
 use support::property::{self, done};
 use support::{
-    choose_type, core_budget, count, open_row, pick_status, pill_list, refresh_done, row_keys,
-    select_project, settle_refresh, toolbar_view, type_id, type_text, value_token,
+    choose_type, core_budget, count, open_row, option_id, pick_status, pill_list, refresh_done,
+    row_keys, select_project, settle_refresh, toolbar_view, type_id, type_text, value_token,
 };
 
 const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
@@ -1291,6 +1291,29 @@ fn a_row_that_leaves_a_capped_list_keeps_the_count_at_the_cap() {
 
     assert!(!kanban_keys(&harness).contains(&key), "{key}");
     assert_eq!(tally(&harness), "1,000+ issues");
+}
+
+#[test]
+fn a_card_that_leaves_a_capped_board_leaves_its_count_and_keeps_the_plus() {
+    let fake = FakeJira::mockup_world();
+    filter_cap(&fake);
+    let _ = sprint_unmapped(&fake);
+    let harness = board_open(&fake, "CASE");
+    let key = card_keys(&harness)[0].clone();
+
+    open_board_card(&harness, &key);
+    harness.settle();
+    let blocked = option_id(&harness, "Blocked");
+    pick_status(&harness, &key, &blocked);
+    harness.settle();
+
+    assert!(!card_keys(&harness).contains(&key), "{key}");
+    assert_eq!(column_counts(&harness), ["999", "0", "0", "0"]);
+    assert_eq!(tally(&harness), "999+ issues");
+
+    choose(&harness, "Bug");
+
+    assert_eq!(tally(&harness), "99 of 999+ issues");
 }
 
 #[test]

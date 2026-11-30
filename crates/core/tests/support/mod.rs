@@ -394,6 +394,17 @@ pub fn option_names(harness: &CoreHarness) -> Vec<String> {
     }
 }
 
+pub fn option_id(harness: &CoreHarness, name: &str) -> String {
+    match picker(harness) {
+        PickerView::Ready { options, .. } => options
+            .into_iter()
+            .find(|option| option.name == name)
+            .map(|option| option.status_id)
+            .unwrap(),
+        other => panic!("expected a ready picker, got {other:?}"),
+    }
+}
+
 pub fn picker_disabled(harness: &CoreHarness) -> bool {
     match picker(harness) {
         PickerView::Ready { disabled, .. } => disabled,
