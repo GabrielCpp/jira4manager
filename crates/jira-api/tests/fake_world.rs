@@ -5243,3 +5243,137 @@ fn the_kanban_shapes_seed_holds_each_backlog_column_and_age() {
         );
     });
 }
+
+type Row<'a> = (&'a str, &'a str, Option<&'a str>, Vec<&'a str>);
+
+fn filter_rows<'a>(world: &'a World, project: &str, wanted: &[&str]) -> Vec<Row<'a>> {
+    wanted
+        .iter()
+        .map(|key| {
+            let issue = world
+                .issues
+                .iter()
+                .find(|issue| issue.key == *key && issue.project == project)
+                .unwrap();
+            (
+                issue.issue_type.as_str(),
+                issue.status.as_str(),
+                issue.parent.as_deref(),
+                issue.labels.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_filter_mix_labels_the_working_bug_and_adds_a_childless_epic() {
+    let fake = FakeJira::mockup_world();
+
+    let mix = scenarios::filter_mix(&fake);
+
+    fake.with_world(|world| {
+        let labelled: Vec<(&str, Vec<&str>)> = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == "CASE" && !issue.labels.is_empty())
+            .map(|issue| {
+                (
+                    issue.key.as_str(),
+                    issue.labels.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            labelled,
+            [
+                (mix.backlog.keys[0].as_str(), vec!["intake", "audit"]),
+                (mix.backlog.working.as_str(), vec!["urgent"]),
+            ]
+        );
+        let childless = filter_rows(world, "CASE", &[mix.audit.as_str()]);
+        assert_eq!(childless, [("Epic", "To Do", None, vec![])]);
+        assert!(
+            world
+                .issues
+                .iter()
+                .all(|issue| issue.parent.as_deref() != Some(mix.audit.as_str()))
+        );
+    });
+}
+
+#[test]
+fn the_kanban_filter_mix_types_two_bugs_and_labels_two_intake_tasks() {
+    let fake = FakeJira::mockup_world();
+
+    let mix = scenarios::kanban_filter_mix(&fake);
+
+    assert_eq!(mix.board, ["CASE1-1", "CASE1-2", "CASE1-3", "CASE1-54"]);
+    assert_eq!(mix.backlog, ["CASE1-51", "CASE1-52", "CASE1-53"]);
+    fake.with_world(|world| {
+        let held: Vec<&str> = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == "CASE1")
+            .map(|issue| issue.key.as_str())
+            .collect();
+        let wanted: Vec<&str> = mix
+            .board
+            .iter()
+            .chain(&mix.backlog)
+            .map(String::as_str)
+            .collect();
+        assert_eq!(held.len(), wanted.len());
+        let to_do = |kind, labels: &[&'static str]| (kind, "To Do", None, labels.to_vec());
+        let waiting = |kind, labels: &[&'static str]| (kind, "Backlog", None, labels.to_vec());
+        assert_eq!(
+            filter_rows(world, "CASE1", &wanted),
+            [
+                to_do("Task", &[]),
+                to_do("Bug", &[]),
+                to_do("Task", &["intake"]),
+                to_do("Task", &[]),
+                waiting("Task", &[]),
+                waiting("Bug", &[]),
+                waiting("Task", &["intake"]),
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_filter_cap_makes_the_first_hundred_keys_of_each_run_bugs() {
+    let fake = FakeJira::mockup_world();
+
+    assert_eq!(scenarios::apply(&fake, "filter-cap"), Ok(()));
+
+    fake.with_world(|world| {
+        let bugs = |project: &str, status: &str| -> Vec<&str> {
+            world
+                .issues
+                .iter()
+                .filter(|issue| {
+                    issue.project == project && issue.status == status && issue.issue_type == "Bug"
+                })
+                .map(|issue| issue.key.as_str())
+                .collect()
+        };
+        let sprint: Vec<&str> = bugs("CASE", "To Do")
+            .into_iter()
+            .filter(|key| key.len() == "CASE-1001".len())
+            .collect();
+        assert_eq!(sprint.len(), 100);
+        assert_eq!((sprint[0], sprint[99]), ("CASE-1001", "CASE-1100"));
+        let waiting = bugs("CASE1", "Backlog");
+        assert_eq!(waiting.len(), 100);
+        assert_eq!((waiting[0], waiting[99]), ("CASE1-101", "CASE1-200"));
+    });
+}
+
+#[test]
+fn the_filter_scenarios_are_reachable_by_name() {
+    for name in ["board-filter", "kanban-filter", "filter-cap"] {
+        let fake = FakeJira::mockup_world();
+        assert_eq!(scenarios::apply(&fake, name), Ok(()), "{name}");
+        assert!(scenarios::apply(&fake, &format!("{name}=CASE")).is_err());
+    }
+}

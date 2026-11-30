@@ -15,7 +15,8 @@ duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<statu
 value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
 loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint, \
 board-unreadable=<board>, board-list-fails=<project>, \
-backlog-400=<board>, backlog-fail=<board>, alpha-to-zulu, omega";
+backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
+omega";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -383,6 +384,74 @@ pub fn swap_sprints(fake: &FakeJira, mix: &BacklogMix) {
     sprint_state(fake, 15, "active");
 }
 
+const BUG_RUN: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterMix {
+    pub backlog: BacklogMix,
+    pub audit: String,
+}
+
+#[must_use]
+pub fn filter_mix(fake: &FakeJira) -> FilterMix {
+    let backlog = backlog_mix(fake);
+    let audit = add_issue(fake, "CASE", "Epic", "Audit v2", "To Do");
+    label_issue(fake, &backlog.working, &["urgent"]);
+    FilterMix { backlog, audit }
+}
+
+fn retype(world: &mut World, key: &str, type_name: &str) {
+    if let Some(issue) = world.issue_mut(key) {
+        type_name.clone_into(&mut issue.issue_type);
+    }
+}
+
+pub fn bug_run(fake: &FakeJira, keys: &[String]) {
+    fake.with_world(|world| {
+        for key in keys.iter().take(BUG_RUN) {
+            retype(world, key, "Bug");
+        }
+    });
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KanbanFilterMix {
+    pub board: [String; 4],
+    pub backlog: [String; 3],
+}
+
+#[must_use]
+pub fn kanban_filter_mix(fake: &FakeJira) -> KanbanFilterMix {
+    board_rank(fake);
+    let rank = kanban_rank(fake);
+    let board = [
+        "CASE1-1".to_owned(),
+        "CASE1-2".to_owned(),
+        "CASE1-3".to_owned(),
+        rank.started.clone(),
+    ];
+    let backlog = [rank.low, rank.highest, rank.medium];
+    let bugs = [&board[1], &backlog[1]];
+    fake.with_world(|world| {
+        for key in board.iter().chain(&backlog) {
+            let kind = if bugs.contains(&key) { "Bug" } else { "Task" };
+            retype(world, key, kind);
+        }
+    });
+    for key in [&board[2], &backlog[2]] {
+        label_issue(fake, key, &["intake"]);
+    }
+    KanbanFilterMix { board, backlog }
+}
+
+pub fn filter_cap(fake: &FakeJira) {
+    let sprint = cap_issues(fake, BOARD_CAP_ISSUES, Some(14));
+    bug_run(fake, &sprint);
+    kanban_cap(fake);
+    let waiting = fake.with_world(|world| waiting_keys(world));
+    bug_run(fake, &waiting);
+}
+
 #[must_use]
 pub fn backlog_cap(fake: &FakeJira, count: usize) -> Vec<String> {
     let _ = backlog_mix(fake);
@@ -537,14 +606,17 @@ pub struct KanbanRank {
     pub started: String,
 }
 
-fn empty_waiting(world: &mut World) {
-    let waiting: Vec<String> = world
+fn waiting_keys(world: &World) -> Vec<String> {
+    world
         .issues
         .iter()
         .filter(|issue| issue.project == "CASE1" && issue.status == WAITING)
         .map(|issue| issue.key.clone())
-        .collect();
-    for key in waiting {
+        .collect()
+}
+
+fn empty_waiting(world: &mut World) {
+    for key in waiting_keys(world) {
         world.forget_issue(&key);
     }
 }
@@ -1906,6 +1978,20 @@ fn board_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     }
 }
 
+fn filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    bare(name, arg)?;
+    match name {
+        "board-filter" => {
+            let _ = filter_mix(fake);
+        }
+        "kanban-filter" => {
+            let _ = kanban_filter_mix(fake);
+        }
+        _ => filter_cap(fake),
+    }
+    Ok(())
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -1964,6 +2050,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             bare(name, arg)?;
             board_cap(fake);
         }
+        "board-filter" | "kanban-filter" | "filter-cap" => filter_setting(fake, name, arg)?,
         "multi-mix" => {
             bare(name, arg)?;
             let _ = multi_mix(fake);
