@@ -981,11 +981,14 @@ fn a_429_on_each_backlog_read_waits_and_recovers_and_the_fourth_fails() {
             harness.advance(Duration::from_millis(1_999));
             assert_eq!(count(&harness, call), 1, "{call:?} waits at least 2 s");
 
-            for sent in 2..=refusals.min(3) {
+            for sent in 2..=3 {
                 harness.advance(Duration::from_secs(40));
                 harness.settle_until(|_| count(&harness, call) >= sent);
                 harness.settle();
             }
+            harness.advance(Duration::from_secs(3));
+            harness.settle();
+            assert_eq!(count(&harness, call), 3, "{call:?} grows the third wait");
             harness.advance(Duration::from_secs(40));
             backlog_loaded(&harness);
 
