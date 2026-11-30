@@ -20,7 +20,7 @@ use support::board_filters::{
     jql_text, open_pill, pill_id, pill_label, pill_labels, tick, value_id,
 };
 use support::epics::{assert_role, focus_is};
-use support::{REDRAW_BUDGET, Ui, assert_named, none, some};
+use support::{REDRAW_BUDGET, Ui, assert_named, none, retype_line, some};
 
 mod support;
 
@@ -111,10 +111,7 @@ fn assert_no_line(ui: &mut Ui<'_>, id: &str) {
 
 fn type_in_the_box(ui: &mut Ui<'_>, text: &str) {
     ui.focus_filter();
-    ui.press("ctrl-a cmd-a backspace");
-    if !text.is_empty() {
-        ui.type_text(text);
-    }
+    retype_line(ui, text);
 }
 
 #[gpui::test]
