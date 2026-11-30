@@ -466,6 +466,53 @@ fn the_box_and_a_pickers_search_keep_the_navigation_keys_and_escape_keeps_the_pa
     assert_the_search_box_keeps_the_keys(&mut ui, bare);
 }
 
+#[gpui::test]
+fn the_keyboard_alone_moves_and_ticks_the_values_of_a_pill_on_board_and_backlog(
+    cx: &mut TestAppContext,
+) {
+    let (fake, _) = filter_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    for (tab, full) in [("board", "5 issues"), ("backlog", "8 issues")] {
+        ui.click(&format!("board-tab-{tab}"));
+        if tab == "backlog" {
+            await_backlog(&mut ui);
+        }
+        ui.tab_to("board-pill-priority");
+        ui.activate("enter");
+        focus_is(&mut ui, "board-pill-priority-search");
+        assert_named(&mut ui);
+        let values: Vec<String> = ui
+            .by_role("board-filters", Role::CheckBox)
+            .into_iter()
+            .map(|node| node.id)
+            .collect();
+        let marked = |ui: &mut Ui<'_>| ui.node("board-pill-priority-list").active_descendant;
+        assert_eq!(marked(&mut ui).as_ref(), Some(&values[0]), "{tab}");
+
+        ui.press("down");
+        assert_eq!(marked(&mut ui).as_ref(), Some(&values[1]), "{tab}");
+        ui.press("up");
+        assert_eq!(marked(&mut ui).as_ref(), Some(&values[0]), "{tab}");
+        ui.press("enter");
+        assert!(ui.node(&values[0]).selected, "{tab}");
+        assert_ne!(count_text(&mut ui), full, "{tab}");
+
+        ui.tab_to(&values[1]);
+        assert_eq!(marked(&mut ui).as_ref(), Some(&values[1]), "{tab}");
+        ui.activate("space");
+        assert!(ui.node(&values[1]).selected, "{tab}");
+        ui.press("up");
+        focus_is(&mut ui, &values[0]);
+        ui.activate("space");
+        assert!(!ui.node(&values[0]).selected, "{tab}");
+
+        ui.press("escape");
+        focus_is(&mut ui, "board-pill-priority");
+        ui.click("board-clear-filters");
+        assert_eq!(count_text(&mut ui), full, "{tab}");
+    }
+}
+
 fn highlight(ui: &mut Ui<'_>) -> Option<String> {
     ui.node("board-pill-label-list").active_descendant
 }
