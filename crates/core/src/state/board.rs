@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, Sprint};
+use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, IssueType, Sprint};
 
 use crate::snapshot::{BoardTab, SectionKey};
 use crate::state::backlog::{BacklogLoad, KeptBacklog, SprintHead};
@@ -126,6 +126,12 @@ impl ShownSprint {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectReads {
+    pub types: Option<Vec<IssueType>>,
+    pub statuses: Option<StatusBook>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCards {
     pub line: BoardLine,
@@ -134,6 +140,7 @@ pub struct BoardCards {
     pub capped: bool,
     pub sprint: Option<ShownSprint>,
     pub left: BTreeSet<String>,
+    pub reads: ProjectReads,
 }
 
 impl BoardCards {
@@ -213,6 +220,13 @@ impl BoardResult {
             cards.set_saved(key, patch);
         }
     }
+
+    pub fn take_reads(&mut self) -> ProjectReads {
+        match self {
+            Self::NoBoard | Self::NoSprint(_) => ProjectReads::default(),
+            Self::Cards(cards) => std::mem::take(&mut cards.reads),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,9 +247,19 @@ pub struct BoardMemory {
     pub collapsed: HashMap<u64, BTreeSet<SectionKey>>,
     pub configured: HashMap<u64, Configured>,
     pub statuses: Option<StatusBook>,
+    pub types: Option<Vec<IssueType>>,
 }
 
 impl BoardMemory {
+    pub fn hold(&mut self, reads: ProjectReads) {
+        if let Some(types) = reads.types {
+            self.types = Some(types);
+        }
+        if let Some(statuses) = reads.statuses {
+            self.statuses = Some(statuses);
+        }
+    }
+
     pub fn configure(&mut self, board: u64, answer: Configured) -> bool {
         let newer = self
             .configured
@@ -419,6 +443,7 @@ mod tests {
             capped: false,
             sprint: None,
             left: BTreeSet::new(),
+            reads: ProjectReads::default(),
         }
     }
 

@@ -1,6 +1,7 @@
 use jira_api::IssueRow;
 
 use super::board::stays_on_backlog;
+use super::board_filters::{LoadedTab, matching};
 use super::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
@@ -8,7 +9,8 @@ use crate::snapshot::{
     KanbanBacklogView, RowView, SectionKey, SectionView, TabsView,
 };
 use crate::state::backlog::{
-    BacklogLists, BacklogResult, KanbanList, KeptBacklog, Section, SprintsRead, sprint_span,
+    BacklogLists, BacklogResult, KanbanList, KeptBacklog, Section, SprintsRead, category_counts,
+    sprint_span,
 };
 use crate::state::board::{
     BoardKind, BoardLine, BoardLoad, BoardRead, BoardResult, BoardState, ShownSprint, landing,
@@ -57,6 +59,7 @@ impl AppModel {
         }
         load.tab = tab;
         load.picker = None;
+        self.board_filters.filters.values.close_list();
         match tab {
             BoardTab::Backlog => {
                 load.full = None;
@@ -110,13 +113,18 @@ impl AppModel {
         }
         load.backlog.pending_list = None;
         load.backlog.sprints = None;
+        let project = load.project.clone();
+        let scrum = load.shows_scrum();
+        let (types_held, statuses_held) = self.reads_held(&project);
         let cmd = Cmd::LoadBacklog {
             epoch: self.epoch,
-            project: load.project.clone(),
+            project_id: self.project_id(&project),
+            project,
             generation,
             read,
-            scrum: load.shows_scrum(),
-            statuses_held: self.memories.contains_key(&load.project),
+            scrum,
+            types_held,
+            statuses_held,
         };
         self.recount_shown_backlog();
         vec![cmd]
@@ -266,9 +274,7 @@ impl AppModel {
             return Vec::new();
         };
         let memory = self.board_memories.entry(project.to_owned()).or_default();
-        if let Some(statuses) = result.statuses.take() {
-            memory.statuses = Some(statuses);
-        }
+        memory.hold(std::mem::take(&mut result.reads));
         let line = result.line.clone();
         let count = memory
             .backlogs
@@ -457,35 +463,40 @@ impl AppModel {
                 BacklogLists::Kanban(held) => self.kanban_view(&load.project, held),
             },
         };
+        let bar = Some(match self.kept_backlog(load) {
+            Some(kept) => self.operable_bar(&load.project, LoadedTab::Backlog(&kept.result)),
+            None => self.disabled_bar(&load.project),
+        });
         BacklogView {
             project_key: load.project.clone(),
             board: load.shown.as_ref().map(|line| line.id),
             banner,
+            bar,
             content,
         }
     }
 
     fn kanban_view(&self, project: &str, held: &KanbanList) -> BacklogContent {
-        let rows: Vec<&IssueRow> = held.rows().collect();
-        let line = (!rows.is_empty()).then(|| {
-            let book = self
-                .memories
-                .get(project)
-                .map(|memory| &memory.statuses)
-                .or_else(|| self.board_memories.get(project)?.statuses.as_ref());
-            let names = kanban_line_names(&held.status_ids, book, &rows);
-            copy::kanban_backlog_line(rows.len(), &names)
+        let filters = &self.board_filters.filters;
+        let loaded: Vec<&IssueRow> = held.rows().collect();
+        let drawn = matching(filters, loaded.iter().copied());
+        let line = (!drawn.is_empty()).then(|| {
+            let names = kanban_line_names(&held.status_ids, self.status_book(project), &loaded);
+            copy::kanban_backlog_line(drawn.len(), &names)
         });
-        let empty = rows
+        let empty = loaded
             .is_empty()
             .then(|| copy::KANBAN_BACKLOG_EMPTY.to_owned());
+        let no_match = (filters.active() && !loaded.is_empty() && drawn.is_empty())
+            .then(|| copy::KANBAN_NO_MATCH.to_owned());
         BacklogContent::Kanban(KanbanBacklogView {
             line,
-            rows: rows
+            rows: drawn
                 .into_iter()
                 .map(|row| self.kanban_row_view(row))
                 .collect(),
             empty,
+            no_match,
             capped: held.capped,
         })
     }
@@ -524,8 +535,9 @@ impl AppModel {
         let goal = sprint.and_then(|head| head.goal.clone());
         let subtitle =
             (section.key == SectionKey::Backlog).then(|| copy::BACKLOG_SUBTITLE.to_owned());
-        let held = section.rows().count();
-        let tallied = section.counts();
+        let filters = &self.board_filters.filters;
+        let drawn = matching(filters, section.rows());
+        let tallied = category_counts(drawn.iter().copied());
         let counts = [
             (Category::ToDo, tallied[0]),
             (Category::InProgress, tallied[1]),
@@ -535,7 +547,12 @@ impl AppModel {
             category,
             count: copy::grouped(count),
         });
-        let count_text = copy::section_issue_count(held, section.capped);
+        let loaded = section.loaded();
+        let count_text = copy::issue_tally(
+            filters.active().then_some(drawn.len()),
+            loaded,
+            section.capped,
+        );
         let spoken: Vec<String> = counts
             .iter()
             .map(|held| format!("{} {}", copy::category_label(held.category), held.count))
@@ -553,15 +570,18 @@ impl AppModel {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
+        let held = section.rows().next().is_some();
+        let no_match = (expanded && filters.active() && held && drawn.is_empty())
+            .then(|| copy::SECTION_NO_MATCH.to_owned());
         let rows = if expanded {
-            section
-                .rows()
+            drawn
+                .into_iter()
                 .map(|row| self.backlog_row_view(row))
                 .collect()
         } else {
             Vec::new()
         };
-        let empty = (expanded && held == 0).then(|| match section.key {
+        let empty = (expanded && !held).then(|| match section.key {
             SectionKey::Sprint(_) => copy::sprint_section_empty(&name),
             SectionKey::Backlog => copy::BACKLOG_EMPTY.to_owned(),
         });
@@ -578,6 +598,7 @@ impl AppModel {
             expanded,
             rows,
             empty,
+            no_match,
             capped: expanded && section.capped,
             label,
         }

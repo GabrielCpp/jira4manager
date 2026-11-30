@@ -288,9 +288,9 @@ fn icebox_backlog(harness: &CoreHarness) {
 
 fn reached_from_board(fake: &FakeJira) -> CoreHarness {
     let harness = board_open(fake, "CASE");
+    fake.clear_requests();
     select_project(&harness, "CASE1");
     board_loaded(&harness);
-    fake.clear_requests();
     harness
 }
 
@@ -310,29 +310,34 @@ fn a_project_reached_from_board_names_every_column_status_and_keeps_the_names() 
     icebox_backlog(&harness);
 
     line_names(&harness, &["Backlog", "Icebox"]);
-    fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
     refresh_done(&harness);
     assert_eq!(backlog_view(&harness).banner, None);
     line_names(&harness, &["Backlog", "Icebox"]);
-    assert_eq!(count(&harness, Call::ProjectStatuses), 2);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 1);
 }
 
 #[test]
 fn a_failed_statuses_read_draws_the_backlog_with_the_names_its_rows_hold() {
     let fake = emptied_icebox();
-    let harness = reached_from_board(&fake);
-    fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
+    let harness = board_open(&fake, "CASE");
+    fake.clear_requests();
+    for _ in 0..3 {
+        fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
+    }
+    select_project(&harness, "CASE1");
+    board_loaded(&harness);
 
     icebox_backlog(&harness);
 
     assert_eq!(backlog_view(&harness).banner, None);
     line_names(&harness, &["Backlog"]);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 3);
     refresh_done(&harness);
     line_names(&harness, &["Backlog", "Icebox"]);
 }
 
 #[test]
-fn a_backlog_reads_the_statuses_only_when_its_line_needs_them() {
+fn a_backlog_reads_the_statuses_only_when_the_session_holds_none() {
     let fake = emptied_icebox();
     let harness = board_open(&fake, "CASE1");
     fake.clear_requests();
@@ -346,7 +351,7 @@ fn a_backlog_reads_the_statuses_only_when_its_line_needs_them() {
     show_backlog(&harness);
     backlog_loaded(&harness);
     line_names(&harness, &["Backlog"]);
-    assert_eq!(count(&harness, Call::ProjectStatuses), 0);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 1);
 }
 
 #[test]

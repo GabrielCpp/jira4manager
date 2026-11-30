@@ -3,12 +3,15 @@ use std::collections::HashSet;
 use jira_api::{IssueRow, IssueType, ParentType};
 
 use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey, quote};
+use crate::copy;
+use crate::snapshot::TypeChip;
 
 pub const EPIC_LEVEL: i32 = 1;
 pub const EPIC_PARENT: ParentType = ParentType {
     hierarchy_level: Some(EPIC_LEVEL),
 };
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
+const BOARD_ORDER: &str = "ORDER BY Rank ASC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
 
@@ -26,6 +29,53 @@ pub struct Selection {
     type_id: Option<String>,
     text: String,
     values: ([Vec<ValueKey>; 5], LabelMode),
+}
+
+#[must_use]
+pub fn type_chips<'a>(
+    offered: impl IntoIterator<Item = &'a IssueType>,
+    chosen: Option<&str>,
+) -> Vec<TypeChip> {
+    let all = TypeChip {
+        id: None,
+        name: copy::ALL_TYPES.to_string(),
+        letter: "A".to_string(),
+        selected: chosen.is_none(),
+    };
+    let typed = offered.into_iter().map(|kind| TypeChip {
+        id: Some(kind.id.clone()),
+        name: kind.name.clone(),
+        letter: kind
+            .name
+            .chars()
+            .next()
+            .map(|first| first.to_uppercase().collect())
+            .unwrap_or_default(),
+        selected: chosen == Some(kind.id.as_str()),
+    });
+    std::iter::once(all).chain(typed).collect()
+}
+
+#[must_use]
+pub fn status_scope(names: &[&str]) -> Option<String> {
+    let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
+    (!quoted.is_empty()).then(|| format!("status in ({})", quoted.join(", ")))
+}
+
+fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
+    let mut clauses = vec![match type_name {
+        None => "issuetype in standardIssueTypes()".to_string(),
+        Some(name) if name.contains(char::is_whitespace) || name.contains(['"', '\\']) => {
+            format!("issuetype = {}", quote(name))
+        }
+        Some(name) => format!("issuetype = {name}"),
+    }];
+    clauses.extend(values.jql_clauses());
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        clauses.push(format!("text ~ {}", quote(trimmed)));
+    }
+    clauses
 }
 
 #[must_use]
@@ -174,20 +224,23 @@ impl Filters {
         show_done: bool,
     ) -> String {
         let mut clauses = vec![format!("project = {project}")];
-        clauses.push(match type_name {
-            None => "issuetype in standardIssueTypes()".to_string(),
-            Some(name) if name.contains(char::is_whitespace) || name.contains(['"', '\\']) => {
-                format!("issuetype = {}", quote(name))
-            }
-            Some(name) => format!("issuetype = {name}"),
-        });
-        clauses.extend(values.jql_clauses());
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            clauses.push(format!("text ~ {}", quote(trimmed)));
-        }
+        clauses.extend(narrowing_clauses(type_name, values, text));
         clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
         format!("{} {ORDER}", clauses.join(" AND "))
+    }
+
+    #[must_use]
+    pub fn board_jql(
+        project: &str,
+        scope: Option<&str>,
+        type_name: Option<&str>,
+        values: &ValueFilters,
+        text: &str,
+    ) -> String {
+        let mut clauses = vec![format!("project = {project}")];
+        clauses.extend(scope.map(str::to_owned));
+        clauses.extend(narrowing_clauses(type_name, values, text));
+        format!("{} {BOARD_ORDER}", clauses.join(" AND "))
     }
 }
 
@@ -436,6 +489,62 @@ mod tests {
             );
             assert!(head.contains(done_clause(show_done)));
         }
+    }
+
+    #[test]
+    fn a_board_echo_orders_the_scope_before_the_narrowing_and_ends_by_rank() {
+        let mut values = ValueFilters::default();
+        values.tick_label("intake");
+        let scope = "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
+
+        assert_eq!(
+            Filters::board_jql("CASE", Some(scope), Some("Bug"), &values, ""),
+            "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = Bug AND labels in (\"intake\") ORDER BY Rank ASC"
+        );
+        assert_eq!(
+            Filters::board_jql(
+                "CASE1",
+                Some("status in (\"Backlog\")"),
+                None,
+                &ValueFilters::default(),
+                " say \"hi\" "
+            ),
+            "project = CASE1 AND status in (\"Backlog\") AND issuetype in standardIssueTypes() AND text ~ \"say \\\"hi\\\"\" ORDER BY Rank ASC"
+        );
+        assert_eq!(
+            Filters::board_jql("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
+            "project = CASE1 AND issuetype = Bug ORDER BY Rank ASC"
+        );
+    }
+
+    #[test]
+    fn a_status_scope_quotes_and_escapes_each_name_and_is_absent_with_none() {
+        assert_eq!(
+            status_scope(&["To Do", "Say \"go\"", "a\\b"]).as_deref(),
+            Some("status in (\"To Do\", \"Say \\\"go\\\"\", \"a\\\\b\")")
+        );
+        assert_eq!(status_scope(&[]), None);
+    }
+
+    #[test]
+    fn the_chips_lead_with_all_types_and_select_the_chosen_one() {
+        let offered = [named("1", "bug", Some(0)), named("2", "Story", Some(0))];
+
+        let chips = type_chips(&offered, Some("2"));
+
+        let shown: Vec<(&str, &str, bool)> = chips
+            .iter()
+            .map(|chip| (chip.name.as_str(), chip.letter.as_str(), chip.selected))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("All types", "A", false),
+                ("bug", "B", false),
+                ("Story", "S", true)
+            ]
+        );
+        assert!(type_chips(&offered, None)[0].selected);
     }
 
     #[test]

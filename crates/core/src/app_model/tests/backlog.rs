@@ -13,7 +13,7 @@ use crate::snapshot::{
     ViewKind,
 };
 use crate::state::backlog::{BacklogLists, BacklogResult, SectionRows, SprintHead};
-use crate::state::board::{BoardKind, BoardLine, BoardRead, ShownSprint};
+use crate::state::board::{BoardKind, BoardLine, BoardRead, ProjectReads, ShownSprint};
 use crate::test_rows::{dated_sprint, row_with};
 use crate::test_support::{backlog_of, picker_of, section_keys, sections_of, show_tab, tabs_of};
 
@@ -54,7 +54,7 @@ fn result(board: u64, backlog: Vec<IssueRow>) -> BacklogResult {
             sprint.into_section(SectionKey::Sprint(14), Some(head())),
             rows.into_section(SectionKey::Backlog, None),
         ]),
-        statuses: None,
+        reads: ProjectReads::default(),
     }
 }
 

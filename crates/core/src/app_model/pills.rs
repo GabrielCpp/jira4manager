@@ -3,14 +3,17 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, ParentRef};
 
+use super::board_filters::FilterScope;
 use super::issues::scoped_rows;
-use super::{AppModel, Cmd, Place};
+use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
 use crate::state::filters::{Filters, contains_needle, needle_of};
 use crate::state::highlight;
 use crate::state::issues::ProjectMemory;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
+
+type PillSource<'a> = (Vec<Cow<'a, IssueRow>>, Cow<'a, HashMap<String, String>>);
 
 pub(super) struct ValueOption {
     pub key: ValueKey,
@@ -301,10 +304,14 @@ fn pill_view(
     }
 }
 
-fn pills_over(rows: &[&IssueRow], memory: &ProjectMemory, filters: &Filters) -> Vec<PillView> {
+pub(super) fn pills_over(
+    rows: &[&IssueRow],
+    epics: &HashMap<String, String>,
+    filters: &Filters,
+) -> Vec<PillView> {
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, filters, rows, &memory.epics, true))
+        .map(|&pill| pill_view(pill, filters, rows, epics, true))
         .collect()
 }
 
@@ -320,7 +327,7 @@ impl AppModel {
     pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
         let rows = self.pill_rows(memory);
         let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        pills_over(&rows, memory, &self.filters)
+        pills_over(&rows, &memory.epics, &self.filters)
     }
 
     fn pill_rows<'a>(&self, memory: &'a ProjectMemory) -> Vec<Cow<'a, IssueRow>> {
@@ -339,60 +346,61 @@ impl AppModel {
         Cow::Owned(placed)
     }
 
-    fn pills_ready(&self) -> bool {
-        self.place == Place::Main && self.shown_memory().is_some()
+    fn open_scope(&self) -> Option<FilterScope> {
+        self.filter_scope()
+            .filter(|&scope| self.filters_of(scope).values.open.is_some())
     }
 
-    fn list_ready(&self) -> bool {
-        self.pills_ready() && self.filters.values.open.is_some()
+    fn pill_source(&self, scope: FilterScope) -> Option<PillSource<'_>> {
+        match scope {
+            FilterScope::Issues => {
+                let (_, memory) = self.shown_memory()?;
+                Some((self.pill_rows(memory), Cow::Borrowed(&memory.epics)))
+            }
+            FilterScope::Board => Some((self.loaded_rows()?, self.board_epics())),
+        }
     }
 
-    fn pill_key(&self, pill: Pill, token: &str) -> Option<ValueKey> {
-        let (_, memory) = self.shown_memory()?;
-        options(
-            self.pill_rows(memory).iter().map(Cow::as_ref),
-            &memory.epics,
-            &self.filters.values,
-            pill,
-        )
-        .into_iter()
-        .find(|option| option.key.token() == token)
-        .map(|option| option.key)
-    }
-
-    fn shown_tokens(&self) -> Vec<String> {
-        let (Some(pill), Some((_, memory))) = (self.filters.values.open, self.shown_memory())
-        else {
+    fn listed_options(&self, scope: FilterScope, pill: Pill) -> Vec<ValueOption> {
+        let Some((rows, epics)) = self.pill_source(scope) else {
             return Vec::new();
         };
-        let listed = options(
-            self.pill_rows(memory).iter().map(Cow::as_ref),
-            &memory.epics,
-            &self.filters.values,
+        options(
+            rows.iter().map(Cow::as_ref),
+            &epics,
+            &self.filters_of(scope).values,
             pill,
-        );
-        shown(&listed, &self.filters.values.search)
+        )
+    }
+
+    fn shown_tokens(&self, scope: FilterScope) -> Vec<String> {
+        let values = &self.filters_of(scope).values;
+        let Some(pill) = values.open else {
+            return Vec::new();
+        };
+        shown(&self.listed_options(scope, pill), &values.search)
             .iter()
             .map(|option| option.key.token())
             .collect()
     }
 
     pub(super) fn settle_pill(&mut self) {
-        let remembered = self.remembered_epic_groups();
-        let values = &mut self.filters.values;
+        let scope = self.filter_scope().unwrap_or(FilterScope::Issues);
+        let remembered = self.remembered_epic_groups(scope);
+        let values = &mut self.filters_mut(scope).values;
         values.epic_groups.extend(remembered);
-        if self.filters.values.open.is_none() {
-            self.filters.values.highlight = None;
+        if values.open.is_none() {
+            values.highlight = None;
             return;
         }
-        let tokens = self.shown_tokens();
-        let values = &mut self.filters.values;
+        let tokens = self.shown_tokens(scope);
+        let values = &mut self.filters_mut(scope).values;
         values.highlight = highlight::settle(&tokens, values.highlight.as_deref());
     }
 
-    fn remembered_epic_groups(&self) -> Vec<(String, EpicGroup)> {
+    fn remembered_epic_groups(&self, scope: FilterScope) -> Vec<(String, EpicGroup)> {
         let ticked: Vec<&str> = self
-            .filters
+            .filters_of(scope)
             .values
             .ticked(Pill::Epic)
             .iter()
@@ -401,13 +409,13 @@ impl AppModel {
                 _ => None,
             })
             .collect();
-        let Some((_, memory)) = self.shown_memory().filter(|_| !ticked.is_empty()) else {
+        if ticked.is_empty() {
             return Vec::new();
-        };
+        }
         let read = |rows: &mut dyn Iterator<Item = &IssueRow>| {
             let mut found: HashMap<String, EpicGroup> = HashMap::new();
             for row in rows {
-                if let Some(parent) = &self.with_shown_parent(row).fields.parent
+                if let Some(parent) = &row.fields.parent
                     && ticked.contains(&parent.key.as_str())
                     && let Some(group) = EpicGroup::read(parent)
                 {
@@ -416,16 +424,36 @@ impl AppModel {
             }
             found
         };
-        let mut found = read(&mut memory.open.rows().iter().chain(memory.done.rows()));
-        found.extend(read(&mut scoped_rows(memory)));
-        found.into_iter().collect()
+        match scope {
+            FilterScope::Issues => {
+                let Some((_, memory)) = self.shown_memory() else {
+                    return Vec::new();
+                };
+                let placed = |row| self.with_shown_parent(row);
+                let held: Vec<Cow<'_, IssueRow>> = memory
+                    .open
+                    .rows()
+                    .iter()
+                    .chain(memory.done.rows())
+                    .map(placed)
+                    .collect();
+                let mut found = read(&mut held.iter().map(Cow::as_ref));
+                found.extend(read(&mut self.pill_rows(memory).iter().map(Cow::as_ref)));
+                found.into_iter().collect()
+            }
+            FilterScope::Board => self.loaded_rows().map_or_else(Vec::new, |rows| {
+                read(&mut rows.iter().map(Cow::as_ref))
+                    .into_iter()
+                    .collect()
+            }),
+        }
     }
 
     pub(super) fn toggle_pill(&mut self, pill: Pill) -> Vec<Cmd> {
-        if !self.pills_ready() {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
-        }
-        let values = &mut self.filters.values;
+        };
+        let values = &mut self.filters_mut(scope).values;
         if values.open == Some(pill) {
             values.close_list();
         } else {
@@ -435,93 +463,100 @@ impl AppModel {
     }
 
     pub(super) fn toggle_value(&mut self, pill: Pill, token: &str) -> Vec<Cmd> {
-        if !self.pills_ready() {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
-        }
-        if let Some(key) = self.pill_key(pill, token) {
-            self.filters.values.toggle(pill, key);
-            if self.filters.values.open == Some(pill) {
-                self.filters.values.highlight = Some(token.to_string());
+        };
+        let found = self
+            .listed_options(scope, pill)
+            .into_iter()
+            .find(|option| option.key.token() == token)
+            .map(|option| option.key);
+        if let Some(key) = found {
+            let values = &mut self.filters_mut(scope).values;
+            values.toggle(pill, key);
+            if values.open == Some(pill) {
+                values.highlight = Some(token.to_string());
             }
         }
         Vec::new()
     }
 
     pub(super) fn set_pill_search(&mut self, text: &str) -> Vec<Cmd> {
-        if !self.list_ready() {
+        let Some(scope) = self.open_scope() else {
             return Vec::new();
-        }
-        self.filters.values.set_search(text);
+        };
+        self.filters_mut(scope).values.set_search(text);
         self.settle_pill();
         Vec::new()
     }
 
     pub(super) fn move_value_highlight(&mut self, down: bool) -> Vec<Cmd> {
-        if !self.list_ready() {
+        let Some(scope) = self.open_scope() else {
             return Vec::new();
-        }
-        let tokens = self.shown_tokens();
-        let current = self.filters.values.highlight.as_deref();
-        if let Some(token) = highlight::moved(&tokens, current, down) {
-            self.filters.values.highlight = Some(token);
+        };
+        let tokens = self.shown_tokens(scope);
+        let values = &mut self.filters_mut(scope).values;
+        if let Some(token) = highlight::moved(&tokens, values.highlight.as_deref(), down) {
+            values.highlight = Some(token);
         }
         Vec::new()
     }
 
     pub(super) fn toggle_highlighted_value(&mut self) -> Vec<Cmd> {
-        let (Some(pill), Some(token)) = (
-            self.filters.values.open.filter(|_| self.list_ready()),
-            self.filters.values.highlight.clone(),
-        ) else {
+        let Some(scope) = self.open_scope() else {
+            return Vec::new();
+        };
+        let values = &self.filters_of(scope).values;
+        let (Some(pill), Some(token)) = (values.open, values.highlight.clone()) else {
             return Vec::new();
         };
         self.toggle_value(pill, &token)
     }
 
     pub(super) fn highlight_value(&mut self, token: &str) -> Vec<Cmd> {
-        if self.list_ready() && self.shown_tokens().iter().any(|own| own == token) {
-            self.filters.values.highlight = Some(token.to_string());
+        let Some(scope) = self.open_scope() else {
+            return Vec::new();
+        };
+        if self.shown_tokens(scope).iter().any(|own| own == token) {
+            self.filters_mut(scope).values.highlight = Some(token.to_string());
         }
         Vec::new()
     }
 
     pub(super) fn close_pill(&mut self) -> Vec<Cmd> {
-        if self.list_ready() {
-            self.filters.values.close_list();
+        if let Some(scope) = self.open_scope() {
+            self.filters_mut(scope).values.close_list();
         }
         Vec::new()
     }
 
     pub(super) fn set_label_mode(&mut self, mode: LabelMode) -> Vec<Cmd> {
-        if !self.pills_ready() {
-            return Vec::new();
+        if let Some(scope) = self.filter_scope() {
+            self.filters_mut(scope).values.set_mode(mode);
         }
-        self.filters.values.set_mode(mode);
         Vec::new()
     }
 
     pub(super) fn clear_pill(&mut self, pill: Pill) -> Vec<Cmd> {
-        if !self.pills_ready() {
-            return Vec::new();
+        if let Some(scope) = self.filter_scope() {
+            self.filters_mut(scope).values.clear_pill(pill);
         }
-        self.filters.values.clear_pill(pill);
         Vec::new()
     }
 
     pub(super) fn remove_pill(&mut self, pill: Pill) -> Vec<Cmd> {
-        if !self.pills_ready() {
-            return Vec::new();
+        if let Some(scope) = self.filter_scope() {
+            let values = &mut self.filters_mut(scope).values;
+            values.clear_pill(pill);
+            values.close_list();
         }
-        self.filters.values.clear_pill(pill);
-        self.filters.values.close_list();
         Vec::new()
     }
 
     pub(super) fn tick_label(&mut self, label: &str) -> Vec<Cmd> {
-        if !self.pills_ready() {
-            return Vec::new();
+        if let Some(scope) = self.filter_scope() {
+            self.filters_mut(scope).values.tick_label(label);
         }
-        self.filters.values.tick_label(label);
         Vec::new()
     }
 }

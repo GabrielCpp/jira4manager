@@ -147,6 +147,7 @@ fn content(
             columns,
             empty,
             capped,
+            no_match: _,
         } => v_flex()
             .flex_1()
             .min_h_0()

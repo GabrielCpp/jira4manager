@@ -11,8 +11,8 @@ use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{
-    choose_type, issues_view, pick_value, row_keys, shown_rows, signed_in, signed_in_to,
-    signed_in_to_case1_with_a_triage_task, toolbar_view,
+    choose_type, core_budget, issues_view, pick_value, pill_list, row_keys, shown_rows, signed_in,
+    signed_in_to, signed_in_to_case1_with_a_triage_task, toolbar_view,
 };
 
 fn counts(fake: &FakeJira) -> Vec<usize> {
@@ -178,12 +178,7 @@ fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_the_core
     let mut shown = row_keys(&harness);
     shown.sort();
     assert_eq!(shown, expected);
-    let budget = if cfg!(debug_assertions) {
-        Duration::from_millis(400)
-    } else {
-        Duration::from_millis(100)
-    };
-    assert!(slowest < budget, "{slowest:?}");
+    assert!(slowest < core_budget(), "{slowest:?}");
 }
 
 fn pill_count(harness: &CoreHarness) -> usize {
@@ -279,22 +274,11 @@ fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
         harness.send(Intent::ClearFilters);
     }
 
-    let budget = if cfg!(debug_assertions) {
-        Duration::from_millis(400)
-    } else {
-        Duration::from_millis(100)
-    };
-    assert!(slowest < budget, "{slowest:?}");
+    assert!(slowest < core_budget(), "{slowest:?}");
 }
 
 fn list_of(harness: &CoreHarness, pill: Pill) -> j4m_core::snapshot::PillList {
-    toolbar_view(harness)
-        .filters
-        .pills
-        .into_iter()
-        .find(|view| view.pill == pill)
-        .and_then(|view| view.list)
-        .unwrap_or_else(|| panic!("the {pill:?} list is not open"))
+    pill_list(toolbar_view(harness).filters, pill)
 }
 
 #[test]
@@ -406,10 +390,5 @@ fn a_search_keystroke_on_a_thousand_issues_lands_within_the_core_budget() {
         ["No epic"]
     );
     assert_eq!(row_keys(&harness).len(), 1000);
-    let budget = if cfg!(debug_assertions) {
-        Duration::from_millis(400)
-    } else {
-        Duration::from_millis(100)
-    };
-    assert!(slowest < budget, "{slowest:?}");
+    assert!(slowest < core_budget(), "{slowest:?}");
 }

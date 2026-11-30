@@ -8,7 +8,9 @@ use crate::copy;
 use crate::snapshot::{
     BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, Screen, ViewKind,
 };
-use crate::state::board::{BoardCards, BoardKind, BoardLine, BoardResult, ShownSprint, chosen};
+use crate::state::board::{
+    BoardCards, BoardKind, BoardLine, BoardResult, ProjectReads, ShownSprint, chosen,
+};
 use crate::state::issues::IssueList;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
@@ -61,6 +63,7 @@ pub(super) fn held_cards(
         capped: false,
         sprint,
         left: BTreeSet::new(),
+        reads: ProjectReads::default(),
     }))
 }
 
@@ -76,6 +79,7 @@ pub(super) fn empty_columns(line: String) -> BoardContent {
             .collect(),
         empty: Some(line),
         capped: false,
+        no_match: None,
     }
 }
 
@@ -523,6 +527,13 @@ fn the_board_line_shows_from_the_list_answer_and_stays_over_a_failed_first_load(
 
 #[test]
 fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
+    let shown = |model: &AppModel| {
+        let mut page = board(model);
+        if let Some(bar) = &mut page.bar {
+            bar.filters.text_revision = 0;
+        }
+        (page, header_line(model))
+    };
     let kinds = || {
         [
             cards(1, &["A-1"]),
@@ -536,18 +547,18 @@ fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
             let mut fresh = model();
             let generation = show_board(&mut fresh);
             loaded(&mut fresh, "A", generation, Ok(after.clone()));
-            let wanted = (board(&fresh), header_line(&fresh));
+            let wanted = shown(&fresh);
             let (mut model, first) = model_in(In::Loading);
             loaded(&mut model, "A", first, Ok(before.clone()));
             let generation = load_of(&refresh(&mut model)).1;
 
             loaded(&mut model, "A", generation, Ok(after.clone()));
 
-            assert_eq!((board(&model), header_line(&model)), wanted, "{before:?}");
+            assert_eq!(shown(&model), wanted, "{before:?}");
             assert_eq!(sync(&model), Some(Indicator::Updated));
             show(&mut model, ViewKind::Issues);
             show(&mut model, ViewKind::Board);
-            assert_eq!((board(&model), header_line(&model)), wanted, "{before:?}");
+            assert_eq!(shown(&model), wanted, "{before:?}");
         }
     }
 }

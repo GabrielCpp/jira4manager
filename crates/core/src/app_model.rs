@@ -22,6 +22,7 @@ use crate::state::backlog::BacklogResult;
 use crate::state::board::{
     BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
 };
+use crate::state::board_filters::BoardFilters;
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -730,6 +731,9 @@ pub enum Cmd {
         project: String,
         generation: u64,
         read: BoardRead,
+        project_id: Option<String>,
+        types_held: bool,
+        statuses_held: bool,
     },
     LoadBacklog {
         epoch: u64,
@@ -737,6 +741,8 @@ pub enum Cmd {
         generation: u64,
         read: BoardRead,
         scrum: bool,
+        project_id: Option<String>,
+        types_held: bool,
         statuses_held: bool,
     },
     LoadDoneEpics {
@@ -897,6 +903,7 @@ pub struct AppModel {
     nav: Option<Navigation>,
     left: LeftSaves,
     filters: Filters,
+    board_filters: BoardFilters,
     changes: InFlight<Change>,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
@@ -957,6 +964,7 @@ impl AppModel {
             nav: None,
             left: LeftSaves::default(),
             filters: Filters::default(),
+            board_filters: BoardFilters::default(),
             changes: InFlight::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
@@ -990,11 +998,13 @@ impl AppModel {
         if selection != self.filters.selection() {
             self.filters.pinned.clear();
         }
+        self.settle_board_filters();
         self.retain_highlight();
         self.drop_hidden_epic_selection(epic_in_sight.as_deref());
         self.close_unoffered_sprint_picker();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
+            self.board_filters.filters.values.close_list();
             cmds.push(Cmd::StopIssues);
         }
         cmds
@@ -1213,6 +1223,7 @@ impl AppModel {
         self.issues = None;
         self.memories.clear();
         self.filters.reset();
+        self.board_filters = BoardFilters::default();
         self.pane = None;
         self.create = None;
         self.last_created = None;
@@ -2155,6 +2166,15 @@ impl AppModel {
         }
     }
 
+    fn reads_held(&self, project: &str) -> (bool, bool) {
+        let issues = self.memories.get(project);
+        let board = self.board_memories.get(project);
+        let types = issues.is_some_and(|memory| memory.types.is_some())
+            || board.is_some_and(|memory| memory.types.is_some());
+        let statuses = issues.is_some() || board.is_some_and(|memory| memory.statuses.is_some());
+        (types, statuses)
+    }
+
     fn project_id(&self, key: &str) -> Option<String> {
         match &self.projects {
             ProjectsState::Loaded(list) => list
@@ -2320,6 +2340,7 @@ impl AppModel {
 mod attach;
 mod backlog;
 mod board;
+mod board_filters;
 mod content;
 mod create;
 mod create_fields;

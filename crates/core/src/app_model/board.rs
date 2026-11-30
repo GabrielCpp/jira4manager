@@ -1,5 +1,6 @@
 use jira_api::{IssueRow, JiraError};
 
+use super::board_filters::{LoadedTab, is_epic_parent, matching};
 use super::issues::assignee_of;
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
@@ -12,7 +13,6 @@ use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, BoardState,
     Configured, ShownSprint, chosen, landing,
 };
-use crate::state::filters::EPIC_LEVEL;
 use crate::state::highlight;
 use crate::state::issues::RowPatch;
 use crate::state::navigation::Start;
@@ -106,12 +106,21 @@ impl AppModel {
         load.pending_list = None;
         load.sprint = None;
         load.unlisted = false;
-        vec![Cmd::LoadBoard {
+        let project = load.project.clone();
+        vec![self.load_board_cmd(project, generation, BoardRead::Full { choice })]
+    }
+
+    fn load_board_cmd(&self, project: String, generation: u64, read: BoardRead) -> Cmd {
+        let (types_held, statuses_held) = self.reads_held(&project);
+        Cmd::LoadBoard {
             epoch: self.epoch,
-            project: load.project.clone(),
+            project_id: self.project_id(&project),
+            project,
             generation,
-            read: BoardRead::Full { choice },
-        }]
+            read,
+            types_held,
+            statuses_held,
+        }
     }
 
     fn retry_board(&mut self) -> Vec<Cmd> {
@@ -233,12 +242,8 @@ impl AppModel {
         load.sprint = None;
         load.unlisted = false;
         load.loads.insert(line.id, generation);
-        vec![Cmd::LoadBoard {
-            epoch: self.epoch,
-            project: load.project.clone(),
-            generation,
-            read: BoardRead::Board(line),
-        }]
+        let project = load.project.clone();
+        vec![self.load_board_cmd(project, generation, BoardRead::Board(line))]
     }
 
     pub(super) fn board_answered(&mut self, answer: Msg) -> Vec<Cmd> {
@@ -389,6 +394,7 @@ impl AppModel {
             if let (Some(board), Ok(mut result)) = (board, result) {
                 self.replay_kept(&mut result, asked);
                 let memory = self.board_memories.entry(project).or_default();
+                memory.hold(result.take_reads());
                 memory.kept.insert(board, result);
             }
             Vec::new()
@@ -421,6 +427,7 @@ impl AppModel {
                         load.settle_picker(&listed);
                         memory.list = Some(listed);
                     }
+                    memory.hold(result.take_reads());
                     memory.kept.insert(board, result);
                 } else {
                     load.picker = None;
@@ -468,7 +475,7 @@ impl AppModel {
         }
     }
 
-    fn drawn_cards(&self) -> Option<&BoardCards> {
+    pub(super) fn drawn_cards(&self) -> Option<&BoardCards> {
         if self.on_backlog() {
             return None;
         }
@@ -521,14 +528,7 @@ impl AppModel {
             .into_owned()
             .fields
             .parent
-            .filter(|parent| {
-                let level = parent
-                    .fields
-                    .as_ref()
-                    .and_then(|fields| fields.issuetype.as_ref())
-                    .and_then(|kind| kind.hierarchy_level);
-                level == Some(EPIC_LEVEL)
-            })
+            .filter(is_epic_parent)
     }
 
     pub(super) fn board_indicator(&self) -> Option<Indicator> {
@@ -622,35 +622,57 @@ impl AppModel {
             (_, Some(BoardResult::NoSprint(_))) => BoardContent::NoSprint,
             (_, Some(BoardResult::Cards(cards))) => self.columns_view(cards),
         };
+        let bar = match &content {
+            BoardContent::NoBoard | BoardContent::NoSprint => None,
+            BoardContent::Loading | BoardContent::Failed(_) => {
+                Some(self.disabled_bar(&load.project))
+            }
+            BoardContent::Columns { .. } => match self.kept_board(load) {
+                Some(BoardResult::Cards(cards)) => {
+                    Some(self.operable_bar(&load.project, LoadedTab::Board(cards)))
+                }
+                Some(BoardResult::NoBoard | BoardResult::NoSprint(_)) | None => None,
+            },
+        };
         BoardView {
             project_key: load.project.clone(),
             board: load.shown.as_ref().map(|line| line.id),
             banner,
+            bar,
             content,
         }
     }
 
     fn columns_view(&self, held: &BoardCards) -> BoardContent {
+        let filters = &self.board_filters.filters;
+        let active = filters.active();
+        let mut loaded = 0;
+        let mut matched = 0;
         let columns: Vec<ColumnView> = held
             .columns()
             .into_iter()
-            .map(|(column, rows)| ColumnView {
-                name: column.name.clone(),
-                count: copy::grouped(rows.len()),
-                cards: rows.into_iter().map(|row| self.card_view(row)).collect(),
+            .map(|(column, rows)| {
+                let drawn = matching(filters, rows.iter().copied());
+                loaded += rows.len();
+                matched += drawn.len();
+                ColumnView {
+                    name: column.name.clone(),
+                    count: copy::column_tally(active.then_some(drawn.len()), rows.len()),
+                    cards: drawn.into_iter().map(|row| self.card_view(row)).collect(),
+                }
             })
             .collect();
-        let empty = columns
-            .iter()
-            .all(|column| column.cards.is_empty())
-            .then(|| {
-                held.sprint.as_ref().map_or_else(
-                    || copy::BOARD_EMPTY.to_owned(),
-                    |sprint| copy::sprint_empty(&sprint.name),
-                )
-            });
+        let empty = (loaded == 0).then(|| {
+            held.sprint.as_ref().map_or_else(
+                || copy::BOARD_EMPTY.to_owned(),
+                |sprint| copy::sprint_empty(&sprint.name),
+            )
+        });
+        let no_match =
+            (active && loaded > 0 && matched == 0).then(|| copy::BOARD_NO_MATCH.to_owned());
         BoardContent::Columns {
             empty,
+            no_match,
             capped: held.capped,
             columns,
         }

@@ -1,6 +1,7 @@
 pub mod attach;
 pub mod backlog;
 pub mod board;
+pub mod board_filters;
 pub mod content;
 pub mod create;
 pub mod detail;

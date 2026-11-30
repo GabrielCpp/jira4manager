@@ -555,7 +555,14 @@ pub struct BoardPage<C> {
     pub project_key: String,
     pub board: Option<u64>,
     pub banner: Option<String>,
+    pub bar: Option<BoardBarView>,
     pub content: C,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardBarView {
+    pub filters: FilterBarView,
+    pub count: Option<String>,
 }
 
 pub type BoardView = BoardPage<BoardContent>;
@@ -577,6 +584,7 @@ pub enum BoardContent {
     Columns {
         columns: Vec<ColumnView>,
         empty: Option<String>,
+        no_match: Option<String>,
         capped: bool,
     },
 }
@@ -613,6 +621,7 @@ pub struct KanbanBacklogView {
     pub line: Option<String>,
     pub rows: Vec<RowView>,
     pub empty: Option<String>,
+    pub no_match: Option<String>,
     pub capped: bool,
 }
 
@@ -630,6 +639,7 @@ pub struct SectionView {
     pub expanded: bool,
     pub rows: Vec<RowView>,
     pub empty: Option<String>,
+    pub no_match: Option<String>,
     pub capped: bool,
     pub label: String,
 }

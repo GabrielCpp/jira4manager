@@ -2,14 +2,15 @@ use std::collections::HashSet;
 
 use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
 
+use super::board_filters::FilterScope;
 use super::pills::{epic_summary, idle_pills};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
     ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
-    IssuesView, RowView, ToggleView, ToolbarView, TypeChip, ViewKind,
+    IssuesView, RowView, ToggleView, ToolbarView, ViewKind,
 };
-use crate::state::filters::Filters;
+use crate::state::filters::{Filters, type_chips};
 use crate::state::groups::{Group, StatusBook, group, shown_keys};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
@@ -25,6 +26,7 @@ impl AppModel {
         self.leave_board();
         self.current = Some(key.to_string());
         self.filters.reset();
+        self.board_filters.reset();
         cmds.extend(self.open_view(key));
         cmds
     }
@@ -352,8 +354,13 @@ impl AppModel {
     }
 
     pub(super) fn choose_type(&mut self, id: Option<String>) -> Vec<Cmd> {
-        if self.place != Place::Main {
-            return Vec::new();
+        match self.filter_scope() {
+            Some(FilterScope::Issues) => {}
+            Some(FilterScope::Board) => {
+                self.choose_board_type(id.as_deref());
+                return Vec::new();
+            }
+            None => return Vec::new(),
         }
         let Some((_, memory)) = self.shown_memory() else {
             return Vec::new();
@@ -372,19 +379,20 @@ impl AppModel {
     }
 
     pub(super) fn set_filter_text(&mut self, text: &str) -> Vec<Cmd> {
-        if self.place != Place::Main || self.shown_memory().is_none() {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
-        }
-        self.filters.text = text.replace(['\r', '\n'], " ");
+        };
+        self.filters_mut(scope).text = text.replace(['\r', '\n'], " ");
         self.retain_highlight();
         Vec::new()
     }
 
     pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
-        if self.place != Place::Main || self.shown_memory().is_none() {
-            return Vec::new();
+        match self.filter_scope() {
+            Some(FilterScope::Issues) => self.filters.reset(),
+            Some(FilterScope::Board) => self.board_filters.reset(),
+            None => return Vec::new(),
         }
-        self.filters.reset();
         self.retain_highlight();
         Vec::new()
     }
@@ -876,7 +884,7 @@ impl AppModel {
 
     fn idle_filter_bar(&self) -> FilterBarView {
         FilterBarView {
-            types: vec![all_types_chip(self.filters.type_id.is_none())],
+            types: type_chips([], self.filters.type_id.as_deref()),
             text: self.filters.text.clone(),
             text_revision: self.filters.revision,
             clear: self
@@ -892,21 +900,7 @@ impl AppModel {
     fn filter_bar(&self, memory: &ProjectMemory) -> FilterBarView {
         let chosen = self.filters.type_id.as_deref();
         let offered = memory.types.as_deref().unwrap_or_default();
-        let types = std::iter::once(all_types_chip(chosen.is_none()))
-            .chain(offered.iter().map(|kind| {
-                TypeChip {
-                    id: Some(kind.id.clone()),
-                    name: kind.name.clone(),
-                    letter: kind
-                        .name
-                        .chars()
-                        .next()
-                        .map(|first| first.to_uppercase().collect())
-                        .unwrap_or_default(),
-                    selected: chosen == Some(kind.id.as_str()),
-                }
-            }))
-            .collect();
+        let types = type_chips(offered, chosen);
         let type_name = chosen.and_then(|id| {
             offered
                 .iter()
@@ -1027,15 +1021,6 @@ pub(super) fn assignee_of(row: &IssueRow) -> Option<String> {
         .assignee
         .as_ref()
         .map(|assignee| assignee.display_name.clone())
-}
-
-fn all_types_chip(selected: bool) -> TypeChip {
-    TypeChip {
-        id: None,
-        name: copy::ALL_TYPES.to_string(),
-        letter: "A".to_string(),
-        selected,
-    }
 }
 
 pub(super) fn scoped_rows(memory: &ProjectMemory) -> impl Iterator<Item = &IssueRow> {

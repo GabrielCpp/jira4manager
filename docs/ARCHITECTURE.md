@@ -391,7 +391,7 @@ A section stops at 1,000 kept rows and reads as capped only when a further row w
 `Msg::BacklogLoaded` carries every section or the error, so no partial backlog is drawn.
 `BoardMemory` keeps one backlog result per board and the collapsed sections per board for the session.
 A scrum tab's count is the row count of the last drawn Backlog section.
-A kanban tab's count is the number of rows drawn, in plain digits.
+A kanban tab's count is the number of loaded rows the column holds, in plain digits.
 
 A kanban load reads the board configuration, after the board list on a full load, then every page of `GET /rest/software/1.0/board/{id}/backlog` with the row fields, `maxResults=100` and no `jql`.
 A 400 on the first page switches to the fallback, and the refused list is not read again.
@@ -400,14 +400,26 @@ The fallback reads `GET /rest/api/3/filter/{filterId}` and pages `POST /rest/api
 Any other failure, and a later 400, fails the load.
 Each read repeats on a 429 up to four attempts, with a growing wait.
 A Backlog column with no status sends no list, filter or search read and shows the empty message.
-`Cmd::LoadBacklog` carries `statuses_held`, true when the Issues view holds the project's statuses.
-Without them, a column with two or more statuses adds `GET /rest/api/3/project/{key}/statuses`, run beside the issue reads.
-A failed statuses read leaves the load as it is.
+`Cmd::LoadBoard` and `Cmd::LoadBacklog` carry `types_held` and `statuses_held`, true when the Issues memory or `BoardMemory` holds the list.
+A load that draws the filter bar reads the creatable types it lacks.
+A kanban load whose columns hold a status reads `GET /rest/api/3/project/{key}/statuses` when it lacks them, a column of one status included.
+Both reads run beside the issue reads and return in `ProjectReads`, which `BoardMemory::hold` keeps.
+A 401 on either fails the load, and any other failure leaves the list unheld and the load as it is.
 The line names a status from the Issues statuses, else from `BoardMemory::statuses`, else from a drawn row.
 `KanbanRows` keeps the rows of the column's statuses, drops epics and sub-tasks on a `simple` board, and stops at 1,000.
 `KanbanList::rows` hides a row whose confirmed status leaves the column and restores it at its rank place.
 A confirmed Sprint write names the open sprints alone, and each kept section hides or restores the key.
 `BoardTab` and the section list state live in the core, and the app sends `BoardIntent::ShowTab` and `BoardIntent::ToggleSection`.
+
+The Board and Backlog tabs share one `BoardFilters` per project and board, apart from the Issues filters.
+Another project, another board or a sign-out resets it, and a relaunch starts without it.
+The filter intents act on the set of the view in sight, which `AppModel::filter_scope` names.
+No filter action sends a request.
+A tab draws its bar disabled while it loads or after its load fails, and no bar with no board or no active sprint.
+Filters, counts and pill values read the confirmed row values, so a pending or refused write never hides a card or a row.
+A parent that is not at the epic level counts as no epic.
+A capped list counts as 1,000 loaded issues and keeps its `+` under a filter.
+The count tooltip's scope is `sprint = <id>` on a scrum Board, the open sprints and the open backlog on a scrum Backlog, and the column status names on kanban.
 
 ## Epic type discovery
 

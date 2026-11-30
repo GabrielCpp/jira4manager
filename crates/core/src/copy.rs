@@ -89,6 +89,11 @@ pub const BOARD: &str = "Board";
 pub const BOARD_FAILED: &str = "The board could not be loaded";
 pub const BOARD_EMPTY: &str = "No issue is in a board column yet";
 pub const BOARD_CAPPED: &str = "This board shows the first 1,000 issues.";
+pub const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
+pub const SECTION_NO_MATCH: &str = "No issue here matches the filters.";
+pub const KANBAN_NO_MATCH: &str = "No backlog issue matches the filters.";
+pub const SCRUM_BACKLOG_SCOPE: &str =
+    "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
 pub const NO_SPRINT: &str = "No sprint is active on this board.";
 pub const NO_BOARD: &str = "This project has no board.";
 pub const BOARD_LOADING: &str = "Loading the board";
@@ -375,12 +380,26 @@ pub fn sprint_section_empty(sprint: &str) -> String {
 }
 
 #[must_use]
-pub fn section_issue_count(rows: usize, capped: bool) -> String {
-    let count = backlog_tab_count(rows, capped);
-    if count == "1" {
-        format!("{count} issue")
-    } else {
-        format!("{count} issues")
+pub fn issue_tally(matched: Option<usize>, loaded: usize, capped: bool) -> String {
+    if loaded == 0 {
+        return "0 issues".to_owned();
+    }
+    let mut total = grouped(loaded);
+    if capped {
+        total.push('+');
+    }
+    let noun = if total == "1" { "issue" } else { "issues" };
+    match matched {
+        Some(matched) => format!("{} of {total} {noun}", grouped(matched)),
+        None => format!("{total} {noun}"),
+    }
+}
+
+#[must_use]
+pub fn column_tally(matched: Option<usize>, loaded: usize) -> String {
+    match matched {
+        Some(matched) if loaded > 0 => format!("{} of {}", grouped(matched), grouped(loaded)),
+        _ => grouped(loaded),
     }
 }
 
@@ -1270,16 +1289,58 @@ mod tests {
     }
 
     #[test]
-    fn a_section_counts_one_issue_many_with_a_comma_and_a_capped_list_as_more() {
-        for (rows, capped, count, tab) in [
-            (0, false, "0 issues", "0"),
-            (1, false, "1 issue", "1"),
-            (2, false, "2 issues", "2"),
-            (1_000, false, "1,000 issues", "1,000"),
-            (1_000, true, "1,000+ issues", "1,000+"),
-            (999, true, "1,000+ issues", "1,000+"),
+    fn a_tally_counts_one_issue_many_with_a_comma_and_a_capped_list_as_more() {
+        for (rows, capped, count) in [
+            (0, false, "0 issues"),
+            (1, false, "1 issue"),
+            (2, false, "2 issues"),
+            (1_000, false, "1,000 issues"),
+            (1_000, true, "1,000+ issues"),
+            (1_150, true, "1,150+ issues"),
         ] {
-            assert_eq!(super::section_issue_count(rows, capped), count);
+            assert_eq!(super::issue_tally(None, rows, capped), count);
+        }
+    }
+
+    #[test]
+    fn a_filtered_tally_reads_n_of_m_with_the_noun_of_m_and_nothing_of_nothing() {
+        for (matched, loaded, capped, count) in [
+            (1, 1, false, "1 of 1 issue"),
+            (0, 1, false, "0 of 1 issue"),
+            (3, 8, false, "3 of 8 issues"),
+            (100, 1_000, false, "100 of 1,000 issues"),
+            (100, 1_000, true, "100 of 1,000+ issues"),
+            (1_005, 1_150, true, "1,005 of 1,150+ issues"),
+            (0, 0, false, "0 issues"),
+        ] {
+            assert_eq!(super::issue_tally(Some(matched), loaded, capped), count);
+        }
+    }
+
+    #[test]
+    fn a_column_tally_has_no_noun_and_no_plus_and_an_unloaded_column_reads_nought() {
+        for (matched, loaded, count) in [
+            (None, 0, "0"),
+            (Some(0), 0, "0"),
+            (None, 1_000, "1,000"),
+            (Some(100), 1_000, "100 of 1,000"),
+            (Some(0), 3, "0 of 3"),
+            (Some(1), 1, "1 of 1"),
+        ] {
+            assert_eq!(super::column_tally(matched, loaded), count);
+        }
+    }
+
+    #[test]
+    fn the_tab_count_is_capped_by_its_flag_and_never_by_a_filter() {
+        for (rows, capped, tab) in [
+            (0, false, "0"),
+            (1, false, "1"),
+            (2, false, "2"),
+            (1_000, false, "1,000"),
+            (1_000, true, "1,000+"),
+            (999, true, "1,000+"),
+        ] {
             assert_eq!(super::backlog_tab_count(rows, capped), tab);
         }
         assert_eq!(super::backlog_tab_label(None), "Backlog");

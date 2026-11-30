@@ -4,9 +4,9 @@ use jira_api::{IssueRow, Sprint};
 
 use crate::copy;
 use crate::snapshot::SectionKey;
-use crate::state::board::{BoardKind, BoardLine, BoardState, ShownSprint};
+use crate::state::board::{BoardKind, BoardLine, BoardState, ProjectReads, ShownSprint};
 use crate::state::filters::is_standard;
-use crate::state::groups::{Category, StatusBook};
+use crate::state::groups::Category;
 use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue};
 use crate::state::when::{Zone, instant_day_text};
 
@@ -177,6 +177,15 @@ impl KanbanList {
             .filter(|row| self.status_ids.contains(&row.fields.status.id))
     }
 
+    #[must_use]
+    pub fn loaded(&self) -> usize {
+        if self.capped {
+            ISSUE_CAP
+        } else {
+            self.rows().count()
+        }
+    }
+
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         self.list.set_saved(key, patch);
     }
@@ -190,6 +199,20 @@ impl From<KanbanRows> for KanbanList {
             capped: gathered.rows.capped,
         }
     }
+}
+
+#[must_use]
+pub fn category_counts<'a>(rows: impl Iterator<Item = &'a IssueRow>) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for row in rows {
+        let at = match Category::of(&row.fields.status) {
+            Category::ToDo | Category::Unknown => 0,
+            Category::InProgress => 1,
+            Category::Done => 2,
+        };
+        counts[at] += 1;
+    }
+    counts
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,17 +245,12 @@ impl Section {
     }
 
     #[must_use]
-    pub fn counts(&self) -> [usize; 3] {
-        let mut counts = [0; 3];
-        for row in self.rows() {
-            let at = match Category::of(&row.fields.status) {
-                Category::ToDo | Category::Unknown => 0,
-                Category::InProgress => 1,
-                Category::Done => 2,
-            };
-            counts[at] += 1;
+    pub fn loaded(&self) -> usize {
+        if self.capped {
+            ISSUE_CAP
+        } else {
+            self.rows().count()
         }
-        counts
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
@@ -264,7 +282,7 @@ pub struct BacklogResult {
     pub line: BoardLine,
     pub active: Option<ShownSprint>,
     pub lists: BacklogLists,
-    pub statuses: Option<StatusBook>,
+    pub reads: ProjectReads,
 }
 
 impl BacklogResult {
@@ -572,7 +590,7 @@ mod tests {
             ],
         );
 
-        assert_eq!(held.counts(), [3, 1, 1]);
+        assert_eq!(category_counts(held.rows()), [3, 1, 1]);
     }
 
     fn finished() -> RowPatch {
@@ -603,7 +621,7 @@ mod tests {
             }),
             active: None,
             lists: BacklogLists::Sections(sections),
-            statuses: None,
+            reads: ProjectReads::default(),
         }
     }
 
@@ -629,7 +647,7 @@ mod tests {
         held.set_saved("A-2", &finished());
 
         assert_eq!(drawn(&held), [vec!["A-1"], vec!["A-3"]]);
-        assert_eq!(sections(&held)[0].counts(), [0, 0, 1]);
+        assert_eq!(category_counts(sections(&held)[0].rows()), [0, 0, 1]);
         assert_eq!(held.tab_count(), "1");
     }
 

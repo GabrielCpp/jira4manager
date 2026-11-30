@@ -10,9 +10,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    BacklogContent, BoardContent, BoardIntent, BoardTab, GroupView, Indicator, IssuesState,
-    IssuesView, MainView, PaneBody, PaneView, PickerView, Pill, ProjectsView, PropertiesView,
-    RowView, Screen, SignInView, ToolbarView,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, FilterBarView, GroupView, Indicator,
+    IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, Pill, PillList,
+    ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_view,
@@ -132,29 +132,49 @@ pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
     issues_view(harness).toolbar
 }
 
-pub fn choose_type(harness: &CoreHarness, name: &str) {
-    let id = toolbar_view(harness)
-        .filters
+pub fn type_id(filters: FilterBarView, name: &str) -> Option<String> {
+    filters
         .types
         .into_iter()
         .find(|chip| chip.name == name)
         .unwrap_or_else(|| panic!("expected a chip named {name}"))
-        .id;
+        .id
+}
+
+pub fn pill_list(filters: FilterBarView, pill: Pill) -> PillList {
+    filters
+        .pills
+        .into_iter()
+        .find(|view| view.pill == pill)
+        .and_then(|view| view.list)
+        .unwrap_or_else(|| panic!("the {pill:?} list is not open"))
+}
+
+pub fn value_token(list: PillList, text: &str) -> String {
+    list.values
+        .into_iter()
+        .find(|value| value.text == text)
+        .unwrap_or_else(|| panic!("no value {text:?} in the list"))
+        .token
+}
+
+pub fn choose_type(harness: &CoreHarness, name: &str) {
+    let id = type_id(toolbar_view(harness).filters, name);
     harness.send(Intent::ChooseType { id });
 }
 
 pub fn pick_value(harness: &CoreHarness, pill: Pill, text: &str) {
     harness.send(Intent::TogglePill { pill });
-    let token = toolbar_view(harness)
-        .filters
-        .pills
-        .into_iter()
-        .find(|view| view.pill == pill)
-        .and_then(|view| view.list)
-        .and_then(|list| list.values.into_iter().find(|value| value.text == text))
-        .unwrap_or_else(|| panic!("no value {text:?} in the {pill:?} list"))
-        .token;
+    let token = value_token(pill_list(toolbar_view(harness).filters, pill), text);
     harness.send(Intent::ToggleValue { pill, token });
+}
+
+pub fn core_budget() -> Duration {
+    if cfg!(debug_assertions) {
+        Duration::from_millis(400)
+    } else {
+        Duration::from_millis(100)
+    }
 }
 
 pub fn group_names(harness: &CoreHarness) -> Vec<String> {
