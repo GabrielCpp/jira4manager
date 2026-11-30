@@ -6,8 +6,8 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Pixels, Render, Role, Styled as _,
-    Subscription, WeakEntity, Window, canvas, deferred, div, px,
+    IntoElement, ListState, ParentElement as _, Pixels, Render, Role, Styled as _, Subscription,
+    WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -198,7 +198,7 @@ impl Shell {
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
-            rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
+            rows: windowed::list(),
             highlighted: None,
             reveal_due: false,
             epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),

@@ -1,4 +1,4 @@
-use gpui::{Context, FocusHandle, ListAlignment, ListState, Pixels, Window, point, px};
+use gpui::{Context, FocusHandle, ListState, Pixels, Window, point, px};
 use j4m_core::snapshot::{CreateReturn, MainView, ViewKind};
 
 use crate::a11y;
@@ -6,7 +6,7 @@ use crate::views::child_row::ChildRowFocus;
 use crate::views::description::Reveal;
 use crate::views::header::MENU_ID;
 use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
-use crate::views::{epics_list, issues_list, sidebar};
+use crate::views::{epics_list, sidebar, windowed};
 
 const NARROW_MAX: f32 = 860.;
 const LINE_STEP: f32 = 40.;
@@ -85,7 +85,7 @@ impl EpicsScreen {
     #[must_use]
     pub fn new(pane_focus: FocusHandle, main_focus: FocusHandle) -> Self {
         Self {
-            rows: ListState::new(0, ListAlignment::Top, issues_list::OVERDRAW),
+            rows: windowed::list(),
             pane_focus,
             main_focus,
             reveal: Reveal::default(),
