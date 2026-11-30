@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{App, FocusHandle, Role, Window, WindowId};
@@ -63,6 +64,7 @@ impl Node {
 struct Frame {
     nodes: Vec<Node>,
     at: HashMap<String, usize>,
+    items: HashMap<String, Range<usize>>,
 }
 
 impl Frame {
@@ -74,6 +76,22 @@ impl Frame {
             node.id
         );
         self.nodes.push(node);
+    }
+
+    fn forget(&mut self, item: &str) {
+        let Some(gone) = self.items.remove(item) else {
+            return;
+        };
+        self.nodes.drain(gone.clone());
+        self.at.clear();
+        for (at, node) in self.nodes.iter().enumerate() {
+            self.at.entry(node.id.clone()).or_insert(at);
+        }
+        for held in self.items.values_mut() {
+            if held.start >= gone.end {
+                *held = held.start - gone.len()..held.end - gone.len();
+            }
+        }
     }
 
     fn get(&self, id: &str) -> Option<&Node> {
@@ -115,6 +133,28 @@ pub fn register(mut node: Node) {
     });
 }
 
+fn in_frame<T>(run: impl FnOnce(&mut Frame) -> T) -> Option<T> {
+    STATE.with_borrow_mut(|state| {
+        let window = state.current?;
+        Some(run(state.frames.entry(window).or_default()))
+    })
+}
+
+pub fn item<T>(key: &str, draw: impl FnOnce() -> T) -> T {
+    let start = in_frame(|frame| {
+        frame.forget(key);
+        frame.nodes.len()
+    });
+    let drawn = draw();
+    if let Some(start) = start {
+        in_frame(|frame| {
+            let held = start..frame.nodes.len();
+            frame.items.insert(key.to_owned(), held);
+        });
+    }
+    drawn
+}
+
 pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
     STATE.with_borrow_mut(|state| {
         let Some(window) = state.current else {
@@ -153,6 +193,22 @@ pub fn drawn(id: &str, window: &Window) -> bool {
             .frames
             .get(&window)
             .is_some_and(|frame| frame.get(id).is_some())
+    })
+}
+
+#[must_use]
+pub fn tab_stops(window: &Window, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    let id = window.window_handle().window_id();
+    STATE.with_borrow(|state| {
+        state.frames.get(&id).map_or_else(Vec::new, |frame| {
+            frame
+                .nodes
+                .iter()
+                .filter(|node| !node.disabled && wanted(&node.id))
+                .filter(|node| node.focus.as_ref().is_some_and(|focus| focus.tab_stop))
+                .map(|node| node.id.clone())
+                .collect()
+        })
     })
 }
 

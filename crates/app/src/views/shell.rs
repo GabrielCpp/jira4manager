@@ -20,10 +20,10 @@ use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
-use crate::views::backlog::{self, BacklogScroll};
-use crate::views::board::BoardScroll;
+use crate::views::backlog;
 use crate::views::board_bar::BarControls;
 use crate::views::board_picker::{self, PickerControls};
+use crate::views::body_walk::{self, Bodies, Way};
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::{CountControls, CountTip, HoverFn};
 use crate::views::create_dialog::{self, DialogControls};
@@ -98,8 +98,7 @@ pub struct Shell {
     highlighted: Option<String>,
     reveal_due: bool,
     epics: EpicsScreen,
-    board: BoardScroll,
-    backlog: BacklogScroll,
+    bodies: Bodies,
     pane_focus: PaneFocus,
     _subscriptions: Vec<Subscription>,
 }
@@ -203,8 +202,7 @@ impl Shell {
             highlighted: None,
             reveal_due: false,
             epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),
-            board: BoardScroll::default(),
-            backlog: BacklogScroll::default(),
+            bodies: Bodies::default(),
             pane_focus: PaneFocus::default(),
             _subscriptions: subscriptions,
         };
@@ -740,12 +738,6 @@ impl Shell {
             || self.list_focus.is_focused(window)
     }
 
-    fn leave_filter_box(&self, cx: &mut Context<Self>) {
-        self.board.to_top();
-        self.backlog.to_top();
-        cx.notify();
-    }
-
     fn picker(&self) -> Option<&BoardPickerView> {
         main_of(&self.snapshot)?
             .header
@@ -860,20 +852,26 @@ impl Shell {
     }
 
     fn reveal_focused_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.follow_held(a11y::focused_id(window)) {
+        if let Some(main) = main_of(&self.snapshot) {
+            self.bodies.finish(main, window, cx);
+        }
+        if self.follow_held(a11y::focused_id(window), window.last_input_was_keyboard()) {
             cx.notify();
         }
     }
 
-    fn follow_held(&mut self, focused: Option<String>) -> bool {
+    fn tab(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        let main = main_of(&self.snapshot);
+        if !main.is_some_and(|main| self.bodies.tab(main, way, window, cx)) {
+            cx.propagate();
+        }
+    }
+
+    fn follow_held(&mut self, focused: Option<String>, keyed: bool) -> bool {
         let Some(main) = main_of(&self.snapshot) else {
             return false;
         };
-        match (&main.board, &main.backlog) {
-            (Some(board), _) => self.board.reveal(board, focused),
-            (None, Some(backlog)) => self.backlog.reveal(backlog, focused),
-            (None, None) => false,
-        }
+        self.bodies.reveal(main, focused, keyed)
     }
 
     fn create_list_field(&self) -> Option<&str> {
@@ -965,11 +963,8 @@ impl Shell {
         let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
             let place = |control: &str, row: &str| {
-                if let Some(board) = &main.board {
-                    return self.board.place(board, control);
-                }
-                if let Some(backlog) = &main.backlog {
-                    return self.backlog.place(backlog, control);
+                if main.board.is_some() || main.backlog.is_some() {
+                    return self.bodies.place(main, control);
                 }
                 let at = issues_list::row_index(main.issues.as_ref()?, row)?;
                 Some((self.rows.clone(), at))
@@ -1112,9 +1107,8 @@ impl Shell {
         }
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
-        self.board.apply(main_of(&self.snapshot));
-        self.backlog.apply(main_of(&self.snapshot));
-        self.follow_held(held);
+        self.bodies.apply(main_of(&self.snapshot), cx);
+        self.follow_held(held, window.last_input_was_keyboard());
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1323,7 +1317,7 @@ impl Shell {
                 if let Some(board) = &main.board {
                     let controls = board::Controls {
                         bar: self.bar_controls(window),
-                        scroll: &self.board,
+                        scroll: &self.bodies.board,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
                     };
@@ -1332,7 +1326,7 @@ impl Shell {
                 if let Some(shown) = &main.backlog {
                     let controls = backlog::Controls {
                         bar: self.bar_controls(window),
-                        scroll: &self.backlog,
+                        scroll: &self.bodies.backlog,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
                         compact_rows: compact_rows(main, window),
@@ -1546,6 +1540,15 @@ fn dismiss_tip(shell: &gpui::WeakEntity<Shell>, cx: &mut gpui::App) {
             cx.notify();
         })
         .ok();
+}
+
+fn tab_actions<E: gpui::InteractiveElement>(root: E, cx: &mut Context<Shell>) -> E {
+    root.on_action(cx.listener(|shell, _: &body_walk::Next, window, cx| {
+        shell.tab(Way::Forward, window, cx);
+    }))
+    .on_action(cx.listener(|shell, _: &body_walk::Previous, window, cx| {
+        shell.tab(Way::Back, window, cx);
+    }))
 }
 
 fn after_prepaint(
@@ -1767,9 +1770,6 @@ impl Keys {
         if self.filter_focus.is_focused(window) {
             if keystroke.key == "escape" && !modified {
                 window.focus(&self.list_focus, cx);
-                self.shell
-                    .update(cx, |shell, cx| shell.leave_filter_box(cx))
-                    .ok();
                 cx.stop_propagation();
             }
             return;
@@ -2142,6 +2142,7 @@ impl Render for Shell {
                 }
             })
             .on_key_down(move |event, window, cx| keys.press(&event.keystroke, window, cx))
+            .map(|root| tab_actions(root, cx))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

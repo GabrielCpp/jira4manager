@@ -363,7 +363,11 @@ Choosing another board saves it under `boards` in the config file, one board id 
 The runner numbers each save and skips one older than the last written.
 The app draws each column with its own scroll.
 Each Board column and the Backlog list is a `gpui::list`, so a frame draws only the cards and rows in view.
-`windowed::reveal_between_neighbours` keeps the focusable items next to the focused one drawn, because Tab reaches only drawn items.
+`windowed::Items` holds one focus handle for each focusable item, so the list keeps drawing the focused item after it scrolls away.
+`a11y::item` drops a node set that the list draws a second time in one frame.
+gpui gives a Tab stop to drawn items alone, so `body_walk::Bodies` checks each Tab against the order of the snapshot.
+It scrolls the item that order names into sight and focuses its first stop, or its last stop on Shift+Tab.
+The list scrolls to a focused item after a key press and not after a pointer press, so a click lands where the pointer is.
 `BoardView::drawn` names the project and board on screen, and a change of either starts the columns unscrolled.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.

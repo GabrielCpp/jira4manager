@@ -1,4 +1,4 @@
-use gpui::{Context, FocusHandle, ListOffset, ListState, Window, px};
+use gpui::{Context, FocusHandle, ListState, Window};
 use j4m_core::snapshot::{
     BacklogView, BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind,
 };
@@ -6,6 +6,7 @@ use j4m_core::snapshot::{
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
 use crate::views::create_fields::focus_id;
+use crate::views::windowed;
 
 pub const FOCUS_TRIES: u8 = 3;
 const SWAPS: [(&str, &str); 2] = [
@@ -88,14 +89,7 @@ pub fn return_to<T: 'static>(
     }
     match place {
         Some((rows, at)) if tries > 0 => {
-            if rows.bounds_for_item(at).is_some() {
-                rows.scroll_to_reveal_item(at);
-            } else {
-                rows.scroll_to(ListOffset {
-                    item_ix: at.saturating_sub(1),
-                    offset_in_item: px(0.),
-                });
-            }
+            bring_into_sight(rows, at);
             cx.notify();
             Some(tries - 1)
         }
@@ -105,6 +99,14 @@ pub fn return_to<T: 'static>(
             }
             None
         }
+    }
+}
+
+pub fn bring_into_sight(rows: &ListState, at: usize) {
+    if rows.bounds_for_item(at).is_some() {
+        rows.scroll_to_reveal_item(at);
+    } else {
+        windowed::scroll_to_item(rows, at.saturating_sub(1));
     }
 }
 

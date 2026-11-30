@@ -14,6 +14,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::board_bar::{self, BarControls};
+use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::issue_filters::no_match_line;
@@ -23,7 +24,7 @@ use crate::views::issue_groups::{
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
-use crate::views::windowed;
+use crate::views::windowed::{self, Items};
 use crate::widgets::{chip, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
@@ -51,14 +52,16 @@ enum Slot {
 }
 
 impl Slot {
-    fn takes_focus(self) -> bool {
+    fn key(self, content: &BacklogContent) -> Option<String> {
         match self {
-            Self::Head(_)
-            | Self::Row(..)
-            | Self::SectionNoMatch(_)
-            | Self::Footer
-            | Self::NoMatch => true,
-            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => false,
+            Self::Head(at) => section(content, at).map(|section| section.id.clone()),
+            Self::Row(at, row) => row_of(content, at, row).map(|row| row.key.clone()),
+            Self::SectionNoMatch(at) => {
+                section(content, at).map(|section| format!("{}-no-match", section.id))
+            }
+            Self::Footer => Some(BROWSER_ID.to_owned()),
+            Self::NoMatch => Some("backlog-no-match".to_owned()),
+            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => None,
         }
     }
 
@@ -133,24 +136,15 @@ fn kanban_slots(held: &KanbanBacklogView) -> Vec<Slot> {
         .collect()
 }
 
+#[derive(Default)]
 pub struct BacklogScroll {
-    list: ListState,
+    items: Items,
     page: DrawnPage,
     revealed: Option<(String, usize)>,
 }
 
-impl Default for BacklogScroll {
-    fn default() -> Self {
-        Self {
-            list: windowed::list(),
-            page: DrawnPage::default(),
-            revealed: None,
-        }
-    }
-}
-
 impl BacklogScroll {
-    pub fn apply(&mut self, after: Option<&MainView>) {
+    pub fn apply(&mut self, after: Option<&MainView>, cx: &App) {
         let backlog = after.and_then(|main| main.backlog.as_ref());
         if let Some(page) = self.page.turned_to(backlog) {
             *self = Self {
@@ -159,21 +153,24 @@ impl BacklogScroll {
             };
         }
         if let Some(backlog) = backlog {
-            windowed::sync(&self.list, slots(&backlog.content).len(), ROW_HINT);
+            let content = &backlog.content;
+            let keys = slots(content).into_iter().map(|slot| slot.key(content));
+            self.items.sync(keys.collect(), ROW_HINT, cx);
         }
     }
 
-    pub fn to_top(&self) {
-        windowed::to_top(&self.list);
+    #[must_use]
+    pub fn rows(&self) -> ListState {
+        self.items.rows.clone()
     }
 
     #[must_use]
     pub fn place(&self, backlog: &BacklogView, control: &str) -> Option<(ListState, usize)> {
         let at = position(&backlog.content, control)?;
-        Some((self.list.clone(), at))
+        Some((self.rows(), at))
     }
 
-    pub fn reveal(&mut self, backlog: &BacklogView, focused: Option<String>) -> bool {
+    pub fn reveal(&mut self, backlog: &BacklogView, focused: Option<String>, keyed: bool) -> bool {
         let Some(control) = focused else {
             return false;
         };
@@ -181,24 +178,32 @@ impl BacklogScroll {
         if found == self.revealed {
             return false;
         }
-        self.revealed = found;
-        let Some((_, at)) = &self.revealed else {
+        let before = std::mem::replace(&mut self.revealed, found);
+        let Some((control, at)) = &self.revealed else {
             return false;
         };
-        let around = neighbours(&slots(&backlog.content), *at);
-        windowed::reveal_between_neighbours(&self.list, around);
+        let moved = before.is_some_and(|(before, _)| before == *control);
+        if !keyed && !moved {
+            return false;
+        }
+        self.items.rows.scroll_to_reveal_item(*at);
         true
     }
 }
 
-fn neighbours(slots: &[Slot], at: usize) -> [usize; 3] {
-    let before = slots[..at].iter().rposition(|slot| slot.takes_focus());
-    let after = slots[at + 1..].iter().position(|slot| slot.takes_focus());
-    [
-        before.unwrap_or(at),
-        at,
-        after.map_or(at, |next| at + 1 + next),
-    ]
+#[must_use]
+pub fn order(backlog: &BacklogView) -> Vec<Spot> {
+    slots(&backlog.content)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.key(&backlog.content).is_some())
+        .map(|(at, _)| (0, at))
+        .collect()
+}
+
+#[must_use]
+pub fn spot(backlog: &BacklogView, control: &str) -> Option<Spot> {
+    position(&backlog.content, control).map(|at| (0, at))
 }
 
 fn position(content: &BacklogContent, control: &str) -> Option<usize> {
@@ -286,10 +291,10 @@ struct Drawing {
 }
 
 impl Drawing {
-    fn item(&self, at: usize, cx: &App) -> AnyElement {
+    fn item(&self, at: usize, cx: &App) -> Option<AnyElement> {
         let content = &self.content;
         let handle = &self.handle;
-        let drawn = match self.slots[at] {
+        match self.slots[at] {
             Slot::Head(at) => section(content, at)
                 .map(|held| spaced_head(held, at > 0, handle, cx).into_any_element()),
             Slot::Row(at, row) => row_of(content, at, row).map(|row| self.line_of(row, cx)),
@@ -323,13 +328,7 @@ impl Drawing {
                 _ => None,
             },
             Slot::Capped => Some(list_line("backlog-cap", copy::KANBAN_BACKLOG_CAPPED, cx)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .children(drawn)
-            .into_any_element()
+        }
     }
 
     fn line_of(&self, item: &RowView, cx: &App) -> AnyElement {
@@ -370,9 +369,12 @@ fn list(
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),
     };
-    let rows = gpui::list(controls.scroll.list.clone(), move |at, _, cx| {
+    let holders = controls.scroll.items.holders();
+    let body = controls.focus.clone();
+    let rows = gpui::list(controls.scroll.rows(), move |at, _, cx| {
         let _scope = a11y::enter("backlog");
-        drawing.item(at, cx)
+        let holder = holders.get(at).and_then(Option::as_ref);
+        windowed::item(holder, &body, || drawing.item(at, cx))
     })
     .size_full();
     region(id, copy::BACKLOG, Role::List)

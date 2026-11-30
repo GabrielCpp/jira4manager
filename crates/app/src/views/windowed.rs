@@ -1,8 +1,12 @@
-use gpui::{ListAlignment, ListOffset, ListState, Pixels, px};
+use std::collections::HashMap;
 
+use gpui::{
+    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListOffset,
+    ListState, MouseButton, ParentElement as _, Pixels, Styled as _, div, px,
+};
+
+use crate::a11y;
 use crate::views::issues_list::OVERDRAW;
-
-const SLIVER: Pixels = px(8.);
 
 #[must_use]
 pub fn list() -> ListState {
@@ -19,25 +23,97 @@ pub fn sync(rows: &ListState, count: usize, hint: Pixels) {
     }
 }
 
-pub fn reveal_between_neighbours(rows: &ListState, [before, at, after]: [usize; 3]) {
-    for shown in [before, at, after] {
-        rows.scroll_to_reveal_item(shown);
-    }
-    if rows.logical_scroll_top().item_ix >= at {
-        scroll_to_item(rows, at);
-        if before < at {
-            rows.scroll_by(-SLIVER);
-        }
-    }
-}
-
-pub fn to_top(rows: &ListState) {
-    scroll_to_item(rows, 0);
-}
-
-fn scroll_to_item(rows: &ListState, item_ix: usize) {
+pub fn scroll_to_item(rows: &ListState, item_ix: usize) {
     rows.scroll_to(ListOffset {
         item_ix,
         offset_in_item: px(0.),
     });
+}
+
+#[derive(Clone)]
+pub struct Holder {
+    key: String,
+    focus: FocusHandle,
+}
+
+pub struct Items {
+    pub rows: ListState,
+    holders: Vec<Option<Holder>>,
+}
+
+impl Default for Items {
+    fn default() -> Self {
+        Self {
+            rows: list(),
+            holders: Vec::new(),
+        }
+    }
+}
+
+impl Items {
+    pub fn sync(&mut self, keys: Vec<Option<String>>, hint: Pixels, cx: &App) {
+        let held = self.holders.iter().map(|held| held.as_ref().map(key_of));
+        if keys.len() == self.rows.item_count() && held.eq(keys.iter().map(Option::as_deref)) {
+            self.rows.remeasure_items(0..keys.len());
+            return;
+        }
+        let mut kept: HashMap<String, FocusHandle> = self
+            .holders
+            .drain(..)
+            .flatten()
+            .map(|held| (held.key, held.focus))
+            .collect();
+        self.holders = keys
+            .into_iter()
+            .map(|key| {
+                key.map(|key| {
+                    let focus = kept.remove(&key).unwrap_or_else(|| cx.focus_handle());
+                    Holder { key, focus }
+                })
+            })
+            .collect();
+        let top = self.rows.logical_scroll_top();
+        let handles = self
+            .holders
+            .iter()
+            .map(|held| held.as_ref().map(|held| held.focus.clone()));
+        self.rows
+            .splice_focusable(0..self.rows.item_count(), handles);
+        let _ = self.rows.clone().with_uniform_item_height(hint);
+        self.rows.scroll_to(top);
+    }
+
+    #[must_use]
+    pub fn holders(&self) -> Vec<Option<Holder>> {
+        self.holders.clone()
+    }
+}
+
+fn key_of(held: &Holder) -> &str {
+    &held.key
+}
+
+pub fn item(
+    holder: Option<&Holder>,
+    body: &FocusHandle,
+    draw: impl FnOnce() -> Option<AnyElement>,
+) -> AnyElement {
+    let Some(holder) = holder else {
+        return div().w_full().children(draw()).into_any_element();
+    };
+    let drawn = a11y::item(&holder.key, draw);
+    let body = body.clone();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .track_focus(&holder.focus)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            if !window.default_prevented() {
+                window.focus(&body, cx);
+                window.prevent_default();
+            }
+        })
+        .children(drawn)
+        .into_any_element()
 }

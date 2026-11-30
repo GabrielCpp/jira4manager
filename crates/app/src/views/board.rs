@@ -12,6 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::board_bar::{self, BarControls};
+use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::issue_filters::no_match_line;
@@ -19,7 +20,7 @@ use crate::views::issue_groups::{ChipFit, chip_owner, epic_chip, label_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
-use crate::views::windowed;
+use crate::views::windowed::{self, Items};
 use crate::widgets::{avatar, note, pressable, quiet_line, region};
 
 pub const REGION_ID: &str = "board";
@@ -32,7 +33,7 @@ const CARD_HINT: Pixels = px(88.);
 #[derive(Default)]
 pub struct BoardScroll {
     across: ScrollHandle,
-    columns: Vec<ListState>,
+    columns: Vec<Items>,
     page: DrawnPage,
     revealed: Option<Revealed>,
 }
@@ -45,7 +46,7 @@ struct Revealed {
 }
 
 impl BoardScroll {
-    pub fn apply(&mut self, after: Option<&MainView>) {
+    pub fn apply(&mut self, after: Option<&MainView>, cx: &App) {
         let board = after.and_then(|main| main.board.as_ref());
         if let Some(page) = self.page.turned_to(board) {
             *self = Self {
@@ -54,25 +55,26 @@ impl BoardScroll {
             };
         }
         if let Some(BoardContent::Columns { columns, .. }) = board.map(|board| &board.content) {
-            self.columns.resize_with(columns.len(), windowed::list);
-            for (rows, held) in self.columns.iter().zip(columns) {
-                windowed::sync(rows, held.cards.len(), CARD_HINT);
+            self.columns.resize_with(columns.len(), Items::default);
+            for (items, held) in self.columns.iter_mut().zip(columns) {
+                let keys = held.cards.iter().map(|card| Some(card.key.clone()));
+                items.sync(keys.collect(), CARD_HINT, cx);
             }
         }
     }
 
-    pub fn to_top(&self) {
-        self.columns.iter().for_each(windowed::to_top);
+    #[must_use]
+    pub fn rows(&self, column: usize) -> Option<ListState> {
+        self.columns.get(column).map(|items| items.rows.clone())
     }
 
     #[must_use]
     pub fn place(&self, board: &BoardView, control: &str) -> Option<(ListState, usize)> {
         let found = revealed(board, control.to_owned())?;
-        let rows = self.columns.get(found.column)?;
-        Some((rows.clone(), found.card))
+        Some((self.rows(found.column)?, found.card))
     }
 
-    pub fn reveal(&mut self, board: &BoardView, focused: Option<String>) -> bool {
+    pub fn reveal(&mut self, board: &BoardView, focused: Option<String>, keyed: bool) -> bool {
         let Some(focused) = focused else {
             return false;
         };
@@ -80,19 +82,40 @@ impl BoardScroll {
         if found == self.revealed {
             return false;
         }
-        self.revealed = found;
+        let before = std::mem::replace(&mut self.revealed, found);
         let Some(place) = &self.revealed else {
             return false;
         };
+        let moved = before.is_some_and(|before| before.control == place.control);
+        if !keyed && !moved {
+            return false;
+        }
         self.across.scroll_to_item(place.column);
-        if let Some(rows) = self.columns.get(place.column) {
-            let last = rows.item_count().saturating_sub(1);
-            let card = place.card;
-            let around = [card.saturating_sub(1), card, (card + 1).min(last)];
-            windowed::reveal_between_neighbours(rows, around);
+        if let Some(rows) = self.rows(place.column) {
+            rows.scroll_to_reveal_item(place.card);
         }
         true
     }
+}
+
+#[must_use]
+pub fn order(board: &BoardView) -> Vec<Spot> {
+    let BoardContent::Columns { columns, .. } = &board.content else {
+        return Vec::new();
+    };
+    columns
+        .iter()
+        .enumerate()
+        .flat_map(|(column, held)| (0..held.cards.len()).map(move |card| (column, card)))
+        .collect()
+}
+
+#[must_use]
+pub fn spot(board: &BoardView, control: &str) -> Option<Spot> {
+    let BoardContent::Columns { columns, .. } = &board.content else {
+        return None;
+    };
+    card_place(columns, control)
 }
 
 fn revealed(board: &BoardView, control: String) -> Option<Revealed> {
@@ -259,19 +282,24 @@ fn columns_row(
         .restrict_scroll_to_axis()
         .track_scroll(&scroll.across)
         .children(columns.iter().enumerate().map(|(at, held)| {
-            let press = controls.bar.pills.label_press;
-            column(at, held, scroll.columns.get(at), press, handle, cx)
+            let drawing = Drawing {
+                items: scroll.columns.get(at),
+                body: controls.focus,
+                press: controls.bar.pills.label_press,
+                handle,
+            };
+            column(at, held, &drawing, cx)
         }))
 }
 
-fn column(
-    at: usize,
-    held: &ColumnView,
-    rows: Option<&ListState>,
-    press: &LabelPress,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+struct Drawing<'a> {
+    items: Option<&'a Items>,
+    body: &'a FocusHandle,
+    press: &'a LabelPress,
+    handle: &'a Rc<CoreHandle>,
+}
+
+fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl IntoElement + use<> {
     let id = format!("board-column-{at}");
     let label = format!("{}, {}", held.name, held.count);
     let heading = h_flex()
@@ -295,7 +323,11 @@ fn column(
         .id(gpui::SharedString::from(format!("{id}-cards")))
         .flex_1()
         .min_h_0()
-        .children(rows.map(|rows| cards(&id, rows, &held.cards, press, handle)));
+        .children(
+            drawing
+                .items
+                .map(|items| cards(&id, items, &held.cards, drawing)),
+        );
     region(&id, &label, Role::List)
         .flex()
         .flex_col()
@@ -307,20 +339,20 @@ fn column(
         .child(cards)
 }
 
-fn cards(
-    column: &str,
-    rows: &ListState,
-    held: &[CardView],
-    press: &LabelPress,
-    handle: &Rc<CoreHandle>,
-) -> impl IntoElement {
+fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> impl IntoElement {
     let column = column.to_owned();
     let held = held.to_vec();
-    let press = Rc::clone(press);
-    let handle = Rc::clone(handle);
-    gpui::list(rows.clone(), move |at, _, cx| {
+    let holders = items.holders();
+    let body = drawing.body.clone();
+    let press = Rc::clone(drawing.press);
+    let handle = Rc::clone(drawing.handle);
+    gpui::list(items.rows.clone(), move |at, _, cx| {
         let _scope = a11y::enter("board");
         let _column = a11y::enter(&column);
+        let holder = holders.get(at).and_then(Option::as_ref);
+        let drawn = windowed::item(holder, &body, || {
+            Some(card(&held[at], &press, &handle, cx).into_any_element())
+        });
         div()
             .flex()
             .flex_col()
@@ -328,7 +360,7 @@ fn cards(
             .px_1()
             .pt_1()
             .pb_1()
-            .child(card(&held[at], &press, &handle, cx))
+            .child(drawn)
             .into_any_element()
     })
     .size_full()
