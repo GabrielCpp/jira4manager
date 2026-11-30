@@ -5,6 +5,7 @@ use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, Sprint};
 use crate::snapshot::{BoardTab, SectionKey};
 use crate::state::backlog::{BacklogLoad, KeptBacklog, SprintHead};
 use crate::state::filters::EPIC_LEVEL;
+use crate::state::groups::StatusBook;
 use crate::state::issues::{IssueList, RowPatch, RowValue};
 use crate::state::when::{Zone, instant_day_text};
 
@@ -231,6 +232,7 @@ pub struct BoardMemory {
     pub backlogs: HashMap<u64, KeptBacklog>,
     pub collapsed: HashMap<u64, BTreeSet<SectionKey>>,
     pub configured: HashMap<u64, Configured>,
+    pub statuses: Option<StatusBook>,
 }
 
 impl BoardMemory {

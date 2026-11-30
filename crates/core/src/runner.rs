@@ -39,6 +39,7 @@ use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
+use crate::state::groups::StatusBook;
 use crate::state::issues::{Appended, IssueList, PageSink};
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
@@ -828,8 +829,9 @@ impl Executor {
                 generation,
                 read,
                 scrum,
+                statuses_held,
             } => {
-                self.load_backlog(epoch, project, generation, read, scrum)
+                self.load_backlog(epoch, project, generation, read, scrum, statuses_held)
                     .await;
             }
             other => self.execute_attach(other).await,
@@ -900,6 +902,7 @@ impl Executor {
         generation: u64,
         read: BoardRead,
         scrum: bool,
+        statuses_held: bool,
     ) {
         let line = match read {
             BoardRead::Board(line) => line,
@@ -934,7 +937,7 @@ impl Executor {
         let result = if line.kind == BoardKind::Scrum {
             self.read_backlog(epoch, &project, generation, line).await
         } else {
-            let read = self.read_kanban_backlog(epoch, &project, generation, line);
+            let read = self.read_kanban_backlog(epoch, &project, generation, line, statuses_held);
             let Some(result) = read.await.transpose() else {
                 return;
             };
@@ -1000,6 +1003,7 @@ impl Executor {
             line,
             active,
             lists: BacklogLists::Sections(sections),
+            statuses: None,
         })
     }
 
@@ -1009,6 +1013,7 @@ impl Executor {
         project: &str,
         generation: u64,
         line: BoardLine,
+        statuses_held: bool,
     ) -> Result<Option<BacklogResult>, JiraError> {
         let api = &self.api()?;
         let configuration = self
@@ -1017,45 +1022,70 @@ impl Executor {
         let Some(column) = backlog_column(&configuration.columns) else {
             return Ok(None);
         };
-        let mut rows = KanbanRows::new(column.status_ids.clone(), line.kind);
-        if !column.status_ids.is_empty() {
-            let query = &SectionQuery {
-                list: SectionList::Kanban(line.id),
-                project_key: project.to_owned(),
-            };
-            let list = |token: Option<String>| async move {
-                let page = api.section_page(query, token.as_deref()).await?;
-                Ok(token_page(page))
-            };
-            match self.with_wait(Backoff::Growing, || list(None)).await {
-                Ok((first, next)) => {
-                    if let Appended::Next(token) = rows.take(first, next) {
-                        self.gather_from(&mut rows, Backoff::Growing, Some(token), list)
-                            .await?;
-                    }
-                }
-                Err(error) if error.status_code() == Some(400) => {
-                    let filter = configuration.filter_id.as_deref().ok_or_else(|| {
-                        JiraError::Decode("the board configuration names no filter".to_owned())
-                    })?;
-                    let read = || api.filter_jql(filter);
-                    let jql = self.with_wait(Backoff::Growing, read).await?;
-                    let search = &BacklogSearch::new(&jql, &column.status_ids);
-                    let read = |token: Option<String>| async move {
-                        let page = api.backlog_search_page(search, token.as_deref()).await?;
-                        Ok(token_page(page))
-                    };
-                    self.gather_from(&mut rows, Backoff::Growing, None, read)
-                        .await?;
-                }
-                Err(error) => return Err(error),
+        let query = &SectionQuery {
+            list: SectionList::Kanban(line.id),
+            project_key: project.to_owned(),
+        };
+        let unnamed = column.status_ids.len() > 1 && !statuses_held;
+        let statuses = async {
+            if !unnamed {
+                return None;
             }
-        }
+            let read = || api.project_statuses(project);
+            let types = self.with_wait(Backoff::Growing, read).await.ok()?;
+            Some(StatusBook::new(&types))
+        };
+        let mut rows = KanbanRows::new(column.status_ids.clone(), line.kind);
+        let filter = configuration.filter_id.as_deref();
+        let listed = self.gather_kanban(api, query, filter, &column.status_ids, &mut rows);
+        let (statuses, listed) = futures::join!(statuses, listed);
+        listed?;
         Ok(Some(BacklogResult {
             line,
             active: None,
             lists: BacklogLists::Kanban(rows.into()),
+            statuses,
         }))
+    }
+
+    async fn gather_kanban(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &SectionQuery,
+        filter: Option<&str>,
+        status_ids: &[String],
+        rows: &mut KanbanRows,
+    ) -> Result<(), JiraError> {
+        if status_ids.is_empty() {
+            return Ok(());
+        }
+        let list = |token: Option<String>| async move {
+            let page = api.section_page(query, token.as_deref()).await?;
+            Ok(token_page(page))
+        };
+        match self.with_wait(Backoff::Growing, || list(None)).await {
+            Ok((first, next)) => {
+                if let Appended::Next(token) = rows.take(first, next) {
+                    self.gather_from(rows, Backoff::Growing, Some(token), list)
+                        .await?;
+                }
+            }
+            Err(error) if error.status_code() == Some(400) => {
+                let filter = filter.ok_or_else(|| {
+                    JiraError::Decode("the board configuration names no filter".to_owned())
+                })?;
+                let read = || api.filter_jql(filter);
+                let jql = self.with_wait(Backoff::Growing, read).await?;
+                let search = &BacklogSearch::new(&jql, status_ids);
+                let read = |token: Option<String>| async move {
+                    let page = api.backlog_search_page(search, token.as_deref()).await?;
+                    Ok(token_page(page))
+                };
+                self.gather_from(rows, Backoff::Growing, None, read).await?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     async fn configuration(

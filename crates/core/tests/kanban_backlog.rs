@@ -288,6 +288,83 @@ fn a_status_the_project_does_not_list_is_named_from_a_row_and_one_with_neither_i
     assert!(line.contains("in the Backlog status,"), "{line}");
 }
 
+fn emptied_icebox() -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    let shapes = kanban_shapes(&fake);
+    fake.with_world(|world| world.forget_issue(&shapes.frozen));
+    fake
+}
+
+fn icebox_backlog(harness: &CoreHarness) {
+    choose_board(harness, "CASE1 icebox");
+    board_loaded(harness);
+    show_backlog(harness);
+    backlog_loaded(harness);
+}
+
+fn reached_from_board(fake: &FakeJira) -> CoreHarness {
+    let harness = board_open(fake, "CASE");
+    select_project(&harness, "CASE1");
+    board_loaded(&harness);
+    fake.clear_requests();
+    harness
+}
+
+fn line_names(harness: &CoreHarness, names: &[&str]) {
+    let held = kanban_backlog(harness);
+    assert_eq!(
+        held.line,
+        Some(copy::kanban_backlog_line(held.rows.len(), names))
+    );
+}
+
+#[test]
+fn a_project_reached_from_board_names_every_column_status_and_keeps_the_names() {
+    let fake = emptied_icebox();
+    let harness = reached_from_board(&fake);
+
+    icebox_backlog(&harness);
+
+    line_names(&harness, &["Backlog", "Icebox"]);
+    fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
+    refresh(&harness);
+    assert_eq!(backlog_view(&harness).banner, None);
+    line_names(&harness, &["Backlog", "Icebox"]);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 2);
+}
+
+#[test]
+fn a_failed_statuses_read_draws_the_backlog_with_the_names_its_rows_hold() {
+    let fake = emptied_icebox();
+    let harness = reached_from_board(&fake);
+    fake.fail_next(Call::ProjectStatuses, JiraError::status(500, Vec::new()));
+
+    icebox_backlog(&harness);
+
+    assert_eq!(backlog_view(&harness).banner, None);
+    line_names(&harness, &["Backlog"]);
+    refresh(&harness);
+    line_names(&harness, &["Backlog", "Icebox"]);
+}
+
+#[test]
+fn a_backlog_reads_the_statuses_only_when_its_line_needs_them() {
+    let fake = emptied_icebox();
+    let harness = board_open(&fake, "CASE1");
+    fake.clear_requests();
+
+    icebox_backlog(&harness);
+
+    line_names(&harness, &["Backlog", "Icebox"]);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 0);
+    let single = emptied_icebox();
+    let harness = reached_from_board(&single);
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    line_names(&harness, &["Backlog"]);
+    assert_eq!(count(&harness, Call::ProjectStatuses), 0);
+}
+
 #[test]
 fn a_kanban_row_shows_its_first_label_alone_its_age_and_an_absent_part_as_nothing() {
     let (fake, rank) = ranked();

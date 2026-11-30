@@ -116,6 +116,7 @@ impl AppModel {
             generation,
             read,
             scrum: load.shows_scrum(),
+            statuses_held: self.memories.contains_key(&load.project),
         };
         self.recount_shown_backlog();
         vec![cmd]
@@ -255,11 +256,19 @@ impl AppModel {
         Some(landed.current && load.tab == BoardTab::Backlog)
     }
 
-    fn store_backlog(&mut self, project: &str, result: BacklogResult, viewed: bool) -> Vec<Cmd> {
+    fn store_backlog(
+        &mut self,
+        project: &str,
+        mut result: BacklogResult,
+        viewed: bool,
+    ) -> Vec<Cmd> {
         let Some(load) = self.board.as_mut() else {
             return Vec::new();
         };
         let memory = self.board_memories.entry(project.to_owned()).or_default();
+        if let Some(statuses) = result.statuses.take() {
+            memory.statuses = Some(statuses);
+        }
         let line = result.line.clone();
         let count = memory
             .backlogs
@@ -459,7 +468,11 @@ impl AppModel {
     fn kanban_view(&self, project: &str, held: &KanbanList) -> BacklogContent {
         let rows: Vec<&IssueRow> = held.rows().collect();
         let line = (!rows.is_empty()).then(|| {
-            let book = self.memories.get(project).map(|memory| &memory.statuses);
+            let book = self
+                .memories
+                .get(project)
+                .map(|memory| &memory.statuses)
+                .or_else(|| self.board_memories.get(project)?.statuses.as_ref());
             let names = kanban_line_names(&held.status_ids, book, &rows);
             copy::kanban_backlog_line(rows.len(), &names)
         });

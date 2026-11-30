@@ -399,6 +399,10 @@ The fallback reads `GET /rest/api/3/filter/{filterId}` and pages `POST /rest/api
 Any other failure, and a later 400, fails the load.
 Each read repeats on a 429 up to four attempts, with a growing wait.
 A Backlog column with no status sends no list, filter or search read and shows the empty message.
+`Cmd::LoadBacklog` carries `statuses_held`, true when the Issues view holds the project's statuses.
+Without them, a column with two or more statuses adds `GET /rest/api/3/project/{key}/statuses`, run beside the issue reads.
+A failed statuses read leaves the load as it is.
+The line names a status from the Issues statuses, else from `BoardMemory::statuses`, else from a drawn row.
 `KanbanRows` keeps the rows of the column's statuses, drops epics and sub-tasks on a `simple` board, and stops at 1,000.
 `KanbanList::rows` hides a row whose confirmed status leaves the column and restores it at its rank place.
 A confirmed Sprint write names the open sprints alone, and each kept section hides or restores the key.

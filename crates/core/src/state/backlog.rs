@@ -6,7 +6,7 @@ use crate::copy;
 use crate::snapshot::SectionKey;
 use crate::state::board::{BoardKind, BoardLine, BoardState, ShownSprint};
 use crate::state::filters::is_standard;
-use crate::state::groups::Category;
+use crate::state::groups::{Category, StatusBook};
 use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue};
 use crate::state::when::{Zone, instant_day_text};
 
@@ -264,6 +264,7 @@ pub struct BacklogResult {
     pub line: BoardLine,
     pub active: Option<ShownSprint>,
     pub lists: BacklogLists,
+    pub statuses: Option<StatusBook>,
 }
 
 impl BacklogResult {
@@ -602,6 +603,7 @@ mod tests {
             }),
             active: None,
             lists: BacklogLists::Sections(sections),
+            statuses: None,
         }
     }
 

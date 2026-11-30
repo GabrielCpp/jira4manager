@@ -54,6 +54,7 @@ fn result(board: u64, backlog: Vec<IssueRow>) -> BacklogResult {
             sprint.into_section(SectionKey::Sprint(14), Some(head())),
             rows.into_section(SectionKey::Backlog, None),
         ]),
+        statuses: None,
     }
 }
 
