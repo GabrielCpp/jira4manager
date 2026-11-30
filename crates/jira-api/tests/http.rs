@@ -2819,16 +2819,41 @@ async fn the_kanban_backlog_list_is_asked_by_token_with_no_jql_or_start() {
 }
 
 #[tokio::test]
+async fn a_refused_kanban_backlog_list_carries_the_400_and_its_message() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/software/1.0/board/2/backlog"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(fixture("issues/kanban-backlog-case1.json")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+    let query = SectionQuery {
+        list: SectionList::Kanban(2),
+        project_key: "CASE1".to_owned(),
+    };
+
+    let refused = jira.section_page(&query, None).await.unwrap_err();
+
+    assert_eq!(
+        refused,
+        JiraError::Status {
+            code: 400,
+            messages: vec!["Les backlogs ne sont pas pris en charge par ce tableau.".to_owned()],
+            fields: Vec::new(),
+        }
+    );
+}
+
+#[tokio::test]
 async fn the_filter_read_gives_its_jql_and_a_filter_without_one_is_unreadable() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/rest/api/3/filter/10002"))
+        .and(path("/rest/api/3/filter/10001"))
         .and(header("authorization", basic().as_str()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "10002",
-            "name": "Filter for CASE1 board",
-            "jql": "project = CASE1 ORDER BY Rank ASC",
-        })))
+        .respond_with(json_answer("configuration/filter-case1.json"))
         .expect(1)
         .mount(&server)
         .await;
@@ -2845,11 +2870,15 @@ async fn the_filter_read_gives_its_jql_and_a_filter_without_one_is_unreadable() 
         .await;
     let jira = client_for(&server);
 
-    let jql = jira.filter_jql("10002").await.unwrap();
+    let jql = jira.filter_jql("10001").await.unwrap();
     let nameless = jira.filter_jql("10003").await.unwrap_err();
     let limited = jira.filter_jql("10004").await.unwrap_err();
 
-    assert_eq!(jql, "project = CASE1 ORDER BY Rank ASC");
+    assert_eq!(jql, "project = \"CASE1\" ORDER BY Rank ASC");
+    assert_eq!(
+        BacklogSearch::new(&jql, &["10003".to_owned()]).jql,
+        "(project = \"CASE1\") AND status in (10003) ORDER BY Rank ASC"
+    );
     assert!(matches!(nameless, JiraError::Decode(_)), "{nameless:?}");
     assert_eq!(limited, JiraError::rate_limited(Some(2)));
 }

@@ -4,7 +4,10 @@
 use j4m_core::JiraConnector;
 use j4m_core::adapters::HttpConnector;
 use j4m_core::test_support::epic_request;
-use jira_api::{Credentials, EPIC_ROW_FIELDS, IssueType, LoopbackHttp, Site, Token};
+use jira_api::{
+    BacklogSearch, Credentials, EPIC_ROW_FIELDS, IssueType, JiraError, LoopbackHttp, PAGE_SIZE,
+    SectionList, SectionQuery, Site, Token,
+};
 use tokio::runtime::{Builder, Runtime};
 
 fn variable(name: &str) -> String {
@@ -639,4 +642,143 @@ fn the_sandbox_lists_the_kanban_board() {
         page.is_last
     )
     .unwrap();
+}
+
+fn redact(value: &mut serde_json::Value, host: &str) {
+    const ACCOUNT: &str = "5b10a2844c20165700ede21g";
+    match value {
+        serde_json::Value::Object(held) => {
+            held.remove("avatarUrls");
+            held.remove("timeZone");
+            for (key, inner) in held.iter_mut() {
+                let stand_in = match key.as_str() {
+                    "displayName" => Some("Ana Ruiz"),
+                    "emailAddress" => Some("ana.ruiz@acme-labs.test"),
+                    "accountId" => Some(ACCOUNT),
+                    _ => None,
+                };
+                match stand_in {
+                    Some(text) => *inner = text.into(),
+                    None => redact(inner, host),
+                }
+            }
+        }
+        serde_json::Value::Array(held) => held.iter_mut().for_each(|inner| redact(inner, host)),
+        serde_json::Value::String(text) => {
+            *text = text.replace(host, "acme-labs.atlassian.net");
+            if let Some(at) = text.find("accountId=") {
+                text.truncate(at + "accountId=".len());
+                text.push_str(ACCOUNT);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
+    }
+}
+
+#[test]
+#[ignore = "reads the kanban backlog of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+fn the_sandbox_reads_the_kanban_backlog() {
+    use std::io::Write as _;
+
+    let project = variable("JIRA4MANAGER_PROJECT");
+    let site = Site::parse(&variable("JIRA4MANAGER_SITE"), LoopbackHttp::Refused).unwrap();
+    let host = site.as_str().trim_start_matches("https://").to_owned();
+    let api = connect();
+    let client = jira_api::default_client();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let mut report = std::io::stderr();
+    let mut show = |path: &str, parameters: &[(&str, String)]| {
+        let (status, text) = runtime.block_on(async {
+            let answer = client
+                .get(site.url(path))
+                .basic_auth(
+                    variable("JIRA4MANAGER_EMAIL"),
+                    Some(variable("JIRA4MANAGER_TOKEN")),
+                )
+                .query(parameters)
+                .send()
+                .await
+                .unwrap();
+            (answer.status().as_u16(), answer.text().await.unwrap())
+        });
+        let mut payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+        redact(&mut payload, &host);
+        writeln!(report, "GET {path} {parameters:?} answered {status}").unwrap();
+        writeln!(report, "{payload:#}").unwrap();
+    };
+
+    let boards = runtime
+        .block_on(api.project_boards(&project, 0))
+        .unwrap()
+        .values;
+    let board = boards.first().unwrap();
+    let configuration = runtime.block_on(api.board_configuration(board.id)).unwrap();
+    let columns: Vec<&str> = configuration
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    let backlog = configuration
+        .columns
+        .iter()
+        .find(|column| column.name == "Backlog")
+        .map(|column| column.status_ids.clone());
+    let query = SectionQuery {
+        list: SectionList::Kanban(board.id),
+        project_key: project.clone(),
+    };
+    let listed = runtime.block_on(api.section_page(&query, None));
+    show(
+        &query.path(),
+        &[
+            ("fields", query.fields().join(",")),
+            ("maxResults", PAGE_SIZE.to_string()),
+        ],
+    );
+    let filter_id = configuration.filter_id.clone().unwrap();
+    let filter_jql = runtime.block_on(api.filter_jql(&filter_id)).unwrap();
+    show(&format!("/rest/api/3/filter/{filter_id}"), &[]);
+
+    let keys = |page: &jira_api::SearchPage| {
+        page.issues
+            .iter()
+            .map(|row| format!("{} {}", row.key, row.fields.status.name))
+            .collect::<Vec<_>>()
+    };
+    let mut report = std::io::stderr();
+    writeln!(
+        report,
+        "{project} board {} type {} columns {columns:?} Backlog statuses {backlog:?} filter {filter_id} jql {filter_jql}",
+        board.id, board.kind
+    )
+    .unwrap();
+    match listed {
+        Ok(page) => writeln!(
+            report,
+            "{project} backlog list answered, isLast {:?}, token {}, keys {:?}",
+            page.is_last,
+            page.next_page_token.is_some(),
+            keys(&page)
+        )
+        .unwrap(),
+        Err(JiraError::Status { code: 400, .. } | JiraError::Plain { code: 400, .. }) => {
+            let statuses = backlog
+                .filter(|held| !held.is_empty())
+                .unwrap_or_else(|| configuration.columns[0].status_ids.clone());
+            let search = BacklogSearch::new(&filter_jql, &statuses);
+            let page = runtime
+                .block_on(api.backlog_search_page(&search, None))
+                .unwrap();
+            writeln!(
+                report,
+                "{project} backlog list refused with 400, search {} isLast {:?}, token {}, keys {:?}",
+                search.jql,
+                page.is_last,
+                page.next_page_token.is_some(),
+                keys(&page)
+            )
+            .unwrap();
+        }
+        Err(error) => panic!("the backlog list failed: {error:?}"),
+    }
 }

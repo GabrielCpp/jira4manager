@@ -1,0 +1,53 @@
+{
+  "self": "https://acme-labs.atlassian.net/rest/api/3/filter/10001",
+  "id": "10001",
+  "name": "Filter for CASE1 board",
+  "owner": {
+    "self": "https://acme-labs.atlassian.net/rest/api/3/user?accountId=5b10a2844c20165700ede21g",
+    "accountId": "5b10a2844c20165700ede21g",
+    "active": true,
+    "displayName": "Ana Ruiz"
+  },
+  "jql": "project = \"CASE1\" ORDER BY Rank ASC",
+  "viewUrl": "https://acme-labs.atlassian.net/issues/?filter=10001",
+  "searchUrl": "https://acme-labs.atlassian.net/rest/api/3/search/jql?jql=project%20%3D%20%22CASE1%22%20ORDER%20BY%20Rank%20ASC",
+  "favourite": false,
+  "favouritedCount": 0,
+  "sharePermissions": [
+    {
+      "id": 10002,
+      "type": "project",
+      "project": {
+        "self": "https://acme-labs.atlassian.net/rest/api/3/project/10001",
+        "id": "10001",
+        "key": "CASE1",
+        "assigneeType": "PROJECT_LEAD",
+        "name": "Case Portal",
+        "roles": {},
+        "uuid": "02874d00-d689-42ea-93dd-c0daa21ccbfc",
+        "projectTypeKey": "software",
+        "simplified": true,
+        "style": "next-gen",
+        "properties": {},
+        "entityId": "02874d00-d689-42ea-93dd-c0daa21ccbfc"
+      }
+    }
+  ],
+  "editPermissions": [],
+  "isWritable": false,
+  "sharedUsers": {
+    "size": 22,
+    "items": [],
+    "max-results": 1000,
+    "start-index": 0,
+    "end-index": 0
+  },
+  "subscriptions": {
+    "size": 0,
+    "items": [],
+    "max-results": 1000,
+    "start-index": 0,
+    "end-index": 0
+  },
+  "approximateLastUsed": "2026-11-30T00:38:10.339+0000"
+}
