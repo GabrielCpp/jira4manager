@@ -9,6 +9,11 @@ use crate::state::groups::StatusBook;
 
 pub const ISSUE_CAP: usize = 1000;
 
+#[must_use]
+pub fn capped_count(capped: bool, rows: impl FnOnce() -> usize) -> usize {
+    if capped { ISSUE_CAP } else { rows() }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueList {
     rows: Vec<IssueRow>,

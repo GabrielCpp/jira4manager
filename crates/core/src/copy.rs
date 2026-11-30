@@ -5,7 +5,7 @@ use jira_api::{FieldError, JiraError};
 use crate::snapshot::KeyHint;
 use crate::state::detail::PARENT_ID;
 use crate::state::groups::Category;
-use crate::state::issues::ISSUE_CAP;
+use crate::state::issues::capped_count;
 use crate::state::value_filters::{LabelMode, Pill};
 
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -405,11 +405,11 @@ pub fn column_tally(matched: Option<usize>, loaded: usize) -> String {
 
 #[must_use]
 pub fn backlog_tab_count(rows: usize, capped: bool) -> String {
+    let mut count = grouped(capped_count(capped, || rows));
     if capped {
-        format!("{}+", grouped(ISSUE_CAP))
-    } else {
-        grouped(rows)
+        count.push('+');
     }
+    count
 }
 
 pub const KANBAN_BACKLOG_EMPTY: &str = "The backlog is empty. Every open issue is on the board.";

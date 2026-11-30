@@ -7,7 +7,9 @@ use crate::snapshot::SectionKey;
 use crate::state::board::{BoardKind, BoardLine, BoardState, ProjectReads, ShownSprint};
 use crate::state::filters::is_standard;
 use crate::state::groups::Category;
-use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue};
+use crate::state::issues::{
+    Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue, capped_count,
+};
 use crate::state::when::{Zone, instant_day_text};
 
 const ACTIVE: &str = "active";
@@ -179,11 +181,7 @@ impl KanbanList {
 
     #[must_use]
     pub fn loaded(&self) -> usize {
-        if self.capped {
-            ISSUE_CAP
-        } else {
-            self.rows().count()
-        }
+        capped_count(self.capped, || self.rows().count())
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
@@ -246,11 +244,7 @@ impl Section {
 
     #[must_use]
     pub fn loaded(&self) -> usize {
-        if self.capped {
-            ISSUE_CAP
-        } else {
-            self.rows().count()
-        }
+        capped_count(self.capped, || self.rows().count())
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
