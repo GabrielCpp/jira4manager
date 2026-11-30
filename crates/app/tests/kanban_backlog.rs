@@ -8,9 +8,10 @@ use jira_api::fake::scenarios::{KanbanRank, add_issue, fault_backlog, kanban_cap
 use jira_api::fake::{BacklogFault, Call, FakeJira};
 use support::board::{
     SERVER_ERROR, adopt, assert_epic_pane, assert_issue_pane, assert_no_pane, await_backlog,
-    await_loaded, frames_after, kanban_world, listed_rows, refresh, row_of, signed_in_to_backlog,
-    signed_in_to_board, tab_label,
+    await_loaded, frames_after, kanban_world, listed_rows, refresh, row_of, rows_and,
+    signed_in_to_backlog, signed_in_to_board, tab_label,
 };
+use support::board_filters::{CASE1_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -138,7 +139,9 @@ fn rows_and_a_chip_open_in_the_pane_and_tab_walks_them_in_rank_order(cx: &mut Te
     assert_role(&mut ui, &chip, Role::Button, &copy::open_epic_label(&epic));
 
     ui.tab_to("board-tab-backlog");
-    let walk = [&first, &second, &chip, &third].map(|id| Some(id.clone()));
+    let mut walk = bar_stops(&CASE1_TYPES);
+    walk.extend([&first, &second, &chip, &third].map(String::clone));
+    let walk: Vec<Option<String>> = walk.into_iter().map(Some).collect();
     assert_eq!(ui.tab_stops(walk.len()), walk);
 
     ui.pointer_click_id(&first);
@@ -169,7 +172,7 @@ fn tabbing_to_a_kanban_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppC
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
     ui.resize(1200., 500.);
     let row = row_of(&keys[28]);
-    assert!(ui.bounds(&row).top() >= ui.bounds("backlog-rows").bottom());
+    assert!(!ui.shown(&row), "the row is already drawn");
 
     ui.tab_to(&row);
 
@@ -215,22 +218,19 @@ fn the_cap_line_stands_under_the_thousandth_row(cx: &mut TestAppContext) {
 
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
 
-    let rows = listed_rows(&ui.nodes());
-    assert_eq!(rows.len(), 1_000);
-    assert_eq!(
-        (
-            rows.first().unwrap().as_str(),
-            rows.last().unwrap().as_str()
-        ),
-        ("CASE1-101", "CASE1-1100")
-    );
+    assert_eq!(tab_label(&mut ui), "Backlog, 1000");
+    let through = ui.scrolled_through("backlog-rows", |ui| rows_and(ui, "backlog-cap"));
+    let mut expected: Vec<String> = (101..=1100)
+        .map(|at| row_of(&format!("CASE1-{at}")))
+        .collect();
+    expected.push("backlog-cap".to_owned());
+    assert_eq!(through, expected);
     assert_role(
         &mut ui,
         "backlog-cap",
         Role::Status,
         "This backlog shows the first 1,000 issues.",
     );
-    assert_eq!(tab_label(&mut ui), "Backlog, 1000");
     assert!(ui.bounds("backlog-cap").top() >= ui.bounds(&row_of("CASE1-1100")).bottom());
 }
 

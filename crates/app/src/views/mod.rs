@@ -1,6 +1,7 @@
 pub mod attach_picker;
 pub mod backlog;
 pub mod board;
+pub mod board_bar;
 pub mod board_picker;
 pub mod child_row;
 pub mod content_editor;
@@ -33,6 +34,7 @@ pub mod sidebar;
 pub mod sign_in;
 pub mod status_picker;
 pub mod value_pills;
+pub mod windowed;
 
 use std::rc::Rc;
 

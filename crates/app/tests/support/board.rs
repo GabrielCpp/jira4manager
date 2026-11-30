@@ -14,6 +14,7 @@ pub const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
 pub const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
 pub const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
 pub const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
+const SCROLL_STEP: f32 = 300.;
 
 impl Ui<'_> {
     pub fn show_board(&mut self, project: &str) {
@@ -32,6 +33,29 @@ impl Ui<'_> {
             ..ScrollEvent::default()
         });
         self.redraw();
+    }
+
+    pub fn scrolled_through(
+        &mut self,
+        over: &str,
+        read: impl Fn(&mut Ui<'_>) -> Vec<String>,
+    ) -> Vec<String> {
+        let mut shown = read(self);
+        let mut seen = shown.clone();
+        loop {
+            self.wheel(over, 0., SCROLL_STEP);
+            let next = read(self);
+            if next == shown {
+                return seen;
+            }
+            let new: Vec<String> = next
+                .iter()
+                .filter(|key| !seen.contains(key))
+                .cloned()
+                .collect();
+            seen.extend(new);
+            shown = next;
+        }
     }
 }
 
@@ -101,6 +125,13 @@ pub fn column_headers(ui: &mut Ui<'_>) -> Vec<(String, String)> {
     headers
 }
 
+pub fn counted(ui: &mut Ui<'_>) -> usize {
+    column_headers(ui)
+        .iter()
+        .map(|(_, count)| count.parse::<usize>().unwrap())
+        .sum()
+}
+
 pub fn headers(expected: &[(&str, &str)]) -> Vec<(String, String)> {
     expected
         .iter()
@@ -109,19 +140,20 @@ pub fn headers(expected: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn card_keys(ui: &mut Ui<'_>, column: usize) -> Vec<String> {
-    let wanted = format!("board-column-{column}");
-    let mut keys = Vec::new();
-    for node in ui.within("board") {
-        if node.id == wanted {
-            return keys;
-        }
-        if node.role == Role::List {
-            keys.clear();
-        } else if let Some(key) = card_of(&node) {
-            keys.push(key);
-        }
-    }
-    Vec::new()
+    cards_in(&ui.within(&format!("board-column-{column}")))
+}
+
+pub fn four_columns(ui: &mut Ui<'_>) -> [Vec<String>; 4] {
+    [0, 1, 2, 3].map(|at| card_keys(ui, at))
+}
+
+pub fn sprint_columns(keys: &[String]) -> [Vec<String>; 4] {
+    [
+        keys[..3].to_vec(),
+        vec![keys[3].clone()],
+        Vec::new(),
+        vec![keys[4].clone()],
+    ]
 }
 
 pub fn cards_in(nodes: &[Node]) -> Vec<String> {
@@ -135,7 +167,9 @@ pub fn drawn_cards(ui: &mut Ui<'_>) -> Vec<String> {
 fn card_of(node: &Node) -> Option<String> {
     node.id
         .strip_prefix("card-")
-        .filter(|rest| node.role == Role::Button && !rest.ends_with("-epic"))
+        .filter(|rest| {
+            node.role == Role::Button && !rest.ends_with("-epic") && !rest.contains("-label-")
+        })
         .map(str::to_owned)
 }
 
@@ -378,6 +412,16 @@ pub fn kanban_world() -> (FakeJira, scenarios::KanbanRank) {
     let fake = FakeJira::mockup_world();
     let rank = scenarios::kanban_rank(&fake);
     (fake, rank)
+}
+
+pub fn rows_and(ui: &mut Ui<'_>, line: &str) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| {
+            node.id == line || (node.role == Role::ListItem && node.id.starts_with("backlog-row-"))
+        })
+        .map(|node| node.id)
+        .collect()
 }
 
 pub fn listed_rows(nodes: &[Node]) -> Vec<String> {

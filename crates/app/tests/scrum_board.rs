@@ -4,7 +4,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
-    SprintMix, add_issue, close_first_sprint, fake_year, in_sprint, set_sprint, sprint_cap,
+    add_issue, close_first_sprint, fake_year, in_sprint, set_sprint, sprint_cap,
     sprint_mix_world as mix_world, start_second_sprint, utc_noon,
 };
 use jira_api::fake::{Call, FakeJira};
@@ -12,10 +12,11 @@ use support::board::{
     CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, adopt, assert_browser_button_opens,
     assert_cards_and_chips_are_stops, assert_epic_pane, assert_failed, assert_issue_pane,
     assert_kept_board_in_every_frame, assert_loading, assert_no_pane, await_loaded, await_that,
-    board_content, calls_sent, card, card_keys, cards_in, chip_of, column_headers, drawn_cards,
-    frames_after, headers, pane_reads, parts_of, refresh, retry_twice_with_the_board_list_held,
-    signed_in_to_board,
+    board_content, calls_sent, card, card_keys, cards_in, chip_of, column_headers, counted,
+    drawn_cards, four_columns, frames_after, headers, pane_reads, parts_of, refresh,
+    retry_twice_with_the_board_list_held, signed_in_to_board, sprint_columns,
 };
+use support::board_filters::{CASE_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -28,20 +29,6 @@ const SCRUM_READS: [Call; 4] = [
     Call::Sprints,
     Call::SprintIssues,
 ];
-
-fn mix_columns(ui: &mut Ui<'_>) -> [Vec<String>; 4] {
-    [0, 1, 2, 3].map(|at| card_keys(ui, at))
-}
-
-fn expected_columns(mix: &SprintMix) -> [Vec<String>; 4] {
-    let keys = &mix.keys;
-    [
-        keys[..3].to_vec(),
-        vec![keys[3].clone()],
-        Vec::new(),
-        vec![keys[4].clone()],
-    ]
-}
 
 fn mix_headers() -> Vec<(String, String)> {
     headers(&[
@@ -99,7 +86,7 @@ fn a_scrum_board_draws_the_active_sprints_cards_in_the_boards_columns(cx: &mut T
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
 
     assert_eq!(column_headers(&mut ui), mix_headers());
-    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+    assert_eq!(four_columns(&mut ui), sprint_columns(&mix.keys));
     assert_eq!(ui.label("board-line"), LINE);
     for absent in ["board-scrum", "board-no-sprint", "board-empty", "board-cap"] {
         none(ui.find(absent));
@@ -123,10 +110,13 @@ fn a_scrum_card_shows_its_fields_chip_and_first_label(cx: &mut TestAppContext) {
     assert_eq!(
         parts_of(&mut ui, first),
         [
-            "assignee", "epic", "key", "label", "priority", "summary", "type"
+            "assignee", "epic", "key", "label-0", "priority", "summary", "type"
         ]
     );
-    assert_eq!(ui.label(&format!("card-{first}-label")), "intake");
+    assert_eq!(
+        ui.label(&format!("card-{first}-label-0")),
+        "Filter by label intake"
+    );
     assert_eq!(
         ui.node(&chip_of(first)).tooltip,
         Some(format!("{} Intake v2", mix.epic))
@@ -285,7 +275,7 @@ fn the_scrum_skeleton_lasts_until_the_last_sprint_page_answered(cx: &mut TestApp
     await_loaded(&mut ui);
 
     none(ui.find("board-skeleton"));
-    assert_eq!(drawn_cards(&mut ui).len(), 101);
+    assert_eq!(counted(&mut ui), 101);
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
@@ -429,8 +419,10 @@ fn tab_walks_scrum_cards_in_column_order_with_the_chip_after_its_card(cx: &mut T
     let tabs = ["board-tab-board", "board-tab-backlog"];
     let mut walk = vec!["refresh".to_owned()];
     walk.extend(tabs.map(str::to_owned));
+    walk.extend(bar_stops(&CASE_TYPES));
     walk.push(card(&mix.keys[0]));
     walk.push(chip_of(&mix.keys[0]));
+    walk.push(format!("{}-label-0", card(&mix.keys[0])));
     walk.extend(mix.keys[1..5].iter().map(|key| card(key)));
     ui.tab_to("refresh");
 
@@ -456,7 +448,7 @@ fn try_again_without_a_kept_scrum_board_reads_from_the_board_list(cx: &mut TestA
     await_loaded(&mut ui);
 
     assert_eq!(calls_sent(&ui), SCRUM_READS);
-    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+    assert_eq!(four_columns(&mut ui), sprint_columns(&mix.keys));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
@@ -464,7 +456,7 @@ fn try_again_without_a_kept_scrum_board_reads_from_the_board_list(cx: &mut TestA
 fn a_revisit_shows_the_kept_sprint_then_the_one_that_replaced_it(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
-    let kept = mix_columns(&mut ui);
+    let kept = four_columns(&mut ui);
     ui.click("project-CASE-issues");
     let second = start_second_sprint(&fake);
     let list = fake.hold(Call::Boards);
@@ -480,7 +472,7 @@ fn a_revisit_shows_the_kept_sprint_then_the_one_that_replaced_it(cx: &mut TestAp
         "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 15, ends Dec 12"
     );
     assert_eq!(
-        mix_columns(&mut ui),
+        four_columns(&mut ui),
         [
             vec![mix.keys[5].clone()],
             vec![second],
@@ -507,7 +499,7 @@ fn a_refresh_swaps_the_board_for_the_no_sprint_view_and_back(cx: &mut TestAppCon
     none(ui.find("board-no-sprint"));
     none(ui.find("board-open-in-browser"));
     assert_eq!(ui.label("board-line"), LINE);
-    assert_eq!(mix_columns(&mut ui), expected_columns(&mix));
+    assert_eq!(four_columns(&mut ui), sprint_columns(&mix.keys));
 }
 
 #[gpui::test]
@@ -610,7 +602,7 @@ fn every_scrum_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
 fn switching_project_never_shows_the_scrum_board_under_another(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
-    let kept = mix_columns(&mut ui);
+    let kept = four_columns(&mut ui);
     let late = fake.hold_on(Call::SprintIssues, "14");
     ui.click("refresh");
     await_that(&mut ui, "the refresh page request", |ui| {

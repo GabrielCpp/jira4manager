@@ -30,6 +30,23 @@ pub enum FocusTarget {
 }
 
 pub type Pending = Rc<Cell<Option<FocusTarget>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bar {
+    Issues,
+    Board,
+}
+
+impl Bar {
+    #[must_use]
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Issues => "issues",
+            Self::Board => "board",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Press {
     #[default]
@@ -83,6 +100,7 @@ pub fn close_on_click_outside<E: InteractiveElement>(
 
 #[derive(Clone, Copy)]
 pub struct PillControls<'a> {
+    pub bar: Bar,
     pub pending: &'a Pending,
     pub search: &'a Entity<InputState>,
     pub scroll: &'a ScrollHandle,
@@ -90,27 +108,28 @@ pub struct PillControls<'a> {
 }
 
 #[must_use]
-pub fn pill_id(pill: Pill) -> String {
-    format!("issues-pill-{}", pill.slug())
+pub fn pill_id(bar: Bar, pill: Pill) -> String {
+    format!("{}-pill-{}", bar.prefix(), pill.slug())
 }
 
 #[must_use]
-pub fn search_id(pill: Pill) -> String {
-    format!("{}-search", pill_id(pill))
+pub fn search_id(bar: Bar, pill: Pill) -> String {
+    format!("{}-search", pill_id(bar, pill))
 }
 
 #[must_use]
-pub fn value_prefix(pill: Pill) -> String {
-    format!("{}-value-", pill_id(pill))
+pub fn value_prefix(bar: Bar, pill: Pill) -> String {
+    format!("{}-value-", pill_id(bar, pill))
 }
 
 #[must_use]
-pub fn value_id(pill: Pill, token: &str) -> String {
-    format!("{}{token}", value_prefix(pill))
+pub fn value_id(bar: Bar, pill: Pill, token: &str) -> String {
+    format!("{}{token}", value_prefix(bar, pill))
 }
 
 #[must_use]
 pub fn target_id(
+    bar: Bar,
     target: FocusTarget,
     pills: &[PillView],
     picker: Option<&BoardPickerView>,
@@ -120,14 +139,14 @@ pub fn target_id(
         FocusTarget::BoardFocused => picker
             .and_then(board_picker::focused_row)
             .map_or_else(|| board_picker::PICKER_ID.to_owned(), |(id, _)| id),
-        FocusTarget::Pill(pill) => pill_id(pill),
-        FocusTarget::Search(pill) => search_id(pill),
+        FocusTarget::Pill(pill) => pill_id(bar, pill),
+        FocusTarget::Search(pill) => search_id(bar, pill),
         FocusTarget::Highlighted(pill) => pills
             .iter()
             .find(|view| view.pill == pill)
             .and_then(|view| view.list.as_ref())
             .and_then(|list| list.highlight.as_ref())
-            .map_or_else(|| search_id(pill), |token| value_id(pill, token)),
+            .map_or_else(|| search_id(bar, pill), |token| value_id(bar, pill, token)),
     }
 }
 
@@ -164,31 +183,28 @@ fn remove_name(view: &PillView) -> String {
     format!("Remove {} filter", view.name)
 }
 
-fn group_header(pill: Pill, group: EpicGroup, cx: &App) -> AnyElement {
+fn group_header(id: &str, group: EpicGroup, cx: &App) -> AnyElement {
     let (slug, text) = match group {
         EpicGroup::Open => ("open", copy::OPEN_EPICS),
         EpicGroup::Done => ("done", copy::DONE_EPICS),
     };
-    note(
-        &format!("{}-group-{slug}", pill_id(pill)),
-        Role::Heading,
-        text,
-    )
-    .px_2()
-    .pt_1()
-    .text_xs()
-    .text_color(quiet_text(false, cx))
-    .into_any_element()
+    note(&format!("{id}-group-{slug}"), Role::Heading, text)
+        .px_2()
+        .pt_1()
+        .text_xs()
+        .text_color(quiet_text(false, cx))
+        .into_any_element()
 }
 
 fn value_row(
+    bar: Bar,
     pill: Pill,
     value: &ValueView,
     highlighted: bool,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
-    let id = value_id(pill, &value.token);
+    let id = value_id(bar, pill, &value.token);
     let text = format!("{} {}", tick_glyph(value.ticked), value.text);
     let zero = value.count == 0;
     let option = select_option(&id, &value.label)
@@ -220,12 +236,18 @@ fn value_row(
         .into_any_element()
 }
 
-fn mode_choice(mode: LabelMode, current: LabelMode, handle: &Rc<CoreHandle>) -> AnyElement {
-    let (id, label) = match mode {
-        LabelMode::Any => ("issues-pill-label-mode-any", copy::HAS_ANY_OF),
-        LabelMode::All => ("issues-pill-label-mode-all", copy::HAS_ALL_OF),
+fn mode_choice(
+    bar: Bar,
+    mode: LabelMode,
+    current: LabelMode,
+    handle: &Rc<CoreHandle>,
+) -> AnyElement {
+    let (slug, label) = match mode {
+        LabelMode::Any => ("any", copy::HAS_ANY_OF),
+        LabelMode::All => ("all", copy::HAS_ALL_OF),
     };
-    select_option(id, label)
+    let id = format!("{}-mode-{slug}", pill_id(bar, Pill::Label));
+    select_option(&id, label)
         .role(Role::RadioButton)
         .selected(mode == current)
         .toggled(mode == current)
@@ -237,10 +259,10 @@ fn footer(
     pill: Pill,
     list: &PillList,
     handle: &Rc<CoreHandle>,
-    pending: &Pending,
+    controls: PillControls,
     cx: &App,
 ) -> AnyElement {
-    let id = pill_id(pill);
+    let id = pill_id(controls.bar, pill);
     let text = match list.footer {
         PillFooter::Pick => copy::PICK_ONE_OR_MORE.to_owned(),
         PillFooter::Selected(count) => copy::selected_count(count),
@@ -251,7 +273,7 @@ fn footer(
             .text_color(quiet_text(false, cx)),
     );
     if matches!(list.footer, PillFooter::Selected(_)) {
-        let pending = Rc::clone(pending);
+        let pending = Rc::clone(controls.pending);
         let clear = send(handle, Intent::ClearPill { pill });
         line = line.child(
             button(&format!("{id}-clear"), copy::CLEAR_PILL)
@@ -274,7 +296,9 @@ fn values_region(
     cx: &App,
 ) -> AnyElement {
     let pill = view.pill;
-    let list_id = format!("{}-list", pill_id(pill));
+    let bar = controls.bar;
+    let id = pill_id(bar, pill);
+    let list_id = format!("{id}-list");
     let mut body = region(&list_id, &view.name, Role::List)
         .flex()
         .flex_col()
@@ -285,7 +309,10 @@ fn values_region(
         .max_h(px(240.))
         .overflow_y_scroll()
         .track_scroll(controls.scroll);
-    let active = list.highlight.as_deref().map(|token| value_id(pill, token));
+    let active = list
+        .highlight
+        .as_deref()
+        .map(|token| value_id(bar, pill, token));
     a11y::update(&list_id, |node| {
         node.active_descendant = active;
         node.multiselectable = true;
@@ -295,11 +322,11 @@ fn values_region(
         if value.group.is_some() && value.group != group {
             group = value.group;
             if let Some(group) = group {
-                body = body.child(group_header(pill, group, cx));
+                body = body.child(group_header(&id, group, cx));
             }
         }
         let highlighted = list.highlight.as_deref() == Some(value.token.as_str());
-        body = body.child(value_row(pill, value, highlighted, handle, cx));
+        body = body.child(value_row(bar, pill, value, highlighted, handle, cx));
     }
     body.into_any_element()
 }
@@ -312,9 +339,10 @@ fn open_list(
     cx: &App,
 ) -> AnyElement {
     let pill = view.pill;
-    let id = pill_id(pill);
+    let bar = controls.bar;
+    let id = pill_id(bar, pill);
     let mut panel = popover_panel(cx).child(text_input(
-        &search_id(pill),
+        &search_id(bar, pill),
         &list.search.label,
         controls.search,
     ));
@@ -323,8 +351,8 @@ fn open_list(
             region(&format!("{id}-mode"), strings::LABEL_MODE, Role::RadioGroup)
                 .flex()
                 .flex_row()
-                .child(mode_choice(LabelMode::Any, current, handle))
-                .child(mode_choice(LabelMode::All, current, handle)),
+                .child(mode_choice(bar, LabelMode::Any, current, handle))
+                .child(mode_choice(bar, LabelMode::All, current, handle)),
         );
     }
     if let Some(empty) = &list.empty {
@@ -338,7 +366,7 @@ fn open_list(
         panel = panel.child(values_region(view, list, handle, controls, cx));
     }
     panel
-        .child(footer(pill, list, handle, controls.pending, cx))
+        .child(footer(pill, list, handle, controls, cx))
         .child(
             note(&format!("{id}-hint"), Role::Label, copy::PILL_KEY_HINT)
                 .text_xs()
@@ -349,15 +377,14 @@ fn open_list(
 
 fn step_from_value(
     pill: Pill,
+    values: &str,
     list: &PillList,
     down: bool,
     handle: &Rc<CoreHandle>,
     pending: &Pending,
     window: &Window,
 ) {
-    if can_step(list, down)
-        && a11y::focused_id(window).is_some_and(|id| id.starts_with(&value_prefix(pill)))
-    {
+    if can_step(list, down) && a11y::focused_id(window).is_some_and(|id| id.starts_with(values)) {
         pending.set(Some(FocusTarget::Highlighted(pill)));
     }
     handle.send(Intent::MoveValueHighlight { down });
@@ -376,6 +403,7 @@ fn wire_list_keys(
     controls: PillControls,
 ) -> gpui::Stateful<gpui::Div> {
     let list_for_keys = list.clone();
+    let values = value_prefix(controls.bar, pill);
     let key_handle = Rc::clone(handle);
     let key_pending = Rc::clone(controls.pending);
     let step_handle = Rc::clone(handle);
@@ -394,6 +422,7 @@ fn wire_list_keys(
         move |down, window| {
             step_from_value(
                 pill,
+                &values,
                 &list_for_keys,
                 down,
                 &key_handle,
@@ -413,7 +442,7 @@ fn render_pill(
     cx: &App,
 ) -> AnyElement {
     let pill = view.pill;
-    let id = pill_id(pill);
+    let id = pill_id(controls.bar, pill);
     let open = view.open;
     let toggle = send(handle, Intent::TogglePill { pill });
     let focus = Rc::clone(controls.pending);

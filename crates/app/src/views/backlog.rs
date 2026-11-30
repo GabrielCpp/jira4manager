@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ListState,
+    ParentElement as _, Pixels, Role, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
@@ -13,13 +13,17 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::views::board_bar::{self, BarControls};
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
+use crate::views::issue_filters::no_match_line;
 use crate::views::issue_groups::{
-    AGE_WIDTH, LabelChips, RowControls, SPELLED_AGE_WIDTH, category_icon, issue_row,
+    AGE_WIDTH, ChipOrder, RowControls, SPELLED_AGE_WIDTH, category_icon, chip_owner, issue_row,
 };
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
+use crate::views::value_pills::{LabelPress, Pending};
+use crate::views::windowed;
 use crate::widgets::{chip, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
@@ -27,74 +31,122 @@ const SECTIONS_ID: &str = "backlog-sections";
 const ROWS_ID: &str = "backlog-rows";
 const BROWSER_ID: &str = "backlog-open-in-browser";
 const ROW_PREFIX: &str = "backlog-row-";
+const ROW_HINT: Pixels = px(32.);
 const GLYPH_WIDTH: f32 = 14.;
 const UNDER_NAME: f32 = 22.;
 const SKELETON_SECTIONS: usize = 3;
 const SKELETON_ROWS: usize = 3;
 
-enum Item<'a> {
-    Head {
-        section: &'a SectionView,
-        spaced: bool,
-    },
-    Row(&'a RowView),
-    Empty {
-        section: &'a SectionView,
-        line: &'a str,
-    },
-    Cap(&'a SectionView),
+#[derive(Clone, Copy)]
+enum Slot {
+    Head(usize),
+    Row(usize, usize),
+    Empty(usize),
+    Cap(usize),
+    SectionNoMatch(usize),
     Footer,
-    Line(&'a str),
+    Line,
+    NoMatch,
     Capped,
 }
 
-impl Item<'_> {
-    fn holds(&self, control: &str) -> bool {
+impl Slot {
+    fn takes_focus(self) -> bool {
         match self {
-            Self::Head { section, .. } => section.id == control,
-            Self::Row(row) => control
+            Self::Head(_)
+            | Self::Row(..)
+            | Self::SectionNoMatch(_)
+            | Self::Footer
+            | Self::NoMatch => true,
+            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => false,
+        }
+    }
+
+    fn holds(self, content: &BacklogContent, control: &str) -> bool {
+        match self {
+            Self::Head(at) => section(content, at).is_some_and(|section| section.id == control),
+            Self::Row(at, row) => control
                 .strip_prefix(ROW_PREFIX)
-                .is_some_and(|rest| rest.strip_suffix("-epic").unwrap_or(rest) == row.key.as_str()),
+                .zip(row_of(content, at, row))
+                .is_some_and(|(rest, row)| chip_owner(rest) == row.key.as_str()),
+            Self::SectionNoMatch(at) => section(content, at).is_some_and(|section| {
+                control.strip_prefix(&section.id) == Some("-no-match-clear")
+            }),
+            Self::NoMatch => control == "backlog-no-match-clear",
             Self::Footer => control == BROWSER_ID,
-            Self::Empty { .. } | Self::Cap(_) | Self::Line(_) | Self::Capped => false,
+            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => false,
         }
     }
 }
 
-fn items(sections: &[SectionView]) -> Vec<Item<'_>> {
-    let mut items = Vec::new();
+fn section(content: &BacklogContent, at: usize) -> Option<&SectionView> {
+    match content {
+        BacklogContent::Sections(sections) => sections.get(at),
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => None,
+    }
+}
+
+fn row_of(content: &BacklogContent, at: usize, row: usize) -> Option<&RowView> {
+    match content {
+        BacklogContent::Kanban(held) => held.rows.get(row),
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
+            section(content, at)?.rows.get(row)
+        }
+    }
+}
+
+fn slots(content: &BacklogContent) -> Vec<Slot> {
+    match content {
+        BacklogContent::Loading | BacklogContent::Failed(_) => Vec::new(),
+        BacklogContent::Sections(sections) => section_slots(sections),
+        BacklogContent::Kanban(held) if held.empty.is_some() => Vec::new(),
+        BacklogContent::Kanban(held) => kanban_slots(held),
+    }
+}
+
+fn section_slots(sections: &[SectionView]) -> Vec<Slot> {
+    let mut slots = Vec::new();
     for (at, section) in sections.iter().enumerate() {
-        items.push(Item::Head {
-            section,
-            spaced: at > 0,
-        });
-        items.extend(section.rows.iter().map(Item::Row));
-        if let Some(line) = &section.empty {
-            items.push(Item::Empty { section, line });
-        }
-        if section.capped {
-            items.push(Item::Cap(section));
-        }
+        slots.push(Slot::Head(at));
+        slots.extend((0..section.rows.len()).map(|row| Slot::Row(at, row)));
+        slots.extend(section.empty.is_some().then_some(Slot::Empty(at)));
+        slots.extend(
+            section
+                .no_match
+                .is_some()
+                .then_some(Slot::SectionNoMatch(at)),
+        );
+        slots.extend(section.capped.then_some(Slot::Cap(at)));
     }
-    items.push(Item::Footer);
-    items
+    slots.push(Slot::Footer);
+    slots
 }
 
-fn kanban_items(held: &KanbanBacklogView) -> Vec<Item<'_>> {
+fn kanban_slots(held: &KanbanBacklogView) -> Vec<Slot> {
     held.line
-        .as_deref()
-        .map(Item::Line)
+        .is_some()
+        .then_some(Slot::Line)
         .into_iter()
-        .chain(held.rows.iter().map(Item::Row))
-        .chain(held.capped.then_some(Item::Capped))
+        .chain((0..held.rows.len()).map(|row| Slot::Row(0, row)))
+        .chain(held.no_match.is_some().then_some(Slot::NoMatch))
+        .chain(held.capped.then_some(Slot::Capped))
         .collect()
 }
 
-#[derive(Default)]
 pub struct BacklogScroll {
-    list: ScrollHandle,
+    list: ListState,
     page: DrawnPage,
     revealed: Option<(String, usize)>,
+}
+
+impl Default for BacklogScroll {
+    fn default() -> Self {
+        Self {
+            list: windowed::list(),
+            page: DrawnPage::default(),
+            revealed: None,
+        }
+    }
 }
 
 impl BacklogScroll {
@@ -106,18 +158,26 @@ impl BacklogScroll {
                 ..Self::default()
             };
         }
+        if let Some(backlog) = backlog {
+            windowed::sync(&self.list, slots(&backlog.content).len(), ROW_HINT);
+        }
+    }
+
+    pub fn to_top(&self) {
+        windowed::to_top(&self.list);
+    }
+
+    #[must_use]
+    pub fn place(&self, backlog: &BacklogView, control: &str) -> Option<(ListState, usize)> {
+        let at = position(&backlog.content, control)?;
+        Some((self.list.clone(), at))
     }
 
     pub fn reveal(&mut self, backlog: &BacklogView, focused: Option<String>) -> bool {
-        let found = focused.and_then(|control| {
-            let drawn = match &backlog.content {
-                BacklogContent::Sections(sections) => items(sections),
-                BacklogContent::Kanban(held) => kanban_items(held),
-                BacklogContent::Loading | BacklogContent::Failed(_) => return None,
-            };
-            let at = drawn.iter().position(|item| item.holds(&control))?;
-            Some((control, at))
-        });
+        let Some(control) = focused else {
+            return false;
+        };
+        let found = position(&backlog.content, &control).map(|at| (control, at));
         if found == self.revealed {
             return false;
         }
@@ -125,12 +185,30 @@ impl BacklogScroll {
         let Some((_, at)) = &self.revealed else {
             return false;
         };
-        self.list.scroll_to_item(*at);
+        let around = neighbours(&slots(&backlog.content), *at);
+        windowed::reveal_between_neighbours(&self.list, around);
         true
     }
 }
 
+fn neighbours(slots: &[Slot], at: usize) -> [usize; 3] {
+    let before = slots[..at].iter().rposition(|slot| slot.takes_focus());
+    let after = slots[at + 1..].iter().position(|slot| slot.takes_focus());
+    [
+        before.unwrap_or(at),
+        at,
+        after.map_or(at, |next| at + 1 + next),
+    ]
+}
+
+fn position(content: &BacklogContent, control: &str) -> Option<usize> {
+    slots(content)
+        .into_iter()
+        .position(|slot| slot.holds(content, control))
+}
+
 pub struct Controls<'a> {
+    pub bar: BarControls<'a>,
     pub scroll: &'a BacklogScroll,
     pub focus: &'a FocusHandle,
     pub focused: bool,
@@ -154,7 +232,15 @@ pub fn render(
         focused: controls.focused,
     };
     let content = || content(backlog, controls, handle, cx);
-    list_states::area(area, content, handle, cx)
+    let bar = backlog
+        .bar
+        .as_ref()
+        .map(|bar| board_bar::render(bar, &controls.bar, handle, cx));
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .children(bar)
+        .child(list_states::area(area, content, handle, cx))
 }
 
 fn retry() -> Intent {
@@ -179,62 +265,134 @@ fn content(
             let area = div().id("backlog-failure").flex().flex_col().items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()
         }
-        BacklogContent::Sections(sections) => {
-            let drawn = items(sections);
-            list(SECTIONS_ID, drawn, backlog, controls, handle, cx)
-        }
+        BacklogContent::Sections(_) => list(SECTIONS_ID, backlog, controls, handle),
         BacklogContent::Kanban(held) => match &held.empty {
             Some(line) => quiet_line("backlog-empty", line, cx)
                 .p_2()
                 .into_any_element(),
-            None => list(ROWS_ID, kanban_items(held), backlog, controls, handle, cx),
+            None => list(ROWS_ID, backlog, controls, handle),
         },
+    }
+}
+
+struct Drawing {
+    content: BacklogContent,
+    slots: Vec<Slot>,
+    project: String,
+    compact: bool,
+    press: LabelPress,
+    pending: Pending,
+    handle: Rc<CoreHandle>,
+}
+
+impl Drawing {
+    fn item(&self, at: usize, cx: &App) -> AnyElement {
+        let content = &self.content;
+        let handle = &self.handle;
+        let drawn = match self.slots[at] {
+            Slot::Head(at) => section(content, at)
+                .map(|held| spaced_head(held, at > 0, handle, cx).into_any_element()),
+            Slot::Row(at, row) => row_of(content, at, row).map(|row| self.line_of(row, cx)),
+            Slot::Empty(at) => section(content, at).and_then(|held| {
+                let line = held.empty.as_deref()?;
+                Some(section_line(&format!("{}-empty", held.id), line, cx))
+            }),
+            Slot::Cap(at) => section(content, at)
+                .map(|held| section_line(&format!("{}-cap", held.id), copy::SECTION_CAPPED, cx)),
+            Slot::SectionNoMatch(at) => section(content, at).and_then(|held| {
+                let id = format!("{}-no-match", held.id);
+                let line = held.no_match.as_deref()?;
+                let drawn = no_match_line(&id, line, handle, &self.pending, cx);
+                Some(drawn.pl_8().py_1().into_any_element())
+            }),
+            Slot::Footer => Some(footer(&self.project, handle, cx)),
+            Slot::Line => match content {
+                BacklogContent::Kanban(held) => held
+                    .line
+                    .as_deref()
+                    .map(|line| list_line("backlog-kanban-line", line, cx)),
+                _ => None,
+            },
+            Slot::NoMatch => match content {
+                BacklogContent::Kanban(held) => held.no_match.as_deref().map(|line| {
+                    no_match_line("backlog-no-match", line, handle, &self.pending, cx)
+                        .px_2()
+                        .py_1()
+                        .into_any_element()
+                }),
+                _ => None,
+            },
+            Slot::Capped => Some(list_line("backlog-cap", copy::KANBAN_BACKLOG_CAPPED, cx)),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .children(drawn)
+            .into_any_element()
+    }
+
+    fn line_of(&self, item: &RowView, cx: &App) -> AnyElement {
+        let age_width = match self.content {
+            BacklogContent::Kanban(_) => SPELLED_AGE_WIDTH,
+            BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
+                AGE_WIDTH
+            }
+        };
+        let controls = RowControls {
+            id: format!("{ROW_PREFIX}{}", item.key),
+            open: Intent::Board(BoardIntent::OpenRow {
+                key: item.key.clone(),
+            }),
+            epic: |row, epic| Intent::Board(BoardIntent::OpenRowEpic { row, epic }),
+            press: &self.press,
+            order: ChipOrder::EpicFirst,
+            age_width,
+        };
+        issue_row(item, controls, self.compact, &self.handle, cx)
+            .flex_none()
+            .into_any_element()
     }
 }
 
 fn list(
     id: &str,
-    drawn: Vec<Item<'_>>,
     backlog: &BacklogView,
     controls: &Controls,
     handle: &Rc<CoreHandle>,
-    cx: &App,
 ) -> AnyElement {
-    let age_width = match backlog.content {
-        BacklogContent::Kanban(_) => SPELLED_AGE_WIDTH,
-        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
-            AGE_WIDTH
-        }
+    let drawing = Drawing {
+        slots: slots(&backlog.content),
+        content: backlog.content.clone(),
+        project: backlog.project_key.clone(),
+        compact: controls.compact_rows,
+        press: Rc::clone(controls.bar.pills.label_press),
+        pending: Rc::clone(controls.bar.pills.pending),
+        handle: Rc::clone(handle),
     };
+    let rows = gpui::list(controls.scroll.list.clone(), move |at, _, cx| {
+        let _scope = a11y::enter("backlog");
+        drawing.item(at, cx)
+    })
+    .size_full();
     region(id, copy::BACKLOG, Role::List)
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(&controls.scroll.list)
-        .children(drawn.into_iter().map(|item| match item {
-            Item::Head { section, spaced } => head(section, spaced, handle, cx).into_any_element(),
-            Item::Row(row) => line_of(row, controls.compact_rows, age_width, handle, cx),
-            Item::Empty { section, line } => {
-                section_line(&format!("{}-empty", section.id), line, cx)
-            }
-            Item::Cap(section) => {
-                section_line(&format!("{}-cap", section.id), copy::SECTION_CAPPED, cx)
-            }
-            Item::Footer => footer(&backlog.project_key, handle, cx),
-            Item::Line(line) => list_line("backlog-kanban-line", line, cx),
-            Item::Capped => list_line("backlog-cap", copy::KANBAN_BACKLOG_CAPPED, cx),
-        }))
+        .child(rows)
         .into_any_element()
 }
 
-fn head(
-    section: &SectionView,
-    spaced: bool,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+fn spaced_head(section: &SectionView, spaced: bool, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .when(spaced, gpui::Styled::pt_2)
+        .child(head(section, handle, cx))
+}
+
+fn head(section: &SectionView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let id = &section.id;
     let muted = cx.theme().muted_foreground;
     let part = |name: &str, text: &str| note(&format!("{id}-{name}"), Role::Label, text);
@@ -284,7 +442,6 @@ fn head(
         .child(tally);
     header(id, &section.label, section.expanded)
         .on_click(send(handle, toggle))
-        .when(spaced, gpui::Styled::mt_2)
         .flex()
         .flex_none()
         .flex_col()
@@ -314,27 +471,6 @@ fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
             Role::Label,
             &held.count,
         ))
-}
-
-fn line_of(
-    item: &RowView,
-    compact: bool,
-    age_width: f32,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> AnyElement {
-    let controls = RowControls {
-        id: format!("{ROW_PREFIX}{}", item.key),
-        open: Intent::Board(BoardIntent::OpenRow {
-            key: item.key.clone(),
-        }),
-        epic: |row, epic| Intent::Board(BoardIntent::OpenRowEpic { row, epic }),
-        labels: LabelChips::Plain,
-        age_width,
-    };
-    issue_row(item, controls, compact, handle, cx)
-        .flex_none()
-        .into_any_element()
 }
 
 fn section_line(id: &str, text: &str, cx: &App) -> AnyElement {

@@ -13,7 +13,8 @@ use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{
-    self, Row, avatar, button, chip_button, header, note, quiet_text, region, row, saving_mark, tip,
+    self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
+    saving_mark, tip,
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
@@ -26,16 +27,18 @@ pub enum ChipFit {
     Shrinks,
 }
 
-pub enum LabelChips<'a> {
-    Filter(&'a LabelPress),
-    Plain,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ChipOrder {
+    LabelsFirst,
+    EpicFirst,
 }
 
 pub struct RowControls<'a> {
     pub id: String,
     pub open: Intent,
     pub epic: fn(String, String) -> Intent,
-    pub labels: LabelChips<'a>,
+    pub press: &'a LabelPress,
+    pub order: ChipOrder,
     pub age_width: f32,
 }
 
@@ -153,6 +156,14 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
         )
 }
 
+#[must_use]
+pub fn chip_owner(control: &str) -> &str {
+    control
+        .strip_suffix("-epic")
+        .or_else(|| control.rsplit_once("-label-").map(|(owner, _)| owner))
+        .unwrap_or(control)
+}
+
 pub fn category_icon(id: &str, category: Category, cx: &App) -> Stateful<Div> {
     let label = copy::category_label(category);
     let theme = cx.theme();
@@ -222,12 +233,7 @@ fn alone(handle: &Rc<CoreHandle>, intent: Intent) -> impl Fn(&mut Window, &mut A
     }
 }
 
-fn label_chip(
-    id: &str,
-    text: &str,
-    handle: &Rc<CoreHandle>,
-    press: &LabelPress,
-) -> impl IntoElement + use<> {
+pub(crate) fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>, press: &LabelPress) -> Div {
     let name = format!("{} {text}", strings::FILTER_BY_LABEL);
     let intent = Intent::TickLabel {
         label: text.to_owned(),
@@ -237,7 +243,7 @@ fn label_chip(
         .capture_any_mouse_down(own_press(press))
         .child(
             button(id, &name)
-                .text(text)
+                .clipped(text, LABEL_MAX)
                 .ghost()
                 .on_click(alone(handle, intent)),
         )
@@ -257,7 +263,7 @@ fn label_cells(
     meta: Div,
     item: &RowView,
     id: &str,
-    labels: &LabelChips,
+    press: &LabelPress,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Div {
@@ -266,18 +272,12 @@ fn label_cells(
         .iter()
         .enumerate()
         .map(|(at, text)| (format!("{id}-label-{at}"), text));
-    match labels {
-        LabelChips::Filter(press) => {
-            meta.children(named.map(|(id, text)| label_chip(&id, text, handle, press)))
-        }
-        LabelChips::Plain => meta
-            .children(named.map(|(id, text)| widgets::label_tag(&id, text, cx)))
-            .children(
-                item.more_labels
-                    .as_deref()
-                    .map(|more| widgets::chip(&format!("{id}-more-labels"), more, cx)),
-            ),
-    }
+    meta.children(named.map(|(id, text)| label_chip(&id, text, handle, press)))
+        .children(
+            item.more_labels
+                .as_deref()
+                .map(|more| widgets::chip(&format!("{id}-more-labels"), more, cx)),
+        )
 }
 
 fn render_row(
@@ -293,7 +293,8 @@ fn render_row(
             key: item.key.clone(),
         },
         epic: |row, epic| Intent::OpenRowEpic { row, epic },
-        labels: LabelChips::Filter(press),
+        press,
+        order: ChipOrder::LabelsFirst,
         age_width: AGE_WIDTH,
     };
     issue_row(item, controls, compact, handle, cx)
@@ -310,12 +311,17 @@ pub fn issue_row(
     let id = controls.id;
     let label = format!("{} {} {}", item.key, item.summary, item.status);
     let mut meta = h_flex().gap_2().items_center();
-    meta = label_cells(meta, item, &id, &controls.labels, handle, cx);
-    if let Some(epic) = &item.epic {
+    let epic = item.epic.as_ref().map(|epic| {
         let intent = (controls.epic)(item.key.clone(), epic.key.clone());
-        let fit = ChipFit::Whole;
-        meta = meta.child(epic_chip(&id, epic, None, fit, intent, handle, cx));
-    }
+        epic_chip(&id, epic, None, ChipFit::Whole, intent, handle, cx)
+    });
+    let (leading, trailing) = match controls.order {
+        ChipOrder::EpicFirst => (epic, None),
+        ChipOrder::LabelsFirst => (None, epic),
+    };
+    meta = meta.children(leading);
+    meta = label_cells(meta, item, &id, controls.press, handle, cx);
+    meta = meta.children(trailing);
     let mut line = row(&id, &label)
         .selected(item.selected)
         .on_click(send(handle, controls.open))

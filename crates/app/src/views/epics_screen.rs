@@ -252,15 +252,8 @@ impl EpicsScreen {
             return fresh;
         }
         let control = epics_list::row_id(&key);
-        if let Some(tries) = return_to(
-            &self.rows,
-            &control,
-            Some(at),
-            due.tries,
-            &homes.list,
-            window,
-            cx,
-        ) {
+        let place = Some((&self.rows, at));
+        if let Some(tries) = return_to(place, &control, due.tries, &homes.list, window, cx) {
             due.tries = tries;
             self.after_create = Some(due);
         }
@@ -290,7 +283,8 @@ impl EpicsScreen {
         if let Some((key, tries)) = self.returning.take() {
             let at = selected_row(main).map(|(_, at)| at);
             let control = epics_list::row_id(&key);
-            self.returning = return_to(&self.rows, &control, at, tries, &homes.list, window, cx)
+            let place = at.map(|at| (&self.rows, at));
+            self.returning = return_to(place, &control, tries, &homes.list, window, cx)
                 .map(|tries| (key, tries));
             return;
         }

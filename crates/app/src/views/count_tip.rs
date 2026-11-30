@@ -1,3 +1,85 @@
+use std::rc::Rc;
+
+use gpui::{
+    App, Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
+};
+use gpui_component::ActiveTheme as _;
+
+use crate::a11y;
+use crate::widgets::{focus_ring, region, ring_color};
+
+pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+pub struct CountControls<'a> {
+    pub focus: &'a FocusHandle,
+    pub focused: bool,
+    pub shown: bool,
+    pub hover: HoverFn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    Rightward,
+    Leftward,
+}
+
+pub fn count_anchor(
+    prefix: &str,
+    text: &str,
+    jql: Option<&str>,
+    opens: Opens,
+    count: &CountControls,
+    cx: &App,
+) -> Div {
+    let id = format!("{prefix}-count");
+    let mut anchor = div().relative().child(count_stop(&id, text, count, cx));
+    if let (true, Some(jql)) = (count.shown, jql) {
+        let line = query_line(&format!("{id}-jql"), jql, opens, cx);
+        anchor = anchor.child(deferred(line).with_priority(1));
+    }
+    anchor
+}
+
+fn count_stop(id: &str, text: &str, count: &CountControls, cx: &App) -> Stateful<Div> {
+    let focus = count.focus.clone().tab_index(1).tab_stop(true);
+    let stored = focus.clone();
+    let hover = Rc::clone(&count.hover);
+    let mut stop = region(id, text, Role::Status)
+        .relative()
+        .px_1()
+        .rounded_md()
+        .track_focus(&focus)
+        .on_hover(move |over, window, cx| hover(*over, window, cx))
+        .child(text.to_owned());
+    a11y::update(id, |node| node.focus = Some(stored));
+    if count.focused {
+        stop = stop.child(focus_ring(ring_color(cx)));
+    }
+    stop
+}
+
+fn query_line(id: &str, jql: &str, opens: Opens, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let line = region(id, jql, Role::Tooltip)
+        .absolute()
+        .top(px(30.))
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .text_xs()
+        .whitespace_nowrap()
+        .child(jql.to_owned());
+    match opens {
+        Opens::Rightward => line.left_0(),
+        Opens::Leftward => line.right_0(),
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CountTip {
     hovered: bool,

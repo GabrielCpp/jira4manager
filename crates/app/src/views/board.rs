@@ -2,31 +2,37 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ListState,
+    ParentElement as _, Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::views::board_bar::{self, BarControls};
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
-use crate::views::issue_groups::{ChipFit, epic_chip};
+use crate::views::issue_filters::no_match_line;
+use crate::views::issue_groups::{ChipFit, chip_owner, epic_chip, label_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
-use crate::widgets::{avatar, label_tag, note, pressable, quiet_line, region};
+use crate::views::value_pills::LabelPress;
+use crate::views::windowed;
+use crate::widgets::{avatar, note, pressable, quiet_line, region};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
 const SKELETON_COLUMNS: usize = 3;
 const SKELETON_CARDS: usize = 3;
 const CARD_PREFIX: &str = "card-";
+const CARD_HINT: Pixels = px(88.);
 
 #[derive(Default)]
 pub struct BoardScroll {
     across: ScrollHandle,
-    columns: Vec<ScrollHandle>,
+    columns: Vec<ListState>,
     page: DrawnPage,
     revealed: Option<Revealed>,
 }
@@ -48,12 +54,29 @@ impl BoardScroll {
             };
         }
         if let Some(BoardContent::Columns { columns, .. }) = board.map(|board| &board.content) {
-            self.columns.resize_with(columns.len(), ScrollHandle::new);
+            self.columns.resize_with(columns.len(), windowed::list);
+            for (rows, held) in self.columns.iter().zip(columns) {
+                windowed::sync(rows, held.cards.len(), CARD_HINT);
+            }
         }
     }
 
+    pub fn to_top(&self) {
+        self.columns.iter().for_each(windowed::to_top);
+    }
+
+    #[must_use]
+    pub fn place(&self, board: &BoardView, control: &str) -> Option<(ListState, usize)> {
+        let found = revealed(board, control.to_owned())?;
+        let rows = self.columns.get(found.column)?;
+        Some((rows.clone(), found.card))
+    }
+
     pub fn reveal(&mut self, board: &BoardView, focused: Option<String>) -> bool {
-        let found = focused.and_then(|control| revealed(board, control));
+        let Some(focused) = focused else {
+            return false;
+        };
+        let found = revealed(board, focused);
         if found == self.revealed {
             return false;
         }
@@ -62,8 +85,11 @@ impl BoardScroll {
             return false;
         };
         self.across.scroll_to_item(place.column);
-        if let Some(scroll) = self.columns.get(place.column) {
-            scroll.scroll_to_item(place.card);
+        if let Some(rows) = self.columns.get(place.column) {
+            let last = rows.item_count().saturating_sub(1);
+            let card = place.card;
+            let around = [card.saturating_sub(1), card, (card + 1).min(last)];
+            windowed::reveal_between_neighbours(rows, around);
         }
         true
     }
@@ -83,7 +109,7 @@ fn revealed(board: &BoardView, control: String) -> Option<Revealed> {
 
 fn card_place(columns: &[ColumnView], id: &str) -> Option<(usize, usize)> {
     let rest = id.strip_prefix(CARD_PREFIX)?;
-    let key = rest.strip_suffix("-epic").unwrap_or(rest);
+    let key = chip_owner(rest);
     columns.iter().enumerate().find_map(|(column, held)| {
         let card = held.cards.iter().position(|card| card.key == key)?;
         Some((column, card))
@@ -91,6 +117,7 @@ fn card_place(columns: &[ColumnView], id: &str) -> Option<(usize, usize)> {
 }
 
 pub struct Controls<'a> {
+    pub bar: BarControls<'a>,
     pub scroll: &'a BoardScroll,
     pub focus: &'a FocusHandle,
     pub focused: bool,
@@ -107,8 +134,16 @@ pub fn render(board: &BoardView, controls: &Controls, handle: &Rc<CoreHandle>, c
         focus: controls.focus,
         focused: controls.focused,
     };
-    let content = || content(board, controls.scroll, handle, cx);
-    list_states::area(area, content, handle, cx)
+    let content = || content(board, controls, handle, cx);
+    let bar = board
+        .bar
+        .as_ref()
+        .map(|bar| board_bar::render(bar, &controls.bar, handle, cx));
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .children(bar)
+        .child(list_states::area(area, content, handle, cx))
 }
 
 fn retry() -> Intent {
@@ -117,7 +152,7 @@ fn retry() -> Intent {
 
 fn content(
     board: &BoardView,
-    scroll: &BoardScroll,
+    controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
@@ -147,17 +182,27 @@ fn content(
             columns,
             empty,
             capped,
-            no_match: _,
+            no_match,
         } => v_flex()
             .flex_1()
             .min_h_0()
             .gap_2()
-            .child(columns_row(columns, empty.is_some(), scroll, handle, cx))
+            .child(columns_row(
+                columns,
+                empty.is_some() || no_match.is_some(),
+                controls,
+                handle,
+                cx,
+            ))
             .children(
                 empty
                     .as_deref()
                     .map(|line| quiet_line("board-empty", line, cx)),
             )
+            .children(no_match.as_deref().map(|line| {
+                let pending = controls.bar.pills.pending;
+                no_match_line("board-no-match", line, handle, pending, cx)
+            }))
             .when(*capped, |area| {
                 area.child(quiet_line("board-cap", copy::BOARD_CAPPED, cx))
             })
@@ -198,32 +243,32 @@ fn skeleton(cx: &App) -> impl IntoElement {
 
 fn columns_row(
     columns: &[ColumnView],
-    empty: bool,
-    scroll: &BoardScroll,
+    short: bool,
+    controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
+    let scroll = controls.scroll;
     div()
         .id("board-columns")
         .flex()
         .gap_3()
         .min_h_0()
-        .when(!empty, gpui::Styled::flex_1)
+        .when(!short, gpui::Styled::flex_1)
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .track_scroll(&scroll.across)
-        .children(
-            columns
-                .iter()
-                .enumerate()
-                .map(|(at, held)| column(at, held, scroll.columns.get(at), handle, cx)),
-        )
+        .children(columns.iter().enumerate().map(|(at, held)| {
+            let press = controls.bar.pills.label_press;
+            column(at, held, scroll.columns.get(at), press, handle, cx)
+        }))
 }
 
 fn column(
     at: usize,
     held: &ColumnView,
-    scroll: Option<&ScrollHandle>,
+    rows: Option<&ListState>,
+    press: &LabelPress,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -246,20 +291,11 @@ fn column(
                 .flex_none()
                 .text_color(cx.theme().muted_foreground),
         );
-    let mut cards = div()
+    let cards = div()
         .id(gpui::SharedString::from(format!("{id}-cards")))
-        .flex()
-        .flex_col()
-        .gap_2()
         .flex_1()
         .min_h_0()
-        .p_1()
-        .overflow_y_scroll()
-        .restrict_scroll_to_axis()
-        .children(held.cards.iter().map(|item| card(item, handle, cx)));
-    if let Some(scroll) = scroll {
-        cards = cards.track_scroll(scroll);
-    }
+        .children(rows.map(|rows| cards(&id, rows, &held.cards, press, handle)));
     region(&id, &label, Role::List)
         .flex()
         .flex_col()
@@ -271,7 +307,39 @@ fn column(
         .child(cards)
 }
 
-fn card(item: &CardView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+fn cards(
+    column: &str,
+    rows: &ListState,
+    held: &[CardView],
+    press: &LabelPress,
+    handle: &Rc<CoreHandle>,
+) -> impl IntoElement {
+    let column = column.to_owned();
+    let held = held.to_vec();
+    let press = Rc::clone(press);
+    let handle = Rc::clone(handle);
+    gpui::list(rows.clone(), move |at, _, cx| {
+        let _scope = a11y::enter("board");
+        let _column = a11y::enter(&column);
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .px_1()
+            .pt_1()
+            .pb_1()
+            .child(card(&held[at], &press, &handle, cx))
+            .into_any_element()
+    })
+    .size_full()
+}
+
+fn card(
+    item: &CardView,
+    press: &LabelPress,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let id = format!("{CARD_PREFIX}{}", item.key);
     let theme = cx.theme();
     let muted = theme.muted_foreground;
@@ -290,7 +358,7 @@ fn card(item: &CardView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement 
         chips = chips.child(epic_chip(&id, epic, shown, fit, intent, handle, cx));
     }
     if let Some(label) = &item.label {
-        let tag = label_tag(&format!("{id}-label"), label, cx).flex_none();
+        let tag = label_chip(&format!("{id}-label-0"), label, handle, press).flex_none();
         chips = chips.child(tag);
     }
     let foot = h_flex()

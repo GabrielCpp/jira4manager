@@ -22,9 +22,10 @@ use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::backlog::{self, BacklogScroll};
 use crate::views::board::BoardScroll;
+use crate::views::board_bar::BarControls;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::content_editor::EditorParts;
-use crate::views::count_tip::CountTip;
+use crate::views::count_tip::{CountControls, CountTip, HoverFn};
 use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
@@ -36,13 +37,13 @@ use crate::views::epics_screen::{self, EpicsScreen};
 use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
-use crate::views::issues_toolbar::{CountControls, HoverFn};
 use crate::views::option_list::{self, ListActions};
 use crate::views::pane_focus::{Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
-use crate::views::value_pills::{self, FocusTarget, LabelPress, Pending, PillControls};
+use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
+use crate::views::windowed;
 use crate::views::{
     board, detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send,
     sidebar, sign_in,
@@ -66,9 +67,9 @@ pub struct Shell {
     form_revision: Option<u64>,
     token_reset: Option<u64>,
     filter: Entity<InputState>,
-    filter_revision: Option<u64>,
+    filter_revision: Option<(Bar, u64)>,
     pill_search: Entity<InputState>,
-    pill_search_revision: Option<u64>,
+    pill_search_revision: Option<(Bar, u64)>,
     create_summary: Entity<InputState>,
     create_description: Entity<TextareaState>,
     create_revision: Option<u64>,
@@ -489,14 +490,24 @@ impl Shell {
     }
 
     fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((revision, text, enabled)) = self
-            .filters()
-            .map(|filters| (filters.text_revision, filters.text.clone(), filters.enabled))
-        else {
+        let Some((source, revision, text, enabled)) = self.filter_bar().map(|(source, filters)| {
+            (
+                source,
+                filters.text_revision,
+                filters.text.clone(),
+                filters.enabled,
+            )
+        }) else {
+            if self.filter.read(cx).focus_handle(cx).is_focused(window) {
+                window.focus(&self.list_focus, cx);
+            }
             return;
         };
-        if self.filter_revision != Some(revision) {
-            self.filter_revision = Some(revision);
+        if self.filter_revision.is_some_and(|(held, _)| held != source) {
+            self.count_tip.dismiss();
+        }
+        if self.filter_revision != Some((source, revision)) {
+            self.filter_revision = Some((source, revision));
             self.filter
                 .update(cx, |state, cx| state.set_value(text, window, cx));
         }
@@ -729,6 +740,12 @@ impl Shell {
             || self.list_focus.is_focused(window)
     }
 
+    fn leave_filter_box(&self, cx: &mut Context<Self>) {
+        self.board.to_top();
+        self.backlog.to_top();
+        cx.notify();
+    }
+
     fn picker(&self) -> Option<&BoardPickerView> {
         main_of(&self.snapshot)?
             .header
@@ -754,6 +771,7 @@ impl Shell {
             self.pill_search_revision = None;
             return;
         };
+        let revision = (self.bar(), revision);
         if self.pill_search_revision != Some(revision) {
             self.pill_search_revision = Some(revision);
             self.pill_search
@@ -842,17 +860,19 @@ impl Shell {
     }
 
     fn reveal_focused_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = a11y::focused_id(window);
+        if self.follow_held(a11y::focused_id(window)) {
+            cx.notify();
+        }
+    }
+
+    fn follow_held(&mut self, focused: Option<String>) -> bool {
         let Some(main) = main_of(&self.snapshot) else {
-            return;
+            return false;
         };
-        let moved = match (&main.board, &main.backlog) {
+        match (&main.board, &main.backlog) {
             (Some(board), _) => self.board.reveal(board, focused),
             (None, Some(backlog)) => self.backlog.reveal(backlog, focused),
             (None, None) => false,
-        };
-        if moved {
-            cx.notify();
         }
     }
 
@@ -889,7 +909,7 @@ impl Shell {
         let Some(id) = a11y::focused_id(window) else {
             return;
         };
-        let Some(token) = id.strip_prefix(&value_pills::value_prefix(pill)) else {
+        let Some(token) = id.strip_prefix(&value_pills::value_prefix(self.bar(), pill)) else {
             return;
         };
         if list.highlight.as_deref() != Some(token) {
@@ -917,7 +937,7 @@ impl Shell {
             return;
         };
         let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
-        let id = value_pills::target_id(target, pills, self.picker());
+        let id = value_pills::target_id(self.bar(), target, pills, self.picker());
         if !a11y::focus(&id, window, cx) {
             window.focus(&self.list_focus, cx);
         }
@@ -944,7 +964,17 @@ impl Shell {
     fn settle_pane_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
-            self.pane_focus.settle(main, &self.rows, &homes, window, cx);
+            let place = |control: &str, row: &str| {
+                if let Some(board) = &main.board {
+                    return self.board.place(board, control);
+                }
+                if let Some(backlog) = &main.backlog {
+                    return self.backlog.place(backlog, control);
+                }
+                let at = issues_list::row_index(main.issues.as_ref()?, row)?;
+                Some((self.rows.clone(), at))
+            };
+            self.pane_focus.settle(main, place, &homes, window, cx);
         }
     }
 
@@ -998,10 +1028,48 @@ impl Shell {
         window.focus(&summary, cx);
     }
 
+    fn filter_bar(&self) -> Option<(Bar, &FilterBarView)> {
+        let main = main_of(&self.snapshot)?;
+        if let Some(issues) = &main.issues {
+            return Some((Bar::Issues, &issues.toolbar.filters));
+        }
+        let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
+        let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
+        board.or(backlog).map(|held| (Bar::Board, &held.filters))
+    }
+
     fn filters(&self) -> Option<&FilterBarView> {
-        match &self.snapshot.screen {
-            Screen::Main(main) => main.issues.as_ref().map(|issues| &issues.toolbar.filters),
-            _ => None,
+        self.filter_bar().map(|(_, filters)| filters)
+    }
+
+    fn bar(&self) -> Bar {
+        self.filter_bar().map_or(Bar::Issues, |(bar, _)| bar)
+    }
+
+    fn pill_controls(&self, bar: Bar) -> PillControls<'_> {
+        PillControls {
+            bar,
+            pending: &self.pending_focus,
+            search: &self.pill_search,
+            scroll: &self.pill_scroll.handle,
+            label_press: &self.label_press,
+        }
+    }
+
+    fn count_controls(&self, window: &Window) -> CountControls<'_> {
+        CountControls {
+            focus: &self.count_focus,
+            focused: self.count_focus.is_focused(window),
+            shown: self.count_tip.shown(),
+            hover: Rc::clone(&self.count_hover),
+        }
+    }
+
+    fn bar_controls(&self, window: &Window) -> BarControls<'_> {
+        BarControls {
+            input: &self.filter,
+            pills: self.pill_controls(Bar::Board),
+            count: self.count_controls(window),
         }
     }
 
@@ -1043,9 +1111,10 @@ impl Shell {
             self.pending_focus.set(Some(FocusTarget::BoardFocused));
         }
         self.pane_focus
-            .apply(main_of(&before), main_of(&self.snapshot), held);
+            .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         self.board.apply(main_of(&self.snapshot));
         self.backlog.apply(main_of(&self.snapshot));
+        self.follow_held(held);
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1086,9 +1155,11 @@ impl Shell {
     fn sync_rows(&self) {
         let main = main_of(&self.snapshot);
         let issues = main.and_then(|main| main.issues.as_ref());
-        sync_list(&self.rows, issues.map_or(0, issues_list::entry_count));
+        let count = issues.map_or(0, issues_list::entry_count);
+        windowed::sync(&self.rows, count, issues_list::ROW_HINT);
         if let Some(epics) = main.and_then(|main| main.epics.as_ref()) {
-            sync_list(&self.epics.rows, epics_list::entry_count(epics));
+            let count = epics_list::entry_count(epics);
+            windowed::sync(&self.epics.rows, count, issues_list::ROW_HINT);
         }
     }
 
@@ -1225,19 +1296,9 @@ impl Shell {
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
-                        pills: PillControls {
-                            pending: &self.pending_focus,
-                            search: &self.pill_search,
-                            scroll: &self.pill_scroll.handle,
-                            label_press: &self.label_press,
-                        },
+                        pills: self.pill_controls(Bar::Issues),
                         list_focused: self.list_focus.is_focused(window),
-                        count: CountControls {
-                            focus: &self.count_focus,
-                            focused: self.count_focus.is_focused(window),
-                            shown: self.count_tip.shown(),
-                            hover: Rc::clone(&self.count_hover),
-                        },
+                        count: self.count_controls(window),
                     };
                     area = area.child(issues_list::render(issues, &controls, &self.handle, cx));
                 }
@@ -1261,6 +1322,7 @@ impl Shell {
                 }
                 if let Some(board) = &main.board {
                     let controls = board::Controls {
+                        bar: self.bar_controls(window),
                         scroll: &self.board,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
@@ -1269,6 +1331,7 @@ impl Shell {
                 }
                 if let Some(shown) = &main.backlog {
                     let controls = backlog::Controls {
+                        bar: self.bar_controls(window),
                         scroll: &self.backlog,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
@@ -1473,16 +1536,6 @@ fn epic_columns(width: Pixels, fills: bool) -> Columns {
         Columns::Stacked
     } else {
         Columns::Beside
-    }
-}
-
-fn sync_list(rows: &ListState, count: usize) {
-    if count == rows.item_count() {
-        rows.remeasure_items(0..count);
-    } else {
-        let top = rows.logical_scroll_top();
-        rows.reset_with_uniform_height(count, issues_list::ROW_HINT);
-        rows.scroll_to(top);
     }
 }
 
@@ -1714,6 +1767,9 @@ impl Keys {
         if self.filter_focus.is_focused(window) {
             if keystroke.key == "escape" && !modified {
                 window.focus(&self.list_focus, cx);
+                self.shell
+                    .update(cx, |shell, cx| shell.leave_filter_box(cx))
+                    .ok();
                 cx.stop_propagation();
             }
             return;

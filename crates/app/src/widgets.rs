@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement, Interactivity, IntoElement, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText,
+    InteractiveElement, Interactivity, IntoElement, Modifiers, ParentElement, Pixels, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText,
     Window, div, px,
 };
 use gpui_component::Icon;
@@ -22,7 +22,7 @@ use gpui_component::{
 use crate::a11y::{self, Handler, Node};
 use crate::strings;
 
-const LABEL_MAX: f32 = 110.;
+pub const LABEL_MAX: f32 = 110.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Variant {
@@ -324,6 +324,13 @@ impl Btn {
     pub fn mark(mut self, icon: &str) -> Self {
         self.mark = Some(SharedString::from(icon.to_owned()));
         self
+    }
+
+    #[must_use]
+    pub fn clipped(mut self, text: &str, max: f32) -> Self {
+        self.bare = true;
+        let shown = div().max_w(px(max)).truncate().child(text.to_owned());
+        self.text(text).suffix(shown)
     }
 
     #[must_use]
@@ -1130,13 +1137,26 @@ pub fn list_keys(
     swallows: impl Fn(&str) -> bool + 'static,
 ) -> Stateful<Div> {
     wrapper.on_key_down(move |event, window, cx| {
-        if event.keystroke.modifiers.modified() || a11y::text_input_focused(window) {
+        if a11y::text_input_focused(window) {
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.modified() {
+            let shifted = modifiers == Modifiers::shift();
+            let arrow = matches!(
+                event.keystroke.key.as_str(),
+                "up" | "down" | "left" | "right"
+            );
+            if shifted && arrow {
+                cx.stop_propagation();
+            }
             return;
         }
         match event.keystroke.key.as_str() {
             "down" => step(true, window),
             "up" => step(false, window),
             "escape" => close(),
+            "h" | "l" | "x" | "m" => {}
             key if swallows(key) => {}
             _ => return,
         }

@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div,
 };
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
@@ -10,19 +9,10 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::a11y;
+use crate::views::count_tip::{CountControls, Opens, count_anchor};
 use crate::views::value_pills::PillControls;
 use crate::views::{issue_filters, send};
-use crate::widgets::{Btn, button, focus_ring, region, ring_color};
-
-pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-
-pub struct CountControls<'a> {
-    pub focus: &'a FocusHandle,
-    pub focused: bool,
-    pub shown: bool,
-    pub hover: HoverFn,
-}
+use crate::widgets::{Btn, button, region};
 
 pub fn render(
     toolbar: &ToolbarView,
@@ -42,11 +32,16 @@ pub fn render(
             button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
         );
     if let Some(text) = &toolbar.count {
-        let mut anchor = div().relative().child(count_stop(text, count, cx));
-        if let (true, Some(jql)) = (count.shown, &toolbar.filters.jql) {
-            anchor = anchor.child(deferred(query_line(jql, cx)).with_priority(1));
-        }
-        bar = bar.child(anchor);
+        let jql = toolbar.filters.jql.as_deref();
+        let opens = Opens::Rightward;
+        bar = bar.child(count_anchor(
+            pills.bar.prefix(),
+            text,
+            jql,
+            opens,
+            count,
+            cx,
+        ));
     }
     let bar = bar
         .child(div().flex_1())
@@ -67,43 +62,6 @@ pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) 
         .disabled(!toggle.enabled)
         .pending(toggle.pending)
         .on_click(send(handle, Intent::ToggleShowDone))
-}
-
-fn count_stop(text: &str, count: &CountControls, cx: &App) -> impl IntoElement {
-    let focus = count.focus.clone().tab_index(1).tab_stop(true);
-    let stored = focus.clone();
-    let hover = Rc::clone(&count.hover);
-    let mut stop = region("issues-count", text, Role::Status)
-        .relative()
-        .px_1()
-        .rounded_md()
-        .debug_selector(|| "issues-count".to_owned())
-        .track_focus(&focus)
-        .on_hover(move |over, window, cx| hover(*over, window, cx))
-        .child(text.to_owned());
-    a11y::update("issues-count", |node| node.focus = Some(stored));
-    if count.focused {
-        stop = stop.child(focus_ring(ring_color(cx)));
-    }
-    stop
-}
-
-fn query_line(jql: &str, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    region("issues-count-jql", jql, Role::Tooltip)
-        .absolute()
-        .top(px(30.))
-        .left_0()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .text_color(theme.popover_foreground)
-        .text_xs()
-        .whitespace_nowrap()
-        .child(jql.to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

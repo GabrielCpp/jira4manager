@@ -6,7 +6,6 @@ use j4m_core::snapshot::{
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
 use crate::views::create_fields::focus_id;
-use crate::views::issues_list;
 
 pub const FOCUS_TRIES: u8 = 3;
 const SWAPS: [(&str, &str); 2] = [
@@ -76,20 +75,19 @@ pub fn keep_focus<T: 'static>(
 }
 
 pub fn return_to<T: 'static>(
-    rows: &ListState,
+    place: Option<(&ListState, usize)>,
     control: &str,
-    row: Option<usize>,
     tries: u8,
     list_focus: &FocusHandle,
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> Option<u8> {
-    let in_sight = row.is_none_or(|at| shows_whole(rows, at));
+    let in_sight = place.is_none_or(|(rows, at)| shows_whole(rows, at));
     if in_sight && a11y::focus(control, window, cx) {
         return None;
     }
-    match row {
-        Some(at) if tries > 0 => {
+    match place {
+        Some((rows, at)) if tries > 0 => {
             if rows.bounds_for_item(at).is_some() {
                 rows.scroll_to_reveal_item(at);
             } else {
@@ -245,7 +243,7 @@ impl PaneFocus {
     pub fn settle<T: 'static>(
         &mut self,
         main: &MainView,
-        rows: &ListState,
+        place: impl Fn(&str, &str) -> Option<(ListState, usize)>,
         homes: &Homes,
         window: &mut Window,
         cx: &mut Context<T>,
@@ -256,11 +254,9 @@ impl PaneFocus {
                 a11y::focus(&id, window, cx);
             }
             Some(Due::Origin { id, row, tries }) => {
-                let at = main
-                    .issues
-                    .as_ref()
-                    .and_then(|issues| issues_list::row_index(issues, &row));
-                self.due = return_to(rows, &id, at, tries, &homes.list, window, cx)
+                let found = place(&id, &row);
+                let found = found.as_ref().map(|(rows, at)| (rows, *at));
+                self.due = return_to(found, &id, tries, &homes.list, window, cx)
                     .map(|tries| Due::Origin { id, row, tries });
             }
             None => {}

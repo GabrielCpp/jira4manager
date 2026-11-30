@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod board;
+pub mod board_filters;
 pub mod content;
 pub mod epics;
 pub mod screen_fields;
@@ -31,6 +32,11 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, descriptions, scenarios};
 use serde_json::{Value, json};
 
+pub const REDRAW_BUDGET: Duration = if cfg!(debug_assertions) {
+    Duration::from_millis(1000)
+} else {
+    Duration::from_millis(100)
+};
 pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
 pub const TOKEN: &str = TEST_TOKEN;
@@ -908,6 +914,48 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn timed_keystroke(
+        &mut self,
+        character: char,
+        typed: &str,
+        text_in_snapshot: impl Fn(&Self) -> String,
+    ) -> Duration {
+        let started = Instant::now();
+        self.cx.simulate_input(&character.to_string());
+        let deadline = started + Duration::from_secs(10);
+        while self.filter_value() != typed && Instant::now() < deadline {
+            self.cx.run_until_parked();
+        }
+        while text_in_snapshot(self) != typed && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        self.cx.run_until_parked();
+        self.redraw();
+        started.elapsed()
+    }
+
+    pub fn timed_click(&mut self, id: &str) -> Duration {
+        self.timed(|ui| assert!(query::click(ui.cx, id), "{id} cannot be clicked"))
+    }
+
+    pub fn timed_input(&mut self, character: char) -> Duration {
+        self.timed(|ui| ui.cx.simulate_input(&character.to_string()))
+    }
+
+    fn timed(&mut self, act: impl FnOnce(&mut Self)) -> Duration {
+        let before = self.rig.handle.revision();
+        let started = Instant::now();
+        act(self);
+        let deadline = started + Duration::from_secs(10);
+        while self.rig.handle.revision() == before && Instant::now() < deadline {
+            self.cx.run_until_parked();
+            std::thread::yield_now();
+        }
+        self.cx.run_until_parked();
+        self.redraw();
+        started.elapsed()
+    }
+
     pub fn filter_typing(&mut self, text: &str) {
         self.focus_filter();
         self.type_text(text);
@@ -1501,8 +1549,12 @@ pub fn open_pill(ui: &mut Ui<'_>, slug: &str) {
 }
 
 pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
-    let prefix = format!("issues-pill-{slug}-value-");
-    ui.within("issues-filters")
+    value_in(ui, "issues", slug, text)
+}
+
+pub fn value_in(ui: &mut Ui<'_>, bar: &str, slug: &str, text: &str) -> String {
+    let prefix = format!("{bar}-pill-{slug}-value-");
+    ui.within(&format!("{bar}-filters"))
         .into_iter()
         .find(|node| node.id.starts_with(&prefix) && node.label.starts_with(&format!("{text}, ")))
         .unwrap_or_else(|| panic!("expected a {slug} value named {text}"))

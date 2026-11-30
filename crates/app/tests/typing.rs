@@ -1,18 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
-
 use gpui::TestAppContext;
 use jira_api::fake::{FakeJira, scenarios};
-use support::Ui;
+use support::{REDRAW_BUDGET, Ui};
 
 mod support;
-
-const REDRAW_BUDGET: Duration = if cfg!(debug_assertions) {
-    Duration::from_millis(1000)
-} else {
-    Duration::from_millis(100)
-};
 
 fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
@@ -33,18 +25,7 @@ fn typing_case_12_on_a_thousand_issues_redraws_the_list_within_the_budget_each_k
 
     for character in "case-12".chars() {
         typed.push(character);
-        let started = Instant::now();
-        ui.cx.simulate_input(&character.to_string());
-        let deadline = started + Duration::from_secs(10);
-        while ui.filter_value() != typed && Instant::now() < deadline {
-            ui.cx.run_until_parked();
-        }
-        while ui.filter_text_in_snapshot() != typed && Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        ui.cx.run_until_parked();
-        ui.redraw();
-        redraws.push(started.elapsed());
+        redraws.push(ui.timed_keystroke(character, &typed, Ui::filter_text_in_snapshot));
     }
 
     assert_eq!(ui.filter_value(), "case-12");
@@ -81,10 +62,7 @@ fn typing_a_tick_and_an_untick_on_a_thousand_issues_redraw_within_the_budget(
     let mut redraws = Vec::new();
 
     for ticked in [true, false] {
-        let started = Instant::now();
-        ui.click(&value);
-        ui.redraw();
-        redraws.push(started.elapsed());
+        redraws.push(ui.timed_click(&value));
         assert_eq!(ui.node(&value).selected, ticked);
     }
 
@@ -105,15 +83,8 @@ fn searching_and_ticking_a_value_list_on_a_thousand_issues_redraw_within_the_bud
 
     for character in "una".chars() {
         typed.push(character);
-        let started = Instant::now();
-        ui.cx.simulate_input(&character.to_string());
-        let deadline = started + Duration::from_secs(10);
-        while ui.pill_search_value() != typed && Instant::now() < deadline {
-            ui.cx.run_until_parked();
-        }
-        ui.settle();
-        ui.redraw();
-        redraws.push(started.elapsed());
+        redraws.push(ui.timed_input(character));
+        assert_eq!(ui.pill_search_value(), typed);
     }
     assert_eq!(ui.pill_search_value(), "una");
 
@@ -124,10 +95,7 @@ fn searching_and_ticking_a_value_list_on_a_thousand_issues_redraw_within_the_bud
         .unwrap()
         .id;
     for ticked in [true, false] {
-        let started = Instant::now();
-        ui.click(&value);
-        ui.redraw();
-        redraws.push(started.elapsed());
+        redraws.push(ui.timed_click(&value));
         assert_eq!(ui.node(&value).selected, ticked);
     }
 

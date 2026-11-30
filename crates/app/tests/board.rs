@@ -12,9 +12,11 @@ use support::board::{
     SERVER_ERROR, adopt, assert_browser_button_opens, assert_cards_and_chips_are_stops,
     assert_epic_pane, assert_failed, assert_issue_pane, assert_kept_board_in_every_frame,
     assert_loading, assert_no_pane, await_loaded, await_that, board_content, calls_sent, card,
-    card_keys, cards_in, chip_of, column_headers, drawn_cards, frames_after, headers, pane_reads,
-    parts_of, rank_world, refresh, retry_twice_with_the_board_list_held, signed_in_to_board,
+    card_keys, cards_in, chip_of, column_headers, counted, drawn_cards, frames_after, headers,
+    pane_reads, parts_of, rank_world, refresh, retry_twice_with_the_board_list_held,
+    signed_in_to_board,
 };
+use support::board_filters::{CASE1_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, choose, created_key, none, some};
 
@@ -242,7 +244,7 @@ fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut Te
     assert_eq!(
         parts_of(&mut ui, &world.full),
         [
-            "assignee", "epic", "key", "label", "priority", "summary", "type"
+            "assignee", "epic", "key", "label-0", "priority", "summary", "type"
         ]
     );
     for (part, text) in [
@@ -250,7 +252,7 @@ fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut Te
         ("key", world.full.as_str()),
         ("summary", "Show the case timeline"),
         ("priority", "Highest"),
-        ("label", "ux"),
+        ("label-0", "Filter by label ux"),
         ("assignee", "A"),
     ] {
         assert_eq!(ui.label(&format!("{full}-{part}")), text, "{part}");
@@ -346,11 +348,11 @@ fn long_epic_summaries_are_cut_so_the_chip_and_the_label_stay_on_the_card(cx: &m
 
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
-    let natural = ui.bounds(&format!("card-{alone}-label")).size.width;
+    let natural = ui.bounds(&format!("card-{alone}-label-0")).size.width;
     for (key, label) in cards {
         let whole = ui.bounds(&card(&key));
         let chip = ui.bounds(&chip_of(&key));
-        let tag = ui.bounds(&format!("card-{key}-label"));
+        let tag = ui.bounds(&format!("card-{key}-label-0"));
         assert_within(chip, whole, &format!("the epic chip of {key}"));
         assert_within(tag, whole, &format!("the label of {key}"));
         assert!(chip.right() <= tag.left(), "{key}: {chip:?} covers {tag:?}");
@@ -386,10 +388,11 @@ fn only_a_level_one_parent_makes_a_chip_and_only_this_projects_epic_is_a_stop(
     assert!(ui.has(&card(&world.sub_task)));
 
     ui.tab_to(&card(&world.full));
-    let stops = ui.tab_stops(4);
+    let stops = ui.tab_stops(5);
 
     let expected = [
         chip_of(&world.full),
+        format!("{}-label-0", card(&world.full)),
         card(&world.foreign),
         card(&world.sub_task),
         card(&world.loose),
@@ -438,8 +441,6 @@ fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut Test
     await_loaded(&mut ui);
 
     let expected: Vec<String> = (1..=1000).map(|at| format!("OPS-{at}")).collect();
-    assert_eq!(card_keys(&mut ui, 0), expected);
-    assert_eq!(drawn_cards(&mut ui).len(), 1000);
     assert_eq!(
         column_headers(&mut ui),
         headers(&[("To Do", "1,000"), ("In Progress", "0"), ("Done", "0")])
@@ -450,6 +451,8 @@ fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut Test
     );
     assert_eq!(ui.node("board-cap").role, Role::Status);
     assert!(ui.bounds("board-cap").top() >= ui.bounds("board-column-0").bottom());
+    let through = ui.scrolled_through("board-column-0", |ui| card_keys(ui, 0));
+    assert_eq!(through, expected);
     ui.advance(Duration::from_secs(60));
     let ops_reads = ui
         .rig
@@ -727,22 +730,27 @@ fn closing_the_pane_of_a_card_that_moved_column_returns_focus_to_it(cx: &mut Tes
 fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAppContext) {
     let (fake, _) = walk_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
-    let walk = [
-        "refresh",
-        "board-tab-board",
-        "board-tab-backlog",
-        "card-CASE1-1",
-        "card-CASE1-2",
-        "card-CASE1-2-epic",
-        "card-CASE1-3",
-        "project-CASE",
-    ]
-    .map(|id| Some(id.to_owned()));
+    let mut walk: Vec<String> = ["refresh", "board-tab-board", "board-tab-backlog"]
+        .map(str::to_owned)
+        .to_vec();
+    walk.extend(bar_stops(&CASE1_TYPES));
+    walk.extend(
+        [
+            "card-CASE1-1",
+            "card-CASE1-2",
+            "card-CASE1-2-epic",
+            "card-CASE1-3",
+            "board-count",
+            "project-CASE",
+        ]
+        .map(str::to_owned),
+    );
+    let walk: Vec<Option<String>> = walk.into_iter().map(Some).collect();
     ui.tab_to("refresh");
 
-    assert_eq!(ui.tab_stops(7), walk[1..]);
+    assert_eq!(ui.tab_stops(walk.len() - 1), walk[1..]);
 
-    let back: Vec<Option<String>> = (0..7)
+    let back: Vec<Option<String>> = (1..walk.len())
         .map(|_| {
             ui.press("shift-tab");
             ui.focused_id()
@@ -801,7 +809,7 @@ fn the_wheel_moves_a_column_or_the_board_along_its_own_axis_alone(cx: &mut TestA
     let place = |ui: &mut Ui<'_>| {
         (
             ui.bounds("board-column-0").left(),
-            ui.bounds("card-OPS-1").top(),
+            ui.bounds("card-OPS-3").top(),
         )
     };
     let (left, top) = place(&mut ui);
@@ -825,10 +833,7 @@ fn a_tabbed_card_cut_off_below_or_beside_is_scrolled_into_view(cx: &mut TestAppC
     let mut ui = signed_in_to_board(cx, &fake, "OPS");
     ui.resize(900., 500.);
     let board = ui.bounds("board");
-    assert!(
-        ui.bounds("card-OPS-20").bottom() > board.bottom(),
-        "the last card already fits"
-    );
+    assert!(!ui.shown("card-OPS-20"), "the last card already fits");
     assert!(
         ui.bounds(&card(&done)).right() > board.right(),
         "the third column already fits"
@@ -850,6 +855,24 @@ fn a_tabbed_card_cut_off_below_or_beside_is_scrolled_into_view(cx: &mut TestAppC
         ui.bounds("board-column-0"),
         "OPS-1",
     );
+}
+
+#[gpui::test]
+fn every_tabbed_card_stays_in_sight_in_a_window_too_short_for_three_cards(cx: &mut TestAppContext) {
+    let (fake, _) = tall_world();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(900., 360.);
+
+    for at in 1..=20 {
+        tabbed_into_sight(&mut ui, &format!("OPS-{at}"), 0);
+    }
+    for at in (1..20).rev() {
+        ui.press("shift-tab");
+        ui.redraw();
+        let key = format!("card-OPS-{at}");
+        focus_is(&mut ui, &key);
+        assert_within(ui.bounds(&key), ui.bounds("board-column-0"), &key);
+    }
 }
 
 #[gpui::test]
@@ -899,7 +922,7 @@ fn the_skeleton_shows_from_the_first_frame_until_every_page_answered(cx: &mut Te
 
     none(ui.find("board-skeleton"));
     assert_eq!(column_headers(&mut ui).len(), 3);
-    assert_eq!(drawn_cards(&mut ui).len(), 101);
+    assert_eq!(counted(&mut ui), 101);
 }
 
 fn assert_empty_board(ui: &mut Ui<'_>, names: &[&str]) {
@@ -962,7 +985,13 @@ fn an_empty_column_among_full_ones_has_an_empty_body(cx: &mut TestAppContext) {
         column_headers(&mut ui),
         headers(&[("To Do", "1"), ("In Progress", "0"), ("Done", "0")])
     );
-    let board: Vec<String> = ui.within("board").into_iter().map(|node| node.id).collect();
+    assert_eq!(card_keys(&mut ui, 0), ["OPS-1"]);
+    let board: Vec<String> = ui
+        .within("board")
+        .into_iter()
+        .filter(|node| !node.scope.iter().any(|entry| entry == "board-column-0"))
+        .map(|node| node.id)
+        .collect();
     let from = board.iter().position(|id| id == "board-column-0").unwrap();
     assert_eq!(
         board[from + 1..],

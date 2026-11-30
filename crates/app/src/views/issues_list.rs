@@ -9,8 +9,8 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::count_tip::CountControls;
 use crate::views::issue_groups::{self, Entry as GroupEntry};
-use crate::views::issues_toolbar::CountControls;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{issue_filters, issues_toolbar, send};

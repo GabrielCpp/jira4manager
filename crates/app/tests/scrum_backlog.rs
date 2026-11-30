@@ -12,9 +12,10 @@ use jira_api::fake::{Call, FakeJira, Held};
 use support::board::{
     CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, assert_button_opens, assert_epic_pane,
     assert_issue_pane, assert_no_pane, await_backlog, await_loaded, await_that, backlog_rows_in,
-    calls_sent, column_headers, frames_after, heads_in, refresh, row_of, section_counts,
+    calls_sent, column_headers, frames_after, heads_in, refresh, row_of, rows_and, section_counts,
     section_heads, section_rows, signed_in_to_backlog, signed_in_to_board, tab_label,
 };
+use support::board_filters::{CASE_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -73,6 +74,10 @@ fn assert_tabs_stand_under_the_header(ui: &mut Ui<'_>, widths: [gpui::Pixels; 2]
     assert!(ui.bounds(area).top() >= strip.bottom(), "{area} {strip:?}");
     let drawn = ["board-tab-board", "board-tab-backlog"].map(|id| ui.bounds(id).size.width);
     assert_eq!(drawn, widths);
+}
+
+fn below_the_bar(ui: &mut Ui<'_>, id: &str) -> gpui::Pixels {
+    ui.bounds(id).top() - ui.bounds("board-filters").bottom()
 }
 
 fn assert_backlog_loading(ui: &mut Ui<'_>) {
@@ -353,26 +358,26 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     let tabs = ["board-tab-board", "board-tab-backlog"].map(|id| ui.bounds(id).size.width);
     ui.resize(1100., 800.);
     let row = row_of(&mix.keys[1]);
-    let before = ui.bounds(&row).top();
+    let before = below_the_bar(&mut ui, &row);
 
     ui.pointer_click_id(&row);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
-    assert_eq!(ui.bounds(&row).top(), before);
+    assert_eq!(below_the_bar(&mut ui, &row), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "backlog");
 
     ui.press("escape");
     ui.click("board-tab-board");
     await_loaded(&mut ui);
     let card = format!("card-{}", mix.keys[1]);
-    let before = ui.bounds(&card).top();
+    let before = below_the_bar(&mut ui, &card);
 
     ui.pointer_click_id(&card);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
-    assert_eq!(ui.bounds(&card).top(), before);
+    assert_eq!(below_the_bar(&mut ui, &card), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "board");
 }
 
@@ -457,7 +462,13 @@ fn a_row_shows_its_fields_and_draws_nothing_for_an_absent_part(cx: &mut TestAppC
         ["priority", "type", "label-0", "label-1", "age"].map(|part| format!("{first}-{part}"));
     assert_eq!(
         texts(&mut ui, &parts),
-        ["Low", "Story", "intake", "audit", "3d"]
+        [
+            "Low",
+            "Story",
+            "Filter by label intake",
+            "Filter by label audit",
+            "3d"
+        ]
     );
     assert_role(
         &mut ui,
@@ -476,7 +487,10 @@ fn a_row_shows_its_fields_and_draws_nothing_for_an_absent_part(cx: &mut TestAppC
 
     let third = row_of(&mix.keys[2]);
     let parts = ["label-0", "label-1", "more-labels"].map(|part| format!("{third}-{part}"));
-    assert_eq!(texts(&mut ui, &parts), ["a", "b", "+1"]);
+    assert_eq!(
+        texts(&mut ui, &parts),
+        ["Filter by label a", "Filter by label b", "+1"]
+    );
     none(ui.find(&format!("{third}-label-2")));
 }
 
@@ -495,14 +509,25 @@ fn a_row_drops_its_type_when_the_pane_leaves_it_little_room(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_row_label_is_plain_text_and_filters_nothing(cx: &mut TestAppContext) {
+fn a_row_label_is_a_button_that_ticks_its_label_and_opens_nothing(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
-
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
+    let label = format!("{}-label-0", row_of(&mix.keys[0]));
+    assert_role(&mut ui, &label, Role::Button, "Filter by label intake");
 
-    let label = ui.node(&format!("{}-label-0", row_of(&mix.keys[0])));
-    assert_eq!(label.role, Role::Label);
-    assert!(label.handler.is_none());
+    ui.pointer_click_id(&label);
+
+    assert_eq!(ui.label("board-pill-label"), "Label: intake");
+    assert_eq!(
+        section_rows(&mut ui),
+        [
+            section(SPRINT_14, &[&mix.keys[0]]),
+            section(SPRINT_15, &[]),
+            section(SPRINT_16, &[]),
+            section(UNPLANNED, &[]),
+        ]
+    );
+    assert_no_pane(&mut ui);
 }
 
 #[gpui::test]
@@ -567,14 +592,18 @@ fn a_capped_section_says_it_shows_the_first_thousand(cx: &mut TestAppContext) {
 
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
 
+    let cap = format!("{SPRINT_15}-cap");
+    assert_eq!(ui.label(&format!("{SPRINT_15}-count")), "1,000+ issues");
+    let through = ui.scrolled_through("backlog-sections", |ui| rows_and(ui, &cap));
+    let mut expected: Vec<String> = keys[..1000].iter().map(|key| row_of(key)).collect();
+    expected.push(cap.clone());
+    assert_eq!(through, expected);
     assert_role(
         &mut ui,
-        &format!("{SPRINT_15}-cap"),
+        &cap,
         Role::Status,
         "This section shows the first 1,000 issues.",
     );
-    assert_eq!(ui.label(&format!("{SPRINT_15}-count")), "1,000+ issues");
-    assert_eq!(rows_of(&mut ui, SPRINT_15), keys[..1000]);
 }
 
 #[gpui::test]
@@ -669,7 +698,9 @@ fn tab_walks_headers_and_rows_in_order_with_each_chip_after_its_row(cx: &mut Tes
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     let first = row_of(&mix.keys[0]);
-    let mut walk = vec![SPRINT_14.to_owned(), first.clone(), format!("{first}-epic")];
+    let mut walk = bar_stops(&CASE_TYPES);
+    walk.extend([SPRINT_14.to_owned(), first.clone()]);
+    walk.extend(["epic", "label-0", "label-1"].map(|chip| format!("{first}-{chip}")));
     walk.extend(mix.keys[1..5].iter().map(|key| row_of(key)));
     walk.push(SPRINT_15.to_owned());
     walk.extend([row_of(&mix.keys[5]), row_of(&mix.working)]);
@@ -693,8 +724,7 @@ fn tabbing_to_a_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppContext)
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     ui.resize(1200., 500.);
     let row = row_of(&keys[29]);
-    let view = ui.bounds("backlog-sections");
-    assert!(ui.bounds(&row).top() >= view.bottom());
+    assert!(!ui.shown(&row), "the row is already drawn");
 
     ui.tab_to(&row);
     ui.settle();
@@ -704,6 +734,17 @@ fn tabbing_to_a_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppContext)
         row.top() >= view.top() && row.bottom() <= view.bottom(),
         "{row:?} {view:?}"
     );
+
+    ui.tab_to(&row_of(&keys[39]));
+    let below = [SPRINT_16, UNPLANNED, "backlog-open-in-browser"];
+    for stop in below {
+        ui.press("tab");
+        focus_is(&mut ui, stop);
+    }
+    for stop in below.iter().rev().skip(1) {
+        ui.press("shift-tab");
+        focus_is(&mut ui, stop);
+    }
 }
 
 #[gpui::test]
@@ -737,8 +778,10 @@ fn the_skeleton_lasts_until_every_section_page_answered(cx: &mut TestAppContext)
     await_backlog(&mut ui);
 
     none(ui.find("backlog-skeleton"));
-    assert_eq!(rows_of(&mut ui, SPRINT_15), keys);
     assert_eq!(ui.label("refresh-status"), "Updated just now");
+    let through = ui.scrolled_through("backlog-sections", |ui| rows_and(ui, ""));
+    let expected: Vec<String> = keys.iter().map(|key| row_of(key)).collect();
+    assert_eq!(through, expected);
 }
 
 #[gpui::test]
