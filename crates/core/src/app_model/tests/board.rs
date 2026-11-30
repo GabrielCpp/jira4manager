@@ -67,7 +67,7 @@ pub(super) fn held_cards(
     }))
 }
 
-pub(super) fn empty_columns(line: String) -> BoardContent {
+pub(super) fn empty_columns(line: String, movable: bool) -> BoardContent {
     BoardContent::Columns {
         columns: ["To Do", "Done"]
             .into_iter()
@@ -75,11 +75,13 @@ pub(super) fn empty_columns(line: String) -> BoardContent {
                 name: name.to_owned(),
                 count: "0".to_owned(),
                 cards: Vec::new(),
+                drop_line: None,
             })
             .collect(),
         empty: Some(line),
         capped: false,
         no_match: None,
+        movable,
     }
 }
 
@@ -488,7 +490,7 @@ fn try_again_after_a_failed_refresh_keeps_the_result_drawn_and_drops_the_message
 
 #[test]
 fn a_first_load_draws_each_kind_of_result_whole_and_reads_updated() {
-    let empty = empty_columns(copy::BOARD_EMPTY.to_owned());
+    let empty = empty_columns(copy::BOARD_EMPTY.to_owned(), true);
     for (result, drawn_as, drawn_line) in [
         (cards(1, &[]), empty, Some(line_text(1, "Kanban"))),
         (BoardResult::NoBoard, BoardContent::NoBoard, None),

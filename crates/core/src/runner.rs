@@ -504,6 +504,13 @@ impl Executor {
                 };
                 self.send(Msg::TransitionRan { epoch, key, result });
             }
+            Cmd::ReadMoveOffer { epoch, key } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.move_offer(&key)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::MoveOfferRead { epoch, key, result });
+            }
             Cmd::ReadStatus { epoch, key } => {
                 let result = match self.api() {
                     Ok(api) => self.race(api.read_status(&key)).await,

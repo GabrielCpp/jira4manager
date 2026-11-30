@@ -167,6 +167,9 @@ pub const HIDE_EMPTY_FIELDS: &str = "Hide empty fields";
 pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
+pub const JIRA_NOT_REACHED: &str = "Jira could not be reached";
+pub const DROP_ISSUES_HERE: &str = "Drop issues here";
+pub const CARD_SAVING: &str = "saving";
 
 #[must_use]
 pub fn edit_label(name: &str) -> String {
@@ -692,6 +695,35 @@ pub fn unconfirmed(key: &str, error: &JiraError) -> String {
         "The change to {key} could not be confirmed ({}).",
         failure_detail(error)
     )
+}
+
+#[must_use]
+pub fn card_cannot_move(key: &str, from: &str, to: &str) -> String {
+    format!("{key} cannot move from {from} to {to}")
+}
+
+#[must_use]
+pub fn card_screen_fields(key: &str, status: &str, names: &[&str]) -> String {
+    format!("{key} needs {} to move to {status}", names.join(", "))
+}
+
+#[must_use]
+pub fn card_move_failed(key: &str, error: &JiraError) -> String {
+    match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => {
+            format!("Could not move {key}: {JIRA_NOT_REACHED}.")
+        }
+        other => format!("Could not move {key} ({}).", failure_detail(other)),
+    }
+}
+
+#[must_use]
+pub fn move_unconfirmed(key: &str, error: &JiraError) -> String {
+    let detail = match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => JIRA_NOT_REACHED.to_owned(),
+        other => failure_detail(other),
+    };
+    format!("The move of {key} could not be confirmed ({detail}).")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1921,5 +1953,38 @@ mod tests {
             sprint_empty("Sprint 14"),
             "No issue in Sprint 14 is in a board column yet"
         );
+    }
+
+    #[test]
+    fn the_board_move_lines_name_the_issue_and_what_stopped_it() {
+        let refused = JiraError::status(503, Vec::new());
+        assert_eq!(
+            super::card_cannot_move("OPS-1", "Done", "To Do"),
+            "OPS-1 cannot move from Done to To Do"
+        );
+        assert_eq!(
+            super::card_screen_fields("OPS-2", "Done", &["Resolution", "Fix versions"]),
+            "OPS-2 needs Resolution, Fix versions to move to Done"
+        );
+        for (error, failed, unconfirmed) in [
+            (
+                refused,
+                "Could not move OPS-1 (HTTP 503).",
+                "The move of OPS-1 could not be confirmed (HTTP 503).",
+            ),
+            (
+                JiraError::Decode("bad".to_owned()),
+                "Could not move OPS-1 (HTTP 200, Jira's answer could not be read).",
+                "The move of OPS-1 could not be confirmed (HTTP 200, Jira's answer could not be read).",
+            ),
+            (
+                JiraError::Unreachable,
+                "Could not move OPS-1: Jira could not be reached.",
+                "The move of OPS-1 could not be confirmed (Jira could not be reached).",
+            ),
+        ] {
+            assert_eq!(super::card_move_failed("OPS-1", &error), failed);
+            assert_eq!(super::move_unconfirmed("OPS-1", &error), unconfirmed);
+        }
     }
 }

@@ -212,6 +212,7 @@ fn content(
             empty,
             capped,
             no_match,
+            ..
         } => v_flex()
             .flex_1()
             .min_h_0()

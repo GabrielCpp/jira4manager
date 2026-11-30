@@ -23,6 +23,7 @@ use crate::state::board::{
     BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
 };
 use crate::state::board_filters::BoardFilters;
+use crate::state::card_move::CardMove;
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -159,6 +160,11 @@ pub enum Msg {
         epoch: u64,
         key: String,
         result: Result<(), JiraError>,
+    },
+    MoveOfferRead {
+        epoch: u64,
+        key: String,
+        result: Result<Vec<Transition>, JiraError>,
     },
     StatusRead {
         epoch: u64,
@@ -365,6 +371,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::MoveOfferRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::TitleSent {
             epoch,
             result: Err(error),
@@ -523,6 +534,7 @@ impl Msg {
         match self {
             Self::TransitionRan { .. }
             | Self::StatusRead { .. }
+            | Self::MoveOfferRead { .. }
             | Self::TitleSent { .. }
             | Self::TitleRead { .. }
             | Self::ContentSent { .. }
@@ -633,6 +645,10 @@ pub enum Cmd {
         epoch: u64,
         key: String,
         transition_id: String,
+    },
+    ReadMoveOffer {
+        epoch: u64,
+        key: String,
     },
     ReadStatus {
         epoch: u64,
@@ -807,6 +823,7 @@ impl Cmd {
             | Self::ReadIssue { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
+            | Self::ReadMoveOffer { .. }
             | Self::ReadStatus { .. }
             | Self::SaveTitle { .. }
             | Self::ReadTitle { .. }
@@ -905,6 +922,7 @@ pub struct AppModel {
     filters: Filters,
     board_filters: BoardFilters,
     changes: InFlight<Change>,
+    card_moves: InFlight<CardMove>,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
     opened_epics: HashSet<String>,
@@ -966,6 +984,7 @@ impl AppModel {
             filters: Filters::default(),
             board_filters: BoardFilters::default(),
             changes: InFlight::default(),
+            card_moves: InFlight::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
             opened_epics: HashSet::new(),
@@ -1060,6 +1079,7 @@ impl AppModel {
                 result,
             } => self.transitions_loaded(epoch, generation, result),
             change @ (Msg::TransitionRan { .. }
+            | Msg::MoveOfferRead { .. }
             | Msg::StatusRead { .. }
             | Msg::TitleSent { .. }
             | Msg::TitleRead { .. }
@@ -1099,6 +1119,9 @@ impl AppModel {
         match answer {
             Msg::TransitionRan { epoch, key, result } => {
                 self.transition_ran(epoch, key, self.token_hidden(result))
+            }
+            Msg::MoveOfferRead { epoch, key, result } => {
+                self.move_offer_read(epoch, &key, self.token_hidden(result))
             }
             Msg::StatusRead { epoch, key, result } => {
                 self.status_read(epoch, &key, self.token_hidden(result))
@@ -1259,6 +1282,7 @@ impl AppModel {
 
     fn forget_saves(&mut self) {
         self.changes.clear();
+        self.card_moves.clear();
         self.title_saves.clear();
         self.content_saves.clear();
         self.property_saves.clear();
@@ -1949,7 +1973,7 @@ impl AppModel {
     }
 
     fn pick_status(&mut self, key: &str, status_id: &str) -> Vec<Cmd> {
-        if self.place != Place::Main {
+        if self.place != Place::Main || self.card_moves.contains(key) {
             return Vec::new();
         }
         let Some(pane) = self.pane.as_ref().filter(|pane| pane.key == key) else {
@@ -2001,6 +2025,9 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
+        if self.card_moves.contains(&key) {
+            return self.move_written(&key, result);
+        }
         match result {
             Ok(()) => vec![Cmd::ReadStatus { epoch, key }],
             Err(error) => {
@@ -2008,24 +2035,14 @@ impl AppModel {
                 let change = self.changes.end(&key);
                 self.refused_save(&key, STATUS_ID, copy::STATUS_LABEL, &error, Messages::First);
                 self.settle_left(&key);
-                let mut cmds = match (change, &error) {
-                    (Some(change), JiraError::Status { code, fields, .. })
-                        if *code == 400 && !fields.is_empty() =>
-                    {
-                        let names: Vec<&str> = fields
-                            .iter()
-                            .map(|error| {
-                                change
-                                    .fields
-                                    .iter()
-                                    .find(|field| field.id == error.id)
-                                    .map_or(error.id.as_str(), |field| field.name.as_str())
-                            })
-                            .collect();
-                        let status = &change.chosen.name;
+                let refused = change.as_ref().and_then(|change| {
+                    let names = change.refused_names(&error)?;
+                    Some((&change.chosen.name, names))
+                });
+                let mut cmds = match refused {
+                    Some((status, names)) => {
                         if epic {
-                            let text =
-                                copy::epic_change_refused_fields(&key, status, &names, *code);
+                            let text = copy::epic_change_refused_fields(&key, status, &names, 400);
                             let at = self.next_generation();
                             self.post(Toast::finish(text, &key).about(&key, at))
                         } else {
@@ -2101,6 +2118,9 @@ impl AppModel {
     ) -> Vec<Cmd> {
         if !self.in_main(epoch) {
             return Vec::new();
+        }
+        if self.card_moves.contains(key) {
+            return self.move_read_back(key, result);
         }
         let change = self.changes.end(key);
         self.settle_left(key);
@@ -2267,10 +2287,11 @@ impl AppModel {
     }
 
     fn pane_view(&self, pane: &Pane) -> PaneView {
-        let changing = self.changes.get(&pane.key).is_some();
+        let moving = self.card_moves.contains(&pane.key);
+        let changing = moving || self.changes.contains(&pane.key);
         let epic = self.epic_pane.as_ref().filter(|epic| epic.key == pane.key);
         let saving = if epic.is_some() {
-            self.saves_running(&pane.key)
+            moving || self.saves_running(&pane.key)
         } else {
             changing || self.property_saving(&pane.key)
         };
@@ -2341,6 +2362,7 @@ mod attach;
 mod backlog;
 mod board;
 mod board_filters;
+mod card_move;
 mod content;
 mod create;
 mod create_fields;

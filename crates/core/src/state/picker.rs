@@ -28,9 +28,65 @@ pub fn options(transitions: &[Transition], current_status_id: &str) -> Vec<Offer
     offered
 }
 
+#[must_use]
+pub fn first_reachable<'a>(offered: &'a [Offered], column: &[String]) -> Option<&'a Offered> {
+    column
+        .iter()
+        .find_map(|status| offered.iter().find(|offered| offered.status.id == *status))
+}
+
 #[derive(Debug, Clone)]
 pub enum PickerState {
     Loading,
     Ready(Vec<Transition>),
     Failed(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use jira_api::Transition;
+
+    use super::{first_reachable, options};
+    use crate::test_rows::status;
+
+    fn transition(id: &str, to: &str, available: bool) -> Transition {
+        Transition {
+            id: id.to_owned(),
+            name: to.to_owned(),
+            to: status(to),
+            has_screen: false,
+            is_available: available,
+            fields: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_first_reachable_status_follows_the_column_order_not_the_offer_order() {
+        let column = ["Blocked", "In Progress", "Done"].map(str::to_owned);
+        for (offers, chosen) in [
+            (
+                vec![
+                    transition("1", "Done", true),
+                    transition("2", "In Progress", true),
+                    transition("3", "In Progress", true),
+                ],
+                Some("2"),
+            ),
+            (
+                vec![
+                    transition("4", "Blocked", false),
+                    transition("5", "Done", true),
+                ],
+                Some("5"),
+            ),
+            (vec![transition("6", "To Do", true)], None),
+        ] {
+            let offered = options(&offers, "Backlog");
+
+            let target = first_reachable(&offered, &column);
+
+            assert_eq!(target.map(|held| held.transition_id.as_str()), chosen);
+        }
+        assert_eq!(first_reachable(&[], &column), None);
+    }
 }

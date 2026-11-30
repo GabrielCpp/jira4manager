@@ -50,7 +50,7 @@ fn sprint_text(id: u64) -> String {
 }
 
 fn empty_view(id: u64) -> BoardContent {
-    empty_columns(copy::sprint_empty(&format!("Sprint {id}")))
+    empty_columns(copy::sprint_empty(&format!("Sprint {id}")), false)
 }
 
 fn kept(result: BoardResult) -> AppModel {

@@ -586,6 +586,7 @@ pub enum BoardContent {
         empty: Option<String>,
         no_match: Option<String>,
         capped: bool,
+        movable: bool,
     },
 }
 
@@ -594,6 +595,7 @@ pub struct ColumnView {
     pub name: String,
     pub count: String,
     pub cards: Vec<CardView>,
+    pub drop_line: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -606,6 +608,7 @@ pub struct CardView {
     pub label: Option<String>,
     pub epic: Option<EpicChip>,
     pub label_text: String,
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -957,6 +960,7 @@ pub enum BoardIntent {
     ToggleSection { section: SectionKey },
     OpenRow { key: String },
     OpenRowEpic { row: String, epic: String },
+    MoveCard { key: String, column: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

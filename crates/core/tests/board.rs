@@ -854,6 +854,7 @@ fn a_card_carries_its_fields_and_its_label_names_them_all() {
             label: Some("ux".to_owned()),
             epic: Some(chip(&world.epic, "Client portal", true)),
             label_text: format!("{}, Story, {summary}, Highest, Ana Ruiz, ux", world.full),
+            saving: false,
         }
     );
     assert_eq!(
@@ -867,6 +868,7 @@ fn a_card_carries_its_fields_and_its_label_names_them_all() {
             label: None,
             epic: None,
             label_text: format!("{}, Task, Bare, Unassigned", world.bare),
+            saving: false,
         }
     );
 }

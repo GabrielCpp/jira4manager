@@ -66,6 +66,7 @@ impl AppModel {
             }
             BoardIntent::OpenRow { key } => self.open_backlog_row(&key),
             BoardIntent::OpenRowEpic { row, epic } => self.open_backlog_row_epic(&row, &epic),
+            BoardIntent::MoveCard { key, column } => self.move_card(&key, column),
         }
     }
 
@@ -486,7 +487,8 @@ impl AppModel {
     }
 
     fn drawn_card(&self, key: &str) -> Option<&IssueRow> {
-        self.drawn_cards()?.card(key)
+        let held = self.drawn_cards()?;
+        held.card(key, &self.moves_on(held.line.id))
     }
 
     fn open_card(&mut self, key: &str) -> Vec<Cmd> {
@@ -648,8 +650,9 @@ impl AppModel {
         let active = filters.active();
         let mut loaded = 0;
         let mut matched = 0;
-        let columns: Vec<ColumnView> = held
-            .columns()
+        let movable = held.line.kind != BoardKind::Scrum;
+        let mut columns: Vec<ColumnView> = held
+            .columns_moving(&self.moves_on(held.line.id))
             .into_iter()
             .map(|(column, rows)| {
                 let drawn = matching(filters, rows.iter().copied());
@@ -659,9 +662,16 @@ impl AppModel {
                     name: column.name.clone(),
                     count: copy::column_tally(active.then_some(drawn.len()), rows.len()),
                     cards: drawn.into_iter().map(|row| self.card_view(row)).collect(),
+                    drop_line: (movable && rows.is_empty())
+                        .then(|| copy::DROP_ISSUES_HERE.to_owned()),
                 }
             })
             .collect();
+        if matched == 0 {
+            for column in &mut columns {
+                column.drop_line = None;
+            }
+        }
         let empty = (loaded == 0).then(|| {
             held.sprint.as_ref().map_or_else(
                 || copy::BOARD_EMPTY.to_owned(),
@@ -675,10 +685,12 @@ impl AppModel {
             no_match,
             capped: held.capped,
             columns,
+            movable,
         }
     }
 
     fn card_view(&self, row: &IssueRow) -> CardView {
+        let saving = self.card_moves.contains(&row.key);
         let epic = self.card_epic(row).map(|parent| self.chip_for(&parent));
         let shown = self.shown_row(row);
         let fields = &shown.fields;
@@ -696,6 +708,7 @@ impl AppModel {
             priority.as_deref(),
             Some(assignee.as_deref().unwrap_or(copy::UNASSIGNED)),
             label.as_deref(),
+            saving.then_some(copy::CARD_SAVING),
         ]);
         CardView {
             key: shown.key.clone(),
@@ -706,6 +719,7 @@ impl AppModel {
             label,
             epic,
             label_text,
+            saving,
         }
     }
 }

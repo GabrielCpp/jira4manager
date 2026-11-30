@@ -21,6 +21,7 @@ pub struct Toast {
     duration: Duration,
     finishes: bool,
     about: Option<(String, u64)>,
+    replaces: bool,
 }
 
 impl Toast {
@@ -43,6 +44,7 @@ impl Toast {
             duration,
             finishes: false,
             about: None,
+            replaces: false,
         }
     }
 
@@ -107,6 +109,20 @@ impl Toast {
     }
 
     #[must_use]
+    pub fn board(text: impl Into<String>) -> Self {
+        let mut toast = Self::dismissable(text, FAILURE_TIME);
+        toast.replaces = true;
+        toast
+    }
+
+    #[must_use]
+    pub fn board_browse(text: impl Into<String>, key: &str) -> Self {
+        let mut toast = Self::browse(text, key);
+        toast.replaces = true;
+        toast
+    }
+
+    #[must_use]
     pub fn added(text: impl Into<String>) -> Self {
         Self::noticed(text, MessageKind::Confirmation)
     }
@@ -144,11 +160,12 @@ pub struct Messages {
 
 impl Messages {
     pub fn post(&mut self, toast: Toast) -> Option<Timer> {
-        let under_failure = self
-            .current
-            .as_ref()
-            .is_some_and(|current| current.class == ToastClass::Failure);
-        if !under_failure {
+        let waits = self.current.as_ref().is_some_and(|current| {
+            let replaced =
+                toast.replaces || current.replaces && toast.view.kind == MessageKind::Failure;
+            current.class == ToastClass::Failure && !replaced
+        });
+        if !waits {
             return Some(self.display(toast));
         }
         if toast.class != ToastClass::Confirmation {
@@ -454,5 +471,44 @@ mod tests {
         assert_eq!(messages.expire(first), None);
         assert_eq!(messages.dismiss(), None);
         assert!(messages.post(Toast::moved("moved")).is_some());
+    }
+
+    #[test]
+    fn a_board_toast_replaces_the_one_showing_and_any_later_failure_replaces_it() {
+        let mut messages = Messages::default();
+        messages.post(failure("pane refused"));
+        let (first, time) = messages.post(Toast::board("first")).unwrap();
+        assert_eq!(
+            (shown(&messages).as_deref(), time),
+            (Some("first"), FAILURE_TIME)
+        );
+
+        let (second, time) = messages.post(Toast::board_browse("second", "A-2")).unwrap();
+        assert_eq!(time, FAILURE_TIME);
+        assert_eq!(messages.view().unwrap().browse.as_deref(), Some("A-2"));
+        assert_eq!(messages.expire(first), None);
+        assert_eq!(shown(&messages).as_deref(), Some("second"));
+
+        assert_eq!(messages.post(Toast::moved("moved")), None);
+        assert_eq!(messages.post(Toast::added("added")), None);
+        let (third, _) = messages.post(failure("later failure")).unwrap();
+        assert_ne!(second, third);
+        assert_eq!(shown(&messages).as_deref(), Some("later failure"));
+        assert_eq!(messages.post(failure("waits")), None);
+        messages.expire(third);
+        assert_eq!(shown(&messages).as_deref(), Some("added"));
+    }
+
+    #[test]
+    fn a_board_toast_stays_when_its_issue_opens_the_browser() {
+        let mut messages = Messages::default();
+        messages.post(Toast::board_browse("needs fields", "A-2"));
+
+        messages.dismiss_finish("A-2");
+        messages.dismiss_finish_except("A-3");
+
+        assert_eq!(shown(&messages).as_deref(), Some("needs fields"));
+        assert_eq!(messages.dismiss(), None);
+        assert_eq!(shown(&messages), None);
     }
 }

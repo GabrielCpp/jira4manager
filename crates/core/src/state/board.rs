@@ -4,6 +4,7 @@ use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, IssueType, Sprint};
 
 use crate::snapshot::{BoardTab, SectionKey};
 use crate::state::backlog::{BacklogLoad, KeptBacklog, SprintHead};
+use crate::state::card_move::CardMove;
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::groups::StatusBook;
 use crate::state::issues::{IssueList, RowPatch, RowValue};
@@ -146,6 +147,14 @@ pub struct BoardCards {
 impl BoardCards {
     #[must_use]
     pub fn columns(&self) -> Vec<(&BoardColumn, Vec<&IssueRow>)> {
+        self.columns_moving(&[])
+    }
+
+    #[must_use]
+    pub fn columns_moving<'a>(
+        &'a self,
+        moving: &[(&str, &'a CardMove)],
+    ) -> Vec<(&'a BoardColumn, Vec<&'a IssueRow>)> {
         let mut columns: Vec<(&BoardColumn, Vec<&IssueRow>)> = self
             .columns
             .iter()
@@ -155,19 +164,40 @@ impl BoardCards {
             if !self.line.kind.draws(row) || self.left.contains(&row.key) {
                 continue;
             }
-            let held = columns
-                .iter_mut()
-                .find(|(column, _)| column.status_ids.contains(&row.fields.status.id));
+            let to = moving
+                .iter()
+                .find(|(key, _)| *key == row.key)
+                .map(|(_, moving)| &moving.to.name);
+            let held = columns.iter_mut().find(|(column, _)| match to {
+                Some(name) => column.name == *name,
+                None => column.status_ids.contains(&row.fields.status.id),
+            });
             if let Some((_, cards)) = held {
                 cards.push(row);
+            }
+        }
+        for &(key, moving) in moving {
+            if self.row(key).is_some() {
+                continue;
+            }
+            let held = columns
+                .iter_mut()
+                .find(|(column, _)| column.name == moving.to.name);
+            if let Some((_, cards)) = held {
+                cards.push(&moving.row);
             }
         }
         columns
     }
 
     #[must_use]
-    pub fn card(&self, key: &str) -> Option<&IssueRow> {
-        self.columns()
+    pub fn row(&self, key: &str) -> Option<&IssueRow> {
+        self.list.rows().iter().find(|row| row.key == key)
+    }
+
+    #[must_use]
+    pub fn card<'a>(&'a self, key: &str, moving: &[(&str, &'a CardMove)]) -> Option<&'a IssueRow> {
+        self.columns_moving(moving)
             .into_iter()
             .flat_map(|(_, cards)| cards)
             .find(|row| row.key == key)
@@ -411,6 +441,7 @@ mod tests {
     use jira_api::IssueType;
 
     use super::*;
+    use crate::state::card_move::Phase;
     use crate::test_rows::{row_with, status};
 
     fn names(columns: &[BoardColumn]) -> Vec<&str> {
@@ -589,9 +620,9 @@ mod tests {
                 ("Done", vec!["A-1"]),
             ]
         );
-        assert!(held.card("A-5").is_some());
-        assert!(held.card("A-2").is_none());
-        assert!(held.card("A-3").is_none());
+        assert!(held.card("A-5", &[]).is_some());
+        assert!(held.card("A-2", &[]).is_none());
+        assert!(held.card("A-3", &[]).is_none());
     }
 
     #[test]
@@ -823,7 +854,7 @@ mod tests {
         for destination in [&[15][..], &[], &[13, 15]] {
             result.set_saved("A-2", &in_sprints(destination));
             assert_eq!(drawn(held(&result)), without, "{destination:?}");
-            assert!(held(&result).card("A-2").is_none());
+            assert!(held(&result).card("A-2", &[]).is_none());
             result.set_saved("A-2", &in_sprints(&[13, 14]));
             assert_eq!(drawn(held(&result)), all, "{destination:?}");
         }
@@ -837,7 +868,7 @@ mod tests {
 
         result.set_saved("A-1", &patch);
 
-        assert!(held(&result).card("A-1").is_some());
+        assert!(held(&result).card("A-1", &[]).is_some());
     }
 
     #[test]
@@ -850,6 +881,48 @@ mod tests {
 
         result.set_saved("A-1", &in_sprints(&[]));
 
-        assert!(held(&result).card("A-1").is_some());
+        assert!(held(&result).card("A-1", &[]).is_some());
+    }
+
+    #[test]
+    fn a_moving_card_is_drawn_in_its_destination_in_list_order_and_last_when_the_list_lacks_it() {
+        let columns = [
+            BoardColumn::new("To Do", &["1"]),
+            BoardColumn::new("Done", &["2"]),
+        ];
+        let held = cards(
+            "kanban",
+            &columns,
+            vec![
+                row("A-1", "2", None),
+                row("A-2", "1", None),
+                row("A-3", "2", None),
+            ],
+        );
+        let moving = |to: usize, key: &str| CardMove {
+            project: "A".to_owned(),
+            board: 1,
+            to: columns[to].clone(),
+            phase: Phase::Reading,
+            row: row(key, "1", None),
+        };
+        let (there, gone) = (moving(1, "A-2"), moving(1, "A-9"));
+
+        let moved = held.columns_moving(&[("A-9", &gone), ("A-2", &there)]);
+
+        let keys: Vec<Vec<&str>> = moved
+            .iter()
+            .map(|(_, rows)| rows.iter().map(|row| row.key.as_str()).collect())
+            .collect();
+        assert_eq!(keys, [vec![], vec!["A-1", "A-2", "A-3", "A-9"]]);
+        assert_eq!(
+            held.row("A-2").map(|row| row.fields.status.id.as_str()),
+            Some("1")
+        );
+        assert_eq!(held.row("A-9"), None);
+        assert_eq!(
+            drawn(&held),
+            [("To Do", vec!["A-2"]), ("Done", vec!["A-1", "A-3"])]
+        );
     }
 }
