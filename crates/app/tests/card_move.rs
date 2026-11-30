@@ -337,6 +337,23 @@ fn a_card_stays_selected_and_in_view_after_it_moves_settles_elsewhere_or_returns
 }
 
 #[gpui::test]
+fn a_move_that_returns_after_the_board_body_took_focus_leaves_it_there(cx: &mut TestAppContext) {
+    let (fake, keys) = ranked();
+    let mut ui = open(cx, &fake, "CASE1");
+    let first = keys[0].clone();
+    select_card(&mut ui, &first);
+    fake.refuse_next_on(Call::RunTransition, &first, 503);
+    let write = fake.hold_on(Call::RunTransition, &first);
+    ui.press("shift-right");
+
+    ui.focus_node("board");
+    write.release();
+    settled(&mut ui, &first);
+
+    focus_is(&mut ui, "board");
+}
+
+#[gpui::test]
 fn a_selected_card_that_is_no_longer_drawn_leaves_the_selection_on_the_board_body(
     cx: &mut TestAppContext,
 ) {

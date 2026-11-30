@@ -196,13 +196,13 @@ impl Bodies {
         let on_card = focused
             .as_deref()
             .is_some_and(|id| now.is_some() && board::spot(held, id) == now);
-        let kept = now.filter(|_| on_card || on_nothing);
+        let lost = on_nothing && !homes[1].is_focused(window);
+        let kept = now.filter(|_| on_card || lost);
         let next = kept.map(|spot| board::Follow {
             at: Some(spot),
             ..follow.clone()
         });
         *self.board.follow().borrow_mut() = next;
-        let lost = on_nothing && !homes[1].is_focused(window);
         match kept {
             Some(spot) if lost || follow.at != Some(spot) => {
                 self.select(main, spot, window, cx);
