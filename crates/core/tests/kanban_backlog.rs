@@ -8,7 +8,7 @@ use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{BacklogContent, BoardContent, BoardIntent, BoardTab, Indicator};
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, backlog_failure, backlog_loaded, backlog_of, backlog_open,
+    CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_of, backlog_open,
     backlog_view, board_content, board_line, board_loaded, board_of, board_open, board_ready,
     board_sync, choice_of, choose_board, drawn_columns, edit_issue_record, kanban_backlog,
     kanban_keys, kanban_keys_of, retry_board, sent_calls, sent_details, show_backlog, show_board,
@@ -890,22 +890,43 @@ fn choosing_backlog_keeps_the_board_line_and_board_returns_unchanged() {
 
 #[test]
 fn another_projects_backlog_never_shows_and_the_kept_one_returns() {
-    let (fake, rank) = ranked();
+    let (fake, flow, _) = two_kanban_boards();
+    let rank = kanban_rank(&fake);
     let harness = backlog_open(&fake, "CASE1");
-    let held = fake.hold(Call::Boards);
+    let late = fake.hold(Call::BoardBacklog);
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::BoardBacklog, 2);
     let _ = harness.published();
-    select_project(&harness, "OPS");
+
+    select_project(&harness, "MULTI");
+    board_loaded(&harness);
+    choose_board(&harness, "MULTI flow");
+    board_loaded(&harness);
+    let held = fake.hold(Call::BoardBacklog);
+    show_backlog(&harness);
+    await_sent(&harness, Call::BoardBacklog, 3);
+
+    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+    late.release();
     harness.settle();
-    for snapshot in harness.published() {
-        let other = backlog_of(&snapshot).filter(|view| view.project_key != "CASE1");
-        assert!(other.is_none_or(|view| kanban_keys_of(&view.content).is_empty()));
-    }
+    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
     held.release();
-    harness.settle();
+    backlog_loaded(&harness);
+    assert_eq!(kanban_keys(&harness), [flow]);
+    let seen: Vec<_> = harness
+        .published()
+        .iter()
+        .filter_map(|snapshot| backlog_of(snapshot).cloned())
+        .collect();
+    assert!(seen.iter().any(|view| view.project_key == "MULTI"));
+    for view in seen {
+        assert_eq!(view.project_key, "MULTI");
+        for key in kanban_keys_of(&view.content) {
+            assert!(key.starts_with("MULTI-"), "{key}");
+        }
+    }
 
     select_project(&harness, "CASE1");
-    harness.settle();
-    show_board(&harness);
     board_loaded(&harness);
     let held = fake.hold(Call::BoardBacklog);
     show_backlog(&harness);
