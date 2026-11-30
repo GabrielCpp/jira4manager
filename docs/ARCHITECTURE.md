@@ -361,7 +361,9 @@ A click outside the list leaves focus on the picker unless it lands on another c
 When a new list drops the focused row, focus moves to the row of the shown board.
 Choosing another board saves it under `boards` in the config file, one board id per project key.
 The runner numbers each save and skips one older than the last written.
-The app draws each column with its own scroll and draws every card.
+The app draws each column with its own scroll.
+Each Board column and the Backlog list is a `gpui::list`, so a frame draws only the cards and rows in view.
+`windowed::reveal_between_neighbours` keeps the focusable items next to the focused one drawn, because Tab reaches only drawn items.
 `BoardView::drawn` names the project and board on screen, and a change of either starts the columns unscrolled.
 A card opens the Issues pane, and its epic chip opens the epic pane with a back action to the board.
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
@@ -420,6 +422,9 @@ Filters, counts and pill values read the confirmed row values, so a pending or r
 A parent that is not at the epic level counts as no epic.
 A capped list counts as 1,000 loaded issues and keeps its `+` under a filter.
 The count tooltip's scope is `sprint = <id>` on a scrum Board, the open sprints and the open backlog on a scrum Backlog, and the column status names on kanban.
+The app draws one filter bar for Issues, Board and Backlog, and `Bar` prefixes its ids with `issues` or `board`.
+A change of bar loads the new view's text into the search box and closes the count tooltip.
+A label chip on a card or a row ticks that label in the bar.
 
 ## Epic type discovery
 
