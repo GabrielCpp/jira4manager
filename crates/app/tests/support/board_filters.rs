@@ -1,6 +1,6 @@
 use j4m_core::snapshot::Screen;
 
-use super::{Ui, none, value_in};
+use super::{Ui, none, open_pill_in, pill_in, value_in};
 
 pub const CASE_TYPES: [&str; 3] = ["10100", "10101", "10102"];
 pub const CASE1_TYPES: [&str; 3] = ["10105", "10106", "10107"];
@@ -15,11 +15,11 @@ pub fn bar_stops(types: &[&str]) -> Vec<String> {
 }
 
 pub fn pill_id(slug: &str) -> String {
-    format!("board-pill-{slug}")
+    pill_in("board", slug)
 }
 
 pub fn open_pill(ui: &mut Ui<'_>, slug: &str) {
-    ui.click(&pill_id(slug));
+    open_pill_in(ui, "board", slug);
 }
 
 pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {

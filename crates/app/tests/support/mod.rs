@@ -1541,11 +1541,19 @@ pub fn theme(ui: &mut Ui<'_>, mode: ThemeMode) {
 }
 
 pub fn pill_id(slug: &str) -> String {
-    format!("issues-pill-{slug}")
+    pill_in("issues", slug)
+}
+
+pub fn pill_in(bar: &str, slug: &str) -> String {
+    format!("{bar}-pill-{slug}")
 }
 
 pub fn open_pill(ui: &mut Ui<'_>, slug: &str) {
-    ui.click(&pill_id(slug));
+    open_pill_in(ui, "issues", slug);
+}
+
+pub fn open_pill_in(ui: &mut Ui<'_>, bar: &str, slug: &str) {
+    ui.click(&pill_in(bar, slug));
 }
 
 pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
