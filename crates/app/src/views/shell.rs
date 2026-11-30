@@ -2067,6 +2067,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
         self.leave_last_frame(window);
+        self.bodies.frame_starts();
         let narrow =
             main_of(&self.snapshot).is_some_and(|main| epics_screen::is_narrow(main, width));
         let menu_has_a_column =

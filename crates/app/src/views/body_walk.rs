@@ -78,6 +78,7 @@ pub struct Bodies {
     pub board: BoardScroll,
     pub backlog: BacklogScroll,
     walk: Option<Walk>,
+    drawn: bool,
 }
 
 impl Bodies {
@@ -103,6 +104,10 @@ impl Bodies {
         }
     }
 
+    pub fn frame_starts(&mut self) {
+        self.drawn = true;
+    }
+
     pub fn tab<T: 'static>(
         &mut self,
         main: &MainView,
@@ -124,6 +129,9 @@ impl Bodies {
         window: &mut Window,
         cx: &mut Context<T>,
     ) {
+        if !self.drawn {
+            return;
+        }
         match self.walk.take() {
             Some(Walk::Leave { way, tries }) => self.leave(main, way, tries, window, cx),
             Some(Walk::Arrive { spot, way, tries }) => {
@@ -145,7 +153,7 @@ impl Bodies {
         let before = focused(window);
         if tries > 0 && before.is_some_and(|spot| self.scrolled_to(main, spot, cx)) {
             let tries = tries - 1;
-            self.walk = Some(Walk::Leave { way, tries });
+            self.wait_for_a_frame(Walk::Leave { way, tries });
             return;
         }
         way.advance(window, cx);
@@ -164,10 +172,11 @@ impl Bodies {
         cx: &mut Context<T>,
     ) {
         if tries > 0 && self.scrolled_to(main, target, cx) {
-            self.walk = Some(Walk::Arrive {
+            let tries = tries - 1;
+            self.wait_for_a_frame(Walk::Arrive {
                 spot: target,
                 way,
-                tries: tries - 1,
+                tries,
             });
             return;
         }
@@ -175,6 +184,11 @@ impl Bodies {
         if let Some(id) = way.entry(stops) {
             a11y::focus(&id, window, cx);
         }
+    }
+
+    fn wait_for_a_frame(&mut self, walk: Walk) {
+        self.walk = Some(walk);
+        self.drawn = false;
     }
 
     fn scrolled_to<T: 'static>(

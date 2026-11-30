@@ -2,7 +2,7 @@
 
 mod support;
 
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::add_issue;
 use support::Ui;
@@ -132,6 +132,34 @@ fn a_focused_card_scrolled_out_of_sight_keeps_focus_and_tab_goes_on_from_it(
         lands_on(&mut ui, &card(&cards[1]), "board-column-0");
         ui.press("shift-tab");
         lands_on(&mut ui, &card(&cards[0]), "board-column-0");
+    }
+}
+
+fn press_as_the_window_redraws(ui: &mut Ui<'_>, key: &'static str) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    ui.cx.update(|window, cx| {
+        window.refresh();
+        window.dispatch_keystroke(keystroke, cx);
+    });
+    ui.settle();
+}
+
+#[gpui::test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "gpui records element bounds in debug builds only"
+)]
+fn a_tab_pressed_before_a_pending_redraw_goes_on_from_a_card_out_of_sight(cx: &mut TestAppContext) {
+    let (fake, cards, _) = two_tall_columns();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(1200., 500.);
+    ui.tab_to(&card(&cards[1]));
+    for (key, at) in [("tab", 2), ("shift-tab", 1), ("shift-tab", 0)] {
+        ui.wheel("board-column-0", 0., 900.);
+
+        press_as_the_window_redraws(&mut ui, key);
+
+        lands_on(&mut ui, &card(&cards[at]), "board-column-0");
     }
 }
 
