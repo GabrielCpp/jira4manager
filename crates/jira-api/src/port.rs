@@ -376,6 +376,10 @@ pub trait JiraApi: Send + Sync {
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;
     async fn read_row(&self, key: &str, fields: &[&str]) -> Result<IssueRow, JiraError>;
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError>;
+    /// The board move's read of the offer, sent once.
+    async fn move_offer(&self, key: &str) -> Result<Vec<Transition>, JiraError> {
+        self.transitions(key).await
+    }
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError>;
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError>;
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError>;

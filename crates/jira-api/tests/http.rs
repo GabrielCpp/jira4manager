@@ -527,6 +527,25 @@ async fn read_issue_a_429_is_sent_once_and_returned_with_its_wait() {
 }
 
 #[tokio::test]
+async fn move_offer_is_sent_once_on_a_429_while_the_picker_read_asks_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-1/transitions"))
+        .and(query_param("expand", "transitions.fields"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "0"))
+        .mount(&server)
+        .await;
+    let client = client_for(&server);
+
+    let error = client.move_offer("CASE-1").await.unwrap_err();
+
+    assert_eq!(error, JiraError::rate_limited(Some(0)));
+    assert_eq!(count(&server).await, 1);
+    client.transitions("CASE-1").await.unwrap_err();
+    assert_eq!(count(&server).await, 5);
+}
+
+#[tokio::test]
 async fn read_issue_a_null_description_decodes_as_none() {
     let server = MockServer::start().await;
     let mut body = fixture("issues/read-issue.json");

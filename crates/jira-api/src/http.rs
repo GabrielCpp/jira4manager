@@ -360,6 +360,13 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, JiraError>
     serde_json::from_slice(&bytes).map_err(|error| JiraError::Decode(error.to_string()))
 }
 
+fn offer_request(key: &str) -> (String, [(&'static str, String); 1]) {
+    (
+        format!("/rest/api/3/issue/{key}/transitions"),
+        [("expand", "transitions.fields".to_owned())],
+    )
+}
+
 #[async_trait]
 impl JiraApi for HttpJira {
     async fn myself(&self) -> Result<Myself, JiraError> {
@@ -598,12 +605,14 @@ impl JiraApi for HttpJira {
     }
 
     async fn transitions(&self, key: &str) -> Result<Vec<Transition>, JiraError> {
-        let page: Transitions = self
-            .read(
-                &format!("/rest/api/3/issue/{key}/transitions"),
-                &[("expand", "transitions.fields".to_owned())],
-            )
-            .await?;
+        let (path, query) = offer_request(key);
+        let page: Transitions = self.read(&path, &query).await?;
+        Ok(page.transitions)
+    }
+
+    async fn move_offer(&self, key: &str) -> Result<Vec<Transition>, JiraError> {
+        let (path, query) = offer_request(key);
+        let page: Transitions = self.read_once(&path, &query).await?;
         Ok(page.transitions)
     }
 
