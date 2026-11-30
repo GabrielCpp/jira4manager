@@ -1176,32 +1176,30 @@ impl Shell {
         }
     }
 
-    fn reveal_cut_off_highlight(&mut self, cx: &mut Context<Self>) {
+    fn reveal_cut_off_opener(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_due = false;
         let Some(main) = main_of(&self.snapshot) else {
             return;
         };
-        let (rows, at) = match main.view {
-            ViewKind::Issues => (
-                &self.rows,
-                main.issues.as_ref().and_then(|issues| {
-                    let key = issues_list::highlighted(issues)?;
-                    issues_list::row_index(issues, &key)
-                }),
-            ),
-            ViewKind::Epics => (
-                &self.epics.rows,
-                main.epics
-                    .as_ref()
-                    .and_then(epics_list::selected)
-                    .map(|(_, at)| at),
-            ),
-            ViewKind::Board => return,
+        let found = match main.view {
+            ViewKind::Issues => main.issues.as_ref().and_then(|issues| {
+                let key = issues_list::highlighted(issues)?;
+                Some((self.rows.clone(), issues_list::row_index(issues, &key)?))
+            }),
+            ViewKind::Epics => main
+                .epics
+                .as_ref()
+                .and_then(epics_list::selected)
+                .map(|(_, at)| (self.epics.rows.clone(), at)),
+            ViewKind::Board => a11y::focused_id(window).and_then(|id| {
+                cx.notify();
+                self.bodies.show_column(main, &id)
+            }),
         };
-        let Some(at) = at else {
+        let Some((rows, at)) = found else {
             return;
         };
-        if !shows_whole(rows, at) {
+        if !shows_whole(&rows, at) {
             rows.scroll_to_reveal_item(at);
             cx.notify();
         }
@@ -2114,7 +2112,7 @@ impl Render for Shell {
         let returns_after_frame = self.returns_after_frame(&shell);
         let reveal_after_frame = self
             .reveal_due
-            .then(|| after_prepaint(&shell, |shell, _, cx| shell.reveal_cut_off_highlight(cx)));
+            .then(|| after_prepaint(&shell, Shell::reveal_cut_off_opener));
         let pane_reveal_after_frame = self
             .pane_open()
             .then(|| after_prepaint(&shell, Shell::reveal_focused_control));

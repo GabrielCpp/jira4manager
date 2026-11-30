@@ -96,6 +96,14 @@ impl Bodies {
         }
     }
 
+    #[must_use]
+    pub fn show_column(&self, main: &MainView, control: &str) -> Option<(ListState, usize)> {
+        if let Some(held) = &main.board {
+            self.board.show_column(held, control);
+        }
+        self.place(main, control)
+    }
+
     pub fn reveal(&mut self, main: &MainView, focused: Option<String>, keyed: bool) -> bool {
         match (&main.board, &main.backlog) {
             (Some(held), _) => self.board.reveal(held, focused, keyed),

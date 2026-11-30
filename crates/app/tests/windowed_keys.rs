@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use gpui::{Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::add_issue;
@@ -9,6 +11,7 @@ use support::Ui;
 use support::board::{card, refresh, row_of, signed_in_to_backlog, signed_in_to_board};
 
 const TALL: usize = 30;
+const PAST_THE_MESSAGE: Duration = Duration::from_secs(10);
 
 fn tasks_in(fake: &FakeJira, project: &str, status: &str, called: &str) -> Vec<String> {
     (1..=TALL)
@@ -132,6 +135,72 @@ fn a_focused_card_scrolled_out_of_sight_keeps_focus_and_tab_goes_on_from_it(
         lands_on(&mut ui, &card(&cards[1]), "board-column-0");
         ui.press("shift-tab");
         lands_on(&mut ui, &card(&cards[0]), "board-column-0");
+    }
+}
+
+fn assert_whole_beside_the_pane(ui: &mut Ui<'_>, id: &str, body: &str) {
+    lands_on(ui, id, body);
+    let (drawn, view) = (ui.bounds(id), ui.bounds("board-filters"));
+    let pane = ui.bounds("issue-pane");
+    assert!(
+        drawn.left() >= view.left() && drawn.right() <= pane.left(),
+        "{id} spans {drawn:?}, outside {view:?} to the pane at {pane:?}"
+    );
+}
+
+#[gpui::test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "gpui records element bounds in debug builds only"
+)]
+fn the_card_that_opens_the_pane_stays_whole_in_view(cx: &mut TestAppContext) {
+    let (fake, first, second) = two_tall_columns();
+    let mut ui = signed_in_to_board(cx, &fake, "OPS");
+    ui.resize(1280., 800.);
+    ui.advance(PAST_THE_MESSAGE);
+    for (column, keys) in [first, second].iter().enumerate() {
+        let body = format!("board-column-{column}");
+        let ids: Vec<String> = keys.iter().map(|key| card(key)).collect();
+        for by_key in [false, true] {
+            let id = last_whole(&mut ui, &ids, &body);
+            if by_key {
+                ui.tab_to(&id);
+                ui.activate("enter");
+            } else {
+                ui.pointer_click_id(&id);
+            }
+
+            assert!(ui.has("pane-header"), "{id}");
+            assert_whole_beside_the_pane(&mut ui, &id, &body);
+
+            ui.press("escape");
+        }
+    }
+}
+
+#[gpui::test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "gpui records element bounds in debug builds only"
+)]
+fn the_backlog_row_that_opens_the_pane_stays_whole_in_view(cx: &mut TestAppContext) {
+    let (mut ui, rows) = tall_backlog(cx);
+    ui.resize(1280., 800.);
+    ui.advance(PAST_THE_MESSAGE);
+    let ids: Vec<String> = rows.iter().map(|key| row_of(key)).collect();
+    for by_key in [false, true] {
+        let id = last_whole(&mut ui, &ids, "backlog-rows");
+        if by_key {
+            ui.tab_to(&id);
+            ui.activate("enter");
+        } else {
+            ui.pointer_click_id(&id);
+        }
+
+        assert!(ui.has("pane-header"), "{id}");
+        assert_whole_beside_the_pane(&mut ui, &id, "backlog-rows");
+
+        ui.press("escape");
     }
 }
 

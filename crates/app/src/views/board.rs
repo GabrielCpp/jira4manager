@@ -74,6 +74,12 @@ impl BoardScroll {
         Some((self.rows(found.column)?, found.card))
     }
 
+    pub fn show_column(&self, board: &BoardView, control: &str) {
+        if let Some(found) = revealed(board, control.to_owned()) {
+            self.across.scroll_to_item(found.column);
+        }
+    }
+
     pub fn reveal(&mut self, board: &BoardView, focused: Option<String>, keyed: bool) -> bool {
         let Some(focused) = focused else {
             return false;
