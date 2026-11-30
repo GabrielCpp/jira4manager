@@ -4,7 +4,7 @@ use super::world::{
     FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id,
     generated_project, plain_document,
 };
-use super::{BacklogFault, BoardDef, Call, FakeJira, descriptions};
+use super::{BacklogFault, BoardDef, Call, FakeJira, ScreenKind, descriptions};
 use crate::time::civil_from_days;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -16,7 +16,7 @@ value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach
 loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint, \
 board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
-omega";
+omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -511,6 +511,64 @@ pub fn set_status(fake: &FakeJira, key: &str, status: &str) {
 
 pub fn set_boards(fake: &FakeJira, project: &str, boards: Vec<BoardDef>) {
     fake.with_world(|world| world.set_boards(project, boards));
+}
+
+pub fn closed_route(fake: &FakeJira, project: &str, from: &str, to: &str) {
+    fake.with_world(|world| world.close_route(project, from, to));
+}
+
+pub fn required_pair_screen(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| world.screen_into_done(project, ScreenKind::RequiredPair));
+}
+
+pub fn blocked_column(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        let board = world.project(project).and_then(BoardDef::derived);
+        world.add_status(project, "Blocked", "indeterminate");
+        world.make_unreachable(project, "Blocked");
+        let Some(mut board) = board else {
+            return;
+        };
+        if let Some((_, statuses)) = board
+            .columns
+            .iter_mut()
+            .find(|(name, _)| name == "In Progress")
+        {
+            statuses.insert(0, "Blocked".to_owned());
+        }
+        world.set_boards(project, vec![board]);
+    });
+}
+
+pub fn card_move_rank(fake: &FakeJira) -> [String; 3] {
+    fake.with_world(|world| {
+        world.remove_project_issues("CASE1");
+        [
+            ("Task", "Check colour contrast on buttons", "To Do"),
+            (
+                "Story",
+                "Show the case timeline to the client",
+                "In Progress",
+            ),
+            ("Task", "Name every icon button", "To Do"),
+        ]
+        .map(|(kind, summary, status)| world.add_issue("CASE1", kind, summary, status, "Medium"))
+    })
+}
+
+fn workflows(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    match name {
+        "required-pair-screen" => required_pair_screen(fake, project(fake, name, arg)?),
+        "blocked-column" => blocked_column(fake, project(fake, name, arg)?),
+        _ => {
+            let parts: Vec<&str> = required(name, arg)?.split(':').collect();
+            let [key, from, to] = parts.as_slice() else {
+                return Err(format!("{name} needs <project>:<from>:<to>"));
+            };
+            closed_route(fake, project(fake, name, Some(*key))?, from, to);
+        }
+    }
+    Ok(())
 }
 
 pub fn multi_no_sprint(fake: &FakeJira) {
@@ -2082,6 +2140,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "subtask" => with_subtask(fake, project(fake, name, arg)?),
         "epic" => with_epic(fake, project(fake, name, arg)?),
         "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
+        "closed-route" | "required-pair-screen" | "blocked-column" => workflows(fake, name, arg)?,
         "unlisted-status" => with_unlisted_status(fake, project(fake, name, arg)?, "Blocked"),
         "wont-do" => with_wont_do(fake, project(fake, name, arg)?),
         "value-mix" => with_value_mix(fake, project(fake, name, arg)?),

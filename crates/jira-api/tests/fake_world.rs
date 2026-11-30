@@ -5377,3 +5377,171 @@ fn the_filter_scenarios_are_reachable_by_name() {
         assert!(scenarios::apply(&fake, &format!("{name}=CASE")).is_err());
     }
 }
+
+fn offered(world: &World, key: &str) -> Vec<Value> {
+    body(world.transitions(key))["transitions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn targets(offers: &[Value]) -> Vec<&str> {
+    offers
+        .iter()
+        .map(|offer| offer["to"]["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_closed_route_is_not_offered_and_its_write_is_refused() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "closed-route=OPS:Done:To Do").unwrap();
+    scenarios::apply(&fake, "done-issue=OPS").unwrap();
+    fake.with_world(|w| {
+        let done = w
+            .issues
+            .iter()
+            .find(|issue| issue.project == "OPS" && issue.status == "Done")
+            .unwrap()
+            .key
+            .clone();
+
+        assert_eq!(targets(&offered(w, &done)), ["In Progress"]);
+        let refusal = w.run_transition(&done, "11").unwrap_err();
+
+        assert_eq!(refusal.status, 400);
+        assert_eq!(
+            refusal.messages(),
+            ["Transition id '11' is not valid for this issue."]
+        );
+        assert_eq!(w.issue(&done).unwrap().status, "Done");
+        w.issue_mut(&done).unwrap().status = "In Progress".to_owned();
+        assert_eq!(targets(&offered(w, &done)), ["To Do", "Done"]);
+    });
+}
+
+#[test]
+fn a_closed_route_setting_needs_a_project_a_from_and_a_to() {
+    let fake = FakeJira::mockup_world();
+    for spec in [
+        "closed-route",
+        "closed-route=OPS:Done",
+        "closed-route=NONE:Done:To Do",
+        "required-pair-screen=NONE",
+        "blocked-column=NONE",
+    ] {
+        assert!(scenarios::apply(&fake, spec).is_err(), "{spec}");
+    }
+}
+
+#[test]
+fn a_pair_screen_guards_every_move_into_done_of_its_project_alone() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "required-pair-screen=OPS").unwrap();
+    fake.with_world(|w| {
+        let offers = offered(w, "OPS-1");
+        let done = offers
+            .iter()
+            .find(|offer| offer["to"]["name"] == json!("Done"))
+            .unwrap();
+        let names: Vec<&str> = done["fields"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+
+        assert_eq!(names, ["resolution", "fixVersions"]);
+        for field in done["fields"].as_object().unwrap().values() {
+            assert_eq!(field["required"], json!(true));
+            assert_eq!(field["hasDefaultValue"], json!(false));
+        }
+        assert!(
+            offers
+                .iter()
+                .filter(|offer| offer["to"]["name"] != json!("Done"))
+                .all(|offer| offer["hasScreen"] == json!(false))
+        );
+        let portal = offered(w, "CASE1-1");
+        assert!(
+            portal
+                .iter()
+                .all(|offer| offer["hasScreen"] == json!(false))
+        );
+        let status = w.issue("OPS-1").unwrap().status.clone();
+        let refusal = w
+            .run_transition("OPS-1", done["id"].as_str().unwrap())
+            .unwrap_err();
+        assert_eq!(refusal.status, 400);
+        assert_eq!(
+            refusal.body["errors"],
+            json!({"resolution": "Resolution is required."})
+        );
+        assert_eq!(w.issue("OPS-1").unwrap().status, status);
+    });
+}
+
+#[test]
+fn a_blocked_column_maps_blocked_first_and_offers_no_move_into_it() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "blocked-column=OPS").unwrap();
+    fake.with_world(|w| {
+        let board = w.board_id_named("OPS board").unwrap().to_string();
+        let configuration = body(w.board_configuration(&board));
+        let columns: Vec<(String, Vec<String>)> = configuration["columnConfig"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| {
+                (
+                    column["name"].as_str().unwrap().to_owned(),
+                    column["statuses"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|status| status["id"].as_str().unwrap().to_owned())
+                        .collect(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            columns,
+            [
+                ("To Do".to_owned(), vec!["20020".to_owned()]),
+                (
+                    "In Progress".to_owned(),
+                    vec!["20023".to_owned(), "20021".to_owned()]
+                ),
+                ("Done".to_owned(), vec!["20022".to_owned()]),
+            ]
+        );
+        let statuses = body(w.project_statuses("OPS")).to_string();
+        assert!(statuses.contains("\"Blocked\""));
+        assert!(!targets(&offered(w, "OPS-1")).contains(&"Blocked"));
+    });
+}
+
+#[test]
+fn the_card_move_rank_seed_ranks_three_cards_with_the_second_in_progress() {
+    let fake = FakeJira::mockup_world();
+    let keys = scenarios::card_move_rank(&fake);
+
+    assert_eq!(keys, ["CASE1-1", "CASE1-2", "CASE1-3"]);
+    fake.with_world(|w| {
+        let held: Vec<(&str, &str)> = w
+            .issues
+            .iter()
+            .filter(|issue| issue.project == "CASE1")
+            .map(|issue| (issue.key.as_str(), issue.status.as_str()))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("CASE1-1", "To Do"),
+                ("CASE1-2", "In Progress"),
+                ("CASE1-3", "To Do"),
+            ]
+        );
+    });
+}

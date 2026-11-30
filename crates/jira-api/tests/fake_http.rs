@@ -1172,3 +1172,45 @@ async fn a_ranked_fallback_search_is_logged_as_a_search() {
     let seen = fake.requests().pop().unwrap();
     assert_eq!((seen.call, seen.target.as_str()), (Call::Search, "CASE1"));
 }
+
+#[tokio::test]
+async fn a_deleted_issue_answers_404_everywhere_and_leaves_the_board() {
+    let (fake, app) = app();
+    scenarios::card_move_rank(&fake);
+    let board = fake
+        .with_world(|world| world.board_id_named("CASE1 board"))
+        .unwrap();
+
+    let (status, _) = send(&app, "DELETE", "/rest/api/3/issue/CASE1-1", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let gone = "Issue does not exist or you do not have permission to see it.";
+    for (method, uri, payload) in [
+        ("GET", "/rest/api/3/issue/CASE1-1", None),
+        ("GET", "/rest/api/3/issue/CASE1-1/transitions", None),
+        (
+            "POST",
+            "/rest/api/3/issue/CASE1-1/transitions",
+            Some(json!({"transition": {"id": "11"}})),
+        ),
+        ("DELETE", "/rest/api/3/issue/CASE1-1", None),
+    ] {
+        let (status, body) = send(&app, method, uri, payload).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+        assert_eq!(body["errorMessages"][0], json!(gone), "{method} {uri}");
+    }
+    let (_, list) = send(
+        &app,
+        "GET",
+        &format!("/rest/software/1.0/board/{board}/issue?fields=summary"),
+        None,
+    )
+    .await;
+    let keys: Vec<&str> = list["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["CASE1-2", "CASE1-3"]);
+}

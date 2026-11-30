@@ -423,6 +423,10 @@ async fn route(
             })
             .await
         }
+        ("DELETE", ["rest", "api", "3", "issue", key]) => {
+            fake.run(None, key, raw_query, true, |w| w.delete_issue(key))
+                .await
+        }
         ("GET", ["rest", "api", "3", "issue", key, "transitions"]) => {
             fake.run(Some(Call::Transitions), key, raw_query, false, |w| {
                 w.transitions(key)

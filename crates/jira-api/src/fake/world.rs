@@ -1036,6 +1036,9 @@ pub struct World {
     unreadable_boards: BTreeSet<u32>,
     failing_board_lists: BTreeSet<String>,
     backlog_faults: BTreeMap<u32, BacklogFault>,
+    closed_routes: BTreeSet<(String, String, String)>,
+    unreachable: BTreeSet<(String, String)>,
+    project_screens: BTreeMap<String, ScreenKind>,
 }
 
 fn marked_required(entries: Vec<&'static str>) -> Vec<(&'static str, bool)> {
@@ -1456,6 +1459,35 @@ impl World {
 
     pub fn forget_issue(&mut self, key: &str) {
         self.issues.retain(|issue| issue.key != key);
+    }
+
+    pub fn delete_issue(&mut self, key: &str) -> Outcome {
+        self.issue(key).ok_or_else(missing_issue)?;
+        self.forget_issue(key);
+        Ok(done(204, Value::Null))
+    }
+
+    pub fn close_route(&mut self, project: &str, from: &str, to: &str) {
+        self.closed_routes
+            .insert((project.to_owned(), from.to_owned(), to.to_owned()));
+    }
+
+    pub fn make_unreachable(&mut self, project: &str, status: &str) {
+        self.unreachable
+            .insert((project.to_owned(), status.to_owned()));
+    }
+
+    pub fn screen_into_done(&mut self, project: &str, kind: ScreenKind) {
+        self.project_screens.insert(project.to_owned(), kind);
+    }
+
+    fn reaches(&self, def: &ProjectDef, from: &str, to: &str) -> bool {
+        let project = def.key.clone();
+        !def.profile.forbidden(from, to)
+            && !self
+                .closed_routes
+                .contains(&(project.clone(), from.to_owned(), to.to_owned()))
+            && !self.unreachable.contains(&(project, to.to_owned()))
     }
 
     pub fn set_screen(&mut self, project: &str, type_name: &str, entries: &[&'static str]) {
@@ -2107,7 +2139,7 @@ impl World {
                 Some(moves) => moves
                     .iter()
                     .any(|(from, to)| *from == issue.status && to == name),
-                None => *name != issue.status && !def.profile.forbidden(&issue.status, name),
+                None => *name != issue.status && self.reaches(def, &issue.status, name),
             })
             .map(|(at, (name, _))| Offer {
                 id: ((at + 1) * 10 + 1).to_string(),
@@ -2123,7 +2155,7 @@ impl World {
             .offers_for(issue)
             .iter()
             .map(|offer| {
-                let screen = self.screen_for(&offer.target);
+                let screen = self.screen_for(def, &offer.target);
                 let mut transition = json!({
                     "id": offer.id,
                     "name": offer.target,
@@ -2136,7 +2168,7 @@ impl World {
                     "isLooped": false,
                 });
                 if let Some(screen) = screen {
-                    transition["fields"] = screen_fields(screen.kind);
+                    transition["fields"] = screen_fields(screen);
                 }
                 transition
             })
@@ -2144,10 +2176,19 @@ impl World {
         ok(json!({"transitions": list}))
     }
 
-    fn screen_for(&self, target: &str) -> Option<&Screen> {
-        self.transition_screen
+    fn screen_for(&self, def: &ProjectDef, target: &str) -> Option<ScreenKind> {
+        let named = self
+            .transition_screen
             .as_ref()
             .filter(|screen| screen.target.eq_ignore_ascii_case(target))
+            .map(|screen| screen.kind);
+        named.or_else(|| {
+            let kind = self.project_screens.get(&def.key)?;
+            def.flow()
+                .iter()
+                .any(|(name, category)| name.eq_ignore_ascii_case(target) && *category == "done")
+                .then_some(*kind)
+        })
     }
 
     pub fn run_transition(&mut self, key: &str, id: &str) -> Outcome {
@@ -2162,9 +2203,11 @@ impl World {
                     &format!("Transition id '{id}' is not valid for this issue."),
                 )
             })?;
-        if self.screen_for(&offer.target).is_some_and(|screen| {
-            matches!(screen.kind, ScreenKind::Required | ScreenKind::RequiredPair)
-        }) {
+        let def = self.project(&issue.project).ok_or_else(missing_issue)?;
+        if matches!(
+            self.screen_for(def, &offer.target),
+            Some(ScreenKind::Required | ScreenKind::RequiredPair)
+        ) {
             return Err(field_error("resolution", "Resolution is required."));
         }
         let at = self.tick();
