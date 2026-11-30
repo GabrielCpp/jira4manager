@@ -10,10 +10,10 @@ use j4m_core::snapshot::{
     BacklogContent, BoardIntent, BoardTab, Indicator, Screen, SectionKey, SectionView, ViewKind,
 };
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, backlog_failure, backlog_loaded, backlog_of, backlog_open,
-    backlog_sections, backlog_view, board_line, board_loaded, board_of, board_open, board_sync,
-    choice_of, drawn_section, picker_of, section_keys, sections_of, sent_calls, sent_details,
-    show_backlog, show_board, show_tab, tab_label, tabs_of, toggle_of,
+    CoreHarness, backlog_failure, backlog_loaded, backlog_of, backlog_open, backlog_sections,
+    backlog_view, board_line, board_loaded, board_of, board_open, board_sync, choice_of,
+    drawn_section, picker_of, section_keys, sections_of, sent_calls, sent_details, show_backlog,
+    show_board, show_tab, tab_label, tabs_of, toggle_of,
 };
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, add_issue, backlog_cap, backlog_mix, backlog_shape, cap_issues,
@@ -23,8 +23,9 @@ use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::json;
 use support::property::{done, pick};
 use support::{
-    assert_token_stays_out, captured_log, count, pane_view, pick_status, rate_limited, requests_to,
-    select_project, token_echoes,
+    assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, pane_view,
+    pick_status, rate_limited, requests_to, retry_a_backlog_that_shows_nothing, select_project,
+    token_echoes,
 };
 
 const BACKLOG_READS: [Call; 6] = [
@@ -213,7 +214,10 @@ fn drawing_the_board_sends_no_backlog_read_and_labels_the_tab_without_a_count() 
 
     assert_eq!(tab_label(&harness).as_deref(), Some("Backlog"));
     assert_eq!(
-        tabs_of(&harness.snapshot()).map(|tabs| (tabs.selected, tabs.backlog_count.clone())),
+        tabs_of(&harness.snapshot()).map(|tabs| (
+            tabs.selected,
+            tabs.backlog.as_ref().and_then(|tab| tab.count.clone())
+        )),
         Some((BoardTab::Board, None))
     );
     assert!(backlog_of(&harness.snapshot()).is_none());
@@ -221,15 +225,15 @@ fn drawing_the_board_sends_no_backlog_read_and_labels_the_tab_without_a_count() 
 }
 
 #[test]
-fn a_kanban_board_has_no_tab_and_ignores_the_backlog_tab_intent() {
+fn a_board_without_a_backlog_column_ignores_the_backlog_tab_intent() {
     let fake = FakeJira::mockup_world();
-    let harness = board_open(&fake, "CASE1");
+    let harness = board_open(&fake, "OPS");
     fake.clear_requests();
 
     show_backlog(&harness);
     harness.settle();
 
-    assert!(tabs_of(&harness.snapshot()).is_none());
+    assert!(tabs_of(&harness.snapshot()).is_some_and(|tabs| tabs.backlog.is_none()));
     assert!(backlog_of(&harness.snapshot()).is_none());
     assert!(board_of(&harness.snapshot()).is_some());
     assert_eq!(sent_calls(&fake), []);
@@ -414,12 +418,8 @@ fn try_again_with_nothing_kept_reads_every_list_anew() {
     fake.clear_requests();
     let held = fake.hold(Call::Boards);
 
-    harness.send(Intent::Board(BoardIntent::Retry));
+    retry_a_backlog_that_shows_nothing(&harness, held);
 
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
-    assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
-    held.release();
-    backlog_loaded(&harness);
     assert_eq!(drawn(&harness), mix_sections(&mix));
     assert_eq!(sent_calls(&fake), BACKLOG_READS);
 }
@@ -621,21 +621,29 @@ fn a_pick_of_another_scrum_board_on_backlog_reads_its_lists_alone() {
 }
 
 #[test]
-fn a_pick_of_a_kanban_board_on_backlog_lands_on_board_with_no_backlog_read() {
+fn a_pick_of_a_kanban_board_with_no_backlog_column_lands_on_board_with_no_backlog_read() {
     let fake = two_scrum_boards();
     let harness = backlog_open(&fake, "CASE");
     fake.clear_requests();
+    let held = fake.hold(Call::BoardConfiguration);
 
     harness.send_without_settling(choice_of(&harness.snapshot(), "CASE flow"));
     harness.settle();
+    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+
+    held.release();
+    harness.settle_until(|snapshot| backlog_of(snapshot).is_none());
     board_loaded(&harness);
 
-    assert!(backlog_of(&harness.snapshot()).is_none());
-    assert!(tabs_of(&harness.snapshot()).is_none());
+    assert!(tabs_of(&harness.snapshot()).is_some_and(|tabs| tabs.backlog.is_none()));
     assert_eq!(board_of(&harness.snapshot()).unwrap().board, Some(42));
     assert_eq!(
         sent_calls(&fake),
-        [Call::BoardConfiguration, Call::BoardIssues]
+        [
+            Call::BoardConfiguration,
+            Call::BoardConfiguration,
+            Call::BoardIssues
+        ]
     );
     assert!(picker_of(&harness.snapshot()).is_some());
 }
@@ -799,14 +807,7 @@ fn the_token_is_in_no_backlog_failure_line_snapshot_or_log() {
     for call in [Call::Sprints, Call::SprintIssues, Call::BoardBacklog] {
         for error in token_echoes() {
             fake.fail_next(call, error);
-            show_backlog(&harness);
-            backlog_loaded(&harness);
-
-            let line = backlog_failure(&harness);
-
-            assert!(!line.contains(TEST_TOKEN), "{call:?} {line}");
-            harness.send(show_tab(BoardTab::Board));
-            board_loaded(&harness);
+            assert_backlog_failure_hides_the_token(&harness, call);
         }
     }
 

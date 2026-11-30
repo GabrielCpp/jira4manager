@@ -61,18 +61,17 @@ fn assert_both_tabs(ui: &mut Ui<'_>, state: &str) {
     assert_eq!(ui.label("header-view"), "Board", "{state}");
 }
 
-fn assert_sprint_ends_before_refresh(ui: &mut Ui<'_>) {
+fn assert_sprint_ends_in_the_tab_row(ui: &mut Ui<'_>) {
     let sprint = ui.bounds("board-line-sprint");
+    let header = ui.bounds("header");
     let refresh = ui.bounds("refresh");
+    assert!(sprint.top() >= header.bottom(), "{sprint:?}");
     assert!(
-        sprint.left() >= ui.bounds("header-view").right(),
+        sprint.left() >= ui.bounds("board-tab-backlog").right(),
         "{sprint:?}"
     );
-    assert!(sprint.right() <= refresh.left(), "{sprint:?} {refresh:?}");
-    assert!(
-        refresh.right() <= ui.bounds("header").right(),
-        "{refresh:?}"
-    );
+    assert!(sprint.right() <= header.right(), "{sprint:?} {header:?}");
+    assert!(refresh.right() <= header.right(), "{refresh:?} {header:?}");
 }
 
 fn assert_no_sprint(ui: &mut Ui<'_>) {
@@ -161,7 +160,7 @@ fn the_scrum_line_waits_for_the_load_and_shows_at_once_on_a_revisit(cx: &mut Tes
     await_loaded(&mut ui);
 
     assert_eq!(ui.label("board-line"), LINE);
-    assert!(ui.bounds("board-line").left() >= ui.bounds("header-view").right());
+    assert!(ui.bounds("board-line").left() >= ui.bounds("board-tab-backlog").right());
     for view in ["project-CASE-issues", "project-CASE-epics"] {
         ui.show_board("CASE");
         await_loaded(&mut ui);
@@ -197,7 +196,9 @@ fn a_failed_first_load_shows_no_scrum_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn both_tabs_stand_in_every_scrum_state_and_on_no_kanban_board(cx: &mut TestAppContext) {
+fn both_tabs_stand_in_every_scrum_state_and_board_alone_without_a_backlog_column(
+    cx: &mut TestAppContext,
+) {
     let (fake, _) = mix_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE");
@@ -247,10 +248,11 @@ fn both_tabs_stand_in_every_scrum_state_and_on_no_kanban_board(cx: &mut TestAppC
     );
     assert_both_tabs(&mut ui, "empty sprint");
 
-    ui.click("project-CASE1");
+    ui.click("project-OPS");
     await_loaded(&mut ui);
     some(ui.find("board-column-0"));
-    none(ui.find("board-tabs"));
+    assert!(ui.node("board-tab-board").selected);
+    none(ui.find("board-tab-backlog"));
 }
 
 #[gpui::test]
@@ -378,9 +380,7 @@ fn a_clicked_or_entered_scrum_card_and_chip_open_the_pane(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn an_open_card_cuts_the_other_header_parts_before_the_sprint_and_its_date(
-    cx: &mut TestAppContext,
-) {
+fn an_open_card_keeps_the_sprint_and_its_date_whole_in_the_tab_row(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
     ui.resize(1600., 800.);
@@ -396,12 +396,12 @@ fn an_open_card_cuts_the_other_header_parts_before_the_sprint_and_its_date(
     assert_issue_pane(&mut ui, &mix.keys[1]);
     let sprint = ui.bounds("board-line-sprint");
     assert_eq!(sprint.size.width, whole);
-    assert_sprint_ends_before_refresh(&mut ui);
+    assert_sprint_ends_in_the_tab_row(&mut ui);
     assert_eq!(ui.label("board-line"), LINE);
 }
 
 #[gpui::test]
-fn a_long_sprint_name_is_cut_before_refresh_leaves_the_header(cx: &mut TestAppContext) {
+fn a_long_sprint_name_is_cut_inside_the_tab_row(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let name = "Intake hardening and rollout, second half";
     fake.with_world(|world| {
@@ -415,7 +415,7 @@ fn a_long_sprint_name_is_cut_before_refresh_leaves_the_header(cx: &mut TestAppCo
     ui.pointer_click_id(&card(&mix.keys[1]));
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
-    assert_sprint_ends_before_refresh(&mut ui);
+    assert_sprint_ends_in_the_tab_row(&mut ui);
     assert_eq!(
         ui.label("board-line"),
         format!("{PLAIN_LINE} \u{b7} {name}, ends Nov 28")

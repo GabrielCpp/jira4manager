@@ -10,16 +10,18 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    BoardContent, GroupView, Indicator, IssuesState, IssuesView, MainView, PaneBody, PaneView,
-    PickerView, Pill, ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, GroupView, Indicator, IssuesState,
+    IssuesView, MainView, PaneBody, PaneView, PickerView, Pill, ProjectsView, PropertiesView,
+    RowView, Screen, SignInView, ToolbarView,
 };
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, await_sent, board_content, board_failure, board_line, board_loaded,
-    board_ready, board_sync, card_keys, show_board,
+    CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_view,
+    board_content, board_failure, board_line, board_loaded, board_ready, board_sync, card_keys,
+    show_backlog, show_board, show_tab,
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Recorded};
+use jira_api::fake::{Call, FakeJira, Held, Recorded};
 
 pub const MILLI: Duration = Duration::from_millis(1);
 
@@ -438,6 +440,26 @@ pub fn token_echoes() -> [JiraError; 3] {
 }
 
 #[allow(clippy::unwrap_used)]
+pub fn retry_a_backlog_that_shows_nothing(harness: &CoreHarness, held: Held) {
+    harness.send(Intent::Board(BoardIntent::Retry));
+    assert_eq!(backlog_view(harness).content, BacklogContent::Loading);
+    assert_eq!(board_sync(harness), Some(Indicator::Refreshing));
+    held.release();
+    backlog_loaded(harness);
+}
+
+pub fn assert_backlog_failure_hides_the_token(harness: &CoreHarness, call: Call) {
+    show_backlog(harness);
+    backlog_loaded(harness);
+
+    let banner = backlog_view(harness).banner;
+    let line = banner.unwrap_or_else(|| backlog_failure(harness));
+
+    assert!(!line.contains(TEST_TOKEN), "{call:?} {line}");
+    harness.send(show_tab(BoardTab::Board));
+    board_loaded(harness);
+}
+
 pub fn assert_token_stays_out(harness: &CoreHarness, log: &Path) {
     property::assert_no_token(harness);
     tracing::info!("board log probe");

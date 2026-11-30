@@ -344,8 +344,13 @@ pub struct HeaderView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabsView {
     pub selected: BoardTab,
-    pub backlog_count: Option<String>,
-    pub backlog_label: String,
+    pub backlog: Option<BacklogTabView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogTabView {
+    pub label: String,
+    pub count: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,6 +605,15 @@ pub enum BacklogContent {
     Loading,
     Failed(String),
     Sections(Vec<SectionView>),
+    Kanban(KanbanBacklogView),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KanbanBacklogView {
+    pub line: Option<String>,
+    pub rows: Vec<RowView>,
+    pub empty: Option<String>,
+    pub capped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

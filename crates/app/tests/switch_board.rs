@@ -491,7 +491,7 @@ fn a_switch_closes_the_pane_and_switching_back_opens_none(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_narrow_header_keeps_the_picker_and_its_sprint_before_refresh(cx: &mut TestAppContext) {
+fn a_narrow_row_keeps_the_picker_and_its_sprint_inside_the_column(cx: &mut TestAppContext) {
     let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);
 
@@ -499,10 +499,10 @@ fn a_narrow_header_keeps_the_picker_and_its_sprint_before_refresh(cx: &mut TestA
 
     let name = ui.bounds("board-picker-name");
     let sprint = ui.bounds("board-picker-sprint");
-    let refresh = ui.bounds("refresh");
+    let header = ui.bounds("header");
     assert!(
-        sprint.left() >= name.right() && sprint.right() <= refresh.left(),
-        "{name:?} {sprint:?} {refresh:?}"
+        sprint.left() >= name.right() && sprint.right() <= header.right(),
+        "{name:?} {sprint:?} {header:?}"
     );
     assert!(sprint.size.width > gpui::px(100.), "{sprint:?}");
     open_picker(&mut ui);
@@ -511,7 +511,7 @@ fn a_narrow_header_keeps_the_picker_and_its_sprint_before_refresh(cx: &mut TestA
 }
 
 #[gpui::test]
-fn a_narrow_header_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppContext) {
+fn a_narrow_row_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppContext) {
     let (fake, _) = squad_world();
     let columns: &[(&str, &[&str])] = &[("To Do", &["To Do"])];
     set_boards(
@@ -541,20 +541,20 @@ fn a_narrow_header_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppC
         kind.left() >= name.right() && sprint.left() >= kind.right(),
         "{name:?} {kind:?} {sprint:?}"
     );
-    assert!(sprint.right() <= ui.bounds("refresh").left(), "{sprint:?}");
+    assert!(sprint.right() <= ui.bounds("header").right(), "{sprint:?}");
 
     ui.resize(520., 720.);
 
     let [kind, sprint] = [parts[1], parts[2]].map(|id| ui.bounds(id));
     assert_eq!([kind.size, sprint.size], wide[1..3]);
-    assert!(sprint.right() <= ui.bounds("refresh").left(), "{sprint:?}");
+    assert!(sprint.right() <= ui.bounds("header").right(), "{sprint:?}");
     ui.resize(800., 720.);
     open_picker(&mut ui);
     ui.click("board-option-5");
     await_loaded(&mut ui);
     let [name, kind] = [parts[0], parts[1]].map(|id| ui.bounds(id));
     assert!(kind.left() >= name.right(), "{name:?} {kind:?}");
-    assert!(kind.right() <= ui.bounds("refresh").left(), "{kind:?}");
+    assert!(kind.right() <= ui.bounds("header").right(), "{kind:?}");
 }
 
 #[gpui::test]

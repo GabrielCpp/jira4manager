@@ -393,6 +393,28 @@ pub fn backlog_tab_count(rows: usize, capped: bool) -> String {
     }
 }
 
+pub const KANBAN_BACKLOG_EMPTY: &str = "The backlog is empty. Every open issue is on the board.";
+pub const KANBAN_BACKLOG_CAPPED: &str = "This backlog shows the first 1,000 issues.";
+
+#[must_use]
+pub fn kanban_backlog_line(rows: usize, names: &[&str]) -> String {
+    let statuses = if names.len() == 1 {
+        "status"
+    } else {
+        "statuses"
+    };
+    format!(
+        "{} in the {} {statuses}, in the order Jira ranks them.",
+        issue_count(rows),
+        and_list(names)
+    )
+}
+
+#[must_use]
+pub fn kanban_tab_count(rows: usize) -> String {
+    rows.to_string()
+}
+
 #[must_use]
 pub fn backlog_tab_label(count: Option<&str>) -> String {
     count.map_or_else(|| BACKLOG.to_owned(), |count| format!("{BACKLOG}, {count}"))
@@ -583,6 +605,27 @@ pub fn age(updated: i64, now: i64) -> String {
     if seconds < 60 {
         return "now".to_string();
     }
+    let days = seconds / 86_400;
+    if days <= 7 {
+        return up_to_days(seconds);
+    }
+    if days < 365 {
+        return format!("{}w", days / 7);
+    }
+    format!("{}y", days / 365)
+}
+
+#[must_use]
+pub fn backlog_age(updated: i64, now: i64) -> String {
+    let seconds = now.saturating_sub(updated);
+    if seconds < 60 {
+        JUST_NOW.to_string()
+    } else {
+        up_to_days(seconds)
+    }
+}
+
+fn up_to_days(seconds: i64) -> String {
     let minutes = seconds / 60;
     if minutes < 60 {
         return format!("{minutes}m");
@@ -591,14 +634,7 @@ pub fn age(updated: i64, now: i64) -> String {
     if hours < 24 {
         return format!("{hours}h");
     }
-    let days = seconds / 86_400;
-    if days <= 7 {
-        return format!("{days}d");
-    }
-    if days < 365 {
-        return format!("{}w", days / 7);
-    }
-    format!("{}y", days / 365)
+    format!("{}d", seconds / 86_400)
 }
 
 #[must_use]
@@ -1176,6 +1212,62 @@ pub fn locked_label(name: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use jira_api::JiraError;
+
+    #[test]
+    fn a_backlog_age_reads_just_now_then_whole_minutes_hours_and_days() {
+        let now = 40_000_000;
+        for (ago, shown) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1m"),
+            (3_599, "59m"),
+            (3_600, "1h"),
+            (86_399, "23h"),
+            (86_400, "1d"),
+            (8 * 86_400, "8d"),
+            (400 * 86_400, "400d"),
+            (-10, "just now"),
+        ] {
+            assert_eq!(super::backlog_age(now - ago, now), shown, "{ago}");
+        }
+    }
+
+    #[test]
+    fn the_kanban_backlog_line_counts_the_rows_and_names_each_status() {
+        for (rows, names, line) in [
+            (
+                1,
+                &["Backlog"][..],
+                "1 issue in the Backlog status, in the order Jira ranks them.",
+            ),
+            (
+                12,
+                &["Backlog", "Icebox"][..],
+                "12 issues in the Backlog and Icebox statuses, in the order Jira ranks them.",
+            ),
+            (
+                1_000,
+                &["A", "B", "C"][..],
+                "1000 issues in the A, B and C statuses, in the order Jira ranks them.",
+            ),
+        ] {
+            assert_eq!(super::kanban_backlog_line(rows, names), line);
+        }
+    }
+
+    #[test]
+    fn the_kanban_tab_counts_plain_digits_and_the_empty_and_capped_lines_say_why() {
+        assert_eq!(super::kanban_tab_count(0), "0");
+        assert_eq!(super::kanban_tab_count(1_000), "1000");
+        assert_eq!(
+            super::KANBAN_BACKLOG_EMPTY,
+            "The backlog is empty. Every open issue is on the board."
+        );
+        assert_eq!(
+            super::KANBAN_BACKLOG_CAPPED,
+            "This backlog shows the first 1,000 issues."
+        );
+    }
 
     #[test]
     fn a_section_counts_one_issue_many_with_a_comma_and_a_capped_list_as_more() {

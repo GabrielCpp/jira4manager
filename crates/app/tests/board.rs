@@ -111,17 +111,12 @@ fn the_board_line_follows_the_board_tab_and_leaves_with_the_view(cx: &mut TestAp
     let header: Vec<String> = ui.header().into_iter().map(|(id, _)| id).collect();
     assert_eq!(
         header,
-        [
-            "header-project",
-            "header-view",
-            "board-line",
-            "refresh-status",
-            "refresh"
-        ]
+        ["header-project", "header-view", "refresh-status", "refresh"]
     );
     assert_eq!(ui.label("board-line"), CASE1_LINE);
-    assert!(ui.bounds("board-line").left() >= ui.bounds("header-view").right());
-    none(ui.ids_labelled("Backlog"));
+    assert!(ui.bounds("board-line").top() >= ui.bounds("header").bottom());
+    assert!(ui.bounds("board-line").left() >= ui.bounds("board-tab-backlog").right());
+    assert_eq!(ui.ids_labelled("Backlog"), ["board-tab-backlog"]);
 
     for view in ["project-CASE1-issues", "project-CASE1-epics"] {
         ui.show_board("CASE1");
@@ -734,6 +729,8 @@ fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAp
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let walk = [
         "refresh",
+        "board-tab-board",
+        "board-tab-backlog",
         "card-CASE1-1",
         "card-CASE1-2",
         "card-CASE1-2-epic",
@@ -743,9 +740,9 @@ fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAp
     .map(|id| Some(id.to_owned()));
     ui.tab_to("refresh");
 
-    assert_eq!(ui.tab_stops(5), walk[1..]);
+    assert_eq!(ui.tab_stops(7), walk[1..]);
 
-    let back: Vec<Option<String>> = (0..5)
+    let back: Vec<Option<String>> = (0..7)
         .map(|_| {
             ui.press("shift-tab");
             ui.focused_id()

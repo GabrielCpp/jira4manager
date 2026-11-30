@@ -107,30 +107,54 @@ fn tabs(view: &TabsView, handle: &Rc<CoreHandle>) -> impl IntoElement {
                 Intent::Board(BoardIntent::ShowTab { tab: shows }),
             ))
     };
-    let mut backlog = tab("board-tab-backlog", &view.backlog_label, BoardTab::Backlog);
-    if let Some(count) = &view.backlog_count {
-        let count = note("board-tab-backlog-count", Role::Label, count);
-        backlog = backlog.text(copy::BACKLOG).suffix(count);
-    }
+    let backlog = view.backlog.as_ref().map(|held| {
+        let backlog = tab("board-tab-backlog", &held.label, BoardTab::Backlog);
+        match &held.count {
+            Some(count) => {
+                let count = note("board-tab-backlog-count", Role::Label, count);
+                backlog.text(copy::BACKLOG).suffix(count)
+            }
+            None => backlog,
+        }
+    });
     region("board-tabs", strings::BOARD_VIEWS, Role::TabList)
         .flex()
         .flex_none()
         .gap_1()
         .child(tab("board-tab-board", copy::BOARD, BoardTab::Board))
-        .child(backlog)
+        .children(backlog)
 }
 
-pub fn tab_row(header: Option<&HeaderView>, handle: &Rc<CoreHandle>, cx: &App) -> Option<Div> {
-    let view = header?.tabs.as_ref()?;
-    let row = div()
-        .flex()
+pub fn tab_row(
+    header: Option<&HeaderView>,
+    handle: &Rc<CoreHandle>,
+    controls: PickerControls,
+    cx: &App,
+) -> Option<Div> {
+    let header = header?;
+    let view = header.tabs.as_ref()?;
+    let muted = cx.theme().muted_foreground;
+    let line = header.board_line.iter().flat_map(|line| {
+        line.picker.as_ref().map_or_else(
+            || board_line(line, muted).collect(),
+            |picker| {
+                let color = quiet_text(true, cx);
+                vec![picker_line(line, picker, color, handle, controls, cx)]
+            },
+        )
+    });
+    let row = h_flex()
         .flex_none()
+        .min_w_0()
+        .gap(px(GAP))
+        .items_center()
         .px(px(10.))
         .py_1()
         .border_b_1()
         .border_color(cx.theme().border)
         .text_size(px(13.))
-        .child(tabs(view, handle));
+        .child(tabs(view, handle))
+        .children(line);
     Some(row)
 }
 
@@ -140,7 +164,6 @@ pub fn render(
     narrow: bool,
     new_epic: Option<NewEpic>,
     handle: &Rc<CoreHandle>,
-    controls: PickerControls,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("header");
@@ -168,10 +191,6 @@ pub fn render(
             )
         });
     if let Some(header) = header {
-        let line_holds = header
-            .board_line
-            .as_ref()
-            .is_some_and(|line| line.sprint.is_some() || line.picker.is_some());
         let project = region(
             "header-project",
             &format!("{} {}", header.name, header.key),
@@ -181,9 +200,6 @@ pub fn render(
         .items_center()
         .gap_2()
         .min_w_0()
-        .when(line_holds, |project| {
-            project.overflow_hidden().flex_shrink(LEADING_SHRINK)
-        })
         .font_weight(FontWeight::MEDIUM)
         .child(project_dot(&header.name, cx))
         .child(div().min_w_0().truncate().child(header.name.clone()))
@@ -198,15 +214,6 @@ pub fn render(
                 .text_color(muted)
                 .child(header.key.clone()),
         );
-        let line = header.board_line.iter().flat_map(|line| {
-            line.picker.as_ref().map_or_else(
-                || board_line(line, muted).collect(),
-                |picker| {
-                    let color = quiet_text(true, cx);
-                    vec![picker_line(line, picker, color, handle, controls, cx)]
-                },
-            )
-        });
         bar = bar
             .child(project)
             .child(div().flex_none().text_color(muted).child("›"))
@@ -215,14 +222,12 @@ pub fn render(
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(line)
             .child(div().flex_1());
         if let Some(sync) = header.sync {
             bar = bar
                 .child(
                     div()
                         .min_w_0()
-                        .when(line_holds, |sync| sync.flex_shrink(FIRST_TO_GIVE_WAY))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_size(px(12.))

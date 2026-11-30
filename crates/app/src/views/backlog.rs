@@ -7,8 +7,8 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, MainView, RowView,
-    SectionView,
+    BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, KanbanBacklogView, MainView,
+    RowView, SectionView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -22,6 +22,7 @@ use crate::widgets::{chip, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
+const ROWS_ID: &str = "backlog-rows";
 const BROWSER_ID: &str = "backlog-open-in-browser";
 const ROW_PREFIX: &str = "backlog-row-";
 const GLYPH_WIDTH: f32 = 14.;
@@ -41,6 +42,8 @@ enum Item<'a> {
     },
     Cap(&'a SectionView),
     Footer,
+    Line(&'a str),
+    Capped,
 }
 
 impl Item<'_> {
@@ -51,7 +54,7 @@ impl Item<'_> {
                 .strip_prefix(ROW_PREFIX)
                 .is_some_and(|rest| rest.strip_suffix("-epic").unwrap_or(rest) == row.key.as_str()),
             Self::Footer => control == BROWSER_ID,
-            Self::Empty { .. } | Self::Cap(_) => false,
+            Self::Empty { .. } | Self::Cap(_) | Self::Line(_) | Self::Capped => false,
         }
     }
 }
@@ -75,9 +78,19 @@ fn items(sections: &[SectionView]) -> Vec<Item<'_>> {
     items
 }
 
+fn kanban_items(held: &KanbanBacklogView) -> Vec<Item<'_>> {
+    held.line
+        .as_deref()
+        .map(Item::Line)
+        .into_iter()
+        .chain(held.rows.iter().map(Item::Row))
+        .chain(held.capped.then_some(Item::Capped))
+        .collect()
+}
+
 #[derive(Default)]
 pub struct BacklogScroll {
-    sections: ScrollHandle,
+    list: ScrollHandle,
     page: DrawnPage,
     revealed: Option<(String, usize)>,
 }
@@ -95,12 +108,12 @@ impl BacklogScroll {
 
     pub fn reveal(&mut self, backlog: &BacklogView, focused: Option<String>) -> bool {
         let found = focused.and_then(|control| {
-            let BacklogContent::Sections(sections) = &backlog.content else {
-                return None;
+            let drawn = match &backlog.content {
+                BacklogContent::Sections(sections) => items(sections),
+                BacklogContent::Kanban(held) => kanban_items(held),
+                BacklogContent::Loading | BacklogContent::Failed(_) => return None,
             };
-            let at = items(sections)
-                .iter()
-                .position(|item| item.holds(&control))?;
+            let at = drawn.iter().position(|item| item.holds(&control))?;
             Some((control, at))
         });
         if found == self.revealed {
@@ -110,7 +123,7 @@ impl BacklogScroll {
         let Some((_, at)) = &self.revealed else {
             return false;
         };
-        self.sections.scroll_to_item(*at);
+        self.list.scroll_to_item(*at);
         true
     }
 }
@@ -164,28 +177,48 @@ fn content(
             let area = div().id("backlog-failure").flex().flex_col().items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()
         }
-        BacklogContent::Sections(sections) => region(SECTIONS_ID, copy::BACKLOG, Role::List)
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&controls.scroll.sections)
-            .children(items(sections).into_iter().map(|item| match item {
-                Item::Head { section, spaced } => {
-                    head(section, spaced, handle, cx).into_any_element()
-                }
-                Item::Row(row) => line_of(row, controls.compact_rows, handle, cx),
-                Item::Empty { section, line } => {
-                    section_line(&format!("{}-empty", section.id), line, cx)
-                }
-                Item::Cap(section) => {
-                    section_line(&format!("{}-cap", section.id), copy::SECTION_CAPPED, cx)
-                }
-                Item::Footer => footer(&backlog.project_key, handle, cx),
-            }))
-            .into_any_element(),
+        BacklogContent::Sections(sections) => {
+            let drawn = items(sections);
+            list(SECTIONS_ID, drawn, backlog, controls, handle, cx)
+        }
+        BacklogContent::Kanban(held) => match &held.empty {
+            Some(line) => quiet_line("backlog-empty", line, cx)
+                .p_2()
+                .into_any_element(),
+            None => list(ROWS_ID, kanban_items(held), backlog, controls, handle, cx),
+        },
     }
+}
+
+fn list(
+    id: &str,
+    drawn: Vec<Item<'_>>,
+    backlog: &BacklogView,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> AnyElement {
+    region(id, copy::BACKLOG, Role::List)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(&controls.scroll.list)
+        .children(drawn.into_iter().map(|item| match item {
+            Item::Head { section, spaced } => head(section, spaced, handle, cx).into_any_element(),
+            Item::Row(row) => line_of(row, controls.compact_rows, handle, cx),
+            Item::Empty { section, line } => {
+                section_line(&format!("{}-empty", section.id), line, cx)
+            }
+            Item::Cap(section) => {
+                section_line(&format!("{}-cap", section.id), copy::SECTION_CAPPED, cx)
+            }
+            Item::Footer => footer(&backlog.project_key, handle, cx),
+            Item::Line(line) => list_line("backlog-kanban-line", line, cx),
+            Item::Capped => list_line("backlog-cap", copy::KANBAN_BACKLOG_CAPPED, cx),
+        }))
+        .into_any_element()
 }
 
 fn head(
@@ -291,6 +324,10 @@ fn line_of(item: &RowView, compact: bool, handle: &Rc<CoreHandle>, cx: &App) -> 
 
 fn section_line(id: &str, text: &str, cx: &App) -> AnyElement {
     quiet_line(id, text, cx).pl_8().py_1().into_any_element()
+}
+
+fn list_line(id: &str, text: &str, cx: &App) -> AnyElement {
+    quiet_line(id, text, cx).px_2().py_1().into_any_element()
 }
 
 fn footer(project: &str, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {

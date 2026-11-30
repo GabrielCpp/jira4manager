@@ -1333,6 +1333,11 @@ impl Shell {
                 narrow,
                 main.epics.as_ref().map(|epics| epics.new_epic),
                 &self.handle,
+                cx,
+            ))
+            .children(header::tab_row(
+                main.header.as_ref(),
+                &self.handle,
                 PickerControls {
                     pending: &self.pending_focus,
                     scroll: &self.picker_scroll.handle,
@@ -1342,7 +1347,6 @@ impl Shell {
                 },
                 cx,
             ))
-            .children(header::tab_row(main.header.as_ref(), &self.handle, cx))
             .child(
                 self.main_area(main, window, cx)
                     .relative()

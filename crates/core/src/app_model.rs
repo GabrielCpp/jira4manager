@@ -19,7 +19,9 @@ use crate::snapshot::{
     SignInView, Snapshot, ViewKind,
 };
 use crate::state::backlog::BacklogResult;
-use crate::state::board::{BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint};
+use crate::state::board::{
+    BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
+};
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -320,6 +322,13 @@ pub enum Msg {
         board: Option<u64>,
         result: Result<BoardResult, JiraError>,
     },
+    BoardConfigured {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        board: u64,
+        backlog: Option<BacklogColumn>,
+    },
     BacklogListed {
         epoch: u64,
         project: String,
@@ -561,6 +570,7 @@ impl Msg {
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
             | Self::BoardSprintRead { .. }
+            | Self::BoardConfigured { .. }
             | Self::BacklogListed { .. }
             | Self::BacklogSprintsRead { .. }
             | Self::Timer { .. } => None,
@@ -726,6 +736,7 @@ pub enum Cmd {
         project: String,
         generation: u64,
         read: BoardRead,
+        scrum: bool,
     },
     LoadDoneEpics {
         epoch: u64,
@@ -1053,7 +1064,8 @@ impl AppModel {
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
             board @ (Msg::BoardListed { .. }
             | Msg::BoardSprintRead { .. }
-            | Msg::BoardLoaded { .. }) => self.board_answered(board),
+            | Msg::BoardLoaded { .. }
+            | Msg::BoardConfigured { .. }) => self.board_answered(board),
             backlog @ (Msg::BacklogListed { .. }
             | Msg::BacklogSprintsRead { .. }
             | Msg::BacklogLoaded { .. }) => self.backlog_answered(backlog),

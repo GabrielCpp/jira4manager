@@ -12,7 +12,7 @@ use crate::snapshot::{
     BacklogContent, BacklogView, BoardContent, BoardIntent, BoardTab, Indicator, SectionKey,
     ViewKind,
 };
-use crate::state::backlog::{BacklogResult, SectionRows, SprintHead};
+use crate::state::backlog::{BacklogLists, BacklogResult, SectionRows, SprintHead};
 use crate::state::board::{BoardKind, BoardLine, BoardRead, ShownSprint};
 use crate::test_rows::{dated_sprint, row_with};
 use crate::test_support::{backlog_of, picker_of, section_keys, sections_of, show_tab, tabs_of};
@@ -50,10 +50,10 @@ fn result(board: u64, backlog: Vec<IssueRow>) -> BacklogResult {
     BacklogResult {
         line: scrum(board),
         active: Some(ShownSprint::of_head(&head())),
-        sections: vec![
+        lists: BacklogLists::Sections(vec![
             sprint.into_section(SectionKey::Sprint(14), Some(head())),
             rows.into_section(SectionKey::Backlog, None),
-        ],
+        ]),
     }
 }
 
@@ -148,7 +148,7 @@ fn rows(model: &AppModel) -> Vec<String> {
 }
 
 fn count(model: &AppModel) -> Option<String> {
-    tabs_of(&model.snapshot()).and_then(|tabs| tabs.backlog_count.clone())
+    tabs_of(&model.snapshot()).and_then(|tabs| tabs.backlog.as_ref()?.count.clone())
 }
 
 fn picker_focus(model: &AppModel) -> Option<u64> {
@@ -290,8 +290,15 @@ fn a_failed_board_list_keeps_the_tabs_and_the_backlog_message() {
 fn a_backlog_list_that_resolves_to_a_kanban_board_moves_to_board_and_reads_it() {
     let mut model = shown_backlog(&["A-7"]);
     let generation = load(&send(&mut model, Intent::Refresh)).1;
+    model.update(Msg::BoardConfigured {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation,
+        board: 2,
+        backlog: None,
+    });
 
-    let cmds = listed(&mut model, generation, &[line(1, BoardKind::Kanban)]);
+    let cmds = listed(&mut model, generation, &[line(2, BoardKind::Kanban)]);
 
     match cmds.as_slice() {
         [
@@ -299,11 +306,11 @@ fn a_backlog_list_that_resolves_to_a_kanban_board_moves_to_board_and_reads_it() 
                 read: BoardRead::Board(read),
                 ..
             },
-        ] => assert_eq!(read, &line(1, BoardKind::Kanban)),
+        ] => assert_eq!(read, &line(2, BoardKind::Kanban)),
         other => panic!("expected one board read, got {} commands", other.len()),
     }
     assert!(backlog_of(&model.snapshot()).is_none());
-    assert!(tabs_of(&model.snapshot()).is_none());
+    assert!(tabs_of(&model.snapshot()).is_some_and(|tabs| tabs.backlog.is_none()));
 }
 
 #[test]

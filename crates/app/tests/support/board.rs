@@ -373,3 +373,17 @@ pub fn section_counts(ui: &mut Ui<'_>, section: &str) -> [String; 4] {
 pub fn row_of(key: &str) -> String {
     format!("backlog-row-{key}")
 }
+
+pub fn kanban_world() -> (FakeJira, scenarios::KanbanRank) {
+    let fake = FakeJira::mockup_world();
+    let rank = scenarios::kanban_rank(&fake);
+    (fake, rank)
+}
+
+pub fn listed_rows(nodes: &[Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| node.role == Role::ListItem)
+        .filter_map(|node| node.id.strip_prefix("backlog-row-").map(str::to_owned))
+        .collect()
+}

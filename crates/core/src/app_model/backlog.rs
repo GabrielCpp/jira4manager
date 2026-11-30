@@ -1,16 +1,41 @@
 use jira_api::IssueRow;
 
+use super::board::stays_on_backlog;
 use super::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BacklogView, BoardTab, Category, CategoryCount, RowView, SectionKey,
-    SectionView, TabsView,
+    BacklogContent, BacklogTabView, BacklogView, BoardTab, Category, CategoryCount,
+    KanbanBacklogView, RowView, SectionKey, SectionView, TabsView,
 };
-use crate::state::backlog::{BacklogResult, KeptBacklog, Section, SprintsRead, sprint_span};
+use crate::state::backlog::{
+    BacklogLists, BacklogResult, KanbanList, KeptBacklog, Section, SprintsRead, sprint_span,
+};
 use crate::state::board::{
     BoardKind, BoardLine, BoardLoad, BoardRead, BoardResult, BoardState, ShownSprint, landing,
 };
+use crate::state::groups::StatusBook;
 use crate::state::navigation::Start;
+
+pub(super) fn kanban_line_names<'a>(
+    status_ids: &[String],
+    book: Option<&'a StatusBook>,
+    rows: &[&'a IssueRow],
+) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for id in status_ids {
+        let name = book.and_then(|book| book.name_of(id)).or_else(|| {
+            rows.iter()
+                .find(|row| row.fields.status.id == *id)
+                .map(|row| row.fields.status.name.as_str())
+        });
+        if let Some(name) = name
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
 
 impl AppModel {
     pub(super) fn on_backlog(&self) -> bool {
@@ -23,7 +48,7 @@ impl AppModel {
         let offered = self
             .board
             .as_ref()
-            .is_some_and(|load| self.tabs_offered(load));
+            .is_some_and(|load| self.backlog_offered(load));
         let Some(load) = self.board.as_mut() else {
             return Vec::new();
         };
@@ -90,6 +115,7 @@ impl AppModel {
             project: load.project.clone(),
             generation,
             read,
+            scrum: load.shows_scrum(),
         };
         self.recount_shown_backlog();
         vec![cmd]
@@ -174,13 +200,14 @@ impl AppModel {
         if load.backlog.full != Some(asked) || load.tab != BoardTab::Backlog {
             return Vec::new();
         }
+        let open_scrum = load.shows_scrum();
         let Some(line) = chosen else {
             load.tab = BoardTab::Board;
             load.full = None;
             return self.viewed_board_loaded(project, asked, None, Ok(BoardResult::NoBoard));
         };
         let memory = self.board_memories.entry(project).or_default();
-        if line.kind == BoardKind::Scrum {
+        if stays_on_backlog(open_scrum, &line, memory.configured.get(&line.id)) {
             load.backlog.loads.insert(line.id, asked);
             let kept = matches!(load.backlog.state, BoardState::Shown { .. })
                 && load
@@ -234,7 +261,10 @@ impl AppModel {
         };
         let memory = self.board_memories.entry(project.to_owned()).or_default();
         let line = result.line.clone();
-        let count = memory.backlogs.get(&line.id).and_then(|kept| kept.count);
+        let count = memory
+            .backlogs
+            .get(&line.id)
+            .and_then(|kept| kept.count.clone());
         memory
             .backlogs
             .insert(line.id, KeptBacklog { result, count });
@@ -300,7 +330,7 @@ impl AppModel {
             .get_mut(&load.project)
             .and_then(|memory| memory.backlogs.get_mut(&board))
         {
-            kept.count = Some(kept.result.backlog_count());
+            kept.count = Some(kept.result.tab_count());
         }
     }
 
@@ -336,7 +366,8 @@ impl AppModel {
             .get(&load.project)?
             .collapsed
             .get(&kept.result.line.id)
-            .is_some_and(|held| held.contains(&section));
+            .zip(section)
+            .is_some_and(|(held, section)| held.contains(&section));
         (!collapsed).then(|| row.clone())
     }
 
@@ -354,30 +385,38 @@ impl AppModel {
         self.open_drawn_epic(&held, epic, Start::BacklogChip(row.to_owned()))
     }
 
-    fn tabs_offered(&self, load: &BoardLoad) -> bool {
-        load.shown
-            .as_ref()
-            .is_some_and(|line| line.kind == BoardKind::Scrum)
-            && self
-                .board_memories
-                .get(&load.project)
-                .is_some_and(|memory| memory.list.is_some())
+    fn backlog_offered(&self, load: &BoardLoad) -> bool {
+        let Some(memory) = self.board_memories.get(&load.project) else {
+            return false;
+        };
+        memory.list.is_some()
+            && load.shown.as_ref().is_some_and(|line| {
+                line.kind == BoardKind::Scrum
+                    || load.tab == BoardTab::Backlog
+                    || memory
+                        .configured
+                        .get(&line.id)
+                        .is_some_and(|held| held.backlog.is_some())
+            })
     }
 
     pub(super) fn tabs_view(&self, load: &BoardLoad) -> Option<TabsView> {
-        if !self.tabs_offered(load) {
-            return None;
-        }
         let memory = self.board_memories.get(&load.project)?;
-        let count = memory
-            .backlogs
-            .get(&load.shown.as_ref()?.id)
-            .and_then(|kept| kept.count)
-            .map(|count| copy::backlog_tab_count(count.rows, count.capped));
+        memory.list.as_ref()?;
+        let shown = load.shown.as_ref()?;
+        let backlog = self.backlog_offered(load).then(|| {
+            let count = memory
+                .backlogs
+                .get(&shown.id)
+                .and_then(|kept| kept.count.clone());
+            BacklogTabView {
+                label: copy::backlog_tab_label(count.as_deref()),
+                count,
+            }
+        });
         Some(TabsView {
             selected: load.tab,
-            backlog_label: copy::backlog_tab_label(count.as_deref()),
-            backlog_count: count,
+            backlog,
         })
     }
 
@@ -389,23 +428,25 @@ impl AppModel {
         let content = match (&load.backlog.state, self.kept_backlog(load)) {
             (BoardState::Failed(line), _) => BacklogContent::Failed(line.clone()),
             (_, None) => BacklogContent::Loading,
-            (_, Some(kept)) => {
-                let collapsed = self
-                    .board_memories
-                    .get(&load.project)
-                    .and_then(|memory| memory.collapsed.get(&kept.result.line.id));
-                BacklogContent::Sections(
-                    kept.result
-                        .sections
-                        .iter()
-                        .map(|section| {
-                            let expanded =
-                                !collapsed.is_some_and(|held| held.contains(&section.key));
-                            self.section_view(section, expanded)
-                        })
-                        .collect(),
-                )
-            }
+            (_, Some(kept)) => match &kept.result.lists {
+                BacklogLists::Sections(sections) => {
+                    let collapsed = self
+                        .board_memories
+                        .get(&load.project)
+                        .and_then(|memory| memory.collapsed.get(&kept.result.line.id));
+                    BacklogContent::Sections(
+                        sections
+                            .iter()
+                            .map(|section| {
+                                let expanded =
+                                    !collapsed.is_some_and(|held| held.contains(&section.key));
+                                self.section_view(section, expanded)
+                            })
+                            .collect(),
+                    )
+                }
+                BacklogLists::Kanban(held) => self.kanban_view(&load.project, held),
+            },
         };
         BacklogView {
             project_key: load.project.clone(),
@@ -413,6 +454,39 @@ impl AppModel {
             banner,
             content,
         }
+    }
+
+    fn kanban_view(&self, project: &str, held: &KanbanList) -> BacklogContent {
+        let rows: Vec<&IssueRow> = held.rows().collect();
+        let line = (!rows.is_empty()).then(|| {
+            let book = self.memories.get(project).map(|memory| &memory.statuses);
+            let names = kanban_line_names(&held.status_ids, book, &rows);
+            copy::kanban_backlog_line(rows.len(), &names)
+        });
+        let empty = rows
+            .is_empty()
+            .then(|| copy::KANBAN_BACKLOG_EMPTY.to_owned());
+        BacklogContent::Kanban(KanbanBacklogView {
+            line,
+            rows: rows
+                .into_iter()
+                .map(|row| self.kanban_row_view(row))
+                .collect(),
+            empty,
+            capped: held.capped,
+        })
+    }
+
+    fn kanban_row_view(&self, row: &IssueRow) -> RowView {
+        let epic = self.card_epic(row).map(|parent| self.chip_for(&parent));
+        let shown = self.shown_row(row);
+        let mut view = RowView {
+            saving: false,
+            age: self.age_of(&shown, copy::backlog_age),
+            ..self.row_view_with(&shown, false, epic, None)
+        };
+        view.labels.truncate(1);
+        view
     }
 
     fn section_view(&self, section: &Section, expanded: bool) -> SectionView {

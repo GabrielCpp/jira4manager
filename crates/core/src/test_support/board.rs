@@ -7,7 +7,8 @@ use super::{CoreHarness, project_open, requests_of};
 use crate::Intent;
 use crate::snapshot::{
     BacklogContent, BacklogView, BoardContent, BoardIntent, BoardPickerView, BoardTab, BoardView,
-    CardView, Indicator, MainView, Screen, SectionKey, SectionView, Snapshot, TabsView, ViewKind,
+    CardView, Indicator, KanbanBacklogView, MainView, Screen, SectionKey, SectionView, Snapshot,
+    TabsView, ViewKind,
 };
 
 pub const NO_ANSWER: Duration = Duration::from_secs(30);
@@ -288,7 +289,9 @@ pub fn tabs_of(snapshot: &Snapshot) -> Option<&TabsView> {
 
 #[must_use]
 pub fn tab_label(harness: &CoreHarness) -> Option<String> {
-    tabs_of(&harness.snapshot()).map(|tabs| tabs.backlog_label.clone())
+    tabs_of(&harness.snapshot())
+        .and_then(|tabs| tabs.backlog.as_ref())
+        .map(|backlog| backlog.label.clone())
 }
 
 #[must_use]
@@ -302,7 +305,7 @@ pub fn backlog_view(harness: &CoreHarness) -> BacklogView {
 pub fn sections_of(content: &BacklogContent) -> &[SectionView] {
     match content {
         BacklogContent::Sections(sections) => sections,
-        BacklogContent::Loading | BacklogContent::Failed(_) => &[],
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => &[],
     }
 }
 
@@ -328,6 +331,42 @@ pub fn drawn_section(harness: &CoreHarness, name: &str) -> SectionView {
         .into_iter()
         .find(|section| section.name == name)
         .unwrap_or_else(|| panic!("no section {name}"))
+}
+
+#[must_use]
+pub fn kanban_of(content: &BacklogContent) -> &KanbanBacklogView {
+    match content {
+        BacklogContent::Kanban(held) => held,
+        other => panic!("expected the kanban backlog, got {other:?}"),
+    }
+}
+
+#[must_use]
+pub fn kanban_backlog(harness: &CoreHarness) -> KanbanBacklogView {
+    kanban_of(&backlog_view(harness).content).clone()
+}
+
+#[must_use]
+pub fn kanban_keys_of(content: &BacklogContent) -> Vec<String> {
+    match content {
+        BacklogContent::Kanban(held) => held.rows.iter().map(|row| row.key.clone()).collect(),
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
+            Vec::new()
+        }
+    }
+}
+
+#[must_use]
+pub fn kanban_keys(harness: &CoreHarness) -> Vec<String> {
+    kanban_keys_of(&backlog_view(harness).content)
+}
+
+#[must_use]
+pub fn tab_strip(harness: &CoreHarness) -> Option<(BoardTab, Option<Option<String>>)> {
+    tabs_of(&harness.snapshot()).map(|tabs| {
+        let backlog = tabs.backlog.as_ref().map(|backlog| backlog.count.clone());
+        (tabs.selected, backlog)
+    })
 }
 
 #[must_use]

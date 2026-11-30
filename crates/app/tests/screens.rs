@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 113] = [
+const STATES: [&str; 119] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -159,6 +159,12 @@ const STATES: [&str; 113] = [
     "backlog-skeleton",
     "backlog-failed",
     "backlog-refresh-failed",
+    "kanban-backlog-rows",
+    "kanban-backlog-empty",
+    "kanban-backlog-capped",
+    "kanban-backlog-skeleton",
+    "kanban-backlog-failed",
+    "kanban-backlog-refresh-failed",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -341,13 +347,13 @@ fn open_picker_on_the_second_row(
     assert!(focused, "the second board row never took the focus");
 }
 
-fn wheel_to_the_end(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+fn wheel_to_the_end(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, distance: f32) {
     cx.update_window(window, |_, window, app| {
         let centre = window.viewport_size();
         window.dispatch_event(
             gpui::PlatformInput::Scroll(gpui::ScrollEvent {
                 position: gpui::point(centre.width / 2., centre.height / 2.),
-                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-distance))),
                 ..Default::default()
             }),
             app,
@@ -1018,9 +1024,30 @@ fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn kanban_backlog_world(fake: &FakeJira, state: &str) {
+    match state {
+        "kanban-backlog-empty" => scenarios::kanban_empty(fake),
+        "kanban-backlog-capped" => scenarios::kanban_cap(fake),
+        _ => {
+            let rank = scenarios::kanban_rank(fake);
+            let epic = add_issue(fake, "CASE1", "Epic", "Client portal sign in", "To Do");
+            adopt(fake, &rank.highest, &epic);
+            fake.with_world(|world| {
+                if let Some(issue) = world.issue_mut(&rank.low) {
+                    issue.assignee = Some(MANAGER_ID.to_owned());
+                    issue.labels = vec!["ux".to_owned(), "portal".to_owned()];
+                }
+            });
+        }
+    }
+}
+
 fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
+    let kanban = state.strip_prefix("kanban-");
+    let project = if kanban.is_some() { "CASE1" } else { "CASE" };
+    let state = kanban.unwrap_or(state);
     rig.handle.send(Intent::SelectProject {
-        key: "CASE".to_owned(),
+        key: project.to_owned(),
     });
     rig.quiet();
     rig.handle.send(Intent::ShowView {
@@ -1078,7 +1105,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("board-") {
         return show_board(rig, state);
     }
-    if state.starts_with("backlog-") {
+    if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
         return show_backlog(rig, state);
     }
     if NAV_STATES.contains(&state)
@@ -1236,6 +1263,7 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
         backlog if backlog.starts_with("backlog-") => {
             let _ = scenarios::backlog_mix(&fake);
         }
+        kanban if kanban.starts_with("kanban-backlog-") => kanban_backlog_world(&fake, kanban),
         _ => {}
     }
     let rig = Setup::new().jira(&fake).start();
@@ -1287,9 +1315,13 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     let top = (state == "epic-dialog-browser").then(|| {
         draw(&mut cx, window.into());
         let top = draw(&mut cx, window.into());
-        wheel_to_the_end(&mut cx, window.into());
+        wheel_to_the_end(&mut cx, window.into(), 4_000.);
         top
     });
+    if state == "kanban-backlog-capped" {
+        draw(&mut cx, window.into());
+        wheel_to_the_end(&mut cx, window.into(), 100_000.);
+    }
     if state == "epic-child-remove-hovered" {
         draw(&mut cx, window.into());
         move_pointer(&mut cx, window.into(), hovered_line_centre());
@@ -1824,7 +1856,7 @@ fn backlog_text_meets_the_contrast_floors_in_both_themes() {
                 theme.muted_foreground,
             ),
             (
-                "backlog empty line, cap line and Jira note",
+                "backlog empty lines, cap lines, kanban line and Jira note",
                 theme.muted_foreground,
                 theme.background,
             ),

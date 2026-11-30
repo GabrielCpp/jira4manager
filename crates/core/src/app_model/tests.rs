@@ -29,6 +29,7 @@ mod create_screen;
 mod create_values;
 mod epic_edit;
 mod filters;
+mod kanban_backlog;
 mod members;
 mod pills;
 mod properties;

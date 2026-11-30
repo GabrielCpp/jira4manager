@@ -59,8 +59,32 @@ impl BoardLine {
 }
 
 #[must_use]
+pub fn backlog_at(configured: &[BoardColumn]) -> Option<usize> {
+    configured.iter().position(|column| column.name == BACKLOG)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogColumn {
+    pub status_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Configured {
+    pub generation: u64,
+    pub backlog: Option<BacklogColumn>,
+}
+
+#[must_use]
+pub fn backlog_column(configured: &[BoardColumn]) -> Option<BacklogColumn> {
+    let column = configured.get(backlog_at(configured)?)?;
+    Some(BacklogColumn {
+        status_ids: column.status_ids.clone(),
+    })
+}
+
+#[must_use]
 pub fn visible_columns(configured: &[BoardColumn]) -> Vec<BoardColumn> {
-    let backlog = configured.iter().position(|column| column.name == BACKLOG);
+    let backlog = backlog_at(configured);
     configured
         .iter()
         .enumerate()
@@ -206,9 +230,21 @@ pub struct BoardMemory {
     pub kept: HashMap<u64, BoardResult>,
     pub backlogs: HashMap<u64, KeptBacklog>,
     pub collapsed: HashMap<u64, BTreeSet<SectionKey>>,
+    pub configured: HashMap<u64, Configured>,
 }
 
 impl BoardMemory {
+    pub fn configure(&mut self, board: u64, answer: Configured) -> bool {
+        let newer = self
+            .configured
+            .get(&board)
+            .is_none_or(|held| held.generation <= answer.generation);
+        if newer {
+            self.configured.insert(board, answer);
+        }
+        newer
+    }
+
     #[must_use]
     pub fn no_board(&self) -> bool {
         self.list.as_ref().is_some_and(Vec::is_empty)
@@ -321,6 +357,13 @@ impl BoardLoad {
     }
 
     #[must_use]
+    pub fn shows_scrum(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|line| line.kind == BoardKind::Scrum)
+    }
+
+    #[must_use]
     pub fn hides_line(&self) -> bool {
         self.unlisted && self.tab == BoardTab::Board
     }
@@ -393,6 +436,54 @@ mod tests {
                 (column.name.as_str(), keys)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_backlog_column_is_the_first_column_named_exactly_backlog_with_its_statuses() {
+        for (configured, held) in [
+            (
+                vec![
+                    BoardColumn::new("To Do", &["1"]),
+                    BoardColumn::new("Backlog", &["2", "3"]),
+                    BoardColumn::new("Backlog", &["4"]),
+                ],
+                Some(vec!["2", "3"]),
+            ),
+            (vec![BoardColumn::new("Backlog", &[])], Some(vec![])),
+            (
+                vec![
+                    BoardColumn::new("backlog", &["1"]),
+                    BoardColumn::new("Backlog ", &["2"]),
+                ],
+                None,
+            ),
+            (vec![], None),
+        ] {
+            let found = backlog_column(&configured).map(|column| column.status_ids);
+
+            let held = held.map(|ids: Vec<&str>| ids.into_iter().map(str::to_owned).collect());
+            assert_eq!(found, held, "{configured:?}");
+        }
+    }
+
+    #[test]
+    fn the_newest_configuration_of_a_board_is_the_one_kept() {
+        let answer = |generation, held: bool| Configured {
+            generation,
+            backlog: held.then(|| BacklogColumn {
+                status_ids: vec!["1".to_owned()],
+            }),
+        };
+        let mut memory = BoardMemory::default();
+
+        assert!(memory.configure(2, answer(5, true)));
+        assert!(!memory.configure(2, answer(3, false)));
+        assert!(memory.configure(3, answer(1, false)));
+
+        assert_eq!(memory.configured.get(&2), Some(&answer(5, true)));
+        assert_eq!(memory.configured.get(&3), Some(&answer(1, false)));
+        assert!(memory.configure(2, answer(5, false)));
+        assert_eq!(memory.configured.get(&2), Some(&answer(5, false)));
     }
 
     #[test]

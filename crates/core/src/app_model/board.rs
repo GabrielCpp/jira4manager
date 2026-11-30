@@ -10,13 +10,25 @@ use crate::snapshot::{
 use crate::state::backlog::BacklogResult;
 use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, BoardState,
-    ShownSprint, chosen, landing,
+    Configured, ShownSprint, chosen, landing,
 };
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::highlight;
 use crate::state::issues::RowPatch;
 use crate::state::navigation::Start;
 use crate::state::title_save::Kept;
+
+pub(super) fn stays_on_backlog(
+    open_scrum: bool,
+    target: &BoardLine,
+    configured: Option<&Configured>,
+) -> bool {
+    if target.kind == BoardKind::Scrum {
+        open_scrum
+    } else {
+        configured.is_none_or(|held| held.backlog.is_some())
+    }
+}
 
 impl AppModel {
     pub(super) fn board_intent(&mut self, intent: BoardIntent) -> Vec<Cmd> {
@@ -176,12 +188,17 @@ impl AppModel {
         if load.shown.as_ref().is_some_and(|shown| shown.id == board) {
             return Vec::new();
         }
+        let open_scrum = load.shows_scrum();
         let project = load.project.clone();
         self.board_choices.insert(project.clone(), board);
         let mut cmds = self.persist_choice(&project);
         cmds.extend(self.clear_detail());
         if self.on_backlog() {
-            if line.kind == BoardKind::Scrum {
+            let configured = self
+                .board_memories
+                .get(&project)
+                .and_then(|memory| memory.configured.get(&board));
+            if stays_on_backlog(open_scrum, &line, configured) {
                 cmds.extend(self.backlog_pick(line));
                 return cmds;
             }
@@ -253,6 +270,19 @@ impl AppModel {
             } if self.in_board(epoch, &project) => {
                 return self.board_loaded(project, generation, board, result);
             }
+            Msg::BoardConfigured {
+                epoch,
+                project,
+                generation,
+                board,
+                backlog,
+            } if self.in_board(epoch, &project) => {
+                let answer = Configured {
+                    generation,
+                    backlog,
+                };
+                return self.board_configured(project, board, answer);
+            }
             _ => {}
         }
         Vec::new()
@@ -284,6 +314,43 @@ impl AppModel {
             load.settle_picker(&boards);
             memory.list = Some(boards);
         }
+    }
+
+    fn board_configured(&mut self, project: String, board: u64, answer: Configured) -> Vec<Cmd> {
+        let asked = answer.generation;
+        let lacks_column = answer.backlog.is_none();
+        let memory = self.board_memories.entry(project).or_default();
+        if !memory.configure(board, answer) || !lacks_column {
+            return Vec::new();
+        }
+        let Some(load) = self.board.as_mut() else {
+            return Vec::new();
+        };
+        let shown = load.shown.as_ref().is_some_and(|line| line.id == board);
+        let listed =
+            load.backlog.full == Some(asked) && load.backlog.loads.get(&board) == Some(&asked);
+        if load.tab != BoardTab::Backlog || !(shown || listed) {
+            return Vec::new();
+        }
+        let named = |list: &Option<Vec<BoardLine>>| {
+            list.iter().flatten().find(|line| line.id == board).cloned()
+        };
+        let Some(line) = named(&load.backlog.pending_list)
+            .or_else(|| named(&memory.list))
+            .or_else(|| load.shown.clone().filter(|line| line.id == board))
+        else {
+            return Vec::new();
+        };
+        load.tab = BoardTab::Board;
+        load.backlog.full = None;
+        load.backlog.sprints = None;
+        load.backlog.loads.remove(&board);
+        load.shown = Some(line.clone());
+        if let Some(listed) = load.backlog.pending_list.take() {
+            load.settle_picker(&listed);
+            memory.list = Some(listed);
+        }
+        self.load_shown_board(line)
     }
 
     fn sprint_read(&mut self, asked: u64, board: u64, sprint: Option<ShownSprint>) {
@@ -660,11 +727,7 @@ fn holds_view(memory: &BoardMemory, shown: Option<&BoardLine>) -> bool {
 
 fn fail_listing(load: &mut BoardLoad, memory: &mut BoardMemory) {
     load.picker = None;
-    let scrum = load
-        .shown
-        .as_ref()
-        .is_some_and(|line| line.kind == BoardKind::Scrum);
-    if scrum && memory.list.is_some() {
+    if load.shows_scrum() && memory.list.is_some() {
         load.unlisted = true;
     } else {
         memory.list = None;

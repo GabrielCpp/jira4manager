@@ -47,6 +47,7 @@ impl Category {
 pub struct StatusBook {
     by_type: HashMap<(String, String), Category>,
     by_name: HashMap<String, Category>,
+    names: HashMap<String, String>,
 }
 
 impl StatusBook {
@@ -60,9 +61,17 @@ impl StatusBook {
                     .entry((issue_type.id.clone(), status.name.clone()))
                     .or_insert(category);
                 book.by_name.entry(status.name.clone()).or_insert(category);
+                book.names
+                    .entry(status.id.clone())
+                    .or_insert_with(|| status.name.clone());
             }
         }
         book
+    }
+
+    #[must_use]
+    pub fn name_of(&self, status_id: &str) -> Option<&str> {
+        self.names.get(status_id).map(String::as_str)
     }
 
     #[must_use]
@@ -331,6 +340,22 @@ mod tests {
         assert_eq!(book.category("2", "Review"), Category::InProgress);
         assert_eq!(book.category("2", "Nowhere"), Category::Unknown);
         assert_eq!(book.category("", "Review"), Category::InProgress);
+    }
+
+    #[test]
+    fn a_status_id_names_the_status_the_project_lists() {
+        let review = Status {
+            id: "10".to_owned(),
+            ..listed("Review", None)
+        };
+        let again = Status {
+            id: "10".to_owned(),
+            ..listed("Renamed", None)
+        };
+        let book = StatusBook::new(&[flow("1", vec![review]), flow("2", vec![again])]);
+
+        assert_eq!(book.name_of("10"), Some("Review"));
+        assert_eq!(book.name_of("11"), None);
     }
 
     #[test]
