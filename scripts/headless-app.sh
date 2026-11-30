@@ -373,6 +373,28 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   done
   sleep 2
   shot 02o6b-board
+  waiting="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token -H 'Content-Type: application/json' \
+    -d '{"fields":{"project":{"key":"CASE1"},"issuetype":{"name":"Task"},"summary":"Smoke waiting in the backlog"}}' \
+    "http://127.0.0.1:18788/rest/api/3/issue")"
+  waiting_key="$(printf '%s' "$waiting" | grep -o '"key":"CASE1-[0-9]*"' | cut -d'"' -f4)"
+  if [ -z "$waiting_key" ]; then
+    echo "the fake did not create the backlog task: $waiting" >&2
+    exit 1
+  fi
+  click_id board-tab-backlog
+  shows backlog-kanban-line "backlog-row-$waiting_key"
+  kanban_line="$(shows --name backlog-kanban-line)" || exit 1
+  case "$kanban_line" in
+  [0-9]*" in the Backlog status, in the order Jira ranks them.") ;;
+  *)
+    echo "the kanban backlog line reads: $kanban_line" >&2
+    exit 1
+    ;;
+  esac
+  sleep 2
+  shot 02o6g-kanban-backlog
+  click_id board-tab-board
+  shows board-column-0-header card-CASE1-1
   joined="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -u ana.ruiz@acme-labs.test:fake-jira-token \
     -H 'Content-Type: application/json' -d '{"issues":["CASE-1"]}' \
     "http://127.0.0.1:18788/rest/agile/1.0/sprint/14/issue")"
