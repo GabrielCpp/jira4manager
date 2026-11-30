@@ -65,8 +65,9 @@ fn picker_line(
         );
     div()
         .flex()
+        .flex_1()
+        .flex_basis(floor)
         .min_w(floor)
-        .flex_shrink(FIRST_TO_GIVE_WAY)
         .child(board_picker::render(
             line, picker, body, handle, controls, cx,
         ))
@@ -143,9 +144,14 @@ pub fn tab_row(
             },
         )
     });
+    let picked = header
+        .board_line
+        .as_ref()
+        .is_some_and(|line| line.picker.is_some());
     let row = h_flex()
         .flex_none()
         .min_w_0()
+        .when(picked, gpui::Styled::flex_wrap)
         .gap(px(GAP))
         .items_center()
         .px(px(10.))

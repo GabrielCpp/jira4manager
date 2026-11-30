@@ -558,6 +558,66 @@ fn a_narrow_row_cuts_a_long_board_name_before_anything_else(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn an_open_pane_never_pushes_the_picker_out_of_the_column(cx: &mut TestAppContext) {
+    let (fake, mix) = squad_world();
+    let mut ui = on_multi(cx, &fake);
+    ui.resize(1600., 800.);
+    ui.click(&card(&mix.ready));
+    await_that(&mut ui, "the pane", |ui| ui.pane_key().is_some());
+    let parts = [
+        "board-picker-name",
+        "board-picker-kind",
+        "board-picker-sprint",
+    ];
+    let wide = parts.map(|id| ui.bounds(id).size);
+
+    for width in [1280., 1200., 1100., 1000., 861.] {
+        ui.resize(width, 800.);
+
+        let header = ui.bounds("header");
+        let picker = ui.bounds(PICKER);
+        let [name, kind, sprint] = parts.map(|id| ui.bounds(id));
+        assert!(picker.right() <= header.right(), "{width} {picker:?}");
+        assert!(sprint.right() <= header.right(), "{width} {sprint:?}");
+        assert_eq!([kind.size, sprint.size], wide[1..], "{width}");
+        assert!(kind.left() >= name.right(), "{width} {name:?} {kind:?}");
+    }
+}
+
+#[gpui::test]
+fn an_open_pane_cuts_a_long_board_name_before_the_sprint(cx: &mut TestAppContext) {
+    let (fake, mix) = squad_world();
+    let columns: &[(&str, &[&str])] = &[("To Do", &["To Do"])];
+    set_boards(
+        &fake,
+        "MULTI",
+        vec![
+            BoardDef::new(4, LONG_NAME, "scrum", columns),
+            BoardDef::new(5, "MULTI flow", "kanban", columns),
+        ],
+    );
+    let mut ui = on_multi(cx, &fake);
+    ui.resize(1600., 800.);
+    let parts = [
+        "board-picker-name",
+        "board-picker-kind",
+        "board-picker-sprint",
+    ];
+    let wide = parts.map(|id| ui.bounds(id).size);
+    ui.click(&card(&mix.ready));
+    await_that(&mut ui, "the pane", |ui| ui.pane_key().is_some());
+
+    ui.resize(1100., 800.);
+
+    let header = ui.bounds("header");
+    let [name, kind, sprint] = parts.map(|id| ui.bounds(id));
+    assert!(name.size.width < wide[0].width, "{name:?} {wide:?}");
+    assert_eq!([kind.size, sprint.size], wide[1..]);
+    assert!(kind.left() >= name.right(), "{name:?} {kind:?}");
+    assert!(sprint.right() <= header.right(), "{sprint:?} {header:?}");
+}
+
+#[gpui::test]
 fn the_open_list_leaves_the_picker_line_in_view(cx: &mut TestAppContext) {
     let (fake, _) = squad_world();
     let mut ui = on_multi(cx, &fake);

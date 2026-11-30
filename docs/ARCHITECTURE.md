@@ -367,6 +367,7 @@ A card opens the Issues pane, and its epic chip opens the epic pane with a back 
 A refresh that moves the focused card to another column keeps it focused and scrolls it into view.
 
 Every board has a tab row under the header once a board list has answered and a board is shown, and the board line follows the last tab.
+A row with a board picker wraps, so a picker too wide to stand beside the tabs takes its own line inside the column.
 The row holds a Board tab.
 It also holds a Backlog tab on a scrum board, on a kanban board whose kept configuration has a Backlog column, and while the manager stands on Backlog.
 The Backlog column is the first column named exactly `Backlog`.
