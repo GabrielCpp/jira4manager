@@ -123,6 +123,8 @@ if [ "$secrets" != "(true,)" ]; then
   exit 1
 fi
 
+timeout 900 cargo build -p xtask || exit 1
+
 cargo xtask fake-jira --port 18788 ${J4M_FAKE_ARGS:-} >"$out/fake.out" 2>"$out/fake.err" &
 pids+=("$!")
 
