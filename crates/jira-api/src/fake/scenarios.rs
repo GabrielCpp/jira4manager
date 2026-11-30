@@ -400,6 +400,20 @@ pub fn filter_mix(fake: &FakeJira) -> FilterMix {
     FilterMix { backlog, audit }
 }
 
+#[must_use]
+pub fn filter_world() -> (FakeJira, FilterMix) {
+    let fake = FakeJira::mockup_world();
+    let mix = filter_mix(&fake);
+    (fake, mix)
+}
+
+#[must_use]
+pub fn kanban_filter_world() -> (FakeJira, KanbanFilterMix) {
+    let fake = FakeJira::mockup_world();
+    let mix = kanban_filter_mix(&fake);
+    (fake, mix)
+}
+
 fn retype(world: &mut World, key: &str, type_name: &str) {
     if let Some(issue) = world.issue_mut(key) {
         type_name.clone_into(&mut issue.issue_type);

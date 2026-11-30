@@ -19,9 +19,9 @@ use j4m_core::test_support::{
     toggle_of,
 };
 use jira_api::fake::scenarios::{
-    BacklogShape, FilterMix, KanbanFilterMix, backlog_cap, backlog_shape, bug_run, cap_issues,
-    close_first_sprint, filter_cap, filter_mix, kanban_empty, kanban_filter_mix, listed_boards,
-    section_cap, set_boards, sprint_unmapped, squad_world,
+    BacklogShape, backlog_cap, backlog_shape, bug_run, cap_issues, close_first_sprint, filter_cap,
+    filter_world, kanban_empty, kanban_filter_world, listed_boards, section_cap, set_boards,
+    sprint_unmapped, squad_world,
 };
 use jira_api::fake::{Call, FakeJira};
 use session_support::{assert_revoked_screen, config_builder, saved_config};
@@ -48,18 +48,6 @@ const PILLS: [Pill; 5] = [
 const IDLE_PILLS: [&str; 5] = ["Epic", "Label", "Assignee", "Priority", "Status"];
 const ROW_CAP: usize = 1_000;
 const TO_DO_ID: &str = "20011";
-
-fn filter_world() -> (FakeJira, FilterMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = filter_mix(&fake);
-    (fake, mix)
-}
-
-fn kanban_world() -> (FakeJira, KanbanFilterMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = kanban_filter_mix(&fake);
-    (fake, mix)
-}
 
 fn capped_sprint_15(count: usize) -> (FakeJira, Vec<String>) {
     let fake = FakeJira::mockup_world();
@@ -537,7 +525,7 @@ fn opening_any_pill_after_a_board_first_scrum_session_reads_no_project_status_li
 
 #[test]
 fn a_kanban_status_pill_lists_the_loaded_statuses_though_the_project_defines_more() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = board_first(&fake, "CASE1");
     fake.clear_requests();
 
@@ -1004,7 +992,7 @@ fn scrum_sections_narrow_their_rows_and_header_counts_and_stay_collapsed() {
 
 #[test]
 fn the_kanban_backlog_narrows_its_rows_and_line_then_shows_the_filtered_line() {
-    let (fake, mix) = kanban_world();
+    let (fake, mix) = kanban_filter_world();
     let harness = backlog_open(&fake, "CASE1");
     assert_eq!(kanban_keys(&harness), mix.backlog);
     assert_eq!(tally(&harness), "3 issues");
@@ -1037,7 +1025,7 @@ fn the_kanban_backlog_narrows_its_rows_and_line_then_shows_the_filtered_line() {
 
 #[test]
 fn the_filtered_kanban_backlog_keeps_jiras_rank_order() {
-    let (fake, mix) = kanban_world();
+    let (fake, mix) = kanban_filter_world();
     fake.with_world(|world| world.rank_before(&mix.backlog[2], &mix.backlog[0]));
     let harness = backlog_open(&fake, "CASE1");
 
@@ -1188,7 +1176,7 @@ fn the_tooltip_names_the_statuses_of_the_kanban_columns_in_column_order() {
 
 #[test]
 fn a_board_first_kanban_tooltip_names_the_column_statuses_no_card_carries() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
 
     let harness = board_first(&fake, "CASE1");
 
@@ -1216,7 +1204,7 @@ fn the_tooltip_reads_the_storys_four_examples() {
          Done)) AND issuetype = Bug AND labels in (\"intake\") ORDER BY Rank ASC"
     );
 
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = board_open(&fake, "CASE1");
     choose(&harness, "Bug");
     assert_eq!(
@@ -1380,7 +1368,7 @@ fn the_scrum_tab_label_keeps_the_loaded_count_under_a_filter_on_both_tabs() {
 
 #[test]
 fn the_kanban_tab_label_keeps_the_loaded_count_under_a_filter_on_both_tabs() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = backlog_open(&fake, "CASE1");
 
     choose(&harness, "Bug");
@@ -1947,7 +1935,7 @@ fn reads(harness: &CoreHarness) -> (usize, usize) {
 
 #[test]
 fn a_session_that_came_from_issues_reads_neither_types_nor_statuses() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = board_ready(&fake, "CASE1");
 
     show_board(&harness);
@@ -1982,7 +1970,7 @@ fn a_first_scrum_board_reads_the_types_once_and_no_statuses() {
 
 #[test]
 fn a_first_kanban_load_reads_the_types_and_the_statuses_once() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
 
     let harness = board_first(&fake, "CASE1");
 
@@ -1996,7 +1984,7 @@ fn a_first_kanban_load_reads_the_types_and_the_statuses_once() {
 
 #[test]
 fn a_kanban_backlog_of_one_status_asks_for_the_names_the_session_still_lacks() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = on_ops_first(&fake);
     fake.refuse_next(Call::ProjectStatuses, 500);
     select_project(&harness, "CASE1");
@@ -2012,7 +2000,7 @@ fn a_kanban_backlog_of_one_status_asks_for_the_names_the_session_still_lacks() {
 
 #[test]
 fn a_failed_types_or_statuses_read_draws_the_board_and_is_asked_again() {
-    let (fake, _) = kanban_world();
+    let (fake, _) = kanban_filter_world();
     let harness = on_ops_first(&fake);
     fake.refuse_next(Call::CreatableTypes, 500);
     fake.refuse_next(Call::ProjectStatuses, 500);
@@ -2039,7 +2027,7 @@ fn a_failed_types_or_statuses_read_draws_the_board_and_is_asked_again() {
 #[test]
 fn a_401_on_the_types_or_statuses_read_returns_to_sign_in() {
     for call in [Call::CreatableTypes, Call::ProjectStatuses] {
-        let (fake, _) = kanban_world();
+        let (fake, _) = kanban_filter_world();
         let harness = on_ops_first(&fake);
         fake.refuse_next(call, 401);
 
