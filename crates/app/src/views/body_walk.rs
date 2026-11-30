@@ -1,5 +1,5 @@
-use gpui::{App, Context, KeyBinding, ListState, Window, actions};
-use j4m_core::snapshot::MainView;
+use gpui::{App, Context, FocusHandle, KeyBinding, ListState, Window, actions};
+use j4m_core::snapshot::{BoardView, MainView};
 
 use crate::a11y;
 use crate::views::backlog::{self, BacklogScroll};
@@ -7,6 +7,7 @@ use crate::views::board::{self, BoardScroll};
 use crate::views::pane_focus::{FOCUS_TRIES, bring_into_sight, shows_whole};
 
 const CONTEXT: &str = "Shell";
+const TOAST_PREFIX: &str = "message-";
 
 actions!(body_walk, [Next, Previous]);
 
@@ -67,10 +68,15 @@ fn redirect(order: &[Spot], before: Option<Spot>, after: Option<Spot>, way: Way)
     wanted.filter(|wanted| after != Some(*wanted))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum Walk {
     Leave { way: Way, tries: u8 },
     Arrive { spot: Spot, way: Way, tries: u8 },
+    Select { key: String, tries: u8 },
+}
+
+struct UnderToast {
+    card: Option<String>,
 }
 
 #[derive(Default)]
@@ -79,6 +85,8 @@ pub struct Bodies {
     pub backlog: BacklogScroll,
     walk: Option<Walk>,
     drawn: bool,
+    focused: Option<String>,
+    toast_return: Option<UnderToast>,
 }
 
 impl Bodies {
@@ -145,7 +153,123 @@ impl Bodies {
             Some(Walk::Arrive { spot, way, tries }) => {
                 self.arrive(main, spot, way, tries, window, cx);
             }
+            Some(Walk::Select { key, tries }) => self.choose(main, key, tries, window, cx),
             None => {}
+        }
+    }
+
+    pub fn select<T: 'static>(
+        &mut self,
+        main: &MainView,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let key = main
+            .board
+            .as_ref()
+            .and_then(|held| board::card_key(held, spot));
+        if let Some(key) = key {
+            self.choose(main, key.to_owned(), FOCUS_TRIES, window, cx);
+        }
+    }
+
+    pub fn follow_card<T: 'static>(
+        &mut self,
+        main: &MainView,
+        homes: [&FocusHandle; 2],
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let Some(held) = &main.board else {
+            return;
+        };
+        let focused = a11y::focused_id(window);
+        let on_nothing = focused.as_deref().is_none_or(|id| id == board::REGION_ID)
+            || homes.iter().any(|home| home.is_focused(window));
+        let at = (focused.as_deref(), on_nothing);
+        self.hand_back(main, held, at, homes[1], window, cx);
+        let Some(follow) = self.board.follow().borrow().clone() else {
+            return;
+        };
+        let now = board::key_spot(held, &follow.key);
+        let on_card = focused
+            .as_deref()
+            .is_some_and(|id| now.is_some() && board::spot(held, id) == now);
+        let kept = now.filter(|_| on_card || on_nothing);
+        let next = kept.map(|spot| board::Follow {
+            at: Some(spot),
+            ..follow.clone()
+        });
+        *self.board.follow().borrow_mut() = next;
+        let lost = on_nothing && !homes[1].is_focused(window);
+        match kept {
+            Some(spot) if lost || follow.at != Some(spot) => {
+                self.select(main, spot, window, cx);
+            }
+            None if now.is_none() && on_nothing => {
+                window.focus(homes[1], cx);
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    fn hand_back<T: 'static>(
+        &mut self,
+        main: &MainView,
+        held: &BoardView,
+        (focused, on_nothing): (Option<&str>, bool),
+        body: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let before = std::mem::replace(&mut self.focused, focused.map(str::to_owned));
+        if focused.is_some_and(|id| id.starts_with(TOAST_PREFIX)) {
+            self.toast_return.get_or_insert_with(|| UnderToast {
+                card: before
+                    .and_then(|id| board::spot(held, &id))
+                    .and_then(|spot| board::card_key(held, spot))
+                    .map(str::to_owned),
+            });
+            return;
+        }
+        let Some(under) = self.toast_return.take().filter(|_| on_nothing) else {
+            return;
+        };
+        match under.card.and_then(|key| board::key_spot(held, &key)) {
+            Some(spot) => self.select(main, spot, window, cx),
+            None => window.focus(body, cx),
+        }
+    }
+
+    fn choose<T: 'static>(
+        &mut self,
+        main: &MainView,
+        key: String,
+        tries: u8,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let found = main
+            .board
+            .as_ref()
+            .and_then(|held| board::key_spot(held, &key));
+        let Some(spot) = found else {
+            return;
+        };
+        self.board.across_to(spot.0);
+        if tries > 0 && self.scrolled_to(main, spot, cx) {
+            let tries = tries - 1;
+            self.wait_for_a_frame(Walk::Select { key, tries });
+            return;
+        }
+        let id = main
+            .board
+            .as_ref()
+            .and_then(|held| board::card_id(held, spot));
+        if let Some(id) = id {
+            a11y::focus(&id, window, cx);
+            cx.notify();
         }
     }
 

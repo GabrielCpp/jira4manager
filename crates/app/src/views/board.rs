@@ -1,10 +1,11 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ListState,
-    ParentElement as _, Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    div, px,
+    AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement as _,
+    IntoElement, ListState, ParentElement as _, Pixels, Render, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -21,7 +22,7 @@ use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
-use crate::widgets::{avatar, note, pressable, quiet_line, region};
+use crate::widgets::{accent_color, avatar, note, pressable, quiet_line, region, saving_mark};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
@@ -36,6 +37,15 @@ pub struct BoardScroll {
     columns: Vec<Items>,
     page: DrawnPage,
     revealed: Option<Revealed>,
+    follow: Followed,
+}
+
+pub type Followed = Rc<RefCell<Option<Follow>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Follow {
+    pub key: String,
+    pub at: Option<Spot>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -66,6 +76,15 @@ impl BoardScroll {
     #[must_use]
     pub fn rows(&self, column: usize) -> Option<ListState> {
         self.columns.get(column).map(|items| items.rows.clone())
+    }
+
+    #[must_use]
+    pub fn follow(&self) -> &Followed {
+        &self.follow
+    }
+
+    pub fn across_to(&self, column: usize) {
+        self.across.scroll_to_item(column);
     }
 
     #[must_use]
@@ -122,6 +141,37 @@ pub fn spot(board: &BoardView, control: &str) -> Option<Spot> {
         return None;
     };
     card_place(columns, control)
+}
+
+#[must_use]
+pub fn card_id(board: &BoardView, (column, card): Spot) -> Option<String> {
+    let key = card_key(board, (column, card))?;
+    Some(format!("{CARD_PREFIX}{key}"))
+}
+
+#[must_use]
+pub fn card_key(board: &BoardView, (column, card): Spot) -> Option<&str> {
+    let BoardContent::Columns { columns, .. } = &board.content else {
+        return None;
+    };
+    Some(columns.get(column)?.cards.get(card)?.key.as_str())
+}
+
+#[must_use]
+pub fn key_spot(board: &BoardView, key: &str) -> Option<Spot> {
+    spot(board, &format!("{CARD_PREFIX}{key}"))
+}
+
+#[must_use]
+pub fn movable_columns(board: &BoardView) -> Option<Vec<usize>> {
+    match &board.content {
+        BoardContent::Columns {
+            columns,
+            movable: true,
+            ..
+        } => Some(columns.iter().map(|column| column.cards.len()).collect()),
+        _ => None,
+    }
 }
 
 fn revealed(board: &BoardView, control: String) -> Option<Revealed> {
@@ -212,14 +262,14 @@ fn content(
             empty,
             capped,
             no_match,
-            ..
+            movable,
         } => v_flex()
             .flex_1()
             .min_h_0()
             .gap_2()
             .child(columns_row(
                 columns,
-                empty.is_some() || no_match.is_some(),
+                (empty.is_some() || no_match.is_some(), *movable),
                 controls,
                 handle,
                 cx,
@@ -273,7 +323,7 @@ fn skeleton(cx: &App) -> impl IntoElement {
 
 fn columns_row(
     columns: &[ColumnView],
-    short: bool,
+    (short, movable): (bool, bool),
     controls: &Controls,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -293,6 +343,7 @@ fn columns_row(
                 items: scroll.columns.get(at),
                 body: controls.focus,
                 press: controls.bar.pills.label_press,
+                follow: movable.then_some(&scroll.follow),
                 handle,
             };
             column(at, held, &drawing, cx)
@@ -303,6 +354,7 @@ struct Drawing<'a> {
     items: Option<&'a Items>,
     body: &'a FocusHandle,
     press: &'a LabelPress,
+    follow: Option<&'a Followed>,
     handle: &'a Rc<CoreHandle>,
 }
 
@@ -326,15 +378,24 @@ fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl Int
                 .flex_none()
                 .text_color(cx.theme().muted_foreground),
         );
-    let cards = div()
-        .id(gpui::SharedString::from(format!("{id}-cards")))
+    let body_label = copy::column_cards(&held.name);
+    let mut body = region(&format!("{id}-cards"), &body_label, Role::Group)
+        .flex()
+        .flex_col()
         .flex_1()
         .min_h_0()
-        .children(
+        .rounded_md();
+    if let Some(follow) = drawing.follow {
+        body = drop_target(body, at, follow, drawing.handle, cx);
+    }
+    let cards = match &held.drop_line {
+        Some(line) => body.child(drop_line(&id, line, cx)),
+        None => body.children(
             drawing
                 .items
-                .map(|items| cards(&id, items, &held.cards, drawing)),
-        );
+                .map(|items| cards(&id, at, items, &held.cards, drawing)),
+        ),
+    };
     region(&id, &label, Role::List)
         .flex()
         .flex_col()
@@ -346,19 +407,99 @@ fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl Int
         .child(cards)
 }
 
-fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> impl IntoElement {
+fn drop_target(
+    body: Stateful<Div>,
+    column: usize,
+    follow: &Followed,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Stateful<Div> {
+    let tint = cx.theme().drop_target;
+    let follow = Rc::clone(follow);
+    let handle = Rc::clone(handle);
+    body.drag_over::<DraggedCard>(move |style, _, _, _| style.bg(tint))
+        .on_drop(move |dragged: &DraggedCard, _, _| {
+            *follow.borrow_mut() = Some(Follow {
+                key: dragged.key.clone(),
+                at: Some(dragged.at),
+            });
+            handle.send(Intent::Board(BoardIntent::MoveCard {
+                key: dragged.key.clone(),
+                column,
+            }));
+        })
+}
+
+fn drop_line(column: &str, line: &str, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    note(&format!("{column}-drop"), Role::Label, line)
+        .mx_1()
+        .mt_1()
+        .py_4()
+        .flex()
+        .justify_center()
+        .rounded_md()
+        .border_1()
+        .border_dashed()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+}
+
+#[derive(Clone)]
+struct DraggedCard {
+    key: String,
+    summary: String,
+    at: Spot,
+}
+
+impl Render for DraggedCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .debug_selector(|| "card-drag-preview".to_owned())
+            .w(px(COLUMN_WIDTH))
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .shadow_lg()
+            .text_sm()
+            .text_color(theme.foreground)
+            .child(div().min_w_0().truncate().child(self.summary.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(self.key.clone()),
+            )
+    }
+}
+
+fn cards(
+    column: &str,
+    at: usize,
+    items: &Items,
+    held: &[CardView],
+    drawing: &Drawing,
+) -> impl IntoElement {
     let column = column.to_owned();
     let held = held.to_vec();
     let holders = items.holders();
     let body = drawing.body.clone();
     let press = Rc::clone(drawing.press);
+    let follow = drawing.follow.map(Rc::clone);
     let handle = Rc::clone(drawing.handle);
-    gpui::list(items.rows.clone(), move |at, _, cx| {
+    gpui::list(items.rows.clone(), move |row, _, cx| {
         let _scope = a11y::enter("board");
         let _column = a11y::enter(&column);
-        let holder = holders.get(at).and_then(Option::as_ref);
+        let holder = holders.get(row).and_then(Option::as_ref);
         let drawn = windowed::item(holder, &body, || {
-            Some(card(&held[at], &press, &handle, cx).into_any_element())
+            let drag = follow.as_ref().map(|follow| ((at, row), follow));
+            Some(card(&held[row], drag, &press, &handle, cx).into_any_element())
         });
         div()
             .flex()
@@ -375,6 +516,7 @@ fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> i
 
 fn card(
     item: &CardView,
+    drag: Option<(Spot, &Followed)>,
     press: &LabelPress,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -408,6 +550,7 @@ fn card(
         .children(item.issue_type.as_deref().map(|kind| part("type", kind)))
         .child(part("key", &item.key))
         .child(div().flex_1())
+        .children(item.saving.then(|| saving_mark(&id, muted)))
         .children(item.priority.as_deref().map(|name| part("priority", name)))
         .child(avatar(
             &format!("{id}-assignee"),
@@ -415,8 +558,24 @@ fn card(
             copy::UNASSIGNED,
             cx,
         ));
-    pressable(&id, &item.label_text)
-        .on_click(send(handle, open))
+    let mut pressed = pressable(&id, &item.label_text).on_click(send(handle, open));
+    if let Some((at, follow)) = drag.filter(|_| !item.saving) {
+        let dragged = DraggedCard {
+            key: item.key.clone(),
+            summary: item.summary.clone(),
+            at,
+        };
+        let follow = Rc::clone(follow);
+        pressed = pressed.draggable(dragged, move |dragged, _, window, cx| {
+            a11y::focus(&format!("{CARD_PREFIX}{}", dragged.key), window, cx);
+            *follow.borrow_mut() = Some(Follow {
+                key: dragged.key.clone(),
+                at: Some(dragged.at),
+            });
+            cx.new(|_| dragged.clone())
+        });
+    }
+    pressed
         .flex()
         .flex_col()
         .flex_none()
@@ -428,6 +587,9 @@ fn card(
         .bg(theme.background)
         .text_sm()
         .text_color(theme.foreground)
+        .when(item.saving, |card| {
+            card.border_dashed().border_color(accent_color())
+        })
         .child(part("summary", &item.summary).min_w_0().truncate())
         .when(item.epic.is_some() || item.label.is_some(), |card| {
             card.child(chips)

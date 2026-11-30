@@ -399,6 +399,11 @@ pub fn issue_tally(matched: Option<usize>, loaded: usize, capped: bool) -> Strin
 }
 
 #[must_use]
+pub fn column_cards(name: &str) -> String {
+    format!("{name} cards")
+}
+
+#[must_use]
 pub fn column_tally(matched: Option<usize>, loaded: usize) -> String {
     match matched {
         Some(matched) if loaded > 0 => format!("{} of {}", grouped(matched), grouped(loaded)),

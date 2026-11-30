@@ -45,7 +45,7 @@ use serde_json::json;
 use support::board::adopt;
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 126] = [
+const STATES: [&str; 131] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -172,6 +172,11 @@ const STATES: [&str; 126] = [
     "kanban-backlog-no-match",
     "board-bar-disabled",
     "board-count-tip",
+    "board-card-saving",
+    "board-drop-line",
+    "board-drag-over",
+    "board-move-toast",
+    "board-move-screen-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -769,11 +774,19 @@ fn hovered_line_centre() -> Point<Pixels> {
         .case
         .full_children[0]
         .clone();
-    let line: &'static str = Box::leak(format!("epic-child-{child}-line").into_boxed_str());
+    let line = format!("epic-child-{child}-line");
+    centres(state, |fake| epic_world(fake, state), [&line])[0]
+}
+
+fn centres<const N: usize>(
+    state: &str,
+    world: impl FnOnce(&FakeJira),
+    ids: [&str; N],
+) -> [Point<Pixels>; N] {
     let dispatcher = TestDispatcher::new(0);
     let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
     let fake = FakeJira::mockup_world();
-    epic_world(&fake, state);
+    world(&fake);
     let rig = Setup::new().jira(&fake).start();
     let mut ui = rig.open(&mut cx);
     let (width, height) = window_size(state);
@@ -781,10 +794,38 @@ fn hovered_line_centre() -> Point<Pixels> {
     let held = reach(&ui.rig, state);
     ui.settle();
     ui.settle();
-    let centre = ui.bounds(line).center();
+    let centres = ids.map(|id| ui.bounds(id).center());
     drop(held);
     cx.quit();
-    centre
+    centres
+}
+
+fn drag_a_card_over_done(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    let state = "board-drag-over";
+    let card = format!("card-{MOVED_CARD}");
+    let body = format!("board-column-{DONE_COLUMN}-cards");
+    let [from, to] = centres(state, |fake| board_world(fake, state), [&card, &body]);
+    let held = Some(gpui::MouseButton::Left);
+    let down = gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: from,
+        click_count: 1,
+        ..Default::default()
+    });
+    let moved = [from + gpui::point(px(12.), px(12.)), to].map(|position| {
+        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: held,
+            ..Default::default()
+        })
+    });
+    for event in std::iter::once(down).chain(moved) {
+        draw(cx, window);
+        cx.update_window(window, |_, window, app| {
+            window.dispatch_event(event, app);
+        })
+        .unwrap();
+    }
 }
 
 fn move_pointer(
@@ -967,6 +1008,31 @@ fn board_project(state: &str) -> &'static str {
     }
 }
 
+const CARD_MOVE_STATES: [&str; 5] = [
+    "board-card-saving",
+    "board-drop-line",
+    "board-drag-over",
+    "board-move-toast",
+    "board-move-screen-toast",
+];
+const MOVED_CARD: &str = "CASE1-1";
+const DONE_COLUMN: usize = 2;
+
+fn move_a_card(rig: &support::Rig, state: &str) -> Option<Held> {
+    let held = (state == "board-card-saving").then(|| rig.hold(Call::Transitions));
+    if matches!(
+        state,
+        "board-card-saving" | "board-move-toast" | "board-move-screen-toast"
+    ) {
+        rig.handle.send(Intent::Board(BoardIntent::MoveCard {
+            key: MOVED_CARD.to_owned(),
+            column: DONE_COLUMN,
+        }));
+        rig.quiet();
+    }
+    held
+}
+
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
         "board-capped" => scenarios::board_cap(fake),
@@ -974,6 +1040,14 @@ fn board_world(fake: &FakeJira, state: &str) {
             let _ = scenarios::filter_mix(fake);
         }
         "board-empty" | "board-sprint-empty" => {}
+        moved if CARD_MOVE_STATES.contains(&moved) => {
+            let [first, ..] = scenarios::card_move_rank(fake);
+            match moved {
+                "board-move-toast" => scenarios::closed_route(fake, "CASE1", "To Do", "Done"),
+                "board-move-screen-toast" => scenarios::required_pair_screen(fake, "CASE1"),
+                _ => assert_eq!(first, MOVED_CARD),
+            }
+        }
         "board-sprint" => {
             scenarios::sprint_mix(
                 fake,
@@ -1139,7 +1213,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("board-") {
         let held = show_board(rig, state);
         filter_view(rig, state);
-        return held;
+        return held.or_else(|| move_a_card(rig, state));
     }
     if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
         let held = show_backlog(rig, state);
@@ -1348,6 +1422,9 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     if state == "board-picker-open" {
         draw(&mut cx, window.into());
         open_picker_on_the_second_row(&mut cx, window.into(), &rig);
+    }
+    if state == "board-drag-over" {
+        drag_a_card_over_done(&mut cx, window.into());
     }
     if let Some(keys) = &keys {
         draw(&mut cx, window.into());
@@ -1957,6 +2034,24 @@ fn backlog_text_meets_the_contrast_floors_in_both_themes() {
             ),
         ];
         at_least(4.5, pairs).collect()
+    });
+}
+
+#[test]
+fn the_card_move_marks_lines_and_toasts_meet_the_text_floor_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let text = vec![
+            (
+                "saving mark on a card",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            ("drop line", theme.muted_foreground, theme.background),
+            ("move toast", danger_text(app), theme.background),
+            ("card on the board", theme.foreground, theme.background),
+        ];
+        at_least(4.5, text).collect()
     });
 }
 

@@ -12,9 +12,9 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    BoardPickerView, ContentControl, ContentView, CreateView, EditorView, FilterBarView, Lead,
-    ListView, MainView, MessageKind, NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView,
-    Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
+    BoardIntent, BoardPickerView, ContentControl, ContentView, CreateView, EditorView,
+    FilterBarView, Lead, ListView, MainView, MessageKind, NewEpic, OpenedBy, Opens, PaneBody,
+    PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -24,6 +24,7 @@ use crate::views::backlog;
 use crate::views::board_bar::BarControls;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::body_walk::{self, Bodies, Way};
+use crate::views::card_selection::{self, Step};
 use crate::views::content_editor::EditorParts;
 use crate::views::count_tip::{CountControls, CountTip, HoverFn};
 use crate::views::create_dialog::{self, DialogControls};
@@ -854,6 +855,8 @@ impl Shell {
     fn reveal_focused_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(main) = main_of(&self.snapshot) {
             self.bodies.finish(main, window, cx);
+            let homes = [&self.focus, &self.list_focus];
+            self.bodies.follow_card(main, homes, window, cx);
         }
         if self.follow_held(a11y::focused_id(window), window.last_input_was_keyboard()) {
             cx.notify();
@@ -865,6 +868,59 @@ impl Shell {
         if !main.is_some_and(|main| self.bodies.tab(main, way, window, cx)) {
             cx.propagate();
         }
+    }
+
+    fn press_on_cards(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(main) = main_of(&self.snapshot) else {
+            return false;
+        };
+        let Some(held) = &main.board else {
+            return false;
+        };
+        let Some(columns) = board::movable_columns(held) else {
+            return false;
+        };
+        let spot = a11y::focused_id(window).and_then(|id| board::spot(held, &id));
+        let on_body = self.focus.is_focused(window) || self.list_focus.is_focused(window);
+        if spot.is_none() && !on_body {
+            return false;
+        }
+        let Some(key) = CardKey::of(keystroke) else {
+            return false;
+        };
+        match key {
+            CardKey::Select(step) => {
+                let target = card_selection::select(&columns, spot, step).or(spot);
+                if let Some(target) = target {
+                    self.bodies.board.follow().borrow_mut().take();
+                    self.bodies.select(main, target, window, cx);
+                }
+            }
+            CardKey::Move { left } => {
+                let Some(spot) = spot else {
+                    return false;
+                };
+                let to = card_selection::adjacent(columns.len(), spot.0, left);
+                let moved = board::card_key(held, spot).zip(to);
+                if let Some((key, column)) = moved {
+                    *self.bodies.board.follow().borrow_mut() = Some(board::Follow {
+                        key: key.to_owned(),
+                        at: Some(spot),
+                    });
+                    self.bodies.select(main, spot, window, cx);
+                    self.handle.send(Intent::Board(BoardIntent::MoveCard {
+                        key: key.to_owned(),
+                        column,
+                    }));
+                }
+            }
+        }
+        true
     }
 
     fn follow_held(&mut self, focused: Option<String>, keyed: bool) -> bool {
@@ -1760,6 +1816,11 @@ impl Keys {
         if !self.in_main {
             return;
         }
+        if keystroke.key == "escape" && cx.has_active_drag() {
+            cx.stop_active_drag(window);
+            cx.stop_propagation();
+            return;
+        }
         if self.create.is_some() {
             self.press_in_dialog(keystroke, window, cx);
             return;
@@ -1795,6 +1856,9 @@ impl Keys {
         {
             return;
         }
+        if self.board_menu == Some(false) && self.press_on_cards(keystroke, window, cx) {
+            return;
+        }
         if modified {
             return;
         }
@@ -1828,6 +1892,22 @@ impl Keys {
             "enter" => {}
             _ => self.press_on_list(keystroke, window, cx),
         }
+    }
+
+    fn press_on_cards(
+        &self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let handled = self
+            .shell
+            .update(cx, |shell, cx| shell.press_on_cards(keystroke, window, cx))
+            .unwrap_or(false);
+        if handled {
+            cx.stop_propagation();
+        }
+        handled
     }
 
     fn dismiss_menu(&self, window: &mut Window, cx: &mut gpui::App) {
@@ -2048,6 +2128,29 @@ impl Keys {
             _ => return false,
         }
         true
+    }
+}
+
+enum CardKey {
+    Select(Step),
+    Move { left: bool },
+}
+
+impl CardKey {
+    fn of(keystroke: &gpui::Keystroke) -> Option<Self> {
+        let held = keystroke.modifiers;
+        if held.control || held.alt || held.platform {
+            return None;
+        }
+        Some(match (keystroke.key.as_str(), held.shift) {
+            ("up", _) | ("k", false) => Self::Select(Step::Up),
+            ("down", _) | ("j", false) => Self::Select(Step::Down),
+            ("left" | "h", false) => Self::Select(Step::Left),
+            ("right" | "l", false) => Self::Select(Step::Right),
+            ("left", true) => Self::Move { left: true },
+            ("right", true) => Self::Move { left: false },
+            _ => return None,
+        })
     }
 }
 

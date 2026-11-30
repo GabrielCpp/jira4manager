@@ -761,7 +761,7 @@ fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn arrows_and_h_j_k_l_change_nothing_on_the_board(cx: &mut TestAppContext) {
+fn arrows_and_h_j_k_l_open_nothing_and_send_nothing_on_the_board(cx: &mut TestAppContext) {
     let (fake, _) = walk_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let cards = drawn_cards(&mut ui);
@@ -771,11 +771,9 @@ fn arrows_and_h_j_k_l_change_nothing_on_the_board(cx: &mut TestAppContext) {
         if let Some(id) = focused {
             ui.tab_to(id);
         }
-        let before = ui.focused_id();
         for key in ["up", "down", "left", "right", "h", "j", "k", "l"] {
             ui.press(key);
 
-            assert_eq!(ui.focused_id(), before, "{key}");
             assert_no_pane(&mut ui);
             assert_eq!(drawn_cards(&mut ui), cards, "{key}");
             assert_eq!(ui.rig.jira.requests().len(), sent, "{key}");
@@ -976,7 +974,7 @@ fn a_board_with_no_card_shows_every_header_at_zero_and_the_empty_line(cx: &mut T
 }
 
 #[gpui::test]
-fn an_empty_column_among_full_ones_has_an_empty_body(cx: &mut TestAppContext) {
+fn an_empty_column_among_full_ones_has_a_body_with_the_drop_line_alone(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
 
     let mut ui = signed_in_to_board(cx, &fake, "OPS");
@@ -998,13 +996,17 @@ fn an_empty_column_among_full_ones_has_an_empty_body(cx: &mut TestAppContext) {
         [
             "board-column-1-header",
             "board-column-1-count",
+            "board-column-1-cards",
+            "board-column-1-drop",
             "board-column-1",
             "board-column-2-header",
             "board-column-2-count",
+            "board-column-2-cards",
+            "board-column-2-drop",
             "board-column-2",
         ]
     );
-    none(ui.ids_labelled("Drop issues here"));
+    assert_eq!(ui.drop_lines(), [1, 2]);
     none(ui.find("board-empty"));
 }
 

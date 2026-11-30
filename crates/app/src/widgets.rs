@@ -4,9 +4,9 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement, Interactivity, IntoElement, Modifiers, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText,
-    Window, div, px,
+    InteractiveElement, Interactivity, IntoElement, Modifiers, ParentElement, Pixels, Point,
+    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
+    Styled, StyledText, Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -837,6 +837,16 @@ impl Row {
     #[must_use]
     pub fn skip_tab(mut self) -> Self {
         self.tab_stop = false;
+        self
+    }
+
+    #[must_use]
+    pub fn draggable<T: 'static, W: Render>(
+        mut self,
+        value: T,
+        preview: impl Fn(&T, Point<Pixels>, &mut Window, &mut App) -> Entity<W> + 'static,
+    ) -> Self {
+        self.base = self.base.on_drag(value, preview);
         self
     }
 

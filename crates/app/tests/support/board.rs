@@ -17,6 +17,27 @@ pub const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
 const SCROLL_STEP: f32 = 300.;
 
 impl Ui<'_> {
+    pub fn drag_card(&mut self, key: &str, column: usize) {
+        let body = column_body(column);
+        self.drag_start(&card(key));
+        self.drag_over(&body);
+        self.release_over(&body);
+    }
+
+    pub fn card_saving(&mut self, key: &str) -> bool {
+        self.has(&format!("card-{key}-saving"))
+    }
+
+    pub fn drop_lines(&mut self) -> Vec<usize> {
+        (0..column_headers(self).len())
+            .filter(|at| self.has(&format!("board-column-{at}-drop")))
+            .collect()
+    }
+
+    pub fn board_pane_status(&mut self) -> Option<String> {
+        self.find("pane-status").map(|node| node.label)
+    }
+
     pub fn show_board(&mut self, project: &str) {
         self.click(&format!("project-{project}-board"));
     }
@@ -216,6 +237,10 @@ pub fn frames_after(ui: &mut Ui<'_>, id: &str) -> Vec<Vec<Node>> {
     assert_ne!(frames.len(), 0, "{id} published no frame");
     ui.settle();
     frames
+}
+
+pub fn column_body(column: usize) -> String {
+    format!("board-column-{column}-cards")
 }
 
 pub fn card(key: &str) -> String {

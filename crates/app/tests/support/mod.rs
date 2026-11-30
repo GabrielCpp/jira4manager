@@ -703,6 +703,37 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn drag_start(&mut self, from: &str) {
+        let start = self.bounds(from).center();
+        let past = start + gpui::point(gpui::px(12.), gpui::px(12.));
+        let held = Some(gpui::MouseButton::Left);
+        self.cx
+            .simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
+        self.redraw();
+        self.cx
+            .simulate_mouse_move(past, held, gpui::Modifiers::none());
+        self.settle();
+    }
+
+    pub fn drag_over(&mut self, to: &str) {
+        let end = self.bounds(to).center();
+        let held = Some(gpui::MouseButton::Left);
+        self.cx
+            .simulate_mouse_move(end, held, gpui::Modifiers::none());
+        self.settle();
+    }
+
+    pub fn release_over(&mut self, to: &str) {
+        let end = self.bounds(to).center();
+        self.cx
+            .simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+        self.settle();
+    }
+
+    pub fn dragging(&mut self) -> bool {
+        self.cx.update(|_, app| app.has_active_drag())
+    }
+
     pub fn leave(&mut self) {
         self.cx.simulate_mouse_move(
             gpui::point(gpui::px(1.), gpui::px(1.)),
