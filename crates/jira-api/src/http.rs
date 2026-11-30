@@ -618,15 +618,16 @@ impl JiraApi for HttpJira {
 
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError> {
         let body = json!({ "transition": { "id": transition_id } });
-        self.send(
-            Method::POST,
-            &format!("/rest/api/3/issue/{key}/transitions"),
-            &[],
-            Some(&body),
-            Retry::Never,
-        )
-        .await?;
-        Ok(())
+        let response = self
+            .send(
+                Method::POST,
+                &format!("/rest/api/3/issue/{key}/transitions"),
+                &[],
+                Some(&body),
+                Retry::Never,
+            )
+            .await?;
+        no_content(&response)
     }
 
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {

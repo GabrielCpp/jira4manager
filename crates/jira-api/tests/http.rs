@@ -1078,6 +1078,28 @@ async fn run_transition_posts_the_id_and_accepts_204() {
 }
 
 #[tokio::test]
+async fn run_transition_takes_only_a_204_as_accepted_and_sends_once() {
+    for code in [200, 202] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/api/3/issue/CASE-3/transitions"))
+            .respond_with(ResponseTemplate::new(code).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+
+        let error = client_for(&server)
+            .run_transition("CASE-3", "21")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            (error, count(&server).await),
+            (JiraError::status(code, Vec::new()), 1)
+        );
+    }
+}
+
+#[tokio::test]
 async fn run_transition_a_refusal_carries_jiras_message() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
