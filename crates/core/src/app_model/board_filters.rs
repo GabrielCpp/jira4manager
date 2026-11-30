@@ -43,6 +43,10 @@ impl<'a> LoadedTab<'a> {
         }
     }
 
+    fn narrowed_rows(self) -> Vec<Cow<'a, IssueRow>> {
+        self.rows().into_iter().map(narrowed_by).collect()
+    }
+
     fn loaded(self) -> usize {
         match self {
             LoadedTab::Board(_) => self.rows().len(),
@@ -127,8 +131,7 @@ impl AppModel {
     }
 
     pub(super) fn loaded_rows(&self) -> Option<Vec<Cow<'_, IssueRow>>> {
-        let tab = self.loaded_tab()?;
-        Some(tab.rows().into_iter().map(narrowed_by).collect())
+        self.loaded_tab().map(LoadedTab::narrowed_rows)
     }
 
     pub(super) fn board_epics(&self) -> Cow<'_, HashMap<String, String>> {
@@ -219,14 +222,10 @@ impl AppModel {
 
     pub(super) fn operable_bar(&self, project: &str, tab: LoadedTab<'_>) -> BoardBarView {
         let filters = &self.board_filters.filters;
-        let rows: Vec<Cow<'_, IssueRow>> = tab.rows().into_iter().map(narrowed_by).collect();
+        let rows = tab.narrowed_rows();
         let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        let needle = filters.needle();
-        let matched = rows
-            .iter()
-            .filter(|row| filters.matches_with(row, needle.as_deref()))
-            .count();
         let active = filters.active();
+        let matched = active.then(|| matching(filters, rows.iter().copied()).len());
         let offered = self.offered_types(project);
         let scope = self.scope_clause(project, tab);
         let jql = Filters::board_jql(
@@ -246,11 +245,7 @@ impl AppModel {
                 jql: Some(jql),
                 pills: pills_over(&rows, &self.board_epics(), filters),
             },
-            count: Some(copy::issue_tally(
-                active.then_some(matched),
-                tab.loaded(),
-                tab.capped(),
-            )),
+            count: Some(copy::issue_tally(matched, tab.loaded(), tab.capped())),
         }
     }
 }
