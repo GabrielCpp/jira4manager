@@ -123,7 +123,7 @@ if [ "$secrets" != "(true,)" ]; then
   exit 1
 fi
 
-timeout 900 cargo build -p xtask || exit 1
+timeout 2400 cargo build -p xtask || exit 1
 
 cargo xtask fake-jira --port 18788 ${J4M_FAKE_ARGS:-} >"$out/fake.out" 2>"$out/fake.err" &
 pids+=("$!")
@@ -148,7 +148,7 @@ fi
 printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$out" >"$bin_dir/xdg-open"
 chmod +x "$bin_dir/xdg-open"
 
-timeout 900 cargo build -p app --features x11 || exit 1
+timeout 2400 cargo build -p app --features x11 || exit 1
 
 PATH="$bin_dir:$PATH" DISPLAY=:99 JIRA4MANAGER_CONFIG_DIR="$config_dir" cargo run -p app --features x11 >"$out/app.log" 2>&1 &
 pids+=("$!")

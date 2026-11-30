@@ -13,7 +13,7 @@ done
 
 . "$root/scripts/x11-build-env.sh"
 . "$root/scripts/atspi-bus.sh"
-timeout 900 cargo build -p app --features x11 || exit 1
+timeout 2400 cargo build -p app --features x11 || exit 1
 
 work="$(mktemp -d)"
 pids=()
