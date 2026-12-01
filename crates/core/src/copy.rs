@@ -38,7 +38,7 @@ pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";
 pub const NO_PROJECT: &str = "There is no project to browse.";
 pub const ISSUES_FAILED: &str = "Issues could not be loaded";
-pub const ISSUES_NOT_REACHED: &str = "Jira could not be reached";
+pub const JIRA_NOT_REACHED: &str = "Jira could not be reached";
 pub const TOKEN_HIDDEN: &str = "[token hidden]";
 pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const SHOW_DONE: &str = "Show done issues";
@@ -167,7 +167,6 @@ pub const HIDE_EMPTY_FIELDS: &str = "Hide empty fields";
 pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
-pub const JIRA_NOT_REACHED: &str = "Jira could not be reached";
 pub const DROP_ISSUES_HERE: &str = "Drop issues here";
 pub const CARD_SAVING: &str = "saving";
 
@@ -329,7 +328,7 @@ pub fn issues_failure_line(error: &JiraError) -> String {
     match (error.status_code(), error.reason()) {
         (Some(code), Some(reason)) => format!("Jira answered with {code} {reason}"),
         (Some(code), None) => format!("Jira answered with {code}"),
-        (None, _) => ISSUES_NOT_REACHED.to_string(),
+        (None, _) => JIRA_NOT_REACHED.to_string(),
     }
 }
 
@@ -504,7 +503,7 @@ pub enum Messages {
 pub fn http_line(error: &JiraError, messages: Messages) -> String {
     let code = match error {
         JiraError::Unreachable | JiraError::NoSuchHost => {
-            return ISSUES_NOT_REACHED.to_string();
+            return JIRA_NOT_REACHED.to_string();
         }
         JiraError::Decode(_) => 200,
         JiraError::Status { code, .. } | JiraError::Plain { code, .. } => *code,
@@ -1386,7 +1385,7 @@ mod tests {
     }
 
     use super::{
-        ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
+        JIRA_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
         done_banner, epic_age, epic_chip_text, epics_failure_line, http_line, incomplete_banner,
         issue_count, issues_failure_line, left_failure_line, lock_note, not_saved, not_shown,
         not_shown_label, refresh_banner, requires_fields,
@@ -1580,9 +1579,9 @@ mod tests {
             JiraError::NoSuchHost,
             JiraError::Decode("not json".to_string()),
         ] {
-            assert_eq!(issues_failure_line(&error), ISSUES_NOT_REACHED);
+            assert_eq!(issues_failure_line(&error), JIRA_NOT_REACHED);
         }
-        assert_eq!(ISSUES_NOT_REACHED, "Jira could not be reached");
+        assert_eq!(JIRA_NOT_REACHED, "Jira could not be reached");
     }
 
     #[test]
@@ -1652,10 +1651,10 @@ mod tests {
             ),
             (
                 JiraError::Decode("<html></html>".to_string()),
-                ISSUES_NOT_REACHED,
+                JIRA_NOT_REACHED,
             ),
-            (JiraError::Unreachable, ISSUES_NOT_REACHED),
-            (JiraError::NoSuchHost, ISSUES_NOT_REACHED),
+            (JiraError::Unreachable, JIRA_NOT_REACHED),
+            (JiraError::NoSuchHost, JIRA_NOT_REACHED),
         ];
         for (error, line) in cases {
             assert_eq!(epics_failure_line(&error), line, "{error:?}");
@@ -1759,11 +1758,11 @@ mod tests {
     fn the_http_line_says_jira_could_not_be_reached_with_no_code() {
         assert_eq!(
             http_line(&JiraError::Unreachable, Messages::First),
-            ISSUES_NOT_REACHED
+            JIRA_NOT_REACHED
         );
         assert_eq!(
             http_line(&JiraError::NoSuchHost, Messages::All),
-            ISSUES_NOT_REACHED
+            JIRA_NOT_REACHED
         );
     }
 
