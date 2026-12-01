@@ -916,7 +916,7 @@ impl RenderOnce for Row {
             )
             .when(self.handler.is_some(), gpui::Styled::cursor_pointer)
             .when(self.selected, |this| this.bg(tint))
-            .when(self.selected && is_row, |this| this.child(accent_bar()))
+            .when(self.selected && is_row, |this| this.child(mark_bar(cx)))
             .when_some(self.handler, |this, handler| {
                 this.on_click(move |_, window, app| handler(window, app))
             })
@@ -951,24 +951,19 @@ pub fn quiet_text(selected: bool, cx: &App) -> Hsla {
 }
 
 #[must_use]
-pub fn accent_bar() -> Div {
+pub fn mark_color(cx: &App) -> Hsla {
+    accent_color().blend(cx.theme().foreground.opacity(0.25))
+}
+
+#[must_use]
+pub fn mark_bar(cx: &App) -> Div {
     div()
         .absolute()
         .top_0()
         .bottom_0()
         .left_0()
         .w(px(2.))
-        .bg(accent_color())
-}
-
-#[must_use]
-pub fn drop_mark_color(cx: &App) -> Hsla {
-    accent_color().blend(cx.theme().foreground.opacity(0.25))
-}
-
-#[must_use]
-pub fn drop_bar(cx: &App) -> Div {
-    accent_bar().bg(drop_mark_color(cx))
+        .bg(mark_color(cx))
 }
 
 #[must_use]

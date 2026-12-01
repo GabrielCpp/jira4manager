@@ -29,8 +29,8 @@ use j4m_app::views::option_list::{self, ListActions};
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{
-    accent_color, danger_text, drop_mark_color, highlight_ring, quiet_text, ring_color,
-    selected_tint, success_text,
+    accent_color, danger_text, highlight_ring, mark_color, quiet_text, ring_color, selected_tint,
+    success_text,
 };
 use j4m_core::snapshot::{
     BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
@@ -2294,11 +2294,10 @@ fn the_card_move_marks_lines_and_toasts_meet_the_text_floor_in_both_themes() {
 fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
     type Colour = fn(&gpui::App) -> gpui::Hsla;
     let muted: Colour = |app| app.theme().muted_foreground;
-    let mark: Colour = drop_mark_color;
+    let mark: Colour = mark_color;
     let success: Colour = success_text;
     let danger: Colour = danger_text;
     let plain: Colour = |app| app.theme().foreground;
-    let accent: Colour = |_| accent_color();
     let saving = format!("{}-saving", row_of(MOVED_ROW));
     for (state, id, color) in [
         ("backlog-row-saving", saving.as_str(), muted),
@@ -2310,7 +2309,7 @@ fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
         ("backlog-selected", "backlog-selection-count", plain),
         ("backlog-selected", "backlog-row-CASE-4-select", plain),
         ("backlog-selected", "backlog-row-CASE-3-select", plain),
-        ("backlog-selected", "backlog-row-CASE-4", accent),
+        ("backlog-selected", "backlog-row-CASE-4", mark),
     ] {
         let [area] = places(
             state,
@@ -2360,6 +2359,27 @@ fn the_backlog_selection_meets_the_text_floor_in_both_themes() {
                 theme.button,
             ),
             ("drag count", theme.muted_foreground, theme.background),
+            ("checkbox under the pointer", theme.foreground, theme.accent),
+            (
+                "selection bar button under the pointer",
+                theme.button_foreground,
+                theme.background.blend(theme.button_hover),
+            ),
+            (
+                "selection bar button while pressed",
+                theme.button_foreground,
+                theme.background.blend(theme.button_active),
+            ),
+            (
+                "selected-row mark on its row",
+                mark_color(app),
+                selected_tint(app),
+            ),
+            (
+                "selected-row mark beside its row",
+                mark_color(app),
+                theme.background,
+            ),
             (
                 "toast of several moved",
                 success_text(app),
@@ -2402,10 +2422,10 @@ fn the_backlog_move_menu_marks_and_toasts_meet_the_text_floor_in_both_themes() {
             ("move failure toast", danger_text(app), theme.background),
         ];
         let marks = vec![
-            ("drop target border", drop_mark_color(app), theme.background),
+            ("drop target border", mark_color(app), theme.background),
             (
                 "drop target border on a selected row",
-                drop_mark_color(app),
+                mark_color(app),
                 selected_tint(app),
             ),
         ];

@@ -30,7 +30,7 @@ use crate::views::selection_bar;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widgets::{Row, chip, drag_preview, drop_bar, header, note, quiet_line, region};
+use crate::widgets::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -484,7 +484,7 @@ impl Drawing {
                 .flex()
                 .flex_col()
                 .child(drawn)
-                .child(drop_bar(cx))
+                .child(mark_bar(cx))
                 .into_any_element(),
         )
     }
