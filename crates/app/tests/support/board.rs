@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui::{Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
 use j4m_core::{Snapshot, copy};
@@ -85,6 +85,10 @@ impl Ui<'_> {
 
     pub fn wheel(&mut self, over: &str, across: f32, down: f32) {
         let position = self.bounds(over).center();
+        self.wheel_at(position, across, down);
+    }
+
+    pub fn wheel_at(&mut self, position: Point<Pixels>, across: f32, down: f32) {
         self.cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(-across), px(-down))),

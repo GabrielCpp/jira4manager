@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ListState, ParentElement as _, Pixels, Render, Role,
-    Stateful, Styled as _, WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, ListState, ParentElement as _, Pixels, Point, Render,
+    Role, Stateful, Styled as _, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
@@ -167,10 +167,21 @@ pub fn control_row(control: &str) -> Option<&str> {
 
 #[must_use]
 pub fn sections(backlog: &BacklogView) -> &[SectionView] {
-    match &backlog.content {
+    sections_in(&backlog.content)
+}
+
+fn sections_in(content: &BacklogContent) -> &[SectionView] {
+    match content {
         BacklogContent::Sections(sections) => sections,
         BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => &[],
     }
+}
+
+fn drawn_row<'a>(content: &'a BacklogContent, key: &str) -> Option<&'a RowView> {
+    sections_in(content)
+        .iter()
+        .flat_map(|section| &section.rows)
+        .find(|row| row.key == key)
 }
 
 pub struct Held {
@@ -231,6 +242,16 @@ struct Moves {
     lifted: Lifted,
 }
 
+impl Moves {
+    fn dragged(&self) -> Option<String> {
+        self.lifted
+            .borrow()
+            .as_ref()
+            .filter(|(_, preview)| preview.upgrade().is_some())
+            .map(|(key, _)| key.clone())
+    }
+}
+
 #[derive(Default)]
 pub struct BacklogScroll {
     items: Items,
@@ -267,19 +288,11 @@ impl BacklogScroll {
 
     #[must_use]
     pub fn drag_left_the_backlog(&self, backlog: Option<&BacklogView>) -> bool {
-        self.moves
-            .lifted
-            .borrow()
-            .as_ref()
-            .filter(|(_, preview)| preview.upgrade().is_some())
-            .is_some_and(|(key, _)| {
-                !backlog.is_some_and(|backlog| {
-                    sections(backlog)
-                        .iter()
-                        .flat_map(|section| &section.rows)
-                        .any(|row| row.key == *key && row.move_to == MoveControl::Ready)
-                })
-            })
+        self.moves.dragged().is_some_and(|key| {
+            !backlog
+                .and_then(|backlog| drawn_row(&backlog.content, &key))
+                .is_some_and(|row| row.move_to == MoveControl::Ready)
+        })
     }
 
     #[must_use]
@@ -522,7 +535,6 @@ fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
     let dragged = DraggedRow {
         key: item.key.clone(),
         summary: item.summary.clone(),
-        targets: item.targets.clone(),
     };
     let lifted = Rc::clone(lifted);
     line.draggable(dragged, move |dragged, _, window, cx| {
@@ -537,7 +549,6 @@ fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
 struct DraggedRow {
     key: String,
     summary: String,
-    targets: Vec<SectionKey>,
 }
 
 impl Render for DraggedRow {
@@ -548,15 +559,37 @@ impl Render for DraggedRow {
 
 fn pointed(
     content: &BacklogContent,
-    slots: &[Slot],
     rows: &ListState,
-    height: Pixels,
+    dragged: &str,
+    at: Point<Pixels>,
 ) -> Option<SectionKey> {
-    let (_, slot) = slots.iter().enumerate().find(|(at, _)| {
-        rows.bounds_for_item(*at)
-            .is_some_and(|item| height >= item.top() && height < item.bottom())
+    if !rows.viewport_bounds().contains(&at) {
+        return None;
+    }
+    let (_, slot) = slots(content).into_iter().enumerate().find(|(item, _)| {
+        rows.bounds_for_item(*item)
+            .is_some_and(|item| at.y >= item.top() && at.y < item.bottom())
     })?;
-    slot.section_key(content)
+    let under = slot.section_key(content)?;
+    let row = drawn_row(content, dragged)?;
+    row.targets.contains(&under).then_some(under)
+}
+
+fn pointer_mark(content: Rc<BacklogContent>, rows: ListState, moves: Moves) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            let found = moves
+                .dragged()
+                .filter(|_| cx.has_active_drag())
+                .and_then(|key| pointed(&content, &rows, &key, window.mouse_position()));
+            if moves.over.replace(found) != found {
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 fn drop_zone(
@@ -566,32 +599,22 @@ fn drop_zone(
     moves: &Moves,
     handle: &Rc<CoreHandle>,
 ) -> Stateful<Div> {
-    let content = backlog.content.clone();
-    let slots = slots(&content);
-    let over = Rc::clone(&moves.over);
-    let dropped = moves.clone();
+    let content = Rc::new(backlog.content.clone());
+    let mark = pointer_mark(Rc::clone(&content), rows.clone(), moves.clone());
+    let follow = Rc::clone(&moves.follow);
     let handle = Rc::clone(handle);
-    list.on_drag_move::<DraggedRow>(move |event, _, cx| {
-        let at = event.event.position;
-        let found = event
-            .bounds
-            .contains(&at)
-            .then(|| pointed(&content, &slots, &rows, at.y))
-            .flatten();
-        over.set(found.filter(|key| event.drag(cx).targets.contains(key)));
-    })
-    .on_drop(move |dragged: &DraggedRow, _, _| {
-        let Some(to) = dropped.over.take() else {
-            return;
-        };
-        dropped
-            .follow
-            .replace(Some(MoveFollow::new(&dragged.key, to)));
-        handle.send(Intent::Board(BoardIntent::MoveRow {
-            key: dragged.key.clone(),
-            to,
-        }));
-    })
+    list.child(mark)
+        .on_drop(move |dragged: &DraggedRow, window, _| {
+            let at = window.mouse_position();
+            let Some(to) = pointed(&content, &rows, &dragged.key, at) else {
+                return;
+            };
+            follow.replace(Some(MoveFollow::new(&dragged.key, to)));
+            handle.send(Intent::Board(BoardIntent::MoveRow {
+                key: dragged.key.clone(),
+                to,
+            }));
+        })
 }
 
 fn list(

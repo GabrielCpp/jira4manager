@@ -725,8 +725,12 @@ impl Ui<'_> {
 
     pub fn release_over(&mut self, to: &str) {
         let end = self.bounds(to).center();
+        self.release_at(end);
+    }
+
+    pub fn release_at(&mut self, at: gpui::Point<gpui::Pixels>) {
         self.cx
-            .simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+            .simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
         self.settle();
     }
 

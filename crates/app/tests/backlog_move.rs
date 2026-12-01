@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Pixels, Role, TestAppContext, px};
+use gpui::{Pixels, Point, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
@@ -80,11 +80,16 @@ fn move_with_keys(ui: &mut Ui<'_>, key: &str, steps: usize) {
     ui.activate("enter");
 }
 
+fn marked_sections(ui: &mut Ui<'_>) -> Vec<&'static str> {
+    [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED]
+        .into_iter()
+        .filter(|section| ui.has(section) && ui.section_marked(section))
+        .collect()
+}
+
 fn marks_nothing(ui: &mut Ui<'_>) {
     assert_eq!(ui.marked_slots(), Vec::<usize>::new());
-    for section in [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED] {
-        assert!(!ui.section_marked(section), "{section}");
-    }
+    assert_eq!(marked_sections(ui), Vec::<&str>::new());
 }
 
 #[gpui::test]
@@ -340,6 +345,112 @@ fn a_drop_on_a_destination_moves_and_a_drop_elsewhere_sends_nothing(cx: &mut Tes
     assert!(ui.pane_key().is_none());
     focus_is(&mut ui, &row_of(key));
     assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
+    held.release();
+    settled(&mut ui, key);
+}
+
+fn scroll_under_the_pointer(ui: &mut Ui<'_>, at: Point<Pixels>, to: &str) {
+    let down = ui.bounds(to).center().y - at.y;
+    ui.wheel_at(at, 0., down.into());
+    let drawn = ui.bounds(to);
+    assert!(drawn.contains(&at), "{to} at {drawn:?} is not under {at:?}");
+}
+
+fn drag_to_a_point(ui: &mut Ui<'_>, key: &str, over: &str) -> Point<Pixels> {
+    ui.drag_start(&row_of(key));
+    ui.drag_over(over);
+    ui.bounds(over).center()
+}
+
+#[gpui::test]
+fn a_wheel_scroll_under_a_still_pointer_moves_the_mark_and_the_drop(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    ui.resize(1200., 560.);
+    let key = &mix.keys[0];
+    let at = drag_to_a_point(&mut ui, key, &row_of(&mix.keys[3]));
+    marks_nothing(&mut ui);
+
+    scroll_under_the_pointer(&mut ui, at, SPRINT_15);
+    assert_eq!(marked_sections(&mut ui), [SPRINT_15]);
+    assert_ne!(ui.marked_slots(), Vec::<usize>::new());
+
+    scroll_under_the_pointer(&mut ui, at, SPRINT_16);
+    assert_eq!(marked_sections(&mut ui), [SPRINT_16]);
+
+    let held = fake.hold_on(Call::MoveToSprint, key);
+    ui.release_at(at);
+
+    marks_nothing(&mut ui);
+    assert_eq!(ui.row_in(SPRINT_16), [key.as_str()]);
+    assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
+    held.release();
+    settled(&mut ui, key);
+}
+
+#[gpui::test]
+fn a_drop_after_scrolling_the_own_section_under_the_pointer_sends_nothing(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    ui.resize(1200., 560.);
+    ui.wheel("backlog-sections", 0., 120.);
+    let at = drag_to_a_point(&mut ui, &mix.keys[2], SPRINT_15);
+    assert_eq!(marked_sections(&mut ui), [SPRINT_15]);
+
+    scroll_under_the_pointer(&mut ui, at, &row_of(&mix.keys[3]));
+
+    marks_nothing(&mut ui);
+    ui.release_at(at);
+    assert!(!ui.dragging());
+    assert_eq!(calls_sent(&ui), []);
+}
+
+#[gpui::test]
+fn a_drop_after_scrolling_no_section_under_the_pointer_sends_nothing(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    ui.resize(1200., 560.);
+    let at = drag_to_a_point(&mut ui, &mix.keys[0], &row_of(&mix.keys[5]));
+    assert_eq!(marked_sections(&mut ui), [SPRINT_15]);
+
+    for _ in 0..2 {
+        ui.wheel_at(at, 0., 2_000.);
+    }
+
+    let note = ui.bounds("backlog-note");
+    assert!(
+        note.top() <= at.y && at.y < note.bottom(),
+        "{note:?} {at:?}"
+    );
+    marks_nothing(&mut ui);
+    ui.release_at(at);
+    assert!(!ui.dragging());
+    assert_eq!(calls_sent(&ui), []);
+}
+
+#[gpui::test]
+fn a_refresh_that_reflows_the_sections_mid_drag_moves_the_mark(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    let key = &mix.keys[5];
+    let at = drag_to_a_point(&mut ui, key, SPRINT_16);
+    assert_eq!(marked_sections(&mut ui), [SPRINT_16]);
+    let payload = serde_json::json!({ "issues": &mix.keys[..3] });
+    fake.with_world(|world| drop(world.move_to_backlog(&payload)));
+
+    ui.rig.handle.send(Intent::Refresh);
+    await_backlog(&mut ui);
+
+    assert!(ui.dragging());
+    let row = ui.bounds(&row_of(&mix.keys[0]));
+    assert!(row.contains(&at), "{row:?} {at:?}");
+    assert_eq!(ui.row_in(UNPLANNED)[0], mix.keys[0]);
+    assert_eq!(marked_sections(&mut ui), [UNPLANNED]);
+    fake.clear_requests();
+    let held = fake.hold_on(Call::MoveToBacklog, key);
+    ui.release_at(at);
+
+    assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
     held.release();
     settled(&mut ui, key);
 }
