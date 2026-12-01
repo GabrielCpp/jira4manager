@@ -7,6 +7,17 @@ pub struct Offered {
     pub fields: Vec<ScreenField>,
 }
 
+impl Offered {
+    #[must_use]
+    pub fn blocking_names(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|field| field.blocks())
+            .map(|field| field.name.as_str())
+            .collect()
+    }
+}
+
 pub fn options(transitions: &[Transition], current_status_id: &str) -> Vec<Offered> {
     let mut offered: Vec<Offered> = Vec::new();
     for transition in transitions {

@@ -1988,12 +1988,7 @@ impl AppModel {
         else {
             return Vec::new();
         };
-        let blocking: Vec<&str> = offered
-            .fields
-            .iter()
-            .filter(|field| field.blocks())
-            .map(|field| field.name.as_str())
-            .collect();
+        let blocking = offered.blocking_names();
         if !blocking.is_empty() {
             if !self.pane_shows(key) {
                 return self.screen_stop(key, &offered.status.name, &blocking);

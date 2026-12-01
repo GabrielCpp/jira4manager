@@ -75,12 +75,7 @@ impl AppModel {
             let toast = Toast::board(self.without_token(text));
             return self.return_card(key, toast);
         };
-        let blocking: Vec<&str> = target
-            .fields
-            .iter()
-            .filter(|field| field.blocks())
-            .map(|field| field.name.as_str())
-            .collect();
+        let blocking = target.blocking_names();
         if !blocking.is_empty() {
             let text = copy::card_screen_fields(key, &target.status.name, &blocking);
             let toast = Toast::board_browse(self.without_token(text), key);
