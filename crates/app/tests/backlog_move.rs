@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Pixels, Point, Role, TestAppContext, px};
+use gpui::{Pixels, Point, Role, TestAppContext, point, px};
 use j4m_app::strings;
 use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
@@ -453,6 +453,39 @@ fn a_refresh_that_reflows_the_sections_mid_drag_moves_the_mark(cx: &mut TestAppC
     assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
     held.release();
     settled(&mut ui, key);
+}
+
+#[gpui::test]
+fn the_drag_preview_is_under_the_pointer_wherever_the_row_was_grabbed(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    let key = &mix.keys[0];
+    let row = ui.bounds(&row_of(key));
+    let (left, right) = (row.left() + px(3.), row.right() - px(3.));
+    let (top, bottom) = (row.top() + px(3.), row.bottom() - px(3.));
+
+    for (grab, inward) in [
+        (point(left, top), px(6.)),
+        (point(left, bottom), px(6.)),
+        (point(right, top), px(-6.)),
+        (point(right, bottom), px(-6.)),
+        (row.center(), px(6.)),
+    ] {
+        ui.drag_from(grab, grab + point(inward, px(0.)));
+        assert!(ui.dragging(), "{grab:?}");
+        for at in [grab + point(inward, px(0.)), ui.bounds(SPRINT_15).center()] {
+            ui.drag_to(at);
+
+            let preview = ui.bounds("row-drag-preview");
+            assert!(
+                preview.contains(&at),
+                "grabbed at {grab:?}: {preview:?} {at:?}"
+            );
+        }
+        ui.press("escape");
+        ui.release_over(SPRINT_14);
+    }
+    assert_eq!(calls_sent(&ui), []);
 }
 
 #[gpui::test]

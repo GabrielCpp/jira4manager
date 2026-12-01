@@ -41,6 +41,7 @@ const UNDER_NAME: f32 = 22.;
 const SKELETON_SECTIONS: usize = 3;
 const SKELETON_ROWS: usize = 3;
 const PREVIEW_WIDTH: f32 = 260.;
+const PREVIEW_INSET: Pixels = px(16.);
 
 #[derive(Clone, Copy)]
 enum Slot {
@@ -535,11 +536,15 @@ fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
     let dragged = DraggedRow {
         key: item.key.clone(),
         summary: item.summary.clone(),
+        grab: Point::default(),
     };
     let lifted = Rc::clone(lifted);
-    line.draggable(dragged, move |dragged, _, window, cx| {
+    line.draggable(dragged, move |dragged, grab, window, cx| {
         a11y::focus(&row_id(&dragged.key), window, cx);
-        let preview = cx.new(|_| dragged.clone());
+        let preview = cx.new(|_| DraggedRow {
+            grab,
+            ..dragged.clone()
+        });
         lifted.replace(Some((dragged.key.clone(), preview.downgrade())));
         preview
     })
@@ -549,11 +554,15 @@ fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
 struct DraggedRow {
     key: String,
     summary: String,
+    grab: Point<Pixels>,
 }
 
 impl Render for DraggedRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        drag_preview("row-drag-preview", &self.summary, &self.key, cx).w(px(PREVIEW_WIDTH))
+        let shift = (self.grab.x - PREVIEW_INSET).max(px(0.));
+        div().pl(shift).child(
+            drag_preview("row-drag-preview", &self.summary, &self.key, cx).w(px(PREVIEW_WIDTH)),
+        )
     }
 }
 
