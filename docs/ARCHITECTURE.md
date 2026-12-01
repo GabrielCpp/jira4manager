@@ -205,23 +205,41 @@ When a typed space is removed from the label search, the `Create <text>` row sho
 
 ## Sprint moves
 
+A scrum Backlog row and the pane's Sprint field start the same move.
+A row has a `Move to` button, the `M` key and a drag when its status category is not `done` and it has a destination.
+`state::backlog::destinations` lists every active and future sprint but the issue's own, then Backlog for an issue in a sprint.
+The row menu and the pane picker both draw that list.
+The core holds the open menu, its highlight and the section it opened on, and it closes the menu when the row leaves that section.
+The drop goes to the allowed section under the pointer at release, and the app recomputes the marked section on every frame of a drag.
 The Sprint row has a picker when the edit screen holds the Sprint field and the shown status category is not `done`.
 The field's `operations` are not read, because a move is not a field edit.
 A pending status change counts with its target category, and an open picker closes when that category becomes `done`.
-The row, its "active" mark and the ticked picker row come from one rule: the first `active` sprint of the value, else the first `future` one, else Backlog.
+The row, its "active" mark and the issue's current placement come from one rule: the first `active` sprint of the value, else the first `future` one, else Backlog.
 An entry without an id or a name is skipped.
 Each open of the picker reads the project's boards and then the active and future sprints of the first board, page by page, 20 pages at most.
 A first board that is not `scrum`, or a 400 on the sprint read, reads as no scrum board.
 Typing narrows the rows read and sends nothing.
 `state::sprint_picker` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
-A pick of another row sends one move: `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue`, with `issues: [key]`.
+A move sends one request: `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue`, with `issues: [key]`.
 A move is never retried, a 429 included, and the 30 s rule applies.
-Only a 204 confirms it, and core then reads `<sprint field>,updated` back, with the property read-back's retries.
-A confirmed move shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` when the read-back ends.
+An issue with a move in flight starts no other one.
+`AppModel::backlog_moves` holds the moves in flight, and the kept lists stay as Jira last answered.
+The snapshot draws a moving row last in its destination, with the saving mark, and counts it there.
+The move writes the board its project shows: the open load's board, else the one `listed_board` answers.
+Only a 204 confirms a move.
+`BoardMemory::place` then moves the row in the kept Backlog, adds or removes the card of the kept Board and records the placement.
+`Cmd::RereadSections` reads the source and destination lists again for Jira's rank order.
+A re-read that fails changes nothing, apart from a 401.
+Every landed board, backlog or section read gets the later placements and then the saves confirmed since it was asked.
+A capped section names the rows a move placed there that no list holds, and focus on such a row goes to that header.
+A confirmed move shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s.
+Every other answer returns the row and shows `1 issue did not move. <KEY> is back in <former>.` for 4 s.
+A pane pick also reads `<sprint field>,updated` back after its 204, with the property read-back's retries.
+A read-back names the save that asked for it, so a late one changes nothing.
 A read-back that fails keeps the destination and shows the re-read line until the issue is moved or opened again.
-Every other answer restores the row and shows `<KEY> Sprint not saved: <reason>`.
+A refused pane pick also shows the pane's `Sprint not saved: <reason>` line.
 The reason joins `errorMessages` and then the `errors` values with `; `, and a 429 quotes Jira's message when it gives one.
-A 401 on the board read, the sprint read, the move or the read-back ends the session with no toast.
+A 401 on the board read, the sprint read, the move, the re-read or the read-back ends the session with no toast.
 While a move runs, the row shows the destination and takes no press, and the issue's row and pane carry the saving mark.
 
 ## Toasts
@@ -235,6 +253,7 @@ Under a visible failure a confirmation is dropped, and a notice or a failure wai
 When the visible toast's time passes or Dismiss clears it, the oldest waiting one shows for its full time.
 The end of the session drops the visible and the waiting toasts.
 The create toast's Open dismisses it, so a waiting toast shows next.
+A sprint move that starts clears every move failure toast, visible or waiting.
 
 ## Epics
 
@@ -340,12 +359,11 @@ The board line names that sprint and the UTC day of its end date, with the year 
 `HeaderView` carries the line as the board part and the sprint part, and the app draws it in the tab row.
 In a narrow row the board name is cut before anything else.
 The picker draws the kind apart from the name, and a minimum width measured from the kind and the sprint keeps both whole.
-A confirmed Sprint write adds the key to the result's `left` set when the new ids lack the shown sprint, and removes it when they hold it.
-`BoardCards::columns` skips the `left` keys, so a card that comes back keeps its rank place.
+A confirmed sprint move removes the card from the kept Board, or adds it when the destination is the shown sprint.
 The snapshot takes a column's cards from the rows whose status it holds, in list order, so no write sorts a column.
 A row of an epic or a sub-task level makes no card on a board of type `simple`.
 `AppModel::write_row` patches the kept boards as it patches the lists, and a confirmed status moves a card.
-A board answer replays the writes confirmed after its load began.
+A board answer replays the moves and then the writes confirmed after its load began.
 A `BoardMemory` per project keeps the last board list and one result per board for the session.
 A return or a choice of a kept board shows its result at once and refreshes it.
 A failed refresh keeps that result under the failure message.
@@ -414,7 +432,6 @@ A 401 on either fails the load, and any other failure leaves the list unheld and
 The line names a status from the Issues statuses, else from `BoardMemory::statuses`, else from a drawn row.
 `KanbanRows` keeps the rows of the column's statuses, drops epics and sub-tasks on a `simple` board, and stops at 1,000.
 `KanbanList::rows` hides a row whose confirmed status leaves the column and restores it at its rank place.
-A confirmed Sprint write names the open sprints alone, and each kept section hides or restores the key.
 `BoardTab` and the section list state live in the core, and the app sends `BoardIntent::ShowTab` and `BoardIntent::ToggleSection`.
 
 The Board and Backlog tabs share one `BoardFilters` per project and board, apart from the Issues filters.
