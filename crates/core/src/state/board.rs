@@ -371,6 +371,22 @@ impl BoardMemory {
         }
     }
 
+    pub fn past_cap<'a>(
+        &'a self,
+        board: u64,
+        section: &'a Section,
+    ) -> impl Iterator<Item = &'a str> {
+        self.placed
+            .iter()
+            .filter(move |placed| {
+                placed.board == board
+                    && placed.to == section.key
+                    && section.capped
+                    && section.held(&placed.key).is_none()
+            })
+            .map(|placed| placed.key.as_str())
+    }
+
     pub fn placed_since(&self, board: u64, asked: u64) -> impl Iterator<Item = &Placed> {
         self.placed
             .iter()
@@ -967,6 +983,19 @@ mod tests {
 
         assert_eq!(since(4), [SectionKey::Sprint(15)]);
         assert_eq!(since(5), []);
+    }
+
+    #[test]
+    fn a_capped_section_names_only_the_rows_its_own_board_placed_there() {
+        let mut memory = BoardMemory::default();
+        memory.place(placed("A-1", SectionKey::Backlog, 3));
+        memory.place(Placed {
+            board: 2,
+            ..placed("A-2", SectionKey::Backlog, 4)
+        });
+        let section = Section::new(SectionKey::Backlog, None, IssueList::default(), true);
+
+        assert_eq!(memory.past_cap(1, &section).collect::<Vec<_>>(), ["A-1"]);
     }
 
     #[test]

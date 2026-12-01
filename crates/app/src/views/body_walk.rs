@@ -249,7 +249,7 @@ impl Bodies {
         }
         let on_home = homes.iter().any(|home| home.is_focused(window))
             || focused.as_deref() == Some(backlog::REGION_ID);
-        let removed = before.is_some_and(|id| !a11y::drawn(&id, window));
+        let removed = before.as_deref().is_some_and(|id| !a11y::drawn(id, window));
         let lost = self.focus_dropped || (focused.is_none() && !on_home) || (on_home && removed);
         let in_menu = focused
             .as_deref()
@@ -271,55 +271,40 @@ impl Bodies {
             cx.notify();
             return;
         }
+        let past_cap = before
+            .as_deref()
+            .filter(|_| lost && removed)
+            .and_then(backlog::control_row)
+            .and_then(|key| backlog::past_cap_header(shown, key));
+        if let Some(header) = past_cap {
+            self.land(main, header.to_owned(), FOCUS_TRIES, window, cx);
+            return;
+        }
         if matches!(self.walk, Some(Walk::Land { .. })) {
             return;
         }
         let Some(mut follow) = self.backlog.follow().borrow_mut().take() else {
             return;
         };
-        let held = backlog::held(shown, &follow.key);
+        let Some(held) = backlog::held(shown, &follow.key) else {
+            return;
+        };
         let destination = backlog::sections(shown)
             .iter()
             .find(|section| section.key == follow.to);
-        let on_row = focused
-            .as_deref()
-            .is_some_and(|id| backlog::control_row(id) == Some(follow.key.as_str()));
-        if follow.confirmed {
-            if !lost && !on_row {
-                return;
-            }
-            match held {
-                Some(held) if held.section != follow.to => {}
-                Some(held) if !held.folded => {
-                    self.backlog.follow().replace(Some(follow));
-                }
-                Some(_) | None => {
-                    if let Some(section) = destination.filter(|_| lost) {
-                        self.land(main, section.id.clone(), FOCUS_TRIES, window, cx);
-                    }
-                }
-            }
-            return;
-        }
-        let Some(held) = held else {
-            return;
-        };
         let owned = lost
             || in_menu
-            || on_row
-            || destination.is_some_and(|section| focused.as_deref() == Some(section.id.as_str()));
+            || focused.as_deref().is_some_and(|id| {
+                backlog::control_row(id) == Some(follow.key.as_str())
+                    || destination.is_some_and(|section| section.id == id)
+            });
         if !owned {
             return;
         }
         let place = (held.section, held.folded);
         let changed = follow.seen.replace(place) != Some(place);
         let arrived = held.section == follow.to;
-        follow.confirmed = arrived && !held.saving;
-        let ended = if follow.confirmed {
-            held.folded
-        } else {
-            !arrived && follow.moved
-        };
+        let ended = if arrived { !held.saving } else { follow.moved };
         follow.moved |= arrived;
         if !ended {
             self.backlog.follow().replace(Some(follow));
@@ -352,7 +337,7 @@ impl Bodies {
         let stale = follow
             .borrow()
             .as_ref()
-            .is_some_and(|held| held.key != menu.key || held.confirmed);
+            .is_some_and(|held| held.key != menu.key);
         if stale {
             follow.replace(None);
         }

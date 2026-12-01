@@ -174,6 +174,14 @@ pub fn sections(backlog: &BacklogView) -> &[SectionView] {
     }
 }
 
+#[must_use]
+pub fn past_cap_header<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a str> {
+    sections(backlog)
+        .iter()
+        .find(|section| section.past_cap.iter().any(|held| held == key))
+        .map(|section| section.id.as_str())
+}
+
 fn drawn_row<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a RowView> {
     sections(backlog)
         .iter()
@@ -215,7 +223,6 @@ pub struct MoveFollow {
     pub to: SectionKey,
     pub seen: Option<(SectionKey, bool)>,
     pub moved: bool,
-    pub confirmed: bool,
 }
 
 impl MoveFollow {
@@ -226,7 +233,6 @@ impl MoveFollow {
             to,
             seen: None,
             moved: false,
-            confirmed: false,
         }
     }
 }

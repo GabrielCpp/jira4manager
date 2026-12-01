@@ -361,12 +361,19 @@ impl Ui<'_> {
     }
 
     pub fn apply_before_a_draw(&mut self, intents: impl IntoIterator<Item = Intent>) {
-        let snapshots = self.rig.handle.snapshots();
         let mut sent = 0;
-        for intent in intents {
-            self.rig.handle.send(intent);
-            sent += 1;
-        }
+        let applied = self.before_a_draw(|rig| {
+            for intent in intents {
+                rig.handle.send(intent);
+                sent += 1;
+            }
+        });
+        assert!(applied >= sent, "{applied} snapshots for {sent} intents");
+    }
+
+    pub fn before_a_draw(&mut self, act: impl FnOnce(&Rig)) -> usize {
+        let snapshots = self.rig.handle.snapshots();
+        act(&self.rig);
         self.rig.quiet();
         let shell = self.shell.clone();
         let applied = self.cx.update(|window, app| {
@@ -379,8 +386,8 @@ impl Ui<'_> {
                 applied
             })
         });
-        assert!(applied >= sent, "{applied} snapshots for {sent} intents");
         self.settle();
+        applied
     }
 
     pub fn redraw(&mut self) {

@@ -18,8 +18,9 @@ use j4m_core::test_support::{
 };
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
-    BacklogMix, BacklogShape, backlog_shape, date_sprint, done_future, empty_backlog, fake_year,
-    in_sprint, set_boards, set_status, single_active, utc_noon,
+    BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, date_sprint, done_future,
+    empty_backlog, fake_year, in_sprint, section_cap, set_boards, set_status, single_active,
+    utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira, Held};
 use serde_json::{Value, json};
@@ -76,6 +77,14 @@ fn folded(harness: &CoreHarness, section: &str) -> Vec<(String, bool)> {
         .folded
         .into_iter()
         .map(|row| (row.key, row.saving))
+        .collect()
+}
+
+fn past_cap(harness: &CoreHarness) -> Sections {
+    backlog_sections(harness)
+        .into_iter()
+        .filter(|section| !section.past_cap.is_empty())
+        .map(|section| (section.name, section.past_cap))
         .collect()
 }
 
@@ -1083,6 +1092,61 @@ fn a_collapsed_destination_stops_naming_the_moved_row_as_saving_once_confirmed()
         Some(&(key.clone(), false))
     );
     reread.release();
+}
+
+#[test]
+fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() {
+    let (fake, _) = mix_world();
+    let _ = cap_issues(&fake, 1_001, Some(16));
+    let _ = section_cap(&fake, 1_001, Some(15));
+    let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
+    in_sprint(&fake, &key, 14);
+    let harness = backlog_open(&fake, "CASE");
+    open_row(&harness, &key);
+    let reread = fake.hold(Call::SprintIssues);
+    move_to(&harness, &key, TO_16);
+    harness.settle();
+    assert!(!row(&harness, &key).saving);
+    assert_eq!(past_cap(&harness), []);
+
+    reread.release();
+    harness.settle();
+
+    let named = [("Sprint 16".to_owned(), vec![key.clone()])];
+    assert_eq!(past_cap(&harness), named);
+    let held = fake.hold_on(Call::MoveToSprint, &key);
+    open_field(&harness, SPRINT);
+    harness.settle();
+    choose(&harness, "Sprint 14");
+    harness.settle();
+    assert!(row(&harness, &key).saving);
+    assert_eq!(past_cap(&harness), []);
+
+    held.release();
+    done(&harness, SPRINT);
+    harness.settle();
+
+    assert_eq!(past_cap(&harness), []);
+}
+
+#[test]
+fn a_section_under_its_cap_names_no_placed_row_it_no_longer_holds() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    move_to(&harness, key, TO_15);
+    answered(&harness, key);
+    in_sprint(&fake, key, 14);
+
+    harness.send(Intent::Refresh);
+    harness.settle();
+
+    assert!(
+        drawn_section(&harness, "Sprint 14")
+            .rows
+            .iter()
+            .any(|row| row.key == *key)
+    );
+    assert_eq!(past_cap(&harness), []);
 }
 
 #[test]

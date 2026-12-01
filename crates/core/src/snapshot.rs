@@ -643,6 +643,7 @@ pub struct SectionView {
     pub expanded: bool,
     pub rows: Vec<RowView>,
     pub folded: Vec<FoldedRow>,
+    pub past_cap: Vec<String>,
     pub empty: Option<String>,
     pub no_match: Option<String>,
     pub capped: bool,

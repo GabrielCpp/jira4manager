@@ -772,12 +772,36 @@ fn confirmed_with_the_reread_held(
     reread
 }
 
-fn past_the_cap() -> (FakeJira, String) {
+fn ranked_past(rows: usize) -> (FakeJira, Vec<String>, String) {
     let (fake, _) = mix_world();
-    let _ = cap_issues(&fake, 1_000, Some(16));
+    let ahead = cap_issues(&fake, rows, Some(16));
     let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
     in_sprint(&fake, &key, 14);
+    (fake, ahead, key)
+}
+
+fn past_the_cap() -> (FakeJira, String) {
+    let (fake, _, key) = ranked_past(1_000);
     (fake, key)
+}
+
+fn dropped_to_its_destination_header(ui: &mut Ui<'_>, reread: [Held; 2], key: &str) {
+    reread.into_iter().for_each(Held::release);
+    await_that(ui, "the dropped row", |ui| !ui.has(&row_of(key)));
+    focus_is(ui, SPRINT_16);
+}
+
+fn open_menu_from(ui: &mut Ui<'_>, key: &str, by_key: bool) -> String {
+    let opener = if by_key {
+        ui.focus_node(&row_of(key));
+        ui.press("m");
+        row_of(key)
+    } else {
+        ui.pointer_click_id(&move_button(key));
+        move_button(key)
+    };
+    assert!(menu_open(ui), "{opener}");
+    opener
 }
 
 #[gpui::test]
@@ -787,10 +811,91 @@ fn focus_on_a_moved_row_the_reread_drops_goes_to_the_destination_header(cx: &mut
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     focus_is(&mut ui, &row_of(&key));
 
-    reread.into_iter().for_each(Held::release);
-    await_that(&mut ui, "the dropped row", |ui| !ui.has(&row_of(&key)));
+    dropped_to_its_destination_header(&mut ui, reread, &key);
+}
 
+#[gpui::test]
+fn focus_back_on_a_confirmed_row_the_reread_drops_goes_to_its_header(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_cap();
+    let mut ui = opened(cx, &fake);
+    let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+    ui.focus_node(FILTER);
+    ui.focus_node(&row_of(&key));
+
+    dropped_to_its_destination_header(&mut ui, reread, &key);
+}
+
+#[gpui::test]
+fn a_menu_closed_on_a_confirmed_row_the_reread_drops_leaves_focus_to_its_header(
+    cx: &mut TestAppContext,
+) {
+    for by_key in [true, false] {
+        let (fake, key) = past_the_cap();
+        let mut ui = opened(cx, &fake);
+        let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+        let opener = open_menu_from(&mut ui, &key, by_key);
+        ui.press("escape");
+        focus_is(&mut ui, &opener);
+
+        dropped_to_its_destination_header(&mut ui, reread, &key);
+        drop(ui);
+    }
+}
+
+#[gpui::test]
+fn focus_on_a_row_a_pane_pick_placed_past_the_cap_goes_to_its_header(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_cap();
+    let field = screen_field(&fake, &key, "Sprint");
+    let mut ui = opened(cx, &fake);
+    ui.click(&row_of(&key));
+    await_that(&mut ui, "the Sprint field", |ui| {
+        ui.has(&value_button(&field))
+    });
+    ui.focus_node(&value_button(&field));
+    ui.activate("enter");
+    await_that(&mut ui, "the sprint list", |ui| {
+        ui.has("prop-list-option-16")
+    });
+    let moved = fake.hold_on(Call::MoveToSprint, &key);
+    ui.click("prop-list-option-16");
+    let reread = hold_section_reads(&fake);
+    moved.release();
+    await_that(&mut ui, "the confirmation", |ui| ui.message().is_some());
+    ui.wheel("backlog-sections", 0., 100_000.);
+    ui.focus_node(&row_of(&key));
+
+    dropped_to_its_destination_header(&mut ui, reread, &key);
+}
+
+#[gpui::test]
+fn a_confirmation_and_a_reread_applied_before_one_draw_land_on_the_header(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_cap();
+    let mut ui = opened(cx, &fake);
+    let moved = fake.hold_on(Call::MoveToSprint, &key);
+    move_with_keys(&mut ui, &key, 1);
+    focus_is(&mut ui, &row_of(&key));
+
+    let applied = ui.before_a_draw(|_| moved.release());
+
+    assert!(applied >= 2, "{applied} snapshots");
+    none(ui.find(&row_of(&key)));
     focus_is(&mut ui, SPRINT_16);
+}
+
+#[gpui::test]
+fn focus_on_a_dropped_row_no_move_placed_goes_to_the_list(cx: &mut TestAppContext) {
+    let (fake, ahead, key) = ranked_past(1_001);
+    let mut ui = opened(cx, &fake);
+    let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+    dropped_to_its_destination_header(&mut ui, reread, &key);
+    let unplaced = &ahead[0];
+    ui.focus_node(&row_of(unplaced));
+    fake.with_world(|world| drop(world.delete_issue(unplaced)));
+
+    ui.rig.handle.send(Intent::Refresh);
+    await_that(&mut ui, "the deleted row", |ui| !ui.has(&row_of(unplaced)));
+
+    focus_is(&mut ui, "backlog");
 }
 
 #[gpui::test]
@@ -859,15 +964,7 @@ fn a_menu_opened_on_the_confirmed_row_returns_focus_to_its_opener(cx: &mut TestA
         let mut ui = opened(cx, &fake);
         let key = &mix.keys[6];
         let reread = confirmed_with_the_reread_held(&mut ui, &fake, key, 1);
-        let opener = if by_key {
-            ui.focus_node(&row_of(key));
-            ui.press("m");
-            row_of(key)
-        } else {
-            ui.pointer_click_id(&move_button(key));
-            move_button(key)
-        };
-        assert!(menu_open(&mut ui), "{opener}");
+        let opener = open_menu_from(&mut ui, key, by_key);
 
         ui.press("escape");
 

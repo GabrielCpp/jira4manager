@@ -480,10 +480,8 @@ impl AppModel {
             (_, Some(kept)) => match &kept.result.lists {
                 BacklogLists::Sections(sections) => {
                     let board = kept.result.line.id;
-                    let collapsed = self
-                        .board_memories
-                        .get(&load.project)
-                        .and_then(|memory| memory.collapsed.get(&board));
+                    let memory = self.board_memories.get(&load.project);
+                    let collapsed = memory.and_then(|memory| memory.collapsed.get(&board));
                     let moves = moves_of(&self.backlog_moves, &load.project, board);
                     let moving = kept.result.overlay(&moves);
                     let heads = kept.result.heads();
@@ -493,7 +491,13 @@ impl AppModel {
                             .map(|section| {
                                 let expanded =
                                     !collapsed.is_some_and(|held| held.contains(&section.key));
-                                self.section_view(section, expanded, &moving, &heads)
+                                let past_cap = memory
+                                    .into_iter()
+                                    .flat_map(|memory| memory.past_cap(board, section))
+                                    .filter(|key| !self.backlog_moves.contains(*key))
+                                    .map(str::to_owned)
+                                    .collect();
+                                self.section_view(section, expanded, &moving, &heads, past_cap)
                             })
                             .collect(),
                     )
@@ -558,6 +562,7 @@ impl AppModel {
         expanded: bool,
         moving: &[Moving<'_>],
         heads: &[SprintHead],
+        past_cap: Vec<String>,
     ) -> SectionView {
         let sprint = section.sprint.as_ref();
         let id = match section.key {
@@ -620,13 +625,7 @@ impl AppModel {
         let folded = if expanded {
             Vec::new()
         } else {
-            listed
-                .iter()
-                .map(|row| FoldedRow {
-                    key: row.key.clone(),
-                    saving: self.backlog_moves.contains(&row.key),
-                })
-                .collect()
+            listed.iter().map(|row| self.folded_row(row)).collect()
         };
         let rows = if expanded {
             drawn
@@ -653,11 +652,19 @@ impl AppModel {
             expanded,
             rows,
             folded,
+            past_cap,
             empty,
             no_match,
             capped: expanded && section.capped,
             marked_label: copy::drop_target_label(&label),
             label,
+        }
+    }
+
+    fn folded_row(&self, row: &IssueRow) -> FoldedRow {
+        FoldedRow {
+            key: row.key.clone(),
+            saving: self.backlog_moves.contains(&row.key),
         }
     }
 
