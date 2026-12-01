@@ -42,7 +42,7 @@ use jira_api::fake::scenarios::{add_issue, set_boards, set_status};
 use jira_api::fake::world::{MANAGER_ID, ScreenKind};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
-use support::board::adopt;
+use support::board::{adopt, card, column_body};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
 const STATES: [&str; 131] = [
@@ -802,9 +802,11 @@ fn centres<const N: usize>(
 
 fn drag_a_card_over_done(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
     let state = "board-drag-over";
-    let card = format!("card-{MOVED_CARD}");
-    let body = format!("board-column-{DONE_COLUMN}-cards");
-    let [from, to] = centres(state, |fake| board_world(fake, state), [&card, &body]);
+    let [from, to] = centres(
+        state,
+        |fake| board_world(fake, state),
+        [&card(MOVED_CARD), &column_body(DONE_COLUMN)],
+    );
     let held = Some(gpui::MouseButton::Left);
     let down = gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
         button: gpui::MouseButton::Left,
