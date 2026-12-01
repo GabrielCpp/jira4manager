@@ -126,8 +126,8 @@ The dialog sends Epic Name only when createmeta lists it as required. It sends t
 | Open on a kanban board | `GET /rest/agile/1.0/board/{boardId}/configuration`, then `GET /rest/software/1.0/board/{boardId}/backlog?fields=<row fields>&maxResults=100`, token paged, with no `jql` | The issues of the Backlog column, in rank order. A column with no status sends no list read. |
 | Open on a kanban board, when the column holds two or more statuses and the Issues view has not read the project's | `GET /rest/api/3/project/{key}/statuses`, beside the list read | The names of the column's statuses, for a status no row holds too. A failure does not fail the load. |
 | The kanban backlog list answers 400 on its first page | `GET /rest/api/3/filter/{filterId}`, then `POST /rest/api/3/search/jql` with `jql: (<filter jql without its ORDER BY>) AND status in (<backlog column status ids>) ORDER BY Rank ASC`, the row fields and `maxResults: 100`, token paged | The same rows. On `CASE1`, with its backlog off, the list answered 400 on 2026-11-29 and this search answered 200. UNCONFIRMED: what the list answers with the backlog on. |
-| Move to a sprint, by drag, menu or M | `POST /rest/agile/1.0/sprint/{sprintId}/issue` with `issues: [...]`, at most 50 a call | Answers 204. A refused batch rolls the whole move back. |
-| Move to the backlog | `POST /rest/agile/1.0/backlog/issue` with `issues: [...]`, at most 50 a call | Answers 204. |
+| Move one issue to a sprint, by drag, Move to or M | `POST /rest/agile/1.0/sprint/{sprintId}/issue` with `issues: [key]`, one call naming one key, never retried | Answers 204. The app then reads the source section's list and the destination's again. A refused call moves nothing. |
+| Move one issue to the backlog, by drag, Move to or M | `POST /rest/agile/1.0/backlog/issue` with `issues: [key]`, one call naming one key, never retried | The same answer and the same two reads. |
 | Move to board, kanban | The transition reads and write of the board drop | The issue's status becomes the first board column's status. |
 
 ## Requests the app never makes
