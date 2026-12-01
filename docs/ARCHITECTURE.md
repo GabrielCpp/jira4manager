@@ -250,7 +250,10 @@ A capped section names the rows a move placed there that no list holds, and focu
 A confirmed run of one shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s.
 A run of more shows `Moved <n> issues to <sprint>` or `Moved <n> issues to the backlog` for 2.6 s.
 Every other answer returns the whole run, the issues of accepted calls included, and reads nothing.
-A returned row that a read placed in the destination goes back after its nearest former neighbour that is still listed.
+The failure puts back a row that a read placed in the destination.
+The row goes after the nearest former neighbour above it that its section still lists.
+Without one, it goes before the nearest such neighbour below it.
+Without either, it goes last.
 The failure toast reads `1 issue did not move. <KEY> is back in <former>.` or `<n> issues did not move. They are back where they were.` for 4 s.
 A failed run that took the selection selects its issues again, unless the project or board changed meanwhile or the answer was a 401.
 A pane pick also reads `<sprint field>,updated` back after its 204, with the property read-back's retries.
