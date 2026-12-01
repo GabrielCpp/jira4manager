@@ -11,14 +11,14 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, AssetSource, Context, Entity, HeadlessAppContext, IntoElement, Pixels,
+    AppContext as _, AssetSource, Bounds, Context, Entity, HeadlessAppContext, IntoElement, Pixels,
     PlatformTextSystem, Point, Render, ScrollHandle, TestAppContext, TestDispatcher, Window, px,
     size,
 };
 use gpui_component::Root;
 use gpui_component::input::InputState;
 use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
-use image::RgbaImage;
+use image::{Rgba, RgbaImage};
 use j4m_app::app::init;
 use j4m_app::assets::AppAssets;
 use j4m_app::views::attach_picker::{ATTACH_ACTIONS, ATTACH_PREFIX};
@@ -783,6 +783,14 @@ fn centres<const N: usize>(
     world: impl FnOnce(&FakeJira),
     ids: [&str; N],
 ) -> [Point<Pixels>; N] {
+    places(state, world, ids).map(|bounds| bounds.center())
+}
+
+fn places<const N: usize>(
+    state: &str,
+    world: impl FnOnce(&FakeJira),
+    ids: [&str; N],
+) -> [Bounds<Pixels>; N] {
     let dispatcher = TestDispatcher::new(0);
     let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
     let fake = FakeJira::mockup_world();
@@ -794,10 +802,10 @@ fn centres<const N: usize>(
     let held = reach(&ui.rig, state);
     ui.settle();
     ui.settle();
-    let centres = ids.map(|id| ui.bounds(id).center());
+    let places = ids.map(|id| ui.bounds(id));
     drop(held);
     cx.quit();
-    centres
+    places
 }
 
 fn drag_a_card_over_done(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
@@ -808,26 +816,52 @@ fn drag_a_card_over_done(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHan
         [&card(MOVED_CARD), &column_body(DONE_COLUMN)],
     );
     let held = Some(gpui::MouseButton::Left);
-    let down = gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+    let moved =
+        [from + gpui::point(px(12.), px(12.)), to].map(|position| pressed_move(position, held));
+    for event in std::iter::once(press(from)).chain(moved) {
+        draw(cx, window);
+        dispatch(cx, window, event);
+    }
+}
+
+fn press(position: Point<Pixels>) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
         button: gpui::MouseButton::Left,
-        position: from,
+        position,
         click_count: 1,
         ..Default::default()
-    });
-    let moved = [from + gpui::point(px(12.), px(12.)), to].map(|position| {
-        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position,
-            pressed_button: held,
-            ..Default::default()
-        })
-    });
-    for event in std::iter::once(down).chain(moved) {
-        draw(cx, window);
-        cx.update_window(window, |_, window, app| {
-            window.dispatch_event(event, app);
-        })
-        .unwrap();
-    }
+    })
+}
+
+fn pressed_move(
+    position: Point<Pixels>,
+    pressed_button: Option<gpui::MouseButton>,
+) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position,
+        pressed_button,
+        ..Default::default()
+    })
+}
+
+fn release(position: Point<Pixels>) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position,
+        click_count: 1,
+        ..Default::default()
+    })
+}
+
+fn dispatch(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    event: gpui::PlatformInput,
+) {
+    cx.update_window(window, |_, window, app| {
+        window.dispatch_event(event, app);
+    })
+    .unwrap();
 }
 
 fn move_pointer(
@@ -835,16 +869,7 @@ fn move_pointer(
     window: gpui::AnyWindowHandle,
     position: Point<Pixels>,
 ) {
-    cx.update_window(window, |_, window, app| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                ..Default::default()
-            }),
-            app,
-        );
-    })
-    .unwrap();
+    dispatch(cx, window, pressed_move(position, None));
 }
 
 fn searched(state: &str) -> Option<&'static str> {
@@ -1364,6 +1389,15 @@ fn capture(state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
 }
 
 fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMode)) -> RgbaImage {
+    capture_then(assets, state, theme, |_, _| ()).0
+}
+
+fn capture_then<T>(
+    assets: Arc<dyn AssetSource>,
+    state: &str,
+    theme: (&str, ThemeMode),
+    then: impl FnOnce(&mut HeadlessAppContext, gpui::AnyWindowHandle) -> T,
+) -> (RgbaImage, T) {
     let fake = FakeJira::mockup_world();
     let keys = NAV_STATES
         .contains(&state)
@@ -1457,8 +1491,9 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
             "{state} hides part of the dialog below the fold"
         );
     }
+    let after = then(&mut cx, window.into());
     drop(held);
-    image
+    (image, after)
 }
 
 fn below_the_toolbar(image: &RgbaImage) -> RgbaImage {
@@ -1720,6 +1755,14 @@ fn ring_pixel(mode: ThemeMode) -> [f32; 3] {
         ring_color(app).to_rgb()
     });
     [rgb.r, rgb.g, rgb.b].map(|channel| (channel * 255.0).round())
+}
+
+fn pixels_at(image: &RgbaImage, points: [Point<Pixels>; 3], window: (f32, f32)) -> [Rgba<u8>; 3] {
+    points.map(|at| {
+        let across = f32::from(at.x) / window.0;
+        let down = f32::from(at.y) / window.1;
+        image::imageops::sample_nearest(image, across, down).unwrap()
+    })
 }
 
 fn assert_ring_runs_along_the_list_edges(image: &RgbaImage, mode: ThemeMode) {
@@ -2037,6 +2080,59 @@ fn backlog_text_meets_the_contrast_floors_in_both_themes() {
         ];
         at_least(4.5, pairs).collect()
     });
+}
+
+#[test]
+fn the_drop_target_tint_follows_the_pointer_and_clears_when_the_drag_ends() {
+    let state = "board-drag-over";
+    let bodies = [0, 1, DONE_COLUMN].map(column_body);
+    let ids = [&card(MOVED_CARD), &bodies[0], &bodies[1], &bodies[2]];
+    let [lifted, to_do, in_progress, done] = places(
+        state,
+        |fake| board_world(fake, state),
+        ids.map(String::as_str),
+    );
+    let window_size = window_size(state);
+    let foot = [to_do, in_progress, done]
+        .map(|body| gpui::point(body.center().x, px(window_size.1 - 30.)));
+    for theme in THEMES {
+        let (over_done, [over_own, escaped, dropped]) =
+            capture_then(Arc::new(AppAssets), state, theme, |cx, window| {
+                let held = Some(gpui::MouseButton::Left);
+                dispatch(cx, window, pressed_move(to_do.center(), held));
+                let over_own = pixels_at(&draw(cx, window), foot, window_size);
+                cx.update_window(window, |_, window, app| {
+                    window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), app);
+                })
+                .unwrap();
+                let escaped = pixels_at(&draw(cx, window), foot, window_size);
+                dispatch(cx, window, release(to_do.center()));
+                let past = lifted.center() + gpui::point(px(12.), px(12.));
+                for event in [
+                    press(lifted.center()),
+                    pressed_move(past, held),
+                    pressed_move(done.center(), held),
+                    release(done.center()),
+                ] {
+                    draw(cx, window);
+                    dispatch(cx, window, event);
+                }
+                let dropped = pixels_at(&draw(cx, window), foot, window_size);
+                [over_own, escaped, dropped]
+            });
+        let over_done = pixels_at(&over_done, foot, window_size);
+        let ground = escaped[0];
+        let name = theme.0;
+        assert_eq!([over_done[0], over_done[1]], [ground; 2], "{name}");
+        assert_ne!(over_done[2], ground, "no tint on Done in the {name} theme");
+        assert_eq!([over_own[1], over_own[2]], [ground; 2], "{name}");
+        assert_ne!(
+            over_own[0], ground,
+            "no tint on the own column in the {name} theme"
+        );
+        assert_eq!(escaped, [ground; 3], "{name}");
+        assert_eq!(dropped, [ground; 3], "{name}");
+    }
 }
 
 #[test]
