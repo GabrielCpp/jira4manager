@@ -1094,14 +1094,19 @@ fn a_collapsed_destination_stops_naming_the_moved_row_as_saving_once_confirmed()
     reread.release();
 }
 
-#[test]
-fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() {
+fn ranked_past_the_cap() -> (FakeJira, String, CoreHarness) {
     let (fake, _) = mix_world();
     let _ = cap_issues(&fake, 1_001, Some(16));
     let _ = section_cap(&fake, 1_001, Some(15));
     let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
     in_sprint(&fake, &key, 14);
     let harness = backlog_open(&fake, "CASE");
+    (fake, key, harness)
+}
+
+#[test]
+fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() {
+    let (fake, key, harness) = ranked_past_the_cap();
     open_row(&harness, &key);
     let reread = fake.hold(Call::SprintIssues);
     move_to(&harness, &key, TO_16);
@@ -1126,6 +1131,29 @@ fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() 
     done(&harness, SPRINT);
     harness.settle();
 
+    assert_eq!(past_cap(&harness), []);
+}
+
+#[test]
+fn a_capped_section_stops_naming_a_placed_row_a_later_load_lists_elsewhere() {
+    let (fake, key, harness) = ranked_past_the_cap();
+    move_to(&harness, &key, TO_16);
+    answered(&harness, &key);
+    assert_eq!(
+        past_cap(&harness),
+        [("Sprint 16".to_owned(), vec![key.clone()])]
+    );
+    in_sprint(&fake, &key, 14);
+
+    harness.send(Intent::Refresh);
+    harness.settle();
+
+    assert!(
+        drawn_section(&harness, "Sprint 14")
+            .rows
+            .iter()
+            .any(|row| row.key == key)
+    );
     assert_eq!(past_cap(&harness), []);
 }
 

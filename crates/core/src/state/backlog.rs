@@ -357,7 +357,7 @@ impl Section {
         self.list.set_saved(key, patch);
     }
 
-    pub(super) fn held(&self, key: &str) -> Option<&IssueRow> {
+    fn held(&self, key: &str) -> Option<&IssueRow> {
         self.list.rows().iter().find(|row| row.key == key)
     }
 }

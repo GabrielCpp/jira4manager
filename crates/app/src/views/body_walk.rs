@@ -266,7 +266,12 @@ impl Bodies {
         {
             let back = [opener.control, backlog::row_id(&opener.key)];
             if !back.iter().any(|id| a11y::focus(id, window, cx)) {
-                window.focus(homes[1], cx);
+                match backlog::past_cap_header(shown, &opener.key) {
+                    Some(header) => {
+                        self.land(main, header.to_owned(), FOCUS_TRIES, window, cx);
+                    }
+                    None => window.focus(homes[1], cx),
+                }
             }
             cx.notify();
             return;

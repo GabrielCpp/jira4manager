@@ -374,6 +374,7 @@ impl BoardMemory {
     pub fn past_cap<'a>(
         &'a self,
         board: u64,
+        result: &'a BacklogResult,
         section: &'a Section,
     ) -> impl Iterator<Item = &'a str> {
         self.placed
@@ -382,7 +383,7 @@ impl BoardMemory {
                 placed.board == board
                     && placed.to == section.key
                     && section.capped
-                    && section.held(&placed.key).is_none()
+                    && result.listed(&placed.key).is_none()
             })
             .map(|placed| placed.key.as_str())
     }
@@ -528,6 +529,7 @@ mod tests {
     use jira_api::IssueType;
 
     use super::*;
+    use crate::state::backlog::BacklogLists;
     use crate::state::card_move::Phase;
     use crate::test_rows::{row_with, status};
 
@@ -994,8 +996,21 @@ mod tests {
             ..placed("A-2", SectionKey::Backlog, 4)
         });
         let section = Section::new(SectionKey::Backlog, None, IssueList::default(), true);
+        let result = BacklogResult {
+            line: BoardLine {
+                id: 1,
+                name: String::new(),
+                kind: BoardKind::Scrum,
+            },
+            active: None,
+            reads: ProjectReads::default(),
+            lists: BacklogLists::Sections(vec![section.clone()]),
+        };
 
-        assert_eq!(memory.past_cap(1, &section).collect::<Vec<_>>(), ["A-1"]);
+        assert_eq!(
+            memory.past_cap(1, &result, &section).collect::<Vec<_>>(),
+            ["A-1"]
+        );
     }
 
     #[test]

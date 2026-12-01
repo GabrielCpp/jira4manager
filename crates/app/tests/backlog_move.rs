@@ -843,6 +843,20 @@ fn a_menu_closed_on_a_confirmed_row_the_reread_drops_leaves_focus_to_its_header(
 }
 
 #[gpui::test]
+fn a_menu_open_on_a_row_the_reread_drops_closes_onto_its_header(cx: &mut TestAppContext) {
+    for by_key in [true, false] {
+        let (fake, key) = past_the_cap();
+        let mut ui = opened(cx, &fake);
+        let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+        let _ = open_menu_from(&mut ui, &key, by_key);
+
+        dropped_to_its_destination_header(&mut ui, reread, &key);
+        assert!(!menu_open(&mut ui), "{by_key}");
+        drop(ui);
+    }
+}
+
+#[gpui::test]
 fn focus_on_a_row_a_pane_pick_placed_past_the_cap_goes_to_its_header(cx: &mut TestAppContext) {
     let (fake, key) = past_the_cap();
     let field = screen_field(&fake, &key, "Sprint");

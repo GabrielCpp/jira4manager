@@ -493,7 +493,9 @@ impl AppModel {
                                     !collapsed.is_some_and(|held| held.contains(&section.key));
                                 let past_cap = memory
                                     .into_iter()
-                                    .flat_map(|memory| memory.past_cap(board, section))
+                                    .flat_map(|memory| {
+                                        memory.past_cap(board, &kept.result, section)
+                                    })
                                     .filter(|key| !self.backlog_moves.contains(*key))
                                     .map(str::to_owned)
                                     .collect();
