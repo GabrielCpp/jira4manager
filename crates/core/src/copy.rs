@@ -168,7 +168,6 @@ pub const EMPTY_PARAGRAPH: &str = "Empty";
 pub const NO_OTHER_STATUS: &str = "No other status is available.";
 pub const COULD_NOT_REACH: &str = "could not reach Jira";
 pub const DROP_ISSUES_HERE: &str = "Drop issues here";
-pub const CARD_SAVING: &str = "saving";
 
 #[must_use]
 pub fn edit_label(name: &str) -> String {

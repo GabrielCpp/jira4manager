@@ -701,15 +701,17 @@ impl AppModel {
             .map(|priority| priority.name.clone());
         let assignee = assignee_of(&shown);
         let label = fields.labels.first().cloned();
-        let label_text = copy::card_label(&[
+        let mut label_text = copy::card_label(&[
             Some(&shown.key),
             issue_type.as_deref(),
             Some(&fields.summary),
             priority.as_deref(),
             Some(assignee.as_deref().unwrap_or(copy::UNASSIGNED)),
             label.as_deref(),
-            saving.then_some(copy::CARD_SAVING),
         ]);
+        if saving {
+            label_text = copy::saving_label(&label_text);
+        }
         CardView {
             key: shown.key.clone(),
             summary: fields.summary.clone(),
