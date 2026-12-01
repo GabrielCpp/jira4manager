@@ -29,7 +29,8 @@ use j4m_app::views::option_list::{self, ListActions};
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{
-    accent_color, danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
+    accent_color, danger_text, drop_mark_color, highlight_ring, quiet_text, ring_color,
+    selected_tint, success_text,
 };
 use j4m_core::snapshot::{
     BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
@@ -2251,13 +2252,13 @@ fn the_card_move_marks_lines_and_toasts_meet_the_text_floor_in_both_themes() {
 fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
     type Colour = fn(&gpui::App) -> gpui::Hsla;
     let muted: Colour = |app| app.theme().muted_foreground;
-    let accent: Colour = |_| accent_color();
+    let mark: Colour = drop_mark_color;
     let success: Colour = success_text;
     let danger: Colour = danger_text;
     let saving = format!("{}-saving", row_of(MOVED_ROW));
     for (state, id, color) in [
         ("backlog-row-saving", saving.as_str(), muted),
-        ("backlog-drag-over", "backlog-sprint-15", accent),
+        ("backlog-drag-over", "backlog-sprint-15", mark),
         ("backlog-moved-toast", "message", success),
         ("backlog-move-failed-toast", "message", danger),
     ] {
@@ -2309,8 +2310,15 @@ fn the_backlog_move_menu_marks_and_toasts_meet_the_text_floor_in_both_themes() {
             ("move toast", success_text(app), theme.background),
             ("move failure toast", danger_text(app), theme.background),
         ];
-        let marks = vec![("drop target border", accent_color(), theme.background)];
-        at_least(4.5, text).chain(at_least(3.0, marks)).collect()
+        let marks = vec![
+            ("drop target border", drop_mark_color(app), theme.background),
+            (
+                "drop target border on a selected row",
+                drop_mark_color(app),
+                selected_tint(app),
+            ),
+        ];
+        at_least(4.5, text).chain(at_least(4.5, marks)).collect()
     });
 }
 

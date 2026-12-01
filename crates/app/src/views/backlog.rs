@@ -28,7 +28,7 @@ use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widgets::{Row, accent_bar, chip, drag_preview, header, note, quiet_line, region};
+use crate::widgets::{Row, chip, drag_preview, drop_bar, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -445,7 +445,7 @@ impl Drawing {
                 .flex()
                 .flex_col()
                 .child(drawn)
-                .child(accent_bar())
+                .child(drop_bar(cx))
                 .into_any_element(),
         )
     }

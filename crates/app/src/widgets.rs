@@ -938,6 +938,16 @@ pub fn accent_bar() -> Div {
 }
 
 #[must_use]
+pub fn drop_mark_color(cx: &App) -> Hsla {
+    accent_color().blend(cx.theme().foreground.opacity(0.25))
+}
+
+#[must_use]
+pub fn drop_bar(cx: &App) -> Div {
+    accent_bar().bg(drop_mark_color(cx))
+}
+
+#[must_use]
 pub fn link_text(cx: &App) -> Hsla {
     cx.theme().link
 }
