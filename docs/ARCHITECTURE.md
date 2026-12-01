@@ -205,9 +205,13 @@ When a typed space is removed from the label search, the `Create <text>` row sho
 
 ## Sprint moves
 
-A scrum Backlog row, the selection and the pane's Sprint field start the same move, a run of one issue or more.
+A scrum Backlog row starts a move.
+The selection and the pane's Sprint field start that move too.
+Every move is a run of one issue or more.
 A row has a `Move to` button, the `M` key and a drag when its status category is not `done` and it has a destination.
-A scrum Backlog row also has a checkbox when it is not `done` and has no move in flight, and Shift+click, Ctrl or Cmd+click and `X` select it.
+A scrum Backlog row also has a checkbox when it is not `done` and has no move in flight.
+Its checkbox, Ctrl or Cmd+click and `X` select or deselect it.
+Shift+click selects the rows from the anchor to it.
 `state::selection::Selection` holds the selected keys and the range anchor for one project and board.
 One settle pass after every update drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
 A switch of project or board empties the selection.
@@ -235,29 +239,41 @@ Each open of the picker reads the project's boards and then the active and futur
 A first board that is not `scrum`, or a 400 on the sprint read, reads as no scrum board.
 Typing narrows the rows read and sends nothing.
 `state::sprint_picker` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
-A run takes its keys in drawn order and leaves out those already in the destination.
+A run takes its keys in drawn order.
+It leaves out those already in the destination.
 It sends `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue` with at most `MOVE_LIMIT` (50) keys in `issues`.
-The next call goes only after the one before answered 204, and none goes after a failure.
-A call is never retried, a 429 included, and the 30 s rule applies to each.
+The next call goes only after the one before answered 204.
+No call goes after a failure.
+A call is never retried, a 429 included.
+The 30 s rule applies to each call.
 An issue with a move in flight starts no other one.
-`AppModel::backlog_moves` holds each issue in flight, `AppModel::move_runs` holds the runs, and the kept lists stay as Jira last answered.
-The snapshot draws the moving rows last in their destination, in drawn order, with the saving mark, and counts them there.
+`AppModel::backlog_moves` holds each issue in flight.
+`AppModel::move_runs` holds the runs.
+The kept lists stay as Jira last answered.
+The snapshot draws the moving rows last in their destination, in drawn order.
+Each of them carries the saving mark.
+The destination counts them.
 The move writes the board its project shows: the open load's board, else the one `listed_board` answers.
 Only the 204 of the last call confirms a run.
-`BoardMemory::place` then moves each row in the kept Backlog, adds or removes the card of the kept Board and records the placement.
+`BoardMemory::place` then moves each row in the kept Backlog.
+It adds or removes the card of the kept Board.
+It records the placement.
 `Cmd::RereadSections` reads the source and destination lists of the run again, once, for Jira's rank order.
 A re-read that fails changes nothing, apart from a 401.
 Every landed board, backlog or section read gets the later placements and then the saves confirmed since it was asked.
 A capped section names the rows a move placed there that no list holds, and focus on such a row goes to that header.
 A confirmed run of one shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s.
 A run of more shows `Moved <n> issues to <sprint>` or `Moved <n> issues to the backlog` for 2.6 s.
-Every other answer returns the whole run, the issues of accepted calls included, and reads nothing.
+Every other answer returns the whole run, accepted calls included.
+A returning run reads nothing.
 The failure puts back a row that a read placed in the destination.
 The row goes after the nearest former neighbour above it that its section still lists.
 Without one, it goes before the nearest such neighbour below it.
 Without either, it goes last.
 The failure toast reads `1 issue did not move. <KEY> is back in <former>.` or `<n> issues did not move. They are back where they were.` for 4 s.
-A failed run that took the selection selects its issues again, unless the project or board changed meanwhile or the answer was a 401.
+A failed run that took the selection selects its issues again.
+The settle pass then drops each one that can no longer be selected.
+It selects none after a 401 or a switch of project or board.
 A pane pick also reads `<sprint field>,updated` back after its 204, with the property read-back's retries.
 A read-back names the save that asked for it, so a late one changes nothing.
 A read-back that fails keeps the destination and shows the re-read line until the issue is moved or opened again.
