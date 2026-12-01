@@ -737,6 +737,49 @@ fn a_row_move_settles_the_open_panes_sprint_with_no_read_back() {
 }
 
 #[test]
+fn a_row_move_ends_a_pane_pick_that_still_waits_for_its_read_back() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[5];
+    open_row(&harness, key);
+    let read_back = fake.hold_on(Call::ReadContent, key);
+    pick(&harness, SPRINT, "Sprint 16");
+    harness.settle();
+    assert!(saving(&harness, SPRINT));
+
+    move_to(&harness, key, BACKLOG);
+    answered(&harness, key);
+
+    let destination = support::property::text("Backlog");
+    assert_eq!(support::property::value(&harness, SPRINT), destination);
+    assert_eq!(named(&harness, SPRINT).control, PropertyControl::Pick);
+    in_sprint(&fake, key, 16);
+    read_back.release();
+    harness.settle();
+    assert_eq!(support::property::value(&harness, SPRINT), destination);
+    assert_eq!(named(&harness, SPRINT).control, PropertyControl::Pick);
+}
+
+#[test]
+fn a_pane_read_that_lands_after_a_row_move_shows_the_destination() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    let read = fake.hold_on(Call::ReadIssue, key);
+    open_row(&harness, key);
+    move_to(&harness, key, TO_15);
+    answered(&harness, key);
+    fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
+
+    read.release();
+    harness.settle();
+
+    assert_eq!(count(&harness, Call::ReadIssue), 1);
+    assert_eq!(
+        support::property::value(&harness, SPRINT),
+        support::property::text("Sprint 15")
+    );
+}
+
+#[test]
 fn a_refused_pane_pick_restores_the_row_with_both_lines() {
     let (fake, mix, harness) = opened();
     let key = &mix.keys[5];
