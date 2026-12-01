@@ -220,7 +220,7 @@ In the filter box, `Esc` leaves the box.
 `Esc` clears the selection only when none of these applies.
 `Move to` and a drag on a selected row move the whole selection.
 The selection bar's `Move to` does the same.
-While a selection exists, `M` opens its menu from an unselected row, a section header or the list.
+While a selection exists, `M` opens its menu from any row, a section header or the list.
 `M` does nothing then from a text input, the pane, the create dialog, an open menu or an open list.
 `M` acts on the focused row only when nothing is selected.
 `state::backlog::shared_destinations` lists each destination that moves at least one selected issue.
