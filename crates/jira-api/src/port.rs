@@ -8,6 +8,7 @@ use crate::model::{
 };
 
 pub const PAGE_SIZE: u32 = 100;
+pub const MOVE_LIMIT: usize = 50;
 
 fn sprint_issue_path(sprint_id: u64) -> String {
     format!("/rest/software/1.0/sprint/{sprint_id}/issue")

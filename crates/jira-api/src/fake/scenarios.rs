@@ -491,6 +491,31 @@ pub fn backlog_cap(fake: &FakeJira, count: usize) -> Vec<String> {
 }
 
 #[must_use]
+pub fn unplanned_cap(fake: &FakeJira, count: usize) -> Vec<String> {
+    let _ = backlog_mix(fake);
+    fake.with_world(|world| world.remove_project_issues("CASE"));
+    cap_issues(fake, count, None)
+}
+
+#[must_use]
+pub fn capped_destination(fake: &FakeJira, count: usize) -> (String, Vec<String>) {
+    let mix = backlog_mix(fake);
+    let moved = mix.keys[6].clone();
+    fake.with_world(|world| {
+        let others = mix
+            .keys
+            .iter()
+            .chain([&mix.working, &mix.subtask, &mix.retired]);
+        for key in others.filter(|key| **key != moved) {
+            world.forget_issue(key);
+        }
+    });
+    let capped = cap_issues(fake, count, Some(15));
+    fake.with_world(|world| world.rank_before(&moved, ""));
+    (moved, capped)
+}
+
+#[must_use]
 pub fn cap_issues(fake: &FakeJira, count: usize, sprint: Option<u32>) -> Vec<String> {
     fake.with_world(|world| world.number_after("CASE", 1000));
     section_cap(fake, count, sprint)

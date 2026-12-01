@@ -167,6 +167,7 @@ struct Refuse {
 
 struct Failure {
     call: Call,
+    target: Option<String>,
     detail: Option<String>,
     error: JiraError,
 }
@@ -210,6 +211,11 @@ impl std::fmt::Debug for FakeJira {
 
 fn matches_target(wanted: Option<&String>, target: &str) -> bool {
     wanted.is_none_or(|w| w == target)
+}
+
+#[must_use]
+pub fn move_target(keys: &[String]) -> String {
+    keys.join(",")
 }
 
 fn refusal_for(status: u16) -> Refusal {
@@ -295,6 +301,16 @@ impl FakeJira {
     pub fn fail_next(&self, call: Call, error: JiraError) {
         self.lock().failures.push(Failure {
             call,
+            target: None,
+            detail: None,
+            error,
+        });
+    }
+
+    pub fn fail_next_on(&self, call: Call, target: &str, error: JiraError) {
+        self.lock().failures.push(Failure {
+            call,
+            target: Some(target.to_owned()),
             detail: None,
             error,
         });
@@ -303,6 +319,7 @@ impl FakeJira {
     pub fn fail_where(&self, call: Call, detail: &str, error: JiraError) {
         self.lock().failures.push(Failure {
             call,
+            target: None,
             detail: Some(detail.to_owned()),
             error,
         });
@@ -420,7 +437,9 @@ impl FakeJira {
                 .filter(|_| failures)
                 .and_then(|c| {
                     state.failures.iter().position(|failure| {
-                        failure.call == c && matches_target(failure.detail.as_ref(), detail)
+                        failure.call == c
+                            && matches_target(failure.target.as_ref(), target)
+                            && matches_target(failure.detail.as_ref(), detail)
                     })
                 })
                 .map(|at| state.failures.remove(at).error);
@@ -793,7 +812,7 @@ impl JiraApi for FakeJira {
         let payload = json!({ "issues": keys });
         self.answered(
             Call::MoveToSprint,
-            &keys.join(","),
+            &move_target(keys),
             &format!("{id} {payload}"),
             None,
             true,
@@ -807,7 +826,7 @@ impl JiraApi for FakeJira {
         let payload = json!({ "issues": keys });
         self.answered(
             Call::MoveToBacklog,
-            &keys.join(","),
+            &move_target(keys),
             &payload.to_string(),
             None,
             true,

@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::jql::{self, Field, JqlError, Order, OrderField, Query};
 use crate::model::Person;
+use crate::port::MOVE_LIMIT;
 use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
@@ -20,7 +21,6 @@ const MISSING_FILTER: &str = "The selected filter is not available to you, perha
 const MISSING_BOARD: &str = "Board does not exist or you do not have permission to see it.";
 const MISSING_SPRINT: &str = "Sprint does not exist or you do not have permission to see it.";
 const TOO_MANY_ISSUES: &str = "Cannot move more than 50 issues at once.";
-const MOVE_LIMIT: usize = 50;
 const BACKLOG_DESTINATION: &str = "backlog";
 const MOVE_LIMITED: &str = "The move was rate limited.";
 const MOVE_FAILED: &str = "The issues could not be moved.";
