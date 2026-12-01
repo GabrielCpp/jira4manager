@@ -7,7 +7,7 @@ use std::time::Duration;
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{
-    BacklogContent, BoardIntent, BoardTab, Indicator, Screen, SectionKey, SectionView, ViewKind,
+    BacklogContent, BoardIntent, BoardTab, Indicator, Screen, SectionKey, ViewKind,
 };
 use j4m_core::test_support::{
     CoreHarness, backlog_failure, backlog_loaded, backlog_of, backlog_open, backlog_sections,
@@ -16,11 +16,12 @@ use j4m_core::test_support::{
     show_board, show_tab, tab_label, tabs_of, toggle_of,
 };
 use jira_api::fake::scenarios::{
-    BacklogMix, BacklogShape, add_issue, backlog_cap, backlog_mix, backlog_shape, cap_issues,
-    empty_backlog, label_issue, set_boards, swap_sprints,
+    BacklogShape, add_issue, backlog_cap, backlog_shape, cap_issues, empty_backlog, label_issue,
+    set_boards, swap_sprints,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::json;
+use support::backlog::{counts, drawn, mix_sections, mix_world};
 use support::property::{done, pick};
 use support::{
     assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, open_row,
@@ -40,41 +41,10 @@ const DONE: &str = "20003";
 const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
 const CAP_LINE_ROWS: usize = 1000;
 
-fn mix_world() -> (FakeJira, BacklogMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = backlog_mix(&fake);
-    (fake, mix)
-}
-
-fn owned(keys: &[&String]) -> Vec<String> {
-    keys.iter().map(|key| (*key).clone()).collect()
-}
-
-fn mix_sections(mix: &BacklogMix) -> Vec<(String, Vec<String>)> {
-    vec![
-        ("Sprint 14".to_owned(), mix.keys[..5].to_vec()),
-        ("Sprint 15".to_owned(), owned(&[&mix.keys[5], &mix.working])),
-        ("Sprint 16".to_owned(), Vec::new()),
-        ("Backlog".to_owned(), vec![mix.keys[6].clone()]),
-    ]
-}
-
-fn drawn(harness: &CoreHarness) -> Vec<(String, Vec<String>)> {
-    section_keys(&backlog_sections(harness))
-}
-
 fn expanded(harness: &CoreHarness) -> Vec<(String, bool)> {
     backlog_sections(harness)
         .into_iter()
         .map(|section| (section.name, section.expanded))
-        .collect()
-}
-
-fn counts(section: &SectionView) -> Vec<&str> {
-    section
-        .counts
-        .iter()
-        .map(|held| held.count.as_str())
         .collect()
 }
 

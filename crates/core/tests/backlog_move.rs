@@ -13,17 +13,17 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_of, backlog_open,
     backlog_sections, backlog_view, board_content, board_loaded, board_open, board_sync,
-    choose_board, column_keys, drawn_columns, drawn_section, empty_line, project_open,
-    section_keys, sections_of, sent_calls, sent_details, show_backlog, show_board, show_tab,
-    tab_label,
+    choose_board, column_keys, drawn_columns, drawn_section, empty_line, project_open, sections_of,
+    sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label,
 };
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
-    BacklogMix, BacklogShape, backlog_mix, backlog_shape, date_sprint, done_future, empty_backlog,
-    fake_year, in_sprint, set_boards, set_status, single_active, utc_noon,
+    BacklogMix, BacklogShape, backlog_shape, date_sprint, done_future, empty_backlog, fake_year,
+    in_sprint, set_boards, set_status, single_active, utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira, Held};
 use serde_json::{Value, json};
+use support::backlog::{counts, drawn, mix_sections, mix_world};
 use support::property::{choose, done, list, list_labels, named, open_field, pick, saving};
 use support::{
     IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
@@ -39,12 +39,6 @@ const BACKLOG: SectionKey = SectionKey::Backlog;
 const DONE: &str = "20003";
 
 type Sections = Vec<(String, Vec<String>)>;
-
-fn mix_world() -> (FakeJira, BacklogMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = backlog_mix(&fake);
-    (fake, mix)
-}
 
 fn opened() -> (FakeJira, BacklogMix, CoreHarness) {
     let (fake, mix) = mix_world();
@@ -107,10 +101,6 @@ fn offered(names: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn drawn(harness: &CoreHarness) -> Sections {
-    section_keys(&backlog_sections(harness))
-}
-
 fn sections(held: [Vec<&String>; 4]) -> Sections {
     ["Sprint 14", "Sprint 15", "Sprint 16", "Backlog"]
         .into_iter()
@@ -123,15 +113,6 @@ fn at<'a>(mix: &'a BacklogMix, held: &[usize]) -> Vec<&'a String> {
     held.iter().map(|&index| &mix.keys[index]).collect()
 }
 
-fn seeded(mix: &BacklogMix) -> Sections {
-    sections([
-        at(mix, &[0, 1, 2, 3, 4]),
-        vec![&mix.keys[5], &mix.working],
-        Vec::new(),
-        at(mix, &[6]),
-    ])
-}
-
 fn row(harness: &CoreHarness, key: &str) -> RowView {
     backlog_sections(harness)
         .into_iter()
@@ -141,12 +122,7 @@ fn row(harness: &CoreHarness, key: &str) -> RowView {
 }
 
 fn tallies(section: &SectionView) -> (String, String) {
-    let counts: Vec<&str> = section
-        .counts
-        .iter()
-        .map(|held| held.count.as_str())
-        .collect();
-    (counts.join(" "), section.count_text.clone())
+    (counts(section).join(" "), section.count_text.clone())
 }
 
 fn tally(harness: &CoreHarness, name: &str) -> (String, String) {
@@ -462,7 +438,7 @@ fn a_refused_move_from_a_sprint_names_that_sprint() {
     answered(&harness, key);
 
     assert_eq!(message_text(&harness), Some(did_not_move(key, "Sprint 15")));
-    assert_eq!(drawn(&harness), seeded(&mix));
+    assert_eq!(drawn(&harness), mix_sections(&mix));
 }
 
 #[test]
@@ -796,7 +772,7 @@ fn a_refused_pane_pick_restores_the_row_with_both_lines() {
     done(&harness, SPRINT);
     harness.settle();
 
-    assert_eq!(drawn(&harness), seeded(&mix));
+    assert_eq!(drawn(&harness), mix_sections(&mix));
     assert_eq!(
         support::property::value(&harness, SPRINT),
         support::property::text("Sprint 15")
@@ -869,7 +845,7 @@ fn a_moved_issue_is_in_its_new_section_after_the_app_starts_again() {
                 Vec::new(),
             ]),
         ),
-        (BACKLOG, seeded(&mix)),
+        (BACKLOG, mix_sections(&mix)),
     ] {
         move_to(&harness, key, to);
         answered(&harness, key);
