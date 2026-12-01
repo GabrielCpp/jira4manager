@@ -29,7 +29,7 @@ use j4m_app::views::option_list::{self, ListActions};
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widgets::{
-    danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
+    accent_color, danger_text, highlight_ring, quiet_text, ring_color, selected_tint, success_text,
 };
 use j4m_core::snapshot::{
     BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
@@ -1745,6 +1745,10 @@ fn each_epic_dialog_state_draws_its_own_screen() {
 }
 
 fn ring_pixel(mode: ThemeMode) -> [f32; 3] {
+    theme_pixel(mode, ring_color)
+}
+
+fn theme_pixel(mode: ThemeMode, color: impl FnOnce(&gpui::App) -> gpui::Hsla) -> [f32; 3] {
     let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
@@ -1752,9 +1756,19 @@ fn ring_pixel(mode: ThemeMode) -> [f32; 3] {
     cx.update(init);
     let rgb = cx.update(|app| {
         Theme::change(mode, None, app);
-        ring_color(app).to_rgb()
+        color(app).to_rgb()
     });
     [rgb.r, rgb.g, rgb.b].map(|channel| (channel * 255.0).round())
+}
+
+fn pixels_of(image: &RgbaImage, area: Bounds<Pixels>, window: f32, color: [f32; 3]) -> usize {
+    let scale = f32::from(u16::try_from(image.width()).unwrap()) / window;
+    let logical = |device: u32| px(f32::from(u16::try_from(device).unwrap()) / scale);
+    image
+        .enumerate_pixels()
+        .filter(|(x, y, _)| area.contains(&gpui::point(logical(*x), logical(*y))))
+        .filter(|(_, _, pixel)| (0..3).all(|at| (f32::from(pixel[at]) - color[at]).abs() <= 6.0))
+        .count()
 }
 
 fn pixels_at(image: &RgbaImage, points: [Point<Pixels>; 3], window: (f32, f32)) -> [Rgba<u8>; 3] {
@@ -2080,6 +2094,33 @@ fn backlog_text_meets_the_contrast_floors_in_both_themes() {
         ];
         at_least(4.5, pairs).collect()
     });
+}
+
+#[test]
+fn the_card_move_draws_its_mark_line_and_toasts_in_the_theme_colours() {
+    type Colour = fn(&gpui::App) -> gpui::Hsla;
+    let muted: Colour = |app| app.theme().muted_foreground;
+    let accent: Colour = |_| accent_color();
+    let danger: Colour = danger_text;
+    for (state, id, color) in [
+        ("board-card-saving", "card-CASE1-1-saving", muted),
+        ("board-card-saving", "card-CASE1-1", accent),
+        ("board-drop-line", "board-column-2-drop", muted),
+        ("board-move-toast", "message", danger),
+        ("board-move-screen-toast", "message", danger),
+    ] {
+        let [area] = places(state, |fake| board_world(fake, state), [id]);
+        for theme in THEMES {
+            let image = capture(state, theme);
+            let wanted = theme_pixel(theme.1, color);
+            let drawn = pixels_of(&image, area, window_size(state).0, wanted);
+            assert!(
+                drawn >= 20,
+                "{id} of {state} has {drawn} pixels of its colour in the {} theme",
+                theme.0
+            );
+        }
+    }
 }
 
 #[test]
