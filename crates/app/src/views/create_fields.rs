@@ -151,6 +151,7 @@ fn picker(
     text: &str,
     detail: Option<&str>,
     open: bool,
+    defaulted: bool,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
@@ -168,7 +169,7 @@ fn picker(
         label = format!("{label}, {detail}");
     }
     let mut value = div().w_full().truncate().text_size(px(12.5));
-    if text.is_empty() {
+    if text.is_empty() || defaulted {
         value = value.text_color(cx.theme().muted_foreground);
     }
     let button = button(&picker_id(&field.id), &label)
@@ -256,8 +257,20 @@ fn control(
         ),
         FieldControl::Epic { key, summary } => Some(locked_epic(&field.id, key, summary)),
         FieldControl::Picker {
-            text, detail, open, ..
-        } => Some(picker(field, text, detail.as_deref(), *open, handle, cx)),
+            text,
+            detail,
+            open,
+            defaulted,
+            ..
+        } => Some(picker(
+            field,
+            text,
+            detail.as_deref(),
+            *open,
+            *defaulted,
+            handle,
+            cx,
+        )),
         FieldControl::Radio(options) => {
             Some(choice_group(field, options, Role::RadioButton, handle))
         }

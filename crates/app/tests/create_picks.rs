@@ -95,7 +95,7 @@ fn a_new_label_is_offered_ticked_kept_and_made_by_the_create(cx: &mut TestAppCon
     ui.press("ctrl-enter");
     let key = created_key(&mut ui);
     assert!(stored_issue(&fake, &key).to_string().contains("j4m-new"));
-    let listed = fake.with_world(|world| world.labels(Some("J4M"))).unwrap();
+    let listed = fake.with_world(|world| world.labels(None, None)).unwrap();
     assert!(listed.body.to_string().contains("j4m-new"), "{listed:?}");
 }
 
@@ -114,18 +114,11 @@ fn a_label_with_a_space_shows_the_note_and_chooses_nothing(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_failed_read_shows_the_error_the_chosen_rows_and_try_again_reads_afresh(
-    cx: &mut TestAppContext,
-) {
+fn a_failed_label_read_shows_the_error_and_try_again_reads_afresh(cx: &mut TestAppContext) {
     let fake = world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     open_as(&mut ui, "Story");
-    let labels = open_list(&mut ui, "Labels");
-    ui.type_text("bug");
-    ui.settle();
-    ui.press("down");
-    ui.press("enter");
-    ui.press("escape");
+    let labels = picker(&mut ui, "Labels");
     fake.refuse_next(Call::Labels, 403);
     ui.click(&labels);
     ui.settle();
@@ -136,11 +129,15 @@ fn a_failed_read_shows_the_error_the_chosen_rows_and_try_again_reads_afresh(
     assert_eq!(ui.node("create-list-error").role, Role::Alert);
     assert!(!ui.label("create-list-error").contains(TOKEN));
     assert_eq!(ui.node("create-list-retry").label, "Try again");
-    assert_eq!(options(&mut ui), ["bug"]);
     assert!(ui.has("create-dialog"));
     ui.click("create-list-retry");
     ui.settle();
     assert!(!ui.has("create-list-error"));
+    ui.type_text("bug");
+    ui.settle();
+    ui.press("down");
+    ui.press("enter");
+    ui.press("escape");
     assert_eq!(ui.label(&labels), "Labels: bug");
 }
 

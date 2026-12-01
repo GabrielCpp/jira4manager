@@ -725,7 +725,7 @@ fn a_field_off_the_screen_has_no_row_and_its_key_does_nothing(cx: &mut TestAppCo
     for field in ["priority", "assignee", "labels", "parent"] {
         none(ui.find(&format!("prop-{field}")));
     }
-    assert_eq!(property_names(&mut ui), ["Status", "Due date"]);
+    assert_eq!(property_names(&mut ui), ["Status", "Reporter", "Due date"]);
     let sent = fake.requests().len();
     let focus = ui.focused_id();
 
@@ -752,6 +752,7 @@ fn the_column_lists_the_leads_then_the_filled_fields_in_screen_order(cx: &mut Te
             "Priority",
             "Assignee",
             "Labels",
+            "Reporter",
             "Due date",
             "Story Points"
         ]

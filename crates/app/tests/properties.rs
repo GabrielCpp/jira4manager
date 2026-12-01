@@ -122,6 +122,7 @@ fn the_column_lists_status_then_the_leading_rows_then_the_filled_fields(cx: &mut
             "Epic: CASE-9 Checkout revamp",
             "Sprint: Backlog",
             "Labels: j4m-edit-screen, j4m-urgent",
+            "Reporter: Ana Ruiz",
             "Reviewer: Ana Ruiz",
             "Story Points: 5",
         ]
@@ -141,7 +142,7 @@ fn the_leading_rows_show_their_empty_texts_and_are_not_counted(cx: &mut TestAppC
     ui.open_issue(&key);
     let labels = property_labels(&mut ui);
     assert_eq!(
-        labels[..6],
+        labels[..7],
         [
             "Status: To Do",
             "Priority: Medium",
@@ -149,10 +150,11 @@ fn the_leading_rows_show_their_empty_texts_and_are_not_counted(cx: &mut TestAppC
             "Epic: None",
             "Sprint: Backlog",
             "Labels: None",
+            "Reporter: Ana Ruiz",
         ]
     );
-    assert_eq!(labels.len(), 6);
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
+    assert_eq!(labels.len(), 7);
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(11));
 }
 
 #[gpui::test]
@@ -161,23 +163,25 @@ fn the_line_counts_reveals_and_hides_the_empty_fields_without_a_request(cx: &mut
     let mut ui = Ui::signed_in_with(cx, &story.fake);
     ui.open_issue(&story.key);
     let before = ui.rig.jira.requests().len();
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(5));
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
     ui.click("empty-fields");
     assert_eq!(ui.label("empty-fields"), copy::HIDE_EMPTY_FIELDS);
     let labels = property_labels(&mut ui);
     assert_eq!(
-        labels[8..],
+        labels[9..],
         [
             "QA engineer: None",
             "Approvers: None",
             "Components: None",
             "Fix versions: None",
             "Due date: None",
+            "Team: None",
+            "Flagged: None",
         ]
     );
     ui.click("empty-fields");
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(5));
-    assert_eq!(property_labels(&mut ui).len(), 8);
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
+    assert_eq!(property_labels(&mut ui).len(), 9);
     assert_eq!(ui.rig.jira.requests().len(), before);
 }
 
@@ -189,6 +193,7 @@ fn a_story_with_every_field_filled_shows_no_empty_fields_line(cx: &mut TestAppCo
     let qa = screen_field(&fake, "CASE-4", "QA engineer");
     let approvers = screen_field(&fake, "CASE-4", "Approvers");
     let criteria_id = screen_field(&fake, "CASE-4", "Acceptance criteria");
+    let flagged = screen_field(&fake, "CASE-4", "Flagged");
     let key = created(
         &fake,
         "CASE",
@@ -203,8 +208,16 @@ fn a_story_with_every_field_filled_shows_no_empty_fields_line(cx: &mut TestAppCo
             "fixVersions": [{"id": "10400"}],
             "duedate": "2026-12-01",
             criteria_id: criteria(),
+            "environment": criteria(),
+            flagged: [{"value": "Impediment"}],
         }),
     );
+    fake.with_world(|world| {
+        world.issue_mut(&key).unwrap().extra.insert(
+            "cf[Team]".to_owned(),
+            json!({"id": "team-1", "name": "Platform"}),
+        );
+    });
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(&key);
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
@@ -263,7 +276,25 @@ fn a_paragraph_field_sits_in_the_main_column_under_the_title(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_screen_with_no_paragraph_field_shows_no_paragraph_heading(cx: &mut TestAppContext) {
-    let mut ui = Ui::signed_in(cx);
+    let fake = FakeJira::mockup_world();
+    fake.with_world(|world| {
+        world.set_issue_screen(
+            "CASE-3",
+            &[
+                "summary!",
+                "issuetype!",
+                "project!",
+                "reporter!",
+                "priority",
+                "assignee",
+                "parent",
+                "cf[Sprint]",
+                "labels",
+                "components",
+            ],
+        );
+    });
+    let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-3");
     ui.click("empty-fields");
     some(property_labels(&mut ui));
@@ -281,7 +312,7 @@ fn an_empty_paragraph_is_hidden_counted_and_shown_as_empty_when_revealed(cx: &mu
     ui.open_issue(&story.key);
     let id = format!("paragraph-{}", story.criteria);
     assert!(!ui.has(&format!("{id}-heading")));
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(6));
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(9));
     ui.click("empty-fields");
     assert_eq!(ui.label(&format!("{id}-heading")), "Acceptance criteria");
     assert_eq!(ui.label(&format!("{id}-empty")), copy::EMPTY_PARAGRAPH);
@@ -360,7 +391,7 @@ fn a_zero_is_a_value_and_is_not_counted_as_empty(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(&story);
     assert_eq!(ui.label(&format!("prop-{points}")), "Story Points: 0");
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(10));
 }
 
 #[gpui::test]
@@ -555,6 +586,9 @@ fn full_screens(ticket: &str) -> (FakeJira, [String; 2]) {
     let manager = json!({"accountId": MANAGER_ID, "displayName": "Ana Ruiz"});
     let named = json!([{"name": "Intake"}]);
     let sprint = json!([{"id": 1, "name": "Sprint 15", "state": "active"}]);
+    let team = json!({"id": "team-1", "name": "Platform"});
+    let flagged = json!([{"value": "Impediment"}]);
+    let environment = criteria();
     let task = stored(
         &fake,
         "Task",
@@ -567,6 +601,9 @@ fn full_screens(ticket: &str) -> (FakeJira, [String; 2]) {
             ("cf[Go-live]", json!("2026-12-31")),
             ("cf[Ticket ref]", json!(ticket)),
             ("cf[Runbook]", json!("https://wiki.example.com/runbooks")),
+            ("cf[Team]", team.clone()),
+            ("cf[Flagged]", flagged.clone()),
+            ("environment", environment.clone()),
         ],
     );
     let story = stored(
@@ -582,6 +619,9 @@ fn full_screens(ticket: &str) -> (FakeJira, [String; 2]) {
             ("fixVersions", named),
             ("duedate", json!("2026-12-01")),
             ("cf[Acceptance criteria]", lines(PARAGRAPH_LINES)),
+            ("cf[Team]", team),
+            ("cf[Flagged]", flagged),
+            ("environment", environment),
         ],
     );
     fake.with_world(|world| {
@@ -617,7 +657,7 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     ui.open_issue(&task);
     ui.await_has(&format!("prop-{ticket_id}"));
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
-    assert_eq!(property_labels(&mut ui).len(), 13);
+    assert_eq!(property_labels(&mut ui).len(), 16);
     assert_eq!(
         ui.label(&format!("prop-{ticket_id}")),
         copy::property_label("Ticket ref", &ticket)
@@ -630,7 +670,7 @@ fn full_screens_with_very_long_values_stay_inside_the_pane(cx: &mut TestAppConte
     ui.open_issue(&story);
     ui.await_has(&format!("paragraph-{criteria_id}-block-0"));
     assert!(!ui.has("empty-fields"), "{:?}", property_labels(&mut ui));
-    assert_eq!(property_labels(&mut ui).len(), 13);
+    assert_eq!(property_labels(&mut ui).len(), 16);
     for at in 0..PARAGRAPH_LINES {
         let line = format!("paragraph-{criteria_id}-block-{at}");
         assert_eq!(ui.label(&line), format!("Line {at}"));
@@ -660,7 +700,7 @@ fn eighty_fields_a_long_value_and_a_long_paragraph_stay_inside_the_pane(cx: &mut
     ui.resize(1280., 800.);
     ui.open_issue(&story);
     ui.await_has("prop-customfield_90079");
-    assert_eq!(property_labels(&mut ui).len(), 13 + 80);
+    assert_eq!(property_labels(&mut ui).len(), 16 + 80);
     assert_eq!(
         ui.label("prop-customfield_90040"),
         copy::property_label("customfield_90040", &long_text)
@@ -792,7 +832,7 @@ fn fields_outside_the_edit_screen_never_show(cx: &mut TestAppContext) {
     let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
     ui.click("empty-fields");
     for label in property_labels(&mut ui) {
-        for hidden in ["Reporter", "Creator", "Created", "Updated"] {
+        for hidden in ["Creator", "Created", "Updated"] {
             assert!(!label.starts_with(hidden), "{label}");
         }
     }
@@ -842,7 +882,7 @@ fn a_reopened_pane_reads_again_and_starts_collapsed(cx: &mut TestAppContext) {
         assert!(!ui.has("issue-pane"));
         ui.open_issue("CASE-3");
         assert_eq!(ui.read_keys(), vec!["CASE-3"; reads]);
-        assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
+        assert_eq!(ui.label("empty-fields"), copy::empty_field_count(10));
     }
 }
 
@@ -853,9 +893,9 @@ fn a_move_while_the_next_read_is_held_shows_no_properties_then_collapsed_rows(
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-1");
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(7));
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(10));
     ui.click("empty-fields");
-    assert_eq!(property_labels(&mut ui).len(), 13);
+    assert_eq!(property_labels(&mut ui).len(), 16);
     let held = fake.hold(Call::ReadIssue);
     ui.press("j");
     assert_eq!(ui.pane_key().as_deref(), Some("CASE-5"));
@@ -869,8 +909,8 @@ fn a_move_while_the_next_read_is_held_shows_no_properties_then_collapsed_rows(
     );
     held.release();
     ui.settle();
-    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(8));
-    assert_eq!(property_labels(&mut ui).len(), 6);
+    assert_eq!(ui.label("empty-fields"), copy::empty_field_count(10));
+    assert_eq!(property_labels(&mut ui).len(), 7);
     none(
         ui.nodes()
             .into_iter()

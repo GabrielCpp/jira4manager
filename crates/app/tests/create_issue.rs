@@ -6,8 +6,11 @@ use gpui::{Role, TestAppContext};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
+use jira_api::fake::world::{MANAGER_ID, MANAGER_NAME};
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{Ui, choose, creates, retry_by_keyboard, screen_reads, type_id};
+use support::{
+    Ui, choose, created_key, creates, retry_by_keyboard, screen_reads, stored_issue, type_id,
+};
 
 mod support;
 
@@ -305,7 +308,7 @@ fn five_second_holds_keep_the_window_live(cx: &mut TestAppContext) {
     assert_eq!(ui.create_description_value(), "");
     assert_eq!(
         ui.focused_id().as_deref(),
-        Some("create-field-customfield_10005-picker")
+        Some("create-field-reporter-picker")
     );
 }
 
@@ -431,8 +434,9 @@ fn the_first_types_screen_draws_with_its_header_and_required_marks(cx: &mut Test
     let ids = field_ids(&mut ui);
     assert_eq!(
         ids.first().map(String::as_str),
-        Some("create-field-customfield_10005")
+        Some("create-field-reporter")
     );
+    assert!(ids.contains(&"create-field-customfield_10005".to_owned()));
     assert!(ids.contains(&"create-field-priority".to_owned()));
     for owned in ["summary", "description", "issuetype", "project"] {
         assert!(
@@ -444,8 +448,43 @@ fn the_first_types_screen_draws_with_its_header_and_required_marks(cx: &mut Test
         ui.label("create-field-customfield_10005"),
         "Severity, required"
     );
+    assert_eq!(ui.label("create-field-reporter"), "Reporter");
+    assert_eq!(ui.node("create-field-reporter").role, Role::ListItem);
     assert_eq!(ui.label("create-field-priority"), "Priority");
     assert_eq!(ui.node("create-field-priority").role, Role::ListItem);
+}
+
+#[gpui::test]
+fn a_reporter_default_reads_set_by_jira_never_blocks_create_and_jira_stores_its_default(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ready_on_task(&mut ui);
+    ui.await_has("create-fields");
+    ui.settle();
+    for mode in THEMES {
+        theme(&mut ui, mode);
+        assert_eq!(
+            ui.label("create-field-reporter-picker"),
+            copy::field_value_label("Reporter", copy::SET_BY_JIRA)
+        );
+        assert_eq!(ui.node("create-field-reporter-picker").role, Role::ComboBox);
+    }
+    assert_eq!(ui.label("create-field-reporter"), "Reporter");
+    assert_eq!(
+        ui.label("create-fields-header"),
+        "Fields on the CASE create screen for a Task"
+    );
+    assert!(!ui.node("create-submit").disabled);
+    ui.type_text("Only a summary");
+    ui.press("ctrl-enter");
+    assert_eq!(creates(&ui), 1);
+    assert!(!ui.has("create-dialog"));
+    let key = created_key(&mut ui);
+    let stored = stored_issue(&fake, &key);
+    assert_eq!(stored["fields"]["reporter"]["accountId"], MANAGER_ID);
+    assert_eq!(stored["fields"]["reporter"]["displayName"], MANAGER_NAME);
 }
 
 #[gpui::test]

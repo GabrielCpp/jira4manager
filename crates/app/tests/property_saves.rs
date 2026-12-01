@@ -408,7 +408,7 @@ fn a_filled_field_leaves_the_revealed_group_on_confirm_and_the_line_counts_down(
     let held = fake.hold_on(Call::EditIssue, KEY);
     let mut ui = opened_issue(cx, &fake, KEY);
     let fields = [reviewer.as_str(), qa.as_str(), points.as_str()];
-    assert_eq!(ui.label(LINE), copy::empty_field_count(2));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(5));
 
     pick_person(&mut ui, &reviewer, "omar", "acc-omar");
 
@@ -418,7 +418,7 @@ fn a_filled_field_leaves_the_revealed_group_on_confirm_and_the_line_counts_down(
         [points.clone(), reviewer.clone(), qa.clone()]
     );
     ui.click(LINE);
-    assert_eq!(ui.label(LINE), copy::empty_field_count(2));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(5));
     assert_eq!(
         shown_fields(&mut ui, &fields),
         [points.clone(), reviewer.clone()]
@@ -427,7 +427,7 @@ fn a_filled_field_leaves_the_revealed_group_on_confirm_and_the_line_counts_down(
     held.release();
     ui.settle();
 
-    assert_eq!(ui.label(LINE), copy::empty_field_count(1));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(4));
     assert_eq!(
         shown_fields(&mut ui, &fields),
         [reviewer.clone(), points.clone()]
@@ -437,7 +437,7 @@ fn a_filled_field_leaves_the_revealed_group_on_confirm_and_the_line_counts_down(
     pick_person(&mut ui, &qa, "omar", "acc-omar");
 
     assert_settled(&mut ui, &qa, "QA engineer: Omar Haddad");
-    assert!(!ui.has(LINE));
+    assert_eq!(ui.label(LINE), copy::HIDE_EMPTY_FIELDS);
     assert_eq!(
         shown_fields(&mut ui, &fields),
         [reviewer.clone(), qa.clone(), points.clone()]
@@ -462,7 +462,7 @@ fn a_cleared_field_goes_back_under_the_line_once_confirmed(cx: &mut TestAppConte
     ui.press("enter");
 
     assert_saving(&mut ui, "duedate", "Due date: None");
-    assert_eq!(ui.label(LINE), copy::empty_field_count(2));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(5));
     assert_eq!(
         shown_fields(&mut ui, &fields),
         [points.clone(), "duedate".to_owned()]
@@ -470,7 +470,7 @@ fn a_cleared_field_goes_back_under_the_line_once_confirmed(cx: &mut TestAppConte
     held.release();
     ui.settle();
 
-    assert_eq!(ui.label(LINE), copy::empty_field_count(3));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(6));
     assert_eq!(shown_fields(&mut ui, &fields), [points.as_str()]);
 
     ui.click(LINE);
@@ -483,7 +483,7 @@ fn a_cleared_field_goes_back_under_the_line_once_confirmed(cx: &mut TestAppConte
         [reviewer.clone(), points.clone(), "duedate".to_owned()]
     );
     ui.click(LINE);
-    assert_eq!(ui.label(LINE), copy::empty_field_count(4));
+    assert_eq!(ui.label(LINE), copy::empty_field_count(7));
     none(shown_fields(&mut ui, &fields));
 }
 

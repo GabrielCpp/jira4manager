@@ -102,10 +102,14 @@ fn a_paragraph_field_draws_rich_content_with_edit_or_add(cx: &mut TestAppContext
 
     ui.open_issue("CASE-3");
     ui.click("empty-fields");
+    assert_eq!(
+        ui.label(&format!("{environment}-empty")),
+        copy::EMPTY_PARAGRAPH
+    );
     none(
         ui.nodes()
             .into_iter()
-            .filter(|node| node.id.starts_with("paragraph-")),
+            .filter(|node| node.id.starts_with("paragraph-") && !node.id.starts_with(&environment)),
     );
 }
 

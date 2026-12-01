@@ -748,26 +748,25 @@ fn a_label_with_a_space_shows_only_the_note_and_reads_and_sends_nothing(cx: &mut
 }
 
 #[gpui::test]
-fn a_deleted_space_brings_the_create_row_back_beside_loading_until_an_exact_answer(
+fn a_deleted_space_narrows_the_labels_locally_and_offers_the_create_row_with_no_read(
     cx: &mut TestAppContext,
 ) {
     let fake = world();
     let mut ui = opened_issue(cx, &fake, KEY);
     open_property(&mut ui, "labels");
+    let before = reads(&ui, Call::Labels);
     ui.type_text("bug ");
     assert!(ui.has("prop-list-spaces"));
-    let held = fake.hold(Call::Labels);
 
     ui.press("backspace");
 
     assert!(!ui.has("prop-list-spaces"));
-    assert_eq!(ui.label("prop-list-loading"), copy::LOADING);
-    assert_eq!(list_labels(&mut ui), ["Create bug"]);
-    held.release();
-    ui.settle();
-
     assert!(!ui.has("prop-list-loading"));
     assert_eq!(list_labels(&mut ui), ["bug"]);
+    ui.type_text("s");
+    assert!(!ui.has("prop-list-loading"));
+    assert_eq!(list_labels(&mut ui), ["Create bugs"]);
+    assert_eq!(reads(&ui, Call::Labels), before);
 }
 
 #[gpui::test]
@@ -897,7 +896,19 @@ fn an_answer_that_arrives_after_the_list_closed_is_dropped(cx: &mut TestAppConte
 #[gpui::test]
 fn each_empty_list_says_what_it_lacks_and_then_no_matches(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.with_world(|world| world.people.clear());
+    fake.with_world(|world| {
+        world.people.clear();
+        world.set_issue_screen(
+            "CASE1-1",
+            &[
+                "summary!",
+                "issuetype!",
+                "project!",
+                "reporter!",
+                "components",
+            ],
+        );
+    });
     let mut ui = Ui::signed_in_with(cx, &fake);
 
     for (project, key, field, rows, empty) in [

@@ -165,6 +165,7 @@ fn the_epic_field_is_locked_where_the_screen_places_parent(cx: &mut TestAppConte
     assert_eq!(
         field_names(&mut ui),
         [
+            "Reporter",
             "Priority",
             "Assignee",
             "Reviewer",
@@ -178,6 +179,9 @@ fn the_epic_field_is_locked_where_the_screen_places_parent(cx: &mut TestAppConte
             "Fix versions",
             "Due date",
             "Acceptance criteria",
+            "Environment",
+            "Team",
+            "Flagged",
         ]
     );
     let label = locked_label(&epics.with_children, CASE_EPIC);

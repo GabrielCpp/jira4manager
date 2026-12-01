@@ -93,7 +93,7 @@ fn the_ranked_rows_stand_under_their_line_with_the_count_on_the_tab(cx: &mut Tes
     let age = ui.bounds(&format!("{low}-age"));
     assert_eq!(ui.label(&format!("{low}-age")), "just now");
     assert!(
-        age.size.height <= ui.bounds(&format!("{low}-priority")).size.height,
+        age.size.height <= ui.bounds(&format!("{low}-summary")).size.height,
         "the age wraps: {age:?}"
     );
     for absent in [

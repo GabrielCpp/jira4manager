@@ -216,6 +216,21 @@ fn issues_visited_project_shows_its_earlier_rows_at_once(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_team_managed_issue_row_draws_no_priority_mark_while_a_company_row_still_does(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::signed_in(cx);
+    assert!(ui.has("issue-CASE-2-priority"));
+    ui.click("project-CASE1");
+    ui.settle();
+    let rows = ui.rows();
+    assert!(rows.contains(&"CASE1-1".to_owned()), "{rows:?}");
+    for key in &rows {
+        assert!(!ui.has(&format!("issue-{key}-priority")), "{key}");
+    }
+}
+
+#[gpui::test]
 fn issues_per_project_states_survive_switches(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     fake.refuse_next_on(Call::Search, "CASE", 500);

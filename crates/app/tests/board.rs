@@ -274,11 +274,11 @@ fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut Te
 
     assert_eq!(
         ui.label(&loose),
-        format!("{}, Task, In no epic, Medium, Unassigned", world.loose)
+        format!("{}, Task, In no epic, Unassigned", world.loose)
     );
     assert_eq!(
         parts_of(&mut ui, &world.loose),
-        ["assignee", "key", "priority", "summary", "type"]
+        ["assignee", "key", "summary", "type"]
     );
     assert_eq!(ui.label(&format!("{loose}-assignee")), "Unassigned");
     assert_eq!(ui.node(&format!("{loose}-assignee")).tooltip, None);
@@ -306,7 +306,7 @@ fn a_long_summary_is_cut_on_the_card_and_whole_in_its_label(cx: &mut TestAppCont
     assert_eq!(long.chars().count(), 255);
     assert_eq!(
         ui.label(&card(&cut)),
-        format!("{cut}, Task, {long}, Medium, Unassigned")
+        format!("{cut}, Task, {long}, Unassigned")
     );
     let drawn = ui.bounds(&format!("card-{cut}-summary"));
     let one_line = ui.bounds(&format!("card-{short}-summary"));

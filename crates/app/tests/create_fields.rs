@@ -67,11 +67,14 @@ fn a_story_draws_a_control_per_kind_and_a_picker_for_each_person_and_reference_r
             "{name}"
         );
     }
-    assert!(
-        !ui.nodes()
-            .iter()
-            .any(|node| node.label == copy::SET_IN_BROWSER)
-    );
+    let team = field_id(&mut ui, "Team");
+    let locked: Vec<String> = ui
+        .nodes()
+        .iter()
+        .filter(|node| node.label == copy::SET_IN_BROWSER)
+        .map(|node| node.id.clone())
+        .collect();
+    assert_eq!(locked, [format!("create-field-{team}-lock")]);
     ui.assert_unique_ids();
 }
 
@@ -93,8 +96,10 @@ fn a_field_of_no_supported_kind_shows_the_lock_and_nothing_else(cx: &mut TestApp
             .iter()
             .filter(|node| node.label == copy::SET_IN_BROWSER)
             .count(),
-        1
+        2
     );
+    let team = field_id(&mut ui, "Team");
+    assert!(ui.has(&format!("create-field-{team}-lock")));
 }
 
 #[gpui::test]
@@ -587,7 +592,7 @@ fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     open_as(&mut ui, "Bug");
     let bug = sweep(&mut ui);
-    assert!(roles(&bug, "-lock") == 1 && roles(&bug, "-picker") >= 1 && roles(&bug, "-input") >= 1);
+    assert!(roles(&bug, "-lock") == 2 && roles(&bug, "-picker") >= 1 && roles(&bug, "-input") >= 1);
 
     ui.press("escape");
     open_as(&mut ui, "Story");
@@ -608,14 +613,20 @@ fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
     ui.click("project-OPS");
     open_as(&mut ui, "Story");
     let ops = sweep(&mut ui);
-    assert!(roles(&ops, "-option-") >= 3 && roles(&ops, "-options") == 1);
+    let groups = |role: Role| {
+        ops.iter()
+            .filter(|(id, found)| id.ends_with("-options") && *found == role)
+            .count()
+    };
+    assert!(roles(&ops, "-option-") >= 3);
+    assert_eq!((groups(Role::RadioGroup), groups(Role::Group)), (1, 1));
     ui.press("escape");
 
     ui.click("project-CASE1");
     open_as(&mut ui, "Bug");
     let portal = sweep(&mut ui);
     assert!(roles(&portal, "-option-") >= 4);
-    open_by_click(&mut ui, "Priority");
+    open_by_click(&mut ui, "Assignee");
     for mode in THEMES {
         theme(&mut ui, mode);
         sweep(&mut ui);

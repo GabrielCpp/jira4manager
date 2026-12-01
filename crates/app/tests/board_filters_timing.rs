@@ -76,6 +76,7 @@ fn assert_a_thousand_redraw_within_the_budget(
     matched: &[String],
     drawn: fn(&mut Ui<'_>) -> Vec<String>,
     [typed_count, ticked_count, full_count]: [&str; 3],
+    (slug, value): (&str, &str),
 ) {
     assert_eq!(count_text(ui), full_count);
 
@@ -85,7 +86,7 @@ fn assert_a_thousand_redraw_within_the_budget(
     assert_eq!(count_text(ui), typed_count);
     ui.click("board-clear-filters");
 
-    let ticking = tick_and_time(ui, "priority", "Medium", [ticked_count, full_count]);
+    let ticking = tick_and_time(ui, slug, value, [ticked_count, full_count]);
 
     assert_within_budget(view, &typing, &ticking);
 }
@@ -113,6 +114,7 @@ fn typing_and_ticking_on_a_thousand_cards_redraw_within_the_budget(cx: &mut Test
             "1,000 of 1,000+ issues",
             "1,000+ issues",
         ],
+        ("priority", "Medium"),
     );
 }
 
@@ -136,6 +138,7 @@ fn typing_and_ticking_on_a_thousand_scrum_rows_redraw_within_the_budget(cx: &mut
             "1,002 of 1,007+ issues",
             "1,007+ issues",
         ],
+        ("priority", "Medium"),
     );
 }
 
@@ -158,5 +161,6 @@ fn typing_and_ticking_on_a_thousand_kanban_rows_redraw_within_the_budget(cx: &mu
             "1,000 of 1,000+ issues",
             "1,000+ issues",
         ],
+        ("status", "Backlog"),
     );
 }

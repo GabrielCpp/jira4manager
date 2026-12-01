@@ -18,14 +18,18 @@ use support::{Ui, field_id, field_input, open_as};
 
 mod support;
 
-const CASE_FIELDS: [&str; 6] = [
+const CASE_FIELDS: [&str; 9] = [
+    "Reporter",
     "Priority",
     "Assignee",
     "Labels",
     "Components",
     "Fix versions",
     "Due date",
+    "Team",
+    "Flagged",
 ];
+const LAST_FIELD: usize = CASE_FIELDS.len() - 1;
 
 fn case_dialog<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     let mut ui = epics_of(cx, fake);
@@ -59,16 +63,32 @@ fn the_dialog_hangs_an_eighth_down_and_shows_every_case_field_in_two_columns(
     assert!(near(card.size.width, px(680.)), "{card:?}");
     assert!(near(card.top(), px(96.)), "{card:?}");
     let cells = cells(&mut ui);
-    for pair in cells.chunks(2) {
+    let environment = field_id(&mut ui, "Environment");
+    let environment = ui.bounds(&format!("create-field-{environment}"));
+    let pairs = [&cells[0..2], &cells[2..4], &cells[4..6], &cells[7..9]];
+    for pair in pairs {
         assert!(near(pair[0].top(), pair[1].top()), "{pair:?}");
         assert!(pair[0].right() < pair[1].left(), "{pair:?}");
         assert!(near(pair[0].size.width, pair[1].size.width), "{pair:?}");
     }
+    let due = cells[6];
+    assert!(near(due.left(), cells[0].left()), "{due:?} {cells:?}");
+    assert!(near(due.size.width, cells[0].size.width), "{due:?}");
+    assert!(environment.top() >= due.bottom(), "{environment:?} {due:?}");
+    assert!(near(environment.left(), cells[0].left()), "{environment:?}");
+    assert!(
+        near(environment.right(), cells[1].right()),
+        "{environment:?} {cells:?}"
+    );
+    assert!(cells[7].top() >= environment.bottom(), "{cells:?}");
     for cell in &cells {
         assert!(cell.size.height <= px(34.), "{cell:?}");
     }
     let submit = ui.bounds("create-submit");
-    assert!(cells[5].bottom() < submit.top(), "{cells:?} {submit:?}");
+    assert!(
+        cells[LAST_FIELD].bottom() < submit.top(),
+        "{cells:?} {submit:?}"
+    );
     assert!(card.bottom() <= px(800.), "{card:?}");
 }
 
@@ -118,7 +138,7 @@ fn the_text_boxes_come_first_and_the_project_line_sits_under_the_fields(cx: &mut
     assert!(description.size.height >= px(108.), "{description:?}");
     let header = ui.bounds("create-fields-header");
     assert!(header.top() >= description.bottom(), "{header:?}");
-    let last = cells(&mut ui)[5];
+    let last = cells(&mut ui)[LAST_FIELD];
     let line = ui.bounds("create-line");
     let cancel = ui.bounds("create-cancel");
     assert!(line.top() >= last.bottom(), "{line:?} {last:?}");
@@ -209,7 +229,7 @@ fn a_failed_create_sits_in_a_box_between_the_fields_and_the_footer(cx: &mut Test
 
     ui.click("create-submit");
 
-    let last = cells(&mut ui)[5];
+    let last = cells(&mut ui)[LAST_FIELD];
     let alert = ui.bounds("create-result");
     let error = ui.bounds("create-error");
     let outcome = ui.bounds("create-outcome");

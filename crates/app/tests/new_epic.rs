@@ -241,16 +241,34 @@ fn each_screen_lists_its_fields_in_order_with_required_marks(cx: &mut TestAppCon
         (
             "CASE",
             &[
+                "Reporter",
                 "Priority",
                 "Assignee",
                 "Labels",
                 "Components",
                 "Fix versions",
                 "Due date",
+                "Environment",
+                "Team",
+                "Flagged",
             ],
         ),
-        ("CASE1", &["Priority", "Assignee", "Labels", "Due date"]),
-        ("EPR", &["Due date, required", "Priority", "Labels"]),
+        (
+            "CASE1",
+            &[
+                "Reporter",
+                "Assignee",
+                "Labels",
+                "Due date",
+                "Environment",
+                "Team",
+                "Flagged",
+            ],
+        ),
+        (
+            "EPR",
+            &["Reporter", "Due date, required", "Priority", "Labels"],
+        ),
     ];
 
     for (project, names) in expected {

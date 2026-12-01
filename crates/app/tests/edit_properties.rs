@@ -4,8 +4,8 @@ use gpui::{ClipboardItem, Role, TestAppContext};
 use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
 use j4m_core::{Intent, copy};
+use jira_api::AllowedValue;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use jira_api::{AllowedValue, EditField, FieldSchema};
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen, without_edit_field};
 use support::{
@@ -25,22 +25,6 @@ const LEADS: [(&str, &str, &str); 4] = [
     ("e", "parent", "Epic"),
     ("l", "labels", "Labels"),
 ];
-
-fn reporter() -> (EditField, Value) {
-    let field = EditField {
-        id: "reporter".to_owned(),
-        name: "Reporter".to_owned(),
-        schema: FieldSchema {
-            system: Some("reporter".to_owned()),
-            kind: Some("user".to_owned()),
-            ..FieldSchema::default()
-        },
-        operations: vec!["set".to_owned()],
-        ..EditField::default()
-    };
-    let held = json!({"accountId": "acc-omar", "displayName": "Omar Haddad"});
-    (field, held)
-}
 
 fn set_stored(fake: &FakeJira, key: &str, field: &str, value: &Value) {
     edit_stored(fake, key, &json!({"fields": {field: value}}));
@@ -250,16 +234,12 @@ fn every_supported_kind_opens_the_control_that_fits_it(cx: &mut TestAppContext) 
 #[gpui::test]
 fn reporter_and_status_offer_no_field_control(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let changes = ScreenChanges {
-        added: vec![reporter()],
-        ..ScreenChanges::default()
-    };
-    let mut ui = signed_in_with_screen(cx, &fake, changes);
+    let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-2");
     reveal_empty_fields(&mut ui);
 
     for (id, label) in [
-        ("reporter", "Reporter: Omar Haddad"),
+        ("reporter", "Reporter: Ana Ruiz"),
         ("status", "Status: In Progress"),
     ] {
         let row = format!("prop-{id}");
@@ -276,6 +256,7 @@ fn reporter_and_status_offer_no_field_control(cx: &mut TestAppContext) {
     }
     assert!(ui.node("pane-status").handler.is_none());
     assert!(ui.has(&value_button("priority")));
+    assert_eq!(ui.writes(), 0);
 }
 
 #[gpui::test]
