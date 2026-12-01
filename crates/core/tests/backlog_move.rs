@@ -1124,3 +1124,53 @@ fn a_stale_sprint_read_back_leaves_a_newer_pane_pick_alone() {
         }
     }
 }
+
+#[test]
+fn the_menu_closes_when_a_refresh_moves_its_row_to_another_section() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    open_menu(&harness, key);
+    fake.with_world(|world| world.sprint_mut(16).unwrap().state = "closed".to_owned());
+    refresh_done(&harness);
+    assert_eq!(
+        items(&harness),
+        offered(&[
+            ("Sprint 14", "active, on the board"),
+            ("Sprint 15", "Nov 30 to Dec 12"),
+        ])
+    );
+    in_sprint(&fake, key, 15);
+    fake.clear_requests();
+
+    refresh_done(&harness);
+
+    assert_eq!(row(&harness, key).move_to, MoveControl::Ready);
+    assert_eq!(menu(&harness), None);
+    intent(&harness, BoardIntent::ChooseMoveHighlight);
+    assert_eq!(moves(&harness), 0);
+}
+
+#[test]
+fn the_menu_closes_when_another_moves_reread_moves_its_row() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[5];
+    let reread = fake.hold_on(Call::SprintIssues, "15");
+    move_to(&harness, &mix.keys[6], TO_15);
+    answered(&harness, &mix.keys[6]);
+    open_menu(&harness, key);
+    assert!(menu(&harness).is_some());
+    fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
+
+    reread.release();
+    harness.settle();
+
+    assert!(
+        drawn_section(&harness, "Backlog")
+            .rows
+            .iter()
+            .any(|row| row.key == *key)
+    );
+    assert_eq!(menu(&harness), None);
+    intent(&harness, BoardIntent::ChooseMoveHighlight);
+    assert_eq!(moves(&harness), 1);
+}

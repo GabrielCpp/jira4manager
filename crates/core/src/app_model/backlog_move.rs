@@ -283,21 +283,22 @@ impl AppModel {
         let menu = self.board.as_ref()?.backlog.menu.as_ref()?;
         let drawn = self
             .drawn_move(&menu.key)
-            .filter(|drawn| !drawn.destinations.is_empty())?;
+            .filter(|drawn| drawn.from == menu.from && !drawn.destinations.is_empty())?;
         Some((menu, drawn))
     }
 
     pub(super) fn open_move_menu(&mut self, key: &str, by_key: bool) {
-        if self
+        let Some(drawn) = self
             .drawn_move(key)
-            .is_none_or(|drawn| drawn.destinations.is_empty())
-        {
+            .filter(|drawn| !drawn.destinations.is_empty())
+        else {
             return;
-        }
+        };
         if let Some(load) = self.board.as_mut() {
             load.picker = None;
             load.backlog.menu = Some(MoveMenu {
                 key: key.to_owned(),
+                from: drawn.from,
                 highlight: 0,
                 by_key,
             });

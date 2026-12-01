@@ -158,6 +158,7 @@ pub struct Moving<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveMenu {
     pub key: String,
+    pub from: SectionKey,
     pub highlight: usize,
     pub by_key: bool,
 }
