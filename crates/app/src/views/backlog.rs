@@ -168,18 +168,14 @@ pub fn control_row(control: &str) -> Option<&str> {
 
 #[must_use]
 pub fn sections(backlog: &BacklogView) -> &[SectionView] {
-    sections_in(&backlog.content)
-}
-
-fn sections_in(content: &BacklogContent) -> &[SectionView] {
-    match content {
+    match &backlog.content {
         BacklogContent::Sections(sections) => sections,
         BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => &[],
     }
 }
 
-fn drawn_row<'a>(content: &'a BacklogContent, key: &str) -> Option<&'a RowView> {
-    sections_in(content)
+fn drawn_row<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a RowView> {
+    sections(backlog)
         .iter()
         .flat_map(|section| &section.rows)
         .find(|row| row.key == key)
@@ -293,7 +289,7 @@ impl BacklogScroll {
     pub fn drag_left_the_backlog(&self, backlog: Option<&BacklogView>) -> bool {
         self.moves.dragged().is_some_and(|key| {
             !backlog
-                .and_then(|backlog| drawn_row(&backlog.content, &key))
+                .and_then(|backlog| drawn_row(backlog, &key))
                 .is_some_and(|row| row.move_to == MoveControl::Ready)
         })
     }
@@ -572,7 +568,7 @@ impl Render for DraggedRow {
 }
 
 fn pointed(
-    content: &BacklogContent,
+    backlog: &BacklogView,
     rows: &ListState,
     dragged: &str,
     at: Point<Pixels>,
@@ -580,23 +576,24 @@ fn pointed(
     if !rows.viewport_bounds().contains(&at) {
         return None;
     }
+    let content = &backlog.content;
     let (_, slot) = slots(content).into_iter().enumerate().find(|(item, _)| {
         rows.bounds_for_item(*item)
             .is_some_and(|item| at.y >= item.top() && at.y < item.bottom())
     })?;
     let under = slot.section_key(content)?;
-    let row = drawn_row(content, dragged)?;
+    let row = drawn_row(backlog, dragged)?;
     row.targets.contains(&under).then_some(under)
 }
 
-fn pointer_mark(content: Rc<BacklogContent>, rows: ListState, moves: Moves) -> impl IntoElement {
+fn pointer_mark(backlog: Rc<BacklogView>, rows: ListState, moves: Moves) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |_, (), window, cx| {
             let found = moves
                 .dragged()
                 .filter(|_| cx.has_active_drag())
-                .and_then(|key| pointed(&content, &rows, &key, window.mouse_position()));
+                .and_then(|key| pointed(&backlog, &rows, &key, window.mouse_position()));
             if moves.over.replace(found) != found {
                 window.defer(cx, |window, _| window.refresh());
             }
@@ -613,14 +610,14 @@ fn drop_zone(
     moves: &Moves,
     handle: &Rc<CoreHandle>,
 ) -> Stateful<Div> {
-    let content = Rc::new(backlog.content.clone());
-    let mark = pointer_mark(Rc::clone(&content), rows.clone(), moves.clone());
+    let backlog = Rc::new(backlog.clone());
+    let mark = pointer_mark(Rc::clone(&backlog), rows.clone(), moves.clone());
     let follow = Rc::clone(&moves.follow);
     let handle = Rc::clone(handle);
     list.child(mark)
         .on_drop(move |dragged: &DraggedRow, window, _| {
             let at = window.mouse_position();
-            let Some(to) = pointed(&content, &rows, &dragged.key, at) else {
+            let Some(to) = pointed(&backlog, &rows, &dragged.key, at) else {
                 return;
             };
             follow.replace(Some(MoveFollow::new(&dragged.key, to)));
