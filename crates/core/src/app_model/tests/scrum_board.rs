@@ -6,7 +6,7 @@ use super::board::{
     loaded, open_card, refresh, retry, show, show_board, sync,
 };
 use super::property_edit::{
-    KEY, SPRINT, answer_read, choose, pane_generation, prop, read_of, text, values,
+    KEY, SPRINT, answer_read, asked_save, choose, pane_generation, prop, read_of, text, values,
 };
 use super::sprint_move::{accepted, held, in_sprint_14, open_sprints, read_back, refused};
 use super::{model, server_error};
@@ -222,10 +222,12 @@ fn a_failed_read_back_follows_the_destination_and_the_last_card_gone_leaves_the_
     choose(&mut model, "15");
     accepted(&mut model);
 
+    let save = asked_save(&model, KEY, SPRINT);
     model.update(Msg::PropertyRead {
         epoch: model.epoch,
         key: KEY.to_owned(),
         field: SPRINT.to_owned(),
+        save,
         result: Err(server_error()),
     });
 

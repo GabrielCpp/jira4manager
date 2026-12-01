@@ -586,12 +586,18 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::ReadProperty { epoch, key, field } => {
+            Cmd::ReadProperty {
+                epoch,
+                key,
+                field,
+                save,
+            } => {
                 let result = self.read_back(&key, &field).await;
                 self.send(Msg::PropertyRead {
                     epoch,
                     key,
                     field,
+                    save,
                     result,
                 });
             }

@@ -31,8 +31,9 @@ pub(super) fn under(row: &IssueRow, parent: Option<ParentRef>) -> IssueRow {
     row
 }
 
-pub(super) fn parent_save(pending: Value) -> PropertySave {
+pub(super) fn parent_save(id: u64, pending: Value) -> PropertySave {
     PropertySave {
+        id,
         name: copy::EPIC_FIELD.to_owned(),
         kind: FieldKind::Parent,
         pending,

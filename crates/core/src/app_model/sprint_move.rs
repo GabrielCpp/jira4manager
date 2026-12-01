@@ -178,6 +178,7 @@ impl AppModel {
         let (key, id) = (pane.key.clone(), picker.field.clone());
         self.close_property_control();
         let save = PropertySave {
+            id: self.next_generation(),
             name: SPRINT_NAME.to_owned(),
             kind: FieldKind::Sprint,
             pending: destination.sprint_value(),

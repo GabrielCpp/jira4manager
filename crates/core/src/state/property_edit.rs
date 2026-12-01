@@ -13,6 +13,7 @@ use crate::snapshot::LineKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertySave {
+    pub id: u64,
     pub name: String,
     pub kind: FieldKind,
     pub pending: Value,

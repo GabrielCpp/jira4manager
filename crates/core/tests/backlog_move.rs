@@ -19,7 +19,7 @@ use j4m_core::test_support::{
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, backlog_mix, backlog_shape, date_sprint, done_future, empty_backlog,
-    fake_year, set_boards, set_status, single_active, utc_noon,
+    fake_year, in_sprint, set_boards, set_status, single_active, utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::{Value, json};
@@ -1068,4 +1068,59 @@ fn a_board_load_asked_before_a_move_lands_the_card_with_a_later_save() {
     assert!(column_keys(&harness, "In Progress").contains(key));
     assert!(!column_keys(&harness, "To Do").contains(key));
     next.release();
+}
+
+#[test]
+fn a_stale_sprint_read_back_leaves_a_newer_pane_pick_alone() {
+    for refused in [true, false] {
+        let (fake, mix, harness) = opened();
+        let key = &mix.keys[5];
+        let shown = |harness: &CoreHarness| support::property::value(harness, SPRINT);
+        let read = support::property::text;
+        open_row(&harness, key);
+        let stale = fake.hold_on(Call::ReadContent, key);
+        pick(&harness, SPRINT, "Sprint 16");
+        harness.settle();
+        move_to(&harness, key, BACKLOG);
+        answered(&harness, key);
+        if refused {
+            fake.refuse_next_on(Call::MoveToSprint, key, 404);
+        }
+        let moving = fake.hold_on(Call::MoveToSprint, key);
+        pick(&harness, SPRINT, "Sprint 14");
+        let fresh = fake.hold_on(Call::ReadContent, key);
+        let newer = if refused {
+            Some(moving)
+        } else {
+            moving.release();
+            harness.settle();
+            None
+        };
+        in_sprint(&fake, key, 16);
+
+        stale.release();
+        harness.settle();
+
+        assert_eq!(count(&harness, Call::ReadContent), 2 - usize::from(refused));
+        assert!(saving(&harness, SPRINT), "{refused}");
+        assert_eq!(shown(&harness), read("Sprint 14"), "{refused}");
+        if let Some(moving) = newer {
+            moving.release();
+            done(&harness, SPRINT);
+            harness.settle();
+
+            assert_eq!(shown(&harness), read("Backlog"));
+            let failures = pane_view(&harness).failures;
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            assert!(failures[0].starts_with("Sprint not saved:"), "{failures:?}");
+        } else {
+            in_sprint(&fake, key, 14);
+            fresh.release();
+            done(&harness, SPRINT);
+            harness.settle();
+
+            assert_eq!(shown(&harness), read("Sprint 14"));
+            assert_eq!(pane_view(&harness).failures, Vec::<String>::new());
+        }
+    }
 }

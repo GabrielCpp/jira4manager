@@ -331,6 +331,7 @@ impl AppModel {
 
     fn begin_property_save(&mut self, key: &str, field: PropertyField, change: Change) -> Vec<Cmd> {
         let save = PropertySave {
+            id: self.next_generation(),
             name: field.name,
             kind: field.kind,
             pending: change.pending,
@@ -429,13 +430,7 @@ impl AppModel {
         }
         let listed = self.row_matches(&at.issue);
         let (save, error) = match self.property_saves.sent(at, result, self.now) {
-            Sent::Confirmed => {
-                return vec![Cmd::ReadProperty {
-                    epoch,
-                    key: at.issue.clone(),
-                    field: at.field.clone(),
-                }];
-            }
+            Sent::Confirmed => return self.read_property(at),
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
@@ -454,17 +449,26 @@ impl AppModel {
     ) -> Vec<Cmd> {
         let listed = self.row_matches(&at.issue);
         match self.property_saves.sent(at, result, self.now) {
-            Sent::Confirmed => vec![Cmd::ReadProperty {
-                epoch: self.epoch,
-                key: at.issue.clone(),
-                field: at.field.clone(),
-            }],
+            Sent::Confirmed => self.read_property(at),
             Sent::Refused(save, error) => {
                 self.save_refused(at, listed, &save.name, &error, LineShown::OnOpenPane);
                 Vec::new()
             }
             Sent::Gone => Vec::new(),
         }
+    }
+
+    fn read_property(&self, at: &SaveKey) -> Vec<Cmd> {
+        self.property_saves
+            .get(at)
+            .map(|save| Cmd::ReadProperty {
+                epoch: self.epoch,
+                key: at.issue.clone(),
+                field: at.field.clone(),
+                save: save.id,
+            })
+            .into_iter()
+            .collect()
     }
 
     fn save_refused(
@@ -484,15 +488,21 @@ impl AppModel {
     pub(super) fn property_read(
         &mut self,
         epoch: u64,
-        key: &str,
-        id: &str,
+        at: &SaveKey,
+        asked: u64,
         result: Result<IssueContent, JiraError>,
     ) -> Vec<Cmd> {
-        if !self.in_main(epoch) {
+        if !self.in_main(epoch)
+            || self
+                .property_saves
+                .get(at)
+                .is_none_or(|save| save.id != asked)
+        {
             return Vec::new();
         }
+        let (key, id) = (at.issue.as_str(), at.field.as_str());
         let listed = self.row_matches(key);
-        let Some(save) = self.property_saves.end(&SaveKey::new(key, id)) else {
+        let Some(save) = self.property_saves.end(at) else {
             return Vec::new();
         };
         let read = result

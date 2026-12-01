@@ -26,7 +26,8 @@ impl AppModel {
             return Vec::new();
         };
         let focus_put = keyboard.then_some(beside);
-        self.start_save(key, PARENT_ID, parent_save(Value::Null));
+        let save = parent_save(self.next_generation(), Value::Null);
+        self.start_save(key, PARENT_ID, save);
         self.parent_moves.insert(
             key.to_owned(),
             ParentMove {

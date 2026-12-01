@@ -231,7 +231,8 @@ impl AppModel {
         let key = row.key.clone();
         let former = row.fields.parent.clone();
         let moved = under(row, Some(target));
-        self.begin_save(&key, PARENT_ID, parent_save(pending));
+        let save = parent_save(self.next_generation(), pending);
+        self.begin_save(&key, PARENT_ID, save);
         self.parent_moves.insert(
             key.clone(),
             ParentMove {

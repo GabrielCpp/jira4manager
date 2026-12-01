@@ -16,6 +16,7 @@ use crate::snapshot::{
     PropertiesView, PropertyControl, PropertyRow, Reading, RowView, Screen, TitleControl,
     ValueStyle,
 };
+use crate::state::content::SaveKey;
 use crate::state::field_value::Pick;
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, people_picks};
 use crate::state::properties::Lead;
@@ -335,16 +336,25 @@ pub(super) fn content_of(key: &str, field: &str, value: Option<Value>) -> IssueC
     }
 }
 
+pub(super) fn asked_save(model: &AppModel, key: &str, field: &str) -> u64 {
+    model
+        .property_saves
+        .get(&SaveKey::new(key, field))
+        .map_or(0, |save| save.id)
+}
+
 pub(super) fn read_back_on(
     model: &mut AppModel,
     key: &str,
     field: &str,
     result: Result<IssueContent, JiraError>,
 ) -> Vec<Cmd> {
+    let save = asked_save(model, key, field);
     model.update(Msg::PropertyRead {
         epoch: model.epoch,
         key: key.to_owned(),
         field: field.to_owned(),
+        save,
         result,
     })
 }

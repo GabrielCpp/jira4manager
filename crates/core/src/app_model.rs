@@ -219,6 +219,7 @@ pub enum Msg {
         epoch: u64,
         key: String,
         field: String,
+        save: u64,
         result: Result<IssueContent, JiraError>,
     },
     IssueMoved {
@@ -753,6 +754,7 @@ pub enum Cmd {
         epoch: u64,
         key: String,
         field: String,
+        save: u64,
     },
     LoadPicks {
         epoch: u64,
@@ -1206,8 +1208,14 @@ impl AppModel {
                 epoch,
                 key,
                 field,
+                save,
                 result,
-            } => self.property_read(epoch, &key, &field, self.token_hidden(result)),
+            } => self.property_read(
+                epoch,
+                &SaveKey::new(&key, &field),
+                save,
+                self.token_hidden(result),
+            ),
             _ => Vec::new(),
         }
     }
