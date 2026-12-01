@@ -162,15 +162,20 @@ fn moves(harness: &CoreHarness) -> usize {
 }
 
 fn answered(harness: &CoreHarness, key: &str) {
-    harness.settle_until(|snapshot| {
+    let unmarked = |snapshot: &Snapshot| {
         backlog_of(snapshot).is_some_and(|view| {
             sections_of(&view.content)
                 .iter()
                 .flat_map(|section| &section.rows)
                 .all(|row| row.key != key || !row.saving)
         })
-    });
+    };
+    harness.settle_until(unmarked);
     harness.settle();
+    assert!(
+        unmarked(&harness.snapshot()),
+        "the move of {key} was not answered"
+    );
 }
 
 fn did_not_move(key: &str, former: &str) -> String {
@@ -357,6 +362,7 @@ fn a_confirmed_move_rereads_its_two_lists_alone_and_settles_in_rank_order() {
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
     let settled = backlog_sections(&harness);
     refresh_done(&harness);
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
     assert_eq!(backlog_sections(&harness), settled);
 }
 
@@ -882,15 +888,15 @@ fn a_refresh_asked_before_the_answer_never_undoes_the_move() {
     move_to(&harness, key, TO_15);
     let held = fake.hold(Call::BoardBacklog);
     harness.send(Intent::Refresh);
-    harness.settle();
+    await_sent(&harness, Call::BoardBacklog, 1);
     let reread = fake.hold_on(Call::SprintIssues, "15");
 
     moving.release();
     answered(&harness, key);
     held.release();
-    harness.settle_until(|_| board_sync(&harness) == Some(Indicator::Updated));
-    harness.settle();
+    settle_refresh(&harness);
 
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
     assert_eq!(
         drawn_section(&harness, "Sprint 15")
             .rows
@@ -914,6 +920,7 @@ fn a_move_writes_its_own_board_alone() {
     set_boards(&fake, "OPS", vec![scrum(9, "OPS board")]);
     let harness = backlog_open(&fake, "OPS");
     let elsewhere = backlog_sections(&harness);
+    assert_ne!(elsewhere, []);
     harness.send(show_tab(BoardTab::Board));
     board_loaded(&harness);
     let elsewhere_board = board_content(&harness);
@@ -923,6 +930,7 @@ fn a_move_writes_its_own_board_alone() {
     backlog_loaded(&harness);
     choose_board_named(&harness, "Other board");
     let other = backlog_sections(&harness);
+    assert_ne!(other, []);
     choose_board_named(&harness, "CASE board");
     let key = &mix.keys[5];
 
