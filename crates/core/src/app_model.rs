@@ -1996,6 +1996,10 @@ impl AppModel {
             let text = copy::epic_screen_fields(key, &offered.status.name, &blocking);
             return self.post(Toast::finish(text, key));
         }
+        self.send_transition(key, offered)
+    }
+
+    fn send_transition(&mut self, key: &str, offered: Offered) -> Vec<Cmd> {
         let change = Change {
             chosen: offered.status,
             fields: offered.fields,

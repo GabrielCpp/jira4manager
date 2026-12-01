@@ -81,21 +81,11 @@ impl AppModel {
             let toast = Toast::board_browse(self.without_token(text), key);
             return self.return_card(key, toast);
         }
-        let change = Change {
-            chosen: target.status.clone(),
-            fields: target.fields.clone(),
-        };
-        let transition_id = target.transition_id.clone();
+        let target = target.clone();
         if let Some(moving) = self.card_moves.get_mut(key) {
             moving.phase = Phase::Writing;
         }
-        self.changes.begin(key, change);
-        self.restart_save(key, STATUS_ID);
-        vec![Cmd::RunTransition {
-            epoch,
-            key: key.to_owned(),
-            transition_id,
-        }]
+        self.send_transition(key, target)
     }
 
     pub(super) fn move_written(&mut self, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
