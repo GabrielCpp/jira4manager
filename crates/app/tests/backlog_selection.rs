@@ -5,13 +5,13 @@ use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
 use jira_api::fake::scenarios::{BacklogMix, unplanned_cap};
 use jira_api::fake::{Call, FakeJira, Held, move_target};
+use support::Ui;
 use support::board::{
-    FILTER, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_that, calls_sent, kanban_world,
-    marked_sections, marks_nothing, menu_open, mix_world, move_button, opened_backlog as opened,
-    row_of, send, signed_in_to_backlog,
+    FILTER, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_that, bar, calls_sent, held_click,
+    kanban_world, marked_sections, marks_nothing, menu_open, mix_world, move_button,
+    opened_backlog as opened, row_of, send, signed_in_to_backlog, ticked,
 };
 use support::epics::{assert_role, focus_is};
-use support::{Ui, none};
 
 mod support;
 
@@ -37,27 +37,6 @@ fn tick_all(ui: &mut Ui<'_>, keys: &[&String]) {
     for key in keys {
         tick(ui, key);
     }
-}
-
-fn held_click(ui: &mut Ui<'_>, id: &str, held: Modifiers) {
-    let at = ui.bounds(id).center();
-    ui.cx.simulate_click(at, held);
-    ui.settle();
-}
-
-fn ticked(ui: &mut Ui<'_>) -> Vec<String> {
-    ui.nodes()
-        .into_iter()
-        .filter(|node| node.role == Role::CheckBox && node.toggled == Some(true))
-        .filter_map(|node| {
-            let key = node.id.strip_prefix("backlog-row-")?;
-            Some(key.strip_suffix("-select")?.to_owned())
-        })
-        .collect()
-}
-
-fn bar(ui: &mut Ui<'_>) -> Option<String> {
-    ui.find(COUNT).map(|node| node.label)
 }
 
 fn held_by(mix: &BacklogMix, at: &[usize]) -> Vec<String> {
@@ -122,16 +101,29 @@ fn a_movable_scrum_row_has_a_named_checkbox_and_a_done_or_saving_row_none(cx: &m
 }
 
 #[gpui::test]
-fn a_kanban_backlog_row_has_no_checkbox(cx: &mut TestAppContext) {
-    let (fake, _) = kanban_world();
+fn a_kanban_backlog_row_has_a_named_checkbox_until_it_is_saving(cx: &mut TestAppContext) {
+    let (fake, rank) = kanban_world();
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
+    let held = fake.hold_on(Call::Transitions, &rank.low);
 
-    let boxes = ui
-        .nodes()
-        .into_iter()
-        .filter(|node| node.role == Role::CheckBox && node.id.starts_with("backlog-row-"));
+    for key in [&rank.low, &rank.highest, &rank.medium] {
+        assert_role(
+            &mut ui,
+            &check(key),
+            Role::CheckBox,
+            &format!("Select {key}"),
+        );
+    }
+    send(
+        &mut ui,
+        BoardIntent::MoveToBoard {
+            key: rank.low.clone(),
+        },
+    );
 
-    none(boxes.map(|node| node.id));
+    assert!(!ui.has(&check(&rank.low)));
+    assert!(ui.has(&check(&rank.highest)));
+    held.release();
 }
 
 #[gpui::test]

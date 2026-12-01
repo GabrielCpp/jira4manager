@@ -23,7 +23,8 @@ use jira_api::{JiraError, MOVE_LIMIT};
 use serde_json::{Value, json};
 use support::backlog::{
     assert_backlog_emptied, drawn, intent, items, menu, mix_sections, mix_world, move_to, moves,
-    offered, opened, row, single_active_after_the_board, tally, text, two_board_world,
+    offered, opened, range, row, single_active_after_the_board, tally, text, toggle,
+    two_board_world,
 };
 use support::property::{done, named, open_field, pick, saving, text as field_text, value};
 use support::{
@@ -39,24 +40,6 @@ const TO_16: SectionKey = SectionKey::Sprint(16);
 const BACKLOG: SectionKey = SectionKey::Backlog;
 const CAP: usize = 1_250;
 const BATCHED: usize = 120;
-
-fn toggle(harness: &CoreHarness, key: &str) {
-    intent(
-        harness,
-        BoardIntent::ToggleSelect {
-            key: key.to_owned(),
-        },
-    );
-}
-
-fn range(harness: &CoreHarness, key: &str) {
-    intent(
-        harness,
-        BoardIntent::RangeSelect {
-            key: key.to_owned(),
-        },
-    );
-}
 
 fn clear(harness: &CoreHarness) {
     intent(harness, BoardIntent::ClearSelection);

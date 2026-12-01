@@ -720,13 +720,50 @@ pub fn card_move_failed(key: &str, error: &JiraError) -> String {
     }
 }
 
-#[must_use]
-pub fn move_unconfirmed(key: &str, error: &JiraError) -> String {
-    let detail = match error {
+fn read_detail(error: &JiraError) -> String {
+    match error {
         JiraError::Unreachable | JiraError::NoSuchHost => ISSUES_NOT_REACHED.to_owned(),
         other => failure_detail(other),
-    };
+    }
+}
+
+#[must_use]
+pub fn move_unconfirmed(key: &str, error: &JiraError) -> String {
+    let detail = read_detail(error);
     format!("The move of {key} could not be confirmed ({detail}).")
+}
+
+#[must_use]
+pub fn board_moved_one(key: &str, column: &str) -> String {
+    format!("{key} moved to {column}")
+}
+
+#[must_use]
+pub fn board_moved_many(count: usize, column: &str) -> String {
+    format!("{} issues moved to {column}", grouped(count))
+}
+
+#[must_use]
+pub fn board_move_unread(key: &str, error: &JiraError) -> String {
+    let detail = read_detail(error);
+    format!("{key} moved in Jira, but the app could not read it back ({detail}).")
+}
+
+#[must_use]
+pub fn board_moves_failed(failed: usize, total: usize, keys: &[&str]) -> String {
+    format!(
+        "{} of {} issues did not move: {}",
+        grouped(failed),
+        grouped(total),
+        keys.join(", ")
+    )
+}
+
+pub const MOVE_TO_BOARD: &str = "Move to board";
+
+#[must_use]
+pub fn move_row_to_board(key: &str) -> String {
+    format!("Move {key} to board")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

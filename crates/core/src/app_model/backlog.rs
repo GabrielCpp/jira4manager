@@ -301,6 +301,15 @@ impl AppModel {
         let held = memory.backlogs.get(&line.id);
         let count = held.and_then(|kept| kept.count.clone());
         let stamps = held.map_or_else(HashMap::new, |kept| kept.carry_newer(&mut result, asked));
+        if let (Some(kept), BacklogLists::Kanban(landed)) = (held, &mut result.lists)
+            && let BacklogLists::Kanban(former) = &kept.result.lists
+        {
+            landed.carry(former, |key| {
+                self.card_moves
+                    .get(key)
+                    .is_some_and(|moving| moving.run.is_some() && moving.board == line.id)
+            });
+        }
         memory.backlogs.insert(
             line.id,
             KeptBacklog {
@@ -565,10 +574,21 @@ impl AppModel {
     fn kanban_row_view(&self, row: &IssueRow) -> RowView {
         let epic = self.card_epic(row).map(|parent| self.chip_for(&parent));
         let shown = self.shown_row(row);
+        let saving = self.saving_in_backlog(&row.key);
+        let checkbox = (!saving).then(|| self.selection.contains(&row.key));
+        let move_to = if saving {
+            MoveControl::Hidden
+        } else if self.can_move_to_board() {
+            MoveControl::Ready
+        } else {
+            MoveControl::Hidden
+        };
         let mut view = RowView {
-            saving: false,
+            saving,
+            move_to,
+            checkbox,
             age: self.age_of(&shown, copy::backlog_age),
-            ..self.row_view_with(&shown, false, epic, None)
+            ..self.row_view_with(&shown, checkbox == Some(true), epic, None)
         };
         view.labels.truncate(1);
         view

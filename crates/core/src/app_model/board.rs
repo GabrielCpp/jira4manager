@@ -100,6 +100,8 @@ impl AppModel {
                 Vec::new()
             }
             BoardIntent::MoveSelection { to } => self.move_selection(to),
+            BoardIntent::MoveToBoard { key } => self.move_to_board(Some(&key)),
+            BoardIntent::MoveSelectionToBoard => self.move_to_board(None),
         }
     }
 

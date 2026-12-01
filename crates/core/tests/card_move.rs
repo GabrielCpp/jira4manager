@@ -20,8 +20,8 @@ use jira_api::fake::world::ScreenKind;
 use jira_api::fake::{Call, FakeJira};
 use jira_api::{FieldError, JiraError};
 use support::{
-    MILLI, assert_token_stays_out, captured_log, count, just_under, message_text, pane_view,
-    pick_status, picker_disabled, token_echoes, type_text,
+    MILLI, assert_token_stays_out, captured_log, count, just_under, message_text, offered,
+    offered_id, pane_view, pick_status, picker_disabled, token_echoes, type_text,
 };
 
 const TO_DO: usize = 0;
@@ -143,26 +143,6 @@ fn assert_returned_with(published: &[Snapshot], key: &str, home: &str, text: &st
 
 fn status_id(fake: &FakeJira, key: &str, status: &str) -> String {
     offered(fake, key, status)["to"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn offered(fake: &FakeJira, key: &str, status: &str) -> serde_json::Value {
-    let body = fake
-        .with_world(|world| world.transitions(key))
-        .map_or_else(|refusal| panic!("{}", refusal.status), |answer| answer.body);
-    body["transitions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|held| held["to"]["name"] == status)
-        .cloned()
-        .unwrap_or_else(|| panic!("no transition to {status}"))
-}
-
-fn offered_id(fake: &FakeJira, key: &str, status: &str) -> String {
-    offered(fake, key, status)["id"]
         .as_str()
         .unwrap()
         .to_owned()

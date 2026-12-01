@@ -3,7 +3,7 @@ use jira_api::{IssueStatus, JiraError, Status, Transition, parse_jira_time};
 use super::{AppModel, Cmd, STATUS_ID};
 use crate::copy;
 use crate::state::board::{BoardKind, BoardResult};
-use crate::state::card_move::{CardMove, Phase};
+use crate::state::card_move::{CardMove, MoveEnd, Phase};
 use crate::state::messages::Toast;
 use crate::state::picker::{first_reachable, options};
 
@@ -11,7 +11,7 @@ impl AppModel {
     pub(super) fn moves_on(&self, board: u64) -> Vec<(&str, &CardMove)> {
         self.card_moves
             .iter()
-            .filter(|(_, moving)| moving.board == board)
+            .filter(|(_, moving)| moving.board == board && moving.run.is_none())
             .map(|(key, moving)| (key.as_str(), moving))
             .collect()
     }
@@ -26,6 +26,7 @@ impl AppModel {
         vec![Cmd::ReadMoveOffer {
             epoch: self.epoch,
             key: key.to_owned(),
+            retry: false,
         }]
     }
 
@@ -46,6 +47,7 @@ impl AppModel {
             to: (*to).clone(),
             phase: Phase::Reading,
             row: held.row(key)?.clone(),
+            run: None,
         })
     }
 
@@ -60,9 +62,7 @@ impl AppModel {
         }
         let transitions = match result {
             Ok(transitions) => transitions,
-            Err(error) => {
-                return self.return_card(key, Toast::board(copy::card_move_failed(key, &error)));
-            }
+            Err(error) => return self.end_card_move(key, MoveEnd::Failed(error)),
         };
         let Some(moving) = self.card_moves.get(key) else {
             return Vec::new();
@@ -70,15 +70,19 @@ impl AppModel {
         let held = self.held_status(key, moving);
         let offered = options(&transitions, &held.id);
         let Some(target) = first_reachable(&offered, &moving.to.status_ids) else {
-            let text = copy::card_cannot_move(key, &held.name, &moving.to.name);
-            let toast = Toast::board(self.without_token(text));
-            return self.return_card(key, toast);
+            let end = MoveEnd::Unreachable {
+                from: held.name,
+                to: moving.to.name.clone(),
+            };
+            return self.end_card_move(key, end);
         };
         let blocking = target.blocking_names();
         if !blocking.is_empty() {
-            let text = copy::card_screen_fields(key, &target.status.name, &blocking);
-            let toast = Toast::board_browse(self.without_token(text), key);
-            return self.return_card(key, toast);
+            let end = MoveEnd::Screen {
+                status: target.status.name.clone(),
+                fields: blocking.into_iter().map(str::to_owned).collect(),
+            };
+            return self.end_card_move(key, end);
         }
         let target = target.clone();
         if let Some(moving) = self.card_moves.get_mut(key) {
@@ -103,13 +107,12 @@ impl AppModel {
         let change = self.changes.end(key);
         let refused = change.as_ref().and_then(|change| {
             let names = change.refused_names(&error)?;
-            Some(copy::card_screen_fields(key, &change.chosen.name, &names))
+            Some(MoveEnd::Screen {
+                status: change.chosen.name.clone(),
+                fields: names.into_iter().map(str::to_owned).collect(),
+            })
         });
-        let toast = match refused {
-            Some(text) => Toast::board_browse(self.without_token(text), key),
-            None => Toast::board(copy::card_move_failed(key, &error)),
-        };
-        let mut cmds = self.return_card(key, toast);
+        let mut cmds = self.end_card_move(key, refused.unwrap_or(MoveEnd::Failed(error)));
         self.settle_left(key);
         cmds.extend(self.reload_offer(key));
         cmds
@@ -124,17 +127,26 @@ impl AppModel {
             return Vec::new();
         }
         self.changes.end(key);
-        self.card_moves.end(key);
+        let moving = self.card_moves.end(key);
         self.settle_left(key);
         let mut cmds = self.reread_epics_after(key, STATUS_ID);
+        let run = moving.as_ref().and_then(|moving| moving.run);
         match result {
             Ok(read) => {
                 let updated = parse_jira_time(&read.fields.updated).unwrap_or(self.now);
+                let column = self.column_kept(moving.as_ref(), &read.fields.status);
                 cmds.extend(self.status_confirmed(key, read.fields.status, updated));
+                if let Some(run) = run {
+                    cmds.extend(self.settle_run(run, key, MoveEnd::Confirmed { column }));
+                }
             }
             Err(error) => {
-                let text = copy::move_unconfirmed(key, &error);
-                cmds.extend(self.post(Toast::board(text)));
+                if let Some(run) = run {
+                    cmds.extend(self.settle_run(run, key, MoveEnd::Unread(error)));
+                } else {
+                    let text = copy::move_unconfirmed(key, &error);
+                    cmds.extend(self.post(Toast::board(text)));
+                }
             }
         }
         cmds.extend(self.reload_offer(key));
@@ -146,21 +158,61 @@ impl AppModel {
     }
 
     fn held_status(&self, key: &str, moving: &CardMove) -> Status {
-        self.board_memories
-            .get(&moving.project)
-            .and_then(|memory| memory.kept.get(&moving.board))
-            .and_then(|result| match result {
-                BoardResult::Cards(cards) => cards.row(key),
-                BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
-            })
-            .unwrap_or(&moving.row)
-            .fields
-            .status
-            .clone()
+        let memory = self.board_memories.get(&moving.project);
+        let listed = if moving.run.is_some() {
+            memory
+                .and_then(|memory| memory.backlogs.get(&moving.board))
+                .and_then(|kept| kept.result.listed_any(key))
+        } else {
+            memory
+                .and_then(|memory| memory.kept.get(&moving.board))
+                .and_then(|result| match result {
+                    BoardResult::Cards(cards) => cards.row(key),
+                    BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
+                })
+        };
+        listed.unwrap_or(&moving.row).fields.status.clone()
     }
 
-    fn return_card(&mut self, key: &str, toast: Toast) -> Vec<Cmd> {
-        self.card_moves.end(key);
+    fn column_kept(&self, moving: Option<&CardMove>, status: &Status) -> String {
+        moving
+            .and_then(|moving| {
+                let memory = self.board_memories.get(&moving.project)?;
+                let configured = memory.configured.get(&moving.board)?;
+                let column = configured.backlog.as_ref()?.column_of(&status.id)?;
+                Some(column.to_owned())
+            })
+            .or_else(|| moving.map(|moving| moving.to.name.clone()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn end_card_move(&mut self, key: &str, end: MoveEnd) -> Vec<Cmd> {
+        let Some(moving) = self.card_moves.end(key) else {
+            return Vec::new();
+        };
+        if let Some(run) = moving.run {
+            return self.settle_run(run, key, end);
+        }
+        let text = match &end {
+            MoveEnd::Unreachable { from, to } => Some(copy::card_cannot_move(key, from, to)),
+            MoveEnd::Screen { status, fields } => {
+                let names: Vec<&str> = fields.iter().map(String::as_str).collect();
+                Some(copy::card_screen_fields(key, status, &names))
+            }
+            MoveEnd::Failed(error) => {
+                return self.post(Toast::board(copy::card_move_failed(key, error)));
+            }
+            MoveEnd::Unread(_) | MoveEnd::Confirmed { .. } => None,
+        };
+        let Some(text) = text else {
+            return Vec::new();
+        };
+        let text = self.without_token(text);
+        let toast = if end.is_screen() {
+            Toast::board_browse(text, key)
+        } else {
+            Toast::board(text)
+        };
         self.post(toast)
     }
 }

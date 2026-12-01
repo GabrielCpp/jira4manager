@@ -309,6 +309,23 @@ impl KanbanList {
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         self.list.set_saved(key, patch);
     }
+
+    pub fn carry(&mut self, former: &KanbanList, saving: impl Fn(&str) -> bool) {
+        let order: Vec<String> = former
+            .list
+            .rows()
+            .iter()
+            .map(|row| row.key.clone())
+            .collect();
+        for row in former.list.rows() {
+            let held = self.list.rows().iter().any(|listed| listed.key == row.key);
+            if held || !saving(&row.key) {
+                continue;
+            }
+            let at = former_place(self.list.rows(), &row.key, &order);
+            self.list.put_at(at, row.clone());
+        }
+    }
 }
 
 impl From<KanbanRows> for KanbanList {
@@ -469,6 +486,22 @@ impl BacklogResult {
     }
 
     #[must_use]
+    pub fn listed_any(&self, key: &str) -> Option<&IssueRow> {
+        match &self.lists {
+            BacklogLists::Sections(_) => self.listed(key),
+            BacklogLists::Kanban(held) => held.list.rows().iter().find(|row| row.key == key),
+        }
+    }
+
+    #[must_use]
+    pub fn loaded_rows(&self) -> Vec<&IssueRow> {
+        match &self.lists {
+            BacklogLists::Sections(sections) => sections.iter().flat_map(Section::rows).collect(),
+            BacklogLists::Kanban(held) => held.rows().collect(),
+        }
+    }
+
+    #[must_use]
     pub fn drawn_order<'a>(
         &'a self,
         moving: &[Moving<'a>],
@@ -476,6 +509,18 @@ impl BacklogResult {
         visible: impl Fn(&IssueRow) -> bool,
         saving: impl Fn(&str) -> bool,
     ) -> Vec<DrawnKey<'a>> {
+        if let BacklogLists::Kanban(held) = &self.lists {
+            return held
+                .rows()
+                .filter(|row| visible(row))
+                .map(|row| DrawnKey {
+                    key: &row.key,
+                    section: SectionKey::Backlog,
+                    drawn: true,
+                    selectable: !saving(&row.key),
+                })
+                .collect();
+        }
         let mut order = Vec::new();
         for section in self.sections() {
             let drawn = !collapsed.is_some_and(|held| held.contains(&section.key));
@@ -699,6 +744,13 @@ mod tests {
 
     use super::*;
     use crate::test_rows::{dated_sprint, row_with, sprint, status};
+
+    fn flags<'a>(order: &[DrawnKey<'a>]) -> Vec<(&'a str, bool, bool)> {
+        order
+            .iter()
+            .map(|held| (held.key, held.drawn, held.selectable))
+            .collect()
+    }
 
     fn row(key: &str, level: Option<i32>, subtask: bool, category: Option<&str>) -> IssueRow {
         let mut row = row_with(key, key, "Status");
@@ -1388,10 +1440,7 @@ mod tests {
             |key| key == "A-1",
         );
 
-        let seen: Vec<(&str, bool, bool)> = order
-            .iter()
-            .map(|held| (held.key, held.drawn, held.selectable))
-            .collect();
+        let seen = flags(&order);
         assert_eq!(
             seen,
             [
@@ -1443,5 +1492,53 @@ mod tests {
         );
 
         assert_eq!(drawn(&held), [vec![], vec!["A-2"], vec!["A-1"]]);
+    }
+
+    fn waiting(keys: &[&str]) -> KanbanList {
+        let mut sink = column(BoardKind::Kanban);
+        sink.take(
+            keys.iter()
+                .map(|key| in_status(key, "1", Some(0)))
+                .collect(),
+            None,
+        );
+        sink.into()
+    }
+
+    #[test]
+    fn a_kanban_backlog_draws_its_rows_in_list_order_and_leaves_a_saving_row_unselectable() {
+        let held = BacklogResult {
+            line: BoardLine {
+                id: 1,
+                name: "board".to_owned(),
+                kind: BoardKind::Kanban,
+            },
+            active: None,
+            lists: BacklogLists::Kanban(waiting(&["A-1", "A-2", "A-3"])),
+            reads: ProjectReads::default(),
+        };
+
+        let order = held.drawn_order(&[], None, |row| row.key != "A-3", |key| key == "A-2");
+
+        let seen = flags(&order);
+        assert_eq!(seen, [("A-1", true, true), ("A-2", true, false)]);
+        assert_eq!(held.loaded_rows().len(), 3);
+        assert_eq!(
+            held.listed_any("A-3").map(|row| row.key.as_str()),
+            Some("A-3")
+        );
+    }
+
+    #[test]
+    fn a_landed_kanban_list_gets_each_saving_row_it_lacks_back_after_its_former_neighbour() {
+        let former = waiting(&["A-1", "A-2", "A-3", "A-4"]);
+        let mut landed = waiting(&["A-1", "A-4"]);
+
+        landed.carry(&former, |key| key == "A-2" || key == "A-3" || key == "B-9");
+
+        assert_eq!(listed(&landed), ["A-1", "A-2", "A-3", "A-4"]);
+        let mut again = waiting(&["A-1", "A-2", "A-4"]);
+        again.carry(&former, |key| key == "A-2");
+        assert_eq!(listed(&again), ["A-1", "A-2", "A-4"]);
     }
 }

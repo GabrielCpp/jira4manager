@@ -140,7 +140,12 @@ fn rows_and_a_chip_open_in_the_pane_and_tab_walks_them_in_rank_order(cx: &mut Te
 
     ui.tab_to("board-tab-backlog");
     let mut walk = bar_stops(&CASE1_TYPES);
-    walk.extend([&first, &second, &chip, &third].map(String::clone));
+    let controls = |row: &String| [format!("{row}-select"), format!("{row}-move")];
+    walk.push(first.clone());
+    walk.extend(controls(&first));
+    walk.push(second.clone());
+    let [second_select, second_move] = controls(&second);
+    walk.extend([second_select, chip.clone(), second_move, third.clone()]);
     let walk: Vec<Option<String>> = walk.into_iter().map(Some).collect();
     assert_eq!(ui.tab_stops(walk.len()), walk);
 

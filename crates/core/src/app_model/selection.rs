@@ -7,7 +7,7 @@ use super::backlog_move::moves_of;
 use super::board_filters::matching;
 use crate::copy;
 use crate::snapshot::{SectionKey, SelectionView};
-use crate::state::backlog::{Destination, DrawnKey, is_done, shared_destinations};
+use crate::state::backlog::{BacklogLists, Destination, DrawnKey, is_done, shared_destinations};
 
 pub(super) struct DrawnSelection {
     pub members: Vec<(String, SectionKey)>,
@@ -25,10 +25,7 @@ impl AppModel {
         let moves = moves_of(&self.backlog_moves, project, board);
         let visible: HashSet<&str> = matching(
             &self.board_filters.filters,
-            result
-                .sections()
-                .iter()
-                .flat_map(|section| section.list.rows()),
+            result.loaded_rows().into_iter(),
         )
         .into_iter()
         .map(|row| row.key.as_str())
@@ -37,11 +34,19 @@ impl AppModel {
             &result.overlay(&moves),
             memory.collapsed.get(&board),
             |row| visible.contains(row.key.as_str()),
-            |key| self.backlog_moves.contains(key),
+            |key| self.saving_in_backlog(key),
         ))
     }
 
-    fn shown_order(&self) -> Option<Vec<DrawnKey<'_>>> {
+    pub(super) fn saving_in_backlog(&self, key: &str) -> bool {
+        self.backlog_moves.contains(key)
+            || self
+                .card_moves
+                .get(key)
+                .is_some_and(|moving| moving.run.is_some())
+    }
+
+    pub(super) fn shown_order(&self) -> Option<Vec<DrawnKey<'_>>> {
         let load = self.scrum_backlog()?;
         let board = self.kept_backlog(load)?.result.line.id;
         self.backlog_order(&load.project, board)
@@ -104,6 +109,18 @@ impl AppModel {
             return None;
         }
         let result = &self.kept_backlog(load)?.result;
+        if let BacklogLists::Kanban(_) = &result.lists {
+            let members = self
+                .shown_order()?
+                .into_iter()
+                .filter(|held| self.selection.contains(held.key))
+                .map(|held| (held.key.to_owned(), held.section))
+                .collect();
+            return Some(DrawnSelection {
+                members,
+                destinations: Vec::new(),
+            });
+        }
         let members: Vec<(String, SectionKey)> = self
             .shown_order()?
             .into_iter()
@@ -123,6 +140,12 @@ impl AppModel {
         })
     }
 
+    pub(super) fn kanban_shown(&self) -> bool {
+        self.scrum_backlog()
+            .and_then(|load| self.kept_backlog(load))
+            .is_some_and(|kept| matches!(kept.result.lists, BacklogLists::Kanban(_)))
+    }
+
     pub(super) fn selection_view(&self) -> Option<SelectionView> {
         let drawn = self.drawn_selection()?;
         let count = self.selection.count();
@@ -135,7 +158,8 @@ impl AppModel {
                 .filter(|held| self.selection.contains(held.key))
                 .map(|held| held.key.to_owned())
                 .collect(),
-            can_move: !drawn.destinations.is_empty(),
+            can_move: !drawn.destinations.is_empty() || self.can_move_to_board(),
+            to_board: self.kanban_shown(),
         })
     }
 }

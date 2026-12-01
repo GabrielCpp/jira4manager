@@ -829,6 +829,7 @@ pub struct SelectionView {
     pub text: String,
     pub keys: Vec<String>,
     pub can_move: bool,
+    pub to_board: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1025,6 +1026,8 @@ pub enum BoardIntent {
     ClearSelection,
     OpenSelectionMenu { by_key: bool },
     MoveSelection { to: SectionKey },
+    MoveToBoard { key: String },
+    MoveSelectionToBoard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -46,7 +46,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 141] = [
+const STATES: [&str; 146] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -188,6 +188,11 @@ const STATES: [&str; 141] = [
     "backlog-selection-drag",
     "backlog-many-moved-toast",
     "backlog-many-failed-toast",
+    "kanban-backlog-selected",
+    "kanban-backlog-row-saving",
+    "kanban-backlog-moved-toast",
+    "kanban-backlog-many-moved-toast",
+    "kanban-backlog-many-failed-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -1267,7 +1272,56 @@ fn move_a_selection(rig: &support::Rig, state: &str) {
     }
 }
 
+const KANBAN_PICKED: [&str; 2] = ["CASE1-51", "CASE1-52"];
+
+fn move_a_kanban_row(rig: &support::Rig, state: &str) -> Option<Held> {
+    let send = |intent: BoardIntent| {
+        rig.handle.send(Intent::Board(intent));
+        rig.quiet();
+    };
+    match state {
+        "kanban-backlog-selected" => {
+            for key in KANBAN_PICKED {
+                send(BoardIntent::ToggleSelect {
+                    key: key.to_owned(),
+                });
+            }
+            None
+        }
+        "kanban-backlog-row-saving" => {
+            let held = rig.hold(Call::RunTransition);
+            send(BoardIntent::MoveToBoard {
+                key: KANBAN_PICKED[0].to_owned(),
+            });
+            Some(held)
+        }
+        "kanban-backlog-moved-toast" => {
+            send(BoardIntent::MoveToBoard {
+                key: KANBAN_PICKED[0].to_owned(),
+            });
+            None
+        }
+        "kanban-backlog-many-moved-toast" | "kanban-backlog-many-failed-toast" => {
+            for key in KANBAN_PICKED {
+                send(BoardIntent::ToggleSelect {
+                    key: key.to_owned(),
+                });
+            }
+            if state.ends_with("failed-toast") {
+                rig.jira.refuse_next(Call::RunTransition, 404);
+                rig.jira.refuse_next(Call::RunTransition, 404);
+            }
+            send(BoardIntent::MoveSelectionToBoard);
+            None
+        }
+        _ => None,
+    }
+}
+
 fn move_a_row(rig: &support::Rig, state: &str) -> Option<Held> {
+    if state.starts_with("kanban-backlog-") {
+        return move_a_kanban_row(rig, state);
+    }
     move_a_selection(rig, state);
     let held = (state == "backlog-row-saving").then(|| rig.hold(Call::MoveToSprint));
     if state == "backlog-move-menu" {

@@ -57,9 +57,9 @@ fn last_whole(ui: &mut Ui<'_>, ids: &[String], body: &str) -> String {
         .unwrap()
 }
 
-fn assert_a_held_click_opens(ui: &mut Ui<'_>, id: &str, key: &str) {
+fn assert_a_held_click_opens(ui: &mut Ui<'_>, id: &str, key: &str, inset: f32) {
     let drawn = ui.bounds(id);
-    let at = point(drawn.left() + px(20.), drawn.center().y);
+    let at = point(drawn.left() + px(inset), drawn.center().y);
     ui.cx
         .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     ui.settle();
@@ -85,7 +85,7 @@ fn a_click_on_the_last_whole_card_or_row_opens_it_where_it_stands(cx: &mut TestA
         let id = last_whole(&mut ui, &ids, "board-column-0");
         let key = id.trim_start_matches("card-").to_owned();
 
-        assert_a_held_click_opens(&mut ui, &id, &key);
+        assert_a_held_click_opens(&mut ui, &id, &key, 20.);
 
         ui.press("escape");
     }
@@ -104,7 +104,7 @@ fn a_click_on_the_last_whole_backlog_row_opens_it_where_it_stands(cx: &mut TestA
         let id = last_whole(&mut ui, &ids, "backlog-rows");
         let key = id.trim_start_matches("backlog-row-").to_owned();
 
-        assert_a_held_click_opens(&mut ui, &id, &key);
+        assert_a_held_click_opens(&mut ui, &id, &key, 200.);
 
         ui.press("escape");
     }
@@ -291,15 +291,20 @@ fn tab_enters_a_scrolled_backlog_at_its_first_row_and_shift_tab_at_its_end(
 
     ui.tab_to("board-count");
     ui.wheel("backlog-rows", 0., -5_000.);
-    ui.press("shift-tab");
-    lands_on(&mut ui, &row_of(&rows[TALL - 1]), "backlog-rows");
-    for key in rows.iter().rev().skip(1) {
+    let stops: Vec<String> = rows
+        .iter()
+        .flat_map(|key| {
+            let row = row_of(key);
+            [row.clone(), format!("{row}-select"), format!("{row}-move")]
+        })
+        .collect();
+    for stop in stops.iter().rev() {
         ui.press("shift-tab");
-        lands_on(&mut ui, &row_of(key), "backlog-rows");
+        lands_on(&mut ui, stop, "backlog-rows");
     }
-    for key in rows.iter().skip(1) {
+    for stop in stops.iter().skip(1) {
         ui.press("tab");
-        lands_on(&mut ui, &row_of(key), "backlog-rows");
+        lands_on(&mut ui, stop, "backlog-rows");
     }
     ui.press("tab");
     assert_eq!(ui.focused_id().as_deref(), Some("board-count"));

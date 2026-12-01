@@ -51,6 +51,24 @@ pub fn intent(harness: &CoreHarness, intent: BoardIntent) {
     harness.send(Intent::Board(intent));
 }
 
+pub fn toggle(harness: &CoreHarness, key: &str) {
+    intent(
+        harness,
+        BoardIntent::ToggleSelect {
+            key: key.to_owned(),
+        },
+    );
+}
+
+pub fn range(harness: &CoreHarness, key: &str) {
+    intent(
+        harness,
+        BoardIntent::RangeSelect {
+            key: key.to_owned(),
+        },
+    );
+}
+
 pub fn move_to(harness: &CoreHarness, key: &str, to: SectionKey) {
     intent(
         harness,

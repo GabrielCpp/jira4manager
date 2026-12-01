@@ -504,8 +504,9 @@ impl Executor {
                 };
                 self.send(Msg::TransitionRan { epoch, key, result });
             }
-            Cmd::ReadMoveOffer { epoch, key } => {
+            Cmd::ReadMoveOffer { epoch, key, retry } => {
                 let result = match self.api() {
+                    Ok(api) if retry => self.race(api.transitions(&key)).await,
                     Ok(api) => self.race(api.move_offer(&key)).await,
                     Err(error) => Err(error),
                 };

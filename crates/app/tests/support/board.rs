@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use gpui::{Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use gpui::{Modifiers, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
 use j4m_core::snapshot::BoardIntent;
@@ -138,6 +138,27 @@ pub fn opened_backlog<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c>
     ui.advance(SIGN_IN_TOAST);
     fake.clear_requests();
     ui
+}
+
+pub fn ticked(ui: &mut Ui<'_>) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.role == Role::CheckBox && node.toggled == Some(true))
+        .filter_map(|node| {
+            let key = node.id.strip_prefix("backlog-row-")?;
+            Some(key.strip_suffix("-select")?.to_owned())
+        })
+        .collect()
+}
+
+pub fn held_click(ui: &mut Ui<'_>, id: &str, held: Modifiers) {
+    let at = ui.bounds(id).center();
+    ui.cx.simulate_click(at, held);
+    ui.settle();
+}
+
+pub fn bar(ui: &mut Ui<'_>) -> Option<String> {
+    ui.find("backlog-selection-count").map(|node| node.label)
 }
 
 pub fn move_button(key: &str) -> String {

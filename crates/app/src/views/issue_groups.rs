@@ -21,6 +21,7 @@ const EPIC_CHIP_MAX: f32 = 240.;
 pub const AGE_WIDTH: f32 = 36.;
 pub const SPELLED_AGE_WIDTH: f32 = 56.;
 const MOVE_WIDTH: f32 = 76.;
+const MOVE_BOARD_WIDTH: f32 = 104.;
 const MOVE_HEIGHT: f32 = 22.;
 const CHECK_WIDTH: f32 = 24.;
 
@@ -45,6 +46,7 @@ pub struct RowControls<'a> {
     pub age_width: f32,
     pub move_to: Option<Intent>,
     pub select: Option<RowSelect>,
+    pub to_board: bool,
 }
 
 #[derive(Clone)]
@@ -311,6 +313,7 @@ fn render_row(
         age_width: AGE_WIDTH,
         move_to: None,
         select: None,
+        to_board: false,
     };
     issue_row(item, controls, compact, handle, cx)
 }
@@ -347,9 +350,10 @@ pub fn issue_row(
     meta = meta.children(leading);
     meta = label_cells(meta, item, &id, controls.press, handle, cx);
     meta = meta.children(trailing);
+    let to_board = controls.to_board;
     let move_to = controls
         .move_to
-        .map(|intent| move_cell(&id, item, intent, handle));
+        .map(|intent| move_cell(&id, item, intent, to_board, handle));
     let base = if selects { base.pl_2() } else { base.pl_8() };
     let mut line = base.pr_2().py_1().child(
         h_flex()
@@ -446,13 +450,29 @@ fn check_cell(row_id: &str, item: &RowView, select: RowSelect, handle: &Rc<CoreH
     cell.child(pressed)
 }
 
-fn move_cell(row_id: &str, item: &RowView, intent: Intent, handle: &Rc<CoreHandle>) -> Div {
-    let cell = div().flex_none().w(px(MOVE_WIDTH));
+fn move_cell(
+    row_id: &str,
+    item: &RowView,
+    intent: Intent,
+    to_board: bool,
+    handle: &Rc<CoreHandle>,
+) -> Div {
+    let width = if to_board {
+        MOVE_BOARD_WIDTH
+    } else {
+        MOVE_WIDTH
+    };
+    let cell = div().flex_none().w(px(width));
     if item.move_to == MoveControl::Hidden {
         return cell;
     }
-    let pressed = button(&format!("{row_id}-move"), &copy::move_to_label(&item.key))
-        .text(copy::MOVE_TO)
+    let (label, text) = if to_board {
+        (copy::move_row_to_board(&item.key), copy::MOVE_TO_BOARD)
+    } else {
+        (copy::move_to_label(&item.key), copy::MOVE_TO)
+    };
+    let pressed = button(&format!("{row_id}-move"), &label)
+        .text(text)
         .height(MOVE_HEIGHT)
         .disabled(item.move_to == MoveControl::Saving)
         .on_click(alone(handle, intent));

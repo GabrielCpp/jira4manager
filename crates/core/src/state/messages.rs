@@ -118,6 +118,14 @@ impl Toast {
     }
 
     #[must_use]
+    pub fn board_confirmed(text: impl Into<String>) -> Self {
+        let mut toast = Self::moved(text);
+        toast.duration = FAILURE_TIME;
+        toast.replaces = true;
+        toast
+    }
+
+    #[must_use]
     pub fn board_browse(text: impl Into<String>, key: &str) -> Self {
         let mut toast = Self::browse(text, key);
         toast.replaces = true;

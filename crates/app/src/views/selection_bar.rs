@@ -22,12 +22,24 @@ pub fn render(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
-    let open = Intent::Board(BoardIntent::OpenSelectionMenu { by_key: false });
-    let move_to = button(MOVE_ID, copy::MOVE_SELECTION_LABEL)
-        .text(copy::MOVE_TO)
-        .height(26.)
-        .disabled(!selection.can_move)
-        .on_click(send(handle, open));
+    let move_to = if selection.to_board {
+        let run = Intent::Board(BoardIntent::MoveSelectionToBoard);
+        selection.can_move.then(|| {
+            button(MOVE_ID, copy::MOVE_TO_BOARD)
+                .text(copy::MOVE_TO_BOARD)
+                .height(26.)
+                .on_click(send(handle, run))
+        })
+    } else {
+        let open = Intent::Board(BoardIntent::OpenSelectionMenu { by_key: false });
+        Some(
+            button(MOVE_ID, copy::MOVE_SELECTION_LABEL)
+                .text(copy::MOVE_TO)
+                .height(26.)
+                .disabled(!selection.can_move)
+                .on_click(send(handle, open)),
+        )
+    };
     let clear = button(CLEAR_ID, copy::CLEAR_LIST)
         .shortcut(copy::ESC_HINT)
         .height(26.)
@@ -50,6 +62,6 @@ pub fn render(
         .border_b_1()
         .border_color(cx.theme().border)
         .child(note(COUNT_ID, Role::Status, &selection.text).font_weight(FontWeight::SEMIBOLD))
-        .child(v_flex().child(move_to).children(anchor))
+        .child(v_flex().children(move_to).children(anchor))
         .child(clear)
 }

@@ -18,6 +18,7 @@ fn kanban(id: u64) -> BoardLine {
 fn column() -> BacklogColumn {
     BacklogColumn {
         status_ids: vec!["1".to_owned()],
+        board: Vec::new(),
     }
 }
 
@@ -129,6 +130,7 @@ fn a_pick_stays_on_backlog_from_scrum_to_scrum_and_to_a_kanban_board_not_known_t
         generation: 1,
         backlog: Some(BacklogColumn {
             status_ids: Vec::new(),
+            board: Vec::new(),
         }),
     };
     let none = Configured {

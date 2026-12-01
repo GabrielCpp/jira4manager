@@ -24,7 +24,7 @@ use crate::state::board::{
     BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
 };
 use crate::state::board_filters::BoardFilters;
-use crate::state::card_move::CardMove;
+use crate::state::card_move::{BoardMoveRun, CardMove};
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -686,6 +686,7 @@ pub enum Cmd {
     ReadMoveOffer {
         epoch: u64,
         key: String,
+        retry: bool,
     },
     ReadStatus {
         epoch: u64,
@@ -969,6 +970,7 @@ pub struct AppModel {
     board_filters: BoardFilters,
     changes: InFlight<Change>,
     card_moves: InFlight<CardMove>,
+    board_runs: HashMap<u64, BoardMoveRun>,
     backlog_moves: InFlight<BacklogMove>,
     move_runs: HashMap<u64, MoveRun>,
     selection: Selection,
@@ -1034,6 +1036,7 @@ impl AppModel {
             board_filters: BoardFilters::default(),
             changes: InFlight::default(),
             card_moves: InFlight::default(),
+            board_runs: HashMap::new(),
             backlog_moves: InFlight::default(),
             move_runs: HashMap::new(),
             selection: Selection::default(),
@@ -1347,6 +1350,7 @@ impl AppModel {
     fn forget_saves(&mut self) {
         self.changes.clear();
         self.card_moves.clear();
+        self.board_runs.clear();
         self.backlog_moves.clear();
         self.move_runs.clear();
         self.title_saves.clear();
@@ -2440,6 +2444,7 @@ mod backlog;
 mod backlog_move;
 mod board;
 mod board_filters;
+mod board_move;
 mod card_move;
 mod content;
 mod create;

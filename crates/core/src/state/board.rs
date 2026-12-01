@@ -68,6 +68,26 @@ pub fn backlog_at(configured: &[BoardColumn]) -> Option<usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BacklogColumn {
     pub status_ids: Vec<String>,
+    pub board: Vec<BoardColumn>,
+}
+
+impl BacklogColumn {
+    #[must_use]
+    pub fn destination(&self) -> Option<&BoardColumn> {
+        self.board.first()
+    }
+
+    #[must_use]
+    pub fn column_of(&self, status_id: &str) -> Option<&str> {
+        let held = |column: &BoardColumn| column.status_ids.iter().any(|id| id == status_id);
+        if self.status_ids.iter().any(|id| id == status_id) {
+            return Some(BACKLOG);
+        }
+        self.board
+            .iter()
+            .find(|column| held(column))
+            .map(|column| column.name.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +101,7 @@ pub fn backlog_column(configured: &[BoardColumn]) -> Option<BacklogColumn> {
     let column = configured.get(backlog_at(configured)?)?;
     Some(BacklogColumn {
         status_ids: column.status_ids.clone(),
+        board: visible_columns(configured),
     })
 }
 
@@ -613,11 +634,44 @@ mod tests {
     }
 
     #[test]
+    fn the_destination_is_the_first_column_after_backlog_and_a_status_is_named_by_its_column() {
+        let configured = vec![
+            BoardColumn::new("Backlog", &["1"]),
+            BoardColumn::new("To Do", &["2", "3"]),
+            BoardColumn::new("Done", &["4"]),
+        ];
+
+        let held = backlog_column(&configured).unwrap();
+
+        assert_eq!(
+            held.destination().map(|column| column.name.as_str()),
+            Some("To Do")
+        );
+        let named: Vec<_> = ["1", "3", "4", "9"]
+            .into_iter()
+            .map(|id| held.column_of(id))
+            .collect();
+        assert_eq!(named, [Some("Backlog"), Some("To Do"), Some("Done"), None]);
+        let alone = backlog_column(&[BoardColumn::new("Backlog", &["1"])]).unwrap();
+        assert_eq!(alone.destination(), None);
+        let moved = backlog_column(&[
+            BoardColumn::new("Selected", &["5"]),
+            BoardColumn::new("Backlog", &["1"]),
+        ])
+        .unwrap();
+        assert_eq!(
+            moved.destination().map(|column| column.name.as_str()),
+            Some("Selected")
+        );
+    }
+
+    #[test]
     fn the_newest_configuration_of_a_board_is_the_one_kept() {
         let answer = |generation, held: bool| Configured {
             generation,
             backlog: held.then(|| BacklogColumn {
                 status_ids: vec!["1".to_owned()],
+                board: Vec::new(),
             }),
         };
         let mut memory = BoardMemory::default();
@@ -1034,6 +1088,7 @@ mod tests {
             to: columns[to].clone(),
             phase: Phase::Reading,
             row: row(key, "1", None),
+            run: None,
         };
         let (there, gone) = (moving(1, "A-2"), moving(1, "A-9"));
 

@@ -12,10 +12,10 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView, CreateView, EditorView,
-    FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens,
-    PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl,
-    ViewKind,
+    BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
+    CreateView, EditorView, FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView,
+    NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen,
+    Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -946,11 +946,22 @@ impl Shell {
         };
         let intent = match keystroke.key.as_str() {
             "x" => focused_row(listed, window).map(|key| BoardIntent::ToggleSelect { key }),
-            "m" if listed.selection.is_some() => self
-                .selection_takes_keys(listed, window)
-                .then_some(BoardIntent::OpenSelectionMenu { by_key: true }),
-            "m" => focused_row(listed, window)
-                .map(|key| BoardIntent::OpenMoveMenu { key, by_key: true }),
+            "m" if listed.selection.is_some() => {
+                let to_board = listed.selection.as_ref().is_some_and(|held| held.to_board);
+                self.selection_takes_keys(listed, window)
+                    .then_some(if to_board {
+                        BoardIntent::MoveSelectionToBoard
+                    } else {
+                        BoardIntent::OpenSelectionMenu { by_key: true }
+                    })
+            }
+            "m" => focused_row(listed, window).map(|key| {
+                if matches!(listed.content, BacklogContent::Kanban(_)) {
+                    BoardIntent::MoveToBoard { key }
+                } else {
+                    BoardIntent::OpenMoveMenu { key, by_key: true }
+                }
+            }),
             _ => None,
         };
         let Some(intent) = intent else {
@@ -1795,9 +1806,8 @@ fn open_intent(opens: &Opens) -> Intent {
 fn focused_row(listed: &BacklogView, window: &Window) -> Option<String> {
     let focused = a11y::focused_id(window)?;
     let key = backlog::control_row(&focused)?;
-    backlog::sections(listed)
-        .iter()
-        .flat_map(|section| &section.rows)
+    backlog::rows(listed)
+        .into_iter()
         .any(|row| row.key == key)
         .then(|| key.to_owned())
 }

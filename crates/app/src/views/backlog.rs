@@ -177,6 +177,17 @@ pub fn sections(backlog: &BacklogView) -> &[SectionView] {
 }
 
 #[must_use]
+pub fn rows(backlog: &BacklogView) -> Vec<&RowView> {
+    match &backlog.content {
+        BacklogContent::Sections(sections) => {
+            sections.iter().flat_map(|section| &section.rows).collect()
+        }
+        BacklogContent::Kanban(held) => held.rows.iter().collect(),
+        BacklogContent::Loading | BacklogContent::Failed(_) => Vec::new(),
+    }
+}
+
+#[must_use]
 pub fn past_cap_header<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a str> {
     sections(backlog)
         .iter()
@@ -185,10 +196,7 @@ pub fn past_cap_header<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a st
 }
 
 fn drawn_row<'a>(backlog: &'a BacklogView, key: &str) -> Option<&'a RowView> {
-    sections(backlog)
-        .iter()
-        .flat_map(|section| &section.rows)
-        .find(|row| row.key == key)
+    rows(backlog).into_iter().find(|row| row.key == key)
 }
 
 pub struct Held {
@@ -547,13 +555,17 @@ impl Drawing {
             press: &self.press,
             order: ChipOrder::EpicFirst,
             age_width,
-            move_to: scrum.then(|| {
+            move_to: Some(if scrum {
                 Intent::Board(BoardIntent::OpenMoveMenu {
                     key: item.key.clone(),
                     by_key: false,
                 })
+            } else {
+                Intent::Board(BoardIntent::MoveToBoard {
+                    key: item.key.clone(),
+                })
             }),
-            select: scrum.then(|| RowSelect {
+            select: Some(RowSelect {
                 toggle: Intent::Board(BoardIntent::ToggleSelect {
                     key: item.key.clone(),
                 }),
@@ -561,9 +573,10 @@ impl Drawing {
                     key: item.key.clone(),
                 }),
             }),
+            to_board: !scrum,
         };
         let mut line = issue_row(item, controls, self.compact, &self.handle, cx).flex_none();
-        if item.move_to == MoveControl::Ready {
+        if scrum && item.move_to == MoveControl::Ready {
             let count = self
                 .shown
                 .selection
