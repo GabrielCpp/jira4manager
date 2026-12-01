@@ -38,7 +38,7 @@ pub const SIGN_OUT_REFUSED: &str =
     "The app could not remove the API token from the keychain. You are still signed in.";
 pub const NO_PROJECT: &str = "There is no project to browse.";
 pub const ISSUES_FAILED: &str = "Issues could not be loaded";
-pub const JIRA_NOT_REACHED: &str = "Jira could not be reached";
+pub const ISSUES_NOT_REACHED: &str = "Jira could not be reached";
 pub const TOKEN_HIDDEN: &str = "[token hidden]";
 pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const SHOW_DONE: &str = "Show done issues";
@@ -327,7 +327,7 @@ pub fn issues_failure_line(error: &JiraError) -> String {
     match (error.status_code(), error.reason()) {
         (Some(code), Some(reason)) => format!("Jira answered with {code} {reason}"),
         (Some(code), None) => format!("Jira answered with {code}"),
-        (None, _) => JIRA_NOT_REACHED.to_string(),
+        (None, _) => ISSUES_NOT_REACHED.to_string(),
     }
 }
 
@@ -502,7 +502,7 @@ pub enum Messages {
 pub fn http_line(error: &JiraError, messages: Messages) -> String {
     let code = match error {
         JiraError::Unreachable | JiraError::NoSuchHost => {
-            return JIRA_NOT_REACHED.to_string();
+            return ISSUES_NOT_REACHED.to_string();
         }
         JiraError::Decode(_) => 200,
         JiraError::Status { code, .. } | JiraError::Plain { code, .. } => *code,
@@ -714,7 +714,7 @@ pub fn card_screen_fields(key: &str, status: &str, names: &[&str]) -> String {
 pub fn card_move_failed(key: &str, error: &JiraError) -> String {
     match error {
         JiraError::Unreachable | JiraError::NoSuchHost => {
-            format!("Could not move {key}: {JIRA_NOT_REACHED}.")
+            format!("Could not move {key}: {ISSUES_NOT_REACHED}.")
         }
         other => format!("Could not move {key} ({}).", failure_detail(other)),
     }
@@ -723,7 +723,7 @@ pub fn card_move_failed(key: &str, error: &JiraError) -> String {
 #[must_use]
 pub fn move_unconfirmed(key: &str, error: &JiraError) -> String {
     let detail = match error {
-        JiraError::Unreachable | JiraError::NoSuchHost => JIRA_NOT_REACHED.to_owned(),
+        JiraError::Unreachable | JiraError::NoSuchHost => ISSUES_NOT_REACHED.to_owned(),
         other => failure_detail(other),
     };
     format!("The move of {key} could not be confirmed ({detail}).")
@@ -1384,7 +1384,7 @@ mod tests {
     }
 
     use super::{
-        JIRA_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
+        ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
         done_banner, epic_age, epic_chip_text, epics_failure_line, http_line, incomplete_banner,
         issue_count, issues_failure_line, left_failure_line, lock_note, not_saved, not_shown,
         not_shown_label, refresh_banner, requires_fields,
@@ -1578,9 +1578,9 @@ mod tests {
             JiraError::NoSuchHost,
             JiraError::Decode("not json".to_string()),
         ] {
-            assert_eq!(issues_failure_line(&error), JIRA_NOT_REACHED);
+            assert_eq!(issues_failure_line(&error), ISSUES_NOT_REACHED);
         }
-        assert_eq!(JIRA_NOT_REACHED, "Jira could not be reached");
+        assert_eq!(ISSUES_NOT_REACHED, "Jira could not be reached");
     }
 
     #[test]
@@ -1650,10 +1650,10 @@ mod tests {
             ),
             (
                 JiraError::Decode("<html></html>".to_string()),
-                JIRA_NOT_REACHED,
+                ISSUES_NOT_REACHED,
             ),
-            (JiraError::Unreachable, JIRA_NOT_REACHED),
-            (JiraError::NoSuchHost, JIRA_NOT_REACHED),
+            (JiraError::Unreachable, ISSUES_NOT_REACHED),
+            (JiraError::NoSuchHost, ISSUES_NOT_REACHED),
         ];
         for (error, line) in cases {
             assert_eq!(epics_failure_line(&error), line, "{error:?}");
@@ -1757,11 +1757,11 @@ mod tests {
     fn the_http_line_says_jira_could_not_be_reached_with_no_code() {
         assert_eq!(
             http_line(&JiraError::Unreachable, Messages::First),
-            JIRA_NOT_REACHED
+            ISSUES_NOT_REACHED
         );
         assert_eq!(
             http_line(&JiraError::NoSuchHost, Messages::All),
-            JIRA_NOT_REACHED
+            ISSUES_NOT_REACHED
         );
     }
 
