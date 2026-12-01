@@ -97,15 +97,15 @@ impl AppModel {
 
     pub(super) fn full_load(&mut self) -> Vec<Cmd> {
         let generation = self.next_generation();
+        let Some(project) = self.board.as_ref().map(|load| load.project.clone()) else {
+            return Vec::new();
+        };
+        let choice = self.board_choices.get(&project).copied();
+        let shown = self.listed_board(&project).cloned();
         let Some(load) = self.board.as_mut() else {
             return Vec::new();
         };
-        let choice = self.board_choices.get(&load.project).copied();
-        let memory = self.board_memories.get(&load.project);
-        let shown = memory
-            .and_then(|memory| memory.list.as_deref())
-            .and_then(|list| chosen(list, choice))
-            .cloned();
+        let memory = self.board_memories.get(&project);
         let kept = memory.is_some_and(|memory| holds_view(memory, shown.as_ref()));
         load.state = if kept {
             BoardState::Shown {
@@ -123,8 +123,12 @@ impl AppModel {
         load.pending_list = None;
         load.sprint = None;
         load.unlisted = false;
-        let project = load.project.clone();
         vec![self.load_board_cmd(project, generation, BoardRead::Full { choice })]
+    }
+
+    pub(super) fn listed_board(&self, project: &str) -> Option<&BoardLine> {
+        let list = self.board_memories.get(project)?.list.as_deref()?;
+        chosen(list, self.board_choices.get(project).copied())
     }
 
     fn load_board_cmd(&self, project: String, generation: u64, read: BoardRead) -> Cmd {

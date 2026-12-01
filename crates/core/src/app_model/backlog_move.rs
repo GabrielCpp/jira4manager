@@ -95,6 +95,7 @@ impl AppModel {
             .as_ref()
             .filter(|load| load.project == project)
             .and_then(|load| load.shown.as_ref())
+            .or_else(|| self.listed_board(project))
             .map(|line| line.id)
             .or_else(|| self.board_choices.get(project).copied())
     }

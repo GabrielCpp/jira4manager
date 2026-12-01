@@ -1174,3 +1174,68 @@ fn the_menu_closes_when_another_moves_reread_moves_its_row() {
     intent(&harness, BoardIntent::ChooseMoveHighlight);
     assert_eq!(moves(&harness), 1);
 }
+
+#[test]
+fn a_pane_pick_from_issues_updates_what_a_single_board_project_keeps() {
+    for (moved, label, destination, on_board) in [
+        (6, "Sprint 14", "Sprint 14", true),
+        (0, "Sprint 16", "Sprint 16", false),
+    ] {
+        let (fake, mix, harness) = opened();
+        let key = &mix.keys[moved];
+        harness.send(Intent::ShowView {
+            view: ViewKind::Issues,
+        });
+        select(&harness, key);
+        harness.settle();
+        let to = if on_board { "14" } else { "16" };
+        let held = fake.hold_on(Call::MoveToSprint, key);
+
+        pick(&harness, SPRINT, label);
+        show_board(&harness);
+        board_loaded(&harness);
+        show_backlog(&harness);
+        backlog_loaded(&harness);
+
+        let rows = drawn_section(&harness, destination).rows;
+        let last = rows.last().unwrap();
+        assert_eq!((last.key.as_str(), last.saving), (key.as_str(), true));
+        harness.send(Intent::ShowView {
+            view: ViewKind::Issues,
+        });
+        fake.clear_requests();
+        held.release();
+        select(&harness, key);
+        done(&harness, SPRINT);
+        harness.settle();
+
+        let reread = if on_board {
+            [Call::BoardBacklog, Call::SprintIssues]
+        } else {
+            [Call::SprintIssues, Call::SprintIssues]
+        };
+        let mut lists: Vec<Call> = sent_calls(&fake)
+            .into_iter()
+            .filter(|call| matches!(call, Call::BoardBacklog | Call::SprintIssues))
+            .collect();
+        lists.sort_by_key(|call| format!("{call:?}"));
+        assert_eq!(lists, reread, "{to}");
+        fake.refuse_next(Call::Boards, 500);
+        show_board(&harness);
+        board_loaded(&harness);
+        let carded = drawn_columns(&harness)
+            .iter()
+            .any(|(_, cards)| cards.contains(key));
+        assert_eq!(carded, on_board, "{to}");
+        fake.refuse_next(Call::Boards, 500);
+        show_backlog(&harness);
+        backlog_loaded(&harness);
+        assert!(backlog_view(&harness).banner.is_some());
+        let held: Vec<(String, Vec<String>)> = drawn(&harness)
+            .into_iter()
+            .filter(|(_, keys)| keys.contains(key))
+            .collect();
+        let names: Vec<&str> = held.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [destination], "{to}");
+    }
+}
