@@ -516,6 +516,19 @@ fn escape_closes_the_innermost_open_thing_before_it_clears(cx: &mut TestAppConte
     ui.press("escape");
     kept(&mut ui);
 
+    ui.focus_node(SPRINT_16);
+    ui.press("c");
+    assert!(ui.has("create-dialog"));
+    ui.press("escape");
+    assert!(!ui.has("create-dialog"));
+    kept(&mut ui);
+
+    ui.tab_to("board-count");
+    assert!(ui.has("board-count-jql"));
+    ui.press("escape");
+    assert!(!ui.has("board-count-jql"));
+    kept(&mut ui);
+
     ui.focus_node(FILTER);
     ui.press("escape");
     kept(&mut ui);

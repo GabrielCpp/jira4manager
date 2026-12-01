@@ -211,7 +211,9 @@ A scrum Backlog row also has a checkbox when it is not `done` and has no move in
 `state::selection::Selection` holds the selected keys and the range anchor for one project and board.
 One settle pass after every update drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
 A switch of project or board empties the selection.
-`Esc` closes a drag, a menu, a list, the pane or the filter box first, and clears the selection only when none is open.
+`Esc` first stops a drag or closes what is open: a menu, a list, the create dialog, the pane or a focused count tooltip.
+In the filter box, `Esc` leaves the box.
+`Esc` clears the selection only when none of these applies.
 `Move to` and a drag on a selected row move the whole selection.
 The selection bar's `Move to` does the same.
 While a selection exists, `M` opens its menu from an unselected row, a section header or the list.
