@@ -520,6 +520,40 @@ fn a_401_returns_the_app_to_sign_in_with_no_move_toast() {
 }
 
 #[test]
+fn a_reread_refused_with_401_ends_the_session() {
+    let (fake, mix, harness) = opened();
+    fake.refuse_next_on(Call::SprintIssues, "15", 401);
+
+    move_to(&harness, &mix.keys[6], TO_15);
+
+    signed_out_quietly(&harness);
+    assert_eq!(harness.keychain.token(), None);
+}
+
+#[test]
+fn a_reread_that_fails_leaves_the_confirmed_move_as_it_was() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    fake.refuse_next_on(Call::SprintIssues, "15", 500);
+    let reread = fake.hold_on(Call::SprintIssues, "15");
+    move_to(&harness, key, TO_15);
+    answered(&harness, key);
+    let before = backlog_sections(&harness);
+    let toast = Some(format!("{key} moved to Sprint 15"));
+    assert_eq!(message_text(&harness), toast);
+
+    reread.release();
+    harness.settle();
+
+    assert_eq!(count(&harness, Call::SprintIssues), 1);
+    assert_eq!(backlog_sections(&harness), before);
+    assert_eq!(drawn_section(&harness, "Sprint 15").rows[2].key, *key);
+    assert_eq!(message_text(&harness), toast);
+    assert_eq!(backlog_view(&harness).banner, None);
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+}
+
+#[test]
 fn a_done_issue_in_any_sprint_offers_no_move() {
     let (fake, mix) = mix_world();
     done_future(&fake, &mix);
