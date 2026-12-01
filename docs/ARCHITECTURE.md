@@ -206,19 +206,22 @@ When a typed space is removed from the label search, the `Create <text>` row sho
 ## Sprint moves
 
 A scrum Backlog row starts a move.
-The selection and the pane's Sprint field start that move too.
+The selection starts that move too.
+So does the pane's Sprint field.
 Every move is a run of one issue or more.
 A row has a `Move to` button, the `M` key and a drag when its status category is not `done` and it has a destination.
 A scrum Backlog row also has a checkbox when it is not `done` and has no move in flight.
-Its checkbox, Ctrl or Cmd+click and `X` select or deselect it.
+Three gestures select or deselect it: its checkbox, Ctrl or Cmd+click and `X`.
 Shift+click selects the rows from the anchor to it.
 `state::selection::Selection` holds the selected keys and the range anchor for one project and board.
-One settle pass after every update drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
-A switch of project or board empties the selection.
+One settle pass runs after every update.
+It drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
+The selection empties on a switch of project or board.
 `Esc` first stops a drag or closes what is open: a menu, a list, the create dialog, the pane or a focused count tooltip.
 In the filter box, `Esc` leaves the box.
 `Esc` clears the selection only when none of these applies.
-`Move to` and a drag on a selected row move the whole selection.
+A selected row's `Move to` moves the whole selection.
+A drag on that row does too.
 The selection bar's `Move to` does the same.
 While a selection exists, `M` opens its menu from any row, a section header or the list.
 `M` does nothing then from a text input, the pane, the create dialog, an open menu or an open list.
@@ -254,7 +257,7 @@ The snapshot draws the moving rows last in their destination, in drawn order.
 Each of them carries the saving mark.
 The destination counts them.
 The move writes the board its project shows: the open load's board, else the one `listed_board` answers.
-Only the 204 of the last call confirms a run.
+The last call's 204 alone confirms a run.
 `BoardMemory::place` then moves each row in the kept Backlog.
 It adds or removes the card of the kept Board.
 It records the placement.
@@ -271,7 +274,7 @@ The row goes after the nearest former neighbour above it that its section still 
 Without one, it goes before the nearest such neighbour below it.
 Without either, it goes last.
 The failure toast reads `1 issue did not move. <KEY> is back in <former>.` or `<n> issues did not move. They are back where they were.` for 4 s.
-A failed run that took the selection selects its issues again.
+A failed run selects its issues again if it took the selection.
 The settle pass then drops each one that can no longer be selected.
 It selects none after a 401 or a switch of project or board.
 A pane pick also reads `<sprint field>,updated` back after its 204, with the property read-back's retries.
@@ -282,7 +285,7 @@ The reason joins `errorMessages` and then the `errors` values with `; `, and a 4
 A 401 on the board read, the sprint read, the move, the re-read or the read-back ends the session with no toast.
 The pane's Sprint row shows a pick's destination while the pick is in flight.
 That row takes no press while its issue has a move in flight.
-Each moving issue's row and pane carry the saving mark.
+The saving mark shows on each moving issue's row and pane.
 
 ## Toasts
 
