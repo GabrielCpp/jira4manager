@@ -56,14 +56,6 @@ fn mix_rows(mix: &BacklogMix) -> Vec<(String, Vec<String>)> {
     ]
 }
 
-fn rows_of(ui: &mut Ui<'_>, head: &str) -> Vec<String> {
-    section_rows(ui)
-        .into_iter()
-        .find(|(id, _)| id == head)
-        .map(|(_, keys)| keys)
-        .unwrap_or_default()
-}
-
 fn texts(ui: &mut Ui<'_>, ids: &[String]) -> Vec<String> {
     ids.iter().map(|id| ui.label(id)).collect()
 }
@@ -260,7 +252,7 @@ fn the_backlog_draws_each_sprint_then_the_backlog_in_jiras_rank(cx: &mut TestApp
         none(ui.find(&row_of(key)));
     }
     assert_eq!(
-        rows_of(&mut ui, SPRINT_14).first(),
+        ui.row_in(SPRINT_14).first(),
         Some(&mix.keys[0]),
         "the low priority row stays first"
     );
@@ -538,13 +530,13 @@ fn a_row_label_is_a_button_that_ticks_its_label_and_opens_nothing(cx: &mut TestA
 fn a_header_collapses_and_expands_by_click_enter_and_space(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
-    let open = rows_of(&mut ui, SPRINT_15);
+    let open = ui.row_in(SPRINT_15);
     assert_eq!(collapsed_state(&mut ui, SPRINT_15), Some(true));
 
     ui.pointer_click_id(SPRINT_15);
 
     assert_eq!(collapsed_state(&mut ui, SPRINT_15), Some(false));
-    none(rows_of(&mut ui, SPRINT_15));
+    none(ui.row_in(SPRINT_15));
     none(ui.find(&row_of(&mix.working)));
     assert_eq!(section_heads(&mut ui), ALL_HEADS);
     assert_eq!(
@@ -555,11 +547,11 @@ fn a_header_collapses_and_expands_by_click_enter_and_space(cx: &mut TestAppConte
     ui.tab_to(SPRINT_15);
     ui.activate("enter");
     assert_eq!(collapsed_state(&mut ui, SPRINT_15), Some(true));
-    assert_eq!(rows_of(&mut ui, SPRINT_15), open);
+    assert_eq!(ui.row_in(SPRINT_15), open);
 
     ui.activate("space");
     assert_eq!(collapsed_state(&mut ui, SPRINT_15), Some(false));
-    none(rows_of(&mut ui, SPRINT_15));
+    none(ui.row_in(SPRINT_15));
     focus_is(&mut ui, SPRINT_15);
 }
 
@@ -845,7 +837,7 @@ fn a_revisit_shows_the_kept_sections_then_replaces_them(cx: &mut TestAppContext)
     assert_eq!(ui.label(&format!("{SPRINT_15}-state")), "Active");
     let mut unplanned = mix.keys[..4].to_vec();
     unplanned.push(mix.keys[6].clone());
-    assert_eq!(rows_of(&mut ui, UNPLANNED), unplanned);
+    assert_eq!(ui.row_in(UNPLANNED), unplanned);
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
@@ -881,7 +873,7 @@ fn a_failed_refresh_keeps_the_sections_under_the_message(cx: &mut TestAppContext
     held.release();
     await_backlog(&mut ui);
 
-    none(rows_of(&mut ui, UNPLANNED));
+    none(ui.row_in(UNPLANNED));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
@@ -902,7 +894,7 @@ fn a_collapsed_section_stays_collapsed_across_the_pane_and_the_board_tab(cx: &mu
 
     assert_eq!(collapsed_state(&mut ui, SPRINT_15), Some(false));
     assert_eq!(collapsed_state(&mut ui, SPRINT_14), Some(true));
-    none(rows_of(&mut ui, SPRINT_15));
+    none(ui.row_in(SPRINT_15));
 }
 
 #[gpui::test]
@@ -916,7 +908,7 @@ fn collapsing_and_switching_tabs_answer_while_the_backlog_loads(cx: &mut TestApp
     ui.pointer_click_id(SPRINT_14);
 
     assert_eq!(collapsed_state(&mut ui, SPRINT_14), Some(false));
-    none(rows_of(&mut ui, SPRINT_14));
+    none(ui.row_in(SPRINT_14));
 
     ui.click("board-tab-board");
 
