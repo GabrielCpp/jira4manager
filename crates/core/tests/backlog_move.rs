@@ -22,7 +22,7 @@ use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, backlog_mix, backlog_shape, date_sprint, done_future, empty_backlog,
     fake_year, in_sprint, set_boards, set_status, single_active, utc_noon,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira};
+use jira_api::fake::{BoardDef, Call, FakeJira, Held};
 use serde_json::{Value, json};
 use support::property::{choose, done, list, list_labels, named, open_field, pick, saving};
 use support::{
@@ -900,6 +900,18 @@ fn a_move_writes_its_own_board_alone() {
     boards.release();
 }
 
+fn backlog_with_a_board_load_held(fake: &FakeJira) -> (CoreHarness, String, Held) {
+    let harness = board_open(fake, "CASE");
+    let cards = sent_details(fake, Call::SprintIssues).remove(0);
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    let load = fake.hold_where(Call::SprintIssues, &cards);
+    harness.send(show_tab(BoardTab::Board));
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    (harness, cards, load)
+}
+
 fn choose_board_named(harness: &CoreHarness, name: &str) {
     choose_board_named_without_waiting(harness, name);
     backlog_loaded(harness);
@@ -1093,15 +1105,8 @@ fn a_backlog_load_asked_before_a_move_lands_the_row_with_a_later_save() {
 #[test]
 fn a_board_load_asked_before_a_move_lands_the_card_with_a_later_save() {
     let (fake, mix) = mix_world();
-    let harness = board_open(&fake, "CASE");
-    let cards = sent_details(&fake, Call::SprintIssues).remove(0);
-    show_backlog(&harness);
-    backlog_loaded(&harness);
     let key = &mix.keys[6];
-    let load = fake.hold_where(Call::SprintIssues, &cards);
-    harness.send(show_tab(BoardTab::Board));
-    show_backlog(&harness);
-    backlog_loaded(&harness);
+    let (harness, cards, load) = backlog_with_a_board_load_held(&fake);
     move_to(&harness, key, TO_14);
     answered(&harness, key);
     open_row(&harness, key);
@@ -1288,4 +1293,78 @@ fn a_pane_pick_from_issues_updates_what_a_single_board_project_keeps() {
         let names: Vec<&str> = held.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [destination], "{to}");
     }
+}
+
+#[test]
+fn an_earlier_moves_reread_landing_last_keeps_a_later_moves_placement() {
+    let (fake, mix, harness) = opened();
+    let (first, second) = (&mix.keys[6], &mix.keys[0]);
+    let reread = fake.hold_on(Call::SprintIssues, "15");
+    move_to(&harness, first, TO_15);
+    answered(&harness, first);
+    fake.refuse_next_on(Call::SprintIssues, "14", 500);
+    move_to(&harness, second, BACKLOG);
+    answered(&harness, second);
+    in_sprint(&fake, second, 14);
+
+    reread.release();
+    harness.settle();
+
+    assert_eq!(
+        drawn(&harness),
+        sections([
+            at(&mix, &[1, 2, 3, 4]),
+            vec![&mix.keys[5], first, &mix.working],
+            Vec::new(),
+            vec![second],
+        ])
+    );
+}
+
+#[test]
+fn a_full_load_landing_after_a_newer_reread_keeps_the_reread_lists() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    let load = fake.hold_on(Call::SprintIssues, "14");
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::SprintIssues, 1);
+    move_to(&harness, key, TO_15);
+    answered(&harness, key);
+    let reread = sections([
+        at(&mix, &[0, 1, 2, 3, 4]),
+        vec![&mix.keys[5], key, &mix.working],
+        Vec::new(),
+        Vec::new(),
+    ]);
+    assert_eq!(drawn(&harness), reread);
+    fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
+
+    load.release();
+    settle_refresh(&harness);
+
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+    assert_eq!(drawn(&harness), reread);
+}
+
+#[test]
+fn a_load_of_a_board_no_longer_shown_lands_with_the_moved_card() {
+    let (fake, mix) = mix_world();
+    let first = fake.with_world(|world| world.board_def(1)).unwrap();
+    let other = BoardDef::new(7, "Other board", "scrum", &[("To Do", &["10001"])]);
+    set_boards(&fake, "CASE", vec![first, other]);
+    let key = &mix.keys[6];
+    let (harness, cards, load) = backlog_with_a_board_load_held(&fake);
+    move_to(&harness, key, TO_14);
+    answered(&harness, key);
+    choose_board_named(&harness, "Other board");
+    fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
+
+    load.release();
+    harness.settle();
+    choose_board_named(&harness, "CASE board");
+    let next = fake.hold_where(Call::SprintIssues, &cards);
+    harness.send(show_tab(BoardTab::Board));
+
+    assert!(column_keys(&harness, "To Do").contains(key));
+    next.release();
 }
