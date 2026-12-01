@@ -550,6 +550,18 @@ fn m_with_a_selection_opens_its_menu_from_anywhere_but_a_field_pane_or_menu(
         focus_is(&mut ui, &control);
     }
 
+    ui.click("board-pill-assignee");
+    ui.press("m");
+    assert!(!menu_open(&mut ui));
+    ui.press("escape");
+    ui.focus_node(SPRINT_16);
+    ui.press("c");
+    assert!(ui.has("create-dialog"));
+    ui.press("m");
+    assert!(!menu_open(&mut ui));
+    ui.press("escape");
+    assert!(!ui.has("create-dialog"));
+
     ui.focus_node(FILTER);
     ui.press("m");
     assert!(!menu_open(&mut ui));

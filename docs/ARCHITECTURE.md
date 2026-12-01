@@ -212,7 +212,12 @@ A scrum Backlog row that is not `done` or saving also has a checkbox, and Shift+
 One settle pass after every update drops a selected issue that left the list, turned `done`, started saving or stopped matching the filters.
 A switch of project or board empties the selection.
 `Esc` closes a drag, a menu, a list, the pane or the filter box first, and clears the selection only when none is open.
-`Move to`, `M` and a drag on a selected row move the whole selection, and `state::backlog::shared_destinations` lists each destination that moves at least one of its issues.
+`Move to` and a drag on a selected row move the whole selection.
+The selection bar's `Move to` does the same.
+While a selection exists, `M` opens its menu from an unselected row, a section header or the list.
+`M` does nothing then from a text input, the pane, the create dialog, an open menu or an open list.
+`M` acts on the focused row only when nothing is selected.
+`state::backlog::shared_destinations` lists each destination that moves at least one selected issue.
 `state::backlog::destinations` lists every active and future sprint but the issue's own, then Backlog for an issue in a sprint.
 The row menu and the pane picker both draw that list.
 The core holds the open menu, its highlight and its subject, and it closes the menu when its row leaves its section or the selection changes.
