@@ -264,7 +264,9 @@ A read-back that fails keeps the destination and shows the re-read line until th
 A refused pane pick also shows the pane's `Sprint not saved: <reason>` line.
 The reason joins `errorMessages` and then the `errors` values with `; `, and a 429 quotes Jira's message when it gives one.
 A 401 on the board read, the sprint read, the move, the re-read or the read-back ends the session with no toast.
-While a run is in flight, its rows show the destination and take no press, and each issue's row and pane carry the saving mark.
+The pane's Sprint row shows a pick's destination while the pick is in flight.
+That row takes no press while its issue has a move in flight.
+Each moving issue's row and pane carry the saving mark.
 
 ## Toasts
 
