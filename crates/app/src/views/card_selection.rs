@@ -64,6 +64,9 @@ mod tests {
         assert_eq!(select(&[0, 2], None, Step::Down), Some((1, 0)));
         assert_eq!(select(&[0, 0], None, Step::Down), None);
         assert_eq!(select(&[1, 4], Some((1, 3)), Step::Left), Some((0, 0)));
+        assert_eq!(select(&[3, 3], Some((0, 2)), Step::Right), Some((1, 2)));
+        assert_eq!(select(&[3, 3], Some((1, 1)), Step::Left), Some((0, 1)));
+        assert_eq!(select(&[3, 2], Some((0, 2)), Step::Right), Some((1, 1)));
     }
 
     #[test]
