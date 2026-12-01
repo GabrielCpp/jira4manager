@@ -15,6 +15,10 @@ pub const SERVER_ERROR: &str = "Jira answered with 500 Internal Server Error";
 pub const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
 pub const PLAIN_LINE: &str = "Jira board CASE board \u{b7} Scrum";
 pub const CASE_URL: &str = "https://acme-labs.atlassian.net/browse/CASE";
+pub const SPRINT_14: &str = "backlog-sprint-14";
+pub const SPRINT_15: &str = "backlog-sprint-15";
+pub const SPRINT_16: &str = "backlog-sprint-16";
+pub const UNPLANNED: &str = "backlog-section";
 const SCROLL_STEP: f32 = 300.;
 
 impl Ui<'_> {
@@ -476,6 +480,16 @@ pub fn section_counts(ui: &mut Ui<'_>, section: &str) -> [String; 4] {
 
 pub fn row_of(key: &str) -> String {
     format!("backlog-row-{key}")
+}
+
+pub fn mix_world() -> (FakeJira, scenarios::BacklogMix) {
+    let fake = FakeJira::mockup_world();
+    let mix = scenarios::backlog_mix(&fake);
+    (fake, mix)
+}
+
+pub fn hold_section_reads(fake: &FakeJira) -> [Held; 2] {
+    [Call::SprintIssues, Call::BoardBacklog].map(|call| fake.hold(call))
 }
 
 pub fn kanban_world() -> (FakeJira, scenarios::KanbanRank) {

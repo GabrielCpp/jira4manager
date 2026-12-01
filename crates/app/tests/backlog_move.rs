@@ -9,11 +9,12 @@ use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
 use j4m_core::{Intent, copy};
 use jira_api::fake::scenarios::{
-    BacklogMix, BacklogShape, add_issue, backlog_mix, backlog_shape, cap_issues, in_sprint,
+    BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, in_sprint,
 };
 use jira_api::fake::{Call, FakeJira, Held, SprintDef};
 use support::board::{
-    await_backlog, await_loaded, await_that, calls_sent, replay, row_of, section_counts,
+    SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_backlog, await_loaded, await_that,
+    calls_sent, hold_section_reads, mix_world, replay, row_of, section_counts,
     signed_in_to_backlog, signed_in_to_board, tab_label,
 };
 use support::epics::{assert_role, focus_is};
@@ -22,17 +23,7 @@ use support::{Ui, none, screen_field, value_button};
 mod support;
 
 const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
-const SPRINT_14: &str = "backlog-sprint-14";
-const SPRINT_15: &str = "backlog-sprint-15";
-const SPRINT_16: &str = "backlog-sprint-16";
-const UNPLANNED: &str = "backlog-section";
 const FILTER: &str = "board-filter-text";
-
-fn mix_world() -> (FakeJira, BacklogMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = backlog_mix(&fake);
-    (fake, mix)
-}
 
 fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     let mut ui = signed_in_to_backlog(cx, fake, "CASE");
@@ -773,18 +764,12 @@ fn confirmed_with_the_reread_held(
     let call = Call::MoveToSprint;
     let moved = [call, Call::MoveToBacklog].map(|call| fake.hold_on(call, key));
     move_with_keys(ui, key, steps);
-    let reread = [Call::SprintIssues, Call::BoardBacklog].map(|call| fake.hold(call));
+    let reread = hold_section_reads(fake);
     for held in moved {
         held.release();
     }
     settled(ui, key);
     reread
-}
-
-fn release(reread: [Held; 2]) {
-    for held in reread {
-        held.release();
-    }
 }
 
 fn past_the_cap() -> (FakeJira, String) {
@@ -802,7 +787,7 @@ fn focus_on_a_moved_row_the_reread_drops_goes_to_the_destination_header(cx: &mut
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     focus_is(&mut ui, &row_of(&key));
 
-    release(reread);
+    reread.into_iter().for_each(Held::release);
     await_that(&mut ui, "the dropped row", |ui| !ui.has(&row_of(&key)));
 
     focus_is(&mut ui, SPRINT_16);
@@ -815,7 +800,7 @@ fn focus_moved_elsewhere_stays_when_the_reread_drops_the_moved_row(cx: &mut Test
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     ui.focus_node(FILTER);
 
-    release(reread);
+    reread.into_iter().for_each(Held::release);
     await_that(&mut ui, "the dropped row", |ui| !ui.has(&row_of(&key)));
 
     focus_is(&mut ui, FILTER);
@@ -830,7 +815,7 @@ fn focus_stays_on_a_moved_row_the_reread_puts_elsewhere_in_its_section(cx: &mut 
     assert_eq!(ui.row_in(UNPLANNED), [mix.keys[6].as_str(), key]);
     focus_is(&mut ui, &row_of(key));
 
-    release(reread);
+    reread.into_iter().for_each(Held::release);
     await_that(&mut ui, "Jira's order", |ui| {
         ui.row_in(UNPLANNED)
             .first()
@@ -888,7 +873,7 @@ fn a_menu_opened_on_the_confirmed_row_returns_focus_to_its_opener(cx: &mut TestA
 
         assert!(!menu_open(&mut ui), "{opener}");
         focus_is(&mut ui, &opener);
-        release(reread);
+        reread.into_iter().for_each(Held::release);
         await_backlog(&mut ui);
         focus_is(&mut ui, &opener);
         drop(ui);

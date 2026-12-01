@@ -9,9 +9,10 @@ use jira_api::fake::scenarios::{
 };
 use jira_api::fake::{Call, FakeJira};
 use support::board::{
-    assert_issue_pane, assert_no_pane, await_backlog, await_loaded, await_that, card, chip_of,
-    column_headers, drawn_cards, four_columns, frames_after, headers, listed_rows, refresh, row_of,
-    section_counts, section_rows, signed_in_to_backlog, signed_in_to_board, sprint_columns,
+    SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, assert_issue_pane, assert_no_pane, await_backlog,
+    await_loaded, await_that, card, chip_of, column_headers, drawn_cards, four_columns,
+    frames_after, headers, listed_rows, refresh, row_of, section_counts, section_rows,
+    signed_in_to_backlog, signed_in_to_board, sprint_columns,
 };
 use support::board_filters::{
     CASE_TYPES, CASE1_TYPES, assert_no_bar, bar_controls, choose, count_text, jql_text, open_pill,
@@ -22,10 +23,6 @@ use support::{Ui, assert_named, none, retype_line, some};
 
 mod support;
 
-const SPRINT_14: &str = "backlog-sprint-14";
-const SPRINT_15: &str = "backlog-sprint-15";
-const SPRINT_16: &str = "backlog-sprint-16";
-const UNPLANNED: &str = "backlog-section";
 const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
 const SECTION_NO_MATCH: &str = "No issue here matches the filters.";
 const KANBAN_NO_MATCH: &str = "No backlog issue matches the filters.";

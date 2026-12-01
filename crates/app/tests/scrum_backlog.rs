@@ -4,16 +4,16 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::scenarios::{
-    BacklogMix, BacklogShape, backlog_cap, backlog_mix, backlog_shape, cap_issues,
-    close_first_sprint, empty_backlog, goal_sprint, label_issue, sprint_state, swap_sprints,
-    two_active,
+    BacklogMix, BacklogShape, backlog_cap, backlog_shape, cap_issues, close_first_sprint,
+    empty_backlog, goal_sprint, label_issue, sprint_state, swap_sprints, two_active,
 };
 use jira_api::fake::{Call, FakeJira, Held};
 use support::board::{
-    CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, assert_button_opens, assert_epic_pane,
-    assert_issue_pane, assert_no_pane, await_backlog, await_loaded, await_that, backlog_rows_in,
-    calls_sent, column_headers, frames_after, heads_in, refresh, row_of, rows_and, section_counts,
-    section_heads, section_rows, signed_in_to_backlog, signed_in_to_board, tab_label,
+    CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED,
+    assert_button_opens, assert_epic_pane, assert_issue_pane, assert_no_pane, await_backlog,
+    await_loaded, await_that, backlog_rows_in, calls_sent, column_headers, frames_after, heads_in,
+    hold_section_reads, mix_world, refresh, row_of, rows_and, section_counts, section_heads,
+    section_rows, signed_in_to_backlog, signed_in_to_board, tab_label,
 };
 use support::board_filters::{CASE_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
@@ -21,10 +21,6 @@ use support::{Ui, assert_named, none, some};
 
 mod support;
 
-const SPRINT_14: &str = "backlog-sprint-14";
-const SPRINT_15: &str = "backlog-sprint-15";
-const SPRINT_16: &str = "backlog-sprint-16";
-const UNPLANNED: &str = "backlog-section";
 const ALL_HEADS: [&str; 4] = [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED];
 const BACKLOG_READS: [Call; 6] = [
     Call::Boards,
@@ -34,12 +30,6 @@ const BACKLOG_READS: [Call; 6] = [
     Call::SprintIssues,
     Call::BoardBacklog,
 ];
-
-fn mix_world() -> (FakeJira, BacklogMix) {
-    let fake = FakeJira::mockup_world();
-    let mix = backlog_mix(&fake);
-    (fake, mix)
-}
 
 fn section(head: &str, keys: &[&String]) -> (String, Vec<String>) {
     let keys = keys.iter().map(|key| (*key).clone()).collect();
@@ -102,10 +92,6 @@ fn requests_for(ui: &Ui<'_>, sprint: &str) -> usize {
         .into_iter()
         .filter(|request| request.target == sprint)
         .count()
-}
-
-fn hold_section_reads(fake: &FakeJira) -> [Held; 2] {
-    [Call::SprintIssues, Call::BoardBacklog].map(|call| fake.hold(call))
 }
 
 #[gpui::test]
