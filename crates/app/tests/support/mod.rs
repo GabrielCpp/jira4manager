@@ -1417,6 +1417,14 @@ pub fn stored_issue(fake: &FakeJira, key: &str) -> serde_json::Value {
         .body
 }
 
+pub fn create_by_keyboard(ui: &mut Ui<'_>, fake: &FakeJira) -> serde_json::Value {
+    ui.press("ctrl-enter");
+    assert_eq!(creates(ui), 1);
+    assert!(!ui.has("create-dialog"));
+    let key = created_key(ui);
+    stored_issue(fake, &key)
+}
+
 pub fn creates(ui: &Ui<'_>) -> usize {
     ui.rig.requests_of(Call::CreateIssue).len()
 }

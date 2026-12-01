@@ -8,9 +8,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::fake::world::{MANAGER_ID, MANAGER_NAME};
 use jira_api::fake::{Call, FakeJira, scenarios};
-use support::{
-    Ui, choose, created_key, creates, retry_by_keyboard, screen_reads, stored_issue, type_id,
-};
+use support::{Ui, choose, create_by_keyboard, creates, retry_by_keyboard, screen_reads, type_id};
 
 mod support;
 
@@ -478,11 +476,7 @@ fn a_reporter_default_reads_set_by_jira_never_blocks_create_and_jira_stores_its_
     );
     assert!(!ui.node("create-submit").disabled);
     ui.type_text("Only a summary");
-    ui.press("ctrl-enter");
-    assert_eq!(creates(&ui), 1);
-    assert!(!ui.has("create-dialog"));
-    let key = created_key(&mut ui);
-    let stored = stored_issue(&fake, &key);
+    let stored = create_by_keyboard(&mut ui, &fake);
     assert_eq!(stored["fields"]["reporter"]["accountId"], MANAGER_ID);
     assert_eq!(stored["fields"]["reporter"]["displayName"], MANAGER_NAME);
 }

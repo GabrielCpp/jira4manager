@@ -6,8 +6,8 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira};
 use support::{
-    THEMES, Ui, choose, created_key, creates, field_id, field_input, open_as, picker, stored_issue,
-    theme,
+    THEMES, Ui, choose, create_by_keyboard, created_key, creates, field_id, field_input, open_as,
+    picker, theme,
 };
 
 mod support;
@@ -397,11 +397,7 @@ fn the_values_chosen_are_on_the_issue_jira_stored(cx: &mut TestAppContext) {
     ui.type_into(&due, "2024-02-29");
     let criteria = field_input(&mut ui, "Acceptance criteria");
     ui.type_into(&criteria, "# Done when\n\n- it ships");
-    ui.press("ctrl-enter");
-    assert_eq!(creates(&ui), 1);
-    assert!(!ui.has("create-dialog"));
-    let key = created_key(&mut ui);
-    let stored = stored_issue(&fake, &key);
+    let stored = create_by_keyboard(&mut ui, &fake);
     let fields = &stored["fields"];
     assert_eq!(fields["priority"]["name"], "Highest");
     assert_eq!(fields["duedate"], "2024-02-29");
