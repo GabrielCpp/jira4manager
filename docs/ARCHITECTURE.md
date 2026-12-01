@@ -247,7 +247,8 @@ Only the 204 of the last call confirms a run.
 A re-read that fails changes nothing, apart from a 401.
 Every landed board, backlog or section read gets the later placements and then the saves confirmed since it was asked.
 A capped section names the rows a move placed there that no list holds, and focus on such a row goes to that header.
-A confirmed run of one shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s, and a run of more shows `Moved <n> issues to <sprint>`.
+A confirmed run of one shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s.
+A run of more shows `Moved <n> issues to <sprint>` or `Moved <n> issues to the backlog` for 2.6 s.
 Every other answer returns the whole run, the issues of accepted calls included, and reads nothing.
 A returned row that a read placed in the destination goes back after its nearest former neighbour that is still listed.
 The failure toast reads `1 issue did not move. <KEY> is back in <former>.` or `<n> issues did not move. They are back where they were.` for 4 s.
