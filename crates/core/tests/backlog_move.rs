@@ -71,6 +71,14 @@ fn move_to(harness: &CoreHarness, key: &str, to: SectionKey) {
     );
 }
 
+fn folded(harness: &CoreHarness, section: &str) -> Vec<(String, bool)> {
+    drawn_section(harness, section)
+        .folded
+        .into_iter()
+        .map(|row| (row.key, row.saving))
+        .collect()
+}
+
 fn menu(harness: &CoreHarness) -> Option<MoveMenuView> {
     backlog_view(harness).menu
 }
@@ -1045,18 +1053,36 @@ fn a_collapsed_section_names_the_rows_it_holds_through_a_move_and_its_return() {
     move_to(&harness, key, TO_15);
 
     assert_eq!(
-        drawn_section(&harness, "Sprint 15").folded,
-        [mix.keys[5].as_str(), &mix.working, key]
+        folded(&harness, "Sprint 15"),
+        [
+            (mix.keys[5].clone(), false),
+            (mix.working.clone(), false),
+            (key.clone(), true)
+        ]
     );
-    assert_eq!(
-        drawn_section(&harness, "Backlog").folded,
-        Vec::<String>::new()
-    );
+    assert_eq!(folded(&harness, "Backlog"), []);
     intent(&harness, BoardIntent::ToggleSection { section: BACKLOG });
     held.release();
     harness.settle();
 
-    assert_eq!(drawn_section(&harness, "Backlog").folded, [key.as_str()]);
+    assert_eq!(folded(&harness, "Backlog"), [(key.clone(), false)]);
+}
+
+#[test]
+fn a_collapsed_destination_stops_naming_the_moved_row_as_saving_once_confirmed() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    intent(&harness, BoardIntent::ToggleSection { section: TO_15 });
+    let reread = fake.hold(Call::SprintIssues);
+
+    move_to(&harness, key, TO_15);
+    harness.settle();
+
+    assert_eq!(
+        folded(&harness, "Sprint 15").last(),
+        Some(&(key.clone(), false))
+    );
+    reread.release();
 }
 
 #[test]

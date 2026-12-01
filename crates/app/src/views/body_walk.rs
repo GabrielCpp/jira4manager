@@ -277,31 +277,51 @@ impl Bodies {
         let Some(mut follow) = self.backlog.follow().borrow_mut().take() else {
             return;
         };
-        let Some(held) = backlog::held(shown, &follow.key) else {
-            return;
-        };
+        let held = backlog::held(shown, &follow.key);
         let destination = backlog::sections(shown)
             .iter()
             .find(|section| section.key == follow.to);
+        let on_row = focused
+            .as_deref()
+            .is_some_and(|id| backlog::control_row(id) == Some(follow.key.as_str()));
+        if follow.confirmed {
+            if !lost && !on_row {
+                return;
+            }
+            match held {
+                Some(held) if held.section != follow.to => {}
+                Some(held) if !held.folded => {
+                    self.backlog.follow().replace(Some(follow));
+                }
+                Some(_) | None => {
+                    if let Some(section) = destination.filter(|_| lost) {
+                        self.land(main, section.id.clone(), FOCUS_TRIES, window, cx);
+                    }
+                }
+            }
+            return;
+        }
+        let Some(held) = held else {
+            return;
+        };
         let owned = lost
             || in_menu
-            || focused.as_deref().is_some_and(|id| {
-                backlog::control_row(id) == Some(follow.key.as_str())
-                    || destination.is_some_and(|section| section.id == id)
-            });
+            || on_row
+            || destination.is_some_and(|section| focused.as_deref() == Some(section.id.as_str()));
         if !owned {
             return;
         }
         let place = (held.section, held.folded);
         let changed = follow.seen.replace(place) != Some(place);
         let arrived = held.section == follow.to;
-        let settled = if arrived {
-            !held.folded && !held.saving
+        follow.confirmed = arrived && !held.saving;
+        let ended = if follow.confirmed {
+            held.folded
         } else {
-            follow.moved
+            !arrived && follow.moved
         };
         follow.moved |= arrived;
-        if !settled {
+        if !ended {
             self.backlog.follow().replace(Some(follow));
         }
         if (lost || in_menu || changed) && focused.as_deref() != Some(held.id.as_str()) {
@@ -332,7 +352,7 @@ impl Bodies {
         let stale = follow
             .borrow()
             .as_ref()
-            .is_some_and(|held| held.key != menu.key);
+            .is_some_and(|held| held.key != menu.key || held.confirmed);
         if stale {
             follow.replace(None);
         }

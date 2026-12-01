@@ -8,7 +8,7 @@ use super::board_filters::{LoadedTab, matching};
 use super::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BacklogTabView, BacklogView, BoardTab, Category, CategoryCount,
+    BacklogContent, BacklogTabView, BacklogView, BoardTab, Category, CategoryCount, FoldedRow,
     KanbanBacklogView, MoveControl, RowView, SectionKey, SectionView, TabsView,
 };
 use crate::state::backlog::{
@@ -620,7 +620,13 @@ impl AppModel {
         let folded = if expanded {
             Vec::new()
         } else {
-            listed.iter().map(|row| row.key.clone()).collect()
+            listed
+                .iter()
+                .map(|row| FoldedRow {
+                    key: row.key.clone(),
+                    saving: self.backlog_moves.contains(&row.key),
+                })
+                .collect()
         };
         let rows = if expanded {
             drawn

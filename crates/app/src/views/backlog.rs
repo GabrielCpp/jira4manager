@@ -195,11 +195,11 @@ pub struct Held {
 #[must_use]
 pub fn held(backlog: &BacklogView, key: &str) -> Option<Held> {
     sections(backlog).iter().find_map(|section| {
-        if section.folded.iter().any(|folded| folded == key) {
+        if let Some(row) = section.folded.iter().find(|row| row.key == key) {
             return Some(Held {
                 section: section.key,
                 folded: true,
-                saving: false,
+                saving: row.saving,
                 id: section.id.clone(),
             });
         }
@@ -219,6 +219,7 @@ pub struct MoveFollow {
     pub to: SectionKey,
     pub seen: Option<(SectionKey, bool)>,
     pub moved: bool,
+    pub confirmed: bool,
 }
 
 impl MoveFollow {
@@ -229,6 +230,7 @@ impl MoveFollow {
             to,
             seen: None,
             moved: false,
+            confirmed: false,
         }
     }
 }

@@ -3,12 +3,15 @@
 use std::time::Duration;
 
 use gpui::{Pixels, Point, Role, TestAppContext, point, px};
+use j4m_app::a11y::query;
 use j4m_app::strings;
 use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
 use j4m_core::{Intent, copy};
-use jira_api::fake::scenarios::{BacklogMix, BacklogShape, backlog_mix, backlog_shape};
-use jira_api::fake::{Call, FakeJira, SprintDef};
+use jira_api::fake::scenarios::{
+    BacklogMix, BacklogShape, add_issue, backlog_mix, backlog_shape, cap_issues, in_sprint,
+};
+use jira_api::fake::{Call, FakeJira, Held, SprintDef};
 use support::board::{
     await_backlog, await_loaded, await_that, calls_sent, replay, row_of, section_counts,
     signed_in_to_backlog, signed_in_to_board, tab_label,
@@ -759,6 +762,153 @@ fn focus_moved_elsewhere_during_a_move_stays_there(cx: &mut TestAppContext) {
     settled(&mut ui, key);
 
     focus_is(&mut ui, FILTER);
+}
+
+fn confirmed_with_the_reread_held(
+    ui: &mut Ui<'_>,
+    fake: &FakeJira,
+    key: &str,
+    steps: usize,
+) -> [Held; 2] {
+    let call = Call::MoveToSprint;
+    let moved = [call, Call::MoveToBacklog].map(|call| fake.hold_on(call, key));
+    move_with_keys(ui, key, steps);
+    let reread = [Call::SprintIssues, Call::BoardBacklog].map(|call| fake.hold(call));
+    for held in moved {
+        held.release();
+    }
+    settled(ui, key);
+    reread
+}
+
+fn release(reread: [Held; 2]) {
+    for held in reread {
+        held.release();
+    }
+}
+
+fn past_the_cap() -> (FakeJira, String) {
+    let (fake, _) = mix_world();
+    let _ = cap_issues(&fake, 1_000, Some(16));
+    let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
+    in_sprint(&fake, &key, 14);
+    (fake, key)
+}
+
+#[gpui::test]
+fn focus_on_a_moved_row_the_reread_drops_goes_to_the_destination_header(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_cap();
+    let mut ui = opened(cx, &fake);
+    let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+    focus_is(&mut ui, &row_of(&key));
+
+    release(reread);
+    await_that(&mut ui, "the dropped row", |ui| !ui.has(&row_of(&key)));
+
+    focus_is(&mut ui, SPRINT_16);
+}
+
+#[gpui::test]
+fn focus_moved_elsewhere_stays_when_the_reread_drops_the_moved_row(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_cap();
+    let mut ui = opened(cx, &fake);
+    let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
+    ui.focus_node(FILTER);
+
+    release(reread);
+    await_that(&mut ui, "the dropped row", |ui| !ui.has(&row_of(&key)));
+
+    focus_is(&mut ui, FILTER);
+}
+
+#[gpui::test]
+fn focus_stays_on_a_moved_row_the_reread_puts_elsewhere_in_its_section(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    let key = &mix.keys[1];
+    let reread = confirmed_with_the_reread_held(&mut ui, &fake, key, 2);
+    assert_eq!(ui.row_in(UNPLANNED), [mix.keys[6].as_str(), key]);
+    focus_is(&mut ui, &row_of(key));
+
+    release(reread);
+    await_that(&mut ui, "Jira's order", |ui| {
+        ui.row_in(UNPLANNED)
+            .first()
+            .is_some_and(|first| first == key)
+    });
+
+    focus_is(&mut ui, &row_of(key));
+    ui.press("tab");
+    focus_is(&mut ui, &move_button(key));
+}
+
+#[gpui::test]
+fn expanding_a_destination_after_the_move_is_confirmed_keeps_focus_on_its_header(
+    cx: &mut TestAppContext,
+) {
+    for by_click in [false, true] {
+        let (fake, mix) = mix_world();
+        let mut ui = opened(cx, &fake);
+        let key = &mix.keys[6];
+        toggle(&mut ui, SectionKey::Sprint(15));
+        move_with_keys(&mut ui, key, 1);
+        await_that(&mut ui, "the confirmation", |ui| ui.message().is_some());
+        focus_is(&mut ui, SPRINT_15);
+
+        if by_click {
+            ui.pointer_click_id(SPRINT_15);
+        } else {
+            ui.activate("enter");
+        }
+
+        assert!(ui.has(&row_of(key)), "{by_click}");
+        focus_is(&mut ui, SPRINT_15);
+        drop(ui);
+    }
+}
+
+#[gpui::test]
+fn a_menu_opened_on_the_confirmed_row_returns_focus_to_its_opener(cx: &mut TestAppContext) {
+    for by_key in [true, false] {
+        let (fake, mix) = mix_world();
+        let mut ui = opened(cx, &fake);
+        let key = &mix.keys[6];
+        let reread = confirmed_with_the_reread_held(&mut ui, &fake, key, 1);
+        let opener = if by_key {
+            ui.focus_node(&row_of(key));
+            ui.press("m");
+            row_of(key)
+        } else {
+            ui.pointer_click_id(&move_button(key));
+            move_button(key)
+        };
+        assert!(menu_open(&mut ui), "{opener}");
+
+        ui.press("escape");
+
+        assert!(!menu_open(&mut ui), "{opener}");
+        focus_is(&mut ui, &opener);
+        release(reread);
+        await_backlog(&mut ui);
+        focus_is(&mut ui, &opener);
+        drop(ui);
+    }
+}
+
+#[gpui::test]
+fn a_frame_with_the_menu_still_open_after_a_choice_keeps_the_follow(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = opened(cx, &fake);
+    let key = &mix.keys[6];
+    ui.pointer_click_id(&move_button(key));
+
+    assert!(query::click(ui.cx, &item(key, "sprint-15")));
+    ui.redraw();
+    assert!(menu_open(&mut ui));
+    ui.settle();
+    settled(&mut ui, key);
+
+    focus_is(&mut ui, &row_of(key));
 }
 
 #[gpui::test]

@@ -642,12 +642,18 @@ pub struct SectionView {
     pub count_text: String,
     pub expanded: bool,
     pub rows: Vec<RowView>,
-    pub folded: Vec<String>,
+    pub folded: Vec<FoldedRow>,
     pub empty: Option<String>,
     pub no_match: Option<String>,
     pub capped: bool,
     pub label: String,
     pub marked_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldedRow {
+    pub key: String,
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
