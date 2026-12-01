@@ -250,19 +250,9 @@ impl AppModel {
         if load.tab != BoardTab::Backlog || self.backlog_moves.contains(key) {
             return None;
         }
-        let kept = self.kept_backlog(load)?;
-        let board = kept.result.line.id;
-        let moves = moves_of(&self.backlog_moves, &load.project, board);
-        let moving = kept.result.overlay(&moves);
-        let (from, row) = kept.result.row_with(key, &moving)?;
+        let (kept, from, row) = self.uncollapsed_row(load, key)?;
         let from = from?;
-        let collapsed = self
-            .board_memories
-            .get(&load.project)?
-            .collapsed
-            .get(&board)
-            .is_some_and(|held| held.contains(&from));
-        if collapsed || matching(&self.board_filters.filters, std::iter::once(row)).is_empty() {
+        if matching(&self.board_filters.filters, std::iter::once(row)).is_empty() {
             return None;
         }
         let former = kept

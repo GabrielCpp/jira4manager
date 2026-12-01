@@ -392,11 +392,11 @@ impl AppModel {
         }
     }
 
-    fn drawn_backlog_row(&self, key: &str) -> Option<IssueRow> {
-        let load = self.board.as_ref()?;
-        if load.tab != BoardTab::Backlog {
-            return None;
-        }
+    pub(super) fn uncollapsed_row<'a>(
+        &'a self,
+        load: &'a BoardLoad,
+        key: &str,
+    ) -> Option<(&'a KeptBacklog, Option<SectionKey>, &'a IssueRow)> {
         let kept = self.kept_backlog(load)?;
         let moves = moves_of(&self.backlog_moves, &load.project, kept.result.line.id);
         let moving = kept.result.overlay(&moves);
@@ -408,7 +408,16 @@ impl AppModel {
             .get(&kept.result.line.id)
             .zip(section)
             .is_some_and(|(held, section)| held.contains(&section));
-        (!collapsed).then(|| row.clone())
+        (!collapsed).then_some((kept, section, row))
+    }
+
+    fn drawn_backlog_row(&self, key: &str) -> Option<IssueRow> {
+        let load = self.board.as_ref()?;
+        if load.tab != BoardTab::Backlog {
+            return None;
+        }
+        let (_, _, row) = self.uncollapsed_row(load, key)?;
+        Some(row.clone())
     }
 
     pub(super) fn open_backlog_row(&mut self, key: &str) -> Vec<Cmd> {
