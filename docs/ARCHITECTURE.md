@@ -220,7 +220,9 @@ While a selection exists, `M` opens its menu from an unselected row, a section h
 `state::backlog::shared_destinations` lists each destination that moves at least one selected issue.
 `state::backlog::destinations` lists every active and future sprint but the issue's own, then Backlog for an issue in a sprint.
 The row menu and the pane picker both draw that list.
-The core holds the open menu, its highlight and its subject, and it closes the menu when its row leaves its section or the selection changes.
+The core holds the open menu, its highlight and its subject.
+It closes a row menu when the row leaves its section or no longer offers a move.
+It closes a selection menu when its members or their sections change.
 The drop goes to the allowed section under the pointer at release, and the app recomputes the marked section on every frame of a drag.
 The Sprint row has a picker when the edit screen holds the Sprint field and the shown status category is not `done`.
 The field's `operations` are not read, because a move is not a field edit.
