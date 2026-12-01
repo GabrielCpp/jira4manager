@@ -1028,6 +1028,35 @@ fn the_selection_lives_through_tabs_refresh_and_collapse() {
 }
 
 #[test]
+fn a_row_menu_stays_open_when_the_selection_changes() {
+    let (_, mix, harness) = opened();
+    row_menu(&harness, &mix.keys[1]);
+    let open = menu(&harness);
+
+    toggle(&harness, &mix.keys[0]);
+
+    assert!(open.is_some());
+    assert_eq!(menu(&harness), open);
+}
+
+#[test]
+fn a_priority_save_keeps_the_issue_selected_with_its_checkbox() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    toggle(&harness, key);
+    open_row(&harness, key);
+    let held = fake.hold_on(Call::EditIssue, key);
+
+    pick(&harness, "Priority", "Low");
+
+    assert!(saving(&harness, "Priority"));
+    assert_eq!(ticked(&harness), picked(&mix, &[6]));
+    assert_eq!(row(&harness, key).checkbox, Some(true));
+    held.release();
+    done(&harness, "Priority");
+}
+
+#[test]
 fn a_pane_pick_and_a_filter_drop_an_issue_from_the_selection_for_good() {
     let (fake, mix, harness) = opened();
     select_all(&harness, &[&mix.keys[0], &mix.keys[6]]);

@@ -207,9 +207,9 @@ When a typed space is removed from the label search, the `Create <text>` row sho
 
 A scrum Backlog row, the selection and the pane's Sprint field start the same move, a run of one issue or more.
 A row has a `Move to` button, the `M` key and a drag when its status category is not `done` and it has a destination.
-A scrum Backlog row that is not `done` or saving also has a checkbox, and Shift+click, Ctrl or Cmd+click and `X` select it.
+A scrum Backlog row also has a checkbox when it is not `done` and has no move in flight, and Shift+click, Ctrl or Cmd+click and `X` select it.
 `state::selection::Selection` holds the selected keys and the range anchor for one project and board.
-One settle pass after every update drops a selected issue that left the list, turned `done`, started saving or stopped matching the filters.
+One settle pass after every update drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
 A switch of project or board empties the selection.
 `Esc` closes a drag, a menu, a list, the pane or the filter box first, and clears the selection only when none is open.
 `Move to` and a drag on a selected row move the whole selection.
