@@ -789,6 +789,56 @@ async fn the_move_routes_and_the_software_sprint_list_answer_over_http() {
 }
 
 #[tokio::test]
+async fn the_faulted_and_workflow_move_settings_refuse_over_http_without_a_retry_after() {
+    let sites = [
+        (
+            vec![
+                "move-limited=Sprint 16",
+                "move-limited=backlog",
+                "move-fail=Sprint 15",
+            ],
+            [
+                (Some(16), StatusCode::TOO_MANY_REQUESTS),
+                (None, StatusCode::TOO_MANY_REQUESTS),
+                (Some(15), StatusCode::INTERNAL_SERVER_ERROR),
+                (Some(14), StatusCode::NO_CONTENT),
+            ],
+        ),
+        (
+            vec!["move-fail=backlog"],
+            [
+                (Some(16), StatusCode::NO_CONTENT),
+                (None, StatusCode::INTERNAL_SERVER_ERROR),
+                (Some(15), StatusCode::NO_CONTENT),
+                (Some(14), StatusCode::NO_CONTENT),
+            ],
+        ),
+    ];
+
+    for (settings, answers) in sites {
+        let (fake, app) = app();
+        for setting in &settings {
+            scenarios::apply(&fake, setting).unwrap();
+        }
+        for (sprint, expected) in answers {
+            let path = sprint.map_or_else(
+                || "/rest/agile/1.0/backlog/issue".to_owned(),
+                |id: u64| format!("/rest/agile/1.0/sprint/{id}/issue"),
+            );
+            let request = Request::post(&path)
+                .header(header::AUTHORIZATION, basic("fake-jira-token"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"issues": ["CASE-1"]}).to_string()))
+                .unwrap();
+            let reply = app.clone().oneshot(request).await.unwrap();
+
+            assert_eq!(reply.status(), expected, "{settings:?} {path}");
+            assert!(reply.headers().get("Retry-After").is_none(), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_project_issue_types_of_a_company_managed_project_carry_their_levels() {
     let (_, app) = app();
 

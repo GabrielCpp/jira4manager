@@ -16,7 +16,8 @@ value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach
 loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint, \
 board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
-omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>";
+omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
+move-limited=<destination>, move-fail=<destination>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -382,6 +383,22 @@ pub fn two_active(fake: &FakeJira) {
 pub fn swap_sprints(fake: &FakeJira, mix: &BacklogMix) {
     backlog_shape(fake, mix, BacklogShape::NoActive);
     sprint_state(fake, 15, "active");
+}
+
+pub fn done_future(fake: &FakeJira, mix: &BacklogMix) {
+    set_status(fake, &mix.working, "Done");
+}
+
+pub fn single_active(fake: &FakeJira, mix: &BacklogMix) {
+    unplan(
+        fake,
+        &[
+            mix.keys[0].clone(),
+            mix.keys[1].clone(),
+            mix.keys[2].clone(),
+            mix.keys[4].clone(),
+        ],
+    );
 }
 
 const BUG_RUN: usize = 100;
@@ -2050,6 +2067,23 @@ fn board_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     }
 }
 
+fn move_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let destination = required(name, arg)?;
+    let status = if name == "move-limited" { 429 } else { 500 };
+    known(
+        name,
+        "sprint or backlog",
+        destination,
+        fake.with_world(|world| world.holds_destination(destination)),
+    )?;
+    fault_move(fake, destination, Some(status));
+    Ok(())
+}
+
+pub fn fault_move(fake: &FakeJira, destination: &str, status: Option<u16>) {
+    fake.with_world(|world| world.set_move_fault(destination, status));
+}
+
 fn filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     bare(name, arg)?;
     match name {
@@ -2132,6 +2166,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             multi_no_sprint(fake);
         }
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
+        "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

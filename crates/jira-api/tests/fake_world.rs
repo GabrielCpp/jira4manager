@@ -1030,6 +1030,8 @@ fn a_bad_scenario_spec_is_rejected_with_a_reason() {
         ("description-no-such-case=CASE-3", "unknown scenario"),
         ("description-mixed=CASE-999", "issue"),
         ("description-mixed", "needs"),
+        ("move-limited", "needs"),
+        ("move-fail=Sprint 99", "sprint or backlog"),
     ];
     for (spec, needle) in cases {
         let error = scenarios::apply(&fake, spec).unwrap_err();
@@ -3206,6 +3208,46 @@ fn sprint_ids(world: &World, key: &str, field: &str) -> Vec<u64> {
 
 fn payload(keys: &[&str]) -> Value {
     json!({ "issues": keys })
+}
+
+#[test]
+fn a_set_move_fault_refuses_its_destination_after_every_other_check_and_moves_nothing() {
+    let (mut world, key, sprint) = sprint_world();
+    world.set_move_fault("Sprint 16", Some(429));
+    world.set_move_fault("Sprint 15", Some(500));
+    world.set_move_fault("backlog", Some(429));
+    let too_many: Vec<&str> = std::iter::repeat_n(key.as_str(), 51).collect();
+    let before = read_fields(&world, &key);
+
+    let limited = world.move_to_sprint("16", &payload(&[&key])).unwrap_err();
+    let failed = world.move_to_sprint("15", &payload(&[&key])).unwrap_err();
+    let backlog = world.move_to_backlog(&payload(&[&key])).unwrap_err();
+    let batch = world.move_to_sprint("15", &payload(&too_many)).unwrap_err();
+    let gone = world
+        .move_to_sprint("15", &payload(&["CASE-999999"]))
+        .unwrap_err();
+    let unknown = world
+        .move_to_sprint("999999", &payload(&[&key]))
+        .unwrap_err();
+
+    assert_eq!(
+        (limited.status, limited.messages()),
+        (429, vec!["The move was rate limited.".to_owned()])
+    );
+    assert_eq!(
+        (failed.status, failed.messages()),
+        (500, vec!["The issues could not be moved.".to_owned()])
+    );
+    assert_eq!(backlog.status, 429);
+    assert_eq!((batch.status, gone.status, unknown.status), (400, 404, 404));
+    assert_eq!(read_fields(&world, &key), before);
+    assert_eq!(sprint_ids(&world, &key, &sprint), [13, 14]);
+    let accepted = world.move_to_sprint("14", &payload(&[&key])).unwrap();
+    assert_eq!(accepted.status, 204);
+
+    world.set_move_fault("Sprint 16", None);
+    let cleared = world.move_to_sprint("16", &payload(&[&key])).unwrap();
+    assert_eq!(cleared.status, 204);
 }
 
 #[test]

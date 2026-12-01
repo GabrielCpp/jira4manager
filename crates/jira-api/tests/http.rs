@@ -2242,10 +2242,12 @@ async fn a_move_confirms_only_a_204_and_is_sent_once_whatever_the_answer() {
     ];
 
     for (answer, expected) in cases {
-        let (result, seen) = moved(answer, Some(15)).await;
+        for sprint in [Some(15), None] {
+            let (result, seen) = moved(answer.clone(), sprint).await;
 
-        assert_eq!(result, Err(expected));
-        assert_eq!(seen.len(), 1);
+            assert_eq!(result, Err(expected.clone()), "{sprint:?}");
+            assert_eq!(seen.len(), 1, "{sprint:?}");
+        }
     }
 }
 

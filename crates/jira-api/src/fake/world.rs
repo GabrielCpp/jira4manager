@@ -21,6 +21,9 @@ const MISSING_BOARD: &str = "Board does not exist or you do not have permission 
 const MISSING_SPRINT: &str = "Sprint does not exist or you do not have permission to see it.";
 const TOO_MANY_ISSUES: &str = "Cannot move more than 50 issues at once.";
 const MOVE_LIMIT: usize = 50;
+const BACKLOG_DESTINATION: &str = "backlog";
+const MOVE_LIMITED: &str = "The move was rate limited.";
+const MOVE_FAILED: &str = "The issues could not be moved.";
 const SPRINT_FIELD: &str = "cf[Sprint]";
 const UNBOUNDED: &str =
     "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
@@ -1036,6 +1039,7 @@ pub struct World {
     unreadable_boards: BTreeSet<u32>,
     failing_board_lists: BTreeSet<String>,
     backlog_faults: BTreeMap<u32, BacklogFault>,
+    move_faults: BTreeMap<String, u16>,
     closed_routes: BTreeSet<(String, String, String)>,
     unreachable: BTreeSet<(String, String)>,
     project_screens: BTreeMap<String, ScreenKind>,
@@ -2921,21 +2925,48 @@ impl World {
         self.sprints.iter_mut().find(|sprint| sprint.id == id)
     }
 
+    #[must_use]
+    pub fn holds_destination(&self, destination: &str) -> bool {
+        destination == BACKLOG_DESTINATION
+            || self.sprints.iter().any(|sprint| sprint.name == destination)
+    }
+
+    pub fn set_move_fault(&mut self, destination: &str, status: Option<u16>) {
+        match status {
+            Some(status) => self.move_faults.insert(destination.to_owned(), status),
+            None => self.move_faults.remove(destination),
+        };
+    }
+
     pub fn move_to_sprint(&mut self, sprint: &str, payload: &Value) -> Outcome {
         let keys = moved_keys(payload)?;
-        let destination = sprint_value(self.sprint(sprint)?, true);
-        self.move_issues(&keys, Some(&destination))
+        let sprint = self.sprint(sprint)?;
+        let (name, destination) = (sprint.name.clone(), sprint_value(sprint, true));
+        self.move_issues(&keys, &name, Some(&destination))
     }
 
     pub fn move_to_backlog(&mut self, payload: &Value) -> Outcome {
         let keys = moved_keys(payload)?;
-        self.move_issues(&keys, None)
+        self.move_issues(&keys, BACKLOG_DESTINATION, None)
     }
 
-    fn move_issues(&mut self, keys: &[String], destination: Option<&Value>) -> Outcome {
+    fn meet_move_fault(&self, destination: &str) -> Result<(), Refusal> {
+        let Some(&status) = self.move_faults.get(destination) else {
+            return Ok(());
+        };
+        let message = if status == 429 {
+            MOVE_LIMITED
+        } else {
+            MOVE_FAILED
+        };
+        Err(Refusal::new(status, message))
+    }
+
+    fn move_issues(&mut self, keys: &[String], name: &str, destination: Option<&Value>) -> Outcome {
         for key in keys {
             self.issue(key).ok_or_else(missing_issue)?;
         }
+        self.meet_move_fault(name)?;
         for key in keys {
             let Some(issue) = self.issue(key) else {
                 continue;
