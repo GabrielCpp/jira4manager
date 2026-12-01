@@ -405,6 +405,45 @@ fn another_cards_return_leaves_focus_on_the_chip_of_a_moved_card(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_drag_ends_when_its_card_leaves_the_board(cx: &mut TestAppContext) {
+    let (fake, keys) = ranked();
+    let mut ui = open(cx, &fake, "CASE1");
+    let first = keys[0].clone();
+    let list = fake.hold(Call::BoardIssues);
+    ui.click("refresh");
+    ui.drag_start(&card(&first));
+    ui.drag_over(&column_body(DONE));
+    assert!(ui.dragging());
+
+    set_status(&fake, &first, "Backlog");
+    list.release();
+    await_that(&mut ui, "the card gone", |ui| !ui.has(&card(&first)));
+
+    assert!(!ui.dragging());
+    assert!(!ui.shown("card-drag-preview"));
+    ui.release_over(&column_body(DONE));
+    assert!(!calls_sent(&ui).contains(&Call::Transitions));
+}
+
+#[gpui::test]
+fn a_drag_ends_when_the_session_ends(cx: &mut TestAppContext) {
+    let (fake, keys) = ranked();
+    let mut ui = open(cx, &fake, "CASE1");
+    let first = keys[0].clone();
+    fake.refuse_next(Call::BoardIssues, 401);
+    let list = fake.hold(Call::BoardIssues);
+    ui.click("refresh");
+    ui.drag_start(&card(&first));
+    assert!(ui.dragging());
+
+    list.release();
+    await_that(&mut ui, "the sign-in view", |ui| ui.has("sign-in-form"));
+
+    assert!(!ui.dragging());
+    assert!(!ui.shown("card-drag-preview"));
+}
+
+#[gpui::test]
 fn a_selected_card_that_is_no_longer_drawn_leaves_the_selection_on_the_board_body(
     cx: &mut TestAppContext,
 ) {

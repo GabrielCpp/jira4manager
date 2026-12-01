@@ -1160,6 +1160,10 @@ impl Shell {
         }
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
+        let shown = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
+        if self.bodies.board.drag_left_the_board(shown) {
+            cx.stop_active_drag(window);
+        }
         self.bodies.apply(main_of(&self.snapshot), cx);
         self.follow_held(held, window.last_input_was_keyboard());
         if self.snapshot_list() != list_before {

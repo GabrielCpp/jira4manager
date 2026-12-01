@@ -5,7 +5,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement as _,
     IntoElement, ListState, ParentElement as _, Pixels, Render, Role, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -37,10 +37,17 @@ pub struct BoardScroll {
     columns: Vec<Items>,
     page: DrawnPage,
     revealed: Option<Revealed>,
-    follow: Followed,
+    selection: Selection,
 }
 
 pub type Followed = Rc<RefCell<Option<String>>>;
+type Lifted = Rc<RefCell<Option<(String, WeakEntity<DraggedCard>)>>>;
+
+#[derive(Clone, Default)]
+struct Selection {
+    follow: Followed,
+    lifted: Lifted,
+}
 
 #[derive(PartialEq, Eq)]
 struct Revealed {
@@ -74,7 +81,21 @@ impl BoardScroll {
 
     #[must_use]
     pub fn follow(&self) -> &Followed {
-        &self.follow
+        &self.selection.follow
+    }
+
+    #[must_use]
+    pub fn drag_left_the_board(&self, board: Option<&BoardView>) -> bool {
+        self.selection
+            .lifted
+            .borrow()
+            .as_ref()
+            .filter(|(_, preview)| preview.upgrade().is_some())
+            .is_some_and(|(key, _)| {
+                !board.is_some_and(|board| {
+                    movable_columns(board).is_some() && key_spot(board, key).is_some()
+                })
+            })
     }
 
     pub fn across_to(&self, column: usize) {
@@ -337,7 +358,7 @@ fn columns_row(
                 items: scroll.columns.get(at),
                 body: controls.focus,
                 press: controls.bar.pills.label_press,
-                follow: movable.then_some(&scroll.follow),
+                selection: movable.then_some(&scroll.selection),
                 handle,
             };
             column(at, held, &drawing, cx)
@@ -348,7 +369,7 @@ struct Drawing<'a> {
     items: Option<&'a Items>,
     body: &'a FocusHandle,
     press: &'a LabelPress,
-    follow: Option<&'a Followed>,
+    selection: Option<&'a Selection>,
     handle: &'a Rc<CoreHandle>,
 }
 
@@ -379,8 +400,8 @@ fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl Int
         .flex_1()
         .min_h_0()
         .rounded_md();
-    if let Some(follow) = drawing.follow {
-        body = drop_target(body, at, follow, drawing.handle, cx);
+    if let Some(selection) = drawing.selection {
+        body = drop_target(body, at, &selection.follow, drawing.handle, cx);
     }
     let cards = match &held.drop_line {
         Some(line) => body.child(drop_line(&id, line, cx)),
@@ -475,14 +496,14 @@ fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> i
     let holders = items.holders();
     let body = drawing.body.clone();
     let press = Rc::clone(drawing.press);
-    let follow = drawing.follow.map(Rc::clone);
+    let selection = drawing.selection.cloned();
     let handle = Rc::clone(drawing.handle);
     gpui::list(items.rows.clone(), move |row, _, cx| {
         let _scope = a11y::enter("board");
         let _column = a11y::enter(&column);
         let holder = holders.get(row).and_then(Option::as_ref);
         let drawn = windowed::item(holder, &body, || {
-            Some(card(&held[row], follow.as_ref(), &press, &handle, cx).into_any_element())
+            Some(card(&held[row], selection.as_ref(), &press, &handle, cx).into_any_element())
         });
         div()
             .flex()
@@ -499,7 +520,7 @@ fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> i
 
 fn card(
     item: &CardView,
-    drag: Option<&Followed>,
+    drag: Option<&Selection>,
     press: &LabelPress,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -542,16 +563,18 @@ fn card(
             cx,
         ));
     let mut pressed = pressable(&id, &item.label_text).on_click(send(handle, open));
-    if let Some(follow) = drag.filter(|_| !item.saving) {
+    if let Some(selection) = drag.filter(|_| !item.saving) {
         let dragged = DraggedCard {
             key: item.key.clone(),
             summary: item.summary.clone(),
         };
-        let follow = Rc::clone(follow);
+        let selection = selection.clone();
         pressed = pressed.draggable(dragged, move |dragged, _, window, cx| {
             a11y::focus(&format!("{CARD_PREFIX}{}", dragged.key), window, cx);
-            *follow.borrow_mut() = Some(dragged.key.clone());
-            cx.new(|_| dragged.clone())
+            *selection.follow.borrow_mut() = Some(dragged.key.clone());
+            let preview = cx.new(|_| dragged.clone());
+            *selection.lifted.borrow_mut() = Some((dragged.key.clone(), preview.downgrade()));
+            preview
         });
     }
     pressed
