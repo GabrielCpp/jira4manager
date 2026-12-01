@@ -354,6 +354,57 @@ fn a_move_that_returns_after_the_board_body_took_focus_leaves_it_there(cx: &mut 
 }
 
 #[gpui::test]
+fn a_click_on_blank_space_outside_the_board_keeps_focus_away_from_a_moved_card(
+    cx: &mut TestAppContext,
+) {
+    let (fake, keys) = ranked();
+    let mut ui = open(cx, &fake, "CASE1");
+    let first = keys[0].clone();
+    select_card(&mut ui, &first);
+    ui.press("shift-right");
+    settled(&mut ui, &first);
+
+    ui.click_blank_above("sign-out");
+
+    assert_ne!(ui.focused_id(), Some(card(&first)));
+
+    fake.refuse_next_on(Call::RunTransition, &first, 503);
+    select_card(&mut ui, &first);
+    ui.press("shift-right");
+    settled(&mut ui, &first);
+    ui.focus_node("message-dismiss");
+    ui.click_blank_above("sign-out");
+    ui.advance(copy::FAILURE_TIME);
+
+    assert_eq!(ui.message(), None);
+    assert_ne!(ui.focused_id(), Some(card(&first)));
+}
+
+#[gpui::test]
+fn another_cards_return_leaves_focus_on_the_chip_of_a_moved_card(cx: &mut TestAppContext) {
+    let (fake, keys) = ranked();
+    let [first, _, third] = keys;
+    fake.with_world(|world| world.issue_mut(&third).unwrap().labels = vec!["web".to_owned()]);
+    let mut ui = open(cx, &fake, "CASE1");
+    fake.refuse_next_on(Call::Transitions, &first, 503);
+    let offer = fake.hold_on(Call::Transitions, &first);
+    select_card(&mut ui, &first);
+    ui.press("shift-right");
+    select_card(&mut ui, &third);
+    ui.press("shift-right");
+    settled(&mut ui, &third);
+    let chip = format!("{}-label-0", card(&third));
+    ui.tab_to(&chip);
+    let before = ui.bounds(&card(&third)).top();
+
+    offer.release();
+    settled(&mut ui, &first);
+
+    assert!(ui.bounds(&card(&third)).top() < before);
+    focus_is(&mut ui, &chip);
+}
+
+#[gpui::test]
 fn a_selected_card_that_is_no_longer_drawn_leaves_the_selection_on_the_board_body(
     cx: &mut TestAppContext,
 ) {

@@ -730,6 +730,13 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn click_blank_above(&mut self, id: &str) {
+        let bounds = self.bounds(id);
+        let blank = gpui::point(bounds.center().x, bounds.top() - gpui::px(40.));
+        self.cx.simulate_click(blank, gpui::Modifiers::none());
+        self.settle();
+    }
+
     pub fn dragging(&mut self) -> bool {
         self.cx.update(|_, app| app.has_active_drag())
     }

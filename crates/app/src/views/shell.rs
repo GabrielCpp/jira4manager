@@ -908,10 +908,7 @@ impl Shell {
                 let to = card_selection::adjacent(columns.len(), spot.0, left);
                 let moved = board::card_key(held, spot).zip(to);
                 if let Some((key, column)) = moved {
-                    *self.bodies.board.follow().borrow_mut() = Some(board::Follow {
-                        key: key.to_owned(),
-                        at: Some(spot),
-                    });
+                    *self.bodies.board.follow().borrow_mut() = Some(key.to_owned());
                     self.bodies.select(main, spot, window, cx);
                     self.handle.send(Intent::Board(BoardIntent::MoveCard {
                         key: key.to_owned(),
@@ -2192,7 +2189,9 @@ impl Render for Shell {
                 .into_any_element(),
             Screen::Main(main) => self.main(main, &shell, window, cx).into_any_element(),
         };
-        if window.focused(cx).is_none() {
+        let focus_dropped = window.focused(cx).is_none();
+        self.bodies.focus_was_dropped(focus_dropped);
+        if focus_dropped {
             window.focus(&self.focus, cx);
         }
         let (pastes, keys) = self.key_routes(&shell, cx);

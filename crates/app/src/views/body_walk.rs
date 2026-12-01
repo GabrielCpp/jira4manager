@@ -76,6 +76,7 @@ enum Walk {
 }
 
 struct UnderToast {
+    control: String,
     card: Option<String>,
 }
 
@@ -85,6 +86,7 @@ pub struct Bodies {
     pub backlog: BacklogScroll,
     walk: Option<Walk>,
     drawn: bool,
+    focus_dropped: bool,
     focused: Option<String>,
     toast_return: Option<UnderToast>,
 }
@@ -122,6 +124,10 @@ impl Bodies {
 
     pub fn frame_starts(&mut self) {
         self.drawn = true;
+    }
+
+    pub fn focus_was_dropped(&mut self, dropped: bool) {
+        self.focus_dropped = dropped;
     }
 
     pub fn tab<T: 'static>(
@@ -185,32 +191,32 @@ impl Bodies {
             return;
         };
         let focused = a11y::focused_id(window);
-        let on_nothing = focused.as_deref().is_none_or(|id| id == board::REGION_ID)
+        let lost = self.focus_dropped
+            || (focused.is_none() && !homes.iter().any(|home| home.is_focused(window)));
+        let on_home = lost
+            || focused.as_deref() == Some(board::REGION_ID)
             || homes.iter().any(|home| home.is_focused(window));
-        let at = (focused.as_deref(), on_nothing);
+        let at = (focused.as_deref(), on_home);
         self.hand_back(main, held, at, homes[1], window, cx);
-        let Some(follow) = self.board.follow().borrow().clone() else {
+        let Some(key) = self.board.follow().borrow().clone() else {
             return;
         };
-        let now = board::key_spot(held, &follow.key);
+        let now = board::key_spot(held, &key);
         let on_card = focused
             .as_deref()
             .is_some_and(|id| now.is_some() && board::spot(held, id) == now);
-        let lost = on_nothing && !homes[1].is_focused(window);
-        let kept = now.filter(|_| on_card || lost);
-        let next = kept.map(|spot| board::Follow {
-            at: Some(spot),
-            ..follow.clone()
-        });
-        *self.board.follow().borrow_mut() = next;
-        match kept {
-            Some(spot) if lost || follow.at != Some(spot) => {
-                self.select(main, spot, window, cx);
-            }
-            None if now.is_none() && on_nothing => {
-                window.focus(homes[1], cx);
-            }
-            Some(_) | None => {}
+        if on_card || matches!(self.walk, Some(Walk::Select { .. })) {
+            return;
+        }
+        if !lost {
+            self.board.follow().borrow_mut().take();
+            return;
+        }
+        if let Some(spot) = now {
+            self.select(main, spot, window, cx);
+        } else {
+            self.board.follow().borrow_mut().take();
+            window.focus(homes[1], cx);
         }
     }
 
@@ -218,24 +224,30 @@ impl Bodies {
         &mut self,
         main: &MainView,
         held: &BoardView,
-        (focused, on_nothing): (Option<&str>, bool),
+        (focused, on_home): (Option<&str>, bool),
         body: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<T>,
     ) {
         let before = std::mem::replace(&mut self.focused, focused.map(str::to_owned));
-        if focused.is_some_and(|id| id.starts_with(TOAST_PREFIX)) {
-            self.toast_return.get_or_insert_with(|| UnderToast {
-                card: before
+        if let Some(control) = focused.filter(|id| id.starts_with(TOAST_PREFIX)) {
+            let card = match self.toast_return.take() {
+                Some(under) => under.card,
+                None => before
                     .and_then(|id| board::spot(held, &id))
                     .and_then(|spot| board::card_key(held, spot))
                     .map(str::to_owned),
-            });
+            };
+            let control = control.to_owned();
+            self.toast_return = Some(UnderToast { control, card });
             return;
         }
-        let Some(under) = self.toast_return.take().filter(|_| on_nothing) else {
+        let Some(under) = self.toast_return.take() else {
             return;
         };
+        if !on_home || a11y::drawn(&under.control, window) {
+            return;
+        }
         match under.card.and_then(|key| board::key_spot(held, &key)) {
             Some(spot) => self.select(main, spot, window, cx),
             None => window.focus(body, cx),

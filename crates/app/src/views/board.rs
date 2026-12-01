@@ -40,13 +40,7 @@ pub struct BoardScroll {
     follow: Followed,
 }
 
-pub type Followed = Rc<RefCell<Option<Follow>>>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Follow {
-    pub key: String,
-    pub at: Option<Spot>,
-}
+pub type Followed = Rc<RefCell<Option<String>>>;
 
 #[derive(PartialEq, Eq)]
 struct Revealed {
@@ -393,7 +387,7 @@ fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl Int
         None => body.children(
             drawing
                 .items
-                .map(|items| cards(&id, at, items, &held.cards, drawing)),
+                .map(|items| cards(&id, items, &held.cards, drawing)),
         ),
     };
     region(&id, &label, Role::List)
@@ -419,10 +413,7 @@ fn drop_target(
     let handle = Rc::clone(handle);
     body.drag_over::<DraggedCard>(move |style, _, _, _| style.bg(tint))
         .on_drop(move |dragged: &DraggedCard, _, _| {
-            *follow.borrow_mut() = Some(Follow {
-                key: dragged.key.clone(),
-                at: Some(dragged.at),
-            });
+            *follow.borrow_mut() = Some(dragged.key.clone());
             handle.send(Intent::Board(BoardIntent::MoveCard {
                 key: dragged.key.clone(),
                 column,
@@ -451,7 +442,6 @@ fn drop_line(column: &str, line: &str, cx: &App) -> impl IntoElement {
 struct DraggedCard {
     key: String,
     summary: String,
-    at: Spot,
 }
 
 impl Render for DraggedCard {
@@ -479,13 +469,7 @@ impl Render for DraggedCard {
     }
 }
 
-fn cards(
-    column: &str,
-    at: usize,
-    items: &Items,
-    held: &[CardView],
-    drawing: &Drawing,
-) -> impl IntoElement {
+fn cards(column: &str, items: &Items, held: &[CardView], drawing: &Drawing) -> impl IntoElement {
     let column = column.to_owned();
     let held = held.to_vec();
     let holders = items.holders();
@@ -498,8 +482,7 @@ fn cards(
         let _column = a11y::enter(&column);
         let holder = holders.get(row).and_then(Option::as_ref);
         let drawn = windowed::item(holder, &body, || {
-            let drag = follow.as_ref().map(|follow| ((at, row), follow));
-            Some(card(&held[row], drag, &press, &handle, cx).into_any_element())
+            Some(card(&held[row], follow.as_ref(), &press, &handle, cx).into_any_element())
         });
         div()
             .flex()
@@ -516,7 +499,7 @@ fn cards(
 
 fn card(
     item: &CardView,
-    drag: Option<(Spot, &Followed)>,
+    drag: Option<&Followed>,
     press: &LabelPress,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -559,19 +542,15 @@ fn card(
             cx,
         ));
     let mut pressed = pressable(&id, &item.label_text).on_click(send(handle, open));
-    if let Some((at, follow)) = drag.filter(|_| !item.saving) {
+    if let Some(follow) = drag.filter(|_| !item.saving) {
         let dragged = DraggedCard {
             key: item.key.clone(),
             summary: item.summary.clone(),
-            at,
         };
         let follow = Rc::clone(follow);
         pressed = pressed.draggable(dragged, move |dragged, _, window, cx| {
             a11y::focus(&format!("{CARD_PREFIX}{}", dragged.key), window, cx);
-            *follow.borrow_mut() = Some(Follow {
-                key: dragged.key.clone(),
-                at: Some(dragged.at),
-            });
+            *follow.borrow_mut() = Some(dragged.key.clone());
             cx.new(|_| dragged.clone())
         });
     }
