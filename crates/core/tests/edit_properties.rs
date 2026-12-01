@@ -344,6 +344,25 @@ fn a_refused_no_epic_brings_the_chip_back_and_names_the_epic() {
 }
 
 #[test]
+fn a_refused_custom_field_edit_with_no_messages_shows_the_errors_text_in_the_toast() {
+    let harness = ready();
+    let points = id_of(&harness, "Story Points");
+    harness.jira.fail_next(
+        Call::EditIssue,
+        status_400(&[], &[(&points, "Story Points must be a whole number.")]),
+    );
+
+    enter(&harness, "Story Points", "8");
+    done(&harness, "Story Points");
+
+    assert_eq!(
+        message_text(&harness).as_deref(),
+        Some("CASE-2 Story Points not saved: Story Points must be a whole number. (HTTP 400)")
+    );
+    assert_eq!(count(&harness, Call::EditIssue), 1);
+}
+
+#[test]
 fn the_other_kinds_are_sent_in_their_own_shapes_and_read_back() {
     let jira = world();
     jira.with_world(|world| {
@@ -838,19 +857,18 @@ fn another_user_field_reads_the_site_only_once_text_is_typed() {
 }
 
 #[test]
-fn the_labels_list_reads_on_open_and_per_text_and_no_read_for_a_space() {
+fn the_labels_list_reads_once_on_open_and_narrows_by_substring_with_no_read_for_typing() {
     let harness = ready();
 
     open_field(&harness, "Labels");
     assert_eq!(list_labels(&harness), ["bug", "triaged"]);
     search(&harness, "bu");
     assert_eq!(list_labels(&harness), ["bug", "Create bu"]);
+    search(&harness, "UG");
+    assert_eq!(list_labels(&harness), ["bug", "Create UG"]);
     search(&harness, "bu ");
 
-    assert_eq!(
-        details(&harness, Call::Labels),
-        pairs(&[("", ""), ("", "bu")])
-    );
+    assert_eq!(details(&harness, Call::Labels), pairs(&[("", "startAt=0")]));
     assert_eq!(
         list(&harness).spaces.as_deref(),
         Some("A label can't contain spaces")

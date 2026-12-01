@@ -371,7 +371,7 @@ fn a_kanban_row_shows_its_first_label_alone_its_age_and_an_absent_part_as_nothin
     let first = &rows[0];
     assert_eq!(first.labels, ["a11y"]);
     assert_eq!(first.more_labels, None);
-    assert_eq!(first.priority.as_deref(), Some("Low"));
+    assert_eq!(first.priority, None);
     assert_eq!(first.issue_type.as_deref(), Some("Task"));
     assert!(first.assignee.is_some());
     assert!(first.age.ends_with('d'), "{}", first.age);

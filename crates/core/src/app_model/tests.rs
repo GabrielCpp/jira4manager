@@ -21,6 +21,7 @@ mod board;
 mod content;
 mod create;
 mod create_child;
+mod create_defaults;
 mod create_epic;
 mod create_errors;
 mod create_picks;

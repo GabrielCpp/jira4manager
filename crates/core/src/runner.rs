@@ -11,10 +11,11 @@ use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
-    JiraApi, JiraError, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope, SearchPage, SectionList,
-    SectionQuery, Sprint, SprintStates,
+    JiraApi, JiraError, LABEL_PAGE_SIZE, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope, SearchPage,
+    SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
+use tokio::sync::OnceCell;
 use tokio::task::JoinError;
 
 use crate::activity::{Busy, counted};
@@ -123,6 +124,7 @@ impl Drop for CoreHandle {
 const WAIT_ATTEMPTS: u32 = 4;
 const JITTER_MILLIS: u64 = 1000;
 const SPRINT_PAGES: usize = 20;
+const LABEL_PAGES: usize = 100;
 
 #[derive(Debug, Clone, Copy)]
 enum Backoff {
@@ -163,6 +165,7 @@ struct Executor {
     paging: Mutex<Option<tokio::task::AbortHandle>>,
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
+    labels: Mutex<Arc<OnceCell<Vec<String>>>>,
     messages: Sender<Msg>,
     outstanding: Arc<AtomicU64>,
     events: Sender<CoreEvent>,
@@ -223,6 +226,7 @@ impl Core {
             paging: Mutex::new(None),
             reading: Mutex::new(None),
             session: Mutex::new(Vec::new()),
+            labels: Mutex::new(Arc::new(OnceCell::new())),
             messages: messages.clone(),
             outstanding: Arc::clone(&outstanding),
             events: event_tx,
@@ -345,6 +349,7 @@ impl Executor {
         }
         self.stop_paging();
         self.stop_reading();
+        *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(OnceCell::new());
         *self.api.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
@@ -1706,9 +1711,10 @@ impl Executor {
                 let read = || api.find_people(&text);
                 people_picks(&self.with_wait(Backoff::Growing, read).await?)
             }
-            PickWhat::Labels { prefix } => {
-                let read = || api.labels(prefix.as_deref());
-                label_picks(&self.with_wait(Backoff::Growing, read).await?)
+            PickWhat::Labels => {
+                let held = Arc::clone(&self.labels.lock().unwrap_or_else(PoisonError::into_inner));
+                let labels = held.get_or_try_init(|| self.all_labels(api)).await?;
+                label_picks(labels)
             }
             PickWhat::Epics { project, types } => {
                 epic_picks(&self.open_epics(api, &project, types).await?)
@@ -1786,6 +1792,22 @@ impl Executor {
             Some(sprint) => self.race(api.move_to_sprint(sprint, keys)).await,
             None => self.race(api.move_to_backlog(keys)).await,
         }
+    }
+
+    async fn all_labels(&self, api: &Arc<dyn JiraApi>) -> Result<Vec<String>, JiraError> {
+        let size = usize::try_from(LABEL_PAGE_SIZE).unwrap_or(usize::MAX);
+        let mut labels = Vec::new();
+        for _ in 0..LABEL_PAGES {
+            let start = u32::try_from(labels.len()).unwrap_or(u32::MAX);
+            let read = || api.labels_page(start);
+            let page = self.with_wait(Backoff::Growing, read).await?;
+            let last = page.is_final(size);
+            labels.extend(page.values);
+            if last {
+                break;
+            }
+        }
+        Ok(labels)
     }
 
     async fn all_sprints(

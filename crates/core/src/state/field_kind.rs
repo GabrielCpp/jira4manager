@@ -5,6 +5,8 @@ const STORY_POINTS_KEY: &str = "com.pyxis.greenhopper.jira:jsw-story-points";
 pub const SPRINT_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-sprint";
 pub const RANK_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-lexo-rank";
 pub const EPIC_NAME_SCHEMA: &str = "com.pyxis.greenhopper.jira:gh-epic-label";
+pub const LEFT_OUT_FIELD_IDS: [&str; 4] =
+    ["attachment", "issuelinks", "comment", "issuerestriction"];
 
 const SELECT_KEY: &str = "select";
 const MULTISELECT_KEY: &str = "multiselect";

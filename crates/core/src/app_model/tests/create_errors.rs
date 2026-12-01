@@ -37,7 +37,7 @@ fn type_id(types: &[IssueType], name: &str) -> String {
         .clone()
 }
 
-fn open_on(key: &str, name: &str) -> (AppModel, u64, Vec<CreateField>) {
+pub(super) fn open_on(key: &str, name: &str) -> (AppModel, u64, Vec<CreateField>) {
     let types = world_types(key);
     let mut model = settled(&["A-1"]);
     let generation = generation(&send(&mut model, Intent::OpenCreate));
@@ -579,15 +579,14 @@ fn a_refusal_that_marks_nothing_keeps_every_line_and_focus_returns_to_the_action
     let generation = model.create.as_ref().unwrap().generation;
     typed(&mut model, "Announce", "");
     assert_eq!(creates(&submit(&mut model)), 1);
-    let text =
-        "Field 'environment' cannot be set. It is not on the appropriate screen, or unknown.";
+    let text = "Field 'attachment' cannot be set. It is not on the appropriate screen, or unknown.";
 
     refused(
         &mut model,
         generation,
         status_400(
             &["Issue creation is not permitted."],
-            &[("environment", text)],
+            &[("attachment", text)],
         ),
     );
 
@@ -595,7 +594,7 @@ fn a_refusal_that_marks_nothing_keeps_every_line_and_focus_returns_to_the_action
     assert_eq!(
         shown.error,
         Some(format!(
-            "Jira answered 400. Issue creation is not permitted. environment: {text}"
+            "Jira answered 400. Issue creation is not permitted. attachment: {text}"
         ))
     );
     assert_eq!(target(&shown), Some("submit"));
@@ -826,4 +825,38 @@ fn a_task_with_only_a_summary_creates_with_no_mark_and_no_line() {
     assert_eq!(creates(&cmds), 1);
     let shown = view(&model);
     assert_eq!((shown.mark, shown.error), (None, None));
+}
+
+#[test]
+fn a_refusal_with_no_messages_shows_its_text_under_the_severity_row_else_on_the_dialog_line() {
+    let (mut model, generation, screen) = armed_bug();
+    let severity = id_named(&screen, "Severity");
+    let by_severity = "Severity is required.";
+
+    refused(
+        &mut model,
+        generation,
+        status_400(&[], &[(&severity, by_severity)]),
+    );
+
+    let shown = view(&model);
+    assert_eq!(marked(&model, &severity).as_deref(), Some(by_severity));
+    assert_eq!(shown.error.as_deref(), Some("Jira answered 400."));
+
+    let by_attachment =
+        "Field 'attachment' cannot be set. It is not on the appropriate screen, or unknown.";
+    assert_eq!(creates(&submit(&mut model)), 1);
+    refused(
+        &mut model,
+        generation,
+        status_400(&[], &[("attachment", by_attachment)]),
+    );
+
+    let shown = view(&model);
+    assert_eq!(marked(&model, &severity), None);
+    assert_eq!(
+        shown.error,
+        Some(format!("Jira answered 400. attachment: {by_attachment}"))
+    );
+    assert_eq!(target(&shown), Some("submit"));
 }

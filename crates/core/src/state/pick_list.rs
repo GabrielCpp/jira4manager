@@ -14,9 +14,7 @@ pub enum PickWhat {
     People {
         text: String,
     },
-    Labels {
-        prefix: Option<String>,
-    },
+    Labels,
     Epics {
         project: String,
         types: Option<Vec<String>>,
@@ -74,7 +72,7 @@ impl Source {
 
     #[must_use]
     pub const fn reads_by_text(self) -> bool {
-        matches!(self, Self::Assignable | Self::People | Self::Labels)
+        matches!(self, Self::Assignable | Self::People)
     }
 }
 
@@ -102,10 +100,14 @@ pub fn label_rows(read: &[Pick], ticked: &[Pick], typed: &str) -> LabelRows {
     let mut rows: Vec<Pick> = ticked
         .iter()
         .filter(|pick| !read.iter().any(|own| own.token == pick.token))
-        .filter(|pick| lower(&pick.token).starts_with(&needle))
+        .filter(|pick| lower(&pick.token).contains(&needle))
         .cloned()
         .collect();
-    let mut listed: Vec<Pick> = read.to_vec();
+    let mut listed: Vec<Pick> = read
+        .iter()
+        .filter(|pick| lower(&pick.token).contains(&needle))
+        .cloned()
+        .collect();
     listed.sort_by(|a, b| {
         lower(&a.token)
             .cmp(&lower(&b.token))
@@ -206,6 +208,37 @@ mod tests {
     }
 
     #[test]
+    fn typed_text_narrows_read_and_ticked_labels_by_a_substring_without_regard_to_case() {
+        let read = picks(&["ui", "backend-xyz", "xyz-later", "audit"]);
+        let ticked = picks(&["my-xyz"]);
+
+        let xyz = label_rows(&read, &ticked, "xyz");
+        assert_eq!(tokens(&xyz.rows), ["my-xyz", "backend-xyz", "xyz-later"]);
+        assert_eq!(xyz.create.as_deref(), Some("xyz"));
+        assert!(!xyz.spaces);
+
+        let upper = label_rows(&read, &ticked, "UI");
+        assert_eq!(tokens(&upper.rows), ["ui"]);
+        assert_eq!(upper.create.as_deref(), Some("UI"));
+
+        let all = label_rows(&read, &ticked, "");
+        assert_eq!(
+            tokens(&all.rows),
+            ["my-xyz", "audit", "backend-xyz", "ui", "xyz-later"]
+        );
+        assert_eq!(all.create, None);
+    }
+
+    #[test]
+    fn a_typed_text_with_a_space_over_a_substring_match_still_shows_only_the_spaces_note() {
+        let read = picks(&["backend-xyz"]);
+        let rows = label_rows(&read, &picks(&["my-xyz"]), "xyz ");
+        assert_eq!(tokens(&rows.rows), Vec::<&str>::new());
+        assert_eq!(rows.create, None);
+        assert!(rows.spaces);
+    }
+
+    #[test]
     fn narrowing_is_a_substring_without_regard_to_case() {
         let epics = vec![
             Pick::epic("CASE-3", "Audit trail"),
@@ -265,6 +298,7 @@ mod tests {
         assert_eq!(Source::of(FieldKind::Person, false), Source::People);
         assert_eq!(Source::of(FieldKind::People, false), Source::People);
         assert_eq!(Source::of(FieldKind::Components, false), Source::Screen);
-        assert!(Source::Labels.reads_by_text() && !Source::Epics.reads_by_text());
+        assert!(Source::Assignable.reads_by_text() && Source::People.reads_by_text());
+        assert!(!Source::Labels.reads_by_text() && !Source::Epics.reads_by_text());
     }
 }

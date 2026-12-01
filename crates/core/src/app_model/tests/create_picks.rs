@@ -57,7 +57,7 @@ fn story() -> Vec<CreateField> {
     ])
 }
 
-fn person(id: &str, name: &str, email: Option<&str>) -> Person {
+pub(super) fn person(id: &str, name: &str, email: Option<&str>) -> Person {
     Person {
         account_id: id.to_owned(),
         display_name: name.to_owned(),
@@ -65,7 +65,7 @@ fn person(id: &str, name: &str, email: Option<&str>) -> Person {
     }
 }
 
-fn people(list: &[Person]) -> PickAnswer {
+pub(super) fn people(list: &[Person]) -> PickAnswer {
     PickAnswer::Picks(people_picks(list))
 }
 
@@ -99,7 +99,7 @@ pub(super) fn open_list(model: &mut AppModel, id: &str) -> Option<PickRead> {
     read_in(&send(model, Intent::OpenCreateList { id: id.to_owned() }))
 }
 
-fn search(model: &mut AppModel, text: &str) -> Option<PickRead> {
+pub(super) fn search(model: &mut AppModel, text: &str) -> Option<PickRead> {
     read_in(&send(
         model,
         Intent::SetCreateListSearch {
@@ -317,17 +317,14 @@ fn two_people_with_one_name_are_two_rows_and_the_chosen_one_is_the_one_sent() {
 fn a_label_list_offers_create_keeps_case_apart_and_ticks_the_new_label_first() {
     let (mut model, _) = open(story());
     let read = open_list(&mut model, "labels").unwrap();
-    assert_eq!(read.what, PickWhat::Labels { prefix: None });
-    answered(&mut model, &read, labels(&["beta", "Alpha", "gamma"]));
-    assert_eq!(labels_in(&model), ["Alpha", "beta", "gamma"]);
-    let read = search(&mut model, "Bug").unwrap();
-    assert_eq!(
-        read.what,
-        PickWhat::Labels {
-            prefix: Some("Bug".to_owned())
-        }
+    assert_eq!(read.what, PickWhat::Labels);
+    answered(
+        &mut model,
+        &read,
+        labels(&["beta", "Alpha", "gamma", "bug"]),
     );
-    answered(&mut model, &read, labels(&["bug"]));
+    assert_eq!(labels_in(&model), ["Alpha", "beta", "bug", "gamma"]);
+    assert!(search(&mut model, "Bug").is_none());
     assert_eq!(
         labels_in(&model),
         ["bug", copy::create_label("Bug").as_str()]
@@ -520,20 +517,13 @@ fn a_failed_read_keeps_the_chosen_rows_and_try_again_reads_with_a_new_serial() {
 fn an_answer_for_old_text_or_a_closed_list_is_dropped() {
     let (mut model, _) = open(story());
     let first = open_list(&mut model, "labels").unwrap();
-    let second = search(&mut model, "bu").unwrap();
-    answer(
-        &mut model,
-        first.serial,
-        Err(JiraError::status(500, Vec::new())),
-    );
-    let list = list_of(&model);
-    assert!(list.loading && list.error.is_none());
+    assert!(search(&mut model, "bu").is_none());
     send(&mut model, Intent::CloseCreateList);
-    answered(&mut model, &second, labels(&["bug"]));
+    answered(&mut model, &first, labels(&["bug"]));
     assert!(view(&model).list.is_none());
     let reopened = open_list(&mut model, "labels").unwrap();
-    assert!(reopened.serial > second.serial);
-    answered(&mut model, &second, labels(&["stale"]));
+    assert!(reopened.serial > first.serial);
+    answered(&mut model, &first, labels(&["stale"]));
     assert!(list_of(&model).loading);
 }
 
@@ -571,8 +561,7 @@ fn fill_every_kind(model: &mut AppModel) {
     );
     send(model, Intent::CloseCreateList);
     pick(model, "labels", "", labels(&["bug", "backend"]), "bug");
-    let read = search(model, "j4m-new").unwrap();
-    answered(model, &read, labels(&[]));
+    assert!(search(model, "j4m-new").is_none());
     choose_row(model, NEW_LABEL_TOKEN);
     send(model, Intent::CloseCreateList);
     open_list(model, "components");
@@ -962,8 +951,7 @@ fn a_new_label_ticked_from_its_create_row_keeps_the_highlight_on_its_own_row() {
     let (mut model, _) = open(story());
     let read = open_list(&mut model, "labels").unwrap();
     answered(&mut model, &read, labels(&["bug"]));
-    let read = search(&mut model, "Bug").unwrap();
-    answered(&mut model, &read, labels(&["bug"]));
+    assert!(search(&mut model, "Bug").is_none());
     choose_row(&mut model, NEW_LABEL_TOKEN);
     let highlighted: Vec<String> = list_of(&model)
         .rows

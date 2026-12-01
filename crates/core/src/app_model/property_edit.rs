@@ -39,6 +39,7 @@ impl PropertyField {
             kind: self.kind,
             assignee: self.assignee,
             required: self.required,
+            defaulted: false,
             allowed: &self.choices,
             held: Some(&self.held),
             clearing: Clearing::Edit,

@@ -41,7 +41,7 @@ fn row_of(dialog: &CreateDialog, field: &CreateField) -> FieldRow {
     FieldRow {
         id: field.field_id.clone(),
         name,
-        required: field.required,
+        required: field.blocks(),
         control,
         mark: dialog.mark_of(&field.field_id),
         stop: dialog.explanation(field),
@@ -101,6 +101,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
                 text,
                 detail: None,
                 open,
+                defaulted: false,
             }
         }
         (Entry::One(pick), _) => {
@@ -119,6 +120,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
                 text,
                 detail,
                 open,
+                defaulted: pick.is_none() && field.required && field.filled_by_jira(),
             }
         }
         (Entry::Many(picks), _) => FieldControl::Picker {
@@ -130,6 +132,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
                 .join(", "),
             detail: None,
             open,
+            defaulted: false,
         },
         (Entry::Set(ids), FieldKind::Checkbox) => {
             FieldControl::Checkbox(options_of(field, &|id| ids.iter().any(|own| own == id)))
@@ -145,6 +148,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
                 text: labels.join(", "),
                 detail: None,
                 open,
+                defaulted: false,
             }
         }
         (Entry::Text(text), FieldKind::Paragraph) => FieldControl::Paragraph { text: text.clone() },

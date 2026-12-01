@@ -10,7 +10,9 @@ use crate::copy;
 use crate::snapshot::ViewKind;
 use crate::state::board::BoardKind;
 use crate::state::detail::PARENT_ID;
-use crate::state::field_kind::{EPIC_NAME_SCHEMA, FieldKind, RANK_SCHEMA, is_assignee, kind_of};
+use crate::state::field_kind::{
+    EPIC_NAME_SCHEMA, FieldKind, LEFT_OUT_FIELD_IDS, RANK_SCHEMA, is_assignee, kind_of,
+};
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::{EPIC_LEVEL, is_standard};
 use crate::state::option_list::{
@@ -426,7 +428,7 @@ impl CreateDialog {
     pub fn header(&self) -> Option<String> {
         let rows = self.rows()?;
         let kind = self.chosen_type()?;
-        let required = rows.iter().any(|field| field.required);
+        let required = rows.iter().any(|field| field.blocks());
         Some(copy::create_fields_header(
             &self.project_key,
             &kind.name,
@@ -476,7 +478,7 @@ impl CreateDialog {
         self.rows()
             .unwrap_or_default()
             .into_iter()
-            .filter(|field| field.required && self.field_kind(field) == FieldKind::Locked)
+            .filter(|field| field.blocks() && self.field_kind(field) == FieldKind::Locked)
             .collect()
     }
 
@@ -558,7 +560,7 @@ impl CreateDialog {
     #[must_use]
     pub fn explanation(&self, field: &CreateField) -> Option<String> {
         let kind = self.chosen_type()?;
-        (field.required && self.field_kind(field) == FieldKind::Locked)
+        (field.blocks() && self.field_kind(field) == FieldKind::Locked)
             .then(|| copy::cannot_fill(&field.name, &kind.name, &self.project_key))
     }
 
@@ -794,6 +796,7 @@ impl CreateDialog {
             kind,
             assignee: is_assignee(&field.schema),
             required: field.required,
+            defaulted: field.required && field.filled_by_jira(),
             allowed: &field.allowed_values,
             held: self.held(id),
             clearing: Clearing::Create,
@@ -1058,7 +1061,7 @@ impl CreateDialog {
             let Some(held) = self.values.get(&field.field_id) else {
                 continue;
             };
-            if field.required && held.is_empty() {
+            if field.blocks() && held.is_empty() {
                 marks.push((field.field_id.clone(), required(&field.name)));
                 continue;
             }
@@ -1094,6 +1097,7 @@ const OWNED_FIELD_IDS: [&str; 4] = ["summary", "description", "issuetype", "proj
 #[must_use]
 pub fn listed(field: &CreateField) -> bool {
     !OWNED_FIELD_IDS.contains(&field.field_id.as_str())
+        && !LEFT_OUT_FIELD_IDS.contains(&field.field_id.as_str())
         && field.schema.custom.as_deref() != Some(RANK_SCHEMA)
         && !is_epic_name(field)
 }

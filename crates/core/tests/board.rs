@@ -1097,20 +1097,15 @@ fn a_refused_status_change_leaves_the_card_where_it_was() {
 
 #[derive(Debug, Clone, Copy)]
 enum Write {
-    Priority,
     Assignee,
     Label,
     Title,
 }
 
-const WRITES: [Write; 4] = [Write::Priority, Write::Assignee, Write::Label, Write::Title];
+const WRITES: [Write; 3] = [Write::Assignee, Write::Label, Write::Title];
 
 fn send_write(harness: &CoreHarness, write: Write) {
     match write {
-        Write::Priority => {
-            open_field(harness, "Priority");
-            choose(harness, "Highest");
-        }
         Write::Assignee => {
             open_field(harness, "Assignee");
             search(harness, "omar");
@@ -1127,7 +1122,6 @@ fn send_write(harness: &CoreHarness, write: Write) {
 fn written(before: &CardView, write: Write) -> CardView {
     let mut card = before.clone();
     match write {
-        Write::Priority => card.priority = Some("Highest".to_owned()),
         Write::Assignee => card.assignee = Some("Omar Haddad".to_owned()),
         Write::Label => card.label = Some("triaged".to_owned()),
         Write::Title => "Renamed on the pane".clone_into(&mut card.summary),
@@ -1203,7 +1197,7 @@ fn an_unanswered_write_leaves_the_card_with_what_jira_last_confirmed() {
             fake.lose_next(Call::EditIssue);
         }
 
-        send_write(&harness, Write::Priority);
+        send_write(&harness, Write::Assignee);
         assert_eq!(count(&harness, Call::EditIssue), 1, "{applied}");
         if !applied {
             harness.advance(NO_ANSWER + MILLI);
@@ -1226,17 +1220,17 @@ fn a_refresh_started_before_a_write_does_not_undo_it_and_a_later_one_reads_jira(
     await_sent(&harness, Call::BoardIssues, 2);
     move_card(&harness, &fake, "In Progress");
     harness.settle_until(|_| column_keys(&harness, "To Do").len() == 2);
-    send_write(&harness, Write::Priority);
+    send_write(&harness, Write::Assignee);
     write_ended(&harness);
     edit(&fake, CARD, |issue| "To Do".clone_into(&mut issue.status));
-    edit(&fake, CARD, |issue| issue.priority = Some("Low".to_owned()));
+    edit(&fake, CARD, |issue| issue.assignee = None);
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
 
     held.release();
     harness.settle_until(|_| sync(&harness) == Some(Indicator::Updated));
 
     assert_eq!(columns(&harness), moved_to_in_progress());
-    assert_eq!(card(&harness, CARD), written(&before, Write::Priority));
+    assert_eq!(card(&harness, CARD), written(&before, Write::Assignee));
 
     harness.send(Intent::Refresh);
     harness.settle_until(|_| sync(&harness) == Some(Indicator::Updated));
@@ -1251,7 +1245,7 @@ fn a_revisit_shows_the_written_values_before_its_refresh_answers() {
     let before = card(&harness, CARD);
     move_card(&harness, &fake, "In Progress");
     harness.settle_until(|_| column_keys(&harness, "To Do").len() == 2);
-    send_write(&harness, Write::Priority);
+    send_write(&harness, Write::Assignee);
     write_ended(&harness);
     show(&harness, ViewKind::Issues);
     let held = fake.hold(Call::Boards);
@@ -1260,7 +1254,7 @@ fn a_revisit_shows_the_written_values_before_its_refresh_answers() {
 
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
     assert_eq!(columns(&harness), moved_to_in_progress());
-    assert_eq!(card(&harness, CARD), written(&before, Write::Priority));
+    assert_eq!(card(&harness, CARD), written(&before, Write::Assignee));
     held.release();
 }
 

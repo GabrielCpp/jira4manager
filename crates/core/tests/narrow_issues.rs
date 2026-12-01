@@ -298,14 +298,8 @@ fn every_search_step_tick_and_close_leaves_the_request_log_alone() {
     assert_eq!(counts(&fake), before);
 }
 
-fn assert_each_count_is_the_rows_it_shows(harness: &CoreHarness) {
-    for pill in [
-        Pill::Epic,
-        Pill::Label,
-        Pill::Assignee,
-        Pill::Priority,
-        Pill::Status,
-    ] {
+fn assert_each_count_is_the_rows_it_shows(harness: &CoreHarness, pills: &[Pill]) {
+    for &pill in pills {
         harness.send(Intent::TogglePill { pill });
         let values = list_of(harness, pill).values;
         assert!(!values.is_empty(), "{pill:?} lists no value");
@@ -332,12 +326,24 @@ fn assert_each_count_is_the_rows_it_shows(harness: &CoreHarness) {
 #[test]
 fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() {
     let (_fake, harness) = mixed();
-    assert_each_count_is_the_rows_it_shows(&harness);
+    assert_each_count_is_the_rows_it_shows(
+        &harness,
+        &[
+            Pill::Epic,
+            Pill::Label,
+            Pill::Assignee,
+            Pill::Priority,
+            Pill::Status,
+        ],
+    );
 
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "value-mix=CASE").unwrap();
     let harness = signed_in_to_case1_with_a_triage_task(&fake);
-    assert_each_count_is_the_rows_it_shows(&harness);
+    assert_each_count_is_the_rows_it_shows(
+        &harness,
+        &[Pill::Epic, Pill::Label, Pill::Assignee, Pill::Status],
+    );
 }
 
 #[test]

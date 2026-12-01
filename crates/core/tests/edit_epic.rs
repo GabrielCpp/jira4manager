@@ -955,7 +955,7 @@ fn every_edit_sends_one_screen_field_and_leaves_the_child_alone() {
 fn a_field_off_the_screen_has_no_row_no_hint_and_a_dead_key() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.lean);
-    assert_eq!(row_names(&harness), ["Status", "Due date"]);
+    assert_eq!(row_names(&harness), ["Status", "Reporter", "Due date"]);
     assert_eq!(hint_keys(&harness), ["S"]);
 
     for lead in [Lead::Priority, Lead::Assignee, Lead::Labels, Lead::Epic] {
@@ -979,6 +979,7 @@ fn the_column_lists_the_leads_then_the_filled_fields_and_locks_what_it_cannot_ed
             "Priority",
             "Assignee",
             "Labels",
+            "Reporter",
             "Due date",
             "Story Points"
         ]
@@ -991,7 +992,9 @@ fn the_column_lists_the_leads_then_the_filled_fields_and_locks_what_it_cannot_ed
     choose_epic(&harness, &epics.sprinted);
     assert_eq!(
         row_names(&harness),
-        ["Status", "Priority", "Assignee", "Labels", "Sprint"]
+        [
+            "Status", "Priority", "Assignee", "Labels", "Reporter", "Sprint"
+        ]
     );
     fake.clear_requests();
     let sprint = named(&harness, "Sprint");
@@ -1013,7 +1016,7 @@ fn an_empty_sprint_is_counted_with_the_empty_fields_and_stays_locked() {
 
     assert_eq!(
         row_names(&harness),
-        ["Status", "Priority", "Assignee", "Labels"]
+        ["Status", "Priority", "Assignee", "Labels", "Reporter"]
     );
     assert_eq!(empty_line(&harness), Some("1 empty field".to_owned()));
 

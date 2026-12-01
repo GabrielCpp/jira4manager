@@ -1875,7 +1875,12 @@ fn published_within(
     taken
 }
 
-fn slowest_filter_action(harness: &CoreHarness, text: &str, bugs: &str) -> (Duration, String) {
+fn slowest_filter_action(
+    harness: &CoreHarness,
+    text: &str,
+    bugs: &str,
+    ticked: (Pill, &str),
+) -> (Duration, String) {
     let mut slowest = Duration::ZERO;
     let mut written = String::new();
     for character in text.chars() {
@@ -1901,8 +1906,8 @@ fn slowest_filter_action(harness: &CoreHarness, text: &str, bugs: &str) -> (Dura
     assert_eq!(tally(harness), bugs);
     harness.send(Intent::ClearFilters);
 
-    let pill = Pill::Priority;
-    let token = value_token(open_list(harness, pill), "Medium");
+    let (pill, value) = ticked;
+    let token = value_token(open_list(harness, pill), value);
     let intent = Intent::ToggleValue { pill, token };
     slowest = slowest.max(published_within(harness, intent, |bar| {
         bar.filters
@@ -1921,19 +1926,34 @@ fn a_keystroke_and_a_tick_on_a_thousand_cards_and_rows_publish_within_the_core_b
     let harness = board_open(&fake, "CASE");
     assert_eq!(cards(&harness).len(), ROW_CAP);
 
-    let (board, matched) = slowest_filter_action(&harness, "case-105", "100 of 1,000+ issues");
+    let (board, matched) = slowest_filter_action(
+        &harness,
+        "case-105",
+        "100 of 1,000+ issues",
+        (Pill::Priority, "Medium"),
+    );
     assert_eq!(matched, "10 of 1,000+ issues");
 
     to_backlog(&harness);
     assert_eq!(drawn_section(&harness, "Sprint 14").rows.len(), ROW_CAP);
-    let (sections, matched) = slowest_filter_action(&harness, "case-105", "101 of 1,007+ issues");
+    let (sections, matched) = slowest_filter_action(
+        &harness,
+        "case-105",
+        "101 of 1,007+ issues",
+        (Pill::Priority, "Medium"),
+    );
     assert_eq!(matched, "10 of 1,007+ issues");
 
     select_project(&harness, "CASE1");
     board_loaded(&harness);
     to_backlog(&harness);
     assert_eq!(kanban_keys(&harness).len(), ROW_CAP);
-    let (kanban, matched) = slowest_filter_action(&harness, "case1-15", "100 of 1,000+ issues");
+    let (kanban, matched) = slowest_filter_action(
+        &harness,
+        "case1-15",
+        "100 of 1,000+ issues",
+        (Pill::Status, "Backlog"),
+    );
     assert_eq!(matched, "10 of 1,000+ issues");
 
     let budget = core_budget();

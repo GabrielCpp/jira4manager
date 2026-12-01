@@ -1071,6 +1071,7 @@ pub fn browser_not_in_epic(epic: &str) -> String {
 pub const REQUIRED_MARK: &str = "*";
 
 pub const SET_IN_BROWSER: &str = "Set in the browser";
+pub const SET_BY_JIRA: &str = "Default (set by Jira)";
 pub const NO_MATCHES: &str = "No matches";
 pub const NONE: &str = "None";
 pub const BACKLOG: &str = "Backlog";
@@ -1726,6 +1727,25 @@ mod tests {
         for (error, line) in cases {
             assert_eq!(epics_failure_line(&error), line, "{error:?}");
         }
+    }
+
+    #[test]
+    fn a_refusal_with_no_messages_and_one_field_text_shows_that_text_in_every_line() {
+        let text = "Severity is required.";
+        let error = refused(400, &[], &[("customfield_10050", text)]);
+
+        assert_eq!(
+            http_line(&error, Messages::First),
+            "HTTP 400: Severity is required."
+        );
+        assert_eq!(
+            http_line(&error, Messages::All),
+            "HTTP 400: Severity is required."
+        );
+        assert_eq!(
+            epics_failure_line(&error),
+            "Jira answered with 400 Bad Request: Severity is required."
+        );
     }
 
     #[test]

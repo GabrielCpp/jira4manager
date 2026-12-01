@@ -3,7 +3,9 @@ use serde_json::Value;
 
 use super::content::is_empty_paragraph;
 use super::detail::PaneKind;
-use super::field_kind::{FieldKind, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is};
+use super::field_kind::{
+    FieldKind, LEFT_OUT_FIELD_IDS, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is,
+};
 use super::field_value::pick_of;
 use super::when::{Zone, date_text, date_time_text, number_text};
 use crate::copy;
@@ -145,6 +147,7 @@ impl Screen {
         let mut screen = Self::default();
         for field in &detail.editmeta.fields {
             if DROPPED.contains(&field.id.as_str())
+                || LEFT_OUT_FIELD_IDS.contains(&field.id.as_str())
                 || field.schema.custom.as_deref() == Some(RANK_SCHEMA)
             {
                 continue;
@@ -437,6 +440,42 @@ mod tests {
         Some(Reading::Chips(
             shown.iter().map(|chip| (*chip).to_owned()).collect(),
         ))
+    }
+
+    fn sandbox_detail() -> IssueDetail {
+        serde_json::from_str(include_str!(
+            "../../../jira-api/fixtures/jira/issues/read-issue-editmeta-sandbox.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_sandbox_screen_keeps_the_left_out_fields_and_rank_out_and_holds_team_locked() {
+        let screen = Screen::read(&sandbox_detail(), PaneKind::Issue);
+
+        let held: Vec<&Entry> = screen
+            .leading
+            .iter()
+            .map(|(_, entry)| entry)
+            .chain(&screen.others)
+            .chain(&screen.paragraphs)
+            .collect();
+        let ids: Vec<&str> = held.iter().map(|entry| entry.id.as_str()).collect();
+        for left_out in [
+            "attachment",
+            "issuelinks",
+            "comment",
+            "issuerestriction",
+            "customfield_10019",
+        ] {
+            assert!(!ids.contains(&left_out), "{left_out} is listed");
+        }
+        let team = held
+            .iter()
+            .find(|entry| entry.id == "customfield_10001")
+            .unwrap();
+        assert!(team.locked());
+        assert_eq!(team.kind, FieldKind::Locked);
     }
 
     #[test]

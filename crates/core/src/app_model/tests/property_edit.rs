@@ -721,7 +721,7 @@ fn the_epic_and_labels_lists_read_once_on_open_and_another_user_waits_for_text()
     assert!(search(&mut model, "au").is_empty());
 
     let labels = read_in(&open_field(&mut model, "labels")).unwrap();
-    assert_eq!(labels.what, PickWhat::Labels { prefix: None });
+    assert_eq!(labels.what, PickWhat::Labels);
 
     assert!(open_field(&mut model, REVIEWER).is_empty());
     assert_eq!(
@@ -807,9 +807,9 @@ fn a_typed_space_in_the_labels_search_shows_the_note_alone() {
 #[test]
 fn a_create_row_with_no_match_is_picked_only_after_a_move() {
     let mut model = ready();
-    open_field(&mut model, "labels");
-    let read = read_in(&search(&mut model, "zzz")).unwrap();
+    let read = read_in(&open_field(&mut model, "labels")).unwrap();
     hold(&mut model, &read, label_answer(&[]));
+    assert!(read_in(&search(&mut model, "zzz")).is_none());
 
     assert_eq!(open_list(&model).nothing.as_deref(), Some("No matches"));
     assert_eq!(labels_of_list(&model), ["Create zzz"]);
@@ -1081,8 +1081,7 @@ fn a_saving_labels_list_ignores_the_create_row() {
     let read = read_in(&open_field(&mut model, "labels")).unwrap();
     hold(&mut model, &read, label_answer(&["bug"]));
     choose(&mut model, "bug");
-    let read = read_in(&search(&mut model, "zzz")).unwrap();
-    hold(&mut model, &read, label_answer(&[]));
+    assert!(read_in(&search(&mut model, "zzz")).is_none());
     let create = open_list(&model).rows[0].token.clone();
 
     assert!(choose(&mut model, &create).is_empty());

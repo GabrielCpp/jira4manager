@@ -139,7 +139,10 @@ fn one_create_names_the_epic_as_parent_in_both_project_styles() {
         assert_eq!(issue.project, project);
         assert_eq!(issue.issue_type, "Task");
         assert_eq!(issue.parent.as_ref(), Some(epic));
-        assert_eq!(issue.priority.as_deref(), Some("Medium"));
+        assert_eq!(
+            issue.priority.as_deref(),
+            (project == "CASE").then_some("Medium")
+        );
         assert_eq!(issue.assignee, None);
         assert_eq!(issue.extra.len(), 0, "{:?}", issue.extra);
         assert!(child_rows(harness).iter().any(|row| row.key == issue.key));

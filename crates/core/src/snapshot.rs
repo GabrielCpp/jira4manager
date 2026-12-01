@@ -233,6 +233,7 @@ pub enum FieldControl {
         text: String,
         detail: Option<String>,
         open: bool,
+        defaulted: bool,
     },
     Radio(Vec<OptionView>),
     Checkbox(Vec<OptionView>),

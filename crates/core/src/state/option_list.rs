@@ -31,6 +31,7 @@ pub struct ListField<'a> {
     pub kind: FieldKind,
     pub assignee: bool,
     pub required: bool,
+    pub defaulted: bool,
     pub allowed: &'a [AllowedValue],
     pub held: Option<&'a Held>,
     pub clearing: Clearing,
@@ -44,7 +45,6 @@ pub struct OptionList {
     pub serial: u64,
     pub moved: bool,
     pub rows: Rows,
-    spaces_left: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +76,9 @@ pub enum ListState {
 
 #[must_use]
 pub fn clearing_label(field: &ListField<'_>) -> Option<&'static str> {
+    if field.defaulted && field.kind.is_one() {
+        return Some(copy::SET_BY_JIRA);
+    }
     if field.required {
         return None;
     }
@@ -167,13 +170,7 @@ impl ListField<'_> {
                     text: text.to_owned(),
                 }),
             ),
-            Source::Labels if text.contains(char::is_whitespace) => (Rows::Ready(Vec::new()), None),
-            Source::Labels => (
-                Rows::Loading,
-                Some(PickWhat::Labels {
-                    prefix: (!text.is_empty()).then(|| text.to_owned()),
-                }),
-            ),
+            Source::Labels => (Rows::Loading, Some(PickWhat::Labels)),
             Source::Epics if scope.epic_types.as_ref().is_some_and(Vec::is_empty) => {
                 (Rows::Ready(Vec::new()), None)
             }
@@ -227,7 +224,6 @@ impl OptionList {
             serial,
             moved: false,
             rows,
-            spaces_left: false,
         };
         list.settle_highlight(field, true);
         (list, what.map(|what| PickRead { serial, what }))
@@ -235,7 +231,6 @@ impl OptionList {
 
     fn body_rows(&self, field: &ListField<'_>) -> Vec<ListRow> {
         match &self.rows {
-            Rows::Loading if self.spaces_left => self.waiting_create(field),
             Rows::Loading | Rows::Hint | Rows::NoBoard => Vec::new(),
             Rows::Failed(_) => field.chosen_rows(),
             Rows::Screen => field.screen_rows(&self.search),
@@ -253,19 +248,6 @@ impl OptionList {
                 }
                 _ => picks.iter().map(pick_row).collect(),
             },
-        }
-    }
-
-    fn waiting_create(&self, field: &ListField<'_>) -> Vec<ListRow> {
-        let offered = !self.search.is_empty()
-            && !field
-                .ticked_picks()
-                .iter()
-                .any(|pick| pick.token == self.search);
-        if offered {
-            vec![create_row(&self.search)]
-        } else {
-            Vec::new()
         }
     }
 
@@ -352,10 +334,6 @@ impl OptionList {
         text: &str,
         serial: &mut u64,
     ) -> Option<PickRead> {
-        let had_space = self.search.contains(char::is_whitespace);
-        self.spaces_left = field.kind == FieldKind::Labels
-            && !text.contains(char::is_whitespace)
-            && (had_space || self.spaces_left);
         text.clone_into(&mut self.search);
         self.moved = false;
         if field.source().reads_by_text() || matches!(self.rows, Rows::Failed(_)) {
@@ -387,7 +365,6 @@ impl OptionList {
             Ok(PickAnswer::NoBoard) => Rows::NoBoard,
             Err(text) => Rows::Failed(text),
         };
-        self.spaces_left = false;
         let prefer = !self.moved;
         self.settle_highlight(field, prefer);
     }
@@ -442,6 +419,7 @@ mod tests {
             kind,
             assignee: false,
             required,
+            defaulted: false,
             allowed,
             held: Some(held),
             clearing: Clearing::Edit,
@@ -648,7 +626,7 @@ mod tests {
                     text: None,
                 },
             ),
-            (labels(&none), PickWhat::Labels { prefix: None }),
+            (labels(&none), PickWhat::Labels),
             (
                 field(FieldKind::Parent, &no_epic, &[], false),
                 PickWhat::Epics {
@@ -724,12 +702,7 @@ mod tests {
 
         let read = open.search(&list_field, "bu");
 
-        assert_eq!(
-            what(read),
-            PickWhat::Labels {
-                prefix: Some("bu".to_owned())
-            }
-        );
+        assert_eq!(what(read), PickWhat::Labels);
         assert_eq!(open.list.state(&list_field), ListState::Loading);
     }
 
@@ -826,13 +799,7 @@ mod tests {
         let (mut open, _) = Open::new(&list_field);
         open.labels_answer(&list_field, &["bug"]);
         if !text.is_empty() {
-            open.search(&list_field, text);
-            let found: &[&str] = if "bug".starts_with(&text.to_lowercase()) {
-                &["bug"]
-            } else {
-                &[]
-            };
-            open.labels_answer(&list_field, found);
+            assert_eq!(open.search(&list_field, text), None, "{text:?}");
         }
         (
             open.shown(&list_field),
@@ -883,7 +850,6 @@ mod tests {
         let (mut open, _) = Open::new(&list_field);
         open.labels_answer(&list_field, &["bug"]);
         open.search(&list_field, "zzz");
-        open.labels_answer(&list_field, &[]);
 
         assert_eq!(open.shown(&list_field), ["Create zzz"]);
         assert_eq!(open.list.state(&list_field), ListState::NoMatches);
@@ -922,34 +888,15 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_space_brings_the_create_row_back_at_once_beside_loading() {
+    fn a_removed_space_brings_the_rows_back_with_no_read() {
         let carried = labels_held(&["triaged"]);
         let list_field = labels(&carried);
 
         let (open, read) = after_a_removed_space(&list_field);
 
-        assert_eq!(
-            what(read),
-            PickWhat::Labels {
-                prefix: Some("bug".to_owned())
-            }
-        );
-        assert_eq!(open.list.state(&list_field), ListState::Loading);
-        assert_eq!(open.shown(&list_field), ["Create bug"]);
-        assert_eq!(open.highlighted(), None);
-    }
-
-    #[test]
-    fn an_answer_that_lists_the_exact_text_takes_the_returned_create_row_away() {
-        let carried = labels_held(&["triaged"]);
-        let list_field = labels(&carried);
-        let (mut open, _) = after_a_removed_space(&list_field);
-
-        open.labels_answer(&list_field, &["bug"]);
-
+        assert_eq!(read, None);
+        assert_eq!(open.list.state(&list_field), ListState::Rows);
         assert_eq!(open.shown(&list_field), ["bug"]);
-        open.search(&list_field, "bu");
-        assert_eq!(open.shown(&list_field), Vec::<String>::new());
     }
 
     #[test]
@@ -959,7 +906,7 @@ mod tests {
 
         let (open, _) = after_a_removed_space(&list_field);
 
-        assert_eq!(open.shown(&list_field), Vec::<String>::new());
+        assert_eq!(open.shown(&list_field), ["bug"]);
     }
 
     #[test]
