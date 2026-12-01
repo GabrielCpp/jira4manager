@@ -566,6 +566,27 @@ fn two_cards_move_independently_and_the_pane_takes_no_pick_on_a_moving_issue() {
 }
 
 #[test]
+fn the_pane_takes_no_pick_while_a_move_reads_its_offer() {
+    let board = ranked();
+    let first = board.keys[0].clone();
+    let done = status_id(&board.fake, &first, "Done");
+    open_board_card(&board.harness, &first);
+    picker_ready(&board.harness);
+    let offer = board.fake.hold_on(Call::Transitions, &first);
+    move_to(&board.harness, &first, IN_PROGRESS);
+    board.harness.settle();
+
+    assert!(picker_disabled(&board.harness));
+    pick_status(&board.harness, &first, &done);
+    board.harness.settle();
+    assert_eq!(count(&board.harness, Call::RunTransition), 0);
+
+    offer.release();
+    settled(&board.harness, &first);
+    assert_eq!(count(&board.harness, Call::RunTransition), 1);
+}
+
+#[test]
 fn a_move_that_ends_without_a_write_leaves_the_pane_offer_unread() {
     let (fake, harness) = ops(|fake| scenarios::required_pair_screen(fake, "OPS"));
     open_board_card(&harness, "OPS-2");
