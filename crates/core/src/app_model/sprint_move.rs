@@ -1,13 +1,12 @@
-use serde_json::{Value, json};
-
+use super::backlog_move::MoveStart;
 use super::option_list::{row_views, show_state, single_view};
 use super::{AppModel, Cmd};
 use crate::copy;
-use crate::snapshot::{Intent, ListView, PropertyControl};
+use crate::snapshot::{Intent, ListView, PropertyControl, SectionKey};
 use crate::state::content::SaveKey;
 use crate::state::detail::{Loaded, Pane, ReadState};
 use crate::state::field_kind::FieldKind;
-use crate::state::option_list::NONE_TOKEN;
+use crate::state::option_list::ListState;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::properties::{Entry, shown_sprint};
 use crate::state::property_edit::{PaneControl, PropertySave, movable};
@@ -18,7 +17,8 @@ const DONE_CATEGORY: &str = "done";
 
 struct SprintField {
     required: bool,
-    ticked: Option<String>,
+    current: SectionKey,
+    former: String,
 }
 
 impl AppModel {
@@ -37,28 +37,48 @@ impl AppModel {
         movable(entry, loaded.edit_field(&entry.id), self.shown_done(pane))
     }
 
+    fn without_destination(&self, entry: &Entry) -> bool {
+        if shown_sprint(&entry.value).is_some() {
+            return false;
+        }
+        let kept = self.current.as_ref().and_then(|project| {
+            let board = self.move_board(project)?;
+            self.board_memories.get(project)?.backlog(board)
+        });
+        kept.is_some_and(|kept| !kept.sections().is_empty() && kept.heads().is_empty())
+    }
+
+    fn offers_move(&self, pane: &Pane, loaded: &Loaded, entry: &Entry) -> bool {
+        !pane.sprint_fixed
+            && self.movable_here(pane, loaded, entry)
+            && !self.without_destination(entry)
+    }
+
     fn sprint_field(&self, pane: &Pane, id: &str) -> Option<SprintField> {
         let ReadState::Done(loaded) = &pane.read else {
             return None;
         };
         let (_, entry) = loaded.screen.entry(id)?;
-        if !self.movable_here(pane, loaded, entry) {
+        if self.backlog_moves.contains(&pane.key) || !self.offers_move(pane, loaded, entry) {
             return None;
         }
         let required = loaded.edit_field(id)?.required;
-        let ticked = match shown_sprint(&entry.value) {
-            Some(sprint) => Some(sprint.id.to_string()),
-            None => (!required).then(|| NONE_TOKEN.to_owned()),
-        };
-        Some(SprintField { required, ticked })
+        let (current, former) = shown_sprint(&entry.value).map_or_else(
+            || (SectionKey::Backlog, copy::BACKLOG.to_owned()),
+            |sprint| (SectionKey::Sprint(sprint.id), sprint.name.to_owned()),
+        );
+        Some(SprintField {
+            required,
+            current,
+            former,
+        })
     }
 
-    fn picker_context<'a>(&'a self, field: &'a SprintField) -> PickerContext<'a> {
+    fn picker_context(&self, field: &SprintField) -> PickerContext {
         PickerContext {
             backlog: !field.required,
-            ticked: field.ticked.as_deref(),
+            current: field.current,
             now: self.now,
-            zone: &self.zone,
         }
     }
 
@@ -66,12 +86,12 @@ impl AppModel {
         let Some(pane) = self.shown_pane() else {
             return Vec::new();
         };
-        let Some(field) = self.sprint_field(pane, id) else {
+        if self.sprint_field(pane, id).is_none() {
             return Vec::new();
-        };
+        }
         let project = self.current.clone().unwrap_or_default();
         let serial = self.control_serial + 1;
-        let (picker, read) = SprintPicker::open(id, &project, &self.picker_context(&field), serial);
+        let (picker, read) = SprintPicker::open(id, &project, serial);
         self.control_serial = serial;
         self.hold_control(key, PaneControl::Sprint(picker));
         self.pane_read(Some(read))
@@ -92,14 +112,14 @@ impl AppModel {
 
     fn with_picker(
         &mut self,
-        change: impl FnOnce(&mut SprintPicker, &PickerContext<'_>, &mut u64) -> Option<PickRead>,
+        change: impl FnOnce(&mut SprintPicker, PickerContext, &mut u64) -> Option<PickRead>,
     ) -> Vec<Cmd> {
         let Some((_, picker, field)) = self.open_picker() else {
             return Vec::new();
         };
         let mut picker = picker.clone();
         let mut serial = self.control_serial;
-        let read = change(&mut picker, &self.picker_context(&field), &mut serial);
+        let read = change(&mut picker, self.picker_context(&field), &mut serial);
         self.control_serial = serial;
         if let Some(pane) = self.pane.as_mut() {
             pane.control = Some(PaneControl::Sprint(picker));
@@ -112,6 +132,15 @@ impl AppModel {
             picker.hold(serial, answer, context);
             None
         });
+        let empty = self.open_picker().is_some_and(|(_, picker, field)| {
+            picker.state(self.picker_context(&field)) == ListState::Empty
+        });
+        if empty {
+            self.close_property_control();
+            if let Some(pane) = self.pane.as_mut() {
+                pane.sprint_fixed = true;
+            }
+        }
     }
 
     pub(super) fn sprint_intent(&mut self, intent: Intent) -> Vec<Cmd> {
@@ -140,38 +169,30 @@ impl AppModel {
         };
         let context = self.picker_context(&field);
         let choice = token.map_or_else(
-            || picker.enter(&context),
-            |token| picker.choose(token, &context),
+            || picker.enter(context),
+            |token| picker.choose(token, context),
         );
-        let (key, id) = (pane.key.clone(), picker.field.clone());
-        let (pending, confirmation, to) = match choice {
-            Choice::Nothing => return Vec::new(),
-            Choice::Close => {
-                self.close_property_control();
-                return Vec::new();
-            }
-            Choice::Move(Some(sprint)) => (
-                json!([{"id": sprint.id, "name": sprint.name, "state": sprint.state}]),
-                copy::moved_to(&key, &sprint.name),
-                Some(sprint.id),
-            ),
-            Choice::Move(None) => (Value::Null, copy::moved_to_backlog(&key), None),
+        let Choice::Move(destination) = choice else {
+            return Vec::new();
         };
+        let (key, id) = (pane.key.clone(), picker.field.clone());
         self.close_property_control();
         let save = PropertySave {
             name: SPRINT_NAME.to_owned(),
             kind: FieldKind::Sprint,
-            pending,
+            pending: destination.sprint_value(),
             confirmed_at: None,
-            confirmation: Some(confirmation),
         };
         self.begin_save(&key, &id, save);
-        vec![Cmd::MoveIssue {
-            epoch: self.epoch,
-            key,
-            field: id,
-            to,
-        }]
+        self.start_move(
+            &key,
+            MoveStart {
+                to: destination,
+                from: field.current,
+                former: field.former,
+                field: Some(id),
+            },
+        )
     }
 
     pub(super) fn close_unoffered_sprint_picker(&mut self) {
@@ -190,12 +211,13 @@ impl AppModel {
         loaded: &Loaded,
         entry: &Entry,
     ) -> PropertyControl {
-        if self
-            .property_saves
-            .contains(&SaveKey::new(&pane.key, &entry.id))
+        if self.backlog_moves.contains(&pane.key)
+            || self
+                .property_saves
+                .contains(&SaveKey::new(&pane.key, &entry.id))
         {
             PropertyControl::Saving
-        } else if self.movable_here(pane, loaded, entry) {
+        } else if self.offers_move(pane, loaded, entry) {
             PropertyControl::Pick
         } else {
             PropertyControl::None
@@ -205,13 +227,9 @@ impl AppModel {
     pub(super) fn sprint_list_view(&self, pane: &Pane, picker: &SprintPicker) -> Option<ListView> {
         let field = self.sprint_field(pane, &picker.field)?;
         let context = self.picker_context(&field);
-        let rows = row_views(
-            picker.rows(&context),
-            picker.highlight.as_deref(),
-            |token| context.ticked == Some(token),
-        );
+        let rows = row_views(picker.rows(context), picker.highlight.as_deref(), |_| false);
         let mut view = single_view(&picker.field, SPRINT_NAME, rows);
-        show_state(&mut view, picker.state(&context), copy::NO_SPRINTS);
+        show_state(&mut view, picker.state(context), copy::NO_SPRINTS);
         Some(view)
     }
 }

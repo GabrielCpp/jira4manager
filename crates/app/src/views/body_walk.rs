@@ -1,8 +1,9 @@
 use gpui::{App, Context, FocusHandle, KeyBinding, ListState, Window, actions};
-use j4m_core::snapshot::{BoardView, MainView};
+use j4m_core::snapshot::{BacklogView, BoardView, MainView};
 
 use crate::a11y;
 use crate::views::backlog::{self, BacklogScroll};
+use crate::views::backlog_menu;
 use crate::views::board::{self, BoardScroll};
 use crate::views::pane_focus::{FOCUS_TRIES, bring_into_sight, shows_whole};
 
@@ -73,11 +74,17 @@ enum Walk {
     Leave { way: Way, tries: u8 },
     Arrive { spot: Spot, way: Way, tries: u8 },
     Select { key: String, tries: u8 },
+    Land { id: String, tries: u8 },
 }
 
 struct UnderToast {
     control: String,
     card: Option<String>,
+}
+
+struct MenuOpener {
+    key: String,
+    control: String,
 }
 
 #[derive(Default)]
@@ -89,6 +96,8 @@ pub struct Bodies {
     focus_dropped: bool,
     focused: Option<String>,
     toast_return: Option<UnderToast>,
+    menu_opener: Option<MenuOpener>,
+    row_focus: Option<String>,
 }
 
 impl Bodies {
@@ -160,6 +169,7 @@ impl Bodies {
                 self.arrive(main, spot, way, tries, window, cx);
             }
             Some(Walk::Select { key, tries }) => self.choose(main, key, tries, window, cx),
+            Some(Walk::Land { id, tries }) => self.land(main, id, tries, window, cx),
             None => {}
         }
     }
@@ -217,6 +227,142 @@ impl Bodies {
         } else {
             self.board.follow().borrow_mut().take();
             window.focus(homes[1], cx);
+        }
+    }
+
+    pub fn follow_row<T: 'static>(
+        &mut self,
+        main: &MainView,
+        homes: [&FocusHandle; 2],
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let Some(shown) = &main.backlog else {
+            self.menu_opener = None;
+            return;
+        };
+        let focused = a11y::focused_id(window);
+        let before = std::mem::replace(&mut self.row_focus, focused.clone());
+        if shown.menu.is_some() {
+            self.hold_menu(shown, focused.as_deref(), window, cx);
+            return;
+        }
+        let on_home = homes.iter().any(|home| home.is_focused(window))
+            || focused.as_deref() == Some(backlog::REGION_ID);
+        let removed = before.is_some_and(|id| !a11y::drawn(&id, window));
+        let lost = self.focus_dropped || (focused.is_none() && !on_home) || (on_home && removed);
+        let in_menu = focused
+            .as_deref()
+            .is_some_and(|id| id.starts_with(backlog_menu::ITEM_PREFIX));
+        let followed = self
+            .backlog
+            .follow()
+            .borrow()
+            .as_ref()
+            .map(|held| held.key.clone());
+        if let Some(opener) = self.menu_opener.take()
+            && (lost || in_menu)
+            && followed.as_ref() != Some(&opener.key)
+        {
+            let back = [opener.control, backlog::row_id(&opener.key)];
+            if !back.iter().any(|id| a11y::focus(id, window, cx)) {
+                window.focus(homes[1], cx);
+            }
+            cx.notify();
+            return;
+        }
+        if matches!(self.walk, Some(Walk::Land { .. })) {
+            return;
+        }
+        let Some(mut follow) = self.backlog.follow().borrow_mut().take() else {
+            return;
+        };
+        let Some(held) = backlog::held(shown, &follow.key) else {
+            return;
+        };
+        let destination = backlog::sections(shown)
+            .iter()
+            .find(|section| section.key == follow.to);
+        let owned = lost
+            || in_menu
+            || focused.as_deref().is_some_and(|id| {
+                backlog::control_row(id) == Some(follow.key.as_str())
+                    || destination.is_some_and(|section| section.id == id)
+            });
+        if !owned {
+            return;
+        }
+        let place = (held.section, held.folded);
+        let changed = follow.seen.replace(place) != Some(place);
+        let arrived = held.section == follow.to;
+        let settled = if arrived {
+            !held.folded && !held.saving
+        } else {
+            follow.moved
+        };
+        follow.moved |= arrived;
+        if !settled {
+            self.backlog.follow().replace(Some(follow));
+        }
+        if (lost || in_menu || changed) && focused.as_deref() != Some(held.id.as_str()) {
+            self.land(main, held.id, FOCUS_TRIES, window, cx);
+        }
+    }
+
+    fn hold_menu<T: 'static>(
+        &mut self,
+        shown: &BacklogView,
+        focused: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let Some(menu) = &shown.menu else {
+            return;
+        };
+        let control = if menu.by_key {
+            backlog::row_id(&menu.key)
+        } else {
+            backlog::move_button_id(&menu.key)
+        };
+        self.menu_opener = Some(MenuOpener {
+            key: menu.key.clone(),
+            control,
+        });
+        let follow = self.backlog.follow();
+        let stale = follow
+            .borrow()
+            .as_ref()
+            .is_some_and(|held| held.key != menu.key);
+        if stale {
+            follow.replace(None);
+        }
+        let highlighted = menu.items.iter().find(|item| item.highlighted);
+        if let Some(item) = highlighted
+            && focused != Some(item.id.as_str())
+            && a11y::focus(&item.id, window, cx)
+        {
+            cx.notify();
+        }
+    }
+
+    fn land<T: 'static>(
+        &mut self,
+        main: &MainView,
+        id: String,
+        tries: u8,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        let Some(spot) = spot(main, &id) else {
+            return;
+        };
+        if tries > 0 && self.scrolled_to(main, spot, cx) {
+            let tries = tries - 1;
+            self.wait_for_a_frame(Walk::Land { id, tries });
+            return;
+        }
+        if a11y::focus(&id, window, cx) {
+            cx.notify();
         }
     }
 

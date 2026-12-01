@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use jira_api::{IssueEdit, IssueRow, IssueSummary, JiraError, format_jira_time};
 
+use super::navigate::LineShown;
 use super::{AppModel, Cmd, Place};
 use crate::copy::{self, Messages};
 use crate::snapshot::{Intent, TitleControl};
@@ -159,7 +160,14 @@ impl AppModel {
             pane.title = Some(save.prior);
             pane.retitle.kept = false;
         }
-        self.refused_save(key, SUMMARY_ID, copy::TITLE_LABEL, &error, Messages::First);
+        self.refused_save(
+            key,
+            SUMMARY_ID,
+            copy::TITLE_LABEL,
+            &error,
+            Messages::First,
+            LineShown::WhereLeft,
+        );
         self.settle_left(key);
         let Some(text) = copy::not_saved(key, SUMMARY_ID, copy::SUMMARY, &error) else {
             return Vec::new();

@@ -1,16 +1,19 @@
+use std::collections::HashMap;
+
 use jira_api::IssueRow;
 
+use super::backlog_move::moves_of;
 use super::board::stays_on_backlog;
 use super::board_filters::{LoadedTab, matching};
 use super::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
     BacklogContent, BacklogTabView, BacklogView, BoardTab, Category, CategoryCount,
-    KanbanBacklogView, RowView, SectionKey, SectionView, TabsView,
+    KanbanBacklogView, MoveControl, RowView, SectionKey, SectionView, TabsView,
 };
 use crate::state::backlog::{
-    BacklogLists, BacklogResult, KanbanList, KeptBacklog, Section, SprintsRead, category_counts,
-    sprint_span,
+    BacklogLists, BacklogResult, KanbanList, KeptBacklog, Moving, Section, SprintHead, SprintsRead,
+    category_counts, row_destinations, sprint_span,
 };
 use crate::state::board::{
     BoardKind, BoardLine, BoardLoad, BoardRead, BoardResult, BoardState, ShownSprint, landing,
@@ -39,6 +42,16 @@ pub(super) fn kanban_line_names<'a>(
     names
 }
 
+pub(super) fn section_name(section: &Section) -> String {
+    match section.key {
+        SectionKey::Sprint(_) => section
+            .sprint
+            .as_ref()
+            .map_or_else(String::new, |head| head.name.clone()),
+        SectionKey::Backlog => copy::BACKLOG.to_owned(),
+    }
+}
+
 impl AppModel {
     pub(super) fn on_backlog(&self) -> bool {
         self.board
@@ -59,6 +72,7 @@ impl AppModel {
         }
         load.tab = tab;
         load.picker = None;
+        load.backlog.menu = None;
         self.board_filters.filters.values.close_list();
         match tab {
             BoardTab::Backlog => {
@@ -84,6 +98,7 @@ impl AppModel {
             load.full = None;
             load.pending_list = None;
             load.sprint = None;
+            load.backlog.menu = None;
         }
         self.start_backlog_load(BoardRead::Board(line))
     }
@@ -182,7 +197,9 @@ impl AppModel {
                 match result {
                     Ok(mut result) => {
                         self.replay_kept(&mut result, generation);
-                        return self.store_backlog(&project, result, viewed);
+                        let line = result.line.id;
+                        self.replay_placed(&project, line, &mut result, generation);
+                        return self.store_backlog(&project, result, generation, viewed);
                     }
                     Err(error) if viewed => {
                         let line = copy::issues_failure_line(&error);
@@ -268,6 +285,7 @@ impl AppModel {
         &mut self,
         project: &str,
         mut result: BacklogResult,
+        asked: u64,
         viewed: bool,
     ) -> Vec<Cmd> {
         let Some(load) = self.board.as_mut() else {
@@ -276,13 +294,17 @@ impl AppModel {
         let memory = self.board_memories.entry(project.to_owned()).or_default();
         memory.hold(std::mem::take(&mut result.reads));
         let line = result.line.clone();
-        let count = memory
-            .backlogs
-            .get(&line.id)
-            .and_then(|kept| kept.count.clone());
-        memory
-            .backlogs
-            .insert(line.id, KeptBacklog { result, count });
+        let held = memory.backlogs.get(&line.id);
+        let count = held.and_then(|kept| kept.count.clone());
+        let stamps = held.map_or_else(HashMap::new, |kept| kept.carry_newer(&mut result, asked));
+        memory.backlogs.insert(
+            line.id,
+            KeptBacklog {
+                result,
+                count,
+                stamps,
+            },
+        );
         if !viewed {
             return Vec::new();
         }
@@ -340,12 +362,14 @@ impl AppModel {
         let Some(board) = load.shown.as_ref().map(|line| line.id) else {
             return;
         };
+        let moves = moves_of(&self.backlog_moves, &load.project, board);
         if let Some(kept) = self
             .board_memories
             .get_mut(&load.project)
             .and_then(|memory| memory.backlogs.get_mut(&board))
         {
-            kept.count = Some(kept.result.tab_count());
+            let count = kept.result.tab_count_with(&kept.result.overlay(&moves));
+            kept.count = Some(count);
         }
     }
 
@@ -375,7 +399,9 @@ impl AppModel {
             return None;
         }
         let kept = self.kept_backlog(load)?;
-        let (section, row) = kept.result.row(key)?;
+        let moves = moves_of(&self.backlog_moves, &load.project, kept.result.line.id);
+        let moving = kept.result.overlay(&moves);
+        let (section, row) = kept.result.row_with(key, &moving)?;
         let collapsed = self
             .board_memories
             .get(&load.project)?
@@ -445,17 +471,21 @@ impl AppModel {
             (_, None) => BacklogContent::Loading,
             (_, Some(kept)) => match &kept.result.lists {
                 BacklogLists::Sections(sections) => {
+                    let board = kept.result.line.id;
                     let collapsed = self
                         .board_memories
                         .get(&load.project)
-                        .and_then(|memory| memory.collapsed.get(&kept.result.line.id));
+                        .and_then(|memory| memory.collapsed.get(&board));
+                    let moves = moves_of(&self.backlog_moves, &load.project, board);
+                    let moving = kept.result.overlay(&moves);
+                    let heads = kept.result.heads();
                     BacklogContent::Sections(
                         sections
                             .iter()
                             .map(|section| {
                                 let expanded =
                                     !collapsed.is_some_and(|held| held.contains(&section.key));
-                                self.section_view(section, expanded)
+                                self.section_view(section, expanded, &moving, &heads)
                             })
                             .collect(),
                     )
@@ -473,6 +503,7 @@ impl AppModel {
             banner,
             bar,
             content,
+            menu: self.move_menu_view(),
         }
     }
 
@@ -513,15 +544,19 @@ impl AppModel {
         view
     }
 
-    fn section_view(&self, section: &Section, expanded: bool) -> SectionView {
+    fn section_view(
+        &self,
+        section: &Section,
+        expanded: bool,
+        moving: &[Moving<'_>],
+        heads: &[SprintHead],
+    ) -> SectionView {
         let sprint = section.sprint.as_ref();
-        let (id, name) = match section.key {
-            SectionKey::Sprint(id) => (
-                format!("backlog-sprint-{id}"),
-                sprint.map_or_else(String::new, |head| head.name.clone()),
-            ),
-            SectionKey::Backlog => ("backlog-section".to_owned(), copy::BACKLOG.to_owned()),
+        let id = match section.key {
+            SectionKey::Sprint(id) => format!("backlog-sprint-{id}"),
+            SectionKey::Backlog => "backlog-section".to_owned(),
         };
+        let name = section_name(section);
         let state = sprint.map(|head| {
             let state = if head.active {
                 copy::SPRINT_ACTIVE
@@ -536,7 +571,8 @@ impl AppModel {
         let subtitle =
             (section.key == SectionKey::Backlog).then(|| copy::BACKLOG_SUBTITLE.to_owned());
         let filters = &self.board_filters.filters;
-        let drawn = matching(filters, section.rows());
+        let listed = section.rows_with(moving);
+        let drawn = matching(filters, listed.iter().copied());
         let tallied = category_counts(drawn.iter().copied());
         let counts = [
             (Category::ToDo, tallied[0]),
@@ -547,7 +583,7 @@ impl AppModel {
             category,
             count: copy::grouped(count),
         });
-        let loaded = section.loaded();
+        let loaded = section.loaded_with(moving);
         let count_text = copy::issue_tally(
             filters.active().then_some(drawn.len()),
             loaded,
@@ -570,13 +606,18 @@ impl AppModel {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
-        let held = section.rows().next().is_some();
+        let held = !listed.is_empty();
         let no_match = (expanded && filters.active() && held && drawn.is_empty())
             .then(|| copy::SECTION_NO_MATCH.to_owned());
+        let folded = if expanded {
+            Vec::new()
+        } else {
+            listed.iter().map(|row| row.key.clone()).collect()
+        };
         let rows = if expanded {
             drawn
                 .into_iter()
-                .map(|row| self.backlog_row_view(row))
+                .map(|row| self.backlog_row_view(row, section.key, heads))
                 .collect()
         } else {
             Vec::new()
@@ -597,20 +638,45 @@ impl AppModel {
             count_text,
             expanded,
             rows,
+            folded,
             empty,
             no_match,
             capped: expanded && section.capped,
+            marked_label: copy::drop_target_label(&label),
             label,
         }
     }
 
-    fn backlog_row_view(&self, row: &IssueRow) -> RowView {
+    fn backlog_row_view(
+        &self,
+        row: &IssueRow,
+        section: SectionKey,
+        heads: &[SprintHead],
+    ) -> RowView {
         let epic = self.card_epic(row).map(|parent| self.chip_for(&parent));
         let shown = self.shown_row(row);
         let more = shown.fields.labels.len().saturating_sub(2);
         let more = (more > 0).then(|| copy::more_labels(more));
+        let saving = self.backlog_moves.contains(&row.key);
+        let targets: Vec<SectionKey> = if saving {
+            Vec::new()
+        } else {
+            row_destinations(heads, section, &shown, self.now)
+                .into_iter()
+                .map(|destination| destination.to)
+                .collect()
+        };
+        let move_to = if saving {
+            MoveControl::Saving
+        } else if targets.is_empty() {
+            MoveControl::Hidden
+        } else {
+            MoveControl::Ready
+        };
         RowView {
-            saving: false,
+            saving,
+            move_to,
+            targets,
             ..self.row_view_with(&shown, false, epic, more)
         }
     }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::copy::{
     ATTACH_TOAST_TIME, CONFIRMATION_TIME, CREATE_TOAST_TIME, FAILURE_TIME, FINISH_IN_BROWSER,
-    MOVE_TOAST_TIME, OPEN_IN_BROWSER, SAVE_FAILURE_TIME,
+    MOVE_FAILURE_TIME, OPEN_IN_BROWSER, REMOVED_TOAST_TIME, SAVE_FAILURE_TIME,
 };
 use crate::snapshot::{MessageKind, MessageView, Opens};
 
@@ -22,6 +22,7 @@ pub struct Toast {
     finishes: bool,
     about: Option<(String, u64)>,
     replaces: bool,
+    move_failure: bool,
 }
 
 impl Toast {
@@ -45,6 +46,7 @@ impl Toast {
             finishes: false,
             about: None,
             replaces: false,
+            move_failure: false,
         }
     }
 
@@ -144,7 +146,20 @@ impl Toast {
         let mut toast = Self::plain(text, MessageKind::Confirmation);
         toast.view.dismiss = true;
         toast.class = ToastClass::Confirmation;
-        toast.duration = MOVE_TOAST_TIME;
+        toast
+    }
+
+    #[must_use]
+    pub fn removed(text: impl Into<String>) -> Self {
+        let mut toast = Self::moved(text);
+        toast.duration = REMOVED_TOAST_TIME;
+        toast
+    }
+
+    #[must_use]
+    pub fn move_failed(text: impl Into<String>) -> Self {
+        let mut toast = Self::dismissable(text, MOVE_FAILURE_TIME);
+        toast.move_failure = true;
         toast
     }
 }
@@ -196,6 +211,10 @@ impl Messages {
     pub fn dismiss(&mut self) -> Option<Timer> {
         self.current.as_ref()?;
         self.advance()
+    }
+
+    pub fn clear_move_failures(&mut self) -> Option<Timer> {
+        self.drop_where(|toast| toast.move_failure)
     }
 
     pub fn dismiss_finish(&mut self, key: &str) -> Option<Timer> {
@@ -289,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_message_has_no_dismiss_and_a_move_confirmation_has_one_for_four_seconds() {
+    fn a_plain_message_has_no_dismiss_and_a_move_confirmation_has_one_for_the_confirmation_time() {
         let mut messages = Messages::default();
         messages.post(Toast::plain("saved", MessageKind::Confirmation));
         assert!(!messages.view().unwrap().dismiss);
@@ -299,7 +318,29 @@ mod tests {
         let view = messages.view().unwrap();
         assert!(view.dismiss);
         assert_eq!(view.kind, MessageKind::Confirmation);
+        assert_eq!(duration, Duration::from_millis(2_600));
+        let (_, duration) = messages.post(Toast::removed("CASE-1 removed")).unwrap();
+        assert!(messages.view().unwrap().dismiss);
         assert_eq!(duration, Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_new_move_drops_the_shown_and_waiting_move_failures_and_keeps_the_rest() {
+        let mut messages = Messages::default();
+        let (first, _) = messages
+            .post(Toast::move_failed("A-1 did not move"))
+            .unwrap();
+        messages.post(failure("pane refused"));
+        messages.post(Toast::move_failed("A-2 did not move"));
+        assert!(messages.view().unwrap().dismiss);
+
+        let (second, _) = messages.clear_move_failures().unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(shown(&messages).as_deref(), Some("pane refused"));
+        assert_eq!(messages.clear_move_failures(), None);
+        assert_eq!(messages.expire(second), None);
+        assert_eq!(shown(&messages), None);
     }
 
     #[test]

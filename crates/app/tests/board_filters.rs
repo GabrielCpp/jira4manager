@@ -296,9 +296,10 @@ fn a_rows_label_chips_are_the_tab_stops_right_after_its_epic_chip(cx: &mut TestA
         format!("{row}-epic"),
         format!("{row}-label-0"),
         format!("{row}-label-1"),
+        format!("{row}-move"),
         row_of(second),
     ];
-    assert_eq!(ui.tab_stops(4), expected.map(Some));
+    assert_eq!(ui.tab_stops(5), expected.map(Some));
 }
 
 fn assert_slash_types_and_escape_leaves(ui: &mut Ui<'_>, body: &str, next: &str) {

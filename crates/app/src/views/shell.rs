@@ -857,6 +857,7 @@ impl Shell {
             self.bodies.finish(main, window, cx);
             let homes = [&self.focus, &self.list_focus];
             self.bodies.follow_card(main, homes, window, cx);
+            self.bodies.follow_row(main, homes, window, cx);
         }
         if self.follow_held(a11y::focused_id(window), window.last_input_was_keyboard()) {
             cx.notify();
@@ -917,6 +918,31 @@ impl Shell {
                 }
             }
         }
+        true
+    }
+
+    fn press_move_key(&self, keystroke: &gpui::Keystroke, window: &Window) -> bool {
+        let held = keystroke.modifiers;
+        if keystroke.key != "m" || held.control || held.alt || held.platform || held.function {
+            return false;
+        }
+        let listed = main_of(&self.snapshot).and_then(|main| main.backlog.as_ref());
+        let Some((listed, focused)) = listed.zip(a11y::focused_id(window)) else {
+            return false;
+        };
+        let row = backlog::control_row(&focused).filter(|key| {
+            backlog::sections(listed)
+                .iter()
+                .flat_map(|section| &section.rows)
+                .any(|row| row.key == *key)
+        });
+        let Some(key) = row else {
+            return false;
+        };
+        self.handle.send(Intent::Board(BoardIntent::OpenMoveMenu {
+            key: key.to_owned(),
+            by_key: true,
+        }));
         true
     }
 
@@ -1161,7 +1187,10 @@ impl Shell {
         self.pane_focus
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         let shown = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
-        if self.bodies.board.drag_left_the_board(shown) {
+        let listed = main_of(&self.snapshot).and_then(|main| main.backlog.as_ref());
+        if self.bodies.board.drag_left_the_board(shown)
+            || self.bodies.backlog.drag_left_the_backlog(listed)
+        {
             cx.stop_active_drag(window);
         }
         self.bodies.apply(main_of(&self.snapshot), cx);
@@ -1903,7 +1932,10 @@ impl Keys {
     ) -> bool {
         let handled = self
             .shell
-            .update(cx, |shell, cx| shell.press_on_cards(keystroke, window, cx))
+            .update(cx, |shell, cx| {
+                shell.press_on_cards(keystroke, window, cx)
+                    || shell.press_move_key(keystroke, window)
+            })
             .unwrap_or(false);
         if handled {
             cx.stop_propagation();

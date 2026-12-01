@@ -51,7 +51,10 @@ impl<'a> LoadedTab<'a> {
         match self {
             LoadedTab::Board(_) => self.rows().len(),
             LoadedTab::Backlog(result) => match &result.lists {
-                BacklogLists::Sections(sections) => sections.iter().map(Section::loaded).sum(),
+                BacklogLists::Sections(sections) => sections
+                    .iter()
+                    .map(|section| section.loaded_with(&[]))
+                    .sum(),
                 BacklogLists::Kanban(held) => held.loaded(),
             },
         }

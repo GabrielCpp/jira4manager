@@ -1,6 +1,7 @@
 use jira_api::{AllowedValue, IssueContent, JiraError, format_jira_time};
 use serde_json::Value;
 
+use super::navigate::LineShown;
 use super::option_list::list_view;
 use super::{AppModel, Cmd, PickOwner, Place};
 use crate::copy::{self, Messages, OtherFields};
@@ -11,7 +12,6 @@ use crate::state::field_kind::{FieldKind, is_assignee};
 use crate::state::field_value::Held;
 use crate::state::in_flight::Sent;
 use crate::state::issues::{RowPatch, RowValue};
-use crate::state::messages::Toast;
 use crate::state::option_list::{Clearing, ListField, OptionList, ReadScope};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::properties::{Entry, Lead, Reading, shown_sprint};
@@ -335,7 +335,6 @@ impl AppModel {
             kind: field.kind,
             pending: change.pending,
             confirmed_at: None,
-            confirmation: None,
         };
         self.begin_save(key, &field.id, save);
         vec![Cmd::SaveProperty {
@@ -440,20 +439,46 @@ impl AppModel {
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
-        self.pin_listed(&at.issue, listed);
-        self.settle_property_list();
-        let others = if save.kind == FieldKind::Sprint {
-            OtherFields::Values
-        } else {
-            OtherFields::Joined
-        };
-        self.refused_save(&at.issue, &at.field, &save.name, &error, Messages::All);
-        self.settle_left(&at.issue);
-        let Some(reason) = copy::failure_reason(&at.field, &error, others) else {
+        self.save_refused(at, listed, &save.name, &error, LineShown::WhereLeft);
+        let Some(reason) = copy::failure_reason(&at.field, &error, OtherFields::Joined) else {
             return Vec::new();
         };
         let text = copy::content_not_saved(&at.issue, &save.name, &reason);
         self.save_failed(&at.issue, text)
+    }
+
+    pub(super) fn move_answered(
+        &mut self,
+        at: &SaveKey,
+        result: Result<(), JiraError>,
+    ) -> Vec<Cmd> {
+        let listed = self.row_matches(&at.issue);
+        match self.property_saves.sent(at, result, self.now) {
+            Sent::Confirmed => vec![Cmd::ReadProperty {
+                epoch: self.epoch,
+                key: at.issue.clone(),
+                field: at.field.clone(),
+            }],
+            Sent::Refused(save, error) => {
+                self.save_refused(at, listed, &save.name, &error, LineShown::OnOpenPane);
+                Vec::new()
+            }
+            Sent::Gone => Vec::new(),
+        }
+    }
+
+    fn save_refused(
+        &mut self,
+        at: &SaveKey,
+        listed: bool,
+        name: &str,
+        error: &JiraError,
+        shown: LineShown,
+    ) {
+        self.pin_listed(&at.issue, listed);
+        self.settle_property_list();
+        self.refused_save(&at.issue, &at.field, name, error, Messages::All, shown);
+        self.settle_left(&at.issue);
     }
 
     pub(super) fn property_read(
@@ -477,10 +502,7 @@ impl AppModel {
         let confirmed = read.is_some();
         let value = read.unwrap_or(save.pending);
         let updated = save.confirmed_at.unwrap_or(self.now);
-        let mut values: Vec<RowValue> = RowValue::of(id, &value).into_iter().collect();
-        if save.kind == FieldKind::Sprint {
-            values.push(RowValue::sprints(&value));
-        }
+        let values: Vec<RowValue> = RowValue::of(id, &value).into_iter().collect();
         let patch = RowPatch {
             updated: Some(format_jira_time(updated)),
             values,
@@ -493,9 +515,6 @@ impl AppModel {
         self.settle_left(key);
         let mut cmds = self.write_confirmed(key, id, updated);
         cmds.extend(self.reread_epics_after(key, id));
-        if let Some(text) = save.confirmation {
-            cmds.extend(self.post(Toast::moved(text)));
-        }
         cmds
     }
 
@@ -568,11 +587,20 @@ impl AppModel {
         lead: Option<Lead>,
         entry: &Entry,
     ) -> crate::snapshot::PropertyRow {
-        let save = self.property_saves.get(&SaveKey::new(&pane.key, &entry.id));
-        let value = save.map_or(&entry.value, |save| &save.pending);
-        let reading = match save {
-            Some(save) => Entry {
-                value: save.pending.clone(),
+        let moving = self
+            .backlog_moves
+            .get(&pane.key)
+            .filter(|_| entry.kind == FieldKind::Sprint)
+            .map(|moving| moving.to.sprint_value());
+        let pending = moving.as_ref().or_else(|| {
+            self.property_saves
+                .get(&SaveKey::new(&pane.key, &entry.id))
+                .map(|save| &save.pending)
+        });
+        let value = pending.unwrap_or(&entry.value);
+        let reading = match pending {
+            Some(pending) => Entry {
+                value: pending.clone(),
                 ..entry.clone()
             }
             .reading(self.now, &self.zone),

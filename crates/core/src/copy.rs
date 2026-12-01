@@ -5,7 +5,6 @@ use jira_api::{FieldError, JiraError};
 use crate::snapshot::KeyHint;
 use crate::state::detail::PARENT_ID;
 use crate::state::groups::Category;
-use crate::state::issues::capped_count;
 use crate::state::value_filters::{LabelMode, Pill};
 
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -15,7 +14,8 @@ pub const NO_ANSWER_TIME: Duration = Duration::from_secs(30);
 pub const CREATE_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const BROWSER_FAILURE_TIME: Duration = Duration::from_millis(4000);
 pub const SAVE_FAILURE_TIME: Duration = Duration::from_secs(4);
-pub const MOVE_TOAST_TIME: Duration = Duration::from_secs(4);
+pub const REMOVED_TOAST_TIME: Duration = Duration::from_secs(4);
+pub const MOVE_FAILURE_TIME: Duration = Duration::from_secs(4);
 pub const ATTACH_TOAST_TIME: Duration = Duration::from_secs(4);
 pub const SUMMARY: &str = "Summary";
 pub const TITLE_REQUIRED: &str = "A title is required.";
@@ -410,8 +410,8 @@ pub fn column_tally(matched: Option<usize>, loaded: usize) -> String {
 }
 
 #[must_use]
-pub fn backlog_tab_count(rows: usize, capped: bool) -> String {
-    let mut count = grouped(capped_count(capped, || rows));
+pub fn backlog_tab_count(loaded: usize, capped: bool) -> String {
+    let mut count = grouped(loaded);
     if capped {
         count.push('+');
     }
@@ -734,7 +734,6 @@ pub enum OtherFields {
     Quoted,
     Ignored,
     Joined,
-    Values,
 }
 
 #[must_use]
@@ -763,30 +762,11 @@ pub fn failure_reason(field_id: &str, error: &JiraError, others: OtherFields) ->
             |message| format!("{message} (HTTP {code})"),
         ),
         JiraError::Plain { code, .. } => format!("Jira answered {code}."),
-        JiraError::RateLimited {
-            messages, fields, ..
-        } => Some(others)
-            .filter(|others| *others == OtherFields::Values)
-            .and_then(|_| values_message(messages, fields))
-            .map_or_else(
-                || "Jira answered 429.".to_string(),
-                |message| format!("{message} (HTTP 429)"),
-            ),
+        JiraError::RateLimited { .. } => "Jira answered 429.".to_string(),
         JiraError::Unreachable | JiraError::NoSuchHost | JiraError::Decode(_) => {
             NO_RESPONSE.to_string()
         }
     })
-}
-
-fn values_message(messages: &[String], fields: &[FieldError]) -> Option<String> {
-    let parts: Vec<&str> = messages
-        .iter()
-        .map(String::as_str)
-        .chain(fields.iter().map(|field| field.text.as_str()))
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 fn keyed_message(
@@ -798,7 +778,6 @@ fn keyed_message(
     let filled = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
     match others {
         OtherFields::Joined => return joined_message(field_id, messages, fields),
-        OtherFields::Values => return values_message(messages, fields),
         OtherFields::Quoted | OtherFields::Ignored => {}
     }
     fields
@@ -1060,6 +1039,31 @@ pub const NONE: &str = "None";
 pub const BACKLOG: &str = "Backlog";
 pub const ACTIVE_MARK: &str = "active";
 pub const NO_DATES_YET: &str = "No dates yet";
+pub const ACTIVE_ON_THE_BOARD: &str = "active, on the board";
+pub const FURTHER_ACTIVE: &str = "active";
+pub const NO_SPRINT_DETAIL: &str = "no sprint";
+pub const MOVE_TO: &str = "Move to";
+const DROP_TARGET: &str = "drop target";
+
+#[must_use]
+pub fn move_to_label(key: &str) -> String {
+    format!("{MOVE_TO}, {key}")
+}
+
+#[must_use]
+pub fn move_menu_title(key: &str) -> String {
+    format!("Move {key} to")
+}
+
+#[must_use]
+pub fn drop_target_label(label: &str) -> String {
+    format!("{label}, {DROP_TARGET}")
+}
+
+#[must_use]
+pub fn move_failed(key: &str, former: &str) -> String {
+    format!("1 issue did not move. {key} is back in {former}.")
+}
 pub const ACTIVE_SPRINT: &str = "Active";
 pub const LOADING: &str = "Loading…";
 pub const NO_PEOPLE_TO_ASSIGN: &str = "No people to assign";
@@ -1097,16 +1101,6 @@ pub fn created_in_sprint_hidden(key: &str, sprint: &str) -> String {
 #[must_use]
 pub fn date_range(from: &str, to: &str) -> String {
     format!("{from} to {to}")
-}
-
-#[must_use]
-pub fn sprint_detail(active: bool, dates: Option<String>) -> String {
-    let dates = dates.unwrap_or_else(|| NO_DATES_YET.to_owned());
-    if active {
-        format!("{ACTIVE_MARK} · {dates}")
-    } else {
-        dates
-    }
 }
 
 #[must_use]
@@ -1367,14 +1361,14 @@ mod tests {
     }
 
     #[test]
-    fn the_tab_count_is_capped_by_its_flag_and_never_by_a_filter() {
+    fn the_tab_count_carries_the_plus_of_a_capped_section_whatever_it_counts() {
         for (rows, capped, tab) in [
             (0, false, "0"),
             (1, false, "1"),
             (2, false, "2"),
             (1_000, false, "1,000"),
             (1_000, true, "1,000+"),
-            (999, true, "1,000+"),
+            (999, true, "999+"),
         ] {
             assert_eq!(super::backlog_tab_count(rows, capped), tab);
         }

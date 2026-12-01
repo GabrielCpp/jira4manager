@@ -37,7 +37,6 @@ pub(super) fn parent_save(pending: Value) -> PropertySave {
         kind: FieldKind::Parent,
         pending,
         confirmed_at: None,
-        confirmation: None,
     }
 }
 

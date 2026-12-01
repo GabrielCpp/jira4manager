@@ -12,6 +12,12 @@ use crate::state::navigation::{Navigation, Start, project_of};
 use crate::state::picker::PickerState;
 use crate::state::title_save::PaneTitle;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineShown {
+    WhereLeft,
+    OnOpenPane,
+}
+
 impl AppModel {
     pub(super) fn clear_detail(&mut self) -> Vec<Cmd> {
         let mut cmds = Vec::new();
@@ -143,6 +149,8 @@ impl AppModel {
             ended_props: std::collections::HashMap::new(),
             reread_props: std::collections::HashSet::new(),
             failures: Vec::new(),
+            sprint_fixed: false,
+            ended_sprint: None,
             key: key.to_owned(),
             crumb: Crumb {
                 project: self.selected_project_name(),
@@ -272,8 +280,13 @@ impl AppModel {
         name: &str,
         error: &JiraError,
         messages: Messages,
+        shown: LineShown,
     ) {
-        if !self.left.was_left(key) {
+        let on_open_pane = shown == LineShown::OnOpenPane
+            && self
+                .pane_on(key)
+                .is_some_and(|pane| matches!(pane.read, ReadState::Done(_)));
+        if !on_open_pane && !self.left.was_left(key) {
             return;
         }
         let failure = LeftFailure {

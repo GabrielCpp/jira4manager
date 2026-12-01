@@ -1,5 +1,5 @@
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -566,17 +566,23 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::MoveIssue {
-                epoch,
-                key,
-                field,
-                to,
-            } => {
+            Cmd::MoveIssue { epoch, key, to } => {
                 let result = self.send_move(&key, to).await;
-                self.send(Msg::PropertySent {
+                self.send(Msg::IssueMoved { epoch, key, result });
+            }
+            Cmd::RereadSections {
+                epoch,
+                project,
+                board,
+                generation,
+                lists,
+            } => {
+                let result = self.reread_sections(&project, board, &lists).await;
+                self.send(Msg::SectionsReread {
                     epoch,
-                    key,
-                    field,
+                    project,
+                    board,
+                    generation,
                     result,
                 });
             }
@@ -1051,29 +1057,61 @@ impl Executor {
     ) -> Result<Vec<Section>, JiraError> {
         let lists = heads
             .into_iter()
-            .map(|head| (SectionList::Sprint(head.id), Some(head)))
-            .chain([(SectionList::Backlog(board), None)]);
+            .map(|head| (SectionKey::Sprint(head.id), Some(head)))
+            .chain([(SectionKey::Backlog, None)]);
         let mut taken = HashSet::new();
         let mut sections = Vec::new();
-        for (list, head) in lists {
-            let key = match list {
-                SectionList::Sprint(id) => SectionKey::Sprint(id),
-                SectionList::Backlog(_) | SectionList::Kanban(_) => SectionKey::Backlog,
-            };
-            let query = &SectionQuery {
-                list,
-                project_key: project.to_owned(),
-            };
-            let read = |token: Option<String>| async move {
-                let page = api.section_page(query, token.as_deref()).await?;
-                Ok(token_page(page))
-            };
-            let mut rows = SectionRows::new(key == SectionKey::Backlog, &taken);
-            self.gather_from(&mut rows, Backoff::AsAsked, None, read)
+        for (key, head) in lists {
+            let section = self
+                .read_section(api, project, board, key, head, &taken)
                 .await?;
-            let section = rows.into_section(key, head);
             taken.extend(section.list.rows().iter().map(|row| row.key.clone()));
             sections.push(section);
+        }
+        Ok(sections)
+    }
+
+    async fn read_section(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+        board: u64,
+        key: SectionKey,
+        head: Option<SprintHead>,
+        taken: &HashSet<String>,
+    ) -> Result<Section, JiraError> {
+        let list = match key {
+            SectionKey::Sprint(id) => SectionList::Sprint(id),
+            SectionKey::Backlog => SectionList::Backlog(board),
+        };
+        let query = &SectionQuery {
+            list,
+            project_key: project.to_owned(),
+        };
+        let read = |token: Option<String>| async move {
+            let page = api.section_page(query, token.as_deref()).await?;
+            Ok(token_page(page))
+        };
+        let mut rows = SectionRows::new(key == SectionKey::Backlog, taken);
+        self.gather_from(&mut rows, Backoff::AsAsked, None, read)
+            .await?;
+        Ok(rows.into_section(key, head))
+    }
+
+    async fn reread_sections(
+        &self,
+        project: &str,
+        board: u64,
+        lists: &[SectionKey],
+    ) -> Result<Vec<Section>, JiraError> {
+        let api = &self.api()?;
+        let taken = HashSet::new();
+        let mut sections = Vec::new();
+        for &key in lists {
+            sections.push(
+                self.read_section(api, project, board, key, None, &taken)
+                    .await?,
+            );
         }
         Ok(sections)
     }
@@ -1245,7 +1283,6 @@ impl Executor {
             list: gathered.list,
             capped: gathered.capped,
             sprint,
-            left: BTreeSet::new(),
             reads,
         })))
     }

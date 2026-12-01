@@ -650,7 +650,7 @@ fn the_token_is_in_no_sprint_failure_line_snapshot_or_log() {
 }
 
 #[test]
-fn a_sprint_moved_from_the_pane_leaves_the_board_and_returns_to_its_rank() {
+fn a_sprint_moved_from_the_pane_leaves_the_board_and_returns_last_in_its_column() {
     let (fake, mix) = mix_world();
     let harness = open_case(&fake);
     let moved = mix.keys[1].clone();
@@ -669,7 +669,18 @@ fn a_sprint_moved_from_the_pane_leaves_the_board_and_returns_to_its_rank() {
     done(&harness, "Sprint");
     harness.settle();
 
-    assert_eq!(drawn_columns(&harness), mix_columns(&mix));
+    let [first, second, third, fourth, fifth, ..] = mix.keys.as_slice() else {
+        panic!("the mix seeds seven issues");
+    };
+    assert_eq!(
+        drawn_columns(&harness),
+        named_columns(&[
+            ("To Do", &[first, third, second]),
+            ("In Progress", &[fourth]),
+            ("In Review", &[]),
+            ("Done", &[fifth]),
+        ])
+    );
 
     pick(&harness, "Sprint", "Sprint 15");
     done(&harness, "Sprint");

@@ -22,7 +22,9 @@ use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
-use crate::widgets::{accent_color, avatar, note, pressable, quiet_line, region, saving_mark};
+use crate::widgets::{
+    accent_color, avatar, drag_preview, note, pressable, quiet_line, region, saving_mark,
+};
 
 pub const REGION_ID: &str = "board";
 const COLUMN_WIDTH: f32 = 260.;
@@ -467,26 +469,7 @@ struct DraggedCard {
 
 impl Render for DraggedCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .debug_selector(|| "card-drag-preview".to_owned())
-            .w(px(COLUMN_WIDTH))
-            .gap_1()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
-            .text_sm()
-            .text_color(theme.foreground)
-            .child(div().min_w_0().truncate().child(self.summary.clone()))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(self.key.clone()),
-            )
+        drag_preview("card-drag-preview", &self.summary, &self.key, cx).w(px(COLUMN_WIDTH))
     }
 }
 

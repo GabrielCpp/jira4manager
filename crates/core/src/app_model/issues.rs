@@ -8,7 +8,7 @@ use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
 use crate::snapshot::{
     ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
-    IssuesView, RowView, ToggleView, ToolbarView, ViewKind,
+    IssuesView, MoveControl, RowView, ToggleView, ToolbarView, ViewKind,
 };
 use crate::state::filters::{Filters, type_chips};
 use crate::state::groups::{Group, StatusBook, group, shown_keys};
@@ -1006,6 +1006,8 @@ impl AppModel {
             epic,
             assignee: assignee_of(row),
             age: self.age_of(row, copy::age),
+            move_to: MoveControl::Hidden,
+            targets: Vec::new(),
         }
     }
 

@@ -82,7 +82,11 @@ pub fn assert_waits(
 }
 
 pub fn assert_toast_clears_at_four_seconds(harness: &CoreHarness) {
-    harness.advance(Duration::from_millis(3900));
+    assert_toast_clears_after(harness, Duration::from_secs(4));
+}
+
+pub fn assert_toast_clears_after(harness: &CoreHarness, time: Duration) {
+    harness.advance(time.saturating_sub(Duration::from_millis(100)));
     assert!(message_text(harness).is_some());
     harness.advance(Duration::from_millis(100));
     assert_eq!(message_text(harness), None);
@@ -220,6 +224,16 @@ pub fn project_keys(harness: &CoreHarness) -> Vec<String> {
 
 pub fn message_text(harness: &CoreHarness) -> Option<String> {
     harness.snapshot().message.map(|message| message.text)
+}
+
+pub fn signed_out_quietly(harness: &CoreHarness) {
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    let Screen::SignIn(sign_in) = harness.snapshot().screen else {
+        panic!("the session did not end");
+    };
+    assert_eq!(sign_in.error.as_deref(), Some(copy::TOKEN_STOPPED));
+    assert_eq!(message_text(harness), None);
+    property::assert_no_token(harness);
 }
 
 pub fn signed_in() -> CoreHarness {

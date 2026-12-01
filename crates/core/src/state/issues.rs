@@ -142,7 +142,6 @@ pub enum RowValue {
     Assignee(Option<Myself>),
     Parent(Option<ParentRef>),
     Labels(Vec<String>),
-    Sprints(Vec<u64>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -198,18 +197,6 @@ impl RowValue {
         })
     }
 
-    #[must_use]
-    pub fn sprints(value: &Value) -> Self {
-        let ids = value
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|sprint| sprint.get("state").and_then(Value::as_str) != Some("closed"))
-            .filter_map(|sprint| sprint.get("id")?.as_u64())
-            .collect();
-        Self::Sprints(ids)
-    }
-
     pub fn write_row(&self, row: &mut IssueRow) {
         let fields = &mut row.fields;
         match self {
@@ -217,7 +204,6 @@ impl RowValue {
             Self::Assignee(assignee) => fields.assignee.clone_from(assignee),
             Self::Parent(parent) => fields.parent.clone_from(parent),
             Self::Labels(labels) => fields.labels.clone_from(labels),
-            Self::Sprints(_) => {}
         }
     }
 }
@@ -505,21 +491,6 @@ mod tests {
 
     fn row(key: &str, summary: &str) -> IssueRow {
         row_with(key, summary, "To Do")
-    }
-
-    #[test]
-    fn a_sprint_value_keeps_the_open_sprint_ids_and_none_for_a_cleared_one() {
-        let held = serde_json::json!([
-            {"id": 13, "state": "closed"},
-            {"id": 14, "state": "active"},
-            {"id": 15, "name": "Sprint 15"}
-        ]);
-
-        assert_eq!(RowValue::sprints(&held), RowValue::Sprints(vec![14, 15]));
-        assert_eq!(
-            RowValue::sprints(&serde_json::Value::Null),
-            RowValue::Sprints(Vec::new())
-        );
     }
 
     fn next() -> PageRequest {

@@ -135,7 +135,7 @@ impl AppModel {
                 let left = parent.is_none();
                 let mut cmds = self.end_removal(key, parent, updated.unwrap_or(sent), true);
                 if left {
-                    cmds.extend(self.post(Toast::moved(copy::removed_from(key, &epic))));
+                    cmds.extend(self.post(Toast::removed(copy::removed_from(key, &epic))));
                 }
                 cmds
             }

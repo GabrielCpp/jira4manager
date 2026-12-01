@@ -704,12 +704,14 @@ fn tab_walks_headers_and_rows_in_order_with_each_chip_after_its_row(cx: &mut Tes
     let first = row_of(&mix.keys[0]);
     let mut walk = bar_stops(&CASE_TYPES);
     walk.extend([SPRINT_14.to_owned(), first.clone()]);
-    walk.extend(["epic", "label-0", "label-1"].map(|chip| format!("{first}-{chip}")));
-    walk.extend(mix.keys[1..5].iter().map(|key| row_of(key)));
+    walk.extend(["epic", "label-0", "label-1", "move"].map(|part| format!("{first}-{part}")));
+    let movable = |key: &String| [row_of(key), format!("{}-move", row_of(key))];
+    walk.extend(mix.keys[1..4].iter().flat_map(movable));
+    walk.push(row_of(&mix.keys[4]));
     walk.push(SPRINT_15.to_owned());
-    walk.extend([row_of(&mix.keys[5]), row_of(&mix.working)]);
+    walk.extend([&mix.keys[5], &mix.working].into_iter().flat_map(movable));
     walk.extend([SPRINT_16, UNPLANNED].map(str::to_owned));
-    walk.push(row_of(&mix.keys[6]));
+    walk.extend(movable(&mix.keys[6]));
     walk.push("backlog-open-in-browser".to_owned());
     ui.tab_to("board-tab-backlog");
 
@@ -740,6 +742,8 @@ fn tabbing_to_a_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppContext)
     );
 
     ui.tab_to(&row_of(&keys[39]));
+    ui.press("tab");
+    focus_is(&mut ui, &format!("{}-move", row_of(&keys[39])));
     let below = [SPRINT_16, UNPLANNED, "backlog-open-in-browser"];
     for stop in below {
         ui.press("tab");

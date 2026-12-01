@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{Category, EpicChip, GroupHead, RowView};
+use j4m_core::snapshot::{Category, EpicChip, GroupHead, MoveControl, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
@@ -20,6 +20,8 @@ use crate::widgets::{
 const EPIC_CHIP_MAX: f32 = 240.;
 pub const AGE_WIDTH: f32 = 36.;
 pub const SPELLED_AGE_WIDTH: f32 = 56.;
+const MOVE_WIDTH: f32 = 76.;
+const MOVE_HEIGHT: f32 = 22.;
 
 #[derive(Clone, Copy)]
 pub enum ChipFit {
@@ -40,6 +42,7 @@ pub struct RowControls<'a> {
     pub press: &'a LabelPress,
     pub order: ChipOrder,
     pub age_width: f32,
+    pub move_to: Option<Intent>,
 }
 
 #[derive(Clone)]
@@ -160,6 +163,7 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
 pub fn chip_owner(control: &str) -> &str {
     control
         .strip_suffix("-epic")
+        .or_else(|| control.strip_suffix("-move"))
         .or_else(|| control.rsplit_once("-label-").map(|(owner, _)| owner))
         .unwrap_or(control)
 }
@@ -296,6 +300,7 @@ fn render_row(
         press,
         order: ChipOrder::LabelsFirst,
         age_width: AGE_WIDTH,
+        move_to: None,
     };
     issue_row(item, controls, compact, handle, cx)
 }
@@ -309,7 +314,13 @@ pub fn issue_row(
 ) -> Row {
     let quiet = quiet_text(item.selected, cx);
     let id = controls.id;
-    let label = format!("{} {} {}", item.key, item.summary, item.status);
+    let mut label = format!("{} {} {}", item.key, item.summary, item.status);
+    if item.saving && controls.move_to.is_some() {
+        label = copy::saving_label(&label);
+    }
+    let base = row(&id, &label)
+        .selected(item.selected)
+        .on_click(send(handle, controls.open));
     let mut meta = h_flex().gap_2().items_center();
     let epic = item.epic.as_ref().map(|epic| {
         let intent = (controls.epic)(item.key.clone(), epic.key.clone());
@@ -322,63 +333,74 @@ pub fn issue_row(
     meta = meta.children(leading);
     meta = label_cells(meta, item, &id, controls.press, handle, cx);
     meta = meta.children(trailing);
-    let mut line = row(&id, &label)
-        .selected(item.selected)
-        .on_click(send(handle, controls.open))
-        .pl_8()
-        .pr_2()
-        .py_1()
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(attribute(
-                    &format!("{id}-priority"),
-                    item.priority.as_deref(),
-                    64.,
+    let move_to = controls
+        .move_to
+        .map(|intent| move_cell(&id, item, intent, handle));
+    let mut line = base.pl_8().pr_2().py_1().child(
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(attribute(
+                &format!("{id}-priority"),
+                item.priority.as_deref(),
+                64.,
+                quiet,
+            ))
+            .child(div().w(px(90.)).child(item.key.clone()))
+            .when(!compact, |cells| {
+                cells.child(div().text_color(quiet).child(item.status.clone()))
+            })
+            .when(!compact, |cells| {
+                cells.child(attribute(
+                    &format!("{id}-type"),
+                    item.issue_type.as_deref(),
+                    70.,
                     quiet,
                 ))
-                .child(div().w(px(90.)).child(item.key.clone()))
-                .when(!compact, |cells| {
-                    cells.child(div().text_color(quiet).child(item.status.clone()))
-                })
-                .when(!compact, |cells| {
-                    cells.child(attribute(
-                        &format!("{id}-type"),
-                        item.issue_type.as_deref(),
-                        70.,
-                        quiet,
-                    ))
-                })
-                .child(
-                    div()
-                        .debug_selector({
-                            let selector = format!("{id}-summary");
-                            move || selector
-                        })
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(item.summary.clone()),
-                )
-                .child(meta)
-                .child(avatar(
-                    &format!("{id}-assignee"),
-                    item.assignee.as_deref(),
-                    copy::UNASSIGNED,
-                    cx,
-                ))
-                .child(
-                    note(&format!("{id}-age"), Role::Label, &item.age)
-                        .flex_none()
-                        .min_w(px(controls.age_width))
-                        .whitespace_nowrap()
-                        .text_color(quiet)
-                        .text_xs(),
-                ),
-        );
+            })
+            .child(
+                div()
+                    .debug_selector({
+                        let selector = format!("{id}-summary");
+                        move || selector
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(item.summary.clone()),
+            )
+            .child(meta)
+            .child(avatar(
+                &format!("{id}-assignee"),
+                item.assignee.as_deref(),
+                copy::UNASSIGNED,
+                cx,
+            ))
+            .child(
+                note(&format!("{id}-age"), Role::Label, &item.age)
+                    .flex_none()
+                    .min_w(px(controls.age_width))
+                    .whitespace_nowrap()
+                    .text_color(quiet)
+                    .text_xs(),
+            )
+            .children(move_to),
+    );
     if item.saving {
         line = line.child(saving_mark(&id, quiet));
     }
     line
+}
+
+fn move_cell(row_id: &str, item: &RowView, intent: Intent, handle: &Rc<CoreHandle>) -> Div {
+    let cell = div().flex_none().w(px(MOVE_WIDTH));
+    if item.move_to == MoveControl::Hidden {
+        return cell;
+    }
+    let pressed = button(&format!("{row_id}-move"), &copy::move_to_label(&item.key))
+        .text(copy::MOVE_TO)
+        .height(MOVE_HEIGHT)
+        .disabled(item.move_to == MoveControl::Saving)
+        .on_click(alone(handle, intent));
+    cell.child(pressed)
 }

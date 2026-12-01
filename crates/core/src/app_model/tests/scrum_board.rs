@@ -187,7 +187,7 @@ fn move_to(model: &mut AppModel, token: &str, name: &str) {
 }
 
 #[test]
-fn a_confirmed_move_out_of_the_shown_sprint_removes_the_card_and_a_move_back_restores_it() {
+fn a_confirmed_move_out_of_the_shown_sprint_removes_the_card_and_a_move_back_appends_it() {
     let mut model = open_in_sprint_14(&in_sprint_14());
 
     move_to(&mut model, "15", "Sprint 15");
@@ -197,7 +197,7 @@ fn a_confirmed_move_out_of_the_shown_sprint_removes_the_card_and_a_move_back_res
 
     move_to(&mut model, "14", "Sprint 14");
 
-    assert_eq!(columns(&model), drawn(&[KEY, "A-2"]));
+    assert_eq!(columns(&model), drawn(&["A-2", KEY]));
 }
 
 #[test]

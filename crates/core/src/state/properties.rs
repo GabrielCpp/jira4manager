@@ -104,6 +104,15 @@ impl Screen {
             .find(|(_, entry)| entry.id == id)
     }
 
+    #[must_use]
+    pub fn sprint_field(&self) -> Option<&Entry> {
+        self.leading
+            .iter()
+            .map(|(_, entry)| entry)
+            .chain(&self.others)
+            .find(|entry| entry.kind == FieldKind::Sprint)
+    }
+
     pub fn set_value(&mut self, id: &str, value: Value) {
         if let Some(entry) = self
             .leading

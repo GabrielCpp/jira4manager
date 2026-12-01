@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::copy;
-use j4m_core::snapshot::{PropertyControl, Screen};
+use j4m_core::snapshot::PropertyControl;
 use j4m_core::test_support::CoreHarness;
 use jira_api::fake::{Call, FakeJira, SprintDef, status_400};
 use jira_api::{JiraError, days_from_civil};
@@ -16,8 +16,8 @@ use support::property::{
     reopen, saving, search, stored, text, value,
 };
 use support::{
-    assert_toast_clears_at_four_seconds, assert_waits, count, message_text, pane_view,
-    rate_limited, ready_with, row_view, select,
+    assert_toast_clears_after, assert_toast_clears_at_four_seconds, assert_waits, count,
+    message_text, pane_view, rate_limited, ready_with, row_view, select, signed_out_quietly,
 };
 
 const KEY: &str = "CASE-2";
@@ -73,16 +73,6 @@ fn ended(harness: &CoreHarness) {
     assert!(!saving(harness, SPRINT), "the move did not end");
 }
 
-fn signed_out_quietly(harness: &CoreHarness) {
-    harness.settle_until(|_| matches!(harness.snapshot().screen, Screen::SignIn(_)));
-    let Screen::SignIn(sign_in) = harness.snapshot().screen else {
-        panic!("the session did not end");
-    };
-    assert_eq!(sign_in.error.as_deref(), Some(copy::TOKEN_STOPPED));
-    assert_eq!(message_text(harness), None);
-    assert_no_token(harness);
-}
-
 fn picker_text(harness: &CoreHarness) -> (bool, Option<String>, Option<String>) {
     let list = list(harness);
     (list.loading, list.error, list.nothing)
@@ -115,7 +105,7 @@ fn a_backlog_story_moves_into_a_sprint_and_back_and_keeps_both_on_reopen() {
     assert_eq!(count(&harness, Call::EditIssue), 0);
     assert_eq!(count(&harness, Call::Search), 0);
     assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
-    assert_toast_clears_at_four_seconds(&harness);
+    assert_toast_clears_after(&harness, copy::CONFIRMATION_TIME);
     assert_eq!(stored_sprints(&harness), ["Sprint 15"]);
     reopen(&harness, KEY);
     assert_eq!(value(&harness, SPRINT), text("Sprint 15"));
@@ -171,23 +161,17 @@ fn the_picker_reads_every_page_of_the_board_on_each_open() {
 
     assert_eq!(
         list_labels(&harness),
-        [
-            "Backlog",
-            "Sprint 14",
-            "Sprint 15",
-            "Sprint 16",
-            "Sprint 17"
-        ]
+        ["Sprint 14", "Sprint 15", "Sprint 16", "Sprint 17"]
     );
     assert_eq!(
         details_of_list(&harness),
         [
-            None,
-            Some("active · Nov 16 to Nov 30".to_owned()),
-            Some(copy::NO_DATES_YET.to_owned()),
-            Some(copy::NO_DATES_YET.to_owned()),
-            Some("Dec 14 to Jan 8, 2027".to_owned()),
+            copy::ACTIVE_ON_THE_BOARD,
+            copy::NO_DATES_YET,
+            copy::NO_DATES_YET,
+            "Dec 14 to Jan 8, 2027",
         ]
+        .map(|detail| Some(detail.to_owned()))
     );
     assert_eq!(count(&harness, Call::Boards), 1);
     assert_eq!(
@@ -229,7 +213,7 @@ fn a_loading_picker_keeps_the_search_and_backlog_usable() {
 }
 
 #[test]
-fn a_board_without_sprints_says_so_and_moves_nothing() {
+fn a_board_without_sprints_says_so_and_offers_a_backlog_issue_nothing() {
     let harness = ready();
     harness
         .jira
@@ -242,7 +226,7 @@ fn a_board_without_sprints_says_so_and_moves_nothing() {
         picker_text(&harness),
         (false, None, Some(copy::NO_SCRUM_BOARD.to_owned()))
     );
-    assert_eq!(list_labels(&harness), ["Backlog"]);
+    assert_eq!(list_labels(&harness), Vec::<String>::new());
     harness.send(Intent::ChoosePropertyHighlight);
     harness.settle();
     assert_eq!(moves(&harness), 0);
@@ -262,7 +246,7 @@ fn a_failed_sprint_read_offers_try_again_which_reads_both_again() {
     harness.settle();
 
     assert_eq!(picker_text(&harness), (false, None, None));
-    assert_eq!(list_labels(&harness).len(), 4);
+    assert_eq!(list_labels(&harness).len(), 3);
     assert_eq!(count(&harness, Call::Boards), 2);
     assert_eq!(count(&harness, Call::Sprints), 2);
 }
@@ -299,7 +283,7 @@ fn a_failed_sprint_read_keeps_the_row_and_a_reopen_reads_afresh() {
         open_field(&harness, SPRINT);
         harness.settle();
         assert_eq!(picker_text(&harness), (false, None, None));
-        assert_eq!(list_labels(&harness).len(), 4);
+        assert_eq!(list_labels(&harness), ["Sprint 15", "Sprint 16", "Backlog"]);
         assert_eq!(count(&harness, Call::Boards), 2);
         assert_eq!(moves(&harness), 0);
     }
@@ -425,18 +409,22 @@ fn a_refused_move_restores_the_row_quotes_jira_and_is_never_sent_again() {
     let cases = [
         (
             status_400(&["Sprint is closed."], &[("sprint", "Pick another.")]),
-            "Sprint is closed.; Pick another. (HTTP 400)",
+            "HTTP 400: Sprint is closed.; Pick another.",
         ),
-        (JiraError::status(500, Vec::new()), "Jira answered 500."),
-        (rate_limited(Some(1)), "Jira answered 429."),
-        (JiraError::Unreachable, "no response from Jira."),
+        (JiraError::status(500, Vec::new()), "HTTP 500"),
+        (rate_limited(Some(1)), "HTTP 429"),
+        (JiraError::Unreachable, copy::ISSUES_NOT_REACHED),
     ];
     for (error, reason) in cases {
         let harness = refused_move(error);
 
         assert_eq!(
-            message_text(&harness),
-            Some(format!("CASE-2 Sprint not saved: {reason}"))
+            message_text(&harness).as_deref(),
+            Some("1 issue did not move. CASE-2 is back in Sprint 14.")
+        );
+        assert_eq!(
+            pane_view(&harness).failures,
+            [format!("Sprint not saved: {reason}")]
         );
         assert_eq!(value(&harness, SPRINT), text("Sprint 14"));
         assert!(marked(&harness));
@@ -472,7 +460,11 @@ fn a_missing_sprint_is_quoted_from_jira() {
 
     assert_eq!(
         message_text(&harness).as_deref(),
-        Some("CASE-2 Sprint not saved: Sprint with id 15 does not exist. (HTTP 404)")
+        Some("1 issue did not move. CASE-2 is back in Backlog.")
+    );
+    assert_eq!(
+        pane_view(&harness).failures,
+        ["Sprint not saved: HTTP 404: Sprint with id 15 does not exist."]
     );
     assert_eq!(value(&harness, SPRINT), text("Backlog"));
 }
@@ -489,7 +481,11 @@ fn a_move_without_an_answer_fails_after_thirty_seconds_and_is_sent_once() {
 
     assert_eq!(
         message_text(&harness).as_deref(),
-        Some("CASE-2 Sprint not saved: no response from Jira.")
+        Some("1 issue did not move. CASE-2 is back in Backlog.")
+    );
+    assert_eq!(
+        pane_view(&harness).failures,
+        [format!("Sprint not saved: {}", copy::ISSUES_NOT_REACHED)]
     );
     assert_eq!(moves(&harness), 1);
     assert_eq!(value(&harness, SPRINT), text("Backlog"));
@@ -505,10 +501,8 @@ fn a_rate_limited_read_back_waits_and_then_confirms() {
     }
     pick(&harness, SPRINT, "Sprint 15");
     harness.settle();
-    let still_saving = |harness: &CoreHarness| {
-        assert!(saving(harness, SPRINT));
-        assert_eq!(message_text(harness), None);
-    };
+    assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
+    let still_saving = |harness: &CoreHarness| assert!(saving(harness, SPRINT));
 
     assert_waits(&harness, Call::ReadContent, 10, 1, still_saving);
     assert_waits(&harness, Call::ReadContent, 10, 2, still_saving);
@@ -516,7 +510,6 @@ fn a_rate_limited_read_back_waits_and_then_confirms() {
 
     assert_eq!(count(&harness, Call::ReadContent), 3);
     assert_eq!(moves(&harness), 1);
-    assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
     assert_eq!(named(&harness, SPRINT).note, None);
 }
 

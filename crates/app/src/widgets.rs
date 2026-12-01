@@ -925,7 +925,8 @@ pub fn quiet_text(selected: bool, cx: &App) -> Hsla {
     }
 }
 
-fn accent_bar() -> Div {
+#[must_use]
+pub fn accent_bar() -> Div {
     div()
         .absolute()
         .top_0()
@@ -965,6 +966,29 @@ pub fn highlight_ring(cx: &App) -> Hsla {
 #[must_use]
 pub fn tick_glyph(ticked: bool) -> &'static str {
     if ticked { "☑" } else { "☐" }
+}
+
+#[must_use]
+pub fn drag_preview(selector: &'static str, summary: &str, key: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .debug_selector(move || selector.to_owned())
+        .gap_1()
+        .p_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .shadow_lg()
+        .text_sm()
+        .text_color(theme.foreground)
+        .child(div().min_w_0().truncate().child(summary.to_owned()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(key.to_owned()),
+        )
 }
 
 #[must_use]

@@ -3,11 +3,11 @@ use std::collections::{BTreeSet, HashMap};
 use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, IssueType, Sprint};
 
 use crate::snapshot::{BoardTab, SectionKey};
-use crate::state::backlog::{BacklogLoad, KeptBacklog, SprintHead};
+use crate::state::backlog::{BacklogLoad, BacklogResult, KeptBacklog, Section, SprintHead};
 use crate::state::card_move::CardMove;
 use crate::state::filters::EPIC_LEVEL;
 use crate::state::groups::StatusBook;
-use crate::state::issues::{IssueList, RowPatch, RowValue};
+use crate::state::issues::{IssueList, RowPatch};
 use crate::state::when::{Zone, instant_day_text};
 
 const BACKLOG: &str = "Backlog";
@@ -140,7 +140,6 @@ pub struct BoardCards {
     pub list: IssueList,
     pub capped: bool,
     pub sprint: Option<ShownSprint>,
-    pub left: BTreeSet<String>,
     pub reads: ProjectReads,
 }
 
@@ -161,7 +160,7 @@ impl BoardCards {
             .map(|column| (column, Vec::new()))
             .collect();
         for row in self.list.rows() {
-            if !self.line.kind.draws(row) || self.left.contains(&row.key) {
+            if !self.line.kind.draws(row) {
                 continue;
             }
             let to = moving
@@ -205,19 +204,27 @@ impl BoardCards {
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         self.list.set_saved(key, patch);
+    }
+
+    pub fn place(&mut self, key: &str, to: SectionKey, row: Option<&IssueRow>) {
         let Some(shown) = self.sprint.as_ref().map(|sprint| sprint.id) else {
             return;
         };
-        for value in &patch.values {
-            if let RowValue::Sprints(ids) = value {
-                if ids.contains(&shown) {
-                    self.left.remove(key);
-                } else {
-                    self.left.insert(key.to_owned());
-                }
-            }
+        if to != SectionKey::Sprint(shown) {
+            self.list.remove(key);
+        } else if let Some(row) = row {
+            self.list.keep(row.clone());
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub board: u64,
+    pub key: String,
+    pub to: SectionKey,
+    pub row: Option<IssueRow>,
+    pub after: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +258,12 @@ impl BoardResult {
         }
     }
 
+    pub fn place(&mut self, key: &str, to: SectionKey, row: Option<&IssueRow>) {
+        if let Self::Cards(cards) = self {
+            cards.place(key, to, row);
+        }
+    }
+
     pub fn take_reads(&mut self) -> ProjectReads {
         match self {
             Self::NoBoard | Self::NoSprint(_) => ProjectReads::default(),
@@ -278,6 +291,7 @@ pub struct BoardMemory {
     pub configured: HashMap<u64, Configured>,
     pub statuses: Option<StatusBook>,
     pub types: Option<Vec<IssueType>>,
+    pub placed: Vec<Placed>,
 }
 
 impl BoardMemory {
@@ -304,6 +318,63 @@ impl BoardMemory {
     #[must_use]
     pub fn no_board(&self) -> bool {
         self.list.as_ref().is_some_and(Vec::is_empty)
+    }
+
+    #[must_use]
+    pub fn issue_row(&self, board: u64, key: &str) -> Option<&IssueRow> {
+        self.backlogs
+            .get(&board)
+            .and_then(|held| held.result.listed(key))
+            .or_else(|| match self.kept.get(&board)? {
+                BoardResult::Cards(cards) => cards.row(key),
+                BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
+            })
+            .or_else(|| {
+                self.placed
+                    .iter()
+                    .find(|placed| placed.board == board && placed.key == key)?
+                    .row
+                    .as_ref()
+            })
+    }
+
+    #[must_use]
+    pub fn backlog(&self, board: u64) -> Option<&BacklogResult> {
+        self.backlogs.get(&board).map(|held| &held.result)
+    }
+
+    pub fn place(&mut self, placed: Placed) {
+        let (board, key, to) = (placed.board, placed.key.as_str(), placed.to);
+        if let Some(held) = self.backlogs.get_mut(&board) {
+            held.result.place(key, to, placed.row.as_ref());
+        }
+        if let Some(result) = self.kept.get_mut(&board) {
+            result.place(key, to, placed.row.as_ref());
+        }
+        self.placed
+            .retain(|held| held.board != placed.board || held.key != placed.key);
+        self.placed.push(placed);
+    }
+
+    pub fn reread(&mut self, board: u64, asked: u64, answered: Vec<Section>) {
+        let Some(held) = self.backlogs.get_mut(&board) else {
+            return;
+        };
+        held.reread(asked, answered);
+        let later = self
+            .placed
+            .iter()
+            .filter(|placed| placed.board == board && placed.after > asked);
+        for placed in later {
+            held.result
+                .place(&placed.key, placed.to, placed.row.as_ref());
+        }
+    }
+
+    pub fn placed_since(&self, board: u64, asked: u64) -> impl Iterator<Item = &Placed> {
+        self.placed
+            .iter()
+            .filter(move |placed| placed.board == board && placed.after > asked)
     }
 
     pub fn set_saved(&mut self, key: &str, patch: &RowPatch) {
@@ -473,7 +544,6 @@ mod tests {
             list,
             capped: false,
             sprint: None,
-            left: BTreeSet::new(),
             reads: ProjectReads::default(),
         }
     }
@@ -834,54 +904,69 @@ mod tests {
         BoardResult::Cards(Box::new(held))
     }
 
-    fn in_sprints(ids: &[u64]) -> RowPatch {
-        RowPatch {
-            values: vec![RowValue::Sprints(ids.to_vec())],
-            ..RowPatch::default()
+    fn placed(key: &str, to: SectionKey, after: u64) -> Placed {
+        Placed {
+            board: 1,
+            key: key.to_owned(),
+            to,
+            row: Some(row(key, "1", Some(0))),
+            after,
         }
     }
 
     #[test]
-    fn a_card_moved_out_of_the_shown_sprint_leaves_and_returns_at_its_rank() {
-        let mut result = sprint_board(vec![
-            row("A-1", "1", Some(0)),
-            row("A-2", "1", Some(0)),
-            row("A-3", "1", Some(0)),
-        ]);
-        let all = [("To Do", vec!["A-1", "A-2", "A-3"]), ("Done", vec![])];
-        let without = [("To Do", vec!["A-1", "A-3"]), ("Done", vec![])];
+    fn a_card_placed_out_of_the_shown_sprint_leaves_and_one_placed_in_ends_its_column() {
+        let mut result = sprint_board(vec![row("A-1", "1", Some(0)), row("A-2", "1", Some(0))]);
 
-        for destination in [&[15][..], &[], &[13, 15]] {
-            result.set_saved("A-2", &in_sprints(destination));
-            assert_eq!(drawn(held(&result)), without, "{destination:?}");
-            assert!(held(&result).card("A-2", &[]).is_none());
-            result.set_saved("A-2", &in_sprints(&[13, 14]));
-            assert_eq!(drawn(held(&result)), all, "{destination:?}");
+        for to in [SectionKey::Sprint(15), SectionKey::Backlog] {
+            let moved = placed("A-1", to, 1);
+            result.place(&moved.key, moved.to, moved.row.as_ref());
+            assert_eq!(
+                drawn(held(&result)),
+                [("To Do", vec!["A-2"]), ("Done", vec![])],
+                "{to:?}"
+            );
         }
+        let back = placed("A-1", SectionKey::Sprint(14), 2);
+        for _ in 0..2 {
+            result.place(&back.key, back.to, back.row.as_ref());
+        }
+
+        assert_eq!(
+            drawn(held(&result)),
+            [("To Do", vec!["A-2", "A-1"]), ("Done", vec![])]
+        );
     }
 
     #[test]
-    fn the_last_move_of_a_merged_patch_decides_whether_the_card_is_drawn() {
-        let mut result = sprint_board(vec![row("A-1", "1", Some(0))]);
-        let mut patch = in_sprints(&[15]);
-        patch.merge(&in_sprints(&[14]));
-
-        result.set_saved("A-1", &patch);
-
-        assert!(held(&result).card("A-1", &[]).is_some());
-    }
-
-    #[test]
-    fn a_kanban_board_ignores_a_sprint_value() {
+    fn a_board_without_a_sprint_ignores_a_placement() {
         let mut result = BoardResult::Cards(Box::new(cards(
             "kanban",
             &[BoardColumn::new("To Do", &["1"])],
             vec![row("A-1", "1", Some(0))],
         )));
 
-        result.set_saved("A-1", &in_sprints(&[]));
+        result.place("A-1", SectionKey::Backlog, None);
 
         assert!(held(&result).card("A-1", &[]).is_some());
+    }
+
+    #[test]
+    fn the_latest_placement_of_a_card_is_replayed_onto_a_load_asked_before_it() {
+        let mut memory = BoardMemory::default();
+        memory.place(placed("A-1", SectionKey::Backlog, 3));
+        memory.place(placed("A-1", SectionKey::Sprint(15), 5));
+        memory.place(Placed {
+            board: 2,
+            ..placed("A-1", SectionKey::Backlog, 6)
+        });
+
+        let since = |asked: u64| -> Vec<SectionKey> {
+            memory.placed_since(1, asked).map(|held| held.to).collect()
+        };
+
+        assert_eq!(since(4), [SectionKey::Sprint(15)]);
+        assert_eq!(since(5), []);
     }
 
     #[test]

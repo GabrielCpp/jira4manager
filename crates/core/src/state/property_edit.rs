@@ -17,7 +17,6 @@ pub struct PropertySave {
     pub kind: FieldKind,
     pub pending: Value,
     pub confirmed_at: Option<i64>,
-    pub confirmation: Option<String>,
 }
 
 impl Confirm for PropertySave {

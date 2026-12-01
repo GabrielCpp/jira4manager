@@ -2,6 +2,7 @@ use adf::{DescriptionView, from_markdown_over, to_view};
 use jira_api::{IssueContent, IssueEdit, JiraError, format_jira_time};
 use serde_json::Value;
 
+use super::navigate::LineShown;
 use super::{AppModel, Cmd};
 use crate::copy::{self, Messages, OtherFields};
 use crate::snapshot::{ContentControl, ContentView, EditorView};
@@ -206,7 +207,14 @@ impl AppModel {
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
-        self.refused_save(key, field, &save.name, &error, Messages::First);
+        self.refused_save(
+            key,
+            field,
+            &save.name,
+            &error,
+            Messages::First,
+            LineShown::WhereLeft,
+        );
         self.settle_left(key);
         let Some(reason) = copy::failure_reason(field, &error, OtherFields::Ignored) else {
             return Vec::new();

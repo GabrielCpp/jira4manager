@@ -129,6 +129,12 @@ impl Loaded {
         self.screen.set_value(id, value);
     }
 
+    pub fn set_sprint(&mut self, value: Value) -> Option<String> {
+        let id = self.screen.sprint_field()?.id.clone();
+        self.set_value(&id, value);
+        Some(id)
+    }
+
     #[must_use]
     pub fn edit_field(&self, id: &str) -> Option<&EditField> {
         self.editmeta.iter().find(|field| field.id == id)
@@ -186,12 +192,25 @@ pub struct Pane {
     pub ended_props: HashMap<String, Value>,
     pub reread_props: HashSet<String>,
     pub failures: Vec<LeftFailure>,
+    pub sprint_fixed: bool,
+    pub ended_sprint: Option<Value>,
 }
 
 impl Pane {
     #[must_use]
     pub fn is_epic(&self) -> bool {
         matches!(&self.read, ReadState::Done(loaded) if loaded.is_epic())
+    }
+
+    pub fn hold_sprint(&mut self, value: Value) {
+        match &mut self.read {
+            ReadState::Done(loaded) => {
+                if let Some(id) = loaded.set_sprint(value) {
+                    self.reread_props.remove(&id);
+                }
+            }
+            ReadState::Loading | ReadState::Failed(_) => self.ended_sprint = Some(value),
+        }
     }
 
     #[must_use]

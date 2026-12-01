@@ -1,15 +1,15 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Sprint};
+use serde_json::{Value, json};
 
 use crate::copy;
 use crate::snapshot::SectionKey;
+use crate::state::backlog_move::BacklogMove;
 use crate::state::board::{BoardKind, BoardLine, BoardState, ProjectReads, ShownSprint};
 use crate::state::filters::is_standard;
 use crate::state::groups::Category;
-use crate::state::issues::{
-    Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, RowValue, capped_count,
-};
+use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, capped_count};
 use crate::state::when::{Zone, instant_day_text};
 
 const ACTIVE: &str = "active";
@@ -72,6 +72,94 @@ pub fn sprint_span(start: Option<&str>, end: Option<&str>, now: i64) -> Option<S
         (None, Some(end)) => Some(copy::sprint_ends(&end)),
         (None, None) => None,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    pub to: SectionKey,
+    pub name: String,
+    pub active: bool,
+    pub detail: String,
+}
+
+impl Destination {
+    #[must_use]
+    pub fn sprint(&self) -> Option<u64> {
+        match self.to {
+            SectionKey::Sprint(id) => Some(id),
+            SectionKey::Backlog => None,
+        }
+    }
+
+    #[must_use]
+    pub fn sprint_value(&self) -> Value {
+        match self.to {
+            SectionKey::Sprint(id) => {
+                let state = if self.active { ACTIVE } else { FUTURE };
+                json!([{"id": id, "name": self.name, "state": state}])
+            }
+            SectionKey::Backlog => Value::Null,
+        }
+    }
+}
+
+#[must_use]
+pub fn destinations(heads: &[SprintHead], current: SectionKey, now: i64) -> Vec<Destination> {
+    let shown = heads.iter().find(|head| head.active).map(|head| head.id);
+    let detail = |head: &SprintHead| {
+        if !head.active {
+            sprint_span(head.start.as_deref(), head.end.as_deref(), now)
+                .unwrap_or_else(|| copy::NO_DATES_YET.to_owned())
+        } else if shown == Some(head.id) {
+            copy::ACTIVE_ON_THE_BOARD.to_owned()
+        } else {
+            copy::FURTHER_ACTIVE.to_owned()
+        }
+    };
+    let sprints = heads
+        .iter()
+        .filter(|head| current != SectionKey::Sprint(head.id))
+        .map(|head| Destination {
+            to: SectionKey::Sprint(head.id),
+            name: head.name.clone(),
+            active: head.active,
+            detail: detail(head),
+        });
+    let backlog = (current != SectionKey::Backlog).then(|| Destination {
+        to: SectionKey::Backlog,
+        name: copy::BACKLOG.to_owned(),
+        active: false,
+        detail: copy::NO_SPRINT_DETAIL.to_owned(),
+    });
+    sprints.chain(backlog).collect()
+}
+
+#[must_use]
+pub fn row_destinations(
+    heads: &[SprintHead],
+    current: SectionKey,
+    row: &IssueRow,
+    now: i64,
+) -> Vec<Destination> {
+    if is_done(row) {
+        Vec::new()
+    } else {
+        destinations(heads, current, now)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Moving<'a> {
+    pub key: &'a str,
+    pub to: SectionKey,
+    pub row: &'a IssueRow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveMenu {
+    pub key: String,
+    pub highlight: usize,
+    pub by_key: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -219,7 +307,7 @@ pub struct Section {
     pub sprint: Option<SprintHead>,
     pub list: IssueList,
     pub capped: bool,
-    pub left: BTreeSet<String>,
+    pub changed: bool,
 }
 
 impl Section {
@@ -230,7 +318,7 @@ impl Section {
             sprint,
             list,
             capped,
-            left: BTreeSet::new(),
+            changed: false,
         }
     }
 
@@ -239,29 +327,37 @@ impl Section {
         self.list
             .rows()
             .iter()
-            .filter(move |row| !(self.left.contains(&row.key) || backlog && is_done(row)))
+            .filter(move |row| !(backlog && is_done(row)))
     }
 
     #[must_use]
-    pub fn loaded(&self) -> usize {
-        capped_count(self.capped, || self.rows().count())
+    pub fn rows_with<'a>(&'a self, moving: &[Moving<'a>]) -> Vec<&'a IssueRow> {
+        self.rows()
+            .filter(|row| !moving.iter().any(|held| held.key == row.key))
+            .chain(
+                moving
+                    .iter()
+                    .filter(|held| held.to == self.key)
+                    .map(|held| held.row),
+            )
+            .collect()
+    }
+
+    #[must_use]
+    pub fn loaded_with(&self, moving: &[Moving<'_>]) -> usize {
+        let touched = self.changed
+            || moving.iter().any(|held| {
+                held.to == self.key || self.list.rows().iter().any(|row| row.key == held.key)
+            });
+        capped_count(self.capped && !touched, || self.rows_with(moving).len())
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         self.list.set_saved(key, patch);
-        for value in &patch.values {
-            if let RowValue::Sprints(ids) = value {
-                let stays = match self.key {
-                    SectionKey::Sprint(id) => ids.contains(&id),
-                    SectionKey::Backlog => ids.is_empty(),
-                };
-                if stays {
-                    self.left.remove(key);
-                } else {
-                    self.left.insert(key.to_owned());
-                }
-            }
-        }
+    }
+
+    fn held(&self, key: &str) -> Option<&IssueRow> {
+        self.list.rows().iter().find(|row| row.key == key)
     }
 }
 
@@ -281,14 +377,14 @@ pub struct BacklogResult {
 
 impl BacklogResult {
     #[must_use]
-    pub fn tab_count(&self) -> String {
+    pub fn tab_count_with(&self, moving: &[Moving<'_>]) -> String {
         match &self.lists {
             BacklogLists::Sections(sections) => {
                 let backlog = sections
                     .iter()
                     .find(|section| section.key == SectionKey::Backlog);
                 copy::backlog_tab_count(
-                    backlog.map_or(0, |section| section.rows().count()),
+                    backlog.map_or(0, |section| section.loaded_with(moving)),
                     backlog.is_some_and(|section| section.capped),
                 )
             }
@@ -297,15 +393,83 @@ impl BacklogResult {
     }
 
     #[must_use]
-    pub fn row(&self, key: &str) -> Option<(Option<SectionKey>, &IssueRow)> {
+    pub fn row_with<'a>(
+        &'a self,
+        key: &str,
+        moving: &[Moving<'a>],
+    ) -> Option<(Option<SectionKey>, &'a IssueRow)> {
         match &self.lists {
             BacklogLists::Sections(sections) => sections.iter().find_map(|section| {
-                let row = section.rows().find(|row| row.key == key)?;
+                let row = section
+                    .rows_with(moving)
+                    .into_iter()
+                    .find(|row| row.key == key)?;
                 Some((Some(section.key), row))
             }),
             BacklogLists::Kanban(held) => {
                 let row = held.rows().find(|row| row.key == key)?;
                 Some((None, row))
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn sections(&self) -> &[Section] {
+        match &self.lists {
+            BacklogLists::Sections(sections) => sections,
+            BacklogLists::Kanban(_) => &[],
+        }
+    }
+
+    #[must_use]
+    pub fn heads(&self) -> Vec<SprintHead> {
+        self.sections()
+            .iter()
+            .filter_map(|section| section.sprint.clone())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn listed(&self, key: &str) -> Option<&IssueRow> {
+        self.sections().iter().find_map(|section| section.held(key))
+    }
+
+    #[must_use]
+    pub fn overlay<'a>(&'a self, moves: &[(&'a str, &'a BacklogMove)]) -> Vec<Moving<'a>> {
+        moves
+            .iter()
+            .filter(|(_, moving)| {
+                self.sections()
+                    .iter()
+                    .any(|section| section.key == moving.to.to)
+            })
+            .filter_map(|&(key, moving)| {
+                Some(Moving {
+                    key,
+                    to: moving.to.to,
+                    row: self.listed(key).or(moving.row.as_ref())?,
+                })
+            })
+            .collect()
+    }
+
+    pub fn place(&mut self, key: &str, to: SectionKey, row: Option<&IssueRow>) {
+        let Some(row) = self.listed(key).or(row).cloned() else {
+            return;
+        };
+        let BacklogLists::Sections(sections) = &mut self.lists else {
+            return;
+        };
+        if !sections.iter().any(|section| section.key == to) {
+            return;
+        }
+        for section in sections {
+            if section.key == to {
+                if section.list.keep(row.clone()) {
+                    section.changed = true;
+                }
+            } else if section.list.remove(key).is_some() {
+                section.changed = true;
             }
         }
     }
@@ -326,6 +490,84 @@ impl BacklogResult {
 pub struct KeptBacklog {
     pub result: BacklogResult,
     pub count: Option<String>,
+    pub stamps: HashMap<SectionKey, u64>,
+}
+
+fn keep_each_key_once(sections: &mut [Section]) {
+    let mut taken: HashSet<String> = HashSet::new();
+    for section in sections {
+        let repeated: Vec<String> = section
+            .list
+            .rows()
+            .iter()
+            .filter(|row| taken.contains(&row.key))
+            .map(|row| row.key.clone())
+            .collect();
+        for key in repeated {
+            section.list.remove(&key);
+        }
+        taken.extend(section.list.rows().iter().map(|row| row.key.clone()));
+    }
+}
+
+impl KeptBacklog {
+    pub fn reread(&mut self, asked: u64, answered: Vec<Section>) {
+        let BacklogLists::Sections(sections) = &mut self.result.lists else {
+            return;
+        };
+        for fresh in answered {
+            if self
+                .stamps
+                .get(&fresh.key)
+                .is_some_and(|held| *held >= asked)
+            {
+                continue;
+            }
+            if let Some(held) = sections.iter_mut().find(|held| held.key == fresh.key) {
+                held.list = fresh.list;
+                held.capped = fresh.capped;
+                held.changed = false;
+                self.stamps.insert(fresh.key, asked);
+            }
+        }
+        keep_each_key_once(sections);
+    }
+
+    pub fn carry_newer(&self, landed: &mut BacklogResult, asked: u64) -> HashMap<SectionKey, u64> {
+        let BacklogLists::Sections(sections) = &mut landed.lists else {
+            return HashMap::new();
+        };
+        let mut stamps = HashMap::new();
+        let mut carried = false;
+        for section in sections.iter_mut() {
+            let newer = self
+                .stamps
+                .get(&section.key)
+                .filter(|held| **held > asked)
+                .zip(
+                    self.result
+                        .sections()
+                        .iter()
+                        .find(|held| held.key == section.key),
+                );
+            match newer {
+                Some((&stamp, held)) => {
+                    section.list.clone_from(&held.list);
+                    section.capped = held.capped;
+                    section.changed = held.changed;
+                    stamps.insert(section.key, stamp);
+                    carried = true;
+                }
+                None => {
+                    stamps.insert(section.key, asked);
+                }
+            }
+        }
+        if carried {
+            keep_each_key_once(sections);
+        }
+        stamps
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -335,6 +577,7 @@ pub struct BacklogLoad {
     pub loads: HashMap<u64, u64>,
     pub pending_list: Option<Vec<BoardLine>>,
     pub sprints: Option<SprintsRead>,
+    pub menu: Option<MoveMenu>,
 }
 
 #[derive(Debug, Clone)]
@@ -350,13 +593,14 @@ impl Default for BacklogLoad {
             loads: HashMap::new(),
             pending_list: None,
             sprints: None,
+            menu: None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use jira_api::{Board, IssueType, StatusCategory};
+    use jira_api::{Board, IssueType, Sprint, StatusCategory};
 
     use super::*;
     use crate::test_rows::{dated_sprint, row_with, sprint, status};
@@ -599,13 +843,6 @@ mod tests {
         }
     }
 
-    fn in_sprints(ids: &[u64]) -> RowPatch {
-        RowPatch {
-            values: vec![RowValue::Sprints(ids.to_vec())],
-            ..RowPatch::default()
-        }
-    }
-
     fn result(sections: Vec<Section>) -> BacklogResult {
         BacklogResult {
             line: BoardLine::of(&Board {
@@ -626,39 +863,27 @@ mod tests {
         }
     }
 
+    fn one_and_two() -> BacklogResult {
+        result(vec![
+            section(SectionKey::Sprint(14), vec![open("A-1")]),
+            section(SectionKey::Backlog, vec![open("A-2"), open("A-3")]),
+        ])
+    }
+
     fn drawn(result: &BacklogResult) -> Vec<Vec<&str>> {
         sections(result).iter().map(keys).collect()
     }
 
     #[test]
     fn a_saved_done_status_leaves_the_backlog_and_stays_in_a_sprint() {
-        let mut held = result(vec![
-            section(SectionKey::Sprint(14), vec![open("A-1")]),
-            section(SectionKey::Backlog, vec![open("A-2"), open("A-3")]),
-        ]);
+        let mut held = one_and_two();
 
         held.set_saved("A-1", &finished());
         held.set_saved("A-2", &finished());
 
         assert_eq!(drawn(&held), [vec!["A-1"], vec!["A-3"]]);
         assert_eq!(category_counts(sections(&held)[0].rows()), [0, 0, 1]);
-        assert_eq!(held.tab_count(), "1");
-    }
-
-    #[test]
-    fn a_saved_sprint_move_takes_the_row_out_of_the_section_it_left() {
-        let mut held = result(vec![
-            section(SectionKey::Sprint(14), vec![open("A-1"), open("A-2")]),
-            section(SectionKey::Backlog, vec![open("A-3"), open("A-4")]),
-        ]);
-
-        held.set_saved("A-1", &in_sprints(&[15]));
-        held.set_saved("A-3", &in_sprints(&[14]));
-        assert_eq!(drawn(&held), [vec!["A-2"], vec!["A-4"]]);
-
-        held.set_saved("A-1", &in_sprints(&[14]));
-        held.set_saved("A-3", &in_sprints(&[]));
-        assert_eq!(drawn(&held), [vec!["A-1", "A-2"], vec!["A-3", "A-4"]]);
+        assert_eq!(held.tab_count_with(&[]), "1");
     }
 
     #[test]
@@ -669,7 +894,7 @@ mod tests {
 
         held.set_saved("A-1", &finished());
 
-        assert_eq!(held.tab_count(), "1,000+");
+        assert_eq!(held.tab_count_with(&[]), "1,000+");
     }
 
     fn in_status(key: &str, status_id: &str, level: Option<i32>) -> IssueRow {
@@ -770,15 +995,255 @@ mod tests {
         };
 
         held.set_saved("A-2", &moved_to("9"));
-        assert_eq!(held.tab_count(), "2");
-        assert!(held.row("A-2").is_none());
+        assert_eq!(held.tab_count_with(&[]), "2");
+        assert!(held.row_with("A-2", &[]).is_none());
 
         held.set_saved("A-2", &moved_to("2"));
-        assert_eq!(held.tab_count(), "3");
+        assert_eq!(held.tab_count_with(&[]), "3");
         let BacklogLists::Kanban(list) = &held.lists else {
             panic!("the result holds no kanban list");
         };
         assert_eq!(listed(list), ["A-1", "A-2", "A-3"]);
-        assert_eq!(held.row("A-2").map(|(section, _)| section), Some(None));
+        assert_eq!(
+            held.row_with("A-2", &[]).map(|(section, _)| section),
+            Some(None)
+        );
+    }
+
+    const NOW: i64 = 1_795_600_000;
+
+    fn heads(sprints: &[Sprint]) -> Vec<SprintHead> {
+        section_heads(sprints)
+    }
+
+    fn story_heads() -> Vec<SprintHead> {
+        heads(&[
+            sprint(14, "Sprint 14", "active"),
+            dated_sprint(
+                15,
+                "Sprint 15",
+                "future",
+                "2026-11-30T09:00:00.000Z",
+                "2026-12-12T09:00:00.000Z",
+            ),
+            sprint(16, "Sprint 16", "future"),
+        ])
+    }
+
+    fn offered(heads: &[SprintHead], current: SectionKey) -> Vec<(SectionKey, String)> {
+        destinations(heads, current, NOW)
+            .into_iter()
+            .map(|held| (held.to, held.detail))
+            .collect()
+    }
+
+    fn at(to: SectionKey, detail: &str) -> (SectionKey, String) {
+        (to, detail.to_owned())
+    }
+
+    #[test]
+    fn the_destinations_list_the_other_sprints_in_section_order_then_backlog_for_a_sprint_row() {
+        let heads = story_heads();
+        let active = at(SectionKey::Sprint(14), "active, on the board");
+        let dated = at(SectionKey::Sprint(15), "Nov 30 to Dec 12");
+        let undated = at(SectionKey::Sprint(16), "No dates yet");
+        let backlog = at(SectionKey::Backlog, "no sprint");
+
+        assert_eq!(
+            offered(&heads, SectionKey::Backlog),
+            [active.clone(), dated.clone(), undated.clone()]
+        );
+        assert_eq!(
+            offered(&heads, SectionKey::Sprint(15)),
+            [active, undated.clone(), backlog.clone()]
+        );
+        assert_eq!(
+            offered(&heads, SectionKey::Sprint(14)),
+            [dated, undated, backlog]
+        );
+        assert_eq!(offered(&[], SectionKey::Backlog), []);
+    }
+
+    #[test]
+    fn a_further_active_sprint_reads_active_and_one_date_reads_alone_with_its_year_if_another() {
+        let mut starts = sprint(16, "Sprint 16", "future");
+        starts.start_date = Some("2026-01-11T09:00:00.000Z".to_owned());
+        let mut ends = sprint(17, "Sprint 17", "future");
+        ends.end_date = Some("2027-01-22T09:00:00.000Z".to_owned());
+        let heads = heads(&[
+            sprint(14, "Sprint 14", "active"),
+            sprint(15, "Sprint 15", "active"),
+            starts,
+            ends,
+        ]);
+
+        let details: Vec<String> = offered(&heads, SectionKey::Backlog)
+            .into_iter()
+            .map(|(_, detail)| detail)
+            .collect();
+
+        assert_eq!(
+            details,
+            [
+                "active, on the board",
+                "active",
+                "starts Jan 11",
+                "ends Jan 22, 2027"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_done_row_has_no_destination() {
+        let heads = story_heads();
+        let done = row("A-1", Some(0), false, Some("done"));
+
+        let offered =
+            |row: &IssueRow| row_destinations(&heads, SectionKey::Sprint(14), row, NOW).len();
+
+        assert_eq!(offered(&done), 0);
+        assert_eq!(offered(&open("A-2")), 3);
+    }
+
+    fn capped(mut section: Section) -> Section {
+        section.capped = true;
+        section
+    }
+
+    fn drawn_with<'a>(held: &'a BacklogResult, moving: &[Moving<'a>]) -> Vec<Vec<&'a str>> {
+        held.sections()
+            .iter()
+            .map(|section| {
+                section
+                    .rows_with(moving)
+                    .into_iter()
+                    .map(|row| row.key.as_str())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_moving_row_stands_last_in_its_destination_and_counts_there_alone() {
+        let held = result(vec![
+            section(SectionKey::Sprint(14), vec![open("A-1"), open("A-2")]),
+            section(SectionKey::Backlog, vec![open("A-3"), open("A-4")]),
+        ]);
+        let (first, second) = (open("A-3"), open("A-1"));
+        let moving = [
+            Moving {
+                key: "A-3",
+                to: SectionKey::Sprint(14),
+                row: &first,
+            },
+            Moving {
+                key: "A-1",
+                to: SectionKey::Sprint(14),
+                row: &second,
+            },
+        ];
+
+        assert_eq!(
+            drawn_with(&held, &moving),
+            [vec!["A-2", "A-3", "A-1"], vec!["A-4"]]
+        );
+        assert_eq!(held.sections()[0].loaded_with(&moving), 3);
+        assert_eq!(held.tab_count_with(&moving), "1");
+        assert_eq!(
+            held.row_with("A-3", &moving).map(|(section, _)| section),
+            Some(Some(SectionKey::Sprint(14)))
+        );
+        assert_eq!(drawn(&held), [vec!["A-1", "A-2"], vec!["A-3", "A-4"]]);
+    }
+
+    #[test]
+    fn a_capped_section_a_move_touches_counts_its_rows_and_keeps_the_plus() {
+        let mut held = result(vec![
+            section(SectionKey::Sprint(14), Vec::new()),
+            capped(section(SectionKey::Backlog, vec![open("A-1"), open("A-2")])),
+        ]);
+        let row = open("A-1");
+        let moving = [Moving {
+            key: "A-1",
+            to: SectionKey::Sprint(14),
+            row: &row,
+        }];
+
+        assert_eq!(held.tab_count_with(&[]), "1,000+");
+        assert_eq!(held.tab_count_with(&moving), "1+");
+
+        held.place("A-1", SectionKey::Sprint(14), None);
+
+        assert_eq!(held.tab_count_with(&[]), "1+");
+    }
+
+    #[test]
+    fn a_placed_row_leaves_its_section_and_ends_its_destination_once() {
+        let mut held = one_and_two();
+        let moved = [vec!["A-1", "A-2"], vec!["A-3"]];
+
+        held.place("A-2", SectionKey::Sprint(14), None);
+        assert_eq!(drawn(&held), moved);
+        held.place("A-2", SectionKey::Sprint(14), None);
+        assert_eq!(drawn(&held), moved);
+        held.place("A-9", SectionKey::Sprint(15), Some(&open("A-9")));
+        assert_eq!(drawn(&held), moved);
+        held.place("A-9", SectionKey::Backlog, Some(&open("A-9")));
+        assert_eq!(drawn(&held), [vec!["A-1", "A-2"], vec!["A-3", "A-9"]]);
+    }
+
+    fn kept(sections: Vec<Section>) -> KeptBacklog {
+        KeptBacklog {
+            result: result(sections),
+            count: None,
+            stamps: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_reread_replaces_its_lists_unless_a_newer_one_did_and_keeps_each_key_once() {
+        let mut held = kept(vec![
+            capped(section(SectionKey::Sprint(14), vec![open("A-1")])),
+            section(SectionKey::Backlog, vec![open("A-2"), open("A-3")]),
+        ]);
+
+        held.reread(
+            5,
+            vec![section(
+                SectionKey::Sprint(14),
+                vec![open("A-3"), open("A-1")],
+            )],
+        );
+
+        assert_eq!(drawn(&held.result), [vec!["A-3", "A-1"], vec!["A-2"]]);
+        assert!(!held.result.sections()[0].capped);
+
+        held.reread(4, vec![section(SectionKey::Sprint(14), Vec::new())]);
+        assert_eq!(drawn(&held.result), [vec!["A-3", "A-1"], vec!["A-2"]]);
+    }
+
+    #[test]
+    fn a_load_asked_before_a_reread_keeps_the_newer_list() {
+        let mut held = kept(vec![
+            section(SectionKey::Sprint(14), vec![open("A-1")]),
+            section(SectionKey::Backlog, vec![open("A-2")]),
+        ]);
+        held.reread(
+            5,
+            vec![section(
+                SectionKey::Sprint(14),
+                vec![open("A-1"), open("A-2")],
+            )],
+        );
+        let mut older = one_and_two();
+        let stamps = held.carry_newer(&mut older, 4);
+        assert_eq!(drawn(&older), [vec!["A-1", "A-2"], vec!["A-3"]]);
+        assert_eq!(stamps.get(&SectionKey::Sprint(14)), Some(&5));
+        assert_eq!(stamps.get(&SectionKey::Backlog), Some(&4));
+
+        let mut newer = one_and_two();
+        let stamps = held.carry_newer(&mut newer, 6);
+        assert_eq!(drawn(&newer), [vec!["A-1"], vec!["A-2", "A-3"]]);
+        assert_eq!(stamps.get(&SectionKey::Sprint(14)), Some(&6));
     }
 }

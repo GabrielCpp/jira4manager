@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use jira_api::{BoardColumn, JiraError};
 
 use super::{failure_line, main, model, row, select, send, server_error, sign_in};
@@ -62,7 +60,6 @@ pub(super) fn held_cards(
         list,
         capped: false,
         sprint,
-        left: BTreeSet::new(),
         reads: ProjectReads::default(),
     }))
 }

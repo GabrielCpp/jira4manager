@@ -11,7 +11,7 @@ use crate::snapshot::{
 use crate::state::backlog::BacklogResult;
 use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, BoardState,
-    Configured, ShownSprint, chosen, landing,
+    Configured, Placed, ShownSprint, chosen, landing,
 };
 use crate::state::highlight;
 use crate::state::issues::RowPatch;
@@ -67,6 +67,20 @@ impl AppModel {
             BoardIntent::OpenRow { key } => self.open_backlog_row(&key),
             BoardIntent::OpenRowEpic { row, epic } => self.open_backlog_row_epic(&row, &epic),
             BoardIntent::MoveCard { key, column } => self.move_card(&key, column),
+            BoardIntent::OpenMoveMenu { key, by_key } => {
+                self.open_move_menu(&key, by_key);
+                Vec::new()
+            }
+            BoardIntent::StepMoveMenu { down } => {
+                self.step_move_menu(down);
+                Vec::new()
+            }
+            BoardIntent::ChooseMoveHighlight => self.choose_move_highlight(),
+            BoardIntent::CloseMoveMenu => {
+                self.close_move_menu();
+                Vec::new()
+            }
+            BoardIntent::MoveRow { key, to } => self.move_row(&key, to),
         }
     }
 
@@ -394,6 +408,7 @@ impl AppModel {
         } else {
             if let (Some(board), Ok(mut result)) = (board, result) {
                 self.replay_kept(&mut result, asked);
+                self.replay_placed(&project, board, &mut result, asked);
                 let memory = self.board_memories.entry(project).or_default();
                 memory.hold(result.take_reads());
                 memory.kept.insert(board, result);
@@ -412,6 +427,9 @@ impl AppModel {
         match result {
             Ok(mut result) => {
                 self.replay_kept(&mut result, asked);
+                if let Some(board) = board {
+                    self.replay_placed(&project, board, &mut result, asked);
+                }
                 let Some(load) = self.board.as_mut() else {
                     return Vec::new();
                 };
@@ -463,6 +481,21 @@ impl AppModel {
             if let Some(patch) = Kept::merged_since(ends, asked) {
                 result.set_saved(key, &patch);
             }
+        }
+    }
+
+    pub(super) fn replay_placed(
+        &self,
+        project: &str,
+        board: u64,
+        result: &mut impl Replayed,
+        asked: u64,
+    ) {
+        let Some(memory) = self.board_memories.get(project) else {
+            return;
+        };
+        for placed in memory.placed_since(board, asked) {
+            result.place(placed);
         }
     }
 
@@ -642,6 +675,7 @@ impl AppModel {
             banner,
             bar,
             content,
+            menu: None,
         }
     }
 
@@ -728,17 +762,26 @@ impl AppModel {
 
 pub(super) trait Replayed {
     fn set_saved(&mut self, key: &str, patch: &RowPatch);
+    fn place(&mut self, placed: &Placed);
 }
 
 impl Replayed for BoardResult {
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         BoardResult::set_saved(self, key, patch);
     }
+
+    fn place(&mut self, placed: &Placed) {
+        BoardResult::place(self, &placed.key, placed.to, placed.row.as_ref());
+    }
 }
 
 impl Replayed for BacklogResult {
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
         BacklogResult::set_saved(self, key, patch);
+    }
+
+    fn place(&mut self, placed: &Placed) {
+        BacklogResult::place(self, &placed.key, placed.to, placed.row.as_ref());
     }
 }
 

@@ -16,9 +16,10 @@ use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     BoardTab, ChildFocusMove, CreateReturn, CrumbView, HeaderView, Indicator, Intent, MainView,
     MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen,
-    SignInView, Snapshot, ViewKind,
+    SectionKey, SignInView, Snapshot, ViewKind,
 };
-use crate::state::backlog::BacklogResult;
+use crate::state::backlog::{BacklogResult, Section};
+use crate::state::backlog_move::BacklogMove;
 use crate::state::board::{
     BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
 };
@@ -43,6 +44,7 @@ use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
 use crate::state::when::Zone;
+use navigate::LineShown;
 
 const STATUS_ID: &str = "status";
 
@@ -218,6 +220,18 @@ pub enum Msg {
         key: String,
         field: String,
         result: Result<IssueContent, JiraError>,
+    },
+    IssueMoved {
+        epoch: u64,
+        key: String,
+        result: Result<(), JiraError>,
+    },
+    SectionsReread {
+        epoch: u64,
+        project: String,
+        board: u64,
+        generation: u64,
+        result: Result<Vec<Section>, JiraError>,
     },
     PicksLoaded {
         epoch: u64,
@@ -463,6 +477,24 @@ impl Msg {
         }
     }
 
+    fn failed_move(&self) -> Option<(u64, &JiraError)> {
+        if let Self::IssueMoved {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::SectionsReread {
+            epoch,
+            result: Err(error),
+            ..
+        } = self
+        {
+            Some((*epoch, error))
+        } else {
+            None
+        }
+    }
+
     fn failed_read(&self) -> Option<(u64, &JiraError)> {
         if let Self::ProjectsLoaded {
             epoch,
@@ -541,6 +573,8 @@ impl Msg {
             | Self::ContentRead { .. }
             | Self::PropertySent { .. }
             | Self::PropertyRead { .. }
+            | Self::IssueMoved { .. }
+            | Self::SectionsReread { .. }
             | Self::EpicsOpened { .. }
             | Self::DoneEpicsLoaded { .. }
             | Self::ProgressCounted { .. }
@@ -565,6 +599,7 @@ impl Msg {
             | Self::BacklogLoaded { .. } => self
                 .failed_answer()
                 .or_else(|| self.failed_read())
+                .or_else(|| self.failed_move())
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
             Self::LandingLoaded {
@@ -705,8 +740,14 @@ pub enum Cmd {
     MoveIssue {
         epoch: u64,
         key: String,
-        field: String,
         to: Option<u64>,
+    },
+    RereadSections {
+        epoch: u64,
+        project: String,
+        board: u64,
+        generation: u64,
+        lists: Vec<SectionKey>,
     },
     ReadProperty {
         epoch: u64,
@@ -835,6 +876,7 @@ impl Cmd {
             | Self::LoadPicks { .. }
             | Self::SaveProperty { .. }
             | Self::MoveIssue { .. }
+            | Self::RereadSections { .. }
             | Self::ReadProperty { .. }
             | Self::CreateIssue { .. }
             | Self::LoadEpics { .. }
@@ -923,6 +965,7 @@ pub struct AppModel {
     board_filters: BoardFilters,
     changes: InFlight<Change>,
     card_moves: InFlight<CardMove>,
+    backlog_moves: InFlight<BacklogMove>,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
     opened_epics: HashSet<String>,
@@ -985,6 +1028,7 @@ impl AppModel {
             board_filters: BoardFilters::default(),
             changes: InFlight::default(),
             card_moves: InFlight::default(),
+            backlog_moves: InFlight::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
             opened_epics: HashSet::new(),
@@ -1021,6 +1065,7 @@ impl AppModel {
         self.retain_highlight();
         self.drop_hidden_epic_selection(epic_in_sight.as_deref());
         self.close_unoffered_sprint_picker();
+        self.settle_move_menu();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
             self.board_filters.filters.values.close_list();
@@ -1087,6 +1132,9 @@ impl AppModel {
             | Msg::ContentRead { .. }
             | Msg::PropertySent { .. }
             | Msg::PropertyRead { .. }) => self.change_answered(change),
+            moved @ (Msg::IssueMoved { .. } | Msg::SectionsReread { .. }) => {
+                self.backlog_move_answered(moved)
+            }
             epic @ (Msg::EpicsOpened { .. }
             | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
@@ -1283,6 +1331,7 @@ impl AppModel {
     fn forget_saves(&mut self) {
         self.changes.clear();
         self.card_moves.clear();
+        self.backlog_moves.clear();
         self.title_saves.clear();
         self.content_saves.clear();
         self.property_saves.clear();
@@ -1899,6 +1948,9 @@ impl AppModel {
                 for (field, value) in &pane.ended_props {
                     loaded.set_value(field, value.clone());
                 }
+                if let Some(value) = &pane.ended_sprint {
+                    loaded.set_sprint(value.clone());
+                }
                 pane.read = ReadState::Done(Box::new(loaded));
             }
             Err(line) => pane.read = ReadState::Failed(line),
@@ -1920,6 +1972,8 @@ impl AppModel {
         pane.ended_content.clear();
         pane.control = None;
         pane.ended_props.clear();
+        pane.ended_sprint = None;
+        pane.sprint_fixed = false;
         let read = Cmd::ReadIssue {
             epoch,
             key: pane.key.clone(),
@@ -2032,7 +2086,14 @@ impl AppModel {
             Err(error) => {
                 let epic = self.is_epic(&key);
                 let change = self.changes.end(&key);
-                self.refused_save(&key, STATUS_ID, copy::STATUS_LABEL, &error, Messages::First);
+                self.refused_save(
+                    &key,
+                    STATUS_ID,
+                    copy::STATUS_LABEL,
+                    &error,
+                    Messages::First,
+                    LineShown::WhereLeft,
+                );
                 self.settle_left(&key);
                 let refused = change.as_ref().and_then(|change| {
                     let names = change.refused_names(&error)?;
@@ -2359,6 +2420,7 @@ impl AppModel {
 
 mod attach;
 mod backlog;
+mod backlog_move;
 mod board;
 mod board_filters;
 mod card_move;

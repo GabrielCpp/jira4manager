@@ -1546,8 +1546,12 @@ pub fn assert_named(ui: &mut Ui<'_>) {
 }
 
 pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>, pane: &str) {
+    assert_toast_clears_after(ui, Duration::from_secs(4), pane);
+}
+
+pub fn assert_toast_clears_after(ui: &mut Ui<'_>, shown: Duration, pane: &str) {
     assert!(ui.has("message-dismiss"));
-    ui.advance(Duration::from_millis(3900));
+    ui.advance(shown.checked_sub(Duration::from_millis(100)).unwrap());
     assert!(ui.has("message-dismiss"));
     ui.advance(Duration::from_millis(100));
     assert!(!ui.has("message-dismiss"));

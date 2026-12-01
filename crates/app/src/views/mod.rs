@@ -1,5 +1,6 @@
 pub mod attach_picker;
 pub mod backlog;
+pub mod backlog_menu;
 pub mod board;
 pub mod board_bar;
 pub mod board_picker;

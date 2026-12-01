@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
+use async_channel::Receiver;
 use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
-use j4m_core::copy;
+use j4m_core::{Snapshot, copy};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 
 use super::epics::assert_role;
@@ -22,6 +23,42 @@ impl Ui<'_> {
         self.drag_start(&card(key));
         self.drag_over(&body);
         self.release_over(&body);
+    }
+
+    pub fn drag_row(&mut self, key: &str, over: &str) {
+        self.drag_start(&row_of(key));
+        self.drag_over(over);
+        self.release_over(over);
+    }
+
+    pub fn row_saving(&mut self, key: &str) -> bool {
+        self.has(&format!("backlog-row-{key}-saving"))
+    }
+
+    pub fn row_in(&mut self, section: &str) -> Vec<String> {
+        section_rows(self)
+            .into_iter()
+            .find(|(id, _)| id == section)
+            .map(|(_, keys)| keys)
+            .unwrap_or_default()
+    }
+
+    pub fn move_menu_items(&mut self) -> Vec<String> {
+        self.nodes()
+            .into_iter()
+            .filter(|node| node.role == Role::MenuItem && node.id.starts_with("move-menu-"))
+            .map(|node| node.label)
+            .collect()
+    }
+
+    pub fn marked_slots(&mut self) -> Vec<usize> {
+        (0..40)
+            .filter(|at| self.shown(&format!("backlog-mark-{at}")))
+            .collect()
+    }
+
+    pub fn section_marked(&mut self, section: &str) -> bool {
+        self.label(section).ends_with(", drop target")
     }
 
     pub fn card_saving(&mut self, key: &str) -> bool {
@@ -221,19 +258,23 @@ pub fn assert_failed(ui: &mut Ui<'_>, line: &str) {
     assert_eq!(board_content(&ui.nodes()), Vec::<String>::new());
 }
 
-pub fn frames_after(ui: &mut Ui<'_>, id: &str) -> Vec<Vec<Node>> {
-    let snapshots = ui.rig.handle.snapshots();
-    assert!(query::click(ui.cx, id), "{id} cannot be clicked");
-    ui.rig.quiet();
+pub fn replay(ui: &mut Ui<'_>, snapshots: &Receiver<Snapshot>, mut each: impl FnMut(&mut Ui<'_>)) {
     let shell = ui.shell.clone();
-    let mut frames = Vec::new();
     while let Ok(snapshot) = snapshots.try_recv() {
         ui.cx.update(|window, app| {
             shell.update(app, |shell, cx| shell.apply(snapshot, window, cx));
         });
         ui.redraw();
-        frames.push(ui.nodes());
+        each(ui);
     }
+}
+
+pub fn frames_after(ui: &mut Ui<'_>, id: &str) -> Vec<Vec<Node>> {
+    let snapshots = ui.rig.handle.snapshots();
+    assert!(query::click(ui.cx, id), "{id} cannot be clicked");
+    ui.rig.quiet();
+    let mut frames = Vec::new();
+    replay(ui, &snapshots, |ui| frames.push(ui.nodes()));
     assert_ne!(frames.len(), 0, "{id} published no frame");
     ui.settle();
     frames

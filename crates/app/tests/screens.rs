@@ -42,10 +42,10 @@ use jira_api::fake::scenarios::{add_issue, set_boards, set_status};
 use jira_api::fake::world::{MANAGER_ID, ScreenKind};
 use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
 use serde_json::json;
-use support::board::{adopt, card, column_body};
+use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 131] = [
+const STATES: [&str; 136] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -177,6 +177,11 @@ const STATES: [&str; 131] = [
     "board-drag-over",
     "board-move-toast",
     "board-move-screen-toast",
+    "backlog-move-menu",
+    "backlog-row-saving",
+    "backlog-drag-over",
+    "backlog-moved-toast",
+    "backlog-move-failed-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -1195,6 +1200,51 @@ fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
     loading
 }
 
+const MOVED_ROW: &str = "CASE-4";
+const SPRINT_ROW: &str = "CASE-9";
+
+fn move_a_row(rig: &support::Rig, state: &str) -> Option<Held> {
+    let held = (state == "backlog-row-saving").then(|| rig.hold(Call::MoveToSprint));
+    if state == "backlog-move-menu" {
+        rig.handle.send(Intent::Board(BoardIntent::OpenMoveMenu {
+            key: MOVED_ROW.to_owned(),
+            by_key: false,
+        }));
+        rig.quiet();
+    }
+    if state == "backlog-move-failed-toast" {
+        rig.jira.refuse_next(Call::MoveToSprint, 404);
+    }
+    if matches!(
+        state,
+        "backlog-row-saving" | "backlog-moved-toast" | "backlog-move-failed-toast"
+    ) {
+        rig.handle.send(Intent::Board(BoardIntent::MoveRow {
+            key: MOVED_ROW.to_owned(),
+            to: SectionKey::Sprint(15),
+        }));
+        rig.quiet();
+    }
+    held
+}
+
+fn drag_a_row_over_a_sprint(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    let [from, to] = centres(
+        "backlog-drag-over",
+        |fake| {
+            let _ = scenarios::backlog_mix(fake);
+        },
+        [&row_of(MOVED_ROW), &row_of(SPRINT_ROW)],
+    );
+    let held = Some(gpui::MouseButton::Left);
+    let moved =
+        [from + gpui::point(px(12.), px(12.)), to].map(|position| pressed_move(position, held));
+    for event in std::iter::once(press(from)).chain(moved) {
+        draw(cx, window);
+        dispatch(cx, window, event);
+    }
+}
+
 fn filter_view(rig: &support::Rig, state: &str) {
     let text = |text: &str| Intent::SetFilterText {
         text: text.to_owned(),
@@ -1245,7 +1295,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
         let held = show_backlog(rig, state);
         filter_view(rig, state);
-        return held;
+        return held.or_else(|| move_a_row(rig, state));
     }
     if NAV_STATES.contains(&state)
         || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
@@ -1461,6 +1511,9 @@ fn capture_then<T>(
     }
     if state == "board-drag-over" {
         drag_a_card_over_done(&mut cx, window.into());
+    }
+    if state == "backlog-drag-over" {
+        drag_a_row_over_a_sprint(&mut cx, window.into());
     }
     if let Some(keys) = &keys {
         draw(&mut cx, window.into());
@@ -2191,6 +2244,73 @@ fn the_card_move_marks_lines_and_toasts_meet_the_text_floor_in_both_themes() {
             ("card on the board", theme.foreground, theme.background),
         ];
         at_least(4.5, text).collect()
+    });
+}
+
+#[test]
+fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
+    type Colour = fn(&gpui::App) -> gpui::Hsla;
+    let muted: Colour = |app| app.theme().muted_foreground;
+    let accent: Colour = |_| accent_color();
+    let success: Colour = success_text;
+    let danger: Colour = danger_text;
+    let saving = format!("{}-saving", row_of(MOVED_ROW));
+    for (state, id, color) in [
+        ("backlog-row-saving", saving.as_str(), muted),
+        ("backlog-drag-over", "backlog-sprint-15", accent),
+        ("backlog-moved-toast", "message", success),
+        ("backlog-move-failed-toast", "message", danger),
+    ] {
+        let [area] = places(
+            state,
+            |fake| {
+                let _ = scenarios::backlog_mix(fake);
+            },
+            [id],
+        );
+        let margin = gpui::point(px(24.), px(0.));
+        let area = Bounds::from_corners(area.origin - margin, area.bottom_right());
+        for theme in THEMES {
+            let image = capture(state, theme);
+            let wanted = theme_pixel(theme.1, color);
+            let drawn = pixels_of(&image, area, window_size(state).0, wanted);
+            assert!(
+                drawn >= 20,
+                "{id} of {state} has {drawn} pixels of its colour in the {} theme",
+                theme.0
+            );
+        }
+    }
+}
+
+#[test]
+fn the_backlog_move_menu_marks_and_toasts_meet_the_text_floor_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let text = vec![
+            ("move menu name", theme.popover_foreground, theme.popover),
+            (
+                "highlighted move menu name",
+                theme.popover_foreground,
+                theme.accent,
+            ),
+            ("move menu title", theme.muted_foreground, theme.popover),
+            ("move menu detail", quiet_text(false, app), theme.popover),
+            (
+                "highlighted move menu detail",
+                quiet_text(true, app),
+                theme.accent,
+            ),
+            (
+                "saving mark on a row",
+                theme.muted_foreground,
+                theme.background,
+            ),
+            ("move toast", success_text(app), theme.background),
+            ("move failure toast", danger_text(app), theme.background),
+        ];
+        let marks = vec![("drop target border", accent_color(), theme.background)];
+        at_least(4.5, text).chain(at_least(3.0, marks)).collect()
     });
 }
 

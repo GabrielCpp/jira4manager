@@ -725,7 +725,7 @@ fn a_pane_move_to_done_empties_the_backlog_section_and_drops_the_tab_count() {
 }
 
 #[test]
-fn a_pane_sprint_move_takes_the_row_out_of_its_sprint_section() {
+fn a_pane_sprint_move_moves_the_row_into_its_new_section() {
     let (fake, mix) = mix_world();
     let harness = backlog_open(&fake, "CASE");
     open_row(&harness, &mix.keys[2]);
@@ -735,7 +735,7 @@ fn a_pane_sprint_move_takes_the_row_out_of_its_sprint_section() {
     harness.settle();
 
     assert_eq!(drawn_section(&harness, "Sprint 14").count_text, "4 issues");
-    assert_eq!(drawn_section(&harness, "Sprint 15").count_text, "2 issues");
+    assert_eq!(drawn_section(&harness, "Sprint 15").count_text, "3 issues");
 }
 
 #[test]

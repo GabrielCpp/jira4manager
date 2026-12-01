@@ -5,7 +5,7 @@ use super::property_edit::{
     KEY, OTHER, SPRINT, answer_read, choose, content_of, control, find, highlighted, hold,
     labels_of_list, lead, list, listed_model, message, open, open_field, open_list,
     pane_generation, picks_answered, prop, read_back_on, read_of, refused_with, row_of, search,
-    sent_on, shown, signed_out, ticked, toast, unauthorized, values, with_value,
+    shown, signed_out, ticked, toast, unauthorized, values, with_value,
 };
 use super::{pane, select_issue, send, server_error};
 use crate::app_model::{AppModel, Cmd, Msg};
@@ -76,10 +76,7 @@ pub(super) fn open_sprints(model: &mut AppModel) -> PickRead {
 
 fn moved(cmds: &[Cmd]) -> (String, Option<u64>) {
     match cmds {
-        [Cmd::MoveIssue { key, field, to, .. }] => {
-            assert_eq!(field, SPRINT);
-            (key.clone(), *to)
-        }
+        [Cmd::MoveIssue { key, to, .. }] => (key.clone(), *to),
         other => panic!("expected one move, got {} commands", other.len()),
     }
 }
@@ -89,8 +86,16 @@ fn pick_sprint(model: &mut AppModel, token: &str) -> Vec<Cmd> {
     choose(model, token)
 }
 
+fn answered(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
+    model.update(Msg::IssueMoved {
+        epoch: model.epoch,
+        key: key.to_owned(),
+        result,
+    })
+}
+
 pub(super) fn accepted(model: &mut AppModel) -> Vec<Cmd> {
-    sent_on(model, KEY, SPRINT, Ok(()))
+    answered(model, KEY, Ok(()))
 }
 
 pub(super) fn read_back(model: &mut AppModel, value: Value) -> Vec<Cmd> {
@@ -98,7 +103,7 @@ pub(super) fn read_back(model: &mut AppModel, value: Value) -> Vec<Cmd> {
 }
 
 pub(super) fn refused(model: &mut AppModel, error: JiraError) -> Vec<Cmd> {
-    sent_on(model, KEY, SPRINT, Err(error))
+    answered(model, KEY, Err(error))
 }
 
 fn row(model: &AppModel) -> (Reading, Option<String>, Option<String>) {
@@ -152,8 +157,8 @@ fn only_a_screen_holding_the_field_on_an_issue_not_done_offers_the_picker() {
 }
 
 #[test]
-fn opening_reads_the_projects_sprints_and_shows_backlog_ticked_while_loading() {
-    let mut model = backlog();
+fn opening_reads_the_projects_sprints_and_offers_backlog_alone_while_loading() {
+    let mut model = ready_in(&in_sprint_14());
 
     let read = sprint_read(&open_field(&mut model, SPRINT));
 
@@ -172,8 +177,8 @@ fn opening_reads_the_projects_sprints_and_shows_backlog_ticked_while_loading() {
     assert_eq!(view.hint, copy::ENTER_CHOOSES);
     assert_eq!(view.footer, None);
     assert_eq!(labels_of_list(&model), ["Backlog"]);
-    assert_eq!(ticked(&model), ["Backlog"]);
-    assert_eq!(highlighted(&model).as_deref(), Some("Backlog"));
+    assert_eq!(ticked(&model), Vec::<String>::new());
+    assert_eq!(highlighted(&model), None);
     assert!(open_field(&mut model, SPRINT).is_empty());
 }
 
@@ -187,17 +192,17 @@ fn the_lead_shortcut_opens_the_sprint_picker() {
 }
 
 #[test]
-fn the_rows_tick_and_highlight_the_shown_sprint_with_its_dates() {
+fn the_rows_list_the_other_destinations_and_highlight_the_first() {
     let mut model = ready_in(&in_sprint_14());
 
     open_sprints(&mut model);
 
     assert_eq!(
         labels_of_list(&model),
-        ["Backlog", "Sprint 14", "Sprint 15", "Sprint 16"]
+        ["Sprint 15", "Sprint 16", "Backlog"]
     );
-    assert_eq!(ticked(&model), ["Sprint 14"]);
-    assert_eq!(highlighted(&model).as_deref(), Some("Sprint 14"));
+    assert_eq!(ticked(&model), Vec::<String>::new());
+    assert_eq!(highlighted(&model).as_deref(), Some("Sprint 15"));
     let details: Vec<Option<String>> = open_list(&model)
         .rows
         .into_iter()
@@ -206,11 +211,11 @@ fn the_rows_tick_and_highlight_the_shown_sprint_with_its_dates() {
     assert_eq!(
         details,
         [
-            None,
-            Some("active · Jan 17 to Jan 28".to_owned()),
-            Some(copy::NO_DATES_YET.to_owned()),
-            Some(copy::NO_DATES_YET.to_owned()),
+            copy::NO_DATES_YET,
+            copy::NO_DATES_YET,
+            copy::NO_SPRINT_DETAIL
         ]
+        .map(|detail| Some(detail.to_owned()))
     );
 }
 
@@ -224,21 +229,16 @@ fn a_required_sprint_field_offers_no_backlog_row() {
 
     open_sprints(&mut model);
 
-    assert_eq!(
-        labels_of_list(&model),
-        ["Sprint 14", "Sprint 15", "Sprint 16"]
-    );
+    assert_eq!(labels_of_list(&model), ["Sprint 15", "Sprint 16"]);
 }
 
 #[test]
-fn picking_the_ticked_row_or_enter_untouched_closes_and_sends_nothing() {
+fn the_current_sprint_is_not_offered_and_choosing_it_sends_nothing() {
     let mut model = ready_in(&in_sprint_14());
 
     assert!(pick_sprint(&mut model, "14").is_empty());
-    assert_eq!(list(&model), None);
-    open_sprints(&mut model);
-    assert!(send(&mut model, Intent::ChoosePropertyHighlight).is_empty());
-    assert_eq!(list(&model), None);
+
+    assert!(list(&model).is_some());
     assert_eq!(row(&model), active("Sprint 14"));
 }
 
@@ -247,7 +247,6 @@ fn the_arrows_and_enter_move_the_issue_to_the_highlighted_sprint() {
     let mut model = backlog();
     open_sprints(&mut model);
 
-    send(&mut model, Intent::MovePropertyHighlight { down: true });
     send(&mut model, Intent::MovePropertyHighlight { down: true });
     let cmds = send(&mut model, Intent::ChoosePropertyHighlight);
 
@@ -283,7 +282,7 @@ fn picking_backlog_moves_to_the_backlog() {
 }
 
 #[test]
-fn a_confirmed_move_reads_back_and_toasts_for_four_seconds_with_dismiss() {
+fn a_confirmed_move_toasts_with_dismiss_and_reads_the_sprint_back() {
     for (token, text, back) in [
         (
             "15",
@@ -299,19 +298,16 @@ fn a_confirmed_move_reads_back_and_toasts_for_four_seconds_with_dismiss() {
 
         assert!(matches!(
             &cmds[..],
-            [Cmd::ReadProperty { field, .. }] if field == SPRINT
-        ));
-        assert_eq!(message(&model), None);
-        let cmds = read_back(&mut model, back);
-        assert!(matches!(
-            &cmds[..],
-            [Cmd::StartTimer { duration, .. }] if *duration == copy::MOVE_TOAST_TIME
+            [Cmd::ReadProperty { field, .. }, Cmd::StartTimer { duration, .. }]
+                if field == SPRINT && *duration == copy::CONFIRMATION_TIME
         ));
         let shown = message(&model).unwrap();
         assert_eq!(
             (shown.text.as_str(), shown.kind, shown.dismiss),
             (text, MessageKind::Confirmation, true)
         );
+        assert_eq!(control(&model, SPRINT), PropertyControl::Saving);
+        assert!(read_back(&mut model, back).is_empty());
         assert_eq!(control(&model, SPRINT), PropertyControl::Pick);
         assert!(!pane(&model).saving);
     }
@@ -351,39 +347,33 @@ fn a_failed_read_back_keeps_the_destination_with_the_line_until_the_row_opens() 
         open_sprints(&mut model);
 
         assert_eq!(row(&model), kept);
-        assert_eq!(ticked(&model), ["Sprint 15"]);
+        assert_eq!(
+            labels_of_list(&model),
+            ["Sprint 14", "Sprint 16", "Backlog"]
+        );
         choose(&mut model, "14");
         assert_eq!(row(&model), active("Sprint 14"));
     }
 }
 
 #[test]
-fn a_refused_move_restores_the_row_and_toasts_the_reason() {
+fn a_refused_move_restores_the_row_with_the_move_toast_and_the_pane_line() {
     let cases = [
         (
             refused_with(400, &["No such sprint."], &[]),
-            "No such sprint. (HTTP 400)",
+            "HTTP 400: No such sprint.",
         ),
-        (
-            refused_with(
-                400,
-                &["First.", " "],
-                &[("rankBeforeIssue", "Second."), ("issues", "Third.")],
-            ),
-            "First.; Second.; Third. (HTTP 400)",
-        ),
-        (refused_with(500, &[], &[]), "Jira answered 500."),
-        (refused_with(200, &[], &[]), "Jira answered 200."),
-        (JiraError::rate_limited(Some(3)), "Jira answered 429."),
+        (refused_with(500, &[], &[]), "HTTP 500"),
+        (JiraError::rate_limited(Some(3)), "HTTP 429"),
         (
             JiraError::RateLimited {
                 retry_after: Some(3),
                 messages: vec!["Slow down.".to_owned()],
                 fields: Vec::new(),
             },
-            "Slow down. (HTTP 429)",
+            "HTTP 429: Slow down.",
         ),
-        (JiraError::Unreachable, "no response from Jira."),
+        (JiraError::Unreachable, copy::ISSUES_NOT_REACHED),
     ];
     for (error, reason) in cases {
         let mut model = ready_in(&in_sprint_14());
@@ -392,8 +382,8 @@ fn a_refused_move_restores_the_row_and_toasts_the_reason() {
         refused(&mut model, error.clone());
 
         assert_eq!(
-            toast(&model),
-            Some(format!("A-1 Sprint not saved: {reason}")),
+            toast(&model).as_deref(),
+            Some("1 issue did not move. A-1 is back in Sprint 14."),
             "{error:?}"
         );
         let shown = message(&model).unwrap();
@@ -402,10 +392,27 @@ fn a_refused_move_restores_the_row_and_toasts_the_reason() {
             (MessageKind::Failure, true),
             "{error:?}"
         );
+        assert_eq!(
+            pane(&model).failures,
+            [format!("Sprint not saved: {reason}")],
+            "{error:?}"
+        );
         assert_eq!(row(&model), active("Sprint 14"));
         assert_eq!(control(&model, SPRINT), PropertyControl::Pick);
         assert!(!row_of(&model, KEY).saving);
     }
+}
+
+#[test]
+fn the_next_pick_removes_the_refusal_line() {
+    let mut model = ready_in(&in_sprint_14());
+    pick_sprint(&mut model, "15");
+    refused(&mut model, server_error());
+
+    pick_sprint(&mut model, "16");
+
+    assert_eq!(pane(&model).failures, Vec::<String>::new());
+    assert_eq!(message(&model), None);
 }
 
 #[test]
@@ -480,15 +487,24 @@ fn typing_never_reads_and_try_again_reads_once_after_a_failure() {
 }
 
 #[test]
-fn a_list_with_nothing_to_offer_or_to_match_says_so() {
+fn a_read_with_no_destination_closes_the_picker_and_leaves_the_field_as_text() {
     let mut model = backlog();
     let read = sprint_read(&open_field(&mut model, SPRINT));
-    hold(&mut model, &read, PickAnswer::Sprints(Vec::new()));
-    assert_eq!(open_list(&model).nothing.as_deref(), Some(copy::NO_SPRINTS));
 
-    send(&mut model, Intent::ClosePropertyControl);
+    hold(&mut model, &read, PickAnswer::Sprints(Vec::new()));
+
+    assert_eq!(list(&model), None);
+    assert_eq!(control(&model, SPRINT), PropertyControl::None);
+    assert!(open_field(&mut model, SPRINT).is_empty());
+}
+
+#[test]
+fn a_search_that_matches_no_sprint_says_so() {
+    let mut model = backlog();
     open_sprints(&mut model);
+
     search(&mut model, "zzz");
+
     assert_eq!(open_list(&model).nothing.as_deref(), Some(copy::NO_MATCHES));
 }
 
@@ -609,17 +625,17 @@ fn a_confirmation_is_dropped_under_a_refusal_and_replaced_by_one() {
         model
     };
     let refuse = |model: &mut AppModel| {
-        sent_on(model, OTHER, SPRINT, Err(server_error()));
+        answered(model, OTHER, Err(server_error()));
     };
     let confirm = |model: &mut AppModel| {
         accepted(model);
         read_back(model, json!([held(15, "Sprint 15", "future")]))
     };
-    let refusal = "A-2 Sprint not saved:";
+    let refusal = "1 issue did not move. A-2";
 
     let mut model = two_moves();
     refuse(&mut model);
-    assert!(confirm(&mut model).is_empty());
+    assert!(matches!(confirm(&mut model)[..], []));
     assert!(toast(&model).unwrap().starts_with(refusal));
     assert!(send(&mut model, Intent::DismissMessage).is_empty());
     assert_eq!(message(&model), None);

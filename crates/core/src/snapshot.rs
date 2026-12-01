@@ -557,6 +557,7 @@ pub struct BoardPage<C> {
     pub banner: Option<String>,
     pub bar: Option<BoardBarView>,
     pub content: C,
+    pub menu: Option<MoveMenuView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -641,10 +642,12 @@ pub struct SectionView {
     pub count_text: String,
     pub expanded: bool,
     pub rows: Vec<RowView>,
+    pub folded: Vec<String>,
     pub empty: Option<String>,
     pub no_match: Option<String>,
     pub capped: bool,
     pub label: String,
+    pub marked_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -798,6 +801,33 @@ pub struct RowView {
     pub epic: Option<EpicChip>,
     pub assignee: Option<String>,
     pub age: String,
+    pub move_to: MoveControl,
+    pub targets: Vec<SectionKey>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MoveControl {
+    #[default]
+    Hidden,
+    Ready,
+    Saving,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveMenuView {
+    pub key: String,
+    pub title: String,
+    pub by_key: bool,
+    pub items: Vec<MoveItemView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveItemView {
+    pub id: String,
+    pub to: SectionKey,
+    pub name: String,
+    pub detail: String,
+    pub highlighted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -961,6 +991,11 @@ pub enum BoardIntent {
     OpenRow { key: String },
     OpenRowEpic { row: String, epic: String },
     MoveCard { key: String, column: usize },
+    OpenMoveMenu { key: String, by_key: bool },
+    StepMoveMenu { down: bool },
+    ChooseMoveHighlight,
+    CloseMoveMenu,
+    MoveRow { key: String, to: SectionKey },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

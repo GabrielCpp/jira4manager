@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use gpui::{Role, TestAppContext};
 use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
@@ -7,12 +9,13 @@ use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, status_400};
 use jira_api::{JiraError, days_from_civil};
 use serde_json::{Value, json};
+use support::epics::assert_role;
 use support::screen_fields::{ScreenChanges, signed_in_with_screen};
 use support::{
     LIST_SEARCH, Ui, assert_list_closed, assert_marked, assert_no_token, assert_saving,
-    assert_settled, assert_toast_clears_at_four_seconds, assert_unmarked, click_row,
-    highlighted_row, list_labels, none, nothing, opened_issue, pick_row, screen_field,
-    stored_field, theme, ticked_labels, value_button,
+    assert_settled, assert_toast_clears_after, assert_unmarked, click_row, highlighted_row,
+    list_labels, none, nothing, opened_issue, pick_row, screen_field, stored_field, theme,
+    ticked_labels, value_button,
 };
 
 mod support;
@@ -20,9 +23,11 @@ mod support;
 const KEY: &str = "CASE-2";
 const OTHER: &str = "CASE-4";
 const DONE: &str = "CASE-6";
-const ACTIVE_ROW: &str = "Sprint 14, active · Nov 16 to Nov 30";
+const ACTIVE_ROW: &str = "Sprint 14, active, on the board";
 const FUTURE_ROW: &str = "Sprint 15, No dates yet";
 const LAST_ROW: &str = "Sprint 16, No dates yet";
+const BACKLOG_ROW: &str = "Backlog, no sprint";
+const CONFIRMATION: Duration = Duration::from_millis(2600);
 const MOVED: &str = "CASE-2 moved to Sprint 15";
 
 fn world(sprint: Option<&str>) -> (FakeJira, String) {
@@ -89,7 +94,7 @@ fn an_active_sprint_reads_with_its_mark_in_the_tree_and_a_future_one_without(
 }
 
 #[gpui::test]
-fn the_open_picker_lists_dated_rows_with_the_shown_sprint_ticked_and_highlighted(
+fn the_open_picker_lists_the_other_destinations_with_the_first_highlighted(
     cx: &mut TestAppContext,
 ) {
     let (fake, field) = world(Some("14"));
@@ -98,14 +103,11 @@ fn the_open_picker_lists_dated_rows_with_the_shown_sprint_ticked_and_highlighted
     open_picker(&mut ui, &field);
 
     assert_eq!(ui.node(&value_button(&field)).expanded, Some(true));
-    assert_eq!(
-        list_labels(&mut ui),
-        [copy::BACKLOG, ACTIVE_ROW, FUTURE_ROW, LAST_ROW]
-    );
-    assert_eq!(ticked_labels(&mut ui), [ACTIVE_ROW]);
+    assert_eq!(list_labels(&mut ui), [FUTURE_ROW, LAST_ROW, BACKLOG_ROW]);
+    none(ticked_labels(&mut ui));
     assert_eq!(
         highlighted_row(&mut ui).as_deref(),
-        Some("prop-list-option-14")
+        Some("prop-list-option-15")
     );
     assert_eq!(ui.label(LIST_SEARCH), copy::list_search_label("Sprint"));
     assert_eq!(ui.label("prop-list-hint"), copy::ENTER_CHOOSES);
@@ -113,11 +115,21 @@ fn the_open_picker_lists_dated_rows_with_the_shown_sprint_ticked_and_highlighted
     ui.assert_unique_ids();
     assert_no_token(&mut ui);
 
-    ui.press("enter");
+    ui.press("escape");
 
     assert_list_closed(&mut ui);
     assert_eq!(moves(&ui), 0);
     assert_eq!(ui.focused_id(), Some(value_button(&field)));
+}
+
+#[gpui::test]
+fn the_picker_of_a_backlog_issue_lists_the_active_sprint_first(cx: &mut TestAppContext) {
+    let (fake, field) = world(None);
+    let mut ui = opened(cx, &fake);
+
+    open_picker(&mut ui, &field);
+
+    assert_eq!(list_labels(&mut ui), [ACTIVE_ROW, FUTURE_ROW, LAST_ROW]);
 }
 
 #[gpui::test]
@@ -172,7 +184,7 @@ fn assert_keyboard_alone_moves(cx: &mut TestAppContext, mode: ThemeMode) {
     ui.assert_unique_ids();
     assert_eq!(stored(&fake, &field)[0]["name"], "Sprint 15");
     ui.tab_to("message-dismiss");
-    assert_toast_clears_at_four_seconds(&mut ui, "issue-pane");
+    assert_toast_clears_after(&mut ui, CONFIRMATION, "issue-pane");
     assert_eq!(moves(&ui), 1);
 }
 
@@ -182,7 +194,8 @@ fn the_arrows_pick_backlog_and_dismiss_clears_the_confirmation(cx: &mut TestAppC
     let mut ui = opened(cx, &fake);
     open_picker(&mut ui, &field);
 
-    ui.press("up");
+    ui.press("down");
+    ui.press("down");
     ui.press("enter");
     ui.settle();
 
@@ -242,7 +255,7 @@ fn a_done_issue_and_a_screen_without_the_field_offer_no_picker(cx: &mut TestAppC
 
 #[gpui::test]
 fn loading_shows_backlog_and_the_window_keeps_taking_input(cx: &mut TestAppContext) {
-    let (fake, field) = world(None);
+    let (fake, field) = world(Some("14"));
     let mut ui = opened(cx, &fake);
     let held = fake.hold(Call::Sprints);
 
@@ -253,7 +266,7 @@ fn loading_shows_backlog_and_the_window_keeps_taking_input(cx: &mut TestAppConte
         (loading.role, loading.label.as_str()),
         (Role::Status, copy::LOADING)
     );
-    assert_eq!(list_labels(&mut ui), [copy::BACKLOG]);
+    assert_eq!(list_labels(&mut ui), [BACKLOG_ROW]);
     ui.type_text("x");
     none(list_labels(&mut ui));
     held.release();
@@ -274,9 +287,11 @@ fn a_board_without_sprints_and_a_project_without_current_ones_say_so(cx: &mut Te
     assert_eq!(ui.node("prop-list-nothing").role, Role::Status);
     ui.press("escape");
     fake.with_world(|world| world.sprints.clear());
-    open_picker(&mut ui, &field);
-    assert_eq!(nothing(&mut ui).as_deref(), Some(copy::NO_SPRINTS));
-    assert_eq!(list_labels(&mut ui), [copy::BACKLOG]);
+    ui.click(&value_button(&field));
+    ui.settle();
+    assert_list_closed(&mut ui);
+    assert!(!ui.has(&value_button(&field)));
+    assert_eq!(row_label(&mut ui, &field), "Sprint: Backlog");
     ui.assert_unique_ids();
 }
 
@@ -297,7 +312,7 @@ fn a_failed_read_is_an_alert_with_try_again_reachable_by_keyboard(cx: &mut TestA
     ui.activate("enter");
 
     assert!(!ui.has("prop-list-error"));
-    assert_eq!(list_labels(&mut ui).len(), 4);
+    assert_eq!(list_labels(&mut ui).len(), 3);
     assert_eq!(ui.rig.requests_of(Call::Sprints).len(), 2);
 }
 
@@ -311,10 +326,16 @@ fn a_refused_move_restores_the_row_under_an_alert_with_dismiss(cx: &mut TestAppC
     pick_row(&mut ui, FUTURE_ROW);
 
     assert_eq!(
-        ui.message().as_deref(),
-        Some("CASE-2 Sprint not saved: Sprint is closed. (HTTP 400)")
+        ui.message(),
+        Some(format!("1 issue did not move. {KEY} is back in Sprint 14."))
     );
     assert_eq!(ui.node("message").role, Role::Alert);
+    assert_role(
+        &mut ui,
+        "pane-save-failure-0",
+        Role::Alert,
+        "Sprint not saved: HTTP 400: Sprint is closed.",
+    );
     assert_settled(&mut ui, &field, "Sprint: Sprint 14, active");
     assert_eq!(mark(&mut ui, &field).as_deref(), Some(copy::ACTIVE_MARK));
     assert_unmarked(&mut ui, KEY);

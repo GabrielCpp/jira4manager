@@ -1,18 +1,21 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ListState,
-    ParentElement as _, Pixels, Role, Styled as _, div, px,
+    AnyElement, App, AppContext as _, Context, Div, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ListState, ParentElement as _, Pixels, Render, Role,
+    Stateful, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, KanbanBacklogView, MainView,
-    RowView, SectionView,
+    MoveControl, MoveMenuView, RowView, SectionKey, SectionView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::views::backlog_menu;
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
@@ -25,7 +28,7 @@ use crate::views::list_states::{self, Area, Failure};
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widgets::{chip, header, note, quiet_line, region};
+use crate::widgets::{Row, accent_bar, chip, drag_preview, header, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -37,6 +40,7 @@ const GLYPH_WIDTH: f32 = 14.;
 const UNDER_NAME: f32 = 22.;
 const SKELETON_SECTIONS: usize = 3;
 const SKELETON_ROWS: usize = 3;
+const PREVIEW_WIDTH: f32 = 260.;
 
 #[derive(Clone, Copy)]
 enum Slot {
@@ -65,13 +69,23 @@ impl Slot {
         }
     }
 
+    fn section_key(self, content: &BacklogContent) -> Option<SectionKey> {
+        match self {
+            Self::Head(at)
+            | Self::Row(at, _)
+            | Self::Empty(at)
+            | Self::Cap(at)
+            | Self::SectionNoMatch(at) => section(content, at).map(|section| section.key),
+            Self::Footer | Self::Line | Self::NoMatch | Self::Capped => None,
+        }
+    }
+
     fn holds(self, content: &BacklogContent, control: &str) -> bool {
         match self {
             Self::Head(at) => section(content, at).is_some_and(|section| section.id == control),
-            Self::Row(at, row) => control
-                .strip_prefix(ROW_PREFIX)
+            Self::Row(at, row) => control_row(control)
                 .zip(row_of(content, at, row))
-                .is_some_and(|(rest, row)| chip_owner(rest) == row.key.as_str()),
+                .is_some_and(|(key, row)| key == row.key.as_str()),
             Self::SectionNoMatch(at) => section(content, at).is_some_and(|section| {
                 control.strip_prefix(&section.id) == Some("-no-match-clear")
             }),
@@ -136,11 +150,93 @@ fn kanban_slots(held: &KanbanBacklogView) -> Vec<Slot> {
         .collect()
 }
 
+#[must_use]
+pub fn row_id(key: &str) -> String {
+    format!("{ROW_PREFIX}{key}")
+}
+
+#[must_use]
+pub fn move_button_id(key: &str) -> String {
+    format!("{ROW_PREFIX}{key}-move")
+}
+
+#[must_use]
+pub fn control_row(control: &str) -> Option<&str> {
+    control.strip_prefix(ROW_PREFIX).map(chip_owner)
+}
+
+#[must_use]
+pub fn sections(backlog: &BacklogView) -> &[SectionView] {
+    match &backlog.content {
+        BacklogContent::Sections(sections) => sections,
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => &[],
+    }
+}
+
+pub struct Held {
+    pub section: SectionKey,
+    pub folded: bool,
+    pub saving: bool,
+    pub id: String,
+}
+
+#[must_use]
+pub fn held(backlog: &BacklogView, key: &str) -> Option<Held> {
+    sections(backlog).iter().find_map(|section| {
+        if section.folded.iter().any(|folded| folded == key) {
+            return Some(Held {
+                section: section.key,
+                folded: true,
+                saving: false,
+                id: section.id.clone(),
+            });
+        }
+        let row = section.rows.iter().find(|row| row.key == key)?;
+        Some(Held {
+            section: section.key,
+            folded: false,
+            saving: row.saving,
+            id: row_id(key),
+        })
+    })
+}
+
+#[derive(Clone)]
+pub struct MoveFollow {
+    pub key: String,
+    pub to: SectionKey,
+    pub seen: Option<(SectionKey, bool)>,
+    pub moved: bool,
+}
+
+impl MoveFollow {
+    #[must_use]
+    pub fn new(key: &str, to: SectionKey) -> Self {
+        Self {
+            key: key.to_owned(),
+            to,
+            seen: None,
+            moved: false,
+        }
+    }
+}
+
+pub type Follow = Rc<RefCell<Option<MoveFollow>>>;
+type Lifted = Rc<RefCell<Option<(String, WeakEntity<DraggedRow>)>>>;
+
+#[derive(Clone, Default)]
+struct Moves {
+    follow: Follow,
+    over: Rc<Cell<Option<SectionKey>>>,
+    lifted: Lifted,
+}
+
 #[derive(Default)]
 pub struct BacklogScroll {
     items: Items,
     page: DrawnPage,
     revealed: Option<(String, usize)>,
+    moves: Moves,
 }
 
 impl BacklogScroll {
@@ -162,6 +258,28 @@ impl BacklogScroll {
     #[must_use]
     pub fn rows(&self) -> ListState {
         self.items.rows.clone()
+    }
+
+    #[must_use]
+    pub fn follow(&self) -> &Follow {
+        &self.moves.follow
+    }
+
+    #[must_use]
+    pub fn drag_left_the_backlog(&self, backlog: Option<&BacklogView>) -> bool {
+        self.moves
+            .lifted
+            .borrow()
+            .as_ref()
+            .filter(|(_, preview)| preview.upgrade().is_some())
+            .is_some_and(|(key, _)| {
+                !backlog.is_some_and(|backlog| {
+                    sections(backlog)
+                        .iter()
+                        .flat_map(|section| &section.rows)
+                        .any(|row| row.key == *key && row.move_to == MoveControl::Ready)
+                })
+            })
     }
 
     #[must_use]
@@ -227,6 +345,9 @@ pub fn render(
     cx: &App,
 ) -> Div {
     let _scope = a11y::enter("backlog");
+    if !cx.has_active_drag() {
+        controls.scroll.moves.over.set(None);
+    }
     let area = Area {
         id: REGION_ID,
         label: copy::BACKLOG,
@@ -288,15 +409,37 @@ struct Drawing {
     press: LabelPress,
     pending: Pending,
     handle: Rc<CoreHandle>,
+    menu: Option<MoveMenuView>,
+    moves: Moves,
 }
 
 impl Drawing {
     fn item(&self, at: usize, cx: &App) -> Option<AnyElement> {
+        let drawn = self.slot(at, cx)?;
+        let over = self.moves.over.get();
+        if over.is_none() || self.slots[at].section_key(&self.content) != over {
+            return Some(drawn);
+        }
+        Some(
+            div()
+                .debug_selector(move || format!("backlog-mark-{at}"))
+                .relative()
+                .flex()
+                .flex_col()
+                .child(drawn)
+                .child(accent_bar())
+                .into_any_element(),
+        )
+    }
+
+    fn slot(&self, at: usize, cx: &App) -> Option<AnyElement> {
         let content = &self.content;
         let handle = &self.handle;
         match self.slots[at] {
-            Slot::Head(at) => section(content, at)
-                .map(|held| spaced_head(held, at > 0, handle, cx).into_any_element()),
+            Slot::Head(at) => section(content, at).map(|held| {
+                let marked = self.moves.over.get() == Some(held.key);
+                spaced_head(held, at > 0, marked, handle, cx).into_any_element()
+            }),
             Slot::Row(at, row) => row_of(content, at, row).map(|row| self.line_of(row, cx)),
             Slot::Empty(at) => section(content, at).and_then(|held| {
                 let line = held.empty.as_deref()?;
@@ -332,14 +475,14 @@ impl Drawing {
     }
 
     fn line_of(&self, item: &RowView, cx: &App) -> AnyElement {
-        let age_width = match self.content {
-            BacklogContent::Kanban(_) => SPELLED_AGE_WIDTH,
+        let (age_width, scrum) = match self.content {
+            BacklogContent::Kanban(_) => (SPELLED_AGE_WIDTH, false),
             BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
-                AGE_WIDTH
+                (AGE_WIDTH, true)
             }
         };
         let controls = RowControls {
-            id: format!("{ROW_PREFIX}{}", item.key),
+            id: row_id(&item.key),
             open: Intent::Board(BoardIntent::OpenRow {
                 key: item.key.clone(),
             }),
@@ -347,11 +490,108 @@ impl Drawing {
             press: &self.press,
             order: ChipOrder::EpicFirst,
             age_width,
+            move_to: scrum.then(|| {
+                Intent::Board(BoardIntent::OpenMoveMenu {
+                    key: item.key.clone(),
+                    by_key: false,
+                })
+            }),
         };
-        issue_row(item, controls, self.compact, &self.handle, cx)
-            .flex_none()
+        let mut line = issue_row(item, controls, self.compact, &self.handle, cx).flex_none();
+        if item.move_to == MoveControl::Ready {
+            line = draggable(line, item, &self.moves.lifted);
+        }
+        let Some(menu) = self.menu.as_ref().filter(|menu| menu.key == item.key) else {
+            return line.into_any_element();
+        };
+        let drawn = backlog_menu::render(menu, &self.moves.follow, &self.handle, cx);
+        let anchor = h_flex()
+            .px_2()
+            .when(!menu.by_key, gpui::Styled::justify_end)
+            .child(div().relative().size_0().child(drawn));
+        div()
+            .flex()
+            .flex_col()
+            .child(line)
+            .child(anchor)
             .into_any_element()
     }
+}
+
+fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
+    let dragged = DraggedRow {
+        key: item.key.clone(),
+        summary: item.summary.clone(),
+        targets: item.targets.clone(),
+    };
+    let lifted = Rc::clone(lifted);
+    line.draggable(dragged, move |dragged, _, window, cx| {
+        a11y::focus(&row_id(&dragged.key), window, cx);
+        let preview = cx.new(|_| dragged.clone());
+        lifted.replace(Some((dragged.key.clone(), preview.downgrade())));
+        preview
+    })
+}
+
+#[derive(Clone)]
+struct DraggedRow {
+    key: String,
+    summary: String,
+    targets: Vec<SectionKey>,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        drag_preview("row-drag-preview", &self.summary, &self.key, cx).w(px(PREVIEW_WIDTH))
+    }
+}
+
+fn pointed(
+    content: &BacklogContent,
+    slots: &[Slot],
+    rows: &ListState,
+    height: Pixels,
+) -> Option<SectionKey> {
+    let (_, slot) = slots.iter().enumerate().find(|(at, _)| {
+        rows.bounds_for_item(*at)
+            .is_some_and(|item| height >= item.top() && height < item.bottom())
+    })?;
+    slot.section_key(content)
+}
+
+fn drop_zone(
+    list: Stateful<Div>,
+    backlog: &BacklogView,
+    rows: ListState,
+    moves: &Moves,
+    handle: &Rc<CoreHandle>,
+) -> Stateful<Div> {
+    let content = backlog.content.clone();
+    let slots = slots(&content);
+    let over = Rc::clone(&moves.over);
+    let dropped = moves.clone();
+    let handle = Rc::clone(handle);
+    list.on_drag_move::<DraggedRow>(move |event, _, cx| {
+        let at = event.event.position;
+        let found = event
+            .bounds
+            .contains(&at)
+            .then(|| pointed(&content, &slots, &rows, at.y))
+            .flatten();
+        over.set(found.filter(|key| event.drag(cx).targets.contains(key)));
+    })
+    .on_drop(move |dragged: &DraggedRow, _, _| {
+        let Some(to) = dropped.over.take() else {
+            return;
+        };
+        dropped
+            .follow
+            .replace(Some(MoveFollow::new(&dragged.key, to)));
+        handle.send(Intent::Board(BoardIntent::MoveRow {
+            key: dragged.key.clone(),
+            to,
+        }));
+    })
 }
 
 fn list(
@@ -368,6 +608,8 @@ fn list(
         press: Rc::clone(controls.bar.pills.label_press),
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),
+        menu: backlog.menu.clone(),
+        moves: controls.scroll.moves.clone(),
     };
     let holders = controls.scroll.items.holders();
     let body = controls.focus.clone();
@@ -377,24 +619,36 @@ fn list(
         windowed::item(holder, &body, || drawing.item(at, cx))
     })
     .size_full();
-    region(id, copy::BACKLOG, Role::List)
+    let area = region(id, copy::BACKLOG, Role::List)
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
-        .child(rows)
-        .into_any_element()
+        .child(rows);
+    let scrolled = controls.scroll.rows();
+    drop_zone(area, backlog, scrolled, &controls.scroll.moves, handle).into_any_element()
 }
 
-fn spaced_head(section: &SectionView, spaced: bool, handle: &Rc<CoreHandle>, cx: &App) -> Div {
+fn spaced_head(
+    section: &SectionView,
+    spaced: bool,
+    marked: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
     div()
         .flex()
         .flex_col()
         .when(spaced, gpui::Styled::pt_2)
-        .child(head(section, handle, cx))
+        .child(head(section, marked, handle, cx))
 }
 
-fn head(section: &SectionView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+fn head(
+    section: &SectionView,
+    marked: bool,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let id = &section.id;
     let muted = cx.theme().muted_foreground;
     let part = |name: &str, text: &str| note(&format!("{id}-{name}"), Role::Label, text);
@@ -442,7 +696,12 @@ fn head(section: &SectionView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoEl
         .children(spare("subtitle", section.subtitle.as_deref()))
         .children(spare("goal", section.goal.as_deref()))
         .child(tally);
-    header(id, &section.label, section.expanded)
+    let label = if marked {
+        &section.marked_label
+    } else {
+        &section.label
+    };
+    header(id, label, section.expanded)
         .on_click(send(handle, toggle))
         .flex()
         .flex_none()
