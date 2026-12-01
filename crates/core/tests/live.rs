@@ -15,13 +15,13 @@ fn variable(name: &str) -> String {
 }
 
 #[test]
-#[ignore = "needs JIRA4MANAGER_SITE, JIRA4MANAGER_EMAIL and JIRA4MANAGER_TOKEN for a real Jira site"]
+#[ignore = "needs JIRA_SITE, JIRA_EMAIL and JIRA_TOKEN for a real Jira site"]
 fn the_real_jira_answers_myself_and_lists_projects() {
-    let site = Site::parse(&variable("JIRA4MANAGER_SITE"), LoopbackHttp::Refused).unwrap();
+    let site = Site::parse(&variable("JIRA_SITE"), LoopbackHttp::Refused).unwrap();
     let credentials = Credentials::new(
         site,
-        variable("JIRA4MANAGER_EMAIL"),
-        Token::new(variable("JIRA4MANAGER_TOKEN")),
+        variable("JIRA_EMAIL"),
+        Token::new(variable("JIRA_TOKEN")),
     );
     let api = HttpConnector::new().connect(&credentials);
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
@@ -39,21 +39,21 @@ fn the_real_jira_answers_myself_and_lists_projects() {
 }
 
 fn connect() -> std::sync::Arc<dyn jira_api::JiraApi> {
-    let site = Site::parse(&variable("JIRA4MANAGER_SITE"), LoopbackHttp::Refused).unwrap();
+    let site = Site::parse(&variable("JIRA_SITE"), LoopbackHttp::Refused).unwrap();
     let credentials = Credentials::new(
         site,
-        variable("JIRA4MANAGER_EMAIL"),
-        Token::new(variable("JIRA4MANAGER_TOKEN")),
+        variable("JIRA_EMAIL"),
+        Token::new(variable("JIRA_TOKEN")),
     );
     HttpConnector::new().connect(&credentials)
 }
 
 #[test]
-#[ignore = "creates one issue on the sandbox site named by JIRA4MANAGER_SITE"]
+#[ignore = "creates one issue on the sandbox site named by JIRA_SITE"]
 fn the_sandbox_answers_the_create_questions() {
     use std::io::Write as _;
 
-    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -111,11 +111,11 @@ fn the_sandbox_answers_the_create_questions() {
 }
 
 #[test]
-#[ignore = "reads the create screens of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+#[ignore = "reads the create screens of the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_create_screens_show_the_rank_key() {
     use std::io::Write as _;
 
-    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -149,11 +149,11 @@ fn the_sandbox_create_screens_show_the_rank_key() {
 }
 
 #[test]
-#[ignore = "reads the create screens of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+#[ignore = "reads the create screens of the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_create_screens_show_the_choice_and_date_keys() {
     use std::io::Write as _;
 
-    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -194,11 +194,11 @@ fn the_sandbox_create_screens_show_the_choice_and_date_keys() {
 }
 
 #[test]
-#[ignore = "creates one issue on the sandbox site named by JIRA4MANAGER_SITE"]
+#[ignore = "creates one issue on the sandbox site named by JIRA_SITE"]
 fn the_sandbox_keeps_each_value_shape() {
     use std::io::Write as _;
 
-    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -255,11 +255,11 @@ fn the_sandbox_keeps_each_value_shape() {
 }
 
 #[test]
-#[ignore = "creates four issues on the sandbox site named by JIRA4MANAGER_SITE"]
+#[ignore = "creates four issues on the sandbox site named by JIRA_SITE"]
 fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
     use std::io::Write as _;
 
-    let project = std::env::var("JIRA4MANAGER_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -283,9 +283,22 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
         .unwrap()
         .as_secs();
     let fresh = format!("j4m-live-{stamp}");
-    let before = runtime.block_on(api.labels(Some(&fresh))).unwrap();
-    writeln!(report, "labels before the create: {before:?}").unwrap();
-    assert_eq!(before, Vec::<String>::new());
+    let all_labels = || {
+        let mut found = Vec::new();
+        let mut start = 0;
+        loop {
+            let page = runtime.block_on(api.labels_page(start)).unwrap();
+            start += u32::try_from(page.values.len()).unwrap();
+            let last = page.is_final(usize::try_from(jira_api::LABEL_PAGE_SIZE).unwrap());
+            found.extend(page.values);
+            if last {
+                break found;
+            }
+        }
+    };
+    let before = all_labels();
+    writeln!(report, "labels before the create: {}", before.len()).unwrap();
+    assert!(!before.contains(&fresh));
     let labelled = make(
         "j4m live label",
         vec![("labels".to_owned(), serde_json::json!([fresh]))],
@@ -297,26 +310,35 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
             std::slice::from_ref(&task.id),
             jira_api::Scope::Open,
         );
-        let mut token: Option<String> = None;
         for _ in 0..10 {
-            let page = runtime
-                .block_on(api.search_page(&query, token.as_deref()))
-                .unwrap();
-            if let Some(row) = page.issues.iter().find(|row| row.key == key) {
-                return row.clone();
+            let mut token: Option<String> = None;
+            for _ in 0..10 {
+                let page = runtime
+                    .block_on(api.search_page(&query, token.as_deref()))
+                    .unwrap();
+                if let Some(row) = page.issues.iter().find(|row| row.key == key) {
+                    return row.clone();
+                }
+                token = page.next_page_token.clone();
+                if !page.continues() {
+                    break;
+                }
             }
-            token = page.next_page_token.clone();
-            if !page.continues() {
-                break;
-            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
         }
         panic!("{key} is not in the open Tasks");
     };
     let read = row_of(&labelled.key);
     writeln!(report, "{} labels {:?}", read.key, read.fields.labels).unwrap();
     assert!(read.fields.labels.contains(&fresh));
-    let after = runtime.block_on(api.labels(Some(&fresh))).unwrap();
-    writeln!(report, "labels after the create: {after:?}").unwrap();
+    let after = all_labels();
+    writeln!(
+        report,
+        "labels after the create: {} and {fresh} listed: {}",
+        after.len(),
+        after.contains(&fresh)
+    )
+    .unwrap();
 
     let spaced = make(
         "j4m live label with a space",
@@ -337,7 +359,7 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
 }
 
 #[test]
-#[ignore = "creates two issues per project style on the sandbox site named by JIRA4MANAGER_SITE"]
+#[ignore = "creates two issues per project style on the sandbox site named by JIRA_SITE"]
 fn the_sandbox_clears_a_parent_with_a_null_parent_field() {
     use std::io::Write as _;
 
@@ -450,11 +472,11 @@ fn level_one_types(
 }
 
 #[test]
-#[ignore = "reads the epics of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+#[ignore = "reads the epics of the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_lists_the_epics_of_the_project() {
     use std::io::Write as _;
 
-    let project = variable("JIRA4MANAGER_PROJECT");
+    let project = variable("JIRA_PROJECT");
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -517,11 +539,11 @@ fn the_sandbox_lists_the_epics_of_the_project() {
 }
 
 #[test]
-#[ignore = "creates one epic in the project named by JIRA4MANAGER_PROJECT"]
+#[ignore = "creates one epic in the project named by JIRA_PROJECT"]
 fn the_sandbox_creates_an_epic_through_the_epic_screen() {
     use std::io::Write as _;
 
-    let project = variable("JIRA4MANAGER_PROJECT");
+    let project = variable("JIRA_PROJECT");
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -578,11 +600,11 @@ fn the_sandbox_creates_an_epic_through_the_epic_screen() {
 }
 
 #[test]
-#[ignore = "reads the first board of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+#[ignore = "reads the first board of the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_lists_the_kanban_board() {
     use std::io::Write as _;
 
-    let project = variable("JIRA4MANAGER_PROJECT");
+    let project = variable("JIRA_PROJECT");
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let mut report = std::io::stderr();
@@ -676,12 +698,12 @@ fn redact(value: &mut serde_json::Value, host: &str) {
 }
 
 #[test]
-#[ignore = "reads the kanban backlog of the project named by JIRA4MANAGER_PROJECT and writes nothing"]
+#[ignore = "reads the kanban backlog of the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_reads_the_kanban_backlog() {
     use std::io::Write as _;
 
-    let project = variable("JIRA4MANAGER_PROJECT");
-    let site = Site::parse(&variable("JIRA4MANAGER_SITE"), LoopbackHttp::Refused).unwrap();
+    let project = variable("JIRA_PROJECT");
+    let site = Site::parse(&variable("JIRA_SITE"), LoopbackHttp::Refused).unwrap();
     let host = site.as_str().trim_start_matches("https://").to_owned();
     let api = connect();
     let client = jira_api::default_client();
@@ -691,10 +713,7 @@ fn the_sandbox_reads_the_kanban_backlog() {
         let (status, text) = runtime.block_on(async {
             let answer = client
                 .get(site.url(path))
-                .basic_auth(
-                    variable("JIRA4MANAGER_EMAIL"),
-                    Some(variable("JIRA4MANAGER_TOKEN")),
-                )
+                .basic_auth(variable("JIRA_EMAIL"), Some(variable("JIRA_TOKEN")))
                 .query(parameters)
                 .send()
                 .await
