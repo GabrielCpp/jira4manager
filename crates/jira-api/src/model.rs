@@ -74,9 +74,19 @@ pub struct SprintPage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LabelPage {
     #[serde(default)]
     pub values: Vec<String>,
+    #[serde(default)]
+    pub is_last: Option<bool>,
+}
+
+impl LabelPage {
+    #[must_use]
+    pub fn is_final(&self, size: usize) -> bool {
+        self.is_last == Some(true) || self.values.len() < size
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,6 +378,18 @@ impl ScreenField {
     #[must_use]
     pub fn blocks(&self) -> bool {
         self.required && !self.has_default_value
+    }
+}
+
+impl CreateField {
+    #[must_use]
+    pub fn filled_by_jira(&self) -> bool {
+        self.has_default_value && self.default_value.is_none()
+    }
+
+    #[must_use]
+    pub fn blocks(&self) -> bool {
+        self.required && !self.filled_by_jira()
     }
 }
 

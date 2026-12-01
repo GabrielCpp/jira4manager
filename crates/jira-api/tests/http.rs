@@ -7,9 +7,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardColumn, BoardIssueQuery, CardList, Credentials,
-    EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LoopbackHttp,
-    MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, SectionList, SectionQuery, Site,
-    SprintStates, Token, client_resolving_with, default_client,
+    EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LabelPage,
+    LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, SectionList, SectionQuery,
+    Site, SprintStates, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -2078,30 +2078,37 @@ async fn assignable_people_of_an_issue_name_the_issue_and_no_project() {
 }
 
 #[tokio::test]
-async fn labels_ask_for_a_thousand_with_no_prefix_and_fifty_with_one() {
+async fn a_label_page_asks_for_a_thousand_from_its_start_and_never_sends_a_query() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/rest/api/3/label"))
+        .and(query_param("startAt", "0"))
         .and(query_param("maxResults", "1000"))
-        .respond_with(json_answer("session/labels-page.json"))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/rest/api/3/label"))
-        .and(query_param("query", "ba"))
-        .and(query_param("maxResults", "50"))
         .respond_with(json_answer("session/labels-page.json"))
         .expect(1)
         .mount(&server)
         .await;
     let jira = client_for(&server);
 
-    let all = jira.labels(None).await.unwrap();
-    let some = jira.labels(Some("ba")).await.unwrap();
+    let page = jira.labels_page(0).await.unwrap();
 
-    assert_eq!(all, ["backend", "bug", "j4m-smoke"]);
-    assert_eq!(some, all);
+    assert_eq!(page.values, ["backend", "bug", "j4m-smoke"]);
+    assert!(page.is_final(1000));
+    let sent = server.received_requests().await.unwrap();
+    assert!(!sent[0].url.query().unwrap().contains("query"));
+}
+
+#[test]
+fn a_label_page_is_final_on_is_last_or_on_a_short_page() {
+    let page = |values: &[&str], is_last| LabelPage {
+        values: values.iter().map(|v| (*v).to_owned()).collect(),
+        is_last,
+    };
+    assert!(page(&["a", "b"], Some(true)).is_final(2));
+    assert!(page(&["a"], None).is_final(2));
+    assert!(page(&[], Some(false)).is_final(2));
+    assert!(!page(&["a", "b"], Some(false)).is_final(2));
+    assert!(!page(&["a", "b"], None).is_final(2));
 }
 
 #[tokio::test]
@@ -2271,7 +2278,7 @@ async fn a_refused_list_read_keeps_its_code() {
     let jira = client_for(&server);
 
     assert_eq!(
-        jira.labels(Some("x")).await.unwrap_err().status_code(),
+        jira.labels_page(0).await.unwrap_err().status_code(),
         Some(403)
     );
     assert_eq!(
@@ -2615,7 +2622,7 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
             .await
             .map(|_| ()),
         jira.find_people("an").await.map(|_| ()),
-        jira.labels(None).await.map(|_| ()),
+        jira.labels_page(0).await.map(|_| ()),
         jira.board_sprints(1, SprintStates::ActiveAndFuture, 0)
             .await
             .map(|_| ()),
@@ -3262,4 +3269,32 @@ async fn a_429_on_a_board_read_is_sent_once() {
     assert_eq!(configuration, JiraError::rate_limited(Some(2)));
     assert_eq!(page, JiraError::rate_limited(Some(2)));
     assert_eq!(count(&server).await, 2);
+}
+
+#[tokio::test]
+async fn a_field_refusal_with_empty_error_messages_keeps_its_text_under_the_field() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue"))
+        .respond_with(raw_answer(400, "errors/create-refused-by-field.json"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .create_issue(&new_issue())
+        .await
+        .unwrap_err();
+
+    let JiraError::Status {
+        code: 400,
+        messages,
+        fields,
+    } = error
+    else {
+        panic!("expected a 400 status");
+    };
+    assert_eq!(messages, Vec::<String>::new());
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].id, "customfield_10050");
+    assert_eq!(fields[0].text, "Severity is required.");
 }

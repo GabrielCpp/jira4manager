@@ -20,8 +20,8 @@ use crate::model::{
     ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
 };
 use crate::port::{
-    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi, PAGE_SIZE,
-    SectionQuery, SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi,
+    LABEL_PAGE_SIZE, PAGE_SIZE, SectionQuery, SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -29,7 +29,6 @@ const TYPE_PAGE_SIZE: u32 = 50;
 const TYPE_PAGES: u32 = 20;
 const FIELD_PAGE_SIZE: u32 = 200;
 const PEOPLE_PAGE_SIZE: u32 = 50;
-const LABEL_PAGE_SIZE: u32 = 1000;
 const LINE_LIMIT: usize = 200;
 const LONGEST_WAIT: u64 = 30;
 
@@ -482,16 +481,15 @@ impl JiraApi for HttpJira {
         .await
     }
 
-    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError> {
-        let params = match prefix {
-            Some(text) => vec![
-                ("query", text.to_owned()),
-                ("maxResults", PEOPLE_PAGE_SIZE.to_string()),
+    async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError> {
+        self.read_once(
+            "/rest/api/3/label",
+            &[
+                ("startAt", start_at.to_string()),
+                ("maxResults", LABEL_PAGE_SIZE.to_string()),
             ],
-            None => vec![("maxResults", LABEL_PAGE_SIZE.to_string())],
-        };
-        let page: LabelPage = self.read_once("/rest/api/3/label", &params).await?;
-        Ok(page.values)
+        )
+        .await
     }
 
     async fn board_sprints(

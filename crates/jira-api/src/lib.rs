@@ -24,8 +24,9 @@ pub use model::{
 };
 pub use port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS,
-    CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, MEMBERSHIP_FIELDS, MOVE_LIMIT,
-    PAGE_SIZE, PROGRESS_FIELDS, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
+    CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, LABEL_PAGE_SIZE,
+    MEMBERSHIP_FIELDS, MOVE_LIMIT, PAGE_SIZE, PROGRESS_FIELDS, ROW_FIELDS, Scope, SectionList,
+    SectionQuery, SprintStates,
 };
 pub use time::{
     civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,

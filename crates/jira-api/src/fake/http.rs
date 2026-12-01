@@ -475,7 +475,7 @@ async fn route(
         }
         ("GET", ["rest", "api", "3", "label"]) => {
             fake.run(Some(Call::Labels), "", raw_query, false, |w| {
-                w.labels(param(query, "query"))
+                w.labels(number(query, "startAt"), number(query, "maxResults"))
             })
             .await
         }

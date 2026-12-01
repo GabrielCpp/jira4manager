@@ -3,11 +3,12 @@ use async_trait::async_trait;
 use crate::error::JiraError;
 use crate::model::{
     BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
-    IssueRow, IssueStatus, IssueSummary, IssueType, Myself, NewIssue, Person, ProjectPage,
-    SearchPage, SprintPage, Transition, TypeStatuses,
+    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Person,
+    ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
+pub const LABEL_PAGE_SIZE: u32 = 1000;
 pub const MOVE_LIMIT: usize = 50;
 
 fn sprint_issue_path(sprint_id: u64) -> String {
@@ -341,7 +342,7 @@ pub trait JiraApi: Send + Sync {
         query: Option<&str>,
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
-    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError>;
+    async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError>;
     async fn board_sprints(
         &self,
         board_id: u64,

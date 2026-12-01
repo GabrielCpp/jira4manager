@@ -81,7 +81,35 @@ const SQUAD_FLOW_BOARD: u32 = 5;
 const SQUAD_LITE_BOARD: u32 = 6;
 const BOARD_LIST_FAILED: &str = "The board list could not be read.";
 
-pub(super) const LEADING: [&str; 4] = ["summary!", "issuetype!", "project!", "description"];
+pub(super) const LEADING: [&str; 5] = [
+    "summary!",
+    "issuetype!",
+    "project!",
+    "description",
+    "reporter!",
+];
+
+const EXTRAS: [&str; 8] = [
+    "attachment",
+    "issuelinks",
+    "comment",
+    "issuerestriction",
+    "environment",
+    "cf[Team]",
+    "cf[Flagged]",
+    "cf[Rank]",
+];
+
+const FLAGS: [&str; 1] = ["Impediment"];
+
+const CATEGORIES: [(&str, u32, &str); 4] = [
+    ("new", 2, "To Do"),
+    ("indeterminate", 4, "In Progress"),
+    ("done", 3, "Done"),
+    ("undefined", 1, "No Category"),
+];
+
+const LABEL_PAGE: usize = 1000;
 
 struct Kind {
     label: &'static str,
@@ -134,8 +162,11 @@ const SET: &[&str] = &["set"];
 const NONE: &[&str] = &[];
 const ADD_SET_REMOVE: &[&str] = &["add", "set", "remove"];
 const SET_ADD_REMOVE: &[&str] = &["set", "add", "remove"];
+const COPY_SET: &[&str] = &["set", "copy"];
+const ADD_COPY: &[&str] = &["add", "copy"];
+const ADD_EDIT_REMOVE: &[&str] = &["add", "edit", "remove"];
 
-const KINDS: [Kind; 31] = [
+const KINDS: [Kind; 39] = [
     system("summary", "Summary", "string", None, SET),
     system("issuetype", "Issue Type", "issuetype", None, NONE),
     system("project", "Project", "project", None, SET),
@@ -309,6 +340,53 @@ const KINDS: [Kind; 31] = [
         "string",
         None,
         "com.pyxis.greenhopper.jira:gh-epic-label",
+        SET,
+    ),
+    system("reporter", "Reporter", "user", None, SET),
+    system(
+        "attachment",
+        "Attachment",
+        "array",
+        Some("attachment"),
+        COPY_SET,
+    ),
+    system(
+        "issuelinks",
+        "Linked Issues",
+        "array",
+        Some("issuelinks"),
+        ADD_COPY,
+    ),
+    system("comment", "Comment", "comments-page", None, ADD_EDIT_REMOVE),
+    system(
+        "issuerestriction",
+        "Restrict to",
+        "issuerestriction",
+        None,
+        SET,
+    ),
+    custom(
+        "cf[Team]",
+        "Team",
+        "team",
+        None,
+        "com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team",
+        SET,
+    ),
+    custom(
+        "cf[Flagged]",
+        "Flagged",
+        "array",
+        Some("option"),
+        "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes",
+        ADD_SET_REMOVE,
+    ),
+    custom(
+        "cf[Rank]",
+        "Rank",
+        "any",
+        None,
+        "com.pyxis.greenhopper.jira:gh-lexo-rank",
         SET,
     ),
 ];
@@ -575,7 +653,6 @@ impl Profile {
                 "duedate",
             ],
             (Self::Portal, "Bug") => &[
-                "priority",
                 "assignee",
                 "cf[Browsers]",
                 "parent",
@@ -584,19 +661,14 @@ impl Profile {
                 "environment",
             ],
             (Self::Portal, "Story") => &[
-                "priority",
                 "assignee",
                 "cf[Designer]",
                 "cf[Story point estimate]",
                 "parent",
                 "labels",
-                "components",
-                "fixVersions",
-                "versions",
                 "duedate",
             ],
             (Self::Portal, "Task") => &[
-                "priority",
                 "assignee",
                 "cf[Story point estimate]",
                 "parent",
@@ -630,7 +702,7 @@ impl Profile {
                 "components",
                 "duedate",
             ],
-            (Self::Portal, "Epic") => &["priority", "assignee", "labels", "duedate"],
+            (Self::Portal, "Epic") => &["assignee", "labels", "duedate"],
             (Self::Ops, "Epic") => &[
                 "priority",
                 "assignee",
@@ -640,6 +712,7 @@ impl Profile {
             ],
             (Self::Squad, "Task") => &["priority", "assignee", "parent", "cf[Sprint]", "labels"],
             (Self::Squad, "Epic") => &["priority", "assignee", "labels"],
+            (Self::Portal, "Sub-task") => &["assignee", "parent", "labels"],
             (_, "Sub-task") => &["priority", "assignee", "parent", "labels"],
             _ => &[],
         }
@@ -756,7 +829,9 @@ impl ProjectDef {
             "id": self.status_id(status).unwrap_or_default(),
             "name": status,
         });
-        if !category.is_empty() {
+        if let Some((key, id, name)) = CATEGORIES.iter().find(|(key, _, _)| *key == category) {
+            value["statusCategory"] = json!({"key": key, "id": id, "name": name});
+        } else if !category.is_empty() {
             value["statusCategory"] = json!({"key": category});
         }
         value
@@ -921,6 +996,7 @@ pub struct IssueRec {
     pub summary: String,
     pub status: String,
     pub priority: Option<String>,
+    pub reporter: String,
     pub assignee: Option<String>,
     pub parent: Option<String>,
     pub labels: Vec<String>,
@@ -1391,23 +1467,31 @@ impl World {
         ok(Value::Array(self.matching_people(query)))
     }
 
-    pub fn labels(&self, prefix: Option<&str>) -> Outcome {
-        let needle = prefix.unwrap_or_default().to_lowercase();
+    pub fn labels(&self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
         let mut found: Vec<&str> = self
             .issues
             .iter()
             .flat_map(|issue| issue.labels.iter().map(String::as_str))
-            .filter(|label| label.to_lowercase().starts_with(&needle))
             .collect();
         found.sort_unstable();
         found.dedup();
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, LABEL_PAGE, LABEL_PAGE);
         ok(json!({
-            "values": found,
-            "startAt": 0,
-            "maxResults": 1000,
+            "values": paged(&found, start, size),
+            "startAt": start,
+            "maxResults": size,
             "total": found.len(),
-            "isLast": true,
+            "isLast": start.saturating_add(size) >= found.len(),
         }))
+    }
+
+    fn priority_for(&self, project: &str, type_name: &str, wanted: &str) -> Option<String> {
+        let def = self.project(project)?;
+        def.profile
+            .screen(type_name)
+            .contains(&"priority")
+            .then(|| wanted.to_owned())
     }
 
     pub fn issue_mut(&mut self, key: &str) -> Option<&mut IssueRec> {
@@ -1434,7 +1518,8 @@ impl World {
             issue_type: type_name.to_owned(),
             summary: summary.to_owned(),
             status: status.to_owned(),
-            priority: Some(priority.to_owned()),
+            priority: self.priority_for(project, type_name, priority),
+            reporter: MANAGER_ID.to_owned(),
             assignee: None,
             parent: None,
             labels: Vec::new(),
@@ -1515,13 +1600,16 @@ impl World {
         let held = self
             .screen_overrides
             .get(&(issue_project.key.clone(), type_name.to_owned()));
-        let entries: Vec<&'static str> = match held {
-            Some(entries) => entries.clone(),
-            None => LEADING
+        let entries: Vec<&'static str> = if let Some(entries) = held {
+            entries.clone()
+        } else {
+            let own = issue_project.profile.screen(type_name);
+            LEADING
                 .iter()
-                .chain(issue_project.profile.screen(type_name))
+                .chain(own)
+                .chain(EXTRAS.iter().filter(|extra| !own.contains(extra)))
                 .copied()
-                .collect(),
+                .collect()
         };
         marked_required(entries)
     }
@@ -1566,6 +1654,11 @@ impl World {
                 })
             }
             "labels" => json!(issue.labels),
+            "reporter" => self.person(&issue.reporter),
+            "attachment" | "issuelinks" => json!([]),
+            "comment" => json!({"comments": [], "maxResults": 0, "total": 0, "startAt": 0}),
+            "issuerestriction" => json!({"issuerestrictions": {}, "shouldDisplay": true}),
+            "cf[Rank]" => json!(format!("0|i{:05}:", issue.id)),
             "components" | "fixVersions" | "versions" => {
                 issue.extra.get(label).cloned().unwrap_or_else(|| json!([]))
             }
@@ -1580,7 +1673,7 @@ impl World {
             "status" => def.status(&issue.status),
             "updated" => json!(format_time(issue.updated)),
             "created" => json!(format_time(issue.created)),
-            "reporter" | "creator" => user_value(MANAGER_ID),
+            "creator" => user_value(MANAGER_ID),
             other => return Some((other.to_owned(), self.render(issue, label_for(other)?)?)),
         };
         Some((name.to_owned(), value))
@@ -1594,11 +1687,11 @@ impl World {
                 .map(|def| self.edit_screen(def, issue))
                 .unwrap_or_default();
             let mut list: Vec<String> = screen.iter().map(|(label, _)| field_id(label)).collect();
-            list.extend(
-                ["status", "updated", "created", "reporter", "creator"]
-                    .iter()
-                    .map(|s| (*s).to_owned()),
-            );
+            for name in ["status", "updated", "created", "reporter", "creator"] {
+                if !list.iter().any(|held| held == name) {
+                    list.push(name.to_owned());
+                }
+            }
             list
         } else {
             names.to_vec()
@@ -1801,6 +1894,7 @@ impl World {
             "cf[Browsers]" => Some(options(&BROWSERS, 10_600)),
             "cf[Regions]" => Some(options(&REGIONS, 10_700)),
             "cf[Escalation]" => Some(options(&ESCALATIONS, 10_800)),
+            "cf[Flagged]" => Some(options(&FLAGS, 10_900)),
             _ => None,
         }
     }
@@ -1881,7 +1975,10 @@ impl World {
                     })
                     .cloned();
                 map.insert("fieldId".to_owned(), json!(field_id(label)));
-                map.insert("hasDefaultValue".to_owned(), json!(default.is_some()));
+                map.insert(
+                    "hasDefaultValue".to_owned(),
+                    json!(default.is_some() || filled_by_jira(label)),
+                );
                 if let Some(default) = default {
                     map.insert("defaultValue".to_owned(), default);
                 }
@@ -2259,7 +2356,7 @@ impl World {
         for (label, required) in &screen {
             let supplied = label_for(&field_id(label)).is_some()
                 && fields.get(&field_id(label)).is_some_and(|v| !v.is_null());
-            if *required && !supplied {
+            if *required && !supplied && !filled_by_jira(label) {
                 let name = kind(label).map_or(*label, |k| k.name);
                 return Err(field_error(
                     &field_id(label),
@@ -2276,7 +2373,8 @@ impl World {
             issue_type: type_name.to_owned(),
             summary: summary.to_owned(),
             status: def.profile.initial().to_owned(),
-            priority: Some("Medium".to_owned()),
+            priority: self.priority_for(&def.key, type_name, DEFAULT_PRIORITY),
+            reporter: MANAGER_ID.to_owned(),
             assignee: None,
             parent: None,
             labels: Vec::new(),
@@ -2498,6 +2596,17 @@ impl World {
                         field_error("priority", "The priority selected is invalid.")
                     })?;
                     Some(name.to_owned())
+                };
+            }
+            "reporter" => {
+                issue.reporter = match value {
+                    Value::Object(map) => map
+                        .get("accountId")
+                        .and_then(text_of)
+                        .map(str::to_owned)
+                        .ok_or_else(bad_payload)?,
+                    Value::Null => return Err(field_error("reporter", "Reporter is required.")),
+                    _ => return Err(bad_payload()),
                 };
             }
             "assignee" => {
@@ -3125,6 +3234,10 @@ fn is_calendar_day(text: &str) -> bool {
         return false;
     };
     civil_from_days(days_from_civil(year, month, day)) == (year, month, day)
+}
+
+fn filled_by_jira(label: &str) -> bool {
+    label == "reporter"
 }
 
 fn off_screen(key: &str) -> Refusal {

@@ -7,28 +7,36 @@
         "id": "20000",
         "name": "To Do",
         "statusCategory": {
-          "key": "new"
+          "key": "new",
+          "id": 2,
+          "name": "To Do"
         }
       },
       {
         "id": "20001",
         "name": "In Progress",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20002",
         "name": "In Review",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20003",
         "name": "Done",
         "statusCategory": {
-          "key": "done"
+          "key": "done",
+          "id": 3,
+          "name": "Done"
         }
       }
     ],
@@ -42,28 +50,36 @@
         "id": "20000",
         "name": "To Do",
         "statusCategory": {
-          "key": "new"
+          "key": "new",
+          "id": 2,
+          "name": "To Do"
         }
       },
       {
         "id": "20001",
         "name": "In Progress",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20002",
         "name": "In Review",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20003",
         "name": "Done",
         "statusCategory": {
-          "key": "done"
+          "key": "done",
+          "id": 3,
+          "name": "Done"
         }
       }
     ],
@@ -77,28 +93,36 @@
         "id": "20000",
         "name": "To Do",
         "statusCategory": {
-          "key": "new"
+          "key": "new",
+          "id": 2,
+          "name": "To Do"
         }
       },
       {
         "id": "20001",
         "name": "In Progress",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20002",
         "name": "In Review",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20003",
         "name": "Done",
         "statusCategory": {
-          "key": "done"
+          "key": "done",
+          "id": 3,
+          "name": "Done"
         }
       }
     ],
@@ -112,28 +136,36 @@
         "id": "20000",
         "name": "To Do",
         "statusCategory": {
-          "key": "new"
+          "key": "new",
+          "id": 2,
+          "name": "To Do"
         }
       },
       {
         "id": "20001",
         "name": "In Progress",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20002",
         "name": "In Review",
         "statusCategory": {
-          "key": "indeterminate"
+          "key": "indeterminate",
+          "id": 4,
+          "name": "In Progress"
         }
       },
       {
         "id": "20003",
         "name": "Done",
         "statusCategory": {
-          "key": "done"
+          "key": "done",
+          "id": 3,
+          "name": "Done"
         }
       }
     ],

@@ -16,7 +16,7 @@ use crate::model::{
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi,
-    PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
+    LABEL_PAGE_SIZE, PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
 };
 
 pub mod descriptions;
@@ -740,13 +740,11 @@ impl JiraApi for FakeJira {
             .await
     }
 
-    async fn labels(&self, prefix: Option<&str>) -> Result<Vec<String>, JiraError> {
-        let page: LabelPage = self
-            .typed(Call::Labels, "", prefix.unwrap_or_default(), |w| {
-                w.labels(prefix)
-            })
-            .await?;
-        Ok(page.values)
+    async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError> {
+        self.typed(Call::Labels, "", &format!("startAt={start_at}"), |w| {
+            w.labels(Some(start_at), Some(LABEL_PAGE_SIZE))
+        })
+        .await
     }
 
     async fn board_sprints(

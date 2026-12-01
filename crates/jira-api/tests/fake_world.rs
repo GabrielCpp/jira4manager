@@ -554,13 +554,12 @@ fn create_checks_summary_then_screen_then_required() {
         json!("You must specify a summary of the issue.")
     );
     let off = world
-        .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Task"}, "summary": "x", "environment": "y"}}))
+        .create_issue(&json!({"fields": {"project": {"key": "CASE1"}, "issuetype": {"name": "Task"}, "summary": "x", "priority": {"name": "High"}}}))
         .unwrap_err();
+    assert_eq!(off.body["errorMessages"], json!([]));
     assert_eq!(
-        off.body["errors"]["environment"],
-        json!(
-            "Field 'environment' cannot be set. It is not on the appropriate screen, or unknown."
-        )
+        off.body["errors"]["priority"],
+        json!("Field 'priority' cannot be set. It is not on the appropriate screen, or unknown.")
     );
     let required = world
         .create_issue(&json!({"fields": {"project": {"key": "CASE"}, "issuetype": {"name": "Bug"}, "summary": "x"}}))
@@ -1668,6 +1667,25 @@ fn id_of(world: &World, project: &str, type_name: &str, name: &str) -> String {
     id_in(&field_named(world, project, type_name, name))
 }
 
+const EXTRA_NAMES: [&str; 8] = [
+    "Attachment",
+    "Linked Issues",
+    "Comment",
+    "Restrict to",
+    "Environment",
+    "Team",
+    "Flagged",
+    "Rank",
+];
+
+fn with_extras(own: &[&str]) -> Vec<String> {
+    own.iter()
+        .copied()
+        .chain(EXTRA_NAMES.into_iter().filter(|name| !own.contains(name)))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn names_after(world: &World, project: &str, type_name: &str, name: &str) -> Vec<String> {
     let names: Vec<String> = screen_fields(world, project, type_name)
         .iter()
@@ -1848,27 +1866,27 @@ fn the_task_the_ops_story_and_the_ops_epic_screens_gain_their_fields_after_due_d
 
     assert_eq!(
         names_after(&world, "CASE", "Task", "Due date"),
-        ["Regions", "Go-live", "Ticket ref", "Runbook"]
+        with_extras(&["Regions", "Go-live", "Ticket ref", "Runbook"])
     );
     assert_eq!(
         names_after(&world, "OPS", "Story", "Due date"),
-        ["Escalation", "Regions"]
+        with_extras(&["Escalation", "Regions"])
     );
     assert_eq!(
         names_after(&world, "OPS", "Epic", "Due date"),
-        ["Escalation"]
+        with_extras(&["Escalation"])
     );
     assert_eq!(
         names_after(&world, "CASE1", "Epic", "Due date"),
-        Vec::<String>::new()
+        with_extras(&[])
     );
     assert_eq!(
         names_after(&world, "OPS", "Task", "Due date"),
-        Vec::<String>::new()
+        with_extras(&[])
     );
     assert_eq!(
         names_after(&world, "CASE", "Epic", "Due date"),
-        Vec::<String>::new()
+        with_extras(&[])
     );
 }
 
@@ -1897,17 +1915,17 @@ fn the_ops_epic_requires_escalation_and_no_other_new_field_is_required() {
 }
 
 #[test]
-fn the_case_bug_screen_gains_only_affects_versions_and_the_portal_epic_keeps_its_four_fields() {
+fn the_case_bug_screen_gains_only_affects_versions_and_the_portal_epic_has_no_priority() {
     let world = World::mockup();
 
-    assert_eq!(screen(&world, "CASE", "Bug").len(), 17);
+    assert_eq!(screen(&world, "CASE", "Bug").len(), 25);
     assert_eq!(
         names_after(&world, "CASE", "Bug", "Fix versions")[0],
         "Affects versions"
     );
     assert_eq!(
         names_after(&world, "CASE1", "Epic", "Description"),
-        ["Priority", "Assignee", "Labels", "Due date"]
+        with_extras(&["Reporter", "Assignee", "Labels", "Due date"])
     );
 }
 
@@ -1962,14 +1980,12 @@ fn priority_starts_at_medium_on_case_and_ops_screens_and_at_nothing_on_the_porta
         assert_eq!(priority["defaultValue"], medium, "{project} {type_name}");
     }
     for type_name in ["Story", "Bug", "Task", "Epic"] {
-        let priority = field_named(&world, "CASE1", type_name, "Priority");
-
-        assert_eq!(
-            priority["hasDefaultValue"],
-            json!(false),
+        assert!(
+            screen_fields(&world, "CASE1", type_name)
+                .iter()
+                .all(|field| field["name"] != json!("Priority")),
             "CASE1 {type_name}"
         );
-        assert_eq!(priority.get("defaultValue"), None, "CASE1 {type_name}");
     }
 }
 
@@ -2003,12 +2019,12 @@ fn no_field_but_priority_and_the_ops_story_escalation_has_a_default() {
     ] {
         for field in screen_fields(&world, project, type_name) {
             let name = field["name"].as_str().unwrap();
-            let defaulted = name == "Priority" && project != "CASE1"
-                || (project, type_name, name) == ("OPS", "Story", "Escalation");
+            let defaulted =
+                name == "Priority" || (project, type_name, name) == ("OPS", "Story", "Escalation");
 
             assert_eq!(
                 field["hasDefaultValue"],
-                json!(defaulted),
+                json!(defaulted || name == "Reporter"),
                 "{project} {type_name} {name}"
             );
             assert_eq!(field.get("defaultValue").is_some(), defaulted);
@@ -2204,15 +2220,12 @@ fn a_portal_bug_keeps_its_browsers_and_a_portal_story_its_fractional_estimate() 
 }
 
 #[test]
-fn a_portal_story_sent_without_a_priority_still_reads_medium() {
+fn a_portal_story_reads_no_priority_whatever_the_create_does() {
     let mut world = World::mockup();
 
     let key = created_key(&mut world, "CASE1", "Story", &[]);
 
-    assert_eq!(
-        read_fields(&world, &key)["priority"]["name"],
-        json!("Medium")
-    );
+    assert_eq!(read_fields(&world, &key)["priority"], Value::Null);
 }
 
 #[test]
@@ -2602,8 +2615,12 @@ fn the_people_and_reference_fields_sit_where_the_book_puts_them() {
         pairs(&[("10400", "2026.12"), ("10401", "2027.01")])
     );
     for name in ["Components", "Fix versions", "Affects versions"] {
-        let field = field_named(&world, "CASE1", "Story", name);
-        assert_eq!(field["allowedValues"], json!([]), "{name}");
+        assert!(
+            screen_fields(&world, "CASE1", "Story")
+                .iter()
+                .all(|field| field["name"] != json!(name)),
+            "{name}"
+        );
     }
     assert!(
         screen_fields(&world, "CASE", "Task")
@@ -2718,10 +2735,9 @@ fn a_sprint_a_component_or_a_version_the_screen_lacks_is_refused_under_its_id() 
 }
 
 #[test]
-fn the_label_read_matches_a_prefix_without_case_and_lists_a_label_once_a_create_carries_it() {
+fn the_label_read_lists_a_label_once_a_create_carries_it_and_pages_by_start_and_size() {
     let mut world = World::mockup();
-    let none = body(world.labels(Some("j4m-fresh")));
-    assert_eq!(none["values"], json!([]));
+    assert_eq!(body(world.labels(None, None))["values"], json!([]));
 
     created_key(
         &mut world,
@@ -2736,10 +2752,20 @@ fn the_label_read_matches_a_prefix_without_case_and_lists_a_label_once_a_create_
         &[("Labels", json!(["j4m-fresh"]))],
     );
 
-    let made = body(world.labels(Some("j4m-fresh")));
-    assert_eq!(made["values"], json!(["j4m-fresh"]));
-    assert_eq!(body(world.labels(Some("bug")))["values"], json!(["Bug"]));
-    assert_eq!(body(world.labels(Some("BUG")))["values"], json!(["Bug"]));
+    let whole = body(world.labels(None, None));
+    assert_eq!(whole["values"], json!(["Bug", "j4m-fresh"]));
+    assert_eq!(whole["isLast"], json!(true));
+    assert_eq!(whole["total"], json!(2));
+    let first = body(world.labels(Some(0), Some(1)));
+    assert_eq!(first["values"], json!(["Bug"]));
+    assert_eq!(first["maxResults"], json!(1));
+    assert_eq!(first["isLast"], json!(false));
+    let second = body(world.labels(Some(1), Some(1)));
+    assert_eq!(second["values"], json!(["j4m-fresh"]));
+    assert_eq!(second["isLast"], json!(true));
+    let past = body(world.labels(Some(5), None));
+    assert_eq!(past["values"], json!([]));
+    assert_eq!(past["isLast"], json!(true));
 }
 
 #[test]
@@ -2832,7 +2858,10 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
             .iter()
             .any(|call| call.call == Call::SearchOpenEpics)
     );
-    assert_eq!(fake.labels(None).await.unwrap(), Vec::<String>::new());
+    assert_eq!(
+        fake.labels_page(0).await.unwrap().values,
+        Vec::<String>::new()
+    );
 }
 
 #[tokio::test]
@@ -3005,20 +3034,19 @@ const EDIT_SCREENS: [(&str, &str, &str); 11] = [
     (
         "CASE1",
         "Bug",
-        "Priority,Assignee,Browsers,Parent,Labels,Due date,Environment",
+        "Assignee,Browsers,Parent,Labels,Due date,Environment",
     ),
     (
         "CASE1",
         "Story",
-        "Priority,Assignee,Designer,Story point estimate,Parent,Labels,Components,Fix versions,\
-         Affects versions,Due date",
+        "Assignee,Designer,Story point estimate,Parent,Labels,Due date",
     ),
     (
         "CASE1",
         "Task",
-        "Priority,Assignee,Story point estimate,Parent,Labels,Due date",
+        "Assignee,Story point estimate,Parent,Labels,Due date",
     ),
-    ("CASE1", "Epic", "Priority,Assignee,Labels,Due date"),
+    ("CASE1", "Epic", "Assignee,Labels,Due date"),
     (
         "OPS",
         "Story",
@@ -3046,12 +3074,14 @@ fn the_edit_screen_of_each_type_lists_summary_description_and_its_own_fields() {
             _ => vec![],
         };
         let key = created_key(&mut world, project, kind, &required);
+        let own: Vec<&str> = names.split(',').collect();
         let mut expected = vec!["summary".to_owned(), "description".to_owned()];
         expected.extend(
-            names
-                .split(',')
+            with_extras(&own)
+                .iter()
                 .map(|name| id_of(&world, project, kind, name)),
         );
+        expected.insert(2, id_of(&world, project, kind, "Reporter"));
         let whole = edit_meta(&world, &key, "*all");
         let fields = whole["fields"].as_object().unwrap();
         let ids: Vec<&String> = fields.keys().collect();
@@ -3643,6 +3673,7 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
             "issuetype",
             "project",
             "description",
+            "reporter",
             "duedate",
             "priority",
             "labels"
@@ -3650,7 +3681,7 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
     );
     assert_eq!(
         fake.with_world(|w| required_ids(w, "EPR", "Epic")),
-        ["summary", "issuetype", "project", "duedate"]
+        ["summary", "issuetype", "project", "reporter", "duedate"]
     );
     let ops = fake.with_world(|w| required_ids(w, "OPS", "Epic"));
     assert!(ops.contains(&records.affected_service_field));
@@ -3890,6 +3921,7 @@ fn the_epic_edit_records_hold_the_storys_screens_and_values_in_both_projects() {
                 [
                     "Summary",
                     "Description",
+                    "Reporter",
                     "Priority",
                     "Assignee",
                     "Labels",
@@ -3899,12 +3931,16 @@ fn the_epic_edit_records_hold_the_storys_screens_and_values_in_both_projects() {
                     "Reviewer",
                 ]
             );
-            assert_eq!(ids(&project.lean), ["summary", "description", "duedate"]);
+            assert_eq!(
+                ids(&project.lean),
+                ["summary", "description", "reporter", "duedate"]
+            );
             assert_eq!(
                 named(&project.valued),
                 [
                     "Summary",
                     "Description",
+                    "Reporter",
                     "Priority",
                     "Assignee",
                     "Labels",
@@ -3999,8 +4035,8 @@ fn a_saga_named_project_lists_a_level_one_saga_with_the_portal_epic_fields() {
         .collect();
     assert_eq!(level_one, ["Saga"]);
     assert_eq!(
-        fake.with_world(|w| screen(w, "CASE1", "Saga"))[4..],
-        ["priority", "assignee", "labels", "duedate"]
+        fake.with_world(|w| screen(w, "CASE1", "Saga"))[4..8],
+        ["reporter", "assignee", "labels", "duedate"]
     );
 }
 
@@ -4009,7 +4045,7 @@ fn the_epic_create_scenario_applies_by_name() {
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "epic-create").unwrap();
 
-    assert_eq!(fake.with_world(|w| screen(w, "EPR", "Epic")).len(), 7);
+    assert_eq!(fake.with_world(|w| screen(w, "EPR", "Epic")).len(), 8);
 }
 
 #[tokio::test]
@@ -5208,16 +5244,14 @@ fn the_kanban_rank_seed_ranks_three_waiting_issues_and_starts_a_fourth() {
                 )
             })
             .collect();
-        let issue = |key: &str, status: &str, priority: &str| {
-            (key.to_owned(), status.to_owned(), Some(priority.to_owned()))
-        };
+        let issue = |key: &str, status: &str| (key.to_owned(), status.to_owned(), None::<String>);
         assert_eq!(
             held,
             [
-                issue("CASE1-51", "Backlog", "Low"),
-                issue("CASE1-52", "Backlog", "Highest"),
-                issue("CASE1-53", "Backlog", "Medium"),
-                issue("CASE1-54", "To Do", "Medium"),
+                issue("CASE1-51", "Backlog"),
+                issue("CASE1-52", "Backlog"),
+                issue("CASE1-53", "Backlog"),
+                issue("CASE1-54", "To Do"),
             ]
         );
     });
@@ -5577,4 +5611,194 @@ fn the_card_move_rank_seed_ranks_three_cards_with_the_second_in_progress() {
             ]
         );
     });
+}
+
+#[test]
+fn the_case_bug_create_screen_holds_the_fields_the_sandbox_sends() {
+    let world = World::mockup();
+
+    let reporter = field_named(&world, "CASE", "Bug", "Reporter");
+    assert_eq!(reporter["required"], json!(true));
+    assert_eq!(reporter["hasDefaultValue"], json!(true));
+    assert_eq!(reporter.get("defaultValue"), None);
+    assert_eq!(reporter["schema"]["system"], json!("reporter"));
+    let issue_type = field_named(&world, "CASE", "Bug", "Issue Type");
+    assert_eq!(issue_type["required"], json!(true));
+    assert_eq!(issue_type["operations"], json!([]));
+    let priority = field_named(&world, "CASE", "Bug", "Priority");
+    assert_eq!(priority["hasDefaultValue"], json!(true));
+    assert_eq!(priority["required"], json!(false));
+    for name in EXTRA_NAMES {
+        let field = field_named(&world, "CASE", "Bug", name);
+        assert_eq!(field["required"], json!(false), "{name}");
+    }
+    let team = field_named(&world, "CASE", "Bug", "Team");
+    assert_eq!(
+        team["schema"]["custom"],
+        json!("com.atlassian.jira.plugin.system.customfieldtypes:atlassian-team")
+    );
+    let flagged = field_named(&world, "CASE", "Bug", "Flagged");
+    assert_eq!(values_of(&flagged).len(), 1);
+    assert_eq!(values_of(&flagged)[0].1, "Impediment");
+    let rank = field_named(&world, "CASE", "Bug", "Rank");
+    assert_eq!(
+        rank["schema"]["custom"],
+        json!("com.pyxis.greenhopper.jira:gh-lexo-rank")
+    );
+    for project in ["CASE", "CASE1", "OPS"] {
+        for type_name in ["Bug", "Story", "Task", "Epic"] {
+            let reporter = field_named(&world, project, type_name, "Reporter");
+            assert_eq!(reporter["required"], json!(true), "{project} {type_name}");
+        }
+    }
+}
+
+#[test]
+fn a_create_names_its_reporter_else_the_creator_and_never_clears_it() {
+    let mut world = World::mockup();
+    world.add_person("acc-second", "Second Person");
+
+    let unnamed = created_key(&mut world, "CASE", "Task", &[]);
+    let named = created_key(
+        &mut world,
+        "CASE",
+        "Task",
+        &[("Reporter", json!({"accountId": "acc-second"}))],
+    );
+
+    let creator = jira_api::fake::world::MANAGER_ID;
+    assert_eq!(
+        read_fields(&world, &unnamed)["reporter"]["accountId"],
+        json!(creator)
+    );
+    assert_eq!(
+        read_fields(&world, &named)["reporter"]["accountId"],
+        json!("acc-second")
+    );
+    let cleared = create(
+        &mut world,
+        "CASE",
+        "Task",
+        "x",
+        &[("Reporter", Value::Null)],
+    );
+    assert_eq!(
+        cleared.unwrap_err().body["errors"]["reporter"],
+        json!("Reporter is required.")
+    );
+}
+
+#[test]
+fn a_bug_made_without_severity_is_refused_under_severity_and_never_names_reporter() {
+    let mut world = World::mockup();
+    let before = world.issues.len();
+
+    let refusal = create(&mut world, "CASE", "Bug", "x", &[]).unwrap_err();
+
+    assert_eq!(refusal.body["errorMessages"], json!([]));
+    let errors = refusal.body["errors"].as_object().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[&id_of(&world, "CASE", "Bug", "Severity")],
+        json!("Severity is required.")
+    );
+    assert_eq!(world.issues.len(), before);
+}
+
+#[test]
+fn a_team_managed_project_holds_no_priority_and_refuses_one_on_create_and_edit() {
+    let mut world = World::mockup();
+    let before = world.issues.len();
+    let off =
+        json!("Field 'priority' cannot be set. It is not on the appropriate screen, or unknown.");
+
+    for type_name in ["Bug", "Story", "Task", "Epic"] {
+        let names: Vec<String> = screen_fields(&world, "CASE1", type_name)
+            .iter()
+            .map(|field| field["name"].as_str().unwrap().to_owned())
+            .collect();
+        for gone in ["Priority", "Components", "Fix versions", "Affects versions"] {
+            assert!(!names.iter().any(|name| name == gone), "{type_name} {gone}");
+        }
+    }
+    let created = create(
+        &mut world,
+        "CASE1",
+        "Task",
+        "x",
+        &[("priority", json!({"name": "High"}))],
+    )
+    .unwrap_err();
+    assert_eq!(created.status, 400);
+    assert_eq!(created.body["errorMessages"], json!([]));
+    assert_eq!(created.body["errors"]["priority"], off);
+    assert_eq!(world.issues.len(), before);
+    let edited = world
+        .edit_issue(
+            "CASE1-1",
+            &json!({"fields": {"priority": {"name": "High"}}}),
+        )
+        .unwrap_err();
+    assert_eq!(edited.body["errors"]["priority"], off);
+    let read = read_fields(&world, "CASE1-1");
+    assert_eq!(read["priority"], Value::Null);
+    let all = body(world.read_issue("CASE1-1", Some("*all"), None))["fields"].clone();
+    for gone in ["priority", "components", "fixVersions", "versions"] {
+        assert!(all.get(gone).is_none(), "{gone}");
+    }
+}
+
+#[test]
+fn the_detail_read_answers_the_sandbox_values_of_the_new_screen_fields() {
+    let world = World::mockup();
+    let team = id_of(&world, "CASE", "Task", "Team");
+    let flagged = id_of(&world, "CASE", "Task", "Flagged");
+    let rank = id_of(&world, "CASE", "Task", "Rank");
+
+    let fields = body(world.read_issue("CASE-1", Some("*all"), None))["fields"].clone();
+
+    assert_eq!(fields["attachment"], json!([]));
+    assert_eq!(fields["issuelinks"], json!([]));
+    assert_eq!(fields["comment"]["total"], json!(0));
+    assert_eq!(
+        fields["issuerestriction"],
+        json!({"issuerestrictions": {}, "shouldDisplay": true})
+    );
+    assert_eq!(fields[&team], Value::Null);
+    assert_eq!(fields[&flagged], Value::Null);
+    assert!(fields[&rank].as_str().unwrap().starts_with("0|i"));
+    assert_eq!(
+        fields["reporter"]["accountId"],
+        json!(jira_api::fake::world::MANAGER_ID)
+    );
+}
+
+#[test]
+fn every_status_carries_its_category_key_id_and_english_name() {
+    let world = World::mockup();
+    let expected = [
+        ("To Do", "new", 2, "To Do"),
+        ("In Progress", "indeterminate", 4, "In Progress"),
+        ("Done", "done", 3, "Done"),
+    ];
+
+    for (status, key, id, name) in expected {
+        let key_of = world
+            .issues
+            .iter()
+            .find(|issue| issue.project == "CASE" && issue.status == status)
+            .unwrap()
+            .key
+            .clone();
+        let read = body(world.read_issue(&key_of, Some("status"), None));
+        let category = &read["fields"]["status"]["statusCategory"];
+        assert_eq!(category["key"], json!(key), "{status}");
+        assert_eq!(category["id"], json!(id), "{status}");
+        assert_eq!(category["name"], json!(name), "{status}");
+    }
+    let transitions = body(world.transitions("CASE-1"));
+    for transition in transitions["transitions"].as_array().unwrap() {
+        assert!(transition["to"]["statusCategory"]["id"].is_number());
+        assert!(transition["to"]["statusCategory"]["name"].is_string());
+    }
 }

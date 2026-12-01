@@ -1264,3 +1264,77 @@ async fn a_deleted_issue_answers_404_everywhere_and_leaves_the_board() {
         .collect();
     assert_eq!(keys, ["CASE1-2", "CASE1-3"]);
 }
+
+#[tokio::test]
+async fn the_label_route_ignores_query_and_pages_by_start_and_size() {
+    let (fake, app) = app();
+    fake.with_world(|world| {
+        world.issue_mut("CASE-1").unwrap().labels = vec!["alpha".to_owned(), "beta".to_owned()];
+        world.issue_mut("CASE-2").unwrap().labels = vec!["gamma".to_owned()];
+    });
+
+    let (status, all) = send(&app, "GET", "/rest/api/3/label?query=zzz", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all["values"], json!(["alpha", "beta", "gamma"]));
+    assert_eq!(all["isLast"], json!(true));
+    let (_, one) = send(
+        &app,
+        "GET",
+        "/rest/api/3/label?startAt=0&maxResults=1",
+        None,
+    )
+    .await;
+    assert_eq!(one["values"], json!(["alpha"]));
+    assert_eq!(one["isLast"], json!(false));
+    let (_, last) = send(
+        &app,
+        "GET",
+        "/rest/api/3/label?startAt=2&maxResults=1",
+        None,
+    )
+    .await;
+    assert_eq!(last["values"], json!(["gamma"]));
+    assert_eq!(last["isLast"], json!(true));
+    let (_, past) = send(&app, "GET", "/rest/api/3/label?startAt=9", None).await;
+    assert_eq!(past["values"], json!([]));
+}
+
+#[tokio::test]
+async fn a_field_refusal_leaves_error_messages_empty_and_the_text_under_the_field() {
+    let (_, app) = app();
+
+    let (status, refusal) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue",
+        Some(json!({"fields": {
+            "project": {"key": "CASE1"},
+            "issuetype": {"name": "Task"},
+            "summary": "x",
+            "priority": {"name": "High"},
+        }})),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refusal["errorMessages"], json!([]));
+    assert_eq!(
+        refusal["errors"]["priority"],
+        json!("Field 'priority' cannot be set. It is not on the appropriate screen, or unknown.")
+    );
+}
+
+#[tokio::test]
+async fn a_route_the_per_view_note_does_not_list_is_still_refused() {
+    let (_, app) = app();
+    let (status, text) = send_with(
+        &app,
+        Some(basic("fake-jira-token")),
+        "GET",
+        "/rest/api/3/serverInfo",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(text, "fake-jira does not serve GET /rest/api/3/serverInfo");
+}
