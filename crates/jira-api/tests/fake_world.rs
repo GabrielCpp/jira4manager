@@ -3542,13 +3542,13 @@ async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
     let keys = scenarios::navigation_records(&fake).case;
     let (epic, gone, kept) = (&keys.with_children, &keys.children[0], &keys.children[1]);
 
-    scenarios::forget_epic(&fake, gone);
+    scenarios::forget_issue(&fake, gone);
     let under = IssueQuery::under("CASE", std::slice::from_ref(epic), Scope::Children);
     let listed = fake.search_page(&under, None).await.unwrap();
     assert!(listed.issues.iter().all(|row| &row.key != gone));
     assert!(listed.issues.iter().any(|row| &row.key == kept));
 
-    scenarios::forget_epic(&fake, epic);
+    scenarios::forget_issue(&fake, epic);
     let refusal = fake.with_world(|world| world.read_issue(epic, None, None).unwrap_err());
     assert_eq!(refusal.status, 404);
     assert_eq!(

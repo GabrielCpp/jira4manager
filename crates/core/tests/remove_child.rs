@@ -360,7 +360,7 @@ fn jiras_own_words_make_the_refusal_toast() {
 fn a_deleted_issue_reads_jiras_404_message() {
     let (fake, records, harness) = full_epic("CASE");
     let key = records.full_children[0].clone();
-    scenarios::forget_epic(&fake, &key);
+    scenarios::forget_issue(&fake, &key);
 
     remove(&harness, &key);
     await_removals(&harness);

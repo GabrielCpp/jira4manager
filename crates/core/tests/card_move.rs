@@ -322,7 +322,7 @@ fn a_failed_offer_read_returns_the_card_with_the_status_and_is_not_retried() {
         let first = board.keys[0].clone();
         let held = match fails {
             Fails::Deleted => {
-                board.fake.delete_issue(&first);
+                scenarios::forget_issue(&board.fake, &first);
                 None
             }
             Fails::Refused(status) => {
@@ -674,7 +674,7 @@ fn a_saving_card_the_refreshed_list_omits_stays_drawn_until_its_move_ends() {
     let held = board.fake.hold_on(Call::Transitions, &first);
     move_to(&board.harness, &first, DONE);
 
-    board.fake.delete_issue(&first);
+    scenarios::forget_issue(&board.fake, &first);
     board.harness.send(Intent::Refresh);
     support::settle_refresh(&board.harness);
 

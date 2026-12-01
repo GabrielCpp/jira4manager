@@ -432,7 +432,7 @@ fn a_failed_read_and_a_refused_write_return_the_card_and_a_new_move_reads_again(
     let (fake, keys) = ranked();
     let mut ui = open(cx, &fake, "CASE1");
     let [first, second, _] = keys.clone();
-    fake.delete_issue(&first);
+    scenarios::forget_issue(&fake, &first);
 
     ui.drag_card(&first, DONE);
     settled(&mut ui, &first);

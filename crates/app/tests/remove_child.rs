@@ -336,7 +336,7 @@ fn a_refusal_brings_the_row_back_with_jiras_words_and_the_next_removal_goes_thro
     let (fake, records, mut ui) = open_full(cx);
     let [to_do, _, shipped, ..] = records.full_children.clone();
     let before = (child_keys(&mut ui), progress(&mut ui, "epic-children"));
-    scenarios::forget_epic(&fake, &shipped);
+    scenarios::forget_issue(&fake, &shipped);
 
     ui.click(&action(&shipped));
 

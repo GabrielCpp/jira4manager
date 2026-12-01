@@ -506,7 +506,7 @@ fn a_refused_or_forgotten_epic_shows_jiras_line_until_a_retry() {
 
     let done = walk.case().done_epic.clone();
     let listed = issues_view(harness);
-    scenarios::forget_epic(&walk.fake, &done);
+    scenarios::forget_issue(&walk.fake, &done);
     row_chip(harness, &walk.case().done_epic_child, &done);
     for _ in 0..2 {
         assert_eq!(

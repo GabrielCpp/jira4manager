@@ -276,10 +276,6 @@ impl FakeJira {
         f(&mut self.lock().world)
     }
 
-    pub fn delete_issue(&self, key: &str) {
-        let _ = self.with_world(|world| world.delete_issue(key));
-    }
-
     pub fn refuse_next(&self, call: Call, status: u16) {
         self.lock().refusals.push(Refuse {
             call,

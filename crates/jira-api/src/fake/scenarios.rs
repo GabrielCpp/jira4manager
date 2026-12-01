@@ -1513,7 +1513,7 @@ pub fn parent_of(fake: &FakeJira, key: &str) -> Option<String> {
     fake.with_world(|world| world.issue(key).and_then(|issue| issue.parent.clone()))
 }
 
-pub fn forget_epic(fake: &FakeJira, key: &str) {
+pub fn forget_issue(fake: &FakeJira, key: &str) {
     fake.with_world(|world| world.forget_issue(key));
 }
 

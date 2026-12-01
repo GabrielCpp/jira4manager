@@ -381,7 +381,7 @@ fn jiras_words_for_a_deleted_epic_reach_the_toast() {
     let (fake, records, harness) = first_of_case();
     let key = records.loose[0].clone();
     add_existing(&harness);
-    scenarios::forget_epic(&fake, &records.first);
+    scenarios::forget_issue(&fake, &records.first);
 
     choose(&harness, &key);
     harness.settle();
