@@ -12,9 +12,10 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_of, backlog_open,
-    backlog_sections, backlog_view, board_loaded, board_open, board_sync, choose_board,
-    column_keys, drawn_columns, drawn_section, empty_line, project_open, section_keys, sections_of,
-    sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label,
+    backlog_sections, backlog_view, board_content, board_loaded, board_open, board_sync,
+    choose_board, column_keys, drawn_columns, drawn_section, empty_line, project_open,
+    section_keys, sections_of, sent_calls, sent_details, show_backlog, show_board, show_tab,
+    tab_label,
 };
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
@@ -27,7 +28,7 @@ use support::property::{choose, done, list, list_labels, named, open_field, pick
 use support::{
     IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
     count, message_text, open_row, pane_view, pick_status, rate_limited, refresh_done, select,
-    settle_refresh, signed_out_quietly, type_id,
+    select_project, settle_refresh, signed_out_quietly, type_id,
 };
 
 const SPRINT: &str = "Sprint";
@@ -827,27 +828,42 @@ fn a_refresh_asked_before_the_answer_never_undoes_the_move() {
 #[test]
 fn a_move_writes_its_own_board_alone() {
     let (fake, mix) = mix_world();
+    let scrum = |id, name| BoardDef::new(id, name, "scrum", &[("To Do", &["10001"])]);
     set_boards(
         &fake,
         "CASE",
-        vec![
-            BoardDef::new(1, "CASE board", "scrum", &[("To Do", &["10001"])]),
-            BoardDef::new(7, "Other board", "scrum", &[("To Do", &["10001"])]),
-        ],
+        vec![scrum(1, "CASE board"), scrum(7, "Other board")],
     );
-    let harness = backlog_open(&fake, "CASE");
+    set_boards(&fake, "OPS", vec![scrum(9, "OPS board")]);
+    let harness = backlog_open(&fake, "OPS");
+    let elsewhere = backlog_sections(&harness);
+    harness.send(show_tab(BoardTab::Board));
+    board_loaded(&harness);
+    let elsewhere_board = board_content(&harness);
+    select_project(&harness, "CASE");
+    harness.settle();
+    show_backlog(&harness);
+    backlog_loaded(&harness);
     choose_board_named(&harness, "Other board");
     let other = backlog_sections(&harness);
     choose_board_named(&harness, "CASE board");
-    let key = &mix.keys[6];
+    let key = &mix.keys[5];
 
-    move_to(&harness, key, TO_15);
+    move_to(&harness, key, BACKLOG);
     answered(&harness, key);
     let held = fake.hold(Call::BoardBacklog);
     choose_board_named_without_waiting(&harness, "Other board");
 
     assert_eq!(backlog_sections(&harness), other);
     held.release();
+    backlog_loaded(&harness);
+    let boards = fake.hold(Call::Boards);
+    select_project(&harness, "OPS");
+    harness.settle();
+    assert_eq!(board_content(&harness), elsewhere_board);
+    show_backlog(&harness);
+    assert_eq!(backlog_sections(&harness), elsewhere);
+    boards.release();
 }
 
 fn choose_board_named(harness: &CoreHarness, name: &str) {
