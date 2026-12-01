@@ -205,11 +205,17 @@ When a typed space is removed from the label search, the `Create <text>` row sho
 
 ## Sprint moves
 
-A scrum Backlog row and the pane's Sprint field start the same move.
+A scrum Backlog row, the selection and the pane's Sprint field start the same move, a run of one issue or more.
 A row has a `Move to` button, the `M` key and a drag when its status category is not `done` and it has a destination.
+A scrum Backlog row that is not `done` or saving also has a checkbox, and Shift+click, Ctrl or Cmd+click and `X` select it.
+`state::selection::Selection` holds the selected keys and the range anchor for one project and board.
+One settle pass after every update drops a selected issue that left the list, turned `done`, started saving or stopped matching the filters.
+A switch of project or board empties the selection.
+`Esc` closes a drag, a menu, a list, the pane or the filter box first, and clears the selection only when none is open.
+`Move to`, `M` and a drag on a selected row move the whole selection, and `state::backlog::shared_destinations` lists each destination that moves at least one of its issues.
 `state::backlog::destinations` lists every active and future sprint but the issue's own, then Backlog for an issue in a sprint.
 The row menu and the pane picker both draw that list.
-The core holds the open menu, its highlight and the section it opened on, and it closes the menu when the row leaves that section.
+The core holds the open menu, its highlight and its subject, and it closes the menu when its row leaves its section or the selection changes.
 The drop goes to the allowed section under the pointer at release, and the app recomputes the marked section on every frame of a drag.
 The Sprint row has a picker when the edit screen holds the Sprint field and the shown status category is not `done`.
 The field's `operations` are not read, because a move is not a field edit.
@@ -220,27 +226,32 @@ Each open of the picker reads the project's boards and then the active and futur
 A first board that is not `scrum`, or a 400 on the sprint read, reads as no scrum board.
 Typing narrows the rows read and sends nothing.
 `state::sprint_picker` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
-A move sends one request: `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue`, with `issues: [key]`.
-A move is never retried, a 429 included, and the 30 s rule applies.
+A run takes its keys in drawn order and leaves out those already in the destination.
+It sends `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue` with at most `MOVE_LIMIT` (50) keys in `issues`.
+The next call goes only after the one before answered 204, and none goes after a failure.
+A call is never retried, a 429 included, and the 30 s rule applies to each.
 An issue with a move in flight starts no other one.
-`AppModel::backlog_moves` holds the moves in flight, and the kept lists stay as Jira last answered.
-The snapshot draws a moving row last in its destination, with the saving mark, and counts it there.
+`AppModel::backlog_moves` holds each issue in flight, `AppModel::move_runs` holds the runs, and the kept lists stay as Jira last answered.
+The snapshot draws the moving rows last in their destination, in drawn order, with the saving mark, and counts them there.
 The move writes the board its project shows: the open load's board, else the one `listed_board` answers.
-Only a 204 confirms a move.
-`BoardMemory::place` then moves the row in the kept Backlog, adds or removes the card of the kept Board and records the placement.
-`Cmd::RereadSections` reads the source and destination lists again for Jira's rank order.
+Only the 204 of the last call confirms a run.
+`BoardMemory::place` then moves each row in the kept Backlog, adds or removes the card of the kept Board and records the placement.
+`Cmd::RereadSections` reads the source and destination lists of the run again, once, for Jira's rank order.
 A re-read that fails changes nothing, apart from a 401.
 Every landed board, backlog or section read gets the later placements and then the saves confirmed since it was asked.
 A capped section names the rows a move placed there that no list holds, and focus on such a row goes to that header.
-A confirmed move shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s.
-Every other answer returns the row and shows `1 issue did not move. <KEY> is back in <former>.` for 4 s.
+A confirmed run of one shows `<KEY> moved to <sprint>` or `<KEY> moved to the backlog` for 2.6 s, and a run of more shows `Moved <n> issues to <sprint>`.
+Every other answer returns the whole run, the issues of accepted calls included, and reads nothing.
+A returned row that a read placed in the destination goes back after its nearest former neighbour that is still listed.
+The failure toast reads `1 issue did not move. <KEY> is back in <former>.` or `<n> issues did not move. They are back where they were.` for 4 s.
+A failed run that took the selection selects its issues again, unless the project or board changed meanwhile or the answer was a 401.
 A pane pick also reads `<sprint field>,updated` back after its 204, with the property read-back's retries.
 A read-back names the save that asked for it, so a late one changes nothing.
 A read-back that fails keeps the destination and shows the re-read line until the issue is moved or opened again.
 A refused pane pick also shows the pane's `Sprint not saved: <reason>` line.
 The reason joins `errorMessages` and then the `errors` values with `; `, and a 429 quotes Jira's message when it gives one.
 A 401 on the board read, the sprint read, the move, the re-read or the read-back ends the session with no toast.
-While a move runs, the row shows the destination and takes no press, and the issue's row and pane carry the saving mark.
+While a run is in flight, its rows show the destination and take no press, and each issue's row and pane carry the saving mark.
 
 ## Toasts
 
