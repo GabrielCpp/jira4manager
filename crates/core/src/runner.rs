@@ -566,9 +566,14 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::MoveIssue { epoch, key, to } => {
-                let result = self.send_move(&key, to).await;
-                self.send(Msg::IssueMoved { epoch, key, result });
+            Cmd::MoveIssues {
+                epoch,
+                run,
+                keys,
+                to,
+            } => {
+                let result = self.send_move(&keys, to).await;
+                self.send(Msg::IssuesMoved { epoch, run, result });
             }
             Cmd::RereadSections {
                 epoch,
@@ -1774,12 +1779,11 @@ impl Executor {
             .await
     }
 
-    async fn send_move(&self, key: &str, to: Option<u64>) -> Result<(), JiraError> {
+    async fn send_move(&self, keys: &[String], to: Option<u64>) -> Result<(), JiraError> {
         let api = self.api()?;
-        let keys = [key.to_owned()];
         match to {
-            Some(sprint) => self.race(api.move_to_sprint(sprint, &keys)).await,
-            None => self.race(api.move_to_backlog(&keys)).await,
+            Some(sprint) => self.race(api.move_to_sprint(sprint, keys)).await,
+            None => self.race(api.move_to_backlog(keys)).await,
         }
     }
 

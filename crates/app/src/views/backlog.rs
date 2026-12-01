@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, KanbanBacklogView, MainView,
-    MoveControl, MoveMenuView, RowView, SectionKey, SectionView,
+    MenuSubject, MoveControl, MoveMenuView, RowView, SectionKey, SectionView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -22,9 +22,11 @@ use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::issue_filters::no_match_line;
 use crate::views::issue_groups::{
-    AGE_WIDTH, ChipOrder, RowControls, SPELLED_AGE_WIDTH, category_icon, chip_owner, issue_row,
+    AGE_WIDTH, ChipOrder, RowControls, RowSelect, SPELLED_AGE_WIDTH, category_icon, chip_owner,
+    issue_row,
 };
 use crate::views::list_states::{self, Area, Failure};
+use crate::views::selection_bar;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
@@ -219,21 +221,53 @@ pub fn held(backlog: &BacklogView, key: &str) -> Option<Held> {
 
 #[derive(Clone)]
 pub struct MoveFollow {
-    pub key: String,
+    pub keys: Vec<String>,
     pub to: SectionKey,
+    pub menu: Option<MenuSubject>,
     pub seen: Option<(SectionKey, bool)>,
     pub moved: bool,
 }
 
 impl MoveFollow {
     #[must_use]
-    pub fn new(key: &str, to: SectionKey) -> Self {
-        Self {
-            key: key.to_owned(),
+    pub fn moving(
+        shown: &BacklogView,
+        subject: Option<&MenuSubject>,
+        key: Option<&str>,
+        to: SectionKey,
+    ) -> Option<Self> {
+        let picked = shown.selection.as_ref().filter(|selection| {
+            key.is_none_or(|key| selection.keys.iter().any(|held| held == key))
+        });
+        let keys: Vec<String> = match picked {
+            Some(selection) => selection
+                .keys
+                .iter()
+                .filter(|key| held(shown, key).is_none_or(|held| held.section != to))
+                .cloned()
+                .collect(),
+            None => key.map(str::to_owned).into_iter().collect(),
+        };
+        (!keys.is_empty()).then(|| Self {
+            keys,
             to,
+            menu: subject.cloned(),
             seen: None,
             moved: false,
-        }
+        })
+    }
+
+    #[must_use]
+    pub fn first(&self) -> &str {
+        self.keys.first().map_or("", String::as_str)
+    }
+}
+
+#[must_use]
+pub fn menu_row(subject: &MenuSubject) -> Option<&str> {
+    match subject {
+        MenuSubject::Row(key) => Some(key),
+        MenuSubject::Selection { row } => row.as_deref(),
     }
 }
 
@@ -377,6 +411,10 @@ pub fn render(
         focused: controls.focused,
     };
     let content = || content(backlog, controls, handle, cx);
+    let selection = backlog
+        .selection
+        .as_ref()
+        .map(|selection| selection_bar::render(selection, backlog, controls, handle, cx));
     let bar = backlog
         .bar
         .as_ref()
@@ -385,6 +423,7 @@ pub fn render(
         .flex_1()
         .min_h_0()
         .children(bar)
+        .children(selection)
         .child(list_states::area(area, content, handle, cx))
 }
 
@@ -421,14 +460,12 @@ fn content(
 }
 
 struct Drawing {
-    content: BacklogContent,
+    shown: Rc<BacklogView>,
     slots: Vec<Slot>,
-    project: String,
     compact: bool,
     press: LabelPress,
     pending: Pending,
     handle: Rc<CoreHandle>,
-    menu: Option<MoveMenuView>,
     menu_controls: MenuControls,
     moves: Moves,
 }
@@ -437,7 +474,7 @@ impl Drawing {
     fn item(&self, at: usize, cx: &App) -> Option<AnyElement> {
         let drawn = self.slot(at, cx)?;
         let over = self.moves.over.get();
-        if over.is_none() || self.slots[at].section_key(&self.content) != over {
+        if over.is_none() || self.slots[at].section_key(&self.shown.content) != over {
             return Some(drawn);
         }
         Some(
@@ -453,7 +490,7 @@ impl Drawing {
     }
 
     fn slot(&self, at: usize, cx: &App) -> Option<AnyElement> {
-        let content = &self.content;
+        let content = &self.shown.content;
         let handle = &self.handle;
         match self.slots[at] {
             Slot::Head(at) => section(content, at).map(|held| {
@@ -473,7 +510,7 @@ impl Drawing {
                 let drawn = no_match_line(&id, line, handle, &self.pending, cx);
                 Some(drawn.pl_8().py_1().into_any_element())
             }),
-            Slot::Footer => Some(footer(&self.project, handle, cx)),
+            Slot::Footer => Some(footer(&self.shown.project_key, handle, cx)),
             Slot::Line => match content {
                 BacklogContent::Kanban(held) => held
                     .line
@@ -495,7 +532,7 @@ impl Drawing {
     }
 
     fn line_of(&self, item: &RowView, cx: &App) -> AnyElement {
-        let (age_width, scrum) = match self.content {
+        let (age_width, scrum) = match self.shown.content {
             BacklogContent::Kanban(_) => (SPELLED_AGE_WIDTH, false),
             BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => {
                 (AGE_WIDTH, true)
@@ -516,33 +553,73 @@ impl Drawing {
                     by_key: false,
                 })
             }),
+            select: scrum.then(|| RowSelect {
+                toggle: Intent::Board(BoardIntent::ToggleSelect {
+                    key: item.key.clone(),
+                }),
+                range: Intent::Board(BoardIntent::RangeSelect {
+                    key: item.key.clone(),
+                }),
+            }),
         };
         let mut line = issue_row(item, controls, self.compact, &self.handle, cx).flex_none();
         if item.move_to == MoveControl::Ready {
-            line = draggable(line, item, &self.moves.lifted);
+            let count = self
+                .shown
+                .selection
+                .as_ref()
+                .map(|selection| selection.count)
+                .filter(|count| item.checkbox == Some(true) && *count > 1);
+            line = draggable(line, item, count, &self.moves.lifted);
         }
-        let Some(menu) = self.menu.as_ref().filter(|menu| menu.key == item.key) else {
+        let opened = self
+            .shown
+            .menu
+            .as_ref()
+            .filter(|menu| menu_row(&menu.subject) == Some(item.key.as_str()));
+        let Some(menu) = opened else {
             return line.into_any_element();
         };
+        let controls = &self.menu_controls;
         let follow = &self.moves.follow;
-        let drawn = backlog_menu::render(menu, &self.menu_controls, follow, &self.handle, cx);
-        let anchor = h_flex()
-            .px_2()
-            .when(!menu.by_key, gpui::Styled::justify_end)
-            .child(div().relative().size_0().child(drawn));
+        let anchor = anchored_menu(&self.shown, menu, controls, follow, &self.handle, cx);
         div()
             .flex()
             .flex_col()
             .child(line)
-            .child(anchor)
+            .child(anchor.px_2())
             .into_any_element()
     }
 }
 
-fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
+pub fn anchored_menu(
+    shown: &BacklogView,
+    menu: &MoveMenuView,
+    controls: &MenuControls,
+    follow: &Follow,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
+    let subject = &menu.subject;
+    let key = match subject {
+        MenuSubject::Row(key) => Some(key.as_str()),
+        MenuSubject::Selection { .. } => None,
+    };
+    let planned = |to| MoveFollow::moving(shown, Some(subject), key, to);
+    let drawn = backlog_menu::render(menu, controls, follow, planned, handle, cx);
+    h_flex()
+        .when(
+            !backlog_menu::opens_rightward(menu),
+            gpui::Styled::justify_end,
+        )
+        .child(div().relative().size_0().child(drawn))
+}
+
+fn draggable(line: Row, item: &RowView, count: Option<usize>, lifted: &Lifted) -> Row {
     let dragged = DraggedRow {
         key: item.key.clone(),
         summary: item.summary.clone(),
+        count,
         grab: Point::default(),
     };
     let lifted = Rc::clone(lifted);
@@ -561,15 +638,22 @@ fn draggable(line: Row, item: &RowView, lifted: &Lifted) -> Row {
 struct DraggedRow {
     key: String,
     summary: String,
+    count: Option<usize>,
     grab: Point<Pixels>,
 }
 
 impl Render for DraggedRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shift = (self.grab.x - PREVIEW_INSET).max(px(0.));
-        div().pl(shift).child(
-            drag_preview("row-drag-preview", &self.summary, &self.key, cx).w(px(PREVIEW_WIDTH)),
-        )
+        let foot = match self.count {
+            Some(count) => {
+                note("row-drag-count", Role::Label, &copy::drag_count(count)).into_any_element()
+            }
+            None => self.key.clone().into_any_element(),
+        };
+        div()
+            .pl(shift)
+            .child(drag_preview("row-drag-preview", &self.summary, foot, cx).w(px(PREVIEW_WIDTH)))
     }
 }
 
@@ -611,12 +695,11 @@ fn pointer_mark(backlog: Rc<BacklogView>, rows: ListState, moves: Moves) -> impl
 
 fn drop_zone(
     list: Stateful<Div>,
-    backlog: &BacklogView,
+    backlog: Rc<BacklogView>,
     rows: ListState,
     moves: &Moves,
     handle: &Rc<CoreHandle>,
 ) -> Stateful<Div> {
-    let backlog = Rc::new(backlog.clone());
     let mark = pointer_mark(Rc::clone(&backlog), rows.clone(), moves.clone());
     let follow = Rc::clone(&moves.follow);
     let handle = Rc::clone(handle);
@@ -626,7 +709,7 @@ fn drop_zone(
             let Some(to) = pointed(&backlog, &rows, &dragged.key, at) else {
                 return;
             };
-            follow.replace(Some(MoveFollow::new(&dragged.key, to)));
+            follow.replace(MoveFollow::moving(&backlog, None, Some(&dragged.key), to));
             handle.send(Intent::Board(BoardIntent::MoveRow {
                 key: dragged.key.clone(),
                 to,
@@ -640,15 +723,14 @@ fn list(
     controls: &Controls,
     handle: &Rc<CoreHandle>,
 ) -> AnyElement {
+    let shown = Rc::new(backlog.clone());
     let drawing = Drawing {
         slots: slots(&backlog.content),
-        content: backlog.content.clone(),
-        project: backlog.project_key.clone(),
+        shown: Rc::clone(&shown),
         compact: controls.compact_rows,
         press: Rc::clone(controls.bar.pills.label_press),
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),
-        menu: backlog.menu.clone(),
         menu_controls: controls.menu.clone(),
         moves: controls.scroll.moves.clone(),
     };
@@ -667,7 +749,7 @@ fn list(
         .min_h_0()
         .child(rows);
     let scrolled = controls.scroll.rows();
-    drop_zone(area, backlog, scrolled, &controls.scroll.moves, handle).into_any_element()
+    drop_zone(area, shown, scrolled, &controls.scroll.moves, handle).into_any_element()
 }
 
 fn spaced_head(

@@ -88,6 +88,13 @@ impl IssueList {
         Some(self.rows.remove(at))
     }
 
+    pub fn put_at(&mut self, at: usize, row: IssueRow) {
+        let at = at.min(self.rows.len());
+        if self.keep(row) {
+            self.rows[at..].rotate_right(1);
+        }
+    }
+
     pub fn keep(&mut self, row: IssueRow) -> bool {
         if !self.keys.insert(row.key.clone()) {
             return false;

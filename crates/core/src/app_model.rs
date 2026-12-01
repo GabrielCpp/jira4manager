@@ -19,7 +19,7 @@ use crate::snapshot::{
     SectionKey, SignInView, Snapshot, ViewKind,
 };
 use crate::state::backlog::{BacklogResult, Section};
-use crate::state::backlog_move::BacklogMove;
+use crate::state::backlog_move::{BacklogMove, MoveRun};
 use crate::state::board::{
     BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
 };
@@ -40,6 +40,7 @@ use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::projects::ProjectsState;
 use crate::state::property_edit::PropertySave;
+use crate::state::selection::Selection;
 use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
@@ -222,9 +223,9 @@ pub enum Msg {
         save: u64,
         result: Result<IssueContent, JiraError>,
     },
-    IssueMoved {
+    IssuesMoved {
         epoch: u64,
-        key: String,
+        run: u64,
         result: Result<(), JiraError>,
     },
     SectionsReread {
@@ -479,7 +480,7 @@ impl Msg {
     }
 
     fn failed_move(&self) -> Option<(u64, &JiraError)> {
-        if let Self::IssueMoved {
+        if let Self::IssuesMoved {
             epoch,
             result: Err(error),
             ..
@@ -574,7 +575,7 @@ impl Msg {
             | Self::ContentRead { .. }
             | Self::PropertySent { .. }
             | Self::PropertyRead { .. }
-            | Self::IssueMoved { .. }
+            | Self::IssuesMoved { .. }
             | Self::SectionsReread { .. }
             | Self::EpicsOpened { .. }
             | Self::DoneEpicsLoaded { .. }
@@ -738,9 +739,10 @@ pub enum Cmd {
         field: String,
         edit: IssueEdit,
     },
-    MoveIssue {
+    MoveIssues {
         epoch: u64,
-        key: String,
+        run: u64,
+        keys: Vec<String>,
         to: Option<u64>,
     },
     RereadSections {
@@ -877,7 +879,7 @@ impl Cmd {
             | Self::LoadLanding { .. }
             | Self::LoadPicks { .. }
             | Self::SaveProperty { .. }
-            | Self::MoveIssue { .. }
+            | Self::MoveIssues { .. }
             | Self::RereadSections { .. }
             | Self::ReadProperty { .. }
             | Self::CreateIssue { .. }
@@ -968,6 +970,8 @@ pub struct AppModel {
     changes: InFlight<Change>,
     card_moves: InFlight<CardMove>,
     backlog_moves: InFlight<BacklogMove>,
+    move_runs: HashMap<u64, MoveRun>,
+    selection: Selection,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
     opened_epics: HashSet<String>,
@@ -1031,6 +1035,8 @@ impl AppModel {
             changes: InFlight::default(),
             card_moves: InFlight::default(),
             backlog_moves: InFlight::default(),
+            move_runs: HashMap::new(),
+            selection: Selection::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
             opened_epics: HashSet::new(),
@@ -1067,6 +1073,7 @@ impl AppModel {
         self.retain_highlight();
         self.drop_hidden_epic_selection(epic_in_sight.as_deref());
         self.close_unoffered_sprint_picker();
+        self.settle_selection();
         self.settle_move_menu();
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
@@ -1134,7 +1141,7 @@ impl AppModel {
             | Msg::ContentRead { .. }
             | Msg::PropertySent { .. }
             | Msg::PropertyRead { .. }) => self.change_answered(change),
-            moved @ (Msg::IssueMoved { .. } | Msg::SectionsReread { .. }) => {
+            moved @ (Msg::IssuesMoved { .. } | Msg::SectionsReread { .. }) => {
                 self.backlog_move_answered(moved)
             }
             epic @ (Msg::EpicsOpened { .. }
@@ -1312,6 +1319,7 @@ impl AppModel {
         self.epic_memories.clear();
         self.board = None;
         self.board_memories.clear();
+        self.selection = Selection::default();
         self.epic_highlight = None;
         self.epic_pane = None;
         self.epic_kinds.clear();
@@ -1340,6 +1348,7 @@ impl AppModel {
         self.changes.clear();
         self.card_moves.clear();
         self.backlog_moves.clear();
+        self.move_runs.clear();
         self.title_saves.clear();
         self.content_saves.clear();
         self.property_saves.clear();
@@ -2444,6 +2453,7 @@ mod pills;
 mod properties;
 mod property_edit;
 mod remove;
+mod selection;
 mod sprint_move;
 mod title;
 

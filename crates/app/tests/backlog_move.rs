@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
-
 use gpui::{Pixels, Point, Role, TestAppContext, point, px};
 use j4m_app::a11y::query;
 use j4m_app::strings;
@@ -13,39 +11,18 @@ use jira_api::fake::scenarios::{
 };
 use jira_api::fake::{Call, FakeJira, Held, SprintDef};
 use support::board::{
-    SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_backlog, await_loaded, await_that,
-    calls_sent, hold_section_reads, mix_world, replay, row_of, section_counts,
-    signed_in_to_backlog, signed_in_to_board, tab_label,
+    FILTER, SIGN_IN_TOAST, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_backlog, await_loaded,
+    await_that, calls_sent, hold_section_reads, marked_sections, marks_nothing, menu_open,
+    mix_world, move_button, opened_backlog as opened, replay, row_of, section_counts, send,
+    signed_in_to_board, tab_label,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, none, screen_field, value_button};
 
 mod support;
 
-const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
-const FILTER: &str = "board-filter-text";
-
-fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
-    let mut ui = signed_in_to_backlog(cx, fake, "CASE");
-    ui.advance(SIGN_IN_TOAST);
-    fake.clear_requests();
-    ui
-}
-
-fn move_button(key: &str) -> String {
-    format!("backlog-row-{key}-move")
-}
-
 fn item(key: &str, to: &str) -> String {
     format!("move-menu-{key}-{to}")
-}
-
-fn menu_open(ui: &mut Ui<'_>) -> bool {
-    ui.has("move-menu")
-}
-
-fn settled(ui: &mut Ui<'_>, key: &str) {
-    await_that(ui, "the end of the move", |ui| !ui.row_saving(key));
 }
 
 fn counts(ui: &mut Ui<'_>, section: &str) -> [String; 4] {
@@ -54,11 +31,6 @@ fn counts(ui: &mut Ui<'_>, section: &str) -> [String; 4] {
 
 fn tally(held: [&str; 4]) -> [String; 4] {
     held.map(str::to_owned)
-}
-
-fn send(ui: &mut Ui<'_>, intent: BoardIntent) {
-    ui.rig.handle.send(Intent::Board(intent));
-    ui.settle();
 }
 
 fn toggle(ui: &mut Ui<'_>, section: SectionKey) {
@@ -72,18 +44,6 @@ fn move_with_keys(ui: &mut Ui<'_>, key: &str, steps: usize) {
         ui.press("down");
     }
     ui.activate("enter");
-}
-
-fn marked_sections(ui: &mut Ui<'_>) -> Vec<&'static str> {
-    [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED]
-        .into_iter()
-        .filter(|section| ui.has(section) && ui.section_marked(section))
-        .collect()
-}
-
-fn marks_nothing(ui: &mut Ui<'_>) {
-    assert_eq!(ui.marked_slots(), Vec::<usize>::new());
-    assert_eq!(marked_sections(ui), Vec::<&str>::new());
 }
 
 #[gpui::test]
@@ -131,7 +91,7 @@ fn move_to_opens_the_menu_and_a_click_on_an_item_moves_the_row(cx: &mut TestAppC
     assert!(ui.pane_key().is_none());
     assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
     assert!(!ui.label(&row_of(key)).ends_with(", saving"));
     assert_eq!(ui.message(), Some(format!("{key} moved to Sprint 15")));
     assert_role(&mut ui, "message-dismiss", Role::Button, strings::DISMISS);
@@ -217,7 +177,7 @@ fn a_menu_taller_than_the_window_keeps_the_highlighted_destination_in_sight(
     assert!(!menu_open(&mut ui));
     assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -241,7 +201,7 @@ fn the_wheel_scrolls_a_tall_menu_and_a_click_chooses_its_last_destination(cx: &m
     assert!(!menu_open(&mut ui));
     assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -323,7 +283,7 @@ fn the_menu_works_from_the_keyboard_alone_and_returns_focus_to_its_opener(cx: &m
     assert_eq!(calls_sent(&ui), []);
 
     move_with_keys(&mut ui, key, 2);
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 
     assert!(ui.row_in(SPRINT_16).contains(key));
     focus_is(&mut ui, &row_of(key));
@@ -418,7 +378,7 @@ fn a_drop_on_a_destination_moves_and_a_drop_elsewhere_sends_nothing(cx: &mut Tes
     focus_is(&mut ui, &row_of(key));
     assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 fn scroll_under_the_pointer(ui: &mut Ui<'_>, at: Point<Pixels>, to: &str) {
@@ -457,7 +417,7 @@ fn a_wheel_scroll_under_a_still_pointer_moves_the_mark_and_the_drop(cx: &mut Tes
     assert_eq!(ui.row_in(SPRINT_16), [key.as_str()]);
     assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -524,7 +484,7 @@ fn a_refresh_that_reflows_the_sections_mid_drag_moves_the_mark(cx: &mut TestAppC
 
     assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -579,7 +539,7 @@ fn a_saving_row_has_move_to_disabled_no_drag_and_no_m(cx: &mut TestAppContext) {
 
     assert_eq!(calls_sent(&ui), [Call::MoveToSprint]);
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -601,7 +561,7 @@ fn a_row_that_starts_saving_while_dragged_ends_its_drag(cx: &mut TestAppContext)
 
     assert!(!ui.dragging());
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 }
 
 #[gpui::test]
@@ -693,9 +653,11 @@ fn focus_follows_the_moved_row_into_its_destination_and_back(cx: &mut TestAppCon
     assert!(ui.row_in(SPRINT_15).contains(key));
     focus_is(&mut ui, &row_of(key));
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
     assert_eq!(ui.row_in(UNPLANNED), [key.as_str()]);
     focus_is(&mut ui, &row_of(key));
+    ui.press("tab");
+    focus_is(&mut ui, &format!("{}-select", row_of(key)));
     ui.press("tab");
     focus_is(&mut ui, &move_button(key));
 }
@@ -750,7 +712,7 @@ fn focus_moved_elsewhere_during_a_move_stays_there(cx: &mut TestAppContext) {
     ui.focus_node(FILTER);
 
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 
     focus_is(&mut ui, FILTER);
 }
@@ -768,7 +730,7 @@ fn confirmed_with_the_reread_held(
     for held in moved {
         held.release();
     }
-    settled(ui, key);
+    ui.await_move_of(key);
     reread
 }
 
@@ -943,6 +905,8 @@ fn focus_stays_on_a_moved_row_the_reread_puts_elsewhere_in_its_section(cx: &mut 
 
     focus_is(&mut ui, &row_of(key));
     ui.press("tab");
+    focus_is(&mut ui, &format!("{}-select", row_of(key)));
+    ui.press("tab");
     focus_is(&mut ui, &move_button(key));
 }
 
@@ -1002,7 +966,7 @@ fn a_frame_with_the_menu_still_open_after_a_choice_keeps_the_follow(cx: &mut Tes
     ui.redraw();
     assert!(menu_open(&mut ui));
     ui.settle();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 
     focus_is(&mut ui, &row_of(key));
 }
@@ -1033,7 +997,7 @@ fn focus_scrolls_to_a_destination_that_is_out_of_sight(cx: &mut TestAppContext) 
         "{row:?} in {list:?}"
     );
     held.release();
-    settled(&mut ui, key);
+    ui.await_move_of(key);
     focus_is(&mut ui, &row_of(key));
 }
 
@@ -1054,7 +1018,7 @@ fn a_pane_pick_leaves_focus_in_the_pane(cx: &mut TestAppContext) {
     });
 
     ui.press("enter");
-    settled(&mut ui, key);
+    ui.await_move_of(key);
 
     assert!(ui.row_in(SPRINT_14).contains(key));
     focus_is(&mut ui, &value_button(&field));

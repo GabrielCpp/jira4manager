@@ -1,11 +1,12 @@
 use gpui::{App, Context, FocusHandle, KeyBinding, ListState, Window, actions};
-use j4m_core::snapshot::{BacklogView, BoardView, MainView};
+use j4m_core::snapshot::{BacklogView, BoardView, MainView, MenuSubject};
 
 use crate::a11y;
 use crate::views::backlog::{self, BacklogScroll};
 use crate::views::backlog_menu;
 use crate::views::board::{self, BoardScroll};
 use crate::views::pane_focus::{FOCUS_TRIES, bring_into_sight, shows_whole};
+use crate::views::selection_bar;
 
 const CONTEXT: &str = "Shell";
 const TOAST_PREFIX: &str = "message-";
@@ -83,8 +84,14 @@ struct UnderToast {
 }
 
 struct MenuOpener {
-    key: String,
+    subject: MenuSubject,
     control: String,
+}
+
+#[derive(Default)]
+struct Picking {
+    row: Option<String>,
+    picked: Vec<String>,
 }
 
 #[derive(Default)]
@@ -98,6 +105,7 @@ pub struct Bodies {
     toast_return: Option<UnderToast>,
     menu_opener: Option<MenuOpener>,
     row_focus: Option<String>,
+    picking: Picking,
 }
 
 impl Bodies {
@@ -243,6 +251,9 @@ impl Bodies {
         };
         let focused = a11y::focused_id(window);
         let before = std::mem::replace(&mut self.row_focus, focused.clone());
+        if let Some(key) = focused.as_deref().and_then(backlog::control_row) {
+            self.picking.row = Some(key.to_owned());
+        }
         if shown.menu.is_some() {
             self.hold_menu(shown, focused.as_deref(), window, cx);
             return;
@@ -254,26 +265,10 @@ impl Bodies {
         let in_menu = focused
             .as_deref()
             .is_some_and(|id| id.starts_with(backlog_menu::ITEM_PREFIX));
-        let followed = self
-            .backlog
-            .follow()
-            .borrow()
-            .as_ref()
-            .map(|held| held.key.clone());
-        if let Some(opener) = self.menu_opener.take()
-            && (lost || in_menu)
-            && followed.as_ref() != Some(&opener.key)
+        let dropped = lost || in_menu;
+        if self.return_to_opener(main, shown, dropped, homes[1], window, cx)
+            || self.leave_bar(main, shown, before.as_deref(), homes[1], window, cx)
         {
-            let back = [opener.control, backlog::row_id(&opener.key)];
-            if !back.iter().any(|id| a11y::focus(id, window, cx)) {
-                match backlog::past_cap_header(shown, &opener.key) {
-                    Some(header) => {
-                        self.land(main, header.to_owned(), FOCUS_TRIES, window, cx);
-                    }
-                    None => window.focus(homes[1], cx),
-                }
-            }
-            cx.notify();
             return;
         }
         let past_cap = before
@@ -291,7 +286,12 @@ impl Bodies {
         let Some(mut follow) = self.backlog.follow().borrow_mut().take() else {
             return;
         };
-        let Some(held) = backlog::held(shown, &follow.key) else {
+        let Some(held) = backlog::held(shown, follow.first()) else {
+            if let Some(header) = backlog::past_cap_header(shown, follow.first())
+                && (lost || in_menu)
+            {
+                self.land(main, header.to_owned(), FOCUS_TRIES, window, cx);
+            }
             return;
         };
         let destination = backlog::sections(shown)
@@ -300,7 +300,8 @@ impl Bodies {
         let owned = lost
             || in_menu
             || focused.as_deref().is_some_and(|id| {
-                backlog::control_row(id) == Some(follow.key.as_str())
+                backlog::control_row(id)
+                    .is_some_and(|key| follow.keys.iter().any(|held| held == key))
                     || destination.is_some_and(|section| section.id == id)
             });
         if !owned {
@@ -319,6 +320,71 @@ impl Bodies {
         }
     }
 
+    fn return_to_opener<T: 'static>(
+        &mut self,
+        main: &MainView,
+        shown: &BacklogView,
+        dropped: bool,
+        body: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> bool {
+        let followed = self
+            .backlog
+            .follow()
+            .borrow()
+            .as_ref()
+            .and_then(|held| held.menu.clone());
+        let Some(opener) = self.menu_opener.take() else {
+            return false;
+        };
+        if !dropped || followed.as_ref() == Some(&opener.subject) {
+            return false;
+        }
+        let row = backlog::menu_row(&opener.subject);
+        let back = [Some(opener.control), row.map(backlog::row_id)];
+        if !back.iter().flatten().any(|id| a11y::focus(id, window, cx)) {
+            match row.and_then(|key| backlog::past_cap_header(shown, key)) {
+                Some(header) => self.land(main, header.to_owned(), FOCUS_TRIES, window, cx),
+                None => window.focus(body, cx),
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn leave_bar<T: 'static>(
+        &mut self,
+        main: &MainView,
+        shown: &BacklogView,
+        before: Option<&str>,
+        body: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> bool {
+        if let Some(selection) = &shown.selection {
+            self.picking.picked.clone_from(&selection.keys);
+            return false;
+        }
+        let first = std::mem::take(&mut self.picking.picked).into_iter().next();
+        let from_bar = before.is_some_and(|id| id.starts_with(selection_bar::BAR_PREFIX));
+        let Some(first) = first.filter(|_| from_bar) else {
+            return false;
+        };
+        if self.backlog.follow().borrow().is_some() {
+            return false;
+        }
+        let back = [self.picking.row.as_deref(), Some(first.as_str())]
+            .into_iter()
+            .flatten()
+            .find_map(|key| backlog::held(shown, key));
+        match back {
+            Some(held) => self.land(main, held.id, FOCUS_TRIES, window, cx),
+            None => window.focus(body, cx),
+        }
+        true
+    }
+
     fn hold_menu<T: 'static>(
         &mut self,
         shown: &BacklogView,
@@ -329,20 +395,26 @@ impl Bodies {
         let Some(menu) = &shown.menu else {
             return;
         };
-        let control = if menu.by_key {
-            backlog::row_id(&menu.key)
-        } else {
-            backlog::move_button_id(&menu.key)
-        };
-        self.menu_opener = Some(MenuOpener {
-            key: menu.key.clone(),
-            control,
-        });
+        let held = self.menu_opener.as_ref();
+        if held.is_none_or(|opener| opener.subject != menu.subject) {
+            let control = match backlog::menu_row(&menu.subject) {
+                Some(key) if menu.by_key => backlog::row_id(key),
+                Some(key) => backlog::move_button_id(key),
+                None => focused
+                    .filter(|id| menu.by_key && !id.starts_with(backlog_menu::ITEM_PREFIX))
+                    .unwrap_or(selection_bar::MOVE_ID)
+                    .to_owned(),
+            };
+            self.menu_opener = Some(MenuOpener {
+                subject: menu.subject.clone(),
+                control,
+            });
+        }
         let follow = self.backlog.follow();
         let stale = follow
             .borrow()
             .as_ref()
-            .is_some_and(|held| held.key != menu.key);
+            .is_some_and(|held| held.menu.as_ref() != Some(&menu.subject));
         if stale {
             follow.replace(None);
         }

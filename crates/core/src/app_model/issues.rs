@@ -1008,6 +1008,7 @@ impl AppModel {
             age: self.age_of(row, copy::age),
             move_to: MoveControl::Hidden,
             targets: Vec::new(),
+            checkbox: None,
         }
     }
 

@@ -185,15 +185,13 @@ impl AppModel {
             confirmed_at: None,
         };
         self.begin_save(&key, &id, save);
-        self.start_move(
-            &key,
-            MoveStart {
-                to: destination,
-                from: field.current,
-                former: field.former,
-                field: Some(id),
-            },
-        )
+        self.start_run(MoveStart {
+            keys: vec![(key, field.current)],
+            to: destination,
+            field: Some(id),
+            former: Some(field.former),
+            picked: false,
+        })
     }
 
     pub(super) fn close_unoffered_sprint_picker(&mut self) {

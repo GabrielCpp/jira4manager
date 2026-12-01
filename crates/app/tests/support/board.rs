@@ -4,7 +4,8 @@ use async_channel::Receiver;
 use gpui::{Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
-use j4m_core::{Snapshot, copy};
+use j4m_core::snapshot::BoardIntent;
+use j4m_core::{Intent, Snapshot, copy};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 
 use super::epics::assert_role;
@@ -37,6 +38,10 @@ impl Ui<'_> {
 
     pub fn row_saving(&mut self, key: &str) -> bool {
         self.has(&format!("backlog-row-{key}-saving"))
+    }
+
+    pub fn await_move_of(&mut self, key: &str) {
+        await_that(self, "the end of the move", |ui| !ui.row_saving(key));
     }
 
     pub fn row_in(&mut self, section: &str) -> Vec<String> {
@@ -123,6 +128,41 @@ impl Ui<'_> {
             shown = next;
         }
     }
+}
+
+pub const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
+pub const FILTER: &str = "board-filter-text";
+
+pub fn opened_backlog<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
+    let mut ui = signed_in_to_backlog(cx, fake, "CASE");
+    ui.advance(SIGN_IN_TOAST);
+    fake.clear_requests();
+    ui
+}
+
+pub fn move_button(key: &str) -> String {
+    format!("backlog-row-{key}-move")
+}
+
+pub fn menu_open(ui: &mut Ui<'_>) -> bool {
+    ui.has("move-menu")
+}
+
+pub fn send(ui: &mut Ui<'_>, intent: BoardIntent) {
+    ui.rig.handle.send(Intent::Board(intent));
+    ui.settle();
+}
+
+pub fn marked_sections(ui: &mut Ui<'_>) -> Vec<&'static str> {
+    [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED]
+        .into_iter()
+        .filter(|section| ui.has(section) && ui.section_marked(section))
+        .collect()
+}
+
+pub fn marks_nothing(ui: &mut Ui<'_>) {
+    assert_eq!(ui.marked_slots(), Vec::<usize>::new());
+    assert_eq!(marked_sections(ui), Vec::<&str>::new());
 }
 
 pub fn signed_in_to_backlog<'c>(

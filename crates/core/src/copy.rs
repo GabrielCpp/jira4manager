@@ -824,7 +824,7 @@ pub fn pill_name(pill: Pill) -> &'static str {
 
 #[must_use]
 pub fn selected_count(count: usize) -> String {
-    format!("{count} selected")
+    format!("{} selected", grouped(count))
 }
 
 #[must_use]
@@ -1058,6 +1058,43 @@ pub fn move_menu_title(key: &str) -> String {
 #[must_use]
 pub fn drop_target_label(label: &str) -> String {
     format!("{label}, {DROP_TARGET}")
+}
+
+pub const ESC_HINT: &str = "Esc";
+pub const SELECTION_BAR: &str = "Selected issues";
+pub const MOVE_SELECTION_LABEL: &str = "Move the selected issues to";
+
+#[must_use]
+pub fn select_label(key: &str) -> String {
+    format!("Select {key}")
+}
+
+#[must_use]
+pub fn move_many_title(count: usize) -> String {
+    format!("Move {} to", drag_count(count))
+}
+
+#[must_use]
+pub fn drag_count(count: usize) -> String {
+    format!("{} issues", grouped(count))
+}
+
+#[must_use]
+pub fn moved_many_to(count: usize, sprint: &str) -> String {
+    format!("Moved {} to {sprint}", drag_count(count))
+}
+
+#[must_use]
+pub fn moved_many_to_backlog(count: usize) -> String {
+    format!("Moved {} to the backlog", drag_count(count))
+}
+
+#[must_use]
+pub fn many_did_not_move(count: usize) -> String {
+    format!(
+        "{} did not move. They are back where they were.",
+        drag_count(count)
+    )
 }
 
 #[must_use]

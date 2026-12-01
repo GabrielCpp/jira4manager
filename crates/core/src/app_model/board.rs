@@ -83,6 +83,23 @@ impl AppModel {
                 Vec::new()
             }
             BoardIntent::MoveRow { key, to } => self.move_row(&key, to),
+            BoardIntent::ToggleSelect { key } => {
+                self.toggle_select(&key);
+                Vec::new()
+            }
+            BoardIntent::RangeSelect { key } => {
+                self.range_select(&key);
+                Vec::new()
+            }
+            BoardIntent::ClearSelection => {
+                self.clear_selection();
+                Vec::new()
+            }
+            BoardIntent::OpenSelectionMenu { by_key } => {
+                self.open_selection_menu(by_key);
+                Vec::new()
+            }
+            BoardIntent::MoveSelection { to } => self.move_selection(to),
         }
     }
 
@@ -670,6 +687,7 @@ impl AppModel {
             bar,
             content,
             menu: None,
+            selection: None,
         }
     }
 

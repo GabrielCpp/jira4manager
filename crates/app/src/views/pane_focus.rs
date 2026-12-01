@@ -26,6 +26,13 @@ const PANE_PREFIXES: [&str; 9] = [
     "pane-",
 ];
 
+#[must_use]
+pub fn in_pane(control: &str) -> bool {
+    PANE_PREFIXES
+        .iter()
+        .any(|prefix| control.starts_with(prefix))
+}
+
 pub struct Homes {
     pub root: FocusHandle,
     pub list: FocusHandle,
@@ -60,8 +67,7 @@ pub fn keep_focus<T: 'static>(
         }
         return;
     }
-    let left_the_pane =
-        held.is_some_and(|held| PANE_PREFIXES.iter().any(|prefix| held.starts_with(prefix)));
+    let left_the_pane = held.is_some_and(in_pane);
     if main.nav.is_some() && (list_covered || left_the_pane) {
         if issue_pane(main).is_some() {
             a11y::focus("pane-header", window, cx);

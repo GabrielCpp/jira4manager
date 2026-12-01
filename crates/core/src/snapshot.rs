@@ -558,6 +558,7 @@ pub struct BoardPage<C> {
     pub bar: Option<BoardBarView>,
     pub content: C,
     pub menu: Option<MoveMenuView>,
+    pub selection: Option<SelectionView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -655,6 +656,7 @@ pub struct SectionView {
 pub struct FoldedRow {
     pub key: String,
     pub saving: bool,
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -810,6 +812,7 @@ pub struct RowView {
     pub age: String,
     pub move_to: MoveControl,
     pub targets: Vec<SectionKey>,
+    pub checkbox: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -821,8 +824,22 @@ pub enum MoveControl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionView {
+    pub count: usize,
+    pub text: String,
+    pub keys: Vec<String>,
+    pub can_move: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuSubject {
+    Row(String),
+    Selection { row: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveMenuView {
-    pub key: String,
+    pub subject: MenuSubject,
     pub title: String,
     pub by_key: bool,
     pub items: Vec<MoveItemView>,
@@ -1003,6 +1020,11 @@ pub enum BoardIntent {
     ChooseMoveHighlight,
     CloseMoveMenu,
     MoveRow { key: String, to: SectionKey },
+    ToggleSelect { key: String },
+    RangeSelect { key: String },
+    ClearSelection,
+    OpenSelectionMenu { by_key: bool },
+    MoveSelection { to: SectionKey },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

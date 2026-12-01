@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jira_api::{IssueRow, Sprint};
 use serde_json::{Value, json};
@@ -19,7 +19,8 @@ fn is_work(row: &IssueRow) -> bool {
     row.fields.issuetype.as_ref().is_none_or(is_standard)
 }
 
-fn is_done(row: &IssueRow) -> bool {
+#[must_use]
+pub fn is_done(row: &IssueRow) -> bool {
     Category::of(&row.fields.status) == Category::Done
 }
 
@@ -105,6 +106,22 @@ impl Destination {
 
 #[must_use]
 pub fn destinations(heads: &[SprintHead], current: SectionKey, now: i64) -> Vec<Destination> {
+    shared_destinations(heads, &[current], now)
+}
+
+#[must_use]
+pub fn shared_destinations(
+    heads: &[SprintHead],
+    members: &[SectionKey],
+    now: i64,
+) -> Vec<Destination> {
+    all_destinations(heads, now)
+        .into_iter()
+        .filter(|destination| members.iter().any(|held| *held != destination.to))
+        .collect()
+}
+
+fn all_destinations(heads: &[SprintHead], now: i64) -> Vec<Destination> {
     let shown = heads.iter().find(|head| head.active).map(|head| head.id);
     let detail = |head: &SprintHead| {
         if !head.active {
@@ -116,22 +133,19 @@ pub fn destinations(heads: &[SprintHead], current: SectionKey, now: i64) -> Vec<
             copy::FURTHER_ACTIVE.to_owned()
         }
     };
-    let sprints = heads
-        .iter()
-        .filter(|head| current != SectionKey::Sprint(head.id))
-        .map(|head| Destination {
-            to: SectionKey::Sprint(head.id),
-            name: head.name.clone(),
-            active: head.active,
-            detail: detail(head),
-        });
-    let backlog = (current != SectionKey::Backlog).then(|| Destination {
+    let sprints = heads.iter().map(|head| Destination {
+        to: SectionKey::Sprint(head.id),
+        name: head.name.clone(),
+        active: head.active,
+        detail: detail(head),
+    });
+    let backlog = Destination {
         to: SectionKey::Backlog,
         name: copy::BACKLOG.to_owned(),
         active: false,
         detail: copy::NO_SPRINT_DETAIL.to_owned(),
-    });
-    sprints.chain(backlog).collect()
+    };
+    sprints.chain(std::iter::once(backlog)).collect()
 }
 
 #[must_use]
@@ -155,10 +169,29 @@ pub struct Moving<'a> {
     pub row: &'a IssueRow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrawnKey<'a> {
+    pub key: &'a str,
+    pub section: SectionKey,
+    pub drawn: bool,
+    pub selectable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveSubject {
+    Row {
+        key: String,
+        from: SectionKey,
+    },
+    Selection {
+        row: Option<String>,
+        members: Vec<(String, SectionKey)>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveMenu {
-    pub key: String,
-    pub from: SectionKey,
+    pub subject: MoveSubject,
     pub highlight: usize,
     pub by_key: bool,
 }
@@ -436,6 +469,56 @@ impl BacklogResult {
     }
 
     #[must_use]
+    pub fn drawn_order<'a>(
+        &'a self,
+        moving: &[Moving<'a>],
+        collapsed: Option<&BTreeSet<SectionKey>>,
+        visible: impl Fn(&IssueRow) -> bool,
+        saving: impl Fn(&str) -> bool,
+    ) -> Vec<DrawnKey<'a>> {
+        let mut order = Vec::new();
+        for section in self.sections() {
+            let drawn = !collapsed.is_some_and(|held| held.contains(&section.key));
+            let rows = section.rows_with(moving);
+            order.extend(
+                rows.into_iter()
+                    .filter(|row| visible(row))
+                    .map(|row| DrawnKey {
+                        key: &row.key,
+                        section: section.key,
+                        drawn,
+                        selectable: !is_done(row) && !saving(&row.key),
+                    }),
+            );
+        }
+        order
+    }
+
+    pub fn restore(&mut self, key: &str, from: SectionKey, to: SectionKey, former: &[String]) {
+        let BacklogLists::Sections(sections) = &mut self.lists else {
+            return;
+        };
+        if !sections.iter().any(|section| section.key == from) {
+            return;
+        }
+        let Some(row) = sections
+            .iter_mut()
+            .find(|section| section.key == to)
+            .and_then(|section| section.list.remove(key))
+        else {
+            return;
+        };
+        for section in sections {
+            if section.key == from {
+                let at = former_place(section.list.rows(), key, former);
+                section.list.put_at(at, row.clone());
+            } else {
+                section.list.remove(key);
+            }
+        }
+    }
+
+    #[must_use]
     pub fn overlay<'a>(&'a self, moves: &[(&'a str, &'a BacklogMove)]) -> Vec<Moving<'a>> {
         moves
             .iter()
@@ -492,6 +575,17 @@ pub struct KeptBacklog {
     pub result: BacklogResult,
     pub count: Option<String>,
     pub stamps: HashMap<SectionKey, u64>,
+}
+
+fn former_place(held: &[IssueRow], key: &str, former: &[String]) -> usize {
+    let Some(at) = former.iter().position(|listed| listed == key) else {
+        return held.len();
+    };
+    let found = |listed: &String| held.iter().position(|row| &row.key == listed);
+    let after = former[..at].iter().rev().find_map(found).map(|at| at + 1);
+    after
+        .or_else(|| former[at + 1..].iter().find_map(found))
+        .unwrap_or(held.len())
 }
 
 fn keep_each_key_once(sections: &mut [Section]) {
@@ -1246,5 +1340,108 @@ mod tests {
         let stamps = held.carry_newer(&mut newer, 6);
         assert_eq!(drawn(&newer), [vec!["A-1"], vec!["A-2", "A-3"]]);
         assert_eq!(stamps.get(&SectionKey::Sprint(14)), Some(&6));
+    }
+
+    #[test]
+    fn the_shared_destinations_of_one_member_are_its_own_and_of_two_every_one() {
+        let heads = story_heads();
+        let shared = |members: &[SectionKey]| -> Vec<SectionKey> {
+            shared_destinations(&heads, members, NOW)
+                .into_iter()
+                .map(|held| held.to)
+                .collect()
+        };
+        for member in [SectionKey::Sprint(15), SectionKey::Backlog] {
+            let own: Vec<SectionKey> = destinations(&heads, member, NOW)
+                .into_iter()
+                .map(|held| held.to)
+                .collect();
+            assert_eq!(shared(&[member, member]), own, "{member:?}");
+        }
+        assert_eq!(
+            shared(&[SectionKey::Sprint(15), SectionKey::Backlog]),
+            [
+                SectionKey::Sprint(14),
+                SectionKey::Sprint(15),
+                SectionKey::Sprint(16),
+                SectionKey::Backlog
+            ]
+        );
+        assert_eq!(shared(&[]), []);
+    }
+
+    #[test]
+    fn the_drawn_order_runs_down_the_sections_and_marks_folded_done_and_saving_rows() {
+        let held = result(vec![
+            section(
+                SectionKey::Sprint(14),
+                vec![open("A-1"), row("A-2", Some(0), false, Some("done"))],
+            ),
+            section(SectionKey::Backlog, vec![open("A-3"), open("A-4")]),
+        ]);
+        let folded = BTreeSet::from([SectionKey::Backlog]);
+
+        let order = held.drawn_order(
+            &[],
+            Some(&folded),
+            |row| row.key != "A-4",
+            |key| key == "A-1",
+        );
+
+        let seen: Vec<(&str, bool, bool)> = order
+            .iter()
+            .map(|held| (held.key, held.drawn, held.selectable))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("A-1", true, false),
+                ("A-2", true, false),
+                ("A-3", false, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_restored_row_goes_between_the_former_neighbours_that_remain() {
+        let former: Vec<String> = ["A-1", "A-2", "A-3", "A-4"].map(str::to_owned).into();
+        for (left, expected) in [
+            (vec!["A-1", "A-4"], vec!["A-1", "A-2", "A-4"]),
+            (vec!["A-4", "A-1"], vec!["A-4", "A-1", "A-2"]),
+            (vec!["A-9", "A-3"], vec!["A-9", "A-2", "A-3"]),
+            (vec!["A-9", "A-8"], vec!["A-9", "A-8", "A-2"]),
+        ] {
+            let mut held = result(vec![
+                section(SectionKey::Sprint(14), vec![open("A-2"), open("B-1")]),
+                capped(section(
+                    SectionKey::Backlog,
+                    left.iter().map(|key| open(key)).collect(),
+                )),
+            ]);
+
+            held.restore("A-2", SectionKey::Backlog, SectionKey::Sprint(14), &former);
+
+            assert_eq!(drawn(&held), [vec!["B-1"], expected], "{left:?}");
+            assert!(!held.sections()[1].changed);
+            assert_eq!(held.tab_count_with(&[]), "1,000+");
+        }
+    }
+
+    #[test]
+    fn a_row_the_lists_hold_elsewhere_stays_there() {
+        let mut held = result(vec![
+            section(SectionKey::Sprint(14), vec![]),
+            section(SectionKey::Sprint(15), vec![open("A-2")]),
+            section(SectionKey::Backlog, vec![open("A-1")]),
+        ]);
+
+        held.restore(
+            "A-2",
+            SectionKey::Backlog,
+            SectionKey::Sprint(14),
+            &["A-1".to_owned(), "A-2".to_owned()],
+        );
+
+        assert_eq!(drawn(&held), [vec![], vec!["A-2"], vec!["A-1"]]);
     }
 }

@@ -13,7 +13,7 @@ use crate::snapshot::{
 };
 use crate::state::backlog::{
     BacklogLists, BacklogResult, KanbanList, KeptBacklog, Moving, Section, SprintHead, SprintsRead,
-    category_counts, row_destinations, sprint_span,
+    category_counts, is_done, row_destinations, sprint_span,
 };
 use crate::state::board::{
     BoardKind, BoardLine, BoardLoad, BoardRead, BoardResult, BoardState, ShownSprint, landing,
@@ -40,6 +40,11 @@ pub(super) fn kanban_line_names<'a>(
         }
     }
     names
+}
+
+struct Offer<'a> {
+    heads: &'a [SprintHead],
+    picked: Vec<SectionKey>,
 }
 
 pub(super) fn section_name(section: &Section) -> String {
@@ -485,6 +490,16 @@ impl AppModel {
                     let moves = moves_of(&self.backlog_moves, &load.project, board);
                     let moving = kept.result.overlay(&moves);
                     let heads = kept.result.heads();
+                    let picked = self
+                        .drawn_selection()
+                        .map_or_else(Vec::new, |drawn| drawn.destinations)
+                        .into_iter()
+                        .map(|destination| destination.to)
+                        .collect();
+                    let offer = Offer {
+                        heads: &heads,
+                        picked,
+                    };
                     BacklogContent::Sections(
                         sections
                             .iter()
@@ -499,7 +514,7 @@ impl AppModel {
                                     .filter(|key| !self.backlog_moves.contains(*key))
                                     .map(str::to_owned)
                                     .collect();
-                                self.section_view(section, expanded, &moving, &heads, past_cap)
+                                self.section_view(section, expanded, &moving, &offer, past_cap)
                             })
                             .collect(),
                     )
@@ -518,6 +533,7 @@ impl AppModel {
             bar,
             content,
             menu: self.move_menu_view(),
+            selection: self.selection_view(),
         }
     }
 
@@ -563,7 +579,7 @@ impl AppModel {
         section: &Section,
         expanded: bool,
         moving: &[Moving<'_>],
-        heads: &[SprintHead],
+        offer: &Offer<'_>,
         past_cap: Vec<String>,
     ) -> SectionView {
         let sprint = section.sprint.as_ref();
@@ -632,7 +648,7 @@ impl AppModel {
         let rows = if expanded {
             drawn
                 .into_iter()
-                .map(|row| self.backlog_row_view(row, section.key, heads))
+                .map(|row| self.backlog_row_view(row, section.key, offer))
                 .collect()
         } else {
             Vec::new()
@@ -667,24 +683,23 @@ impl AppModel {
         FoldedRow {
             key: row.key.clone(),
             saving: self.backlog_moves.contains(&row.key),
+            picked: self.selection.contains(&row.key),
         }
     }
 
-    fn backlog_row_view(
-        &self,
-        row: &IssueRow,
-        section: SectionKey,
-        heads: &[SprintHead],
-    ) -> RowView {
+    fn backlog_row_view(&self, row: &IssueRow, section: SectionKey, offer: &Offer<'_>) -> RowView {
         let epic = self.card_epic(row).map(|parent| self.chip_for(&parent));
         let shown = self.shown_row(row);
         let more = shown.fields.labels.len().saturating_sub(2);
         let more = (more > 0).then(|| copy::more_labels(more));
         let saving = self.backlog_moves.contains(&row.key);
+        let checkbox = (!saving && !is_done(row)).then(|| self.selection.contains(&row.key));
         let targets: Vec<SectionKey> = if saving {
             Vec::new()
+        } else if checkbox == Some(true) && !is_done(&shown) {
+            offer.picked.clone()
         } else {
-            row_destinations(heads, section, &shown, self.now)
+            row_destinations(offer.heads, section, &shown, self.now)
                 .into_iter()
                 .map(|destination| destination.to)
                 .collect()
@@ -700,7 +715,8 @@ impl AppModel {
             saving,
             move_to,
             targets,
-            ..self.row_view_with(&shown, false, epic, more)
+            checkbox,
+            ..self.row_view_with(&shown, checkbox == Some(true), epic, more)
         }
     }
 }

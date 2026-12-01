@@ -14,7 +14,7 @@ use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{
     self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
-    saving_mark, tip,
+    saving_mark, tick_glyph, tip,
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
@@ -22,6 +22,7 @@ pub const AGE_WIDTH: f32 = 36.;
 pub const SPELLED_AGE_WIDTH: f32 = 56.;
 const MOVE_WIDTH: f32 = 76.;
 const MOVE_HEIGHT: f32 = 22.;
+const CHECK_WIDTH: f32 = 24.;
 
 #[derive(Clone, Copy)]
 pub enum ChipFit {
@@ -43,6 +44,13 @@ pub struct RowControls<'a> {
     pub order: ChipOrder,
     pub age_width: f32,
     pub move_to: Option<Intent>,
+    pub select: Option<RowSelect>,
+}
+
+#[derive(Clone)]
+pub struct RowSelect {
+    pub toggle: Intent,
+    pub range: Intent,
 }
 
 #[derive(Clone)]
@@ -164,6 +172,7 @@ pub fn chip_owner(control: &str) -> &str {
     control
         .strip_suffix("-epic")
         .or_else(|| control.strip_suffix("-move"))
+        .or_else(|| control.strip_suffix("-select"))
         .or_else(|| control.rsplit_once("-label-").map(|(owner, _)| owner))
         .unwrap_or(control)
 }
@@ -301,6 +310,7 @@ fn render_row(
         order: ChipOrder::LabelsFirst,
         age_width: AGE_WIDTH,
         move_to: None,
+        select: None,
     };
     issue_row(item, controls, compact, handle, cx)
 }
@@ -318,9 +328,13 @@ pub fn issue_row(
     if item.saving && controls.move_to.is_some() {
         label = copy::saving_label(&label);
     }
+    let selects = controls.select.is_some();
     let base = row(&id, &label)
         .selected(item.selected)
-        .on_click(send(handle, controls.open));
+        .on_click(open_or_pick(handle, controls.open, controls.select.clone()));
+    let check = controls
+        .select
+        .map(|select| check_cell(&id, item, select, handle));
     let mut meta = h_flex().gap_2().items_center();
     let epic = item.epic.as_ref().map(|epic| {
         let intent = (controls.epic)(item.key.clone(), epic.key.clone());
@@ -336,10 +350,12 @@ pub fn issue_row(
     let move_to = controls
         .move_to
         .map(|intent| move_cell(&id, item, intent, handle));
-    let mut line = base.pl_8().pr_2().py_1().child(
+    let base = if selects { base.pl_2() } else { base.pl_8() };
+    let mut line = base.pr_2().py_1().child(
         h_flex()
             .gap_3()
             .items_center()
+            .children(check)
             .child(attribute(
                 &format!("{id}-priority"),
                 item.priority.as_deref(),
@@ -390,6 +406,44 @@ pub fn issue_row(
         line = line.child(saving_mark(&id, quiet));
     }
     line
+}
+
+fn open_or_pick(
+    handle: &Rc<CoreHandle>,
+    open: Intent,
+    select: Option<RowSelect>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let handle = Rc::clone(handle);
+    move |window, _| {
+        let held = window.modifiers();
+        let intent = match &select {
+            Some(select) if held.shift => &select.range,
+            Some(select) if held.control || held.platform => &select.toggle,
+            _ => &open,
+        };
+        handle.send(intent.clone());
+    }
+}
+
+fn check_cell(row_id: &str, item: &RowView, select: RowSelect, handle: &Rc<CoreHandle>) -> Div {
+    let cell = div().flex_none().w(px(CHECK_WIDTH));
+    let Some(checked) = item.checkbox else {
+        return cell;
+    };
+    let handle = Rc::clone(handle);
+    let pressed = button(&format!("{row_id}-select"), &copy::select_label(&item.key))
+        .role(Role::CheckBox)
+        .body(div().flex().justify_center().child(tick_glyph(checked)))
+        .toggled(checked)
+        .on_tick(move |ranged, _, _| {
+            let intent = if ranged {
+                &select.range
+            } else {
+                &select.toggle
+            };
+            handle.send(intent.clone());
+        });
+    cell.child(pressed)
 }
 
 fn move_cell(row_id: &str, item: &RowView, intent: Intent, handle: &Rc<CoreHandle>) -> Div {

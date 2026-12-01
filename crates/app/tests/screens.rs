@@ -46,7 +46,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 136] = [
+const STATES: [&str; 141] = [
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -183,6 +183,11 @@ const STATES: [&str; 136] = [
     "backlog-drag-over",
     "backlog-moved-toast",
     "backlog-move-failed-toast",
+    "backlog-selected",
+    "backlog-selection-menu",
+    "backlog-selection-drag",
+    "backlog-many-moved-toast",
+    "backlog-many-failed-toast",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -823,7 +828,7 @@ fn drag_for(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, state: &
             |fake| board_world(fake, state),
             [&card(MOVED_CARD), &column_body(DONE_COLUMN)],
         ),
-        "backlog-drag-over" => drag_between(
+        "backlog-drag-over" | "backlog-selection-drag" => drag_between(
             cx,
             window,
             state,
@@ -1227,7 +1232,43 @@ fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
 const MOVED_ROW: &str = "CASE-4";
 const SPRINT_ROW: &str = "CASE-9";
 
+const PICKED_ROWS: [&str; 3] = ["CASE-2", MOVED_ROW, "CASE-8"];
+
+fn move_a_selection(rig: &support::Rig, state: &str) {
+    if !matches!(
+        state,
+        "backlog-selected"
+            | "backlog-selection-menu"
+            | "backlog-selection-drag"
+            | "backlog-many-moved-toast"
+            | "backlog-many-failed-toast"
+    ) {
+        return;
+    }
+    let send = |intent: BoardIntent| {
+        rig.handle.send(Intent::Board(intent));
+        rig.quiet();
+    };
+    for key in PICKED_ROWS {
+        send(BoardIntent::ToggleSelect {
+            key: key.to_owned(),
+        });
+    }
+    if state == "backlog-selection-menu" {
+        send(BoardIntent::OpenSelectionMenu { by_key: false });
+    }
+    if state == "backlog-many-failed-toast" {
+        rig.jira.refuse_next(Call::MoveToSprint, 404);
+    }
+    if state.starts_with("backlog-many-") {
+        send(BoardIntent::MoveSelection {
+            to: SectionKey::Sprint(15),
+        });
+    }
+}
+
 fn move_a_row(rig: &support::Rig, state: &str) -> Option<Held> {
+    move_a_selection(rig, state);
     let held = (state == "backlog-row-saving").then(|| rig.hold(Call::MoveToSprint));
     if state == "backlog-move-menu" {
         rig.handle.send(Intent::Board(BoardIntent::OpenMoveMenu {
@@ -2256,12 +2297,20 @@ fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
     let mark: Colour = drop_mark_color;
     let success: Colour = success_text;
     let danger: Colour = danger_text;
+    let plain: Colour = |app| app.theme().foreground;
+    let accent: Colour = |_| accent_color();
     let saving = format!("{}-saving", row_of(MOVED_ROW));
     for (state, id, color) in [
         ("backlog-row-saving", saving.as_str(), muted),
         ("backlog-drag-over", "backlog-sprint-15", mark),
         ("backlog-moved-toast", "message", success),
         ("backlog-move-failed-toast", "message", danger),
+        ("backlog-many-moved-toast", "message", success),
+        ("backlog-many-failed-toast", "message", danger),
+        ("backlog-selected", "backlog-selection-count", plain),
+        ("backlog-selected", "backlog-row-CASE-4-select", plain),
+        ("backlog-selected", "backlog-row-CASE-3-select", plain),
+        ("backlog-selected", "backlog-row-CASE-4", accent),
     ] {
         let [area] = places(
             state,
@@ -2283,6 +2332,47 @@ fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
             );
         }
     }
+}
+
+#[test]
+fn the_backlog_selection_meets_the_text_floor_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let text = vec![
+            (
+                "selection count and checkboxes",
+                theme.foreground,
+                theme.background,
+            ),
+            (
+                "checkbox and key on a selected row",
+                theme.foreground,
+                selected_tint(app),
+            ),
+            (
+                "quiet text on a selected row",
+                quiet_text(true, app),
+                selected_tint(app),
+            ),
+            (
+                "selection bar Move to and Clear",
+                theme.button_foreground,
+                theme.button,
+            ),
+            ("drag count", theme.muted_foreground, theme.background),
+            (
+                "toast of several moved",
+                success_text(app),
+                theme.background,
+            ),
+            (
+                "toast of several not moved",
+                danger_text(app),
+                theme.background,
+            ),
+        ];
+        at_least(4.5, text).collect()
+    });
 }
 
 #[test]

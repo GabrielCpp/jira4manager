@@ -6,7 +6,7 @@ use gpui::{
     deferred, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{BoardIntent, MoveItemView, MoveMenuView};
+use j4m_core::snapshot::{BoardIntent, MenuSubject, MoveItemView, MoveMenuView, SectionKey};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
@@ -44,13 +44,19 @@ pub fn highlighted_item(menu: &MoveMenuView) -> Option<(String, usize)> {
         .map(|(at, item)| (item.id.clone(), at))
 }
 
+#[must_use]
+pub fn opens_rightward(menu: &MoveMenuView) -> bool {
+    menu.by_key || menu.subject == MenuSubject::Selection { row: None }
+}
+
 fn send(handle: &Rc<CoreHandle>, intent: BoardIntent) {
     handle.send(Intent::Board(intent));
 }
 
 fn item(
-    key: &str,
+    subject: &MenuSubject,
     held: &MoveItemView,
+    planned: Option<MoveFollow>,
     follow: &Follow,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -69,7 +75,7 @@ fn item(
                 .child(held.detail.clone()),
         );
     let id = held.id.clone();
-    let key = key.to_owned();
+    let subject = subject.clone();
     let to = held.to;
     let follow = Rc::clone(follow);
     let handle = Rc::clone(handle);
@@ -80,14 +86,14 @@ fn item(
         .on_press(move |by, window, _| {
             let on_focused =
                 by == Press::Keyboard && a11y::focused_id(window).as_deref() == Some(id.as_str());
-            follow.replace(Some(MoveFollow::new(&key, to)));
-            let intent = if on_focused {
-                BoardIntent::ChooseMoveHighlight
-            } else {
-                BoardIntent::MoveRow {
+            follow.replace(planned.clone());
+            let intent = match &subject {
+                _ if on_focused => BoardIntent::ChooseMoveHighlight,
+                MenuSubject::Row(key) => BoardIntent::MoveRow {
                     key: key.clone(),
                     to,
-                }
+                },
+                MenuSubject::Selection { .. } => BoardIntent::MoveSelection { to },
             };
             send(&handle, intent);
         });
@@ -100,13 +106,14 @@ pub fn render(
     menu: &MoveMenuView,
     controls: &MenuControls,
     follow: &Follow,
+    planned: impl Fn(SectionKey) -> Option<MoveFollow>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
     let items = menu
         .items
         .iter()
-        .map(|held| item(&menu.key, held, follow, handle, cx));
+        .map(|held| item(&menu.subject, held, planned(held.to), follow, handle, cx));
     let list = region(MENU_ID, &menu.title, Role::Menu)
         .flex()
         .flex_col()
@@ -144,7 +151,7 @@ pub fn render(
         |_| true,
     )
     .on_action(move |_: &Leave, _, _| send(&leave_handle, BoardIntent::CloseMoveMenu));
-    let corner = if menu.by_key {
+    let corner = if opens_rightward(menu) {
         Anchor::TopLeft
     } else {
         Anchor::TopRight

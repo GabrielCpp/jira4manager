@@ -469,7 +469,7 @@ struct DraggedCard {
 
 impl Render for DraggedCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        drag_preview("card-drag-preview", &self.summary, &self.key, cx).w(px(COLUMN_WIDTH))
+        drag_preview("card-drag-preview", &self.summary, self.key.clone(), cx).w(px(COLUMN_WIDTH))
     }
 }
 

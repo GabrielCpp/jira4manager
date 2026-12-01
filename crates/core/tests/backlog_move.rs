@@ -7,8 +7,7 @@ use std::time::Duration;
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{
-    BoardIntent, BoardTab, Indicator, MoveControl, MoveMenuView, PropertyControl, RowView,
-    SectionKey, SectionView, Snapshot, ViewKind,
+    BoardIntent, BoardTab, Indicator, MoveControl, PropertyControl, SectionKey, Snapshot, ViewKind,
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_of, backlog_open,
@@ -19,12 +18,14 @@ use j4m_core::test_support::{
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, date_sprint, done_future,
-    empty_backlog, fake_year, in_sprint, section_cap, set_boards, set_status, single_active,
-    utc_noon,
+    empty_backlog, fake_year, in_sprint, section_cap, set_boards, set_status, utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira, Held};
 use serde_json::{Value, json};
-use support::backlog::{counts, drawn, mix_sections, mix_world};
+use support::backlog::{
+    assert_backlog_emptied, drawn, intent, items, menu, mix_sections, mix_world, move_to, moves,
+    offered, opened, row, single_active_after_the_board, tallies, tally, text, two_board_world,
+};
 use support::property::{choose, done, list, list_labels, named, open_field, pick, saving};
 use support::{
     IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
@@ -41,33 +42,12 @@ const DONE: &str = "20003";
 
 type Sections = Vec<(String, Vec<String>)>;
 
-fn opened() -> (FakeJira, BacklogMix, CoreHarness) {
-    let (fake, mix) = mix_world();
-    let harness = backlog_open(&fake, "CASE");
-    fake.clear_requests();
-    (fake, mix, harness)
-}
-
-fn intent(harness: &CoreHarness, intent: BoardIntent) {
-    harness.send(Intent::Board(intent));
-}
-
 fn open_menu(harness: &CoreHarness, key: &str) {
     intent(
         harness,
         BoardIntent::OpenMoveMenu {
             key: key.to_owned(),
             by_key: false,
-        },
-    );
-}
-
-fn move_to(harness: &CoreHarness, key: &str, to: SectionKey) {
-    intent(
-        harness,
-        BoardIntent::MoveRow {
-            key: key.to_owned(),
-            to,
         },
     );
 }
@@ -88,19 +68,6 @@ fn past_cap(harness: &CoreHarness) -> Sections {
         .collect()
 }
 
-fn menu(harness: &CoreHarness) -> Option<MoveMenuView> {
-    backlog_view(harness).menu
-}
-
-fn items(harness: &CoreHarness) -> Vec<(String, String)> {
-    menu(harness)
-        .unwrap()
-        .items
-        .into_iter()
-        .map(|item| (item.name, item.detail))
-        .collect()
-}
-
 fn highlighted(harness: &CoreHarness) -> Vec<String> {
     menu(harness)
         .unwrap()
@@ -108,13 +75,6 @@ fn highlighted(harness: &CoreHarness) -> Vec<String> {
         .into_iter()
         .filter(|item| item.highlighted)
         .map(|item| item.name)
-        .collect()
-}
-
-fn offered(names: &[(&str, &str)]) -> Vec<(String, String)> {
-    names
-        .iter()
-        .map(|(name, detail)| ((*name).to_owned(), (*detail).to_owned()))
         .collect()
 }
 
@@ -128,30 +88,6 @@ fn sections(held: [Vec<&String>; 4]) -> Sections {
 
 fn at<'a>(mix: &'a BacklogMix, held: &[usize]) -> Vec<&'a String> {
     held.iter().map(|&index| &mix.keys[index]).collect()
-}
-
-fn row(harness: &CoreHarness, key: &str) -> RowView {
-    backlog_sections(harness)
-        .into_iter()
-        .flat_map(|section| section.rows)
-        .find(|row| row.key == key)
-        .unwrap_or_else(|| panic!("no row {key}"))
-}
-
-fn tallies(section: &SectionView) -> (String, String) {
-    (counts(section).join(" "), section.count_text.clone())
-}
-
-fn tally(harness: &CoreHarness, name: &str) -> (String, String) {
-    tallies(&drawn_section(harness, name))
-}
-
-fn text(counts: &str, total: &str) -> (String, String) {
-    (counts.to_owned(), total.to_owned())
-}
-
-fn moves(harness: &CoreHarness) -> usize {
-    count(harness, Call::MoveToSprint) + count(harness, Call::MoveToBacklog)
 }
 
 fn answered(harness: &CoreHarness, key: &str) {
@@ -304,12 +240,7 @@ fn a_move_draws_the_row_last_in_its_destination_with_every_count_before_the_answ
         (MoveControl::Saving, 0)
     );
     assert_eq!(tally(&harness, "Sprint 15"), text("2 1 0", "3 issues"));
-    assert_eq!(tally(&harness, "Backlog"), text("0 0 0", "0 issues"));
-    assert_eq!(
-        drawn_section(&harness, "Backlog").empty.as_deref(),
-        Some(copy::BACKLOG_EMPTY)
-    );
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 0"));
+    assert_backlog_emptied(&harness);
     assert_eq!(
         sent_details(&fake, Call::MoveToSprint),
         [format!(r#"15 {{"issues":["{key}"]}}"#)]
@@ -627,13 +558,7 @@ fn a_filtered_backlog_changes_both_numbers_on_both_headers() {
 
 #[test]
 fn the_board_follows_a_confirmed_move_into_and_out_of_the_active_sprint() {
-    let (fake, mix) = mix_world();
-    single_active(&fake, &mix);
-    let harness = project_open(&fake, "CASE");
-    show_board(&harness);
-    board_loaded(&harness);
-    show_backlog(&harness);
-    backlog_loaded(&harness);
+    let (fake, mix, harness) = single_active_after_the_board();
     let board = |harness: &CoreHarness| {
         harness.send(show_tab(BoardTab::Board));
         board_loaded(harness);
@@ -1493,10 +1418,7 @@ fn a_full_load_landing_after_a_newer_reread_keeps_the_reread_lists() {
 
 #[test]
 fn a_load_of_a_board_no_longer_shown_lands_with_the_moved_card() {
-    let (fake, mix) = mix_world();
-    let first = fake.with_world(|world| world.board_def(1)).unwrap();
-    let other = BoardDef::new(7, "Other board", "scrum", &[("To Do", &["10001"])]);
-    set_boards(&fake, "CASE", vec![first, other]);
+    let (fake, mix) = two_board_world();
     let key = &mix.keys[6];
     let (harness, cards, load) = backlog_with_a_board_load_held(&fake);
     move_to(&harness, key, TO_14);

@@ -3,10 +3,10 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement, Interactivity, IntoElement, Modifiers, ParentElement, Pixels, Point,
-    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
-    Styled, StyledText, Window, div, px,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    HighlightStyle, Hsla, InteractiveElement, Interactivity, IntoElement, KeyboardButton,
+    Modifiers, ParentElement, Pixels, Point, Render, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, StyledText, Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -43,6 +43,7 @@ pub enum Press {
 }
 
 type Pressed = Rc<dyn Fn(Press, &mut Window, &mut App)>;
+type Ticked = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 #[allow(clippy::struct_excessive_bools)]
@@ -60,6 +61,7 @@ pub struct Btn {
     text: Option<SharedString>,
     handler: Option<Handler>,
     press: Option<Pressed>,
+    tick: Option<Ticked>,
     target: Option<SharedString>,
     tab_index: Option<isize>,
     tab_stop: bool,
@@ -88,6 +90,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         text: None,
         handler: None,
         press: None,
+        tick: None,
         target: None,
         tab_index: None,
         tab_stop: true,
@@ -199,6 +202,15 @@ impl Btn {
             assisted(Press::Keyboard, window, app);
         });
         self.press = Some(handler);
+        self
+    }
+
+    #[must_use]
+    pub fn on_tick(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        let handler: Ticked = Rc::new(handler);
+        let assisted = handler.clone();
+        register_handler(&self.id, move |window, app| assisted(false, window, app));
+        self.tick = Some(handler);
         self
     }
 
@@ -459,8 +471,20 @@ impl Btn {
                 press(by, window, app);
             });
         }
+        if let Some(tick) = self.tick {
+            button = button.on_click(move |event, window, app| {
+                app.stop_propagation();
+                if !entered(event) {
+                    tick(event.modifiers().shift, window, app);
+                }
+            });
+        }
         button
     }
+}
+
+fn entered(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter)
 }
 
 impl RenderOnce for Btn {
@@ -980,7 +1004,12 @@ pub fn tick_glyph(ticked: bool) -> &'static str {
 }
 
 #[must_use]
-pub fn drag_preview(selector: &'static str, summary: &str, key: &str, cx: &App) -> Div {
+pub fn drag_preview(
+    selector: &'static str,
+    summary: &str,
+    foot: impl IntoElement,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     v_flex()
         .debug_selector(move || selector.to_owned())
@@ -998,7 +1027,7 @@ pub fn drag_preview(selector: &'static str, summary: &str, key: &str, cx: &App) 
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(key.to_owned()),
+                .child(foot),
         )
 }
 

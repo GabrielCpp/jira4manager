@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    BoardIntent, BoardPickerView, ContentControl, ContentView, CreateView, EditorView,
+    BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView, CreateView, EditorView,
     FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens,
     PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl,
     ViewKind,
@@ -41,7 +41,7 @@ use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::option_list::{self, ListActions};
-use crate::views::pane_focus::{Homes, PaneFocus, shows_whole};
+use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
@@ -669,6 +669,9 @@ impl Shell {
             board_menu: main_of(&self.snapshot)
                 .filter(|main| main.view == ViewKind::Board)
                 .map(|_| self.epics.nav_open()),
+            clear_selection: self
+                .can_clear_selection()
+                .then_some(Intent::Board(BoardIntent::ClearSelection)),
             create: self.create().cloned(),
             filters_enabled: !self.pane_focus.covers_list()
                 && self.filters().is_some_and(|filters| filters.enabled),
@@ -932,29 +935,49 @@ impl Shell {
         true
     }
 
-    fn press_move_key(&self, keystroke: &gpui::Keystroke, window: &Window) -> bool {
+    fn press_row_key(&self, keystroke: &gpui::Keystroke, window: &Window) -> bool {
         let held = keystroke.modifiers;
-        if keystroke.key != "m" || held.control || held.alt || held.platform || held.function {
+        if held.control || held.alt || held.platform || held.function {
             return false;
         }
         let listed = main_of(&self.snapshot).and_then(|main| main.backlog.as_ref());
-        let Some((listed, focused)) = listed.zip(a11y::focused_id(window)) else {
+        let Some(listed) = listed else {
             return false;
         };
-        let row = backlog::control_row(&focused).filter(|key| {
-            backlog::sections(listed)
-                .iter()
-                .flat_map(|section| &section.rows)
-                .any(|row| row.key == *key)
-        });
-        let Some(key) = row else {
+        let intent = match keystroke.key.as_str() {
+            "x" => focused_row(listed, window).map(|key| BoardIntent::ToggleSelect { key }),
+            "m" if listed.selection.is_some() => self
+                .selection_takes_keys(listed, window)
+                .then_some(BoardIntent::OpenSelectionMenu { by_key: true }),
+            "m" => focused_row(listed, window)
+                .map(|key| BoardIntent::OpenMoveMenu { key, by_key: true }),
+            _ => None,
+        };
+        let Some(intent) = intent else {
             return false;
         };
-        self.handle.send(Intent::Board(BoardIntent::OpenMoveMenu {
-            key: key.to_owned(),
-            by_key: true,
-        }));
+        self.handle.send(Intent::Board(intent));
         true
+    }
+
+    fn selection_takes_keys(&self, listed: &BacklogView, window: &Window) -> bool {
+        !a11y::text_input_focused(window)
+            && !a11y::focused_id(window).is_some_and(|id| pane_focus::in_pane(&id))
+            && listed.menu.is_none()
+            && !self.list_open()
+    }
+
+    fn can_clear_selection(&self) -> bool {
+        main_of(&self.snapshot)
+            .and_then(|main| main.backlog.as_ref())
+            .is_some_and(|listed| listed.selection.is_some() && listed.menu.is_none())
+            && !self.list_open()
+            && !self.pane_open()
+            && self.pane_list().is_none()
+    }
+
+    fn list_open(&self) -> bool {
+        self.open_list().is_some() || self.picker().is_some_and(|picker| picker.open)
     }
 
     fn follow_held(&mut self, focused: Option<String>, keyed: bool) -> bool {
@@ -1769,6 +1792,16 @@ fn open_intent(opens: &Opens) -> Intent {
     }
 }
 
+fn focused_row(listed: &BacklogView, window: &Window) -> Option<String> {
+    let focused = a11y::focused_id(window)?;
+    let key = backlog::control_row(&focused)?;
+    backlog::sections(listed)
+        .iter()
+        .flat_map(|section| &section.rows)
+        .any(|row| row.key == key)
+        .then(|| key.to_owned())
+}
+
 fn focus_within(prefix: &str, window: &Window) -> bool {
     a11y::focused_id(window).is_some_and(|id| {
         id.strip_prefix(prefix)
@@ -1851,6 +1884,7 @@ struct Keys {
     in_main: bool,
     epics: Option<EpicKeys>,
     board_menu: Option<bool>,
+    clear_selection: Option<Intent>,
     create: Option<CreateView>,
     filters_enabled: bool,
     tip_shown: bool,
@@ -1929,6 +1963,12 @@ impl Keys {
     ) {
         match keystroke.key.as_str() {
             "escape" if menu_open => self.dismiss_menu(window, cx),
+            "escape" if self.clear_selection.is_some() && !self.closes_a_tip(window) => {
+                if let Some(clear) = &self.clear_selection {
+                    self.handle.send(clear.clone());
+                }
+                cx.stop_propagation();
+            }
             "j" | "k" | "up" | "down" => {
                 if self.subject == Subject::Epic && self.scroll_epic_pane(keystroke, window, cx) {
                     cx.stop_propagation();
@@ -1949,7 +1989,7 @@ impl Keys {
             .shell
             .update(cx, |shell, cx| {
                 shell.press_on_cards(keystroke, window, cx)
-                    || shell.press_move_key(keystroke, window)
+                    || shell.press_row_key(keystroke, window)
             })
             .unwrap_or(false);
         if handled {
@@ -2133,7 +2173,7 @@ impl Keys {
                 cx.stop_propagation();
             }
             "j" | "down" | "k" | "up" | "enter" => self.move_or_open(keystroke, window, cx),
-            "escape" if self.tip_shown && self.count_focus.is_focused(window) => {
+            "escape" if self.closes_a_tip(window) => {
                 dismiss_tip(&self.shell, cx);
                 cx.stop_propagation();
             }
@@ -2141,6 +2181,10 @@ impl Keys {
                 self.press_pane_keys(keystroke, window, cx);
             }
         }
+    }
+
+    fn closes_a_tip(&self, window: &Window) -> bool {
+        self.tip_shown && self.count_focus.is_focused(window)
     }
 
     fn press_pane_keys(

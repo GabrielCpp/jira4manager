@@ -76,7 +76,7 @@ pub(super) fn open_sprints(model: &mut AppModel) -> PickRead {
 
 fn moved(cmds: &[Cmd]) -> (String, Option<u64>) {
     match cmds {
-        [Cmd::MoveIssue { key, to, .. }] => (key.clone(), *to),
+        [Cmd::MoveIssues { keys, to, .. }] => (keys.join(","), *to),
         other => panic!("expected one move, got {} commands", other.len()),
     }
 }
@@ -87,9 +87,14 @@ fn pick_sprint(model: &mut AppModel, token: &str) -> Vec<Cmd> {
 }
 
 fn answered(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
-    model.update(Msg::IssueMoved {
+    let run = model
+        .move_runs
+        .iter()
+        .find(|(_, run)| run.keys.iter().any(|held| held == key))
+        .map_or(0, |(run, _)| *run);
+    model.update(Msg::IssuesMoved {
         epoch: model.epoch,
-        key: key.to_owned(),
+        run,
         result,
     })
 }
