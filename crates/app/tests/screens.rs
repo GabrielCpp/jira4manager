@@ -814,13 +814,36 @@ fn places<const N: usize>(
     places
 }
 
-fn drag_a_card_over_done(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
-    let state = "board-drag-over";
-    let [from, to] = centres(
-        state,
-        |fake| board_world(fake, state),
-        [&card(MOVED_CARD), &column_body(DONE_COLUMN)],
-    );
+fn drag_for(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, state: &str) {
+    match state {
+        "board-drag-over" => drag_between(
+            cx,
+            window,
+            state,
+            |fake| board_world(fake, state),
+            [&card(MOVED_CARD), &column_body(DONE_COLUMN)],
+        ),
+        "backlog-drag-over" => drag_between(
+            cx,
+            window,
+            state,
+            |fake| {
+                let _ = scenarios::backlog_mix(fake);
+            },
+            [&row_of(MOVED_ROW), &row_of(SPRINT_ROW)],
+        ),
+        _ => {}
+    }
+}
+
+fn drag_between(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    state: &str,
+    world: impl FnOnce(&FakeJira),
+    ids: [&str; 2],
+) {
+    let [from, to] = centres(state, world, ids);
     let held = Some(gpui::MouseButton::Left);
     let moved =
         [from + gpui::point(px(12.), px(12.)), to].map(|position| pressed_move(position, held));
@@ -1229,23 +1252,6 @@ fn move_a_row(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
-fn drag_a_row_over_a_sprint(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
-    let [from, to] = centres(
-        "backlog-drag-over",
-        |fake| {
-            let _ = scenarios::backlog_mix(fake);
-        },
-        [&row_of(MOVED_ROW), &row_of(SPRINT_ROW)],
-    );
-    let held = Some(gpui::MouseButton::Left);
-    let moved =
-        [from + gpui::point(px(12.), px(12.)), to].map(|position| pressed_move(position, held));
-    for event in std::iter::once(press(from)).chain(moved) {
-        draw(cx, window);
-        dispatch(cx, window, event);
-    }
-}
-
 fn filter_view(rig: &support::Rig, state: &str) {
     let text = |text: &str| Intent::SetFilterText {
         text: text.to_owned(),
@@ -1510,12 +1516,7 @@ fn capture_then<T>(
         draw(&mut cx, window.into());
         open_picker_on_the_second_row(&mut cx, window.into(), &rig);
     }
-    if state == "board-drag-over" {
-        drag_a_card_over_done(&mut cx, window.into());
-    }
-    if state == "backlog-drag-over" {
-        drag_a_row_over_a_sprint(&mut cx, window.into());
-    }
+    drag_for(&mut cx, window.into(), state);
     if let Some(keys) = &keys {
         draw(&mut cx, window.into());
         held = navigate(&rig, state, keys);
