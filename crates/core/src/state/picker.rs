@@ -55,7 +55,7 @@ pub enum PickerState {
 
 #[cfg(test)]
 mod tests {
-    use jira_api::Transition;
+    use jira_api::{ScreenField, Transition};
 
     use super::{first_reachable, options};
     use crate::test_rows::status;
@@ -99,5 +99,24 @@ mod tests {
             assert_eq!(target.map(|held| held.transition_id.as_str()), chosen);
         }
         assert_eq!(first_reachable(&[], &column), None);
+    }
+
+    #[test]
+    fn only_a_required_field_without_a_default_blocks_a_transition_in_screen_order() {
+        let field = |name: &str, required, has_default_value| ScreenField {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            required,
+            has_default_value,
+        };
+        let mut offered = options(&[transition("1", "Done", true)], "Backlog");
+        offered[0].fields = vec![
+            field("Fix versions", true, false),
+            field("Comment", false, false),
+            field("Priority", true, true),
+            field("Resolution", true, false),
+        ];
+
+        assert_eq!(offered[0].blocking_names(), ["Fix versions", "Resolution"]);
     }
 }

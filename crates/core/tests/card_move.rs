@@ -443,6 +443,21 @@ fn a_screen_with_required_fields_and_no_default_stops_the_move_with_a_browser_to
 }
 
 #[test]
+fn a_screen_whose_required_fields_have_defaults_moves_with_the_offered_id_alone() {
+    let board = ranked();
+    let first = board.keys[0].clone();
+    board.fake.screen("In Progress", ScreenKind::Defaulted);
+    let id = offered_id(&board.fake, &first, "In Progress");
+
+    move_to(&board.harness, &first, IN_PROGRESS);
+    settled(&board.harness, &first);
+
+    assert_eq!(sent_details(&board.fake, Call::RunTransition), [id]);
+    assert!(column_keys(&board.harness, "In Progress").contains(&first));
+    assert_eq!(message_text(&board.harness), None);
+}
+
+#[test]
 fn a_400_naming_fields_gives_the_screen_toast_and_reads_no_issue() {
     for (screen, named) in [(true, "Resolution"), (false, "resolution")] {
         let board = ranked();
