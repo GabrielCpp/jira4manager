@@ -13,14 +13,16 @@ use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
     BoardIntent, BoardPickerView, ContentControl, ContentView, CreateView, EditorView,
-    FilterBarView, Lead, ListView, MainView, MessageKind, NewEpic, OpenedBy, Opens, PaneBody,
-    PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
+    FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens,
+    PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl,
+    ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::backlog;
+use crate::views::backlog_menu;
 use crate::views::board_bar::BarControls;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::body_walk::{self, Bodies, Way};
@@ -49,14 +51,13 @@ use crate::views::{
     board, detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send,
     sidebar, sign_in,
 };
-use crate::widgets::{button, danger_text, note, region, success_text};
+use crate::widgets::{button, danger_text, note, popover_list_height, region, success_text};
 use crate::{a11y, strings};
 
 const LIST_MIN_WIDTH: f32 = 360.;
 const OPEN_LIST_WIDTH: f32 = 560.;
 const FULL_ROWS_WIDTH: f32 = 620.;
 const FULL_EPIC_ROWS_WIDTH: f32 = 700.;
-const PICKER_MARGIN: f32 = 96.;
 const TOAST_BOTTOM: f32 = 18.;
 const TOAST_PRIORITY: usize = 3;
 
@@ -79,6 +80,7 @@ pub struct Shell {
     create_inputs: CreateInputs,
     pill_scroll: HighlightScroll,
     picker_scroll: HighlightScroll,
+    menu_scroll: HighlightScroll,
     pane_reveal: Reveal,
     revealed: Option<String>,
     title: InlineInput<u64>,
@@ -183,6 +185,7 @@ impl Shell {
             create_inputs,
             pill_scroll: HighlightScroll::default(),
             picker_scroll: HighlightScroll::default(),
+            menu_scroll: HighlightScroll::default(),
             pane_reveal: Reveal::default(),
             revealed: None,
             title: InlineInput::new(title),
@@ -749,6 +752,10 @@ impl Shell {
             .as_ref()
     }
 
+    fn move_menu(&self) -> Option<&MoveMenuView> {
+        main_of(&self.snapshot)?.backlog.as_ref()?.menu.as_ref()
+    }
+
     fn open_list(&self) -> Option<(Pill, &PillList)> {
         self.filters()?
             .pills
@@ -782,7 +789,9 @@ impl Shell {
         let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
         let attach = option_list::highlight(attach_picker::open_list(self.pane()));
         let picked = self.picker().and_then(board_picker::focused_row);
+        let destination = self.move_menu().and_then(backlog_menu::highlighted_item);
         let moved = [
+            self.menu_scroll.follow(destination),
             self.picker_scroll.follow(picked),
             self.pill_scroll.follow(value),
             self.attach.scroll.follow(attach),
@@ -799,7 +808,9 @@ impl Shell {
             || self.pane_list().is_some()
             || self.create_list_field().is_some()
             || self.picker().is_some_and(|picker| picker.open)
+            || self.move_menu().is_some()
             || [
+                &self.menu_scroll,
                 &self.picker_scroll,
                 &self.pill_scroll,
                 &self.attach.scroll,
@@ -1414,6 +1425,10 @@ impl Shell {
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
                         compact_rows: compact_rows(main, window),
+                        menu: backlog_menu::MenuControls {
+                            scroll: self.menu_scroll.handle.clone(),
+                            max_height: popover_list_height(window),
+                        },
                     };
                     area = area.child(backlog::render(shown, &controls, &self.handle, cx));
                 }
@@ -1483,7 +1498,7 @@ impl Shell {
                     pending: &self.pending_focus,
                     scroll: &self.picker_scroll.handle,
                     press: &self.label_press,
-                    max_height: (window.viewport_size().height - px(PICKER_MARGIN)).max(px(0.)),
+                    max_height: popover_list_height(window),
                     text: window.text_system(),
                 },
                 cx,

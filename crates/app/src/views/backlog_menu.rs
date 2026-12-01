@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     Anchor, AnyElement, App, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Role, Styled as _, actions, anchored, deferred, div, px,
+    Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, actions, anchored,
+    deferred, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{BoardIntent, MoveItemView, MoveMenuView};
@@ -26,6 +27,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Leave, Some(CONTEXT)),
         KeyBinding::new("shift-tab", Leave, Some(CONTEXT)),
     ]);
+}
+
+#[derive(Clone)]
+pub struct MenuControls {
+    pub scroll: ScrollHandle,
+    pub max_height: Pixels,
+}
+
+#[must_use]
+pub fn highlighted_item(menu: &MoveMenuView) -> Option<(String, usize)> {
+    menu.items
+        .iter()
+        .enumerate()
+        .find(|(_, item)| item.highlighted)
+        .map(|(at, item)| (item.id.clone(), at))
 }
 
 fn send(handle: &Rc<CoreHandle>, intent: BoardIntent) {
@@ -82,6 +98,7 @@ fn item(
 
 pub fn render(
     menu: &MoveMenuView,
+    controls: &MenuControls,
     follow: &Follow,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -93,6 +110,9 @@ pub fn render(
     let list = region(MENU_ID, &menu.title, Role::Menu)
         .flex()
         .flex_col()
+        .max_h(controls.max_height)
+        .overflow_y_scroll()
+        .track_scroll(&controls.scroll)
         .children(items);
     let out_handle = Rc::clone(handle);
     let panel = popover_panel(cx)

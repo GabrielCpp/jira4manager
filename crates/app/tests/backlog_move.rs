@@ -8,7 +8,7 @@ use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
 use j4m_core::{Intent, copy};
 use jira_api::fake::scenarios::{BacklogMix, BacklogShape, backlog_mix, backlog_shape};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::fake::{Call, FakeJira, SprintDef};
 use support::board::{
     await_backlog, await_loaded, await_that, calls_sent, replay, row_of, section_counts,
     signed_in_to_backlog, signed_in_to_board, tab_label,
@@ -170,6 +170,84 @@ fn the_menu_opens_under_the_control_that_opened_it(cx: &mut TestAppContext) {
     assert!(beside(menu.left(), row.left()), "{menu:?} {row:?}");
     assert!(menu.top() >= row.bottom(), "{menu:?} {row:?}");
     assert!(menu.top() - row.bottom() <= px(60.), "{menu:?} {row:?}");
+}
+
+fn crowded_world() -> (FakeJira, BacklogMix) {
+    let (fake, mix) = mix_world();
+    fake.with_world(|world| {
+        for id in 17..=40 {
+            world.add_sprint(SprintDef::new(id, &format!("Sprint {id}"), "future"));
+        }
+    });
+    (fake, mix)
+}
+
+fn in_the_menus_sight(ui: &mut Ui<'_>, id: &str) -> bool {
+    let window = ui.cx.update(|window, _| window.viewport_size());
+    let menu = ui.bounds("move-menu");
+    let item = ui.bounds(id);
+    menu.top() >= px(0.)
+        && menu.bottom() <= window.height
+        && item.top() >= menu.top()
+        && item.bottom() <= menu.bottom()
+}
+
+#[gpui::test]
+fn a_menu_taller_than_the_window_keeps_the_highlighted_destination_in_sight(
+    cx: &mut TestAppContext,
+) {
+    let (fake, mix) = crowded_world();
+    let mut ui = opened(cx, &fake);
+    ui.resize(1200., 360.);
+    let key = &mix.keys[0];
+    ui.focus_node(&row_of(key));
+    ui.press("m");
+    let destinations = ui.move_menu_items().len();
+    assert!(!in_the_menus_sight(&mut ui, &item(key, "backlog")));
+
+    for _ in 1..destinations {
+        ui.press("down");
+        let highlighted = ui.focused_id().unwrap();
+        assert!(in_the_menus_sight(&mut ui, &highlighted), "{highlighted}");
+    }
+    focus_is(&mut ui, &item(key, "backlog"));
+    ui.press("escape");
+    ui.press("m");
+    assert!(in_the_menus_sight(&mut ui, &item(key, "sprint-15")));
+    for _ in 1..destinations {
+        ui.press("down");
+    }
+    let held = fake.hold_on(Call::MoveToBacklog, key);
+    ui.activate("enter");
+
+    assert!(!menu_open(&mut ui));
+    assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
+    held.release();
+    settled(&mut ui, key);
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_a_tall_menu_and_a_click_chooses_its_last_destination(cx: &mut TestAppContext) {
+    let (fake, mix) = crowded_world();
+    let mut ui = opened(cx, &fake);
+    ui.resize(1200., 360.);
+    let key = &mix.keys[0];
+    let last = item(key, "backlog");
+    ui.pointer_click_id(&move_button(key));
+    let row = ui.bounds(&row_of(key));
+    assert!(!in_the_menus_sight(&mut ui, &last));
+
+    ui.wheel("move-menu", 0., 2_000.);
+
+    assert!(in_the_menus_sight(&mut ui, &last));
+    assert_eq!(ui.bounds(&row_of(key)), row);
+    let held = fake.hold_on(Call::MoveToBacklog, key);
+    ui.pointer_click_id(&last);
+
+    assert!(!menu_open(&mut ui));
+    assert_eq!(calls_sent(&ui), [Call::MoveToBacklog]);
+    held.release();
+    settled(&mut ui, key);
 }
 
 #[gpui::test]

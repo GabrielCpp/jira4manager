@@ -900,6 +900,7 @@ impl RenderOnce for Row {
 }
 
 const ACCENT: u32 = 0x007c_6cf0;
+const POPOVER_MARGIN: f32 = 96.;
 
 #[must_use]
 pub fn accent_color() -> Hsla {
@@ -989,6 +990,11 @@ pub fn drag_preview(selector: &'static str, summary: &str, key: &str, cx: &App) 
                 .text_color(theme.muted_foreground)
                 .child(key.to_owned()),
         )
+}
+
+#[must_use]
+pub fn popover_list_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - px(POPOVER_MARGIN)).max(px(0.))
 }
 
 #[must_use]

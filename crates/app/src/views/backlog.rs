@@ -15,7 +15,7 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
-use crate::views::backlog_menu;
+use crate::views::backlog_menu::{self, MenuControls};
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
@@ -350,6 +350,7 @@ pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
     pub focused: bool,
     pub compact_rows: bool,
+    pub menu: MenuControls,
 }
 
 pub fn render(
@@ -424,6 +425,7 @@ struct Drawing {
     pending: Pending,
     handle: Rc<CoreHandle>,
     menu: Option<MoveMenuView>,
+    menu_controls: MenuControls,
     moves: Moves,
 }
 
@@ -518,7 +520,8 @@ impl Drawing {
         let Some(menu) = self.menu.as_ref().filter(|menu| menu.key == item.key) else {
             return line.into_any_element();
         };
-        let drawn = backlog_menu::render(menu, &self.moves.follow, &self.handle, cx);
+        let follow = &self.moves.follow;
+        let drawn = backlog_menu::render(menu, &self.menu_controls, follow, &self.handle, cx);
         let anchor = h_flex()
             .px_2()
             .when(!menu.by_key, gpui::Styled::justify_end)
@@ -641,6 +644,7 @@ fn list(
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),
         menu: backlog.menu.clone(),
+        menu_controls: controls.menu.clone(),
         moves: controls.scroll.moves.clone(),
     };
     let holders = controls.scroll.items.holders();
