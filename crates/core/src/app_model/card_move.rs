@@ -6,7 +6,6 @@ use crate::state::board::{BoardKind, BoardResult};
 use crate::state::card_move::{CardMove, Phase};
 use crate::state::messages::Toast;
 use crate::state::picker::{first_reachable, options};
-use crate::state::status_change::Change;
 
 impl AppModel {
     pub(super) fn moves_on(&self, board: u64) -> Vec<(&str, &CardMove)> {

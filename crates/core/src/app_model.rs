@@ -36,7 +36,7 @@ use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
 use crate::state::pick_list::{PickAnswer, PickRead};
-use crate::state::picker::{PickerState, options};
+use crate::state::picker::{Offered, PickerState, options};
 use crate::state::projects::ProjectsState;
 use crate::state::property_edit::PropertySave;
 use crate::state::session::{Form, Mark, Session};
