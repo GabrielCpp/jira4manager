@@ -3747,9 +3747,7 @@ fn edit_screen_ids(world: &World, key: &str) -> Vec<String> {
 }
 
 fn offered_targets(world: &World, key: &str) -> Vec<String> {
-    body(world.transitions(key))["transitions"]
-        .as_array()
-        .unwrap()
+    offered(world, key)
         .iter()
         .map(|offer| offer["to"]["name"].as_str().unwrap().to_owned())
         .collect()
@@ -5385,13 +5383,6 @@ fn offered(world: &World, key: &str) -> Vec<Value> {
         .clone()
 }
 
-fn targets(offers: &[Value]) -> Vec<&str> {
-    offers
-        .iter()
-        .map(|offer| offer["to"]["name"].as_str().unwrap())
-        .collect()
-}
-
 #[test]
 fn a_closed_route_is_not_offered_and_its_write_is_refused() {
     let fake = FakeJira::mockup_world();
@@ -5406,7 +5397,7 @@ fn a_closed_route_is_not_offered_and_its_write_is_refused() {
             .key
             .clone();
 
-        assert_eq!(targets(&offered(w, &done)), ["In Progress"]);
+        assert_eq!(offered_targets(w, &done), ["In Progress"]);
         let refusal = w.run_transition(&done, "11").unwrap_err();
 
         assert_eq!(refusal.status, 400);
@@ -5416,7 +5407,7 @@ fn a_closed_route_is_not_offered_and_its_write_is_refused() {
         );
         assert_eq!(w.issue(&done).unwrap().status, "Done");
         w.issue_mut(&done).unwrap().status = "In Progress".to_owned();
-        assert_eq!(targets(&offered(w, &done)), ["To Do", "Done"]);
+        assert_eq!(offered_targets(w, &done), ["To Do", "Done"]);
     });
 }
 
@@ -5518,7 +5509,7 @@ fn a_blocked_column_maps_blocked_first_and_offers_no_move_into_it() {
         );
         let statuses = body(w.project_statuses("OPS")).to_string();
         assert!(statuses.contains("\"Blocked\""));
-        assert!(!targets(&offered(w, "OPS-1")).contains(&"Blocked"));
+        assert!(!offered_targets(w, "OPS-1").contains(&"Blocked".to_owned()));
     });
 }
 
