@@ -196,9 +196,8 @@ impl AppModel {
                 };
                 match result {
                     Ok(mut result) => {
-                        self.replay_kept(&mut result, generation);
                         let line = result.line.id;
-                        self.replay_placed(&project, line, &mut result, generation);
+                        self.catch_up(&project, Some(line), &mut result, generation);
                         return self.store_backlog(&project, result, generation, viewed);
                     }
                     Err(error) if viewed => {

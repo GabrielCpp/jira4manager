@@ -11,23 +11,23 @@ use j4m_core::snapshot::{
     SectionKey, SectionView, Snapshot, ViewKind,
 };
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, backlog_loaded, backlog_of, backlog_open, backlog_sections,
-    backlog_view, board_loaded, board_sync, choose_board, drawn_columns, drawn_section, empty_line,
-    project_open, section_keys, sections_of, sent_calls, sent_details, show_backlog, show_board,
-    show_tab, tab_label,
+    CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_of, backlog_open,
+    backlog_sections, backlog_view, board_loaded, board_open, board_sync, choose_board,
+    column_keys, drawn_columns, drawn_section, empty_line, project_open, section_keys, sections_of,
+    sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label,
 };
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{
     BacklogMix, BacklogShape, backlog_mix, backlog_shape, date_sprint, done_future, empty_backlog,
-    fake_year, set_boards, single_active, utc_noon,
+    fake_year, set_boards, set_status, single_active, utc_noon,
 };
 use jira_api::fake::{BoardDef, Call, FakeJira};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::property::{choose, done, list, list_labels, named, open_field, pick, saving};
 use support::{
-    assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log, count,
-    message_text, open_row, pane_view, rate_limited, refresh_done, select, signed_out_quietly,
-    type_id,
+    IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
+    count, message_text, open_row, pane_view, pick_status, rate_limited, refresh_done, select,
+    settle_refresh, signed_out_quietly, type_id,
 };
 
 const SPRINT: &str = "Sprint";
@@ -35,6 +35,7 @@ const TO_15: SectionKey = SectionKey::Sprint(15);
 const TO_16: SectionKey = SectionKey::Sprint(16);
 const TO_14: SectionKey = SectionKey::Sprint(14);
 const BACKLOG: SectionKey = SectionKey::Backlog;
+const DONE: &str = "20003";
 
 type Sections = Vec<(String, Vec<String>)>;
 
@@ -967,4 +968,104 @@ fn a_collapsed_section_names_the_rows_it_holds_through_a_move_and_its_return() {
     harness.settle();
 
     assert_eq!(drawn_section(&harness, "Backlog").folded, [key.as_str()]);
+}
+
+#[test]
+fn a_reread_asked_before_a_pane_status_change_keeps_the_new_status() {
+    for (moved, to, status, name, drawn_status, held, count_label) in [
+        (
+            6,
+            TO_15,
+            IN_PROGRESS,
+            "Sprint 15",
+            Some("In Progress"),
+            text("1 2 0", "3 issues"),
+            "Backlog, 0",
+        ),
+        (
+            5,
+            BACKLOG,
+            DONE,
+            "Backlog",
+            None,
+            text("1 0 0", "1 issue"),
+            "Backlog, 1",
+        ),
+    ] {
+        let (fake, mix, harness) = opened();
+        let key = &mix.keys[moved];
+        let reread = fake.hold_on(Call::SprintIssues, "15");
+        move_to(&harness, key, to);
+        answered(&harness, key);
+        open_row(&harness, key);
+        pick_status(&harness, key, status);
+        harness.settle();
+        set_status(&fake, key, "To Do");
+
+        reread.release();
+        harness.settle();
+
+        assert_eq!(count(&harness, Call::BoardBacklog), 1, "{name}");
+        let shown = drawn_section(&harness, name)
+            .rows
+            .into_iter()
+            .find(|row| row.key == *key)
+            .map(|row| row.status);
+        assert_eq!(shown.as_deref(), drawn_status, "{name}");
+        assert_eq!(tally(&harness, name), held, "{name}");
+        assert_eq!(tab_label(&harness).as_deref(), Some(count_label), "{name}");
+    }
+}
+
+#[test]
+fn a_backlog_load_asked_before_a_move_lands_the_row_with_a_later_save() {
+    let (fake, mix, harness) = opened();
+    let key = &mix.keys[6];
+    let load = fake.hold(Call::BoardBacklog);
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::BoardBacklog, 1);
+    let reread = fake.hold_on(Call::SprintIssues, "15");
+    move_to(&harness, key, TO_15);
+    answered(&harness, key);
+    open_row(&harness, key);
+    pick_status(&harness, key, IN_PROGRESS);
+    harness.settle();
+
+    load.release();
+    settle_refresh(&harness);
+
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+    assert_eq!(row(&harness, key).status, "In Progress");
+    assert_eq!(tally(&harness, "Sprint 15"), text("1 2 0", "3 issues"));
+    reread.release();
+}
+
+#[test]
+fn a_board_load_asked_before_a_move_lands_the_card_with_a_later_save() {
+    let (fake, mix) = mix_world();
+    let harness = board_open(&fake, "CASE");
+    let cards = sent_details(&fake, Call::SprintIssues).remove(0);
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    let key = &mix.keys[6];
+    let load = fake.hold_where(Call::SprintIssues, &cards);
+    harness.send(show_tab(BoardTab::Board));
+    show_backlog(&harness);
+    backlog_loaded(&harness);
+    move_to(&harness, key, TO_14);
+    answered(&harness, key);
+    open_row(&harness, key);
+    pick_status(&harness, key, IN_PROGRESS);
+    harness.settle();
+    fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
+    set_status(&fake, key, "To Do");
+
+    load.release();
+    harness.settle();
+    let next = fake.hold_where(Call::SprintIssues, &cards);
+    harness.send(show_tab(BoardTab::Board));
+
+    assert!(column_keys(&harness, "In Progress").contains(key));
+    assert!(!column_keys(&harness, "To Do").contains(key));
+    next.release();
 }

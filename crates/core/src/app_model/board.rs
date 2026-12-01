@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use jira_api::{IssueRow, JiraError};
 
 use super::board_filters::{LoadedTab, is_epic_parent, matching};
@@ -407,8 +409,7 @@ impl AppModel {
             self.viewed_board_loaded(project, asked, board, result)
         } else {
             if let (Some(board), Ok(mut result)) = (board, result) {
-                self.replay_kept(&mut result, asked);
-                self.replay_placed(&project, board, &mut result, asked);
+                self.catch_up(&project, Some(board), &mut result, asked);
                 let memory = self.board_memories.entry(project).or_default();
                 memory.hold(result.take_reads());
                 memory.kept.insert(board, result);
@@ -426,10 +427,7 @@ impl AppModel {
     ) -> Vec<Cmd> {
         match result {
             Ok(mut result) => {
-                self.replay_kept(&mut result, asked);
-                if let Some(board) = board {
-                    self.replay_placed(&project, board, &mut result, asked);
-                }
+                self.catch_up(&project, board, &mut result, asked);
                 let Some(load) = self.board.as_mut() else {
                     return Vec::new();
                 };
@@ -476,27 +474,19 @@ impl AppModel {
         }
     }
 
-    pub(super) fn replay_kept(&self, result: &mut impl Replayed, asked: u64) {
-        for (key, ends) in &self.kept {
-            if let Some(patch) = Kept::merged_since(ends, asked) {
-                result.set_saved(key, &patch);
-            }
-        }
-    }
-
-    pub(super) fn replay_placed(
+    pub(super) fn catch_up(
         &self,
         project: &str,
-        board: u64,
+        board: Option<u64>,
         result: &mut impl Replayed,
         asked: u64,
     ) {
-        let Some(memory) = self.board_memories.get(project) else {
-            return;
-        };
-        for placed in memory.placed_since(board, asked) {
-            result.place(placed);
+        if let Some((memory, board)) = self.board_memories.get(project).zip(board) {
+            for placed in memory.placed_since(board, asked) {
+                result.place(placed);
+            }
         }
+        replay_kept(&self.kept, result, asked);
     }
 
     fn kept_board(&self, load: &BoardLoad) -> Option<&BoardResult> {
@@ -756,6 +746,18 @@ impl AppModel {
             epic,
             label_text,
             saving,
+        }
+    }
+}
+
+pub(super) fn replay_kept(
+    kept: &HashMap<String, Vec<Kept>>,
+    result: &mut impl Replayed,
+    asked: u64,
+) {
+    for (key, ends) in kept {
+        if let Some(patch) = Kept::merged_since(ends, asked) {
+            result.set_saved(key, &patch);
         }
     }
 }

@@ -1,6 +1,7 @@
 use jira_api::JiraError;
 
 use super::backlog::section_name;
+use super::board::replay_kept;
 use super::board_filters::matching;
 use super::{AppModel, Cmd, Msg, Place, timer};
 use crate::copy;
@@ -142,6 +143,9 @@ impl AppModel {
                     (result, self.board_memories.get_mut(&project))
                 {
                     memory.reread(board, generation, sections);
+                    if let Some(held) = memory.backlogs.get_mut(&board) {
+                        replay_kept(&self.kept, &mut held.result, generation);
+                    }
                     self.recount_backlog(&project, board);
                 }
                 Vec::new()
