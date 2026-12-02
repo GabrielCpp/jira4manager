@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -114,6 +114,46 @@ pub fn wire_search(
         cx,
         move |_, text| (actions.search)(text),
     )
+}
+
+pub fn search_box(
+    placeholder: &'static str,
+    actions: &'static ListActions,
+    subscriptions: &mut Vec<Subscription>,
+    handle: &Rc<CoreHandle>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Entity<InputState> {
+    search_box_with(
+        placeholder,
+        actions.choose_highlighted.clone(),
+        subscriptions,
+        handle,
+        window,
+        cx,
+        move |_, text| (actions.search)(text),
+    )
+}
+
+pub fn search_box_with(
+    placeholder: &'static str,
+    choose_highlighted: Intent,
+    subscriptions: &mut Vec<Subscription>,
+    handle: &Rc<CoreHandle>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+    typed: impl Fn(&Shell, String) -> Intent + 'static,
+) -> Entity<InputState> {
+    let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    subscriptions.push(wire_search_with(
+        &search,
+        choose_highlighted,
+        handle,
+        window,
+        cx,
+        typed,
+    ));
+    search
 }
 
 pub fn wire_search_with(

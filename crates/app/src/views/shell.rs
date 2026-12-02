@@ -2046,11 +2046,10 @@ impl PaletteState {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(copy::PALETTE_COMMAND_PLACEHOLDER));
-        subscriptions.push(option_list::wire_search_with(
-            &search,
+        let search = option_list::search_box_with(
+            copy::PALETTE_COMMAND_PLACEHOLDER,
             palette::ACTIONS.choose_highlighted.clone(),
+            subscriptions,
             handle,
             window,
             cx,
@@ -2060,7 +2059,7 @@ impl PaletteState {
                     revision: shell.palette.revision.unwrap_or_default(),
                 })
             },
-        ));
+        );
         Self {
             search,
             scroll: HighlightScroll::default(),

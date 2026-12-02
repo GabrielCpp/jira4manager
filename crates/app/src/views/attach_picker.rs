@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, FocusHandle, Subscription, Window};
-use gpui_component::input::InputState;
+use gpui::{App, Context, FocusHandle, Subscription, Window};
 use j4m_core::snapshot::{ListView, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -45,14 +44,14 @@ impl AttachControls {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(copy::FIND_AN_ISSUE));
-        subscriptions.push(option_list::wire_search(
-            &search,
+        let search = option_list::search_box(
+            copy::FIND_AN_ISSUE,
             &ATTACH_ACTIONS,
+            subscriptions,
             handle,
             window,
             cx,
-        ));
+        );
         Self {
             search: InlineInput::new(search),
             scroll: HighlightScroll::default(),
