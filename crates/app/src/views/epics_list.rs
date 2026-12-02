@@ -27,8 +27,6 @@ const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
 const DIMMED_GRAPHIC: f32 = 0.6;
 
 const SHORT_BAR_WIDTH: f32 = 90.;
-const STATUS_MAX: f32 = 110.;
-const SUMMARY_FLOOR: f32 = 60.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowLook {
@@ -161,20 +159,12 @@ fn render_row(
     let key = key_cell(item, &id, quiet);
     let icon = category_icon(&format!("{id}-icon"), item.category, cx)
         .when(item.dimmed, |icon| icon.opacity(DIMMED_GRAPHIC));
-    let status = note(&format!("{id}-status"), Role::Label, &item.status)
-        .max_w(px(STATUS_MAX))
-        .when_else(fit.core(), gpui::Styled::min_w_0, gpui::Styled::flex_none)
-        .truncate()
-        .text_color(quiet);
-    let summary = div()
-        .debug_selector({
-            let selector = format!("{id}-summary");
-            move || selector
-        })
-        .flex_1()
-        .min_w(px(SUMMARY_FLOOR))
-        .truncate()
-        .child(item.summary.clone())
+    let status = issue_groups::fit_status(
+        note(&format!("{id}-status"), Role::Label, &item.status),
+        fit,
+        quiet,
+    );
+    let summary = issue_groups::summary_cell(&id, &item.summary)
         .when(item.dimmed, |summary| summary.text_color(quiet));
     let progress = fit.bar.then(|| {
         let width = if fit.percentage {

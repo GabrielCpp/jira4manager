@@ -399,17 +399,7 @@ pub fn issue_row(
                     quiet,
                 ))
             })
-            .child(
-                div()
-                    .debug_selector({
-                        let selector = format!("{id}-summary");
-                        move || selector
-                    })
-                    .flex_1()
-                    .min_w(px(SUMMARY_FLOOR))
-                    .truncate()
-                    .child(item.summary.clone()),
-            )
+            .child(summary_cell(&id, &item.summary))
             .children(meta)
             .child(div().flex_none().child(avatar(
                 &format!("{id}-assignee"),
@@ -427,16 +417,36 @@ pub fn issue_row(
 }
 
 fn status_cell(id: &str, status: &str, fit: RowFit, quiet: gpui::Hsla) -> Div {
-    div()
+    let cell = div()
         .debug_selector({
             let selector = format!("{id}-status");
             move || selector
         })
-        .max_w(px(STATUS_MAX))
+        .child(status.to_owned());
+    fit_status(cell, fit, quiet)
+}
+
+pub(crate) fn fit_status<E: gpui::Styled + gpui::prelude::FluentBuilder>(
+    cell: E,
+    fit: RowFit,
+    quiet: gpui::Hsla,
+) -> E {
+    cell.max_w(px(STATUS_MAX))
         .when_else(fit.core(), gpui::Styled::min_w_0, gpui::Styled::flex_none)
         .truncate()
         .text_color(quiet)
-        .child(status.to_owned())
+}
+
+pub(crate) fn summary_cell(id: &str, summary: &str) -> Div {
+    div()
+        .debug_selector({
+            let selector = format!("{id}-summary");
+            move || selector
+        })
+        .flex_1()
+        .min_w(px(SUMMARY_FLOOR))
+        .truncate()
+        .child(summary.to_owned())
 }
 
 fn meta_cells(
