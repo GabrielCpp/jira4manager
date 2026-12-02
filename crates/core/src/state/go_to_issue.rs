@@ -22,7 +22,9 @@ pub fn complete_key(text: &str) -> Option<String> {
     let text = text.trim();
     let (project, number) = text.rsplit_once('-')?;
     let word = |part: &str| {
-        !part.is_empty()
+        part.bytes()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
             && part
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
@@ -146,6 +148,9 @@ mod tests {
             "812",
             "CASE",
             "-",
+            "2026-11",
+            "1-2",
+            "_A-1",
         ] {
             assert_eq!(complete_key(text), None, "{text:?}");
         }
