@@ -32,9 +32,9 @@ const THREE_ROWS: &str = "3 issues in the Backlog status, in the order Jira rank
 const ONE_ROW: &str = "1 issue in the Backlog status, in the order Jira ranks them.";
 const IDLE_PILLS: [&str; 5] = ["Epic", "Label", "Assignee", "Priority", "Status"];
 const BOARD_STORY_JQL: &str =
-    "project = CASE AND sprint = 14 AND issuetype = Story ORDER BY Rank ASC";
+    "project = CASE AND sprint = 14 AND issuetype = \"Story\" ORDER BY Rank ASC";
 const BACKLOG_STORY_JQL: &str = "project = CASE AND (sprint in openSprints() OR (sprint is \
-     EMPTY AND statusCategory != Done)) AND issuetype = Story ORDER BY Rank ASC";
+     EMPTY AND statusCategory != Done)) AND issuetype = \"Story\" ORDER BY Rank ASC";
 const NAVIGATION_KEYS: [&str; 14] = [
     "up",
     "down",

@@ -505,13 +505,13 @@ fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut T
     choose(&mut ui, "Bug");
     assert_eq!(
         ui.node("issues-count-jql").label,
-        "project = CASE AND issuetype = Bug AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        "project = CASE AND issuetype = \"Bug\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
     );
     assert_eq!(counts(&ui), before);
     ui.click("issues-show-done");
     assert_eq!(
         ui.node("issues-count-jql").label,
-        "project = CASE AND issuetype = Bug AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
+        "project = CASE AND issuetype = \"Bug\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
     );
     let after = counts(&ui);
     let search = Call::ALL

@@ -59,10 +59,7 @@ pub fn type_chips<'a>(
 fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
     let mut clauses = vec![match type_name {
         None => "issuetype in standardIssueTypes()".to_string(),
-        Some(name) if name.contains(char::is_whitespace) || name.contains(['"', '\\']) => {
-            format!("issuetype = {}", quote(name))
-        }
-        Some(name) => format!("issuetype = {name}"),
+        Some(name) => format!("issuetype = {}", quote(name)),
     }];
     clauses.extend(values.jql_clauses());
     let trimmed = text.trim();
@@ -436,13 +433,13 @@ mod tests {
                 Some("Bug"),
                 "",
                 false,
-                "project = CASE AND issuetype = Bug AND statusCategory != Done",
+                "project = CASE AND issuetype = \"Bug\" AND statusCategory != Done",
             ),
             (
                 Some("Bug"),
                 "login",
                 false,
-                "project = CASE AND issuetype = Bug AND text ~ \"login\" AND statusCategory != Done",
+                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND statusCategory != Done",
             ),
             (
                 None,
@@ -466,7 +463,7 @@ mod tests {
                 Some("Bug"),
                 "login",
                 true,
-                "project = CASE AND issuetype = Bug AND text ~ \"login\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
+                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
             ),
             (
                 Some("Service Request"),
@@ -493,7 +490,7 @@ mod tests {
 
         assert_eq!(
             Filters::board_jql("CASE", Some(scope), Some("Bug"), &values, ""),
-            "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = Bug AND labels in (\"intake\") ORDER BY Rank ASC"
+            "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = \"Bug\" AND labels in (\"intake\") ORDER BY Rank ASC"
         );
         assert_eq!(
             Filters::board_jql(
@@ -507,7 +504,7 @@ mod tests {
         );
         assert_eq!(
             Filters::board_jql("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
-            "project = CASE1 AND issuetype = Bug ORDER BY Rank ASC"
+            "project = CASE1 AND issuetype = \"Bug\" ORDER BY Rank ASC"
         );
     }
 
@@ -554,7 +551,7 @@ mod tests {
 
         assert_eq!(
             Filters::jql("CASE", Some("Bug"), &values, "x", false),
-            "project = CASE AND issuetype = Bug AND labels = \"ui\" AND labels = \"urgent\" AND status in (\"In Progress\") AND text ~ \"x\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+            "project = CASE AND issuetype = \"Bug\" AND labels = \"ui\" AND labels = \"urgent\" AND status in (\"In Progress\") AND text ~ \"x\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
         );
     }
 
@@ -578,6 +575,19 @@ mod tests {
             ),
             "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
         );
+    }
+
+    #[test]
+    fn a_type_name_with_a_jql_reserved_character_is_quoted() {
+        for name in ["Bug/Fix", "Sub,task", "Q&A", "Idea (new)", "Bug"] {
+            assert_eq!(
+                Filters::jql("CASE", Some(name), &ValueFilters::default(), "", false),
+                format!(
+                    "project = CASE AND issuetype = \"{name}\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+                ),
+                "{name}"
+            );
+        }
     }
 
     fn named(id: &str, name: &str, level: Option<i32>) -> IssueType {

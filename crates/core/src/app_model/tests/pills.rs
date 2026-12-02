@@ -1031,7 +1031,7 @@ fn the_query_runs_priorities_in_list_order_and_all_mode_writes_each_label_once()
     tick(&mut model, Pill::Status, "In Progress");
     assert_eq!(
         jql(&model),
-        "project = A AND issuetype = Task AND labels = \"backend\" AND labels = \"urgent\" AND status in (\"In Progress\") AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        "project = A AND issuetype = \"Task\" AND labels = \"backend\" AND labels = \"urgent\" AND status in (\"In Progress\") AND statusCategory != Done ORDER BY priority DESC, updated DESC"
     );
 
     let mut model = mix();

@@ -703,7 +703,7 @@ fn a_board_with_no_active_sprint_draws_no_bar_and_holds_the_filters_for_backlog(
     assert_eq!(tally(&harness), "7 issues");
     choose(&harness, "Story");
     let scoped =
-        format!("project = CASE AND {BACKLOG_SCOPE} AND issuetype = Story ORDER BY Rank ASC");
+        format!("project = CASE AND {BACKLOG_SCOPE} AND issuetype = \"Story\" ORDER BY Rank ASC");
     assert_eq!(jql(&harness), scoped);
 
     to_board(&harness);
@@ -1128,7 +1128,7 @@ fn the_tooltip_writes_each_scrum_tabs_scope_before_the_narrowing_clauses() {
     tick_label(&harness, "intake");
     tick(&harness, Pill::Priority, "Medium");
 
-    let narrowed = "issuetype = Bug AND labels in (\"intake\") AND priority in (\"Medium\") AND \
+    let narrowed = "issuetype = \"Bug\" AND labels in (\"intake\") AND priority in (\"Medium\") AND \
                     text ~ \"queue\" ORDER BY Rank ASC";
     assert_eq!(
         jql(&harness),
@@ -1195,7 +1195,7 @@ fn the_tooltip_reads_the_storys_four_examples() {
     assert_eq!(
         jql(&harness),
         "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != \
-         Done)) AND issuetype = Bug AND labels in (\"intake\") ORDER BY Rank ASC"
+         Done)) AND issuetype = \"Bug\" AND labels in (\"intake\") ORDER BY Rank ASC"
     );
 
     let (fake, _) = kanban_filter_world();
@@ -1204,12 +1204,12 @@ fn the_tooltip_reads_the_storys_four_examples() {
     assert_eq!(
         jql(&harness),
         "project = CASE1 AND status in (\"To Do\", \"In Progress\", \"Done\") AND issuetype = \
-         Bug ORDER BY Rank ASC"
+         \"Bug\" ORDER BY Rank ASC"
     );
     to_backlog(&harness);
     assert_eq!(
         jql(&harness),
-        "project = CASE1 AND status in (\"Backlog\") AND issuetype = Bug ORDER BY Rank ASC"
+        "project = CASE1 AND status in (\"Backlog\") AND issuetype = \"Bug\" ORDER BY Rank ASC"
     );
 }
 
