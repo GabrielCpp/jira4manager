@@ -128,7 +128,7 @@ const STATES: [&str; 182] = [
     "epic-refusal-toast",
     "epic-screen-stop",
     "epic-locked-field",
-    "epic-narrow-controls",
+    "epic-covering-assignee",
     "epic-add-existing-populated",
     "epic-add-existing-empty",
     "attach-picker-groups",
@@ -242,7 +242,7 @@ const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-refusal-toast", "Full screen epic"),
     ("epic-screen-stop", "Chained epic"),
     ("epic-locked-field", "Cascading epic"),
-    ("epic-narrow-controls", "Full screen epic"),
+    ("epic-covering-assignee", "Full screen epic"),
 ];
 const NAV_STATES: [&str; 8] = [
     "issues-epic-chip",
@@ -772,7 +772,7 @@ fn edit_epic(rig: &support::Rig, state: &str, summary: &str) -> Option<Held> {
             let status_id = first_option(&rig.handle.latest());
             rig.handle.send(Intent::PickStatus { key, status_id });
         }
-        "epic-narrow-controls" => rig.handle.send(Intent::OpenLead {
+        "epic-covering-assignee" => rig.handle.send(Intent::OpenLead {
             lead: Lead::Assignee,
         }),
         _ => {}
@@ -1783,7 +1783,7 @@ fn window_size(state: &str) -> (f32, f32) {
     }
     let width = match state {
         "pane-narrow-back" => 700.0,
-        "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
+        "epics-toolbar-new-epic" | "epic-covering-assignee" => 860.0,
         "board-picker-narrow" | "palette-narrow" => 640.0,
         _ => 1100.0,
     };
