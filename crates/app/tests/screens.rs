@@ -34,7 +34,8 @@ use j4m_app::widgets::{
 };
 use j4m_core::snapshot::{
     BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
-    MainView, PaneBody, PickerView, Screen, SectionKey, Tab, ViewKind,
+    MainView, PaletteContext, PaletteIntent, PaneBody, PickerView, Screen, SectionKey, Tab,
+    ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -46,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 150] = [
+const STATES: [&str; 160] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -197,6 +198,16 @@ const STATES: [&str; 150] = [
     "kanban-backlog-moved-toast",
     "kanban-backlog-many-moved-toast",
     "kanban-backlog-many-failed-toast",
+    "palette-closed",
+    "palette-commands",
+    "palette-recent",
+    "palette-narrowing",
+    "palette-no-match",
+    "palette-selected",
+    "palette-projects",
+    "palette-projects-narrowing",
+    "palette-projects-no-match",
+    "palette-narrow",
 ];
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
@@ -1367,6 +1378,73 @@ fn filter_view(rig: &support::Rig, state: &str) {
     rig.quiet();
 }
 
+fn palette_intent(rig: &support::Rig, intent: PaletteIntent) {
+    rig.handle.send(Intent::Palette(intent));
+    rig.quiet();
+}
+
+fn palette_search(rig: &support::Rig, text: &str) {
+    let revision = shown_main(rig).palette.unwrap().revision;
+    palette_intent(
+        rig,
+        PaletteIntent::Search {
+            text: text.to_owned(),
+            revision,
+        },
+    );
+}
+
+fn run_palette_command(rig: &support::Rig, token: &str) {
+    palette_intent(
+        rig,
+        PaletteIntent::Open {
+            context: PaletteContext::default(),
+        },
+    );
+    palette_intent(
+        rig,
+        PaletteIntent::Choose {
+            token: token.to_owned(),
+        },
+    );
+}
+
+fn open_palette(rig: &support::Rig, state: &str) {
+    if state == "palette-recent" {
+        run_palette_command(rig, "show-done");
+        run_palette_command(rig, "go-epics");
+    }
+    if state == "palette-selected" {
+        let key = first_row(&rig.handle.latest());
+        rig.handle.send(Intent::SelectIssue { key });
+        rig.quiet();
+    }
+    palette_intent(
+        rig,
+        PaletteIntent::Open {
+            context: PaletteContext {
+                filter_box: true,
+                ..PaletteContext::default()
+            },
+        },
+    );
+    if state.starts_with("palette-projects") {
+        palette_intent(
+            rig,
+            PaletteIntent::Choose {
+                token: "go-project".to_owned(),
+            },
+        );
+    }
+    match state {
+        "palette-narrowing" => palette_search(rig, "go"),
+        "palette-projects-narrowing" => palette_search(rig, "ca"),
+        "palette-no-match" | "palette-projects-no-match" => palette_search(rig, "zzq"),
+        "palette-closed" => palette_intent(rig, PaletteIntent::Close),
+        _ => {}
+    }
+}
+
 fn shows_epics(state: &str) -> bool {
     state.starts_with("epic")
         || state.starts_with("child-dialog")
@@ -1410,6 +1488,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("filter-") {
         narrow(rig, state);
+        return None;
+    }
+    if state.starts_with("palette-") {
+        open_palette(rig, state);
         return None;
     }
     if state.starts_with("create-") {
@@ -1544,7 +1626,7 @@ fn window_size(state: &str) -> (f32, f32) {
     let width = match state {
         "pane-narrow-back" => 700.0,
         "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
-        "board-picker-narrow" => 640.0,
+        "board-picker-narrow" | "palette-narrow" => 640.0,
         _ => 1100.0,
     };
     let height = if state == "epic-properties-revealed" || state.starts_with("comments-") {
@@ -2098,6 +2180,43 @@ fn list_state_pairs(app: &gpui::App) -> Vec<TextPair> {
 #[test]
 fn list_state_text_meets_wcag_aa_in_both_themes() {
     assert_contrast_floors(|app| at_least(4.5, list_state_pairs(app)).collect());
+}
+
+#[test]
+fn the_palette_text_shortcuts_and_highlight_meet_the_contrast_floors_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        let text = vec![
+            ("command name", theme.popover_foreground, theme.popover),
+            (
+                "command name on the highlight",
+                theme.foreground,
+                theme.accent,
+            ),
+            ("shortcut on a row", quiet_text(false, app), theme.popover),
+            (
+                "shortcut on the highlight",
+                quiet_text(true, app),
+                theme.accent,
+            ),
+            ("group header", theme.muted_foreground, theme.popover),
+            ("hint line", theme.muted_foreground, theme.popover),
+            ("footer line", theme.popover_foreground, theme.popover),
+        ];
+        let marks = vec![
+            (
+                "highlight border on the card",
+                highlight_ring(app),
+                theme.popover,
+            ),
+            (
+                "highlight border on the highlight",
+                highlight_ring(app),
+                theme.accent,
+            ),
+        ];
+        at_least(4.5, text).chain(at_least(3.0, marks)).collect()
+    });
 }
 
 #[test]
