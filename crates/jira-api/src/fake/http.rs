@@ -427,6 +427,41 @@ async fn route(
             fake.run(None, key, raw_query, true, |w| w.delete_issue(key))
                 .await
         }
+        ("GET", ["rest", "api", "3", "issue", key, "comment"]) => {
+            fake.run(
+                Some(Call::IssueComments),
+                key,
+                &format!("startAt={}", number(query, "startAt").unwrap_or(0)),
+                false,
+                |w| {
+                    w.issue_comments(
+                        key,
+                        number(query, "startAt"),
+                        number(query, "maxResults"),
+                        param(query, "orderBy"),
+                    )
+                },
+            )
+            .await
+        }
+        ("POST", ["rest", "api", "3", "issue", key, "comment"]) => match json_body(bytes) {
+            Ok(payload) => {
+                fake.run(None, key, raw_query, true, |w| {
+                    w.write_comment(key, &payload)
+                })
+                .await
+            }
+            Err(refusal) => Err(refusal),
+        },
+        ("PUT", ["rest", "api", "3", "issue", key, "comment", id]) => match json_body(bytes) {
+            Ok(payload) => {
+                fake.run(None, key, raw_query, true, |w| {
+                    w.edit_comment(key, id, &payload)
+                })
+                .await
+            }
+            Err(refusal) => Err(refusal),
+        },
         ("GET", ["rest", "api", "3", "issue", key, "transitions"]) => {
             fake.run(Some(Call::Transitions), key, raw_query, false, |w| {
                 w.transitions(key)

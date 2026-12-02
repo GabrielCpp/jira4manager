@@ -15,12 +15,12 @@ pub use dns::SystemLookup;
 pub use error::{FieldError, JiraError, NoSuchHost};
 pub use http::{HttpJira, client_resolving_with, default_client};
 pub use model::{
-    AllowedValue, Board, BoardColumn, BoardConfiguration, BoardsPage, CreateField, Created,
-    DetailFields, EditField, EditMeta, FieldSchema, IssueContent, IssueDetail, IssueEdit, IssueRow,
-    IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, ParentFields, ParentRef,
-    ParentType, Person, Priority, Project, ProjectPage, RowFields, ScreenField, SearchPage, Sprint,
-    SprintPage, Status, StatusCategory, StatusFields, SummaryFields, Transition, Transitions,
-    TypeStatuses,
+    AllowedValue, Board, BoardColumn, BoardConfiguration, BoardsPage, Comment, CommentAuthor,
+    CommentPage, CreateField, Created, DetailFields, EditField, EditMeta, FieldSchema,
+    IssueContent, IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType,
+    LabelPage, Myself, NewIssue, ParentFields, ParentRef, ParentType, Person, Priority, Project,
+    ProjectPage, RowFields, ScreenField, SearchPage, Sprint, SprintPage, Status, StatusCategory,
+    StatusFields, SummaryFields, Transition, Transitions, TypeStatuses,
 };
 pub use port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS,

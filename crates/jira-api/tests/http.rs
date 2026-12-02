@@ -3298,3 +3298,137 @@ async fn a_field_refusal_with_empty_error_messages_keeps_its_text_under_the_fiel
     assert_eq!(fields[0].id, "customfield_10050");
     assert_eq!(fields[0].text, "Severity is required.");
 }
+
+#[tokio::test]
+async fn comments_page_asks_oldest_first_from_the_offset_and_decodes_the_fixture() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-1/comment"))
+        .and(query_param("orderBy", "created"))
+        .and(query_param("startAt", "0"))
+        .and(query_param("maxResults", "100"))
+        .and(header("authorization", basic().as_str()))
+        .respond_with(json_answer("issues/comments-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .comments_page("CASE-1", 0)
+        .await
+        .unwrap();
+
+    assert_eq!((page.start_at, page.max_results, page.total), (0, 100, 3));
+    assert_eq!(page.comments.len(), 2);
+    let first = &page.comments[0];
+    assert_eq!(first.id, "10001");
+    assert_eq!(
+        first
+            .author
+            .as_ref()
+            .and_then(|a| a.display_name.as_deref()),
+        Some("Riley Quinn")
+    );
+    assert_eq!(first.created, first.updated);
+    assert_ne!(page.comments[1].created, page.comments[1].updated);
+    assert_eq!(first.body.as_ref().unwrap()["type"], "doc");
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method.as_str() == "GET")
+    );
+}
+
+#[tokio::test]
+async fn comments_page_sends_the_held_count_as_the_offset() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-1/comment"))
+        .and(query_param("startAt", "100"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "startAt": 100, "maxResults": 100, "total": 101, "comments": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .comments_page("CASE-1", 100)
+        .await
+        .unwrap();
+
+    assert_eq!(page.total, 101);
+    assert_eq!(page.comments, Vec::new());
+}
+
+#[tokio::test]
+async fn comments_page_decodes_a_comment_with_nulls_and_no_author() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-1/comment"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "startAt": 0, "maxResults": 100, "total": 3,
+            "comments": [
+                {"id": "1", "author": {"accountId": "a", "displayName": null}, "body": null},
+                {"id": "2", "body": {"type": "doc", "version": 1, "content": []}, "created": "2026-11-18T09:15:00.000+0000"},
+                {"id": "3", "author": null, "updated": null}
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .comments_page("CASE-1", 0)
+        .await
+        .unwrap();
+
+    assert_eq!(page.comments.len(), 3);
+    assert_eq!(page.comments[0].author.as_ref().unwrap().display_name, None);
+    assert!(page.comments[0].body.is_none());
+    assert!(page.comments[1].author.is_none());
+    assert!(page.comments[2].author.is_none());
+}
+
+#[tokio::test]
+async fn comments_page_a_429_is_sent_once_and_returned_with_its_wait() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-1/comment"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .comments_page("CASE-1", 0)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, JiraError::rate_limited(Some(2)));
+    assert_eq!(count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn comments_page_keeps_the_status_of_a_refusal_and_of_an_unreadable_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-404/comment"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "errorMessages": ["Issue does not exist or you do not have permission to see it."],
+            "errors": {}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-9/comment"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let client = client_for(&server);
+
+    let refused = client.comments_page("CASE-404", 0).await.unwrap_err();
+    let unreadable = client.comments_page("CASE-9", 0).await.unwrap_err();
+
+    assert_eq!(refused.status_code(), Some(404));
+    assert!(matches!(unreadable, JiraError::Decode(_)));
+}

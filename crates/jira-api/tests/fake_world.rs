@@ -5802,3 +5802,224 @@ fn every_status_carries_its_category_key_id_and_english_name() {
         assert!(transition["to"]["statusCategory"]["name"].is_string());
     }
 }
+
+fn comment_texts(page: &Value) -> Vec<String> {
+    page["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| {
+            comment["body"]["content"][0]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn commented(count: usize) -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    scenarios::with_comments(&fake, "CASE-2", count);
+    fake
+}
+
+#[test]
+fn an_issue_with_no_comment_answers_a_total_of_zero_and_an_empty_page() {
+    let world = World::mockup();
+    let page = body(world.issue_comments("CASE-2", Some(0), Some(100), Some("created")));
+    assert_eq!(page["total"], json!(0));
+    assert_eq!(page["startAt"], json!(0));
+    assert_eq!(page["comments"], json!([]));
+}
+
+#[test]
+fn comment_pages_by_offset_and_size_over_three_and_over_a_hundred() {
+    let three = commented(3);
+    let read = |start, size| {
+        three.with_world(|w| body(w.issue_comments("CASE-2", start, size, Some("created"))))
+    };
+    assert_eq!(
+        comment_texts(&read(Some(0), Some(100))),
+        ["Comment 1", "Comment 2", "Comment 3"]
+    );
+    assert_eq!(comment_texts(&read(Some(0), Some(1))), ["Comment 1"]);
+    assert_eq!(comment_texts(&read(Some(1), Some(1))), ["Comment 2"]);
+    assert_eq!(
+        comment_texts(&read(Some(0), Some(3))),
+        ["Comment 1", "Comment 2", "Comment 3"]
+    );
+    assert_eq!(
+        comment_texts(&read(Some(0), Some(4))),
+        ["Comment 1", "Comment 2", "Comment 3"]
+    );
+    assert_eq!(comment_texts(&read(Some(2), Some(2))), ["Comment 3"]);
+    assert_eq!(read(Some(3), Some(100))["comments"], json!([]));
+    assert_eq!(read(Some(3), Some(100))["total"], json!(3));
+    assert_eq!(read(Some(10), Some(100))["comments"], json!([]));
+    assert_eq!(read(Some(10), Some(100))["total"], json!(3));
+    assert_eq!(read(None, None)["maxResults"], json!(5000));
+
+    let many = commented(101);
+    let page = |start| {
+        many.with_world(|w| {
+            body(w.issue_comments("CASE-2", Some(start), Some(100), Some("created")))
+        })
+    };
+    let (first, second) = (page(0), page(100));
+    assert_eq!(
+        (first["total"].clone(), second["total"].clone()),
+        (json!(101), json!(101))
+    );
+    assert_eq!(first["comments"].as_array().unwrap().len(), 100);
+    assert_eq!(comment_texts(&second), ["Comment 101"]);
+    assert_eq!(comment_texts(&first)[99], "Comment 100");
+}
+
+#[test]
+fn a_comment_carries_its_id_author_times_and_the_body_as_stored() {
+    let fake = FakeJira::mockup_world();
+    let page =
+        fake.with_world(|w| body(w.issue_comments("CASE-1", Some(0), Some(100), Some("created"))));
+    let comments = page["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 3);
+    assert_eq!(comments[0]["author"]["displayName"], json!("Riley Quinn"));
+    assert_eq!(comments[2]["author"]["displayName"], json!("Ana Ruiz"));
+    assert_ne!(comments[0]["created"], comments[0]["updated"]);
+    assert_eq!(comments[1]["created"], comments[1]["updated"]);
+    assert_eq!(comments[1]["body"]["content"][1]["type"], json!("table"));
+    let ids: Vec<&str> = comments.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert!(ids.iter().all(|id| id.chars().all(|c| c.is_ascii_digit())));
+    let again =
+        fake.with_world(|w| body(w.issue_comments("CASE-1", Some(0), Some(100), Some("created"))));
+    assert_eq!(again, page);
+}
+
+#[test]
+fn a_write_adds_one_last_and_an_edit_keeps_the_place_and_moves_updated() {
+    let fake = commented(2);
+    let (written, edited, page) = fake.with_world(|w| {
+        let doc = plain_document("Third.");
+        let written = w.write_comment("CASE-2", &json!({"body": doc})).unwrap();
+        let first_id = w.issue("CASE-2").unwrap().comments[0].id.to_string();
+        let before = body(w.issue_comments("CASE-2", Some(0), Some(100), Some("created")));
+        let edit = w
+            .edit_comment(
+                "CASE-2",
+                &first_id,
+                &json!({"body": plain_document("First, again.")}),
+            )
+            .unwrap();
+        let after = body(w.issue_comments("CASE-2", Some(0), Some(100), Some("created")));
+        (
+            (written.status, written.body),
+            (edit.status, before, after),
+            first_id,
+        )
+    });
+    assert_eq!(written.0, 201);
+    assert_eq!(edited.0, 200);
+    let (before, after) = (&edited.1, &edited.2);
+    assert_eq!(after["total"], json!(3));
+    assert_eq!(
+        comment_texts(after),
+        ["First, again.", "Comment 2", "Third."]
+    );
+    assert_eq!(after["comments"][0]["id"], json!(page));
+    assert_eq!(
+        after["comments"][0]["created"],
+        before["comments"][0]["created"]
+    );
+    assert!(after["comments"][0]["updated"].as_str() > before["comments"][0]["updated"].as_str());
+    assert_eq!(
+        after["comments"][2]["created"],
+        after["comments"][2]["updated"]
+    );
+}
+
+#[test]
+fn comment_calls_refuse_a_missing_issue_a_missing_body_a_missing_comment_and_a_strange_order() {
+    let fake = commented(1);
+    fake.with_world(|w| {
+        let gone = w
+            .issue_comments("CASE-999", Some(0), Some(100), Some("created"))
+            .unwrap_err();
+        assert_eq!(gone.status, 404);
+        assert!(gone.messages()[0].contains("Issue does not exist"));
+        assert_eq!(
+            w.write_comment("CASE-999", &json!({"body": plain_document("x")}))
+                .unwrap_err()
+                .status,
+            404
+        );
+        assert_eq!(
+            w.write_comment("CASE-2", &json!({})).unwrap_err().status,
+            400
+        );
+        assert_eq!(
+            w.edit_comment("CASE-2", "1", &json!({"body": plain_document("x")}))
+                .unwrap_err()
+                .status,
+            404
+        );
+        assert_eq!(
+            w.issue_comments("CASE-2", None, None, Some("-created"))
+                .unwrap_err()
+                .status,
+            400
+        );
+        assert!(
+            w.issue_comments("CASE-2", None, None, Some(" Created "))
+                .is_ok()
+        );
+        w.delete_issue("CASE-2").unwrap();
+        assert_eq!(
+            w.issue_comments("CASE-2", None, None, None)
+                .unwrap_err()
+                .status,
+            404
+        );
+    });
+}
+
+#[tokio::test]
+async fn the_port_reads_a_comment_page_and_can_hold_or_fail_one_page_by_its_offset() {
+    let fake = commented(101);
+    let first = fake.comments_page("CASE-2", 0).await.unwrap();
+    let second = fake.comments_page("CASE-2", 100).await.unwrap();
+    assert_eq!(
+        (first.comments.len(), second.comments.len(), second.total),
+        (100, 1, 101)
+    );
+    fake.fail_where(Call::IssueComments, "startAt=100", status_400(&["no"], &[]));
+    assert!(fake.comments_page("CASE-2", 0).await.is_ok());
+    assert!(fake.comments_page("CASE-2", 100).await.is_err());
+    let log = fake.requests();
+    assert!(
+        log.iter()
+            .all(|r| r.call == Call::IssueComments && r.target == "CASE-2")
+    );
+    assert_eq!(
+        log.iter()
+            .map(|r| r.detail.clone())
+            .collect::<Vec<_>>()
+            .last()
+            .unwrap(),
+        "startAt=100"
+    );
+}
+
+#[test]
+fn the_comment_mix_holds_every_class_of_row_and_the_seeds_name_only_fictional_people() {
+    let fake = FakeJira::mockup_world();
+    let ids = scenarios::comment_mix(&fake, "CASE-3");
+    assert_eq!(ids.len(), 8);
+    let page = fake.with_world(|w| body(w.issue_comments("CASE-3", None, None, Some("created"))));
+    let comments = page["comments"].as_array().unwrap();
+    assert!(comments[5].get("author").is_none());
+    assert_eq!(comments[6]["author"]["displayName"], json!(""));
+    assert_eq!(comments[7]["body"]["content"], json!([]));
+    let seeded = fake.with_world(|w| body(w.issue_comments("CASE-1", None, None, None)));
+    let text = seeded.to_string();
+    assert!(text.contains("fake-riley-0001") && text.contains("Ana Ruiz"));
+    assert!(!text.contains("atlassian.net"));
+}

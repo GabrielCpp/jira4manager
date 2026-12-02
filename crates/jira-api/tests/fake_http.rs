@@ -1338,3 +1338,105 @@ async fn a_route_the_per_view_note_does_not_list_is_still_refused() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(text, "fake-jira does not serve GET /rest/api/3/serverInfo");
 }
+
+#[tokio::test]
+async fn the_comment_read_pages_over_http_and_the_book_arrangement_routes_serve() {
+    let (fake, app) = app();
+    scenarios::with_comments(&fake, "CASE-2", 3);
+    let (status, page) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-2/comment?orderBy=created&startAt=1&maxResults=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["total"], json!(3));
+    assert_eq!(page["startAt"], json!(1));
+    assert_eq!(page["comments"].as_array().unwrap().len(), 1);
+    let (_, past) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-2/comment?startAt=3&maxResults=100",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (past["total"].clone(), past["comments"].clone()),
+        (json!(3), json!([]))
+    );
+
+    let doc = json!({"type": "doc", "version": 1, "content": []});
+    let (created, made) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue/CASE-2/comment",
+        Some(json!({"body": doc})),
+    )
+    .await;
+    assert_eq!(created, StatusCode::CREATED);
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["created"], made["updated"]);
+    let (edited, remade) = send(
+        &app,
+        "PUT",
+        &format!("/rest/api/3/issue/CASE-2/comment/{id}"),
+        Some(json!({"body": doc})),
+    )
+    .await;
+    assert_eq!(edited, StatusCode::OK);
+    assert_eq!(remade["id"], made["id"]);
+    assert_ne!(remade["updated"], remade["created"]);
+    let (_, all) = send(&app, "GET", "/rest/api/3/issue/CASE-2/comment", None).await;
+    assert_eq!(all["total"], json!(4));
+}
+
+#[tokio::test]
+async fn the_comment_routes_refuse_what_jira_refuses_and_nothing_else_is_served() {
+    let (_, app) = app();
+    let (gone, _) = send(&app, "GET", "/rest/api/3/issue/CASE-999/comment", None).await;
+    assert_eq!(gone, StatusCode::NOT_FOUND);
+    let (order, _) = send(
+        &app,
+        "GET",
+        "/rest/api/3/issue/CASE-1/comment?orderBy=-created",
+        None,
+    )
+    .await;
+    assert_eq!(order, StatusCode::BAD_REQUEST);
+    let (bare, _) = send_with(&app, None, "GET", "/rest/api/3/issue/CASE-1/comment", None).await;
+    assert_eq!(bare, StatusCode::UNAUTHORIZED);
+    let (bad, _) = send(
+        &app,
+        "POST",
+        "/rest/api/3/issue/CASE-1/comment",
+        Some(json!({"nope": 1})),
+    )
+    .await;
+    assert_eq!(bad, StatusCode::BAD_REQUEST);
+    let (deleted, text) = send_with(
+        &app,
+        Some(basic("fake-jira-token")),
+        "DELETE",
+        "/rest/api/3/issue/CASE-1/comment/10001",
+        None,
+    )
+    .await;
+    assert_eq!(deleted, StatusCode::NOT_FOUND);
+    assert!(text.contains("fake-jira does not serve"));
+}
+
+#[tokio::test]
+async fn a_delay_on_the_comment_read_slows_that_call_alone() {
+    let (fake, app) = app();
+    fake.delay_on(
+        Call::IssueComments,
+        Some("CASE-1"),
+        std::time::Duration::from_millis(300),
+    );
+    let started = std::time::Instant::now();
+    send(&app, "GET", "/rest/api/3/issue/CASE-1", None).await;
+    assert!(started.elapsed() < std::time::Duration::from_millis(250));
+    send(&app, "GET", "/rest/api/3/issue/CASE-1/comment", None).await;
+    assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+}

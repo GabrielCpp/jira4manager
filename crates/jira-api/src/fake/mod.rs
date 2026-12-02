@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use crate::error::{FieldError, JiraError};
 use crate::model::{
-    BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
-    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
+    BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
     SavedFilter, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
@@ -29,6 +29,7 @@ pub use world::{
     Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
     SprintDef, World,
 };
+pub use world::{CommentRec, RILEY_ID};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -85,10 +86,11 @@ pub enum Call {
     BoardBacklog,
     Filter,
     RankIssues,
+    IssueComments,
 }
 
 impl Call {
-    pub const ALL: [Call; 36] = [
+    pub const ALL: [Call; 37] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -125,6 +127,7 @@ impl Call {
         Call::BoardBacklog,
         Call::Filter,
         Call::RankIssues,
+        Call::IssueComments,
     ];
 }
 
@@ -183,6 +186,7 @@ struct State {
     writes: Option<u16>,
     revoked: bool,
     delay: Duration,
+    delays: Vec<(Call, Option<String>, Duration)>,
     offered: HashMap<String, Vec<IssueType>>,
 }
 
@@ -244,6 +248,7 @@ impl FakeJira {
                 writes: None,
                 revoked: false,
                 delay: Duration::ZERO,
+                delays: Vec::new(),
                 offered: HashMap::new(),
             })),
             scripted: Arc::new(Mutex::new(VecDeque::new())),
@@ -362,6 +367,12 @@ impl FakeJira {
 
     pub fn delay(&self, by: Duration) {
         self.lock().delay = by;
+    }
+
+    pub fn delay_on(&self, call: Call, target: Option<&str>, by: Duration) {
+        self.lock()
+            .delays
+            .push((call, target.map(str::to_owned), by));
     }
 
     pub fn transition_screen(&self, name: &str) {
@@ -490,7 +501,18 @@ impl FakeJira {
                 })
                 .map(|h| h.gate.clone())
                 .collect();
-            (gates, state.delay, admission)
+            let delay = state.delay.max(call.map_or(Duration::ZERO, |c| {
+                state
+                    .delays
+                    .iter()
+                    .filter(|(held, wanted, _)| {
+                        *held == c && matches_target(wanted.as_ref(), target)
+                    })
+                    .map(|(_, _, by)| *by)
+                    .max()
+                    .unwrap_or(Duration::ZERO)
+            }));
+            (gates, delay, admission)
         };
         for mut gate in gates {
             if gate.wait_for(|open| *open).await.is_err() {
@@ -885,6 +907,16 @@ impl JiraApi for FakeJira {
         self.typed(Call::ReadIssue, key, "", |w| {
             w.read_issue(key, Some("*all"), Some("names,schema,editmeta"))
         })
+        .await
+    }
+
+    async fn comments_page(&self, key: &str, start_at: u32) -> Result<CommentPage, JiraError> {
+        self.typed(
+            Call::IssueComments,
+            key,
+            &format!("startAt={start_at}"),
+            |w| w.issue_comments(key, Some(start_at), Some(PAGE_SIZE), Some("created")),
+        )
         .await
     }
 

@@ -9,11 +9,14 @@ use crate::port::MOVE_LIMIT;
 use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
+pub const RILEY_ID: &str = "fake-riley-0001";
+pub const BLANK_NAMED_ID: &str = "fake-blank-0001";
 pub const MANAGER_NAME: &str = "Ana Ruiz";
 pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
 
 const ISSUE_BASE_URL: &str = "https://fake-jira.test/rest/api/3/issue";
 const MISSING_PROJECT_ID: &str = "The projectId parameter is required.";
+const COMMENT_PAGE_CAP: usize = 5000;
 const MISSING_ISSUE: &str = "Issue does not exist or you do not have permission to see it.";
 const NO_BACKLOG: &str = "The board does not support a backlog.";
 const UNREADABLE_BACKLOG: &str = "The backlog could not be read.";
@@ -549,6 +552,14 @@ fn bad_payload() -> Refusal {
     Refusal::new(400, BAD_PAYLOAD)
 }
 
+fn comment_body(payload: &Value) -> Result<Value, Refusal> {
+    payload
+        .get("body")
+        .filter(|body| body.is_object())
+        .cloned()
+        .ok_or_else(|| Refusal::new(400, BAD_PAYLOAD))
+}
+
 fn missing_issue() -> Refusal {
     Refusal::new(404, MISSING_ISSUE)
 }
@@ -988,6 +999,15 @@ impl BoardDef {
 }
 
 #[derive(Debug, Clone)]
+pub struct CommentRec {
+    pub id: u64,
+    pub author: Option<String>,
+    pub body: Value,
+    pub created: i64,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone)]
 pub struct IssueRec {
     pub id: u64,
     pub key: String,
@@ -1004,6 +1024,7 @@ pub struct IssueRec {
     pub created: i64,
     pub updated: i64,
     pub extra: BTreeMap<String, Value>,
+    pub comments: Vec<CommentRec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1102,6 +1123,7 @@ pub struct World {
     pub people: BTreeMap<String, Person>,
     counters: BTreeMap<String, u32>,
     next_id: u64,
+    next_comment: u64,
     clock: i64,
     next_token: u64,
     tokens: BTreeMap<String, (String, usize)>,
@@ -1151,10 +1173,11 @@ fn text_of(value: &Value) -> Option<&str> {
 }
 
 fn user_value(account_id: &str) -> Value {
-    let name = if account_id == MANAGER_ID {
-        MANAGER_NAME
-    } else {
-        account_id
+    let name = match account_id {
+        MANAGER_ID => MANAGER_NAME,
+        RILEY_ID => "Riley Quinn",
+        BLANK_NAMED_ID => "",
+        other => other,
     };
     json!({
         "accountId": account_id,
@@ -1280,6 +1303,41 @@ impl World {
         world
     }
 
+    fn seed_comments(&mut self) {
+        let table = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Who owns what."}]},
+            {"type": "table", "attrs": {"layout": "default"}, "content": [
+                {"type": "tableRow", "content": [
+                    {"type": "tableHeader", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Owner"}]}]},
+                    {"type": "tableHeader", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Area"}]}]},
+                ]},
+                {"type": "tableRow", "content": [
+                    {"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Ana"}]}]},
+                    {"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Intake"}]}]},
+                ]},
+            ]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Ask Ana first."}]},
+        ]});
+        let mention = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "Thanks "},
+                {"type": "mention", "attrs": {"id": RILEY_ID, "text": "@Riley Quinn"}},
+                {"type": "text", "text": ", the "},
+                {"type": "text", "text": "intake_form", "marks": [{"type": "code"}]},
+                {"type": "text", "text": " field is filled in now."},
+            ]},
+        ]});
+        let first = plain_document("Asked the claimant for the missing form.");
+        let rows = [
+            (RILEY_ID, first, -50_000, -40_000),
+            (RILEY_ID, table, -30_000, -30_000),
+            (MANAGER_ID, mention, -9_000, -9_000),
+        ];
+        for (author, body, created, updated) in rows {
+            self.add_comment("CASE-1", Some(author), body, created, updated);
+        }
+    }
+
     fn seed(&mut self) {
         let rows: [(&str, &str, &str, &str, &str, i64); 8] = [
             (
@@ -1351,6 +1409,7 @@ impl World {
             issue.description = Some(plain_document("Capture who reported the case and when."));
             issue.assignee = Some(MANAGER_ID.to_owned());
         }
+        self.seed_comments();
         let portal = self.add_issue(
             "CASE1",
             "Story",
@@ -1527,6 +1586,7 @@ impl World {
             created: at,
             updated: at,
             extra: BTreeMap::new(),
+            comments: Vec::new(),
         });
         key
     }
@@ -2249,6 +2309,100 @@ impl World {
             .collect()
     }
 
+    fn comment_value(&self, issue: &IssueRec, comment: &CommentRec) -> Value {
+        let mut body = json!({
+            "id": comment.id.to_string(),
+            "self": format!("{}/comment/{}", issue_url(issue.id), comment.id),
+            "body": comment.body,
+            "created": format_time(comment.created),
+            "updated": format_time(comment.updated),
+        });
+        if let Some(author) = &comment.author {
+            body["author"] = self.person(author);
+            body["updateAuthor"] = self.person(author);
+        }
+        body
+    }
+
+    pub fn issue_comments(
+        &self,
+        key: &str,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+        order_by: Option<&str>,
+    ) -> Outcome {
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        if order_by.is_some_and(|order| !order.trim().eq_ignore_ascii_case("created")) {
+            return Err(Refusal::new(400, "The orderBy value is not supported."));
+        }
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, COMMENT_PAGE_CAP, COMMENT_PAGE_CAP);
+        let values: Vec<Value> = paged(&issue.comments, start, size)
+            .iter()
+            .map(|comment| self.comment_value(issue, comment))
+            .collect();
+        ok(json!({
+            "startAt": start,
+            "maxResults": size,
+            "total": issue.comments.len(),
+            "comments": values,
+        }))
+    }
+
+    pub fn add_comment(
+        &mut self,
+        key: &str,
+        author: Option<&str>,
+        body: Value,
+        created: i64,
+        updated: i64,
+    ) -> Option<String> {
+        self.next_comment += 1;
+        let id = 10_000 + self.next_comment;
+        let issue = self.issue_mut(key)?;
+        issue.comments.push(CommentRec {
+            id,
+            author: author.map(str::to_owned),
+            body,
+            created,
+            updated,
+        });
+        Some(id.to_string())
+    }
+
+    pub fn write_comment(&mut self, key: &str, payload: &Value) -> Outcome {
+        self.issue(key).ok_or_else(missing_issue)?;
+        let body = comment_body(payload)?;
+        let at = self.tick();
+        self.add_comment(key, Some(MANAGER_ID), body, at, at);
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        let comment = issue.comments.last().ok_or_else(missing_issue)?;
+        Ok(done(201, self.comment_value(issue, comment)))
+    }
+
+    pub fn edit_comment(&mut self, key: &str, id: &str, payload: &Value) -> Outcome {
+        self.issue(key).ok_or_else(missing_issue)?;
+        let body = comment_body(payload)?;
+        let at = self.tick();
+        let issue = self.issue_mut(key).ok_or_else(missing_issue)?;
+        let comment = issue
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id.to_string() == id)
+            .ok_or_else(|| {
+                Refusal::new(404, &format!("Can not find a comment for the id: {id}."))
+            })?;
+        comment.body = body;
+        comment.updated = at;
+        let issue = self.issue(key).ok_or_else(missing_issue)?;
+        let comment = issue
+            .comments
+            .iter()
+            .find(|comment| comment.id.to_string() == id)
+            .ok_or_else(missing_issue)?;
+        ok(self.comment_value(issue, comment))
+    }
+
     pub fn transitions(&self, key: &str) -> Outcome {
         let issue = self.issue(key).ok_or_else(missing_issue)?;
         let def = self.project(&issue.project).ok_or_else(missing_issue)?;
@@ -2382,6 +2536,7 @@ impl World {
             created: at,
             updated: at,
             extra: BTreeMap::new(),
+            comments: Vec::new(),
         };
         for (name, value) in fields {
             if let Some(label) = label_for(name) {

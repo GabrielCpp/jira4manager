@@ -15,9 +15,10 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    BoardConfiguration, BoardsPage, CreateField, Created, IssueContent, IssueDetail, IssueEdit,
-    IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged, Person,
-    ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions, TypeStatuses,
+    BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
+    Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions,
+    TypeStatuses,
 };
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi,
@@ -588,6 +589,18 @@ impl JiraApi for HttpJira {
             )
             .await?;
         decode(response).await
+    }
+
+    async fn comments_page(&self, key: &str, start_at: u32) -> Result<CommentPage, JiraError> {
+        self.read_once(
+            &format!("/rest/api/3/issue/{key}/comment"),
+            &[
+                ("orderBy", "created".to_owned()),
+                ("startAt", start_at.to_string()),
+                ("maxResults", PAGE_SIZE.to_string()),
+            ],
+        )
+        .await
     }
 
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {

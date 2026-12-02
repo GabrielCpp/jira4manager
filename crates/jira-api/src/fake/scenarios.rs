@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use super::world::{
-    FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, World, field_id,
-    generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, World,
+    field_id, generated_project, plain_document,
 };
 use super::{BacklogFault, BoardDef, Call, FakeJira, ScreenKind, descriptions};
 use crate::time::civil_from_days;
@@ -17,7 +17,8 @@ loose-tasks=<project>:<count>, board-rank, board-cap, multi-mix, multi-no-sprint
 board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
-move-limited=<destination>, move-fail=<destination>";
+move-limited=<destination>, move-fail=<destination>, \
+comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -2123,6 +2124,109 @@ fn filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), 
     Ok(())
 }
 
+fn text_paragraph(text: &str) -> Value {
+    json!({"type": "paragraph", "content": [{"type": "text", "text": text}]})
+}
+
+fn comment_document(content: &[Value]) -> Value {
+    json!({"type": "doc", "version": 1, "content": content})
+}
+
+pub fn with_comments(fake: &FakeJira, key: &str, count: usize) {
+    fake.with_world(|world| {
+        for number in 1..=count {
+            let at = i64::try_from(number).unwrap_or(i64::MAX);
+            let body = plain_document(&format!("Comment {number}"));
+            world.add_comment(key, Some(RILEY_ID), body, at - 100_000, at - 100_000);
+        }
+    });
+}
+
+pub fn comment_mix(fake: &FakeJira, key: &str) -> Vec<String> {
+    fake.with_world(|world| {
+        let table = comment_document(&[
+            text_paragraph("Before the table."),
+            json!({"type": "table", "content": [{"type": "tableRow", "content": [
+                {"type": "tableCell", "content": [text_paragraph("Cell")]},
+            ]}]}),
+            text_paragraph("After the table."),
+        ]);
+        let panel = comment_document(&[
+            text_paragraph("Before the panel."),
+            json!({"type": "panel", "attrs": {"panelType": "info"}, "content": [text_paragraph("Inside the panel.")]}),
+        ]);
+        let image = comment_document(&[
+            text_paragraph("Before the image."),
+            json!({"type": "mediaSingle", "content": [{"type": "media", "attrs": {"id": "m-1", "type": "file", "collection": ""}}]}),
+        ]);
+        let rows: [(Option<&str>, Value, i64, i64); 8] = [
+            (Some(RILEY_ID), plain_document("Asked the claimant."), -90_000, -90_000),
+            (Some(MANAGER_ID), plain_document("Filed with the registry."), -80_000, -70_000),
+            (Some(RILEY_ID), table, -60_000, -60_000),
+            (Some(MANAGER_ID), panel, -50_000, -50_000),
+            (Some(RILEY_ID), image, -40_000, -40_000),
+            (None, plain_document("Written by someone who left."), -30_000, -30_000),
+            (Some(BLANK_NAMED_ID), plain_document("Written with no display name."), -20_000, -20_000),
+            (Some(MANAGER_ID), json!({"type": "doc", "version": 1, "content": []}), -10_000, -10_000),
+        ];
+        rows.into_iter()
+            .filter_map(|(author, body, created, updated)| {
+                world.add_comment(key, author, body, created, updated)
+            })
+            .collect()
+    })
+}
+
+fn comment_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, value) = text
+        .split_once(':')
+        .ok_or_else(|| format!("{name} needs <issue>:<value>"))?;
+    let key = known(
+        name,
+        "issue",
+        key,
+        fake.with_world(|world| world.issue(key).is_some()),
+    )?;
+    let value: u64 = value
+        .parse()
+        .map_err(|_| format!("scenario {name}={text} needs a number after the colon"))?;
+    match name {
+        "comments" => with_comments(fake, key, usize::try_from(value).unwrap_or(usize::MAX)),
+        "comments-refused" => {
+            let status = u16::try_from(value).map_err(|_| format!("{name}: bad status {value}"))?;
+            fake.refuse_next_on(Call::IssueComments, key, status);
+        }
+        _ => fake.delay_on(
+            Call::IssueComments,
+            Some(key),
+            std::time::Duration::from_millis(value),
+        ),
+    }
+    Ok(())
+}
+
+fn records_of(fake: &FakeJira, name: &str) {
+    match name {
+        "create-people" => with_create_people(fake),
+        "epic-create" => {
+            let _ = epic_create_records(fake);
+        }
+        "child-create" => {
+            let _ = child_create_records(fake);
+        }
+        "epic-edit" => {
+            let _ = epic_edit_records(fake);
+        }
+        "attach" => {
+            let _ = attach_records(fake);
+        }
+        _ => {
+            let _ = removal_records(fake);
+        }
+    }
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -2134,29 +2238,9 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             bare(name, arg)?;
             browses_nothing(fake);
         }
-        "create-people" => {
+        "create-people" | "epic-create" | "child-create" | "epic-edit" | "attach" | "remove" => {
             bare(name, arg)?;
-            with_create_people(fake);
-        }
-        "epic-create" => {
-            bare(name, arg)?;
-            epic_create_records(fake);
-        }
-        "child-create" => {
-            bare(name, arg)?;
-            child_create_records(fake);
-        }
-        "epic-edit" => {
-            bare(name, arg)?;
-            epic_edit_records(fake);
-        }
-        "attach" => {
-            bare(name, arg)?;
-            attach_records(fake);
-        }
-        "remove" => {
-            bare(name, arg)?;
-            removal_records(fake);
+            records_of(fake, name);
         }
         "loose-tasks" => {
             let (key, count) = arg
@@ -2165,21 +2249,21 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             let key = project(fake, name, Some(key))?;
             with_loose_tasks(fake, key, number(name, Some(count))?);
         }
-        "alpha-to-zulu" => {
+        "alpha-to-zulu" | "omega" => {
             bare(name, arg)?;
-            alpha_to_zulu(fake);
+            if name == "omega" {
+                omega(fake);
+            } else {
+                alpha_to_zulu(fake);
+            }
         }
-        "omega" => {
+        "board-rank" | "board-cap" => {
             bare(name, arg)?;
-            omega(fake);
-        }
-        "board-rank" => {
-            bare(name, arg)?;
-            board_rank(fake);
-        }
-        "board-cap" => {
-            bare(name, arg)?;
-            board_cap(fake);
+            if name == "board-rank" {
+                board_rank(fake);
+            } else {
+                board_cap(fake);
+            }
         }
         "board-filter" | "kanban-filter" | "filter-cap" => filter_setting(fake, name, arg)?,
         "multi-mix" => {
@@ -2192,6 +2276,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         }
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
+        "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
