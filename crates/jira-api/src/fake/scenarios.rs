@@ -18,7 +18,7 @@ board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
-comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>";
+comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -2177,7 +2177,11 @@ pub fn comment_mix(fake: &FakeJira, key: &str) -> Vec<String> {
     })
 }
 
-fn comment_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+fn issue_and_number<'a>(
+    fake: &FakeJira,
+    name: &str,
+    arg: Option<&'a str>,
+) -> Result<(&'a str, u64), String> {
     let text = required(name, arg)?;
     let (key, value) = text
         .split_once(':')
@@ -2191,6 +2195,21 @@ fn comment_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(),
     let value: u64 = value
         .parse()
         .map_err(|_| format!("scenario {name}={text} needs a number after the colon"))?;
+    Ok((key, value))
+}
+
+fn lookup_delay(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let (key, millis) = issue_and_number(fake, name, arg)?;
+    fake.delay_on(
+        Call::ReadRow,
+        Some(key),
+        std::time::Duration::from_millis(millis),
+    );
+    Ok(())
+}
+
+fn comment_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let (key, value) = issue_and_number(fake, name, arg)?;
     match name {
         "comments" => with_comments(fake, key, usize::try_from(value).unwrap_or(usize::MAX)),
         "comments-refused" => {
@@ -2277,6 +2296,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
+        "lookup-delay" => lookup_delay(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

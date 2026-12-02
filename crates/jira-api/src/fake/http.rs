@@ -10,7 +10,9 @@ use serde_json::Value;
 use super::jql::{self, Field};
 use super::world::{MANAGER_EMAIL, Outcome, Refusal, World};
 use super::{Call, FakeJira, ListedIssues, PageAsk};
-use crate::port::{CANDIDATE_FIELDS, EPIC_ROW_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS};
+use crate::port::{
+    CANDIDATE_FIELDS, EPIC_ROW_FIELDS, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS,
+};
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -108,6 +110,7 @@ fn reads_row(fields: &str) -> bool {
     [
         &EPIC_ROW_FIELDS[..],
         &ROW_FIELDS[..],
+        &LOOKUP_FIELDS[..],
         &MEMBERSHIP_FIELDS[..],
     ]
     .iter()

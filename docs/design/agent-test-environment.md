@@ -94,6 +94,7 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `comments=<issue>:<count>` | Adds `<count>` plain comments to the issue, oldest first. The fake pages them 100 at a time, as Jira does. |
 | `comments-refused=<issue>:<status>` | The next comment read of the issue answers `<status>`. |
 | `comments-delay=<issue>:<millis>` | Every comment read of the issue waits `<millis>` before it answers. |
+| `lookup-delay=<issue>:<millis>` | Every row read of the issue, which is also the Go to issue key lookup, waits `<millis>` before it answers. |
 
 `mockup_world()` seeds three comments on `CASE-1`: a plain one that was edited, one with a table between two paragraphs, and one with a mention and inline code. The fake serves the comment read for the app. It also serves `POST` and `PUT` on `/rest/api/3/issue/{key}/comment` so the book can seed a comment. The app sends neither.
 

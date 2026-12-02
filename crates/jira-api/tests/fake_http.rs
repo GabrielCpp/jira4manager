@@ -1440,3 +1440,77 @@ async fn a_delay_on_the_comment_read_slows_that_call_alone() {
     send(&app, "GET", "/rest/api/3/issue/CASE-1/comment", None).await;
     assert!(started.elapsed() >= std::time::Duration::from_millis(300));
 }
+
+fn lookup_uri(key: &str) -> String {
+    format!(
+        "/rest/api/3/issue/{key}?fields={}",
+        jira_api::LOOKUP_FIELDS.join(",")
+    )
+}
+
+#[tokio::test]
+async fn the_key_lookup_over_http_is_recorded_as_a_row_read_and_names_its_project() {
+    let (fake, app) = app();
+    fake.clear_requests();
+
+    let (status, body) = send(&app, "GET", &lookup_uri("CASE-1"), None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["key"], json!("CASE-1"));
+    assert_eq!(body["fields"]["project"]["key"], json!("CASE"));
+    let calls: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.target))
+        .collect();
+    assert_eq!(calls, [(Call::ReadRow, "CASE-1".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_key_lookup_of_an_unknown_issue_answers_404() {
+    let (fake, app) = app();
+    fake.clear_requests();
+
+    let (status, _) = send(&app, "GET", &lookup_uri("CASE-9999"), None).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let calls: Vec<Call> = fake.requests().into_iter().map(|seen| seen.call).collect();
+    assert_eq!(calls, [Call::ReadRow]);
+}
+
+#[tokio::test]
+async fn the_lookup_delay_scenario_holds_the_lookup_of_its_issue_and_no_other() {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "lookup-delay=CASE-1:300").unwrap();
+    let (slow_uri, quick_uri) = (lookup_uri("CASE-1"), lookup_uri("CASE-2"));
+    let slow = send(&app, "GET", &slow_uri, None);
+    let quick = send(&app, "GET", &quick_uri, None);
+    let slow = std::pin::pin!(slow);
+    let quick = std::pin::pin!(quick);
+
+    let first = tokio::select! {
+        biased;
+        (status, body) = quick => (status, body["key"].clone()),
+        _ = slow => panic!("the delayed lookup answered before the other"),
+    };
+
+    assert_eq!(first, (StatusCode::OK, json!("CASE-2")));
+    let started = std::time::Instant::now();
+    let (status, _) = send(&app, "GET", &lookup_uri("CASE-1"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+}
+
+#[test]
+fn the_lookup_delay_scenario_names_what_it_needs() {
+    let fake = FakeJira::mockup_world();
+    for (spec, needle) in [
+        ("lookup-delay", "needs an argument"),
+        ("lookup-delay=CASE-1", "needs <issue>:<value>"),
+        ("lookup-delay=CASE-1:soon", "needs a number"),
+        ("lookup-delay=CASE-9999:10", "no issue CASE-9999"),
+    ] {
+        let error = scenarios::apply(&fake, spec).unwrap_err();
+        assert!(error.contains(needle), "{spec}: {error}");
+    }
+}
