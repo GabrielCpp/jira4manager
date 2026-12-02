@@ -1,4 +1,4 @@
-use jira_api::{IssueRow, JiraError, Project};
+use jira_api::{IssueRow, IssueType, JiraError, Project};
 
 use super::{answer, main, model, send, settled};
 use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
@@ -500,5 +500,81 @@ fn the_origin_row_is_the_loaded_issue_the_focused_control_belongs_to_and_nothing
         let nav = main(&model).nav.unwrap();
         assert_eq!(nav.origin_id, focused, "{focused:?}");
         assert_eq!(nav.origin_row, row, "{focused:?}");
+    }
+}
+
+fn epic_row(key: &str, name: &str, level: Option<i32>) -> IssueRow {
+    let mut row = in_project(key, "A");
+    row.fields.issuetype = Some(IssueType {
+        id: "10000".to_owned(),
+        name: name.to_owned(),
+        hierarchy_level: level,
+        subtask: false,
+    });
+    row
+}
+
+#[test]
+fn choosing_an_epic_opens_the_epic_pane_whatever_its_type_is_called() {
+    for (name, level) in [("Epic", Some(1)), ("Initiative", Some(1)), ("Epic", None)] {
+        let mut model = settled(&["A-1"]);
+        open(&mut model);
+        let (key, serial) = started(&mut model, "A-9");
+        answered(&mut model, &key, serial, Ok(epic_row("A-9", name, level)));
+        let cmds = enter(&mut model);
+        assert!(
+            cmds.iter()
+                .any(|cmd| matches!(cmd, Cmd::LoadChildren { key, .. } if key == "A-9")),
+            "{name} {level:?}"
+        );
+        let pane = main(&model).pane.unwrap();
+        assert_eq!(pane.key, "A-9", "{name} {level:?}");
+        assert!(pane.epic_parts.is_some(), "{name} {level:?}");
+    }
+}
+
+#[test]
+fn choosing_a_task_or_a_subtask_opens_the_plain_issue_pane() {
+    for (name, level, subtask) in [("Task", Some(0), false), ("Sub-task", Some(-1), true)] {
+        let mut model = settled(&["A-1"]);
+        open(&mut model);
+        let (key, serial) = started(&mut model, "A-9");
+        let mut row = epic_row("A-9", name, level);
+        row.fields.issuetype.as_mut().unwrap().subtask = subtask;
+        answered(&mut model, &key, serial, Ok(row));
+        let cmds = enter(&mut model);
+        assert!(
+            !cmds
+                .iter()
+                .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
+        );
+        let pane = main(&model).pane.unwrap();
+        assert_eq!(pane.key, "A-9");
+        assert!(pane.epic_parts.is_none());
+    }
+}
+
+#[test]
+fn choosing_the_epic_the_pane_already_shows_keeps_its_epic_pane_and_reads_nothing() {
+    let mut model = settled(&["A-1"]);
+    for round in 0..2 {
+        open(&mut model);
+        let (key, serial) = started(&mut model, "A-9");
+        answered(
+            &mut model,
+            &key,
+            serial,
+            Ok(epic_row("A-9", "Epic", Some(1))),
+        );
+        let cmds = enter(&mut model);
+        let reads = cmds
+            .iter()
+            .filter(|cmd| matches!(cmd, Cmd::ReadIssue { .. } | Cmd::LoadChildren { .. }))
+            .count();
+        assert_eq!(reads, if round == 0 { 1 + 1 } else { 0 }, "round {round}");
+        assert!(main(&model).palette.is_none());
+        let pane = main(&model).pane.unwrap();
+        assert_eq!(pane.key, "A-9");
+        assert!(pane.epic_parts.is_some());
     }
 }

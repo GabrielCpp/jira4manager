@@ -9,6 +9,7 @@ use crate::copy;
 use crate::snapshot::{Intent, IssueOption, PaletteMode, RowGroup, RowMark, ViewKind};
 use crate::state::board::BoardResult;
 use crate::state::epics::Children;
+use crate::state::filters::is_epic_type;
 use crate::state::go_to_issue::{self, Lookup, MAX_ROWS};
 use crate::state::navigation::{Start, project_of};
 use crate::state::projects::ProjectsState;
@@ -360,9 +361,16 @@ impl AppModel {
         if self.place != Place::Main {
             return Vec::new();
         }
-        if self.pane.as_ref().is_some_and(|pane| pane.key == row.key) {
+        let epic =
+            self.is_epic(&row.key) || row.fields.issuetype.as_ref().is_some_and(is_epic_type);
+        let shown = self.pane.as_ref().is_some_and(|pane| pane.key == row.key)
+            && self.epic_pane.is_some() == epic;
+        if shown {
             self.set_nav(start, false);
             return Vec::new();
+        }
+        if epic {
+            return self.open_epic_pane(&row.key, Some(row.fields.summary.clone()), start, false);
         }
         self.open_issue_pane(&row.key, Some(row), start, false)
     }

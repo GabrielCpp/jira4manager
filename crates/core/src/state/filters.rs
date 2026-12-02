@@ -130,6 +130,14 @@ pub fn levelled_epic_type_ids(
 }
 
 #[must_use]
+pub fn is_epic_type(kind: &IssueType) -> bool {
+    match kind.hierarchy_level {
+        Some(level) => level == EPIC_LEVEL,
+        None => kind.name == "Epic",
+    }
+}
+
+#[must_use]
 pub fn is_standard(kind: &IssueType) -> bool {
     !kind.subtask
         && match kind.hierarchy_level {

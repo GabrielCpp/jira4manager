@@ -200,6 +200,36 @@ fn enter_on_a_looked_up_issue_opens_the_pane_over_a_list_that_has_no_row_for_it(
 }
 
 #[test]
+fn enter_on_a_looked_up_epic_opens_the_epic_pane_with_its_children_read() {
+    let (fake, harness) = issues("CASE");
+    let epic = add_issue(&fake, "CASE", "Epic", "Portal rebuild", "To Do");
+    open(&harness);
+    type_text(&harness, &epic);
+    harness.settle();
+    enter(&harness);
+    harness.settle();
+    let pane = main_view(&harness).pane.unwrap();
+    assert_eq!(pane.key, epic);
+    assert!(pane.epic_parts.is_some());
+}
+
+#[test]
+fn enter_on_a_loaded_epic_of_the_epics_view_opens_the_epic_pane() {
+    let fake = FakeJira::mockup_world();
+    let _ = scenarios::epics_in_case(&fake);
+    let harness = epics_open(&fake, "CASE");
+    harness.settle();
+    let epic = support::epics::epic_keys(&harness).remove(0);
+    open(&harness);
+    type_text(&harness, &epic);
+    enter(&harness);
+    harness.settle();
+    let pane = main_view(&harness).pane.unwrap();
+    assert_eq!(pane.key, epic);
+    assert!(pane.epic_parts.is_some());
+}
+
+#[test]
 fn a_key_of_another_sidebar_project_switches_its_issues_view_and_opens_the_pane() {
     let fake = FakeJira::mockup_world();
     let harness = board_open(&fake, "CASE");
