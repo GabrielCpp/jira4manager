@@ -53,12 +53,19 @@ fn render(
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            button("comments-add-in-browser", copy::ADD_COMMENT_IN_BROWSER).on_click(send(
-                handle,
-                Intent::OpenInBrowser {
-                    key: key.to_owned(),
-                },
-            )),
+            button("comments-add-in-browser", copy::ADD_COMMENT_IN_BROWSER)
+                .body(
+                    div()
+                        .whitespace_normal()
+                        .text_sm()
+                        .child(copy::ADD_COMMENT_IN_BROWSER),
+                )
+                .on_click(send(
+                    handle,
+                    Intent::OpenInBrowser {
+                        key: key.to_owned(),
+                    },
+                )),
         );
     let section = region("comments-section", copy::COMMENTS, Role::Group)
         .flex()

@@ -325,3 +325,18 @@ fn a_pane_opened_from_the_epics_children_shows_its_own_comments(cx: &mut TestApp
 
     assert_eq!(ui.label("comments-header"), "Comments \u{b7} 1");
 }
+
+#[gpui::test]
+fn the_add_action_stays_inside_the_section_at_a_narrow_pane(cx: &mut TestAppContext) {
+    let mut ui = opened(cx, &FakeJira::mockup_world(), KEY);
+
+    for width in [1100., 900., 760.] {
+        ui.resize(width, 900.);
+        let section = ui.bounds("comments-section");
+        let add = ui.bounds("comments-add-in-browser");
+        assert!(
+            add.left() >= section.left() && add.right() <= section.right(),
+            "{width}: {add:?} outside {section:?}"
+        );
+    }
+}
