@@ -2570,7 +2570,7 @@ impl Render for Shell {
         self.leave_last_frame(window);
         self.bodies.frame_starts();
         if Band::of(width) != Band::Narrow {
-            self.drawer.forget();
+            self.drawer.hide();
         }
         let covering = main_of(&self.snapshot)
             .is_some_and(|main| Layout::of(width, main.nav.is_some()).covering());

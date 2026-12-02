@@ -68,10 +68,6 @@ impl Drawer {
         a11y::focus(MENU_ID, window, cx);
     }
 
-    pub fn forget(&mut self) {
-        self.hide();
-    }
-
     pub fn follow(&mut self, before: Option<&MainView>, after: Option<&MainView>) {
         let moved = match (before, after) {
             (Some(before), Some(after)) => place(before) != place(after),
