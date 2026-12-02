@@ -2180,12 +2180,20 @@ impl Keys {
             return;
         }
         if self.shown.sidebar {
-            if keystroke.key == "escape" && !modified {
-                match &self.listing {
-                    Some(close) => self.handle.send(close.clone()),
-                    None => self.dismiss_menu(window, cx),
+            if modified {
+                return;
+            }
+            match keystroke.key.as_str() {
+                "escape" => {
+                    match &self.listing {
+                        Some(close) => self.handle.send(close.clone()),
+                        None => self.dismiss_menu(window, cx),
+                    }
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
+                "j" | "down" => self.step_sidebar(true, window, cx),
+                "k" | "up" => self.step_sidebar(false, window, cx),
+                _ => {}
             }
             return;
         }
@@ -2285,6 +2293,17 @@ impl Keys {
             cx.stop_propagation();
         }
         handled
+    }
+
+    fn step_sidebar(&self, down: bool, window: &mut Window, cx: &mut gpui::App) {
+        self.shell
+            .update(cx, |shell, cx| {
+                if let Some(main) = main_of(&shell.snapshot) {
+                    sidebar::step(main, down, window, cx);
+                }
+            })
+            .ok();
+        cx.stop_propagation();
     }
 
     fn dismiss_menu(&self, window: &mut Window, cx: &mut gpui::App) {

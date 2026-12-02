@@ -118,6 +118,34 @@ fn choose(
 }
 
 #[must_use]
+pub fn entries(main: &MainView) -> Vec<String> {
+    let ProjectsView::Loaded(projects) = &main.projects else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for project in projects {
+        entries.push(format!("project-{}", project.key));
+        if project.current {
+            entries.extend(ViewKind::ALL.map(|kind| view_id(&project.key, kind)));
+        }
+    }
+    entries
+}
+
+pub fn step(main: &MainView, down: bool, window: &mut Window, cx: &mut App) {
+    let entries = entries(main);
+    let at = a11y::focused_id(window).and_then(|id| entries.iter().position(|entry| *entry == id));
+    let next = match at {
+        Some(at) if down => (at + 1).min(entries.len() - 1),
+        Some(at) => at.saturating_sub(1),
+        None => 0,
+    };
+    if let Some(entry) = entries.get(next) {
+        a11y::focus(entry, window, cx);
+    }
+}
+
+#[must_use]
 pub fn view_id(key: &str, view: ViewKind) -> String {
     let name = match view {
         ViewKind::Issues => "issues",

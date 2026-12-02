@@ -687,3 +687,31 @@ fn a_failed_progress_keeps_the_epic_row_inside_the_list(cx: &mut TestAppContext)
         assert!(progress <= px(90.), "{width}: {progress:?}");
     }
 }
+
+#[gpui::test]
+fn j_k_and_the_arrows_walk_the_shown_sidebar_and_leave_the_view_alone(cx: &mut TestAppContext) {
+    let (fake, _) = world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.resize(720., 800.);
+    let selected = ui.selected_rows();
+    ui.click("sidebar-menu");
+    focus_is(&mut ui, "project-CASE-issues");
+
+    for (key, entry) in [
+        ("down", "project-CASE-epics"),
+        ("j", "project-CASE-board"),
+        ("j", "project-CASE1"),
+        ("k", "project-CASE-board"),
+        ("up", "project-CASE-epics"),
+        ("up", "project-CASE-issues"),
+        ("up", "project-CASE"),
+        ("up", "project-CASE"),
+    ] {
+        ui.press(key);
+
+        focus_is(&mut ui, entry);
+        some(ui.within("sidebar"));
+        assert_eq!(ui.selected_rows(), selected, "{key}");
+        assert_eq!(ui.label("header-view"), copy::ISSUES, "{key}");
+    }
+}
