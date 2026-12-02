@@ -620,6 +620,25 @@ A command mode and a project mode share the box.
 Go to project switches the mode, clears the text and bumps the revision.
 A search intent carries the revision it was typed under, and the core drops one from an older revision, such as the echo of the Enter key.
 
+### Issue commands
+
+Change status S, Assign A, Change priority P, Set epic E and Edit labels L come after the view commands in the registry.
+They act on one issue, the target.
+The target is the open pane's issue, else the highlighted Issues row, the selected epic, the focused card or the focused Backlog row, in that order.
+Ticked rows never make a target, and the footer names it.
+`commands::Place.issue` holds the target's facts: the pane state, the leads of its edit screen, whether its type sits at the standard level, and whether the narrow Epics layout hides Labels.
+A pane that shows is judged by its own edit screen.
+Any other target is judged by `KeptScreens`, the leads each project and issue type showed in a pane this session, and with none every lead command is offered.
+Set epic is not offered for an Epic or a Sub-task, Edit labels is not offered in the narrow Epics layout, and a pane whose read failed offers none of the five.
+With the box empty the offered issue commands sit under the group `On <KEY>`, between Recent and Commands.
+
+Running one sends the target's open intent when no pane shows it, the same intent Enter sends on that row.
+A pane that is still reading keeps one `PendingPick` keyed by its generation.
+The issue read takes it, and the picker opens when the screen holds the lead.
+A failed read, a closed pane, another pane or another command drops it.
+A lead command calls `open_lead`, the function the key calls.
+Change status raises `Pane.status_ask`, and `Shell::sync_status` focuses the status control when `PaneView.status_ask` rises, so S and the command share the same select and the same pick.
+
 Fuzzy match is in `state/fuzzy.rs`.
 Every typed character must appear in the name in order, ignoring case.
 The rank is the earliest first hit, then the shortest span, and ties keep the registry order.
