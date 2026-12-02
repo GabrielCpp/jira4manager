@@ -210,7 +210,7 @@ impl AppModel {
         }
     }
 
-    fn open_lead(&mut self, lead: Lead) -> Vec<Cmd> {
+    pub(super) fn open_lead(&mut self, lead: Lead) -> Vec<Cmd> {
         let Some(pane) = self.shown_pane() else {
             return Vec::new();
         };

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use jira_api::{FieldSchema, IssueDetail};
 use serde_json::Value;
 
@@ -96,7 +98,35 @@ pub struct Split<'a> {
     pub empty_count: usize,
 }
 
+#[derive(Debug, Default)]
+pub struct KeptScreens {
+    leads: HashMap<(String, String), Vec<Lead>>,
+}
+
+impl KeptScreens {
+    pub fn keep(&mut self, project: &str, kind: &str, leads: Vec<Lead>) {
+        self.leads
+            .insert((project.to_owned(), kind.to_owned()), leads);
+    }
+
+    #[must_use]
+    pub fn leads(&self, project: &str, kind: &str) -> Option<&[Lead]> {
+        self.leads
+            .get(&(project.to_owned(), kind.to_owned()))
+            .map(Vec::as_slice)
+    }
+
+    pub fn clear(&mut self) {
+        self.leads.clear();
+    }
+}
+
 impl Screen {
+    #[must_use]
+    pub fn leads(&self) -> Vec<Lead> {
+        self.leading.iter().map(|(lead, _)| *lead).collect()
+    }
+
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<(Option<Lead>, &Entry)> {
         self.leading

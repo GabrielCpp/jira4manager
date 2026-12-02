@@ -425,7 +425,7 @@ impl AppModel {
         (!collapsed).then_some((kept, section, row))
     }
 
-    fn drawn_backlog_row(&self, key: &str) -> Option<IssueRow> {
+    pub(super) fn drawn_backlog_row(&self, key: &str) -> Option<IssueRow> {
         let load = self.board.as_ref()?;
         if load.tab != BoardTab::Backlog {
             return None;

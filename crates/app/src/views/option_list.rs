@@ -318,7 +318,7 @@ fn group_header(prefix: &str, group: &RowGroup, cx: &App) -> Stateful<Div> {
     note(
         &format!("{prefix}-group-{}", group.id),
         Role::Heading,
-        group.name,
+        &group.name,
     )
     .flex_none()
     .px_2()

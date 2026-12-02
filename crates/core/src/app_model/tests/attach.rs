@@ -296,7 +296,7 @@ fn rows_carry_their_group_and_the_arrows_cross_the_groups_in_screen_order() {
         .map(|row| {
             let issue = row.issue.as_ref().unwrap();
             (
-                row.group.as_ref().unwrap().name,
+                row.group.as_ref().unwrap().name.as_ref(),
                 row.token.as_str(),
                 row.label.as_str(),
                 issue.from.as_deref(),

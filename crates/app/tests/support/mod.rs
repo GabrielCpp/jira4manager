@@ -1754,6 +1754,41 @@ pub fn opened_issue<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) 
     ui
 }
 
+pub fn assert_second_status_pick_is_refused_while_saving(ui: &mut Ui<'_>) {
+    assert!(!ui.pick("Done"));
+    assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1);
+}
+
+pub fn assert_status_rolled_back_with_the_toast(ui: &mut Ui<'_>) {
+    assert!(!ui.has("issue-CASE-3-saving"));
+    assert!(!ui.has("pane-saving"));
+    assert_eq!(ui.label("pane-status"), "To Do");
+    assert!(ui.row_label("CASE-3").ends_with(" To Do"));
+    let expected = j4m_core::copy::change_refused("CASE-3", &http_error(400));
+    assert_eq!(ui.message().as_deref(), Some(expected.as_str()));
+}
+
+pub fn refusing_status_change(cx: &mut TestAppContext) -> Ui<'_> {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::RunTransition, 400);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.open_issue("CASE-3");
+    ui
+}
+
+pub fn pick_and_settle(ui: &mut Ui<'_>, status: &str) {
+    assert!(ui.pick(status));
+    ui.settle();
+}
+
+pub fn failed_pane<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) -> Ui<'c> {
+    let mut ui = Ui::signed_in_with(cx, fake);
+    fake.refuse_next(Call::ReadIssue, 404);
+    ui.open_issue(key);
+    assert!(ui.has("pane-error"));
+    ui
+}
+
 pub fn value_button(field: &str) -> String {
     format!("prop-{field}-value")
 }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use jira_api::{IssueRow, JiraError, format_jira_time, parse_jira_time};
 
 use super::membership::{Joining, ParentEnd, parent_save, under};
@@ -15,11 +17,11 @@ use crate::state::option_list::ListState;
 
 const LOOSE: RowGroup = RowGroup {
     id: "loose",
-    name: copy::IN_NO_EPIC,
+    name: Cow::Borrowed(copy::IN_NO_EPIC),
 };
 const ELSEWHERE: RowGroup = RowGroup {
     id: "elsewhere",
-    name: copy::IN_ANOTHER_EPIC,
+    name: Cow::Borrowed(copy::IN_ANOTHER_EPIC),
 };
 
 fn tokens(candidates: &[Candidate<'_>]) -> Vec<String> {

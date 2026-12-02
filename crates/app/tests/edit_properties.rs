@@ -1068,10 +1068,7 @@ fn s_then_esc_closes_the_pane_and_the_list_keeps_the_keyboard(cx: &mut TestAppCo
 #[gpui::test]
 fn s_does_nothing_on_a_failed_pane(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    fake.refuse_next(Call::ReadIssue, 404);
-    ui.open_issue("CASE-4");
-    assert!(ui.has("pane-error"));
+    let mut ui = support::failed_pane(cx, &fake, "CASE-4");
     let focus = ui.focused_id();
 
     ui.press("s");

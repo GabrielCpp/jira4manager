@@ -196,6 +196,7 @@ pub struct Pane {
     pub failures: Vec<LeftFailure>,
     pub sprint_fixed: bool,
     pub ended_sprint: Option<Value>,
+    pub status_ask: u64,
 }
 
 impl Pane {

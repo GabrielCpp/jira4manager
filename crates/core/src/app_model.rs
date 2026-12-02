@@ -37,10 +37,11 @@ use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
-use crate::state::palette::{Palette, Recent};
+use crate::state::palette::{Palette, PendingPick, Recent};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::projects::ProjectsState;
+use crate::state::properties::KeptScreens;
 use crate::state::property_edit::PropertySave;
 use crate::state::selection::Selection;
 use crate::state::session::{Form, Mark, Session};
@@ -1012,6 +1013,9 @@ pub struct AppModel {
     palette: Option<Palette>,
     palette_serial: u64,
     recent: Recent,
+    kept_screens: KeptScreens,
+    pending_pick: Option<PendingPick>,
+    status_asks: u64,
 }
 
 impl AppModel {
@@ -1081,6 +1085,9 @@ impl AppModel {
             palette: None,
             palette_serial: 0,
             recent: Recent::default(),
+            kept_screens: KeptScreens::default(),
+            pending_pick: None,
+            status_asks: 0,
         }
     }
 
@@ -1111,6 +1118,8 @@ impl AppModel {
             self.board_filters.filters.values.close_list();
             self.palette = None;
             self.recent.clear();
+            self.kept_screens.clear();
+            self.pending_pick = None;
             cmds.push(Cmd::StopIssues);
         }
         cmds
@@ -2000,6 +2009,7 @@ impl AppModel {
         let Some(pane) = self.live_pane(epoch, generation) else {
             return Vec::new();
         };
+        let mut kept = None;
         match result {
             Ok(detail) => {
                 pane.failures.extend(unseen);
@@ -2025,11 +2035,15 @@ impl AppModel {
                 if let Some(value) = &pane.ended_sprint {
                     loaded.set_sprint(value.clone());
                 }
+                kept = issue_type_of(&detail).map(|kind| (kind, loaded.screen.leads()));
                 pane.read = ReadState::Done(Box::new(loaded));
             }
             Err(line) => pane.read = ReadState::Failed(line),
         }
-        Vec::new()
+        if let (Some((kind, leads)), Some(project)) = (kept, self.current.clone()) {
+            self.kept_screens.keep(&project, &kind, leads);
+        }
+        self.settle_pending_pick(generation)
     }
 
     fn retry_issue(&mut self) -> Vec<Cmd> {
@@ -2495,6 +2509,7 @@ impl AppModel {
                 .map(|failure| failure.line.clone())
                 .collect(),
             epic_parts: epic.map(|epic| self.epic_parts(pane, epic)),
+            status_ask: pane.status_ask,
             body,
         }
     }

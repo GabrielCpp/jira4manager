@@ -1,5 +1,6 @@
 use crate::copy;
 use crate::snapshot::{BoardIntent, BoardTab, CoreEvent, Intent, ViewKind};
+use crate::state::properties::Lead;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
@@ -18,10 +19,21 @@ pub enum CommandId {
     SwitchTheme,
     OpenInBrowser,
     SignOut,
+    ChangeStatus,
+    Assign,
+    ChangePriority,
+    SetEpic,
+    EditLabels,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueAct {
+    Status,
+    Lead(Lead),
 }
 
 impl CommandId {
-    pub const ALL: [CommandId; 15] = [
+    pub const ALL: [CommandId; 20] = [
         Self::GoProject,
         Self::GoIssues,
         Self::GoEpics,
@@ -37,6 +49,11 @@ impl CommandId {
         Self::SwitchTheme,
         Self::OpenInBrowser,
         Self::SignOut,
+        Self::ChangeStatus,
+        Self::Assign,
+        Self::ChangePriority,
+        Self::SetEpic,
+        Self::EditLabels,
     ];
 
     #[must_use]
@@ -57,6 +74,11 @@ impl CommandId {
             Self::SwitchTheme => "switch-theme",
             Self::OpenInBrowser => "open-in-browser",
             Self::SignOut => "sign-out",
+            Self::ChangeStatus => "change-status",
+            Self::Assign => "assign",
+            Self::ChangePriority => "change-priority",
+            Self::SetEpic => "set-epic",
+            Self::EditLabels => "edit-labels",
         }
     }
 
@@ -84,6 +106,11 @@ impl CommandId {
             Self::SwitchTheme => copy::SWITCH_THEME,
             Self::OpenInBrowser => copy::OPEN_IN_BROWSER,
             Self::SignOut => copy::SIGN_OUT_COMMAND,
+            Self::ChangeStatus => copy::CHANGE_STATUS_COMMAND,
+            Self::Assign => copy::ASSIGN_COMMAND,
+            Self::ChangePriority => copy::CHANGE_PRIORITY_COMMAND,
+            Self::SetEpic => copy::SET_EPIC_COMMAND,
+            Self::EditLabels => copy::EDIT_LABELS_COMMAND,
         }
     }
 
@@ -94,7 +121,62 @@ impl CommandId {
             Self::MoveTo => Some("M"),
             Self::Select => Some("X"),
             Self::FocusFilter => Some("/"),
+            Self::ChangeStatus => Some("S"),
+            Self::Assign => Some("A"),
+            Self::ChangePriority => Some("P"),
+            Self::SetEpic => Some("E"),
+            Self::EditLabels => Some("L"),
             _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn act(self) -> Option<IssueAct> {
+        match self {
+            Self::ChangeStatus => Some(IssueAct::Status),
+            Self::Assign => Some(IssueAct::Lead(Lead::Assignee)),
+            Self::ChangePriority => Some(IssueAct::Lead(Lead::Priority)),
+            Self::SetEpic => Some(IssueAct::Lead(Lead::Epic)),
+            Self::EditLabels => Some(IssueAct::Lead(Lead::Labels)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetPane {
+    Closed,
+    Unread,
+    Failed,
+    Shown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueFacts {
+    pub key: String,
+    pub open: Option<Intent>,
+    pub pane: TargetPane,
+    pub leads: Option<Vec<Lead>>,
+    pub standard: bool,
+    pub labels_hidden: bool,
+}
+
+impl IssueFacts {
+    fn offers(&self, act: IssueAct) -> bool {
+        if self.pane == TargetPane::Failed {
+            return false;
+        }
+        let IssueAct::Lead(lead) = act else {
+            return true;
+        };
+        let held = self
+            .leads
+            .as_ref()
+            .is_none_or(|leads| leads.contains(&lead));
+        held && match lead {
+            Lead::Epic => self.standard,
+            Lead::Labels => !self.labels_hidden,
+            _ => true,
         }
     }
 }
@@ -110,6 +192,7 @@ pub struct Place {
     pub filters: FilterFacts,
     pub done: Option<bool>,
     pub selected: Option<String>,
+    pub issue: Option<IssueFacts>,
     pub row: Option<String>,
     pub opener: Option<String>,
 }
@@ -132,6 +215,11 @@ pub enum Run {
     Send(Vec<Intent>),
     Projects,
     Notify(CoreEvent),
+    Issue {
+        key: String,
+        open: Option<Intent>,
+        act: IssueAct,
+    },
 }
 
 #[must_use]
@@ -161,6 +249,14 @@ fn is_offered(command: CommandId, place: &Place) -> bool {
         CommandId::FocusFilter => place.filters.shown,
         CommandId::SwitchTheme | CommandId::SignOut => true,
         CommandId::OpenInBrowser => place.selected.is_some(),
+        CommandId::ChangeStatus
+        | CommandId::Assign
+        | CommandId::ChangePriority
+        | CommandId::SetEpic
+        | CommandId::EditLabels => command
+            .act()
+            .zip(place.issue.as_ref())
+            .is_some_and(|(act, issue)| issue.offers(act)),
     }
 }
 
@@ -228,6 +324,18 @@ pub fn run(command: CommandId, place: &Place) -> Option<Run> {
             .clone()
             .and_then(|key| send(Intent::OpenInBrowser { key })),
         CommandId::SignOut => send(Intent::SignOut),
+        CommandId::ChangeStatus
+        | CommandId::Assign
+        | CommandId::ChangePriority
+        | CommandId::SetEpic
+        | CommandId::EditLabels => {
+            let issue = place.issue.as_ref()?;
+            Some(Run::Issue {
+                key: issue.key.clone(),
+                open: issue.open.clone(),
+                act: command.act()?,
+            })
+        }
     }
 }
 
@@ -249,6 +357,7 @@ mod tests {
             done: Some(false),
             new_epic: false,
             selected: None,
+            issue: None,
             row: None,
             opener: None,
         }
@@ -262,8 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_keeps_the_fifteen_ids_in_order_and_parses_each() {
-        assert_eq!(CommandId::ALL.len(), 15);
+    fn the_registry_keeps_the_twenty_ids_in_order_and_parses_each() {
+        assert_eq!(CommandId::ALL.len(), 20);
         for command in CommandId::ALL {
             assert_eq!(CommandId::parse(command.id()), Some(command));
         }
@@ -434,5 +543,157 @@ mod tests {
         );
         assert_eq!(backlog_intent(CommandId::MoveTo, None, false), None);
         assert_eq!(backlog_intent(CommandId::SignOut, Some("A-1"), true), None);
+    }
+
+    fn issue(pane: TargetPane, leads: Option<Vec<Lead>>) -> Place {
+        let mut here = place();
+        here.selected = Some("A-1".to_owned());
+        here.issue = Some(IssueFacts {
+            key: "A-1".to_owned(),
+            open: Some(Intent::OpenHighlighted),
+            pane,
+            leads,
+            standard: true,
+            labels_hidden: false,
+        });
+        here
+    }
+
+    fn issue_names(place: &Place) -> Vec<&'static str> {
+        names(place)
+            .into_iter()
+            .filter(|name| {
+                [
+                    "Change status",
+                    "Assign",
+                    "Change priority",
+                    "Set epic",
+                    "Edit labels",
+                ]
+                .contains(name)
+            })
+            .collect()
+    }
+
+    const ALL_FIVE: [&str; 5] = [
+        "Change status",
+        "Assign",
+        "Change priority",
+        "Set epic",
+        "Edit labels",
+    ];
+    const ALL_LEADS: [Lead; 4] = [Lead::Assignee, Lead::Priority, Lead::Epic, Lead::Labels];
+
+    #[test]
+    fn no_target_lists_none_of_the_five_and_a_row_with_no_known_screen_lists_all() {
+        assert_eq!(issue_names(&place()), Vec::<&str>::new());
+        assert_eq!(issue_names(&issue(TargetPane::Closed, None)), ALL_FIVE);
+        assert_eq!(issue_names(&issue(TargetPane::Unread, None)), ALL_FIVE);
+    }
+
+    #[test]
+    fn the_five_come_after_the_view_commands() {
+        let listed = names(&issue(TargetPane::Closed, None));
+        assert_eq!(listed[listed.len() - 5..], ALL_FIVE);
+        assert_eq!(listed[listed.len() - 6], "Sign out");
+    }
+
+    #[test]
+    fn a_failed_pane_lists_none() {
+        assert_eq!(
+            issue_names(&issue(TargetPane::Failed, None)),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            issue_names(&issue(TargetPane::Failed, Some(ALL_LEADS.to_vec()))),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_screen_without_a_lead_drops_that_command_and_keeps_change_status() {
+        for (lead, name) in [
+            (Lead::Assignee, "Assign"),
+            (Lead::Priority, "Change priority"),
+            (Lead::Epic, "Set epic"),
+            (Lead::Labels, "Edit labels"),
+        ] {
+            let leads = ALL_LEADS.into_iter().filter(|held| *held != lead).collect();
+            let listed = issue_names(&issue(TargetPane::Shown, Some(leads)));
+            assert!(!listed.contains(&name), "{name}");
+            assert!(listed.contains(&"Change status"), "{name}");
+            assert_eq!(listed.len(), 4, "{name}");
+        }
+        let none = issue_names(&issue(TargetPane::Shown, Some(Vec::new())));
+        assert_eq!(none, ["Change status"]);
+    }
+
+    #[test]
+    fn set_epic_needs_a_standard_type_and_edit_labels_a_layout_that_draws_them() {
+        let mut here = issue(TargetPane::Closed, None);
+        if let Some(facts) = here.issue.as_mut() {
+            facts.standard = false;
+        }
+        let listed = issue_names(&here);
+        assert!(!listed.contains(&"Set epic"));
+        assert_eq!(listed.len(), 4);
+        if let Some(facts) = here.issue.as_mut() {
+            facts.labels_hidden = true;
+        }
+        let listed = issue_names(&here);
+        assert_eq!(listed, ["Change status", "Assign", "Change priority"]);
+    }
+
+    #[test]
+    fn running_an_issue_command_names_the_issue_its_open_intent_and_its_act() {
+        let here = issue(TargetPane::Closed, None);
+        assert_eq!(
+            run(CommandId::Assign, &here),
+            Some(Run::Issue {
+                key: "A-1".to_owned(),
+                open: Some(Intent::OpenHighlighted),
+                act: IssueAct::Lead(Lead::Assignee),
+            })
+        );
+        assert_eq!(
+            run(CommandId::ChangeStatus, &issue(TargetPane::Shown, None)),
+            Some(Run::Issue {
+                key: "A-1".to_owned(),
+                open: Some(Intent::OpenHighlighted),
+                act: IssueAct::Status,
+            })
+        );
+        assert_eq!(run(CommandId::Assign, &place()), None);
+        let mut lacking = issue(TargetPane::Shown, Some(vec![Lead::Priority]));
+        assert_eq!(run(CommandId::Assign, &lacking), None);
+        lacking.issue = None;
+        assert_eq!(run(CommandId::ChangeStatus, &lacking), None);
+    }
+
+    #[test]
+    fn each_issue_command_has_its_shortcut_and_act() {
+        let held: Vec<_> = CommandId::ALL[15..]
+            .iter()
+            .map(|command| (command.id(), command.shortcut(), command.act()))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("change-status", Some("S"), Some(IssueAct::Status)),
+                ("assign", Some("A"), Some(IssueAct::Lead(Lead::Assignee))),
+                (
+                    "change-priority",
+                    Some("P"),
+                    Some(IssueAct::Lead(Lead::Priority))
+                ),
+                ("set-epic", Some("E"), Some(IssueAct::Lead(Lead::Epic))),
+                ("edit-labels", Some("L"), Some(IssueAct::Lead(Lead::Labels))),
+            ]
+        );
+        assert!(
+            CommandId::ALL[..15]
+                .iter()
+                .all(|command| command.act().is_none())
+        );
     }
 }

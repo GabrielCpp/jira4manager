@@ -154,6 +154,7 @@ impl AppModel {
             failures: Vec::new(),
             sprint_fixed: false,
             ended_sprint: None,
+            status_ask: 0,
             key: key.to_owned(),
             crumb: Crumb {
                 project: self.selected_project_name(),

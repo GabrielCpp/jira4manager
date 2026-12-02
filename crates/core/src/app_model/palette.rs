@@ -1,23 +1,38 @@
+use std::borrow::Cow;
+
+use jira_api::IssueRow;
+
 use super::option_list::single_view;
 use super::{AppModel, Cmd, Place};
-use crate::commands::{self, BacklogFacts, CommandId, FilterFacts, Place as Here, Run};
+use crate::commands::{
+    self, BacklogFacts, CommandId, FilterFacts, IssueAct, IssueFacts, Place as Here, Run,
+    TargetPane,
+};
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BoardContent, BoardTab, EpicsContent, Intent, ListFooter, ListRowView,
-    MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode, PaletteView, ProjectsView,
-    RowGroup, Trailing, ViewKind,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, Intent, ListFooter,
+    ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode, PaletteView,
+    ProjectsView, RowGroup, Trailing, ViewKind,
 };
-use crate::state::palette::Palette;
+use crate::state::detail::{Pane, ReadState};
+use crate::state::filters::is_standard;
+use crate::state::palette::{Palette, PendingPick};
+use crate::state::properties::Lead;
 use crate::state::{fuzzy, highlight};
 
 const RECENT: RowGroup = RowGroup {
     id: "recent",
-    name: copy::PALETTE_RECENT,
+    name: Cow::Borrowed(copy::PALETTE_RECENT),
 };
 const COMMANDS: RowGroup = RowGroup {
     id: "commands",
-    name: copy::PALETTE_COMMANDS,
+    name: Cow::Borrowed(copy::PALETTE_COMMANDS),
 };
+
+struct Target {
+    key: String,
+    open: Option<Intent>,
+}
 
 struct Row {
     token: String,
@@ -54,6 +69,42 @@ fn selected_epic(main: &MainView) -> Option<String> {
         .flat_map(|group| &group.rows)
         .find(|row| row.selected)
         .map(|row| row.key.clone())
+}
+
+fn target_of(main: &MainView, card: Option<String>, row: Option<String>) -> Option<Target> {
+    main.pane
+        .as_ref()
+        .map(|pane| Target {
+            key: pane.key.clone(),
+            open: None,
+        })
+        .or_else(|| {
+            main.issues
+                .as_ref()
+                .and_then(|issues| issues.highlighted())
+                .map(|key| Target {
+                    key: key.to_owned(),
+                    open: Some(Intent::OpenHighlighted),
+                })
+        })
+        .or_else(|| {
+            selected_epic(main).map(|key| Target {
+                key,
+                open: Some(Intent::OpenHighlighted),
+            })
+        })
+        .or_else(|| {
+            card.map(|key| Target {
+                open: Some(Intent::Board(BoardIntent::OpenCard { key: key.clone() })),
+                key,
+            })
+        })
+        .or_else(|| {
+            row.map(|key| Target {
+                open: Some(Intent::Board(BoardIntent::OpenRow { key: key.clone() })),
+                key,
+            })
+        })
 }
 
 fn filter_on(main: &MainView) -> bool {
@@ -113,19 +164,9 @@ impl AppModel {
             ViewKind::Epics => main.epics.as_ref().map(|epics| &epics.show_done),
             ViewKind::Board => None,
         };
-        let selected = main
-            .pane
-            .as_ref()
-            .map(|pane| pane.key.clone())
-            .or_else(|| {
-                main.issues
-                    .as_ref()
-                    .and_then(|issues| issues.highlighted())
-                    .map(str::to_owned)
-            })
-            .or_else(|| selected_epic(main))
-            .or(card)
-            .or_else(|| row.clone());
+        let target = target_of(main, card, row.clone());
+        let selected = target.as_ref().map(|target| target.key.clone());
+        let issue = target.map(|target| self.issue_facts(main, target, context.narrow));
         Here {
             projects: matches!(&main.projects, ProjectsView::Loaded(list) if !list.is_empty()),
             project: main.header.is_some(),
@@ -154,8 +195,116 @@ impl AppModel {
                 .filter(|toggle| toggle.enabled)
                 .map(|toggle| toggle.on),
             selected,
+            issue,
             row,
             opener: context.focused.clone(),
+        }
+    }
+
+    fn target_row(&self, key: &str) -> Option<IssueRow> {
+        self.listed_row(key)
+            .or_else(|| self.held_epic(key).cloned())
+            .or_else(|| self.drawn_card(key).cloned())
+            .or_else(|| self.drawn_backlog_row(key))
+    }
+
+    fn issue_facts(&self, main: &MainView, target: Target, narrow: bool) -> IssueFacts {
+        let row = self.target_row(&target.key);
+        let project = self.current.clone().unwrap_or_default();
+        let pane = self.shown_pane().filter(|pane| pane.key == target.key);
+        let kind = pane
+            .and_then(|pane| pane.crumb.issue_type.clone())
+            .or_else(|| {
+                row.as_ref()
+                    .and_then(|row| row.fields.issuetype.as_ref())
+                    .map(|kind| kind.name.clone())
+            });
+        let state = match pane.map(|pane| &pane.read) {
+            None => TargetPane::Closed,
+            Some(ReadState::Loading) => TargetPane::Unread,
+            Some(ReadState::Failed(_)) => TargetPane::Failed,
+            Some(ReadState::Done(_)) => TargetPane::Shown,
+        };
+        let leads = match pane.map(|pane| &pane.read) {
+            Some(ReadState::Done(loaded)) => Some(loaded.screen.leads()),
+            _ => kind
+                .as_deref()
+                .and_then(|kind| self.kept_screens.leads(&project, kind))
+                .map(<[Lead]>::to_vec),
+        };
+        let typed = match (
+            row.as_ref().and_then(|row| row.fields.issuetype.as_ref()),
+            &kind,
+        ) {
+            (Some(kind), _) => is_standard(kind),
+            (None, Some(name)) => name != "Epic",
+            (None, None) => true,
+        };
+        let epic_pane = main
+            .pane
+            .as_ref()
+            .is_some_and(|pane| pane.epic_parts.is_some());
+        let hidden_layout = if main.pane.is_some() {
+            epic_pane
+        } else {
+            main.view == ViewKind::Epics
+        };
+        IssueFacts {
+            key: target.key,
+            open: target.open,
+            pane: state,
+            leads,
+            standard: typed && !pane.is_some_and(Pane::is_epic),
+            labels_hidden: narrow && hidden_layout,
+        }
+    }
+
+    fn start_pick(&mut self, key: &str, act: IssueAct) -> Vec<Cmd> {
+        self.pending_pick = None;
+        let Some(pane) = self.shown_pane().filter(|pane| pane.key == key) else {
+            return Vec::new();
+        };
+        match pane.read {
+            ReadState::Done(_) => self.act_on_pane(act),
+            ReadState::Loading => {
+                self.pending_pick = Some(PendingPick {
+                    generation: pane.generation,
+                    act,
+                });
+                Vec::new()
+            }
+            ReadState::Failed(_) => Vec::new(),
+        }
+    }
+
+    pub(super) fn settle_pending_pick(&mut self, generation: u64) -> Vec<Cmd> {
+        if self
+            .pending_pick
+            .as_ref()
+            .is_none_or(|pending| pending.generation != generation)
+        {
+            return Vec::new();
+        }
+        match self.pending_pick.take() {
+            Some(pending) => self.act_on_pane(pending.act),
+            None => Vec::new(),
+        }
+    }
+
+    fn act_on_pane(&mut self, act: IssueAct) -> Vec<Cmd> {
+        match act {
+            IssueAct::Lead(lead) => self.open_lead(lead),
+            IssueAct::Status => {
+                if let Some(pane) = self
+                    .pane
+                    .as_mut()
+                    .filter(|pane| matches!(pane.read, ReadState::Done(_)))
+                {
+                    self.status_asks += 1;
+                    pane.status_ask = self.status_asks;
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -187,10 +336,21 @@ impl AppModel {
             .iter()
             .map(|command| row(*command, Some(RECENT)))
             .collect();
+        let rest = || offered.iter().filter(|command| !recent.contains(command));
+        if let Some(issue) = &here.issue {
+            let group = RowGroup {
+                id: "issue",
+                name: Cow::Owned(copy::palette_issue_group(&issue.key)),
+            };
+            rows.extend(
+                rest()
+                    .filter(|command| command.act().is_some())
+                    .map(|command| row(*command, Some(group.clone()))),
+            );
+        }
         rows.extend(
-            offered
-                .iter()
-                .filter(|command| !recent.contains(command))
+            rest()
+                .filter(|command| command.act().is_none())
                 .map(|command| row(*command, Some(COMMANDS))),
         );
         rows
@@ -376,6 +536,13 @@ impl AppModel {
                 for intent in intents {
                     cmds.extend(self.intent(intent));
                 }
+                cmds
+            }
+            Run::Issue { key, open, act } => {
+                self.palette = None;
+                self.recent.push(command);
+                let mut cmds = open.map_or_else(Vec::new, |intent| self.intent(intent));
+                cmds.extend(self.start_pick(&key, act));
                 cmds
             }
             Run::Notify(event) => {

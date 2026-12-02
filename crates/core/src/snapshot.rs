@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::state::field_kind::FieldKind;
 use adf::DescriptionView;
 
@@ -277,6 +279,7 @@ pub struct PaletteContext {
     pub row: Option<String>,
     pub card: Option<String>,
     pub filter_box: bool,
+    pub narrow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,7 +305,7 @@ pub struct PaletteView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowGroup {
     pub id: &'static str,
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -946,6 +949,7 @@ pub struct PaneView {
     pub epic: Option<EpicChip>,
     pub failures: Vec<String>,
     pub epic_parts: Option<EpicParts>,
+    pub status_ask: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

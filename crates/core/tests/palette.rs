@@ -3,7 +3,7 @@
 mod support;
 
 use j4m_core::snapshot::{
-    BoardIntent, BoardTab, PaletteContext, PaletteIntent, PaletteMode, PaletteView, Screen,
+    BoardIntent, BoardTab, Lead, PaletteContext, PaletteIntent, PaletteMode, PaletteView, Screen,
     Trailing, ViewKind,
 };
 use j4m_core::test_support::{
@@ -11,8 +11,8 @@ use j4m_core::test_support::{
     project_open, sent_calls, show_backlog, show_board,
 };
 use j4m_core::{CoreEvent, Intent, copy};
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::{BacklogMix, add_issue};
+use jira_api::fake::scenarios::{self, BacklogMix, add_issue};
+use jira_api::fake::{Call, FakeJira};
 use support::backlog::{mix_world, row};
 use support::{main_view, select_project};
 
@@ -727,11 +727,11 @@ fn the_recent_commands_come_first_newest_first_without_repeats() {
     assert_eq!(rows[0].token, "go-epics");
     assert_eq!(rows[1].token, "switch-theme");
     assert_eq!(
-        rows[0].group.as_ref().map(|group| group.name),
+        rows[0].group.as_ref().map(|group| group.name.as_ref()),
         Some("Recent")
     );
     assert_eq!(
-        rows[2].group.as_ref().map(|group| group.name),
+        rows[2].group.as_ref().map(|group| group.name.as_ref()),
         Some("Commands")
     );
     let tokens: Vec<_> = rows.iter().map(|row| row.token.as_str()).collect();
@@ -897,4 +897,347 @@ fn the_backlog_row_the_app_names_is_dropped_when_the_view_no_longer_lists_it() {
     assert!(!offers(&harness, "open-in-browser"));
     let _ = backlog_sections(&harness);
     show_backlog(&harness);
+}
+
+const ISSUE_COMMANDS: [&str; 5] = [
+    "change-status",
+    "assign",
+    "change-priority",
+    "set-epic",
+    "edit-labels",
+];
+
+fn first_key(harness: &CoreHarness) -> String {
+    match support::group_views(harness)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .find(|row| row.selected)
+    {
+        Some(row) => row.key,
+        None => panic!("no highlighted row"),
+    }
+}
+
+fn highlighted_issue() -> (FakeJira, CoreHarness, String) {
+    let (fake, harness) = issues("CASE");
+    harness.send(Intent::HighlightNext);
+    let key = first_key(&harness);
+    (fake, harness, key)
+}
+
+fn group_name(harness: &CoreHarness, token: &str) -> Option<String> {
+    palette(harness)
+        .list
+        .rows
+        .into_iter()
+        .find(|row| row.token == token)
+        .and_then(|row| row.group)
+        .map(|group| group.name.into_owned())
+}
+
+fn status_ask(harness: &CoreHarness) -> u64 {
+    support::pane_view(harness).status_ask
+}
+
+fn property_labels(harness: &CoreHarness) -> Option<Vec<String>> {
+    match support::pane_view(harness).body {
+        j4m_core::snapshot::PaneBody::Shown { properties, .. } => properties
+            .list
+            .map(|list| list.rows.into_iter().map(|row| row.label).collect()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_highlighted_row_lists_the_five_issue_commands_under_its_key_above_the_view_commands() {
+    let (_, harness, key) = highlighted_issue();
+    open(&harness);
+
+    let rows = palette(&harness).list.rows;
+    let first: Vec<_> = rows.iter().take(5).map(|row| row.token.as_str()).collect();
+    assert_eq!(first, ISSUE_COMMANDS);
+    assert_eq!(
+        rows.iter()
+            .take(5)
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Change status",
+            "Assign",
+            "Change priority",
+            "Set epic",
+            "Edit labels"
+        ]
+    );
+    let shortcuts: Vec<_> = rows
+        .iter()
+        .take(5)
+        .map(|row| row.trailing.clone())
+        .collect();
+    assert_eq!(
+        shortcuts,
+        ["S", "A", "P", "E", "L"].map(|key| Some(Trailing::Shortcut(key.to_owned())))
+    );
+    assert_eq!(
+        group_name(&harness, "assign"),
+        Some(copy::palette_issue_group(&key))
+    );
+    assert_eq!(
+        group_name(&harness, "go-issues").as_deref(),
+        Some("Commands")
+    );
+    assert_eq!(
+        palette(&harness).list.footer.map(|footer| footer.text),
+        Some(copy::palette_context(&key))
+    );
+}
+
+#[test]
+fn no_issue_command_is_listed_without_an_issue_whatever_is_typed() {
+    let (_, harness) = issues("CASE");
+    open(&harness);
+    assert!(
+        ISSUE_COMMANDS
+            .iter()
+            .all(|command| !offers(&harness, command))
+    );
+    search(&harness, "status");
+    assert!(!offers(&harness, "change-status"));
+    search(&harness, "assign");
+    assert!(!offers(&harness, "assign"));
+    assert!(palette(&harness).list.footer.is_none());
+}
+
+#[test]
+fn typing_ranks_an_issue_command_by_its_name() {
+    let (_, harness, _) = highlighted_issue();
+    open(&harness);
+    search(&harness, "status");
+    assert_eq!(highlighted(&harness).as_deref(), Some("change-status"));
+    search(&harness, " Assig ");
+    assert_eq!(highlighted(&harness).as_deref(), Some("assign"));
+    search(&harness, "labels");
+    assert_eq!(highlighted(&harness).as_deref(), Some("edit-labels"));
+}
+
+#[test]
+fn running_an_issue_command_sends_what_enter_on_the_row_sends_and_nothing_more() {
+    let (fake, harness, key) = highlighted_issue();
+    fake.clear_requests();
+    open(&harness);
+    assert_eq!(sent_calls(&harness.jira), Vec::<Call>::new());
+    choose(&harness, "change-status");
+
+    assert!(closed(&harness));
+    assert_eq!(support::pane_view(&harness).key, key);
+    assert!(status_ask(&harness) > 0);
+    let calls = sent_calls(&harness.jira);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == Call::ReadIssue)
+            .count(),
+        1
+    );
+    assert!(!calls.contains(&Call::RunTransition));
+    assert!(!calls.contains(&Call::EditIssue));
+}
+
+#[test]
+fn change_status_on_a_shown_pane_asks_for_the_status_control_each_time() {
+    let (_, harness, _) = highlighted_issue();
+    harness.send(Intent::OpenHighlighted);
+    let before = status_ask(&harness);
+    open(&harness);
+    choose(&harness, "change-status");
+    let first = status_ask(&harness);
+    open(&harness);
+    choose(&harness, "change-status");
+    assert!(first > before);
+    assert!(status_ask(&harness) > first);
+}
+
+#[test]
+fn a_lead_command_opens_the_list_its_key_opens_with_the_same_requests() {
+    for (command, lead) in [
+        ("assign", Lead::Assignee),
+        ("change-priority", Lead::Priority),
+        ("edit-labels", Lead::Labels),
+    ] {
+        let (fake, harness, key) = highlighted_issue();
+        harness.send(Intent::SelectIssue { key: key.clone() });
+        fake.clear_requests();
+        open(&harness);
+        choose(&harness, command);
+        let by_command = (property_labels(&harness), sent_calls(&harness.jira));
+
+        let (fake, harness, key) = highlighted_issue();
+        harness.send(Intent::SelectIssue { key });
+        fake.clear_requests();
+        harness.send(Intent::OpenLead { lead });
+        let by_key = (property_labels(&harness), sent_calls(&harness.jira));
+
+        assert!(by_command.0.is_some(), "{command}");
+        assert_eq!(by_command, by_key, "{command}");
+    }
+}
+
+#[test]
+fn the_commands_act_on_the_open_pane_when_another_backlog_row_is_focused() {
+    let (_, mix, harness) = scrum_backlog();
+    let (open_key, other) = (mix.keys[0].clone(), mix.keys[1].clone());
+    harness.send(Intent::Board(BoardIntent::OpenRow {
+        key: open_key.clone(),
+    }));
+    open_on_row(&harness, &other);
+    assert_eq!(
+        palette(&harness).list.footer.map(|footer| footer.text),
+        Some(copy::palette_context(&open_key))
+    );
+    choose(&harness, "assign");
+    assert_eq!(support::pane_view(&harness).key, open_key);
+    assert!(property_labels(&harness).is_some());
+}
+
+#[test]
+fn ticked_backlog_rows_change_nothing_and_the_focused_row_is_the_target() {
+    let (fake, mix, harness) = scrum_backlog();
+    for key in &mix.keys[..3] {
+        harness.send(Intent::Board(BoardIntent::ToggleSelect {
+            key: key.clone(),
+        }));
+    }
+    let target = mix.keys[3].clone();
+    fake.clear_requests();
+    open_on_row(&harness, &target);
+    assert_eq!(
+        palette(&harness).list.footer.map(|footer| footer.text),
+        Some(copy::palette_context(&target))
+    );
+    choose(&harness, "assign");
+    assert_eq!(support::pane_view(&harness).key, target);
+    assert!(property_labels(&harness).is_some());
+    assert_eq!(
+        main_view(&harness)
+            .backlog
+            .and_then(|backlog| backlog.selection)
+            .map(|selection| selection.count),
+        Some(3)
+    );
+    assert!(!sent_calls(&harness.jira).contains(&Call::EditIssue));
+}
+
+#[test]
+fn a_lead_command_on_a_row_waits_for_the_pane_read_then_opens_its_list() {
+    let (fake, harness, key) = highlighted_issue();
+    let held = fake.hold_on(Call::ReadIssue, &key);
+    open(&harness);
+    choose(&harness, "assign");
+
+    assert!(closed(&harness));
+    assert_eq!(support::pane_view(&harness).key, key);
+    assert_eq!(
+        support::pane_view(&harness).body,
+        j4m_core::snapshot::PaneBody::Loading
+    );
+    held.release();
+    harness.settle();
+    assert!(property_labels(&harness).is_some());
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_the_pane_closes_or_another_command_replaces_it() {
+    let (fake, harness, key) = highlighted_issue();
+    let held = fake.hold_on(Call::ReadIssue, &key);
+    open(&harness);
+    choose(&harness, "assign");
+    harness.send(Intent::ClosePane);
+    held.release();
+    harness.settle();
+    assert!(main_view(&harness).pane.is_none());
+
+    let (fake, harness, key) = highlighted_issue();
+    let held = fake.hold_on(Call::ReadIssue, &key);
+    open(&harness);
+    choose(&harness, "assign");
+    open(&harness);
+    choose(&harness, "change-status");
+    let before = status_ask(&harness);
+    held.release();
+    harness.settle();
+    assert!(property_labels(&harness).is_none());
+    assert!(status_ask(&harness) > before);
+}
+
+#[test]
+fn a_waiting_pick_is_dropped_when_the_read_fails() {
+    let (fake, harness, key) = highlighted_issue();
+    fake.refuse_next(Call::ReadIssue, 404);
+    let held = fake.hold_on(Call::ReadIssue, &key);
+    open(&harness);
+    choose(&harness, "change-status");
+    held.release();
+    harness.settle();
+    assert!(matches!(
+        support::pane_view(&harness).body,
+        j4m_core::snapshot::PaneBody::Failed(_)
+    ));
+    assert_eq!(status_ask(&harness), 0);
+}
+
+#[test]
+fn a_pane_that_failed_to_read_offers_none_but_still_names_its_issue() {
+    let (fake, harness, key) = highlighted_issue();
+    fake.refuse_next(Call::ReadIssue, 404);
+    harness.send(Intent::SelectIssue { key: key.clone() });
+    open(&harness);
+    assert!(
+        ISSUE_COMMANDS
+            .iter()
+            .all(|command| !offers(&harness, command))
+    );
+    assert_eq!(
+        palette(&harness).list.footer.map(|footer| footer.text),
+        Some(copy::palette_context(&key))
+    );
+}
+
+#[test]
+fn set_epic_is_not_listed_for_an_epic_and_the_other_four_are() {
+    let fake = FakeJira::mockup_world();
+    let epics = scenarios::epics_in_case(&fake);
+    let harness = epics_open(&fake, "CASE");
+    harness.settle();
+    let key = epics.with_children;
+    harness.send(Intent::SelectEpic { key: key.clone() });
+    open(&harness);
+    assert_eq!(
+        palette(&harness).list.footer.map(|footer| footer.text),
+        Some(copy::palette_context(&key))
+    );
+    assert!(!offers(&harness, "set-epic"));
+    for command in ["change-status", "assign", "change-priority", "edit-labels"] {
+        assert!(offers(&harness, command), "{command}");
+    }
+}
+
+#[test]
+fn an_issue_command_run_is_remembered_and_the_two_view_commands_keep_their_rows() {
+    let (_, harness, _) = highlighted_issue();
+    open(&harness);
+    choose(&harness, "change-status");
+    open(&harness);
+    let rows = palette(&harness).list.rows;
+    assert_eq!(rows[0].token, "change-status");
+    assert_eq!(
+        rows[0].group.as_ref().map(|group| group.name.as_ref()),
+        Some("Recent")
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.token == "change-status")
+            .count(),
+        1
+    );
+    assert!(offers(&harness, "go-issues"));
 }

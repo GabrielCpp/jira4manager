@@ -28,8 +28,7 @@ fn status_change_saving_marks_row_and_pane(cx: &mut TestAppContext) {
     assert_eq!(ui.label("pane-status"), "In Progress");
     assert!(ui.row_label("CASE-3").ends_with(" In Progress"));
     assert!(ui.options().iter().all(|node| node.disabled));
-    assert!(!ui.pick("Done"));
-    assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1);
+    support::assert_second_status_pick_is_refused_while_saving(&mut ui);
     held.release();
     ui.settle();
     assert!(!ui.has("issue-CASE-3-saving"));
@@ -72,18 +71,10 @@ fn status_change_done_keeps_the_issue_on_screen(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn status_change_refused_restores_the_status(cx: &mut TestAppContext) {
-    let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::RunTransition, 400);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue("CASE-3");
-    assert!(ui.pick("In Progress"));
-    ui.settle();
-    assert!(!ui.has("issue-CASE-3-saving"));
-    assert!(!ui.has("pane-saving"));
-    assert_eq!(ui.label("pane-status"), "To Do");
-    assert!(ui.row_label("CASE-3").ends_with(" To Do"));
+    let mut ui = support::refusing_status_change(cx);
+    support::pick_and_settle(&mut ui, "In Progress");
+    support::assert_status_rolled_back_with_the_toast(&mut ui);
     let expected = copy::change_refused("CASE-3", &http_error(400));
-    assert_eq!(ui.message().as_deref(), Some(expected.as_str()));
     assert_eq!(ui.rig.requests_of(Call::RunTransition).len(), 1);
     ui.advance(copy::FAILURE_TIME.saturating_sub(Duration::from_millis(1)));
     assert_eq!(ui.message().as_deref(), Some(expected.as_str()));

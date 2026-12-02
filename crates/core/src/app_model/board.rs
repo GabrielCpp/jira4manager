@@ -532,7 +532,7 @@ impl AppModel {
         }
     }
 
-    fn drawn_card(&self, key: &str) -> Option<&IssueRow> {
+    pub(super) fn drawn_card(&self, key: &str) -> Option<&IssueRow> {
         let held = self.drawn_cards()?;
         held.card(key, &self.moves_on(held.line.id))
     }

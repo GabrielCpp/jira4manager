@@ -942,6 +942,16 @@ pub const SELECT: &str = "Select";
 pub const FOCUS_FILTER: &str = "Focus filter";
 pub const SWITCH_THEME: &str = "Switch theme";
 pub const SIGN_OUT_COMMAND: &str = "Sign out";
+pub const CHANGE_STATUS_COMMAND: &str = "Change status";
+pub const ASSIGN_COMMAND: &str = "Assign";
+pub const CHANGE_PRIORITY_COMMAND: &str = "Change priority";
+pub const SET_EPIC_COMMAND: &str = "Set epic";
+pub const EDIT_LABELS_COMMAND: &str = "Edit labels";
+
+#[must_use]
+pub fn palette_issue_group(key: &str) -> String {
+    format!("On {key}")
+}
 
 #[must_use]
 pub fn palette_context(key: &str) -> String {

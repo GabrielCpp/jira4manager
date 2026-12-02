@@ -75,6 +75,7 @@ pub struct Shell {
     pill_search: Entity<InputState>,
     pill_search_revision: Option<(Bar, u64)>,
     palette: PaletteState,
+    status_asked: u64,
     create_summary: Entity<InputState>,
     create_description: Entity<TextareaState>,
     create_revision: Option<u64>,
@@ -175,6 +176,7 @@ impl Shell {
             pill_search,
             pill_search_revision: None,
             palette,
+            status_asked: 0,
             create_summary,
             create_description,
             create_revision: None,
@@ -471,6 +473,7 @@ impl Shell {
             row,
             card,
             filter_box: self.filters_shown(),
+            narrow: epics_screen::narrow_width(window.viewport_size().width),
         }
     }
 
@@ -824,7 +827,16 @@ impl Shell {
         }
     }
 
-    fn sync_status(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self
+            .pane()
+            .filter(|pane| matches!(pane.body, PaneBody::Shown { .. }))
+            .map(|pane| pane.status_ask);
+        if let Some(ask) = asked.filter(|ask| *ask > self.status_asked) {
+            self.status_asked = ask;
+            window.focus(&self.properties.status_focus, cx);
+            return;
+        }
         let status = &self.properties.status_focus;
         if !status.contains_focused(window, cx) {
             return;

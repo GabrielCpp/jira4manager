@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::commands::CommandId;
+use crate::commands::{CommandId, IssueAct};
 use crate::snapshot::{PaletteContext, PaletteMode};
 
 const KEPT: usize = 5;
@@ -12,6 +12,12 @@ pub struct Palette {
     pub highlight: Option<String>,
     pub context: PaletteContext,
     pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPick {
+    pub generation: u64,
+    pub act: IssueAct,
 }
 
 #[derive(Debug, Default)]
