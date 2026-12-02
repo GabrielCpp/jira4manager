@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 160] = [
+const STATES: [&str; 171] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -208,7 +208,21 @@ const STATES: [&str; 160] = [
     "palette-projects-narrowing",
     "palette-projects-no-match",
     "palette-narrow",
+    "goto-recent",
+    "goto-empty",
+    "goto-summary",
+    "goto-key",
+    "goto-fifty",
+    "goto-no-match",
+    "goto-looking-up",
+    "goto-found-elsewhere",
+    "goto-not-found",
+    "goto-failed",
+    "goto-lookup-beside",
 ];
+const GOTO_UNKNOWN_KEY: &str = "CASE-999999";
+const GOTO_BESIDE_KEY: &str = "CASE-777777";
+const GOTO_ELSEWHERE_KEY: &str = "CASE1-2";
 const EDITED_EPICS: [(&str, &str); 8] = [
     ("epic-pane-edit", "Full screen epic"),
     ("epic-description-editor", "Intake form v2"),
@@ -1447,6 +1461,72 @@ fn open_palette(rig: &support::Rig, state: &str) {
     }
 }
 
+fn goto_world(fake: &FakeJira, state: &str) {
+    match state {
+        "goto-empty" => scenarios::with_project_without_open_issues(fake),
+        "goto-fifty" => scenarios::with_open_issues(fake, "CASE", 60),
+        "goto-found-elsewhere" => {
+            let key = add_issue(fake, "CASE1", "Task", "Portal claim page", "To Do");
+            assert_eq!(key, GOTO_ELSEWHERE_KEY);
+        }
+        "goto-failed" => fake.refuse_next_on(Call::ReadRow, GOTO_UNKNOWN_KEY, 503),
+        "goto-lookup-beside" => fake.with_world(|world| {
+            world.issue_mut("CASE-3").unwrap().summary =
+                format!("Hand {GOTO_BESIDE_KEY} over to support");
+        }),
+        _ => {}
+    }
+}
+
+fn goto_text(rig: &support::Rig, state: &str) -> Option<String> {
+    match state {
+        "goto-summary" => {
+            let key = first_row(&rig.handle.latest());
+            let Screen::Main(main) = rig.handle.latest().screen else {
+                panic!("expected the main screen");
+            };
+            let IssuesState::Groups { groups, .. } = &main.issues.as_ref().unwrap().state else {
+                panic!("expected groups");
+            };
+            let row = groups
+                .iter()
+                .flat_map(|group| &group.rows)
+                .find(|row| row.key == key)
+                .unwrap();
+            row.summary
+                .split_whitespace()
+                .find(|word| word.len() > 3)
+                .map(str::to_owned)
+        }
+        "goto-key" => Some("case-3".to_owned()),
+        "goto-fifty" => Some("CASE".to_owned()),
+        "goto-no-match" => Some("zzq".to_owned()),
+        "goto-looking-up" | "goto-not-found" | "goto-failed" => Some(GOTO_UNKNOWN_KEY.to_owned()),
+        "goto-found-elsewhere" => Some(GOTO_ELSEWHERE_KEY.to_owned()),
+        "goto-lookup-beside" => Some(GOTO_BESIDE_KEY.to_owned()),
+        _ => None,
+    }
+}
+
+fn open_go_to_issue(rig: &support::Rig, state: &str) -> Option<Held> {
+    let held =
+        matches!(state, "goto-looking-up" | "goto-lookup-beside").then(|| rig.hold(Call::ReadRow));
+    palette_intent(
+        rig,
+        PaletteIntent::Open {
+            context: PaletteContext {
+                filter_box: true,
+                ..PaletteContext::default()
+            },
+            mode: PaletteMode::Issues,
+        },
+    );
+    if let Some(text) = goto_text(rig, state) {
+        palette_search(rig, &text);
+    }
+    held
+}
+
 fn shows_epics(state: &str) -> bool {
     state.starts_with("epic")
         || state.starts_with("child-dialog")
@@ -1495,6 +1575,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("palette-") {
         open_palette(rig, state);
         return None;
+    }
+    if state.starts_with("goto-") {
+        return open_go_to_issue(rig, state);
     }
     if state.starts_with("create-") {
         create_dialog(rig, state);
@@ -1660,6 +1743,7 @@ fn capture_then<T>(
     match state {
         "issues-empty" => scenarios::with_project_without_open_issues(&fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
+        goto if goto.starts_with("goto-") => goto_world(&fake, goto),
         "properties-revealed" => bug_with_root_cause(&fake),
         epics if shows_epics(epics) => epic_world(&fake, epics),
         board if board.starts_with("board-") => board_world(&fake, board),
