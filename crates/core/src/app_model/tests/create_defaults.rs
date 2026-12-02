@@ -91,10 +91,16 @@ fn the_bug_screen_lists_team_locked_and_flagged_apart_from_the_fields_the_app_le
     };
 
     assert_eq!(named("Team").control, FieldControl::Locked);
-    assert!(matches!(
-        named("Flagged").control,
-        FieldControl::Checkbox(_)
-    ));
+    let FieldControl::Checkbox(options) = &named("Flagged").control else {
+        panic!("Flagged is not a checkbox group");
+    };
+    assert_eq!(
+        options
+            .iter()
+            .map(|option| (option.label.as_str(), option.chosen))
+            .collect::<Vec<_>>(),
+        [("Impediment", false)]
+    );
     for id in LEFT_OUT_FIELD_IDS
         .into_iter()
         .chain(["issuetype", "project"])
