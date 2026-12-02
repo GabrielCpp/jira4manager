@@ -443,3 +443,22 @@ fn with_no_project_in_the_sidebar_a_complete_key_reads_not_found_and_sends_nothi
     assert_eq!(lookups(&type_text(&mut model, "A-9")), vec![]);
     assert_eq!(lookup_row(&model).0, copy::no_issue_under("A-9"));
 }
+
+#[test]
+fn enter_on_the_issue_the_pane_already_shows_sends_no_read_and_keeps_the_pane() {
+    let mut model = settled(&["A-1", "A-2"]);
+    open(&mut model);
+    type_text(&mut model, "A-2");
+    let opened = enter(&mut model);
+    assert!(
+        opened
+            .iter()
+            .any(|cmd| matches!(cmd, Cmd::ReadIssue { key, .. } if key == "A-2"))
+    );
+    open(&mut model);
+    type_text(&mut model, "A-2");
+    let again = enter(&mut model);
+    assert!(!again.iter().any(|cmd| matches!(cmd, Cmd::ReadIssue { .. })));
+    assert!(main(&model).palette.is_none());
+    assert_eq!(main(&model).pane.unwrap().key, "A-2");
+}
