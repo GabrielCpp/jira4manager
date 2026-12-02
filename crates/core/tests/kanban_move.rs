@@ -530,9 +530,13 @@ fn a_refused_token_on_any_request_ends_the_move_with_no_toast_and_no_more_reques
         toggle(&held.harness, &first);
         toggle(&held.harness, &second);
         held.fake.refuse_next_on(call, &first, 401);
+        let refusal = held.fake.hold_on(call, &first);
         let gate = held.fake.hold_on(Call::Transitions, &second);
 
         move_selection(&held.harness);
+        held.harness
+            .settle_until(|_| count(&held.harness, Call::Transitions) == 2);
+        refusal.release();
         signed_out_quietly(&held.harness);
         drop(gate);
         held.harness.advance(Duration::from_secs(60));
