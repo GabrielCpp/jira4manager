@@ -310,18 +310,28 @@ impl AppModel {
         }
     }
 
+    fn origin_row(&self, origin: &str) -> String {
+        let loaded = self.loaded_issues();
+        let held = |key: &str| loaded.iter().any(|row| row.key == key);
+        ["issue-", "epic-", "card-", "backlog-row-"]
+            .iter()
+            .filter_map(|prefix| origin.strip_prefix(prefix))
+            .flat_map(|rest| [Some(rest), rest.strip_suffix("-epic")])
+            .flatten()
+            .find(|key| held(key))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }
+
     fn go_to_issue(&mut self, row: &IssueRow) -> Vec<Cmd> {
         let Some(palette) = self.palette.take() else {
             return Vec::new();
         };
         let origin = palette.context.focused.clone().unwrap_or_default();
-        let placed = ["issue-", "epic-", "card-", "backlog-row-"]
-            .iter()
-            .find_map(|prefix| origin.strip_prefix(prefix))
-            .map(str::to_owned);
+        let placed = self.origin_row(&origin);
         let start = Start::Palette {
             origin,
-            row: placed.unwrap_or_default(),
+            row: placed,
         };
         let held = row
             .fields

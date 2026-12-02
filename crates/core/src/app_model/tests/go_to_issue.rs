@@ -462,3 +462,43 @@ fn enter_on_the_issue_the_pane_already_shows_sends_no_read_and_keeps_the_pane() 
     assert!(main(&model).palette.is_none());
     assert_eq!(main(&model).pane.unwrap().key, "A-2");
 }
+
+fn opened_from(model: &mut AppModel, focused: &str) {
+    palette_intent(
+        model,
+        PaletteIntent::Open {
+            context: PaletteContext {
+                focused: Some(focused.to_owned()),
+                ..PaletteContext::default()
+            },
+            mode: PaletteMode::Issues,
+        },
+    );
+}
+
+#[test]
+fn the_origin_row_is_the_loaded_issue_the_focused_control_belongs_to_and_nothing_else() {
+    for (focused, row) in [
+        ("issue-A-1", "A-1"),
+        ("issue-A-1-epic", "A-1"),
+        ("backlog-row-A-1", "A-1"),
+        ("backlog-row-A-1-epic", "A-1"),
+        ("card-A-1", "A-1"),
+        ("card-A-1-epic", "A-1"),
+        ("epic-pane-header", ""),
+        ("epic-pane-close", ""),
+        ("issue-pane-title", ""),
+        ("issue-Z-9", ""),
+        ("issue-Z-9-epic", ""),
+        ("issue-list", ""),
+        ("", ""),
+    ] {
+        let mut model = settled(&["A-1", "A-2"]);
+        opened_from(&mut model, focused);
+        type_text(&mut model, "A-2");
+        enter(&mut model);
+        let nav = main(&model).nav.unwrap();
+        assert_eq!(nav.origin_id, focused, "{focused:?}");
+        assert_eq!(nav.origin_row, row, "{focused:?}");
+    }
+}
