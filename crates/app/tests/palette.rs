@@ -439,3 +439,14 @@ fn palette_roles_labels_and_ids_are_unique_and_named(cx: &mut TestAppContext) {
         assert!(!node.label.is_empty(), "{} has no label", node.id);
     }
 }
+
+#[gpui::test]
+fn palette_footer_names_the_selected_issue_and_is_absent_without_one(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.press(OPEN);
+    none(ui.find("palette-footer"));
+    ui.press("escape");
+    ui.open_issue("CASE-3");
+    ui.press(OPEN);
+    assert_eq!(ui.label("palette-footer"), "Issue commands apply to CASE-3");
+}

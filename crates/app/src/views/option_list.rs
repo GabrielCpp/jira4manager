@@ -170,7 +170,13 @@ fn option_row(
     };
     let choose = (actions.choose)(option.token.clone());
     let choice = select_option(&id, &label).role(role);
-    let mut choice = match (&option.issue, &option.trailing) {
+    let spacer = list
+        .rows
+        .iter()
+        .any(|row| row.trailing.is_some())
+        .then(|| Trailing::Key(String::new()));
+    let drawn = option.trailing.as_ref().or(spacer.as_ref());
+    let mut choice = match (&option.issue, drawn) {
         (Some(issue), _) => choice.body(issue_line(&id, issue, option.highlighted, cx)),
         (None, Some(trailing)) => {
             let body = trailing_line(&text, trailing, option.highlighted, cx);
