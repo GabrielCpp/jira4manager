@@ -18,6 +18,7 @@ use crate::test_rows::{row_with, status};
 mod attach;
 mod backlog;
 mod board;
+mod comments;
 mod content;
 mod create;
 mod create_child;

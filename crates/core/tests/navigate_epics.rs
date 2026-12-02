@@ -260,8 +260,8 @@ fn a_child_row_opens_the_child_whose_chip_leads_back() {
         (walk.epic(), "Intake form v3", true)
     );
     assert_eq!(opened_epic(&main_view(harness)), None);
-    assert_eq!(walk.fake.requests().len(), 2);
-    for call in [Call::ReadIssue, Call::Transitions] {
+    assert_eq!(walk.fake.requests().len(), 3);
+    for call in [Call::ReadIssue, Call::Transitions, Call::IssueComments] {
         assert_eq!(
             read_targets(&walk.fake, call),
             std::slice::from_ref(&second)
@@ -922,7 +922,7 @@ fn a_walk_through_navigation_sends_reads_of_the_selected_project_alone() {
 
         for request in walk.fake.requests() {
             match request.call {
-                Call::ReadIssue | Call::Transitions => assert!(
+                Call::ReadIssue | Call::Transitions | Call::IssueComments => assert!(
                     request.target.starts_with(&format!("{project}-")),
                     "{request:?}"
                 ),

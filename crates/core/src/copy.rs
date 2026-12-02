@@ -134,6 +134,13 @@ pub const STATUS_LABEL: &str = "Status";
 pub const NO_DESCRIPTION: &str = "No description.";
 pub const DESCRIPTION: &str = "Description";
 pub const OPEN_IN_BROWSER: &str = "Open in browser";
+pub const COMMENTS: &str = "Comments";
+pub const COMMENTS_LOADING: &str = "Loading comments";
+pub const NO_COMMENTS: &str = "No comments on this issue.";
+pub const COMMENTS_FAILED: &str = "Comments could not be loaded";
+pub const UNKNOWN_USER: &str = "Unknown user";
+pub const EDITED: &str = "edited";
+pub const ADD_COMMENT_IN_BROWSER: &str = "Add a comment in the browser";
 pub const FINISH_IN_BROWSER: &str = "Finish in the browser";
 pub const KEYS_LABEL: &str = "Keys";
 pub const STATUS_HINT: KeyHint = KeyHint {
@@ -498,15 +505,41 @@ pub enum Messages {
     All,
 }
 
+fn answered_code(error: &JiraError) -> Option<u16> {
+    match error {
+        JiraError::Unreachable | JiraError::NoSuchHost => None,
+        JiraError::Decode(_) => Some(200),
+        JiraError::Status { code, .. } | JiraError::Plain { code, .. } => Some(*code),
+        JiraError::RateLimited { .. } => Some(429),
+    }
+}
+
+#[must_use]
+pub fn answer_status(error: &JiraError) -> String {
+    answered_code(error).map_or_else(
+        || ISSUES_NOT_REACHED.to_string(),
+        |code| format!("HTTP {code}"),
+    )
+}
+
+#[must_use]
+pub fn comments_header(total: u32) -> String {
+    format!("{COMMENTS} \u{b7} {total}")
+}
+
+#[must_use]
+pub fn comment_label(author: &str, age: Option<&str>, edited: bool) -> String {
+    let mut label = age.map_or_else(|| author.to_string(), |age| format!("{author}, {age}"));
+    if edited {
+        label.push_str(", edited");
+    }
+    label
+}
+
 #[must_use]
 pub fn http_line(error: &JiraError, messages: Messages) -> String {
-    let code = match error {
-        JiraError::Unreachable | JiraError::NoSuchHost => {
-            return ISSUES_NOT_REACHED.to_string();
-        }
-        JiraError::Decode(_) => 200,
-        JiraError::Status { code, .. } | JiraError::Plain { code, .. } => *code,
-        JiraError::RateLimited { .. } => 429,
+    let Some(code) = answered_code(error) else {
+        return ISSUES_NOT_REACHED.to_string();
     };
     let text = match messages {
         Messages::First => jiras_message(error).map(str::to_string),

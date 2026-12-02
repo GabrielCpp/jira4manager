@@ -354,7 +354,8 @@ fn the_pane_is_read_only_and_sends_only_reads() {
     select(&harness, "CASE-4");
     assert_eq!(description(&harness), DescriptionView::Empty);
     let requests = harness.jira.requests();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests_of(&harness, Call::IssueComments).len(), 2);
     assert_eq!(requests_of(&harness, Call::ReadIssue).len(), 2);
     assert_eq!(requests_of(&harness, Call::Transitions).len(), 2);
 }

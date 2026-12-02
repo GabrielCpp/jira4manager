@@ -3,6 +3,7 @@ use jira_api::{IssueRow, JiraError, ParentRef, Status};
 use super::{AppModel, Cmd, Place, STATUS_ID, timer};
 use crate::copy::{self, Messages};
 use crate::snapshot::{EpicChip, NavView, ViewKind};
+use crate::state::comments::{Comments, CommentsState};
 use crate::state::content::SaveKey;
 use crate::state::detail::{Crumb, Loaded, PARENT_ID, Pane, ReadState};
 use crate::state::epics::{Children, EpicPane};
@@ -24,7 +25,9 @@ impl AppModel {
         if let Some(pane) = self.pane.take() {
             let saving = self.saves_running(&pane.key);
             self.left.leave(&pane.key, saving);
-            if matches!(pane.read, ReadState::Loading) {
+            if matches!(pane.read, ReadState::Loading)
+                || matches!(pane.comments.state, CommentsState::Loading)
+            {
                 cmds.push(Cmd::StopRead);
             }
         }
@@ -160,6 +163,7 @@ impl AppModel {
             status,
             generation,
             read: ReadState::Loading,
+            comments: Comments::loading(generation),
             reveal: false,
             status_confirmed: false,
             updated: None,
@@ -169,7 +173,7 @@ impl AppModel {
         generation
     }
 
-    fn pane_reads(&self, key: &str, generation: u64) -> [Cmd; 2] {
+    fn pane_reads(&self, key: &str, generation: u64) -> [Cmd; 3] {
         [
             Cmd::ReadIssue {
                 epoch: self.epoch,
@@ -177,6 +181,11 @@ impl AppModel {
                 generation,
             },
             Cmd::LoadTransitions {
+                epoch: self.epoch,
+                key: key.to_owned(),
+                generation,
+            },
+            Cmd::ReadComments {
                 epoch: self.epoch,
                 key: key.to_owned(),
                 generation,

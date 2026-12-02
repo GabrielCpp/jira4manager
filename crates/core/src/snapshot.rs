@@ -902,7 +902,31 @@ pub enum PaneBody {
         picker: PickerView,
         properties: PropertiesView,
         paragraphs: Vec<ContentView>,
+        comments: CommentsView,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommentsView {
+    Loading,
+    Empty,
+    Listed {
+        header: String,
+        rows: Vec<CommentRowView>,
+    },
+    Failed {
+        status: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentRowView {
+    pub author: String,
+    pub initial: String,
+    pub age: Option<String>,
+    pub edited: bool,
+    pub label: String,
+    pub body: DescriptionView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1115,6 +1139,7 @@ pub enum Intent {
     OpenHighlighted,
     ClosePane,
     RetryIssue,
+    RetryComments,
     ToggleEmptyFields,
     StartTitleEdit {
         key: String,

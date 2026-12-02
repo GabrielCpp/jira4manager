@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{EditField, IssueDetail, ParentRef, Status, parse_jira_time};
 use serde_json::Value;
 
+use super::comments::Comments;
 use super::content::{Content, ContentEditor, EndedContent};
 use super::issues::read_as;
 use super::left_saves::LeftFailure;
@@ -182,6 +183,7 @@ pub struct Pane {
     pub updated: Option<i64>,
     pub generation: u64,
     pub read: ReadState,
+    pub comments: Comments,
     pub reveal: bool,
     pub picker: PickerState,
     pub retitle: PaneTitle,

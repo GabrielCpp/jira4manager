@@ -38,6 +38,7 @@ use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardListing, BoardRead, BoardResult, ProjectReads,
     ShownSprint, backlog_column, chosen, visible_columns,
 };
+use crate::state::comments::{CommentGather, CommentList};
 use crate::state::detail::PARENT_ID;
 use crate::state::filters::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
@@ -164,6 +165,7 @@ struct Executor {
     api: Mutex<Option<Arc<dyn JiraApi>>>,
     paging: Mutex<Option<tokio::task::AbortHandle>>,
     reading: Mutex<Option<tokio::task::AbortHandle>>,
+    commenting: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
     messages: Sender<Msg>,
@@ -225,6 +227,7 @@ impl Core {
             api: Mutex::new(None),
             paging: Mutex::new(None),
             reading: Mutex::new(None),
+            commenting: Mutex::new(None),
             session: Mutex::new(Vec::new()),
             labels: Mutex::new(Arc::new(OnceCell::new())),
             messages: messages.clone(),
@@ -283,6 +286,7 @@ impl Executor {
     fn dispatch(self: &Arc<Self>, cmd: Cmd) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadPage { .. });
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
+        let commenting = matches!(cmd, Cmd::ReadComments { .. });
         match cmd {
             Cmd::StopIssues => {
                 self.stop_paging();
@@ -329,9 +333,15 @@ impl Executor {
                 previous.abort();
             }
         }
-        if reads {
-            let previous = self
-                .reading
+        let slot = if reads {
+            Some(&self.reading)
+        } else if commenting {
+            Some(&self.commenting)
+        } else {
+            None
+        };
+        if let Some(slot) = slot {
+            let previous = slot
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .replace(handle.abort_handle());
@@ -365,13 +375,11 @@ impl Executor {
     }
 
     fn stop_reading(&self) {
-        let held = self
-            .reading
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(held) = held {
-            held.abort();
+        for slot in [&self.reading, &self.commenting] {
+            let held = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(held) = held {
+                held.abort();
+            }
         }
     }
 
@@ -479,6 +487,19 @@ impl Executor {
                 let result = self.issue_detail(&key).await;
                 self.send(Msg::IssueRead {
                     epoch,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::ReadComments {
+                epoch,
+                key,
+                generation,
+            } => {
+                let result = self.all_comments(&key).await;
+                self.send(Msg::CommentsRead {
+                    epoch,
+                    key,
                     generation,
                     result,
                 });
@@ -1688,6 +1709,21 @@ impl Executor {
         let api = self.api()?;
         self.with_wait(Backoff::AsAsked, || api.read_issue(key))
             .await
+    }
+
+    async fn all_comments(&self, key: &str) -> Result<CommentList, JiraError> {
+        let api = self.api()?;
+        let mut gather = CommentGather::default();
+        let mut start = 0;
+        loop {
+            let page = self
+                .with_wait(Backoff::AsAsked, || api.comments_page(key, start))
+                .await?;
+            match gather.take(page) {
+                Some(next) => start = next,
+                None => return Ok(gather.finish()),
+            }
+        }
     }
 
     async fn read_picks(

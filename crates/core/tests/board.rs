@@ -924,7 +924,10 @@ fn a_card_opens_in_the_pane_with_one_issue_read_and_one_transitions_read() {
     assert!(matches!(pane.body, PaneBody::Shown { .. }));
     let mut sent = calls(&world.fake);
     sent.sort_by_key(|call| format!("{call:?}"));
-    assert_eq!(sent, [Call::ReadIssue, Call::Transitions]);
+    assert_eq!(
+        sent,
+        [Call::IssueComments, Call::ReadIssue, Call::Transitions]
+    );
     assert!(
         world
             .fake
@@ -952,7 +955,9 @@ fn opening_the_open_card_again_sends_nothing_unless_its_read_failed() {
 
     open_card(&harness, &world.full);
 
-    assert_eq!(calls(&world.fake), [Call::ReadIssue]);
+    let mut sent = calls(&world.fake);
+    sent.sort_by_key(|call| format!("{call:?}"));
+    assert_eq!(sent, [Call::IssueComments, Call::ReadIssue]);
     assert!(matches!(pane_view(&harness).body, PaneBody::Shown { .. }));
     world.fake.clear_requests();
     open_card(&harness, &world.full);
@@ -990,7 +995,12 @@ fn a_chip_opens_the_epic_with_its_children_and_not_the_card() {
     sent.sort_by_key(|call| format!("{call:?}"));
     assert_eq!(
         sent,
-        [Call::ReadIssue, Call::SearchChildren, Call::Transitions]
+        [
+            Call::IssueComments,
+            Call::ReadIssue,
+            Call::SearchChildren,
+            Call::Transitions
+        ]
     );
     assert_eq!(count(&harness, Call::ReadIssue), 1);
 

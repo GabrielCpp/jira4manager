@@ -6,7 +6,7 @@ use adf::DescriptionView;
 use j4m_core::snapshot::PaneBody;
 use j4m_core::test_support::CoreHarness;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
-use support::{pane_view, ready_with, requests_of, select};
+use support::{assert_only_pane_reads, pane_view, ready_with, requests_of, select};
 
 const SEEDED: [(&str, &str); 4] = [
     ("CASE-1", "supported_only"),
@@ -62,13 +62,5 @@ fn opening_a_locked_description_reads_the_issue_once_and_writes_nothing() {
     harness.jira.clear_requests();
     select(&harness, "CASE-3");
     assert_eq!(requests_of(&harness, Call::ReadIssue).len(), 1);
-    assert!(
-        harness
-            .jira
-            .requests()
-            .iter()
-            .all(|request| matches!(request.call, Call::ReadIssue | Call::Transitions)),
-        "{:?}",
-        harness.jira.requests()
-    );
+    assert_only_pane_reads(&harness);
 }

@@ -404,6 +404,17 @@ pub fn pick_status(harness: &CoreHarness, key: &str, status_id: &str) {
     });
 }
 
+pub fn assert_only_pane_reads(harness: &CoreHarness) {
+    let sent = harness.jira.requests();
+    assert!(
+        sent.iter().all(|request| matches!(
+            request.call,
+            Call::ReadIssue | Call::Transitions | Call::IssueComments
+        )),
+        "{sent:?}"
+    );
+}
+
 pub fn requests_of(harness: &CoreHarness, call: Call) -> Vec<Recorded> {
     harness
         .jira

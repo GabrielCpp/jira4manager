@@ -150,6 +150,7 @@ fn opening_an_epic_reads_it_as_an_issue_and_searches_its_children_alone() {
         .map(|cmd| match cmd {
             Cmd::ReadIssue { generation, .. } => ("read", *generation),
             Cmd::LoadTransitions { generation, .. } => ("transitions", *generation),
+            Cmd::ReadComments { generation, .. } => ("comments", *generation),
             Cmd::LoadChildren { generation, .. } => ("children", *generation),
             _ => ("other", 0),
         })
@@ -160,6 +161,7 @@ fn opening_an_epic_reads_it_as_an_issue_and_searches_its_children_alone() {
         [
             ("read", generation),
             ("transitions", generation),
+            ("comments", generation),
             ("children", generation),
         ]
     );

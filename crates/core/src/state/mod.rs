@@ -4,6 +4,7 @@ pub mod backlog_move;
 pub mod board;
 pub mod board_filters;
 pub mod card_move;
+pub mod comments;
 pub mod content;
 pub mod create;
 pub mod detail;

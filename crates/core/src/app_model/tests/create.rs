@@ -989,7 +989,7 @@ fn the_toast_open_opens_the_pane_of_an_issue_the_filters_hide() {
     assert!(toast(&model).is_none());
     assert!(matches!(
         cmds.as_slice(),
-        [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }] if key == "A-9"
+        [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }, Cmd::ReadComments { .. }] if key == "A-9"
     ));
     assert_eq!(main(&model).pane.unwrap().key, "A-9");
 }
@@ -1021,7 +1021,7 @@ fn the_toast_open_opens_the_pane_of_an_issue_that_was_never_placed_in_the_list()
     assert!(toast(&model).is_none());
     assert!(matches!(
         cmds.as_slice(),
-        [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }] if key == "A-9"
+        [Cmd::ReadIssue { key, .. }, Cmd::LoadTransitions { .. }, Cmd::ReadComments { .. }] if key == "A-9"
     ));
     assert_eq!(pane_key(&model).as_deref(), Some("A-9"));
     let read = model.pane.as_ref().unwrap().generation;

@@ -25,6 +25,7 @@ use crate::state::board::{
 };
 use crate::state::board_filters::BoardFilters;
 use crate::state::card_move::{BoardMoveRun, CardMove};
+use crate::state::comments::CommentList;
 use crate::state::content::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
 use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
@@ -153,6 +154,12 @@ pub enum Msg {
         epoch: u64,
         generation: u64,
         result: Result<IssueDetail, JiraError>,
+    },
+    CommentsRead {
+        epoch: u64,
+        key: String,
+        generation: u64,
+        result: Result<CommentList, JiraError>,
     },
     TransitionsLoaded {
         epoch: u64,
@@ -517,6 +524,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::CommentsRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::TransitionsLoaded {
             epoch,
             result: Err(error),
@@ -591,6 +603,7 @@ impl Msg {
             | Self::IssuesOpened { .. }
             | Self::PageLoaded { .. }
             | Self::IssueRead { .. }
+            | Self::CommentsRead { .. }
             | Self::TransitionsLoaded { .. }
             | Self::CreateTypesLoaded { .. }
             | Self::CreateFieldsLoaded { .. }
@@ -669,6 +682,11 @@ pub enum Cmd {
     StopRead,
     EndSession,
     ReadIssue {
+        epoch: u64,
+        key: String,
+        generation: u64,
+    },
+    ReadComments {
         epoch: u64,
         key: String,
         generation: u64,
@@ -867,6 +885,7 @@ impl Cmd {
             | Self::LoadIssues { .. }
             | Self::LoadPage { .. }
             | Self::ReadIssue { .. }
+            | Self::ReadComments { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
             | Self::ReadMoveOffer { .. }
@@ -1130,6 +1149,12 @@ impl AppModel {
                 generation,
                 result,
             } => self.issue_read(epoch, generation, self.read_shown(result)),
+            Msg::CommentsRead {
+                epoch,
+                key,
+                generation,
+                result,
+            } => self.comments_read(epoch, &key, generation, result),
             Msg::TransitionsLoaded {
                 epoch,
                 generation,
@@ -1665,7 +1690,7 @@ impl AppModel {
             Intent::HighlightPrevious => self.move_highlight(false),
             Intent::OpenHighlighted => self.open_highlighted(),
             Intent::ClosePane => self.clear_detail(),
-            Intent::RetryIssue => self.retry_issue(),
+            intent @ (Intent::RetryIssue | Intent::RetryComments) => self.retry_read(&intent),
             Intent::ToggleEmptyFields => self.toggle_empty_fields(),
             intent @ (Intent::StartTitleEdit { .. }
             | Intent::SetTitleText { .. }
@@ -2001,7 +2026,9 @@ impl AppModel {
             generation: pane.generation,
         };
         self.bump_navigated();
-        vec![read]
+        let mut cmds = vec![read];
+        cmds.extend(self.start_comments());
+        cmds
     }
 
     fn toggle_empty_fields(&mut self) -> Vec<Cmd> {
@@ -2383,6 +2410,7 @@ impl AppModel {
                 description: Box::new(self.content_view(pane, &loaded.description)),
                 properties: self.properties_view(pane, loaded),
                 paragraphs: self.paragraph_views(pane, &loaded.paragraphs),
+                comments: self.comments_view(pane),
                 picker: match &pane.picker {
                     PickerState::Loading => PickerView::Loading,
                     PickerState::Failed(text) => PickerView::Failed(text.clone()),
@@ -2446,6 +2474,7 @@ mod board;
 mod board_filters;
 mod board_move;
 mod card_move;
+mod comments;
 mod content;
 mod create;
 mod create_fields;
