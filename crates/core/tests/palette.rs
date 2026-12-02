@@ -49,12 +49,33 @@ fn open_on_row(harness: &CoreHarness, key: &str) {
 }
 
 fn search(harness: &CoreHarness, text: &str) {
+    let revision = palette(harness).revision;
     palette_intent(
         harness,
         PaletteIntent::Search {
             text: text.to_owned(),
+            revision,
         },
     );
+}
+
+#[test]
+fn a_search_typed_before_the_mode_changed_does_not_overwrite_the_new_text() {
+    let (_fake, harness) = issues("CASE");
+    open(&harness);
+    search(&harness, "go to project");
+    let stale = palette(&harness).revision;
+    enter(&harness);
+    palette_intent(
+        &harness,
+        PaletteIntent::Search {
+            text: "go to project".to_owned(),
+            revision: stale,
+        },
+    );
+    let shown = palette(&harness);
+    assert_eq!(shown.mode, PaletteMode::Projects);
+    assert_eq!(shown.text, "");
 }
 
 fn step(harness: &CoreHarness, down: bool) {

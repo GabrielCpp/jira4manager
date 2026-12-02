@@ -307,8 +307,8 @@ impl AppModel {
                 self.palette = None;
                 Vec::new()
             }
-            PaletteIntent::Search { text } => {
-                if let Some(palette) = self.palette.as_mut() {
+            PaletteIntent::Search { text, revision } => {
+                if let Some(palette) = self.palette.as_mut().filter(|p| p.revision == revision) {
                     palette.text = text;
                     palette.highlight = None;
                 }

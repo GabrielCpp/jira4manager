@@ -283,7 +283,7 @@ pub struct PaletteContext {
 pub enum PaletteIntent {
     Open { context: PaletteContext },
     Close,
-    Search { text: String },
+    Search { text: String, revision: u64 },
     Step { down: bool },
     ChooseHighlighted,
     Choose { token: String },
