@@ -183,7 +183,15 @@ impl EpicsScreen {
                 && shown_project(before) == shown_project(after)
         });
         if closed {
-            self.returning = selected_row(after).map(|(key, _)| (key, FOCUS_TRIES));
+            let origin = before
+                .and_then(|before| before.nav.as_ref())
+                .filter(|nav| nav.palette)
+                .and_then(|nav| nav.origin_id.strip_prefix("epic-"))
+                .filter(|key| row_at(after, key).is_some())
+                .map(str::to_owned);
+            self.returning = origin
+                .or_else(|| selected_row(after).map(|(key, _)| key))
+                .map(|key| (key, FOCUS_TRIES));
         } else if after.nav.is_some() {
             self.returning = None;
         }
@@ -281,7 +289,7 @@ impl EpicsScreen {
             return;
         }
         if let Some((key, tries)) = self.returning.take() {
-            let at = selected_row(main).map(|(_, at)| at);
+            let at = row_at(main, &key);
             let control = epics_list::row_id(&key);
             let place = at.map(|at| (&self.rows, at));
             self.returning = return_to(place, &control, tries, &homes.list, window, cx)

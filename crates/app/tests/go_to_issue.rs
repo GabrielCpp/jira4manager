@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::LOOKUP_FIELDS;
-use jira_api::fake::scenarios::add_issue;
+use jira_api::fake::scenarios::{self, add_issue};
 use jira_api::fake::{Call, FakeJira};
-use support::board::signed_in_to_board;
+use support::board::{rank_world, signed_in_to_board};
 use support::{Ui, none};
 
 mod support;
@@ -419,4 +419,35 @@ fn esc_closes_the_palette_and_returns_focus_while_a_lookup_is_in_flight(cx: &mut
     held.release();
     ui.settle();
     none(ui.find("issue-pane"));
+}
+
+#[gpui::test]
+fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_board_card(cx: &mut TestAppContext) {
+    let fake = rank_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE1");
+    ui.tab_to("card-CASE1-2");
+    ui.press(OPEN);
+    ui.type_text("case1-3");
+    ui.press("enter");
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE1-3"));
+    ui.press("escape");
+    none(ui.find("issue-pane"));
+    assert_eq!(ui.focused_id().as_deref(), Some("card-CASE1-2"));
+}
+
+#[gpui::test]
+fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_epics_row(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let _ = scenarios::epics_in_case(&fake);
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    let rows = ui.epic_rows();
+    let (origin, other) = (format!("epic-{}", rows[0]), rows[1].clone());
+    ui.tab_to(&origin);
+    ui.press(OPEN);
+    ui.type_text(&other);
+    ui.press("enter");
+    assert!(ui.has("pane-header") || ui.has("epic-pane-header"));
+    ui.press("escape");
+    none(ui.find("pane-header"));
+    assert_eq!(ui.focused_id().as_deref(), Some(origin.as_str()));
 }
