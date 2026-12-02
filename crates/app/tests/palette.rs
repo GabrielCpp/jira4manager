@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use gpui::{AppContext as _, Role, TestAppContext};
+use gpui::{Role, TestAppContext};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, scenarios};
@@ -28,14 +28,6 @@ fn commands(ui: &mut Ui<'_>) -> Vec<String> {
 
 fn command_ids(ui: &mut Ui<'_>) -> Vec<String> {
     ui.ids_of(DIALOG, Role::ListBoxOption)
-}
-
-fn search_text(ui: &mut Ui<'_>) -> String {
-    let state = ui
-        .cx
-        .read_entity(&ui.shell, |shell, _| shell.palette_search().clone());
-    ui.cx
-        .read_entity(&state, |state, _| state.value().to_string())
 }
 
 fn assert_open_in(ui: &mut Ui<'_>) {
@@ -168,7 +160,7 @@ fn palette_letters_type_into_the_box_and_run_nothing(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.press(OPEN);
     ui.type_text("cjmx");
-    assert_eq!(search_text(&mut ui), "cjmx");
+    assert_eq!(ui.palette_text(), "cjmx");
     none(ui.find("create-dialog"));
 }
 
@@ -188,7 +180,7 @@ fn palette_no_match_names_the_text_and_keeps_it_in_the_box(cx: &mut TestAppConte
     ui.press(OPEN);
     ui.type_text("zzq");
     assert_eq!(ui.label("palette-nothing"), "Nothing matches \"zzq\"");
-    assert_eq!(search_text(&mut ui), "zzq");
+    assert_eq!(ui.palette_text(), "zzq");
 }
 
 #[gpui::test]

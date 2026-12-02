@@ -904,6 +904,14 @@ impl Ui<'_> {
             .read_entity(&state, |state, _| state.value().to_string())
     }
 
+    pub fn palette_text(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.palette_search().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
     pub fn option_nodes(&mut self) -> Vec<Node> {
         self.nodes()
             .into_iter()
