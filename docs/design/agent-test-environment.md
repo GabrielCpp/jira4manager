@@ -91,6 +91,11 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `duplicate-transitions=<issue>` | The issue offers two transitions to `In Progress` and one to `Done`. |
 | `no-transitions=<issue>` | The issue offers no transition. |
 | `transition-screen[=<status>]` | Asks for a transition screen. The default status is `Done`. |
+| `comments=<issue>:<count>` | Adds `<count>` plain comments to the issue, oldest first. The fake pages them 100 at a time, as Jira does. |
+| `comments-refused=<issue>:<status>` | The next comment read of the issue answers `<status>`. |
+| `comments-delay=<issue>:<millis>` | Every comment read of the issue waits `<millis>` before it answers. |
+
+`mockup_world()` seeds three comments on `CASE-1`: a plain one that was edited, one with a table between two paragraphs, and one with a mention and inline code. The fake serves the comment read for the app. It also serves `POST` and `PUT` on `/rest/api/3/issue/{key}/comment` so the book can seed a comment. The app sends neither.
 
 `mockup_world()` keeps no sub-task type and no epic, so the book's world and the fake stay equal. Only `subtask=<project>` adds the type.
 

@@ -35,6 +35,14 @@ The runner holds each one as `Arc<dyn _>`.
 
 Fakes for the ports live behind the feature `test-support` of core.
 
+## Comments
+
+The detail pane reads an issue's comments beside the issue read.
+Core owns the read as `Cmd::ReadComments`, pages it with `CommentGather` and keeps the state in `Comments`.
+A generation guard drops an answer for an issue the pane no longer shows.
+The app only draws `CommentsView`, and it sends no comment write.
+The fixture `crates/jira-api/fixtures/jira/issues/comments-page.json` follows the shape in Atlassian's published example, with fictional names and ids.
+
 ## Fake Jira
 
 `FakeJira` lives in `jira-api` behind the feature `fake`.
