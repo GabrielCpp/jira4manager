@@ -93,7 +93,7 @@ Writes from the detail pane:
 | When | Request | What it gives |
 | --- | --- | --- |
 | Commands, and Go to issue on loaded issues | none | The palette lists registered commands and searches the issues the current view already loaded. |
-| Go to issue, a complete key that matches no loaded issue | `GET /rest/api/3/issue/{key}?fields=<row fields>,project` | The issue and its project. A 404 means no issue the user can browse under that key. |
+| Go to issue, a complete key that matches no loaded issue | `GET /rest/api/3/issue/{key}?fields=<row fields>,project` | The issue and its project. One read per key for as long as the palette stays open. A 404, or a project the sidebar does not list, reads as no issue under that key. Any other status shows a Try again row. |
 
 ## Create dialog
 

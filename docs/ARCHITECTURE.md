@@ -602,7 +602,7 @@ Checked on 2026-11-29 against the sandbox site, on the team-managed kanban proje
 ## Command palette
 
 Ctrl+K, or Cmd+K on macOS, opens one overlay over the main screen.
-The palette sends no Jira request.
+The palette sends no Jira request, except the one key read that Go to issue sends, described below.
 The core owns it: `AppModel.palette`, the recent list and the registry in `crates/core/src/commands.rs`.
 The registry holds every command id with its name, its shortcut label and the rule that offers it, and `run` returns the intents the same key or button sends.
 A command and its key share one function where a key had its own rule, such as `backlog_intent` for X and M.
@@ -619,6 +619,28 @@ Tab and Shift+Tab keep focus in the search box through the `Palette` key context
 A command mode and a project mode share the box.
 Go to project switches the mode, clears the text and bumps the revision.
 A search intent carries the revision it was typed under, and the core drops one from an older revision, such as the echo of the Enter key.
+
+### Go to issue
+
+Ctrl+P, or Cmd+P on macOS, opens the palette in a third mode, `PaletteMode::Issues`.
+Ctrl+K and Ctrl+P switch the mode while the palette is open, and the chord of the open mode closes it.
+The mode ranks the issues core holds for the current project and sends no request for them.
+`AppModel::loaded_issues` gathers them from the Issues, Epics, Board and Backlog memories and the open epic pane, one row per key.
+With the box empty the list shows the `RECENT_ROWS` most recent loaded issues under one group.
+`state/go_to_issue.rs` ranks a search: the exact key first in any case, then keys that start with the text, then fuzzy matches on the summary, cut at `MAX_ROWS`.
+Enter on an issue opens its pane through `Start::Palette`, which keeps the origin element so Esc in the pane returns focus to it.
+
+`complete_key` accepts a project word, a hyphen and digits.
+A complete key that no loaded issue holds starts one `Cmd::LookUpIssue` with `LOOKUP_FIELDS`, the row fields and `project`.
+`start_pending_lookup` runs after every palette update.
+The palette keeps one `Lookup` per key for as long as it stays open: in flight, found, not found or failed.
+The same key typed again reads the answer held, and a new opening asks again.
+An answer for a key the box no longer holds, or from an older serial, is dropped.
+While the read is in flight the list shows a looking up row marked busy, and the box keeps taking keys.
+Enter on that row queues the key, and the answer opens it.
+A 404, or a project the sidebar does not list, shows a not found row.
+Any other failure shows its status and a Try again row, and Enter on it sends the read once more.
+A found issue of another sidebar project lists with its project key, and choosing it switches to that project's Issues view before the pane opens.
 
 ### Issue commands
 
