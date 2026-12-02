@@ -308,6 +308,26 @@ The end of the session drops the visible and the waiting toasts.
 The create toast's Open dismisses it, so a waiting toast shows next.
 A sprint move that starts clears every move failure toast, visible or waiting.
 
+## Window layout
+
+`views::layout` turns the window width into a layout on every layout pass, and the shell, the lists and the panes read it.
+The window opens at 1,280 by 800, cut to the primary display's work area, and refuses less than 640 by 480.
+At 1,000 px and wider the detail pane sits beside the list, which keeps at least 360 px, and the pane takes the rest up to 660 px.
+Below 1,000 px the pane covers the view area, with Back in place of Close.
+Esc or Back returns to the list with the same row selected and focused and the same scroll offset.
+From 800 px the sidebar is docked at 240 px.
+Below 800 px it hides behind the Projects toggle at the header's left.
+`sidebar::Drawer` holds whether it shows.
+The toggle draws it over the view with a scrim, and focuses the shown view's entry.
+J, K and the arrows move among its entries, and other keys leave the view under it alone.
+A choice, Esc, a click on the scrim, a palette Go to or the toggle hides it, and the click on the scrim does nothing else.
+The drawer forgets a shown sidebar when the window widens past 800 px.
+`RowFit` sets which parts a list row draws from the list's own width.
+A row drops the age below 900 px, the labels below 800 px, the epic below 700 px, and the priority and type below 560 px.
+Key, status, summary and assignee always show, the summary ends in an ellipsis, and no row wraps.
+A pane narrower than 620 px stacks its properties under its content.
+A resize sends no request, and a focused control that moves keeps the focus.
+
 ## Epics
 
 The sidebar shows an Issues and an Epics entry under the current project, and core owns which view shows.
@@ -344,25 +364,23 @@ Opening another epic clears that toast.
 A refused transition that names fields raises a refusal toast with the HTTP status and the same action, and it stays.
 A confirmed write of an epic clears the refusals that arrived before that write started.
 The properties column ends with the Updated line and the keys that act on this epic.
-At 860 px or less the pane draws Status, Assignee and Priority under the title, and `L` does nothing.
+A pane narrower than 620 px draws its properties column under the main column, and every key, `L` included, acts on its control.
 A focused control that moves between the two layouts keeps the focus.
-From 861 to 1040 px the epic pane beside the list draws the properties column under the main column.
-The list keeps its 360 px floor there, and the pane ends inside the window.
 Refresh reads the types, the open list, the shown done list, the progress and the open pane's children again.
 It keeps the rows on screen while it reads, and the header says Refreshing, Updated or the failure.
 The header keeps that line at every width, because it is the only sign of a failed refresh.
 A return to Epics, or to a project read before, shows the kept rows at once and refreshes them.
 Every list read carries the load's generation and every pane read the pane's, so a late answer for a left view, project or epic is dropped.
-A window 860 px wide or narrower hides the sidebar behind a menu button and lets the pane cover the window with Back to epics.
-Its rows drop the "n of m" text and its toolbar drops the count.
-A list narrower than 700 px draws each row on two lines, as every narrow window does.
+The window layout below places the pane and the sidebar, and below 1,000 px the epic pane covers the list with Back to epics.
+Below 800 px the toolbar drops the count.
+An epic row stays on one line, and it drops the age, then the percentage, then the bar as its list narrows.
 Closing the pane returns focus to the epic's row, scrolled into view when needed.
 New epic in the top bar, the empty view's action and C open the Epic dialog once the types read has named a level 1 type.
 A created epic closes the dialog, and the app reads its row with `GET /rest/api/3/issue/{key}` before listing it.
 The row shows no children, sits in its status group by Jira's update time and reads "just now" under a minute old.
 Until that project's list is shown with no search out, core holds the row and merges it into the next search answer, so a search sent before the create cannot drop it.
 When the row read fails, the list refreshes instead.
-At 860 px or less the top bar's New epic shows its icon alone.
+Below 800 px the top bar's New epic shows its icon alone.
 Focus returns to the control that opened the dialog.
 When that control is gone, focus goes to the new row, unless the manager moved focus first.
 Add existing sits beside New child issue, and its picker lists the open level 0 issues of the project outside the epic.
@@ -609,7 +627,7 @@ A command and its key share one function where a key had its own rule, such as `
 
 The shell reads the chord before its dialog, filter, inline edit and editor branches.
 It sends `Palette(Open)` with the focused element, the focused Backlog row, the focused card and whether a filter box shows.
-The chord does nothing and propagates while the create dialog, an open pill list, the board picker, the Move to menu, a pane list, the narrow nav menu or a drag is active.
+The chord does nothing and propagates while the create dialog, an open pill list, the board picker, the Move to menu, a pane list or a drag is active.
 While the palette is open the chord and Esc close it, and the shell swallows Esc so an open pane stays open.
 Closing returns focus to the origin by its accessible id, or to the list when that element is gone.
 
@@ -648,10 +666,10 @@ Change status S, Assign A, Change priority P, Set epic E and Edit labels L come 
 They act on one issue, the target.
 The target is the open pane's issue, else the highlighted Issues row, the selected epic, the focused card or the focused Backlog row, in that order.
 Ticked rows never make a target, and the footer names it.
-`commands::Place.issue` holds the target's facts: the pane state, the leads of its edit screen, whether its type sits at the standard level, and whether the narrow Epics layout hides Labels.
+`commands::Place.issue` holds the target's facts: the pane state, the leads of its edit screen, and whether its type sits at the standard level.
 A pane that shows is judged by its own edit screen.
 Any other target is judged by `KeptScreens`, the leads each project and issue type showed in a pane this session, and with none every lead command is offered.
-Set epic is not offered for an Epic or a Sub-task, Edit labels is not offered in the narrow Epics layout, and a pane whose read failed offers none of the five.
+Set epic is not offered for an Epic or a Sub-task, and a pane whose read failed offers none of the five.
 With the box empty the offered issue commands sit under the group `On <KEY>`, between Recent and Commands.
 
 Running one sends the target's open intent when no pane shows it, the same intent Enter sends on that row.
