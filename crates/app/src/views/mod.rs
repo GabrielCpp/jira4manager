@@ -7,6 +7,7 @@ pub mod board_picker;
 pub mod body_walk;
 pub mod card_selection;
 pub mod child_row;
+pub mod comments;
 pub mod content_editor;
 pub mod count_tip;
 pub mod create_dialog;

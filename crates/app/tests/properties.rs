@@ -948,7 +948,10 @@ fn the_walk_from_the_row_to_the_lock_reads_once_and_writes_nothing(cx: &mut Test
     assert_eq!(ui.rig.requests_of(Call::ReadIssue).len(), 1);
     for request in ui.rig.jira.requests() {
         assert!(
-            matches!(request.call, Call::ReadIssue | Call::Transitions),
+            matches!(
+                request.call,
+                Call::ReadIssue | Call::Transitions | Call::IssueComments
+            ),
             "{:?}",
             request.call
         );

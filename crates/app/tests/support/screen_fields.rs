@@ -7,10 +7,10 @@ use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardConfiguration, BoardIssueQuery, BoardsPage,
-    CreateField, Created, Credentials, EditField, FieldSchema, IssueContent, IssueDetail,
-    IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi, JiraError,
-    LabelPage, Myself, NewIssue, Person, ProjectPage, SearchPage, SectionQuery, SprintPage,
-    SprintStates, Transition, TypeStatuses,
+    CommentPage, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent,
+    IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi,
+    JiraError, LabelPage, Myself, NewIssue, Person, ProjectPage, SearchPage, SectionQuery,
+    SprintPage, SprintStates, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -308,6 +308,10 @@ impl JiraApi for ExtendedJira {
 
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError> {
         self.inner.edit_issue(key, edit).await
+    }
+
+    async fn comments_page(&self, key: &str, start_at: u32) -> Result<CommentPage, JiraError> {
+        self.inner.comments_page(key, start_at).await
     }
 
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError> {

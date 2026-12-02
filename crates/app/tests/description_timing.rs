@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use j4m_core::copy;
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
 use support::content::{DESCRIPTION, FIELD, PREVIEW, PREVIEW_TAB, WRITE, opened, seeded};
-use support::{Ui, block_placeholders, ids};
+use support::{Ui, block_placeholders, ids, pane_limits, tab_answers_within};
 
 mod support;
 
@@ -18,11 +18,7 @@ static TURN: Mutex<()> = Mutex::new(());
 #[gpui::test]
 fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAppContext) {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let (show_limit, key_limit) = if cfg!(debug_assertions) {
-        (Duration::from_secs(4), Duration::from_millis(800))
-    } else {
-        (Duration::from_secs(1), Duration::from_millis(200))
-    };
+    let (show_limit, key_limit) = pane_limits();
     let fake = FakeJira::mockup_world();
     scenarios::with_rich_description(&fake, KEY, descriptions::document("large").unwrap());
     let held = fake.hold_on(Call::ReadIssue, KEY);
@@ -47,12 +43,7 @@ fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAp
         block_placeholders(&mut ui),
         vec![copy::not_shown("Panel"); 100]
     );
-    let before = ui.focused_id();
-    let pressed = Instant::now();
-    ui.cx.simulate_keystrokes("tab");
-    let answered = pressed.elapsed();
-    assert_ne!(ui.focused_id(), before);
-    assert!(answered < key_limit, "answered after {answered:?}");
+    tab_answers_within(&mut ui, key_limit);
 }
 
 #[gpui::test]

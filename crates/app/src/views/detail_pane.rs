@@ -12,7 +12,7 @@ use crate::views::content_editor::EditorParts;
 use crate::views::description::Reveal;
 use crate::views::inline_input::InlineInput;
 use crate::views::property_controls::PropertyControls;
-use crate::views::{description, issue_properties, send, status_picker};
+use crate::views::{comments, description, issue_properties, send, status_picker};
 use crate::widgets::{
     Btn, button, chip_button, danger_text, focus_stop, note, region, region_of, ring_color,
     text_input,
@@ -359,6 +359,7 @@ pub fn render(
     let header = header(pane, back, handle, cx);
     let main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
     let main = content_blocks(main, pane, fields, reveal, true, handle, cx);
+    let main = comments::append(main, pane, reveal, handle, cx);
     let mut body = h_flex().flex_1().min_h_0().items_start().child(
         region_of(
             main.flex_1().min_w(px(MAIN_MIN_WIDTH)).h_full().p_3(),

@@ -20,7 +20,9 @@ use crate::views::detail_pane::{
 };
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, issue_properties, option_list, progress_bar, send, status_picker};
+use crate::views::{
+    PLUS_ICON, comments, issue_properties, option_list, progress_bar, send, status_picker,
+};
 use crate::widgets::{
     Btn, Row, button, danger_text, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
@@ -312,12 +314,13 @@ fn main_column(
         main = main.child(loading("epic-loading", strings::LOADING_EPIC, cx));
     }
     main = content_blocks(main, pane, fields, reveal, !hidden, handle, cx);
-    main.children(
+    let main = main.children(
         parts
             .children
             .as_ref()
             .map(|view| children(view, parts, controls, handle, cx)),
-    )
+    );
+    comments::append(main, pane, reveal, handle, cx)
 }
 
 pub fn render(

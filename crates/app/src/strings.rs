@@ -19,6 +19,7 @@ pub const PROJECTS: &str = "Projects";
 pub const LOADING_PROJECTS: &str = "Loading projects";
 pub const BOARD_VIEWS: &str = "Board views";
 pub const TRY_AGAIN: &str = "Try again";
+pub const COMMENT_BODY: &str = "Comment";
 pub const RETRY: &str = "Retry";
 pub const SAVING: &str = "Saving";
 pub const SAVING_TO_JIRA: &str = "Saving to Jira…";

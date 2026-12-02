@@ -1376,6 +1376,45 @@ pub fn story(key: &str, description: &str, criteria: &str) -> Story {
     }
 }
 
+pub fn by_build(debug: Duration, release: Duration) -> Duration {
+    if cfg!(debug_assertions) {
+        debug
+    } else {
+        release
+    }
+}
+
+pub fn pane_limits() -> (Duration, Duration) {
+    (
+        by_build(Duration::from_secs(4), Duration::from_secs(1)),
+        by_build(Duration::from_millis(800), Duration::from_millis(200)),
+    )
+}
+
+pub fn tab_answers_within(ui: &mut Ui<'_>, limit: Duration) {
+    let before = ui.focused_id();
+    let pressed = Instant::now();
+    ui.cx.simulate_keystrokes("tab");
+    let answered = pressed.elapsed();
+    assert_ne!(ui.focused_id(), before);
+    assert!(answered < limit, "answered after {answered:?}");
+}
+
+pub fn ids_in(ui: &mut Ui<'_>, prefix: &str) -> Vec<String> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with(prefix) && node.role == Role::ListItem)
+        .map(|node| node.id)
+        .collect()
+}
+
+pub fn requests_of_call(fake: &FakeJira, call: Call) -> Vec<jira_api::fake::Recorded> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| request.call == call)
+        .collect()
+}
+
 pub fn description_nodes(ui: &mut Ui<'_>) -> Vec<Node> {
     ui.within("description")
         .into_iter()

@@ -46,7 +46,11 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 146] = [
+const STATES: [&str; 150] = [
+    "comments-loading",
+    "comments-listed",
+    "comments-empty",
+    "comments-failed",
     "sign-in",
     "issues-with-pane",
     "status-saving",
@@ -1422,7 +1426,19 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("sprint-") {
         return move_sprint(rig, state);
     }
-    let key = first_row(&rig.handle.latest());
+    let mut key = first_row(&rig.handle.latest());
+    let comments_held = (state == "comments-loading").then(|| rig.hold(Call::IssueComments));
+    if state == "comments-failed" {
+        rig.jira.refuse_next(Call::IssueComments, 503);
+    }
+    if state.starts_with("comments-") {
+        let seeded = if state == "comments-empty" {
+            "CASE-2"
+        } else {
+            "CASE-1"
+        };
+        seeded.clone_into(&mut key);
+    }
     if state == "locked-description" {
         let document = descriptions::document("panel_table_image").unwrap();
         scenarios::with_rich_description(&rig.jira, &key, document);
@@ -1438,6 +1454,9 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("title-") {
         return edit_title(rig, state, key);
+    }
+    if state.starts_with("comments-") {
+        return comments_held;
     }
     if state != "status-saving" {
         return None;
@@ -1528,7 +1547,7 @@ fn window_size(state: &str) -> (f32, f32) {
         "board-picker-narrow" => 640.0,
         _ => 1100.0,
     };
-    let height = if state == "epic-properties-revealed" {
+    let height = if state == "epic-properties-revealed" || state.starts_with("comments-") {
         1000.0
     } else {
         720.0

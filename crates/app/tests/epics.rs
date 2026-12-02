@@ -1030,11 +1030,15 @@ fn assert_the_keys_scroll_the_pane(ui: &mut Ui<'_>, epic: &str, first: &str, las
     for _ in 0..20 {
         ui.press("pagedown");
     }
-    let end = ui.bounds(last).bottom();
+    assert!(
+        ui.bounds(last).bottom() <= main.bottom(),
+        "{last} below {main:?}"
+    );
+    let end = ui.bounds("comments-section").bottom();
     assert!(end <= main.bottom(), "{end} below {main:?}");
     assert!(end >= main.bottom() - gpui::px(20.), "{end} above {main:?}");
     ui.press("up");
-    assert_eq!(ui.bounds(last).bottom(), end + line);
+    assert_eq!(ui.bounds("comments-section").bottom(), end + line);
     assert_eq!(pane_label(ui), opened);
 }
 

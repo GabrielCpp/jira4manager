@@ -112,6 +112,7 @@ fn assert_read_only_pane(ui: &mut Ui<'_>, name: &str) {
         .into_iter()
         .filter(|label| label != strings::OPEN_IN_BROWSER)
         .filter(|label| *label != copy::add_label(strings::DESCRIPTION))
+        .filter(|label| label != copy::ADD_COMMENT_IN_BROWSER)
         .collect();
     assert_eq!(others.len(), 2, "{name}: {others:?}");
     assert_eq!(others[0], strings::CLOSE, "{name}");
@@ -856,9 +857,10 @@ fn viewing_reads_the_issue_once_per_open_and_writes_nothing(cx: &mut TestAppCont
         .collect();
     assert_eq!(ui.rig.requests_of(Call::ReadIssue).len(), 1);
     assert!(
-        calls
-            .iter()
-            .all(|call| matches!(call, Call::ReadIssue | Call::Transitions)),
+        calls.iter().all(|call| matches!(
+            call,
+            Call::ReadIssue | Call::Transitions | Call::IssueComments
+        )),
         "{calls:?}"
     );
 }
