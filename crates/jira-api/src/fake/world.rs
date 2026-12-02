@@ -1027,6 +1027,29 @@ pub struct IssueRec {
     pub comments: Vec<CommentRec>,
 }
 
+impl IssueRec {
+    fn untouched(at: i64) -> Self {
+        Self {
+            id: 0,
+            key: String::new(),
+            project: String::new(),
+            issue_type: String::new(),
+            summary: String::new(),
+            status: String::new(),
+            priority: None,
+            reporter: MANAGER_ID.to_owned(),
+            assignee: None,
+            parent: None,
+            labels: Vec::new(),
+            description: None,
+            created: at,
+            updated: at,
+            extra: BTreeMap::new(),
+            comments: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub id: String,
@@ -1578,15 +1601,7 @@ impl World {
             summary: summary.to_owned(),
             status: status.to_owned(),
             priority: self.priority_for(project, type_name, priority),
-            reporter: MANAGER_ID.to_owned(),
-            assignee: None,
-            parent: None,
-            labels: Vec::new(),
-            description: None,
-            created: at,
-            updated: at,
-            extra: BTreeMap::new(),
-            comments: Vec::new(),
+            ..IssueRec::untouched(at)
         });
         key
     }
@@ -2528,15 +2543,7 @@ impl World {
             summary: summary.to_owned(),
             status: def.profile.initial().to_owned(),
             priority: self.priority_for(&def.key, type_name, DEFAULT_PRIORITY),
-            reporter: MANAGER_ID.to_owned(),
-            assignee: None,
-            parent: None,
-            labels: Vec::new(),
-            description: None,
-            created: at,
-            updated: at,
-            extra: BTreeMap::new(),
-            comments: Vec::new(),
+            ..IssueRec::untouched(at)
         };
         for (name, value) in fields {
             if let Some(label) = label_for(name) {
