@@ -506,7 +506,7 @@ fn projects_the_refresh_banner_keeps_try_again_inside_the_list(cx: &mut TestAppC
         if open {
             ui.open_issue(&key);
         }
-        for width in [861., 1100., 1600.] {
+        for width in [1000., 1100., 1600.] {
             ui.resize(width, 800.);
             let right = if open {
                 ui.bounds("issue-pane").left()

@@ -75,8 +75,8 @@ fn track(id: &str, done: f32, in_progress: f32, selected: bool, cx: &App) -> Div
 
 fn words(id: &str, text: &str, color: Hsla) -> Stateful<Div> {
     note(&format!("{id}-text"), Role::Label, text)
-        .flex_none()
-        .whitespace_nowrap()
+        .min_w_0()
+        .truncate()
         .text_xs()
         .text_color(color)
 }
@@ -100,7 +100,7 @@ pub struct Look {
 impl Look {
     fn column(&self, words: Stateful<Div>) -> Stateful<Div> {
         match self.text_width {
-            Some(width) => words.w(width),
+            Some(width) => words.w(width).flex_none(),
             None => words,
         }
     }

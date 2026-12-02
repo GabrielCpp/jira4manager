@@ -158,7 +158,6 @@ pub struct IssueFacts {
     pub pane: TargetPane,
     pub leads: Option<Vec<Lead>>,
     pub standard: bool,
-    pub labels_hidden: bool,
 }
 
 impl IssueFacts {
@@ -175,7 +174,6 @@ impl IssueFacts {
             .is_none_or(|leads| leads.contains(&lead));
         held && match lead {
             Lead::Epic => self.standard,
-            Lead::Labels => !self.labels_hidden,
             _ => true,
         }
     }
@@ -554,7 +552,6 @@ mod tests {
             pane,
             leads,
             standard: true,
-            labels_hidden: false,
         });
         here
     }
@@ -629,19 +626,17 @@ mod tests {
     }
 
     #[test]
-    fn set_epic_needs_a_standard_type_and_edit_labels_a_layout_that_draws_them() {
+    fn set_epic_needs_a_standard_type() {
         let mut here = issue(TargetPane::Closed, None);
         if let Some(facts) = here.issue.as_mut() {
             facts.standard = false;
         }
         let listed = issue_names(&here);
         assert!(!listed.contains(&"Set epic"));
-        assert_eq!(listed.len(), 4);
-        if let Some(facts) = here.issue.as_mut() {
-            facts.labels_hidden = true;
-        }
-        let listed = issue_names(&here);
-        assert_eq!(listed, ["Change status", "Assign", "Change priority"]);
+        assert_eq!(
+            listed,
+            ["Change status", "Assign", "Change priority", "Edit labels"]
+        );
     }
 
     #[test]

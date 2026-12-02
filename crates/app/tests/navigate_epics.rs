@@ -205,7 +205,7 @@ fn the_list_keeps_its_filter_groups_selection_and_scroll_behind_an_epic(cx: &mut
             open.ui.scroll_top().item_ix,
         );
         assert_eq!(after, before, "{width}");
-        assert_eq!(open.ui.current_projects(), ["CASE"]);
+        assert!(open.ui.label("header-project").ends_with("CASE"), "{width}");
     }
 }
 
@@ -435,13 +435,15 @@ fn above_860_close_shows_with_its_tip_and_no_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn at_860_back_names_the_starting_view_through_the_path(cx: &mut TestAppContext) {
+fn at_720_back_names_the_starting_view_through_the_path(cx: &mut TestAppContext) {
     for (epics_view, label) in [(false, copy::BACK_TO_ISSUES), (true, copy::BACK_TO_EPICS)] {
         let mut open = open(cx);
         let (epic, row) = (open.epic(), open.child_row());
-        open.ui.resize(860., 800.);
-        let origin = if epics_view {
+        if epics_view {
             open.ui.show_epics("CASE");
+        }
+        open.ui.resize(720., 800.);
+        let origin = if epics_view {
             let origin = format!("epic-{epic}");
             open.ui.click(&origin);
             origin
@@ -461,7 +463,7 @@ fn at_860_back_names_the_starting_view_through_the_path(cx: &mut TestAppContext)
             ("issue-pane", "pane-close", "pane-back", "pane-epic"),
             ("epic-pane", "epic-pane-close", "epic-pane-back", ""),
         ] {
-            assert_eq!(drawn(&mut open.ui, pane).size.width, px(860.), "{pane}");
+            assert_eq!(drawn(&mut open.ui, pane).size.width, px(720.), "{pane}");
             let node = open.ui.node(back);
             assert_eq!((node.role, node.label.as_str()), (Role::Button, label));
             none(open.ui.find(close));
@@ -479,24 +481,24 @@ fn at_860_back_names_the_starting_view_through_the_path(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn at_861_close_shows_and_a_row_opened_issues_pane_keeps_its_layout(cx: &mut TestAppContext) {
+fn at_1000_close_shows_and_below_it_a_row_opened_pane_covers_the_list(cx: &mut TestAppContext) {
     let mut open = open(cx);
-    open.ui.resize(861., 800.);
+    open.ui.resize(1000., 800.);
     open.open_epic();
     some(open.ui.find("epic-pane-close"));
     none(open.ui.find("epic-pane-back"));
     some(open.ui.rows());
     open.ui.press("escape");
 
-    open.ui.resize(860., 800.);
+    open.ui.resize(999., 800.);
     let key = open.keys.case.no_epic.clone();
     open.ui.open_issue(&key);
 
-    some(open.ui.find("pane-close"));
-    none(open.ui.find("pane-back"));
+    assert_eq!(open.ui.label("pane-back"), copy::BACK_TO_ISSUES);
+    none(open.ui.find("pane-close"));
     some(open.ui.within("sidebar"));
-    some(open.ui.rows());
-    assert!(drawn(&mut open.ui, "issue-pane").size.width < px(860.));
+    assert!(!open.ui.shown(&format!("issue-{key}")));
+    assert_eq!(drawn(&mut open.ui, "issue-pane").size.width, px(759.));
 }
 
 #[gpui::test]

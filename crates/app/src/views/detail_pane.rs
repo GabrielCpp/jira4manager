@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -11,6 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::views::content_editor::EditorParts;
 use crate::views::description::Reveal;
 use crate::views::inline_input::InlineInput;
+use crate::views::layout::Columns;
 use crate::views::property_controls::PropertyControls;
 use crate::views::{comments, description, issue_properties, send, status_picker};
 use crate::widgets::{
@@ -22,11 +24,53 @@ use crate::{a11y, strings, widgets};
 pub(super) const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
 pub(super) const PROPERTIES_MIN_WIDTH: f32 = 240.;
-pub const PANE_WIDTH: f32 = 660.;
 const CHIP_MIN_WIDTH: f32 = 110.;
 pub(super) const LEADING_SHRINK: f32 = 1000.;
-pub(super) const BORDER_WIDTH: f32 = 1.;
-pub(super) const PANE_MIN_WIDTH: f32 = BORDER_WIDTH + MAIN_MIN_WIDTH + PROPERTIES_MIN_WIDTH;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneFit<'a> {
+    pub back: Option<&'a str>,
+    pub width: Option<f32>,
+    pub columns: Columns,
+}
+
+impl PaneFit<'_> {
+    pub(super) fn size(&self, panel: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        match self.width {
+            Some(width) => panel
+                .w(px(width))
+                .flex_none()
+                .border_l_1()
+                .border_color(cx.theme().border),
+            None => panel.flex_1().min_w_0(),
+        }
+    }
+
+    #[must_use]
+    pub fn stacked(&self) -> bool {
+        self.columns == Columns::Stacked
+    }
+}
+
+pub(super) fn pane_body(
+    main: impl IntoElement,
+    side: Option<Stateful<Div>>,
+    columns: Columns,
+) -> Div {
+    let stacked = columns == Columns::Stacked;
+    let side = side.map(|side| {
+        side.when(stacked, |side| {
+            side.w_full().flex_1().min_h_0().border_l_0().border_t_1()
+        })
+    });
+    h_flex()
+        .flex_1()
+        .min_h_0()
+        .items_start()
+        .when(stacked, gpui::Styled::flex_col)
+        .child(main)
+        .children(side)
+}
 
 pub struct PaneFields<'a> {
     pub title: &'a InlineInput<u64>,
@@ -351,41 +395,39 @@ pub fn render(
     pane: &PaneView,
     fields: &PaneFields<'_>,
     reveal: &Reveal,
-    back: Option<&str>,
+    fit: PaneFit<'_>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("pane");
-    let header = header(pane, back, handle, cx);
+    let header = header(pane, fit.back, handle, cx);
     let main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
     let main = content_blocks(main, pane, fields, reveal, true, handle, cx);
     let main = comments::append(main, pane, reveal, handle, cx);
-    let mut body = h_flex().flex_1().min_h_0().items_start().child(
-        region_of(
-            main.flex_1().min_w(px(MAIN_MIN_WIDTH)).h_full().p_3(),
-            "pane-main",
-            strings::PANE_MAIN,
-            Role::Group,
-        )
+    let stacked = fit.stacked();
+    let main = main
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .when_else(stacked, gpui::Styled::w_full, |main| {
+            main.min_w(px(MAIN_MIN_WIDTH)).h_full()
+        });
+    let main = region_of(main, "pane-main", strings::PANE_MAIN, Role::Group)
         .debug_selector(|| "pane-main".to_owned())
         .overflow_y_scroll()
-        .track_scroll(&reveal.scroll),
-    );
-    body = body.children(properties_column(pane, fields, handle, cx));
+        .track_scroll(&reveal.scroll);
+    let side = properties_column(pane, fields, handle, cx);
+    let body = pane_body(main, side, fit.columns);
     let panel = region(
         "issue-pane",
         &format!("{} {}", strings::ISSUE_PANE, pane.key),
         Role::Complementary,
     )
     .debug_selector(|| "issue-pane".to_owned());
-    let panel = if back.is_some() {
-        panel.flex_1().min_w_0()
-    } else {
-        panel
-            .w(px(PANE_WIDTH))
-            .min_w(px(PANE_MIN_WIDTH))
-            .border_l_1()
-            .border_color(cx.theme().border)
-    };
-    panel.h_full().flex().flex_col().child(header).child(body)
+    fit.size(panel, cx)
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(body)
 }

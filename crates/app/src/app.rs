@@ -1,11 +1,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, WindowOptions};
+use gpui::{App, AppContext as _, Bounds};
 use gpui_component::Root;
 use j4m_core::{Core, Ports};
 
 use crate::opener::Opener;
+use crate::views::layout;
 use crate::views::shell::Shell;
 
 pub fn init(cx: &mut App) {
@@ -23,7 +24,13 @@ pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
         .run(move |cx| {
             init(cx);
             cx.spawn(async move |cx| {
-                let window = cx.open_window(WindowOptions::default(), |window, cx| {
+                let options = cx.update(|cx| {
+                    let area = cx
+                        .primary_display()
+                        .map(|display| display.visible_bounds().size);
+                    layout::window_options(Bounds::centered(None, layout::launch_size(area), cx))
+                });
+                let window = cx.open_window(options, |window, cx| {
                     let shell = cx.new(|cx| Shell::new(handle, opener, window, cx));
                     cx.new(|cx| Root::new(shell, window, cx))
                 });

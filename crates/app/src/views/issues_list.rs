@@ -11,6 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::CountControls;
 use crate::views::issue_groups::{self, Entry as GroupEntry};
+use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{issue_filters, issues_toolbar, send};
@@ -102,7 +103,7 @@ fn render_entry(
     entry: &Entry,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
-    compact: bool,
+    fit: RowFit,
     cx: &App,
 ) -> AnyElement {
     match entry {
@@ -113,7 +114,7 @@ fn render_entry(
             .pb_1()
             .child(banner_line(message, handle, cx))
             .into_any_element(),
-        Entry::Group(entry) => issue_groups::render(entry, handle, press, compact, cx),
+        Entry::Group(entry) => issue_groups::render(entry, handle, press, fit, cx),
         Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
             .pt_1()
             .text_color(cx.theme().muted_foreground)
@@ -127,7 +128,7 @@ pub struct Controls<'a> {
     pub list_focus: &'a FocusHandle,
     pub pills: PillControls<'a>,
     pub list_focused: bool,
-    pub compact_rows: bool,
+    pub row_fit: RowFit,
     pub count: CountControls<'a>,
 }
 
@@ -172,11 +173,11 @@ pub fn render(
             let shown = Rc::new(entries(&issues.state));
             let handle = Rc::clone(handle);
             let press = Rc::clone(controls.pills.label_press);
-            let compact = controls.compact_rows;
+            let fit = controls.row_fit;
             list = list.child(
                 gpui::list(controls.rows.clone(), move |at, _, cx| {
                     let _scope = a11y::enter("issues");
-                    render_entry(&shown[at], &handle, &press, compact, cx)
+                    render_entry(&shown[at], &handle, &press, fit, cx)
                 })
                 .size_full(),
             );

@@ -36,13 +36,13 @@ fn assert_refused(ui: &mut Ui<'_>, error: &str) {
 }
 
 #[gpui::test]
-fn the_top_bar_button_keeps_its_name_and_loses_its_text_at_860(cx: &mut TestAppContext) {
+fn the_top_bar_button_keeps_its_name_and_loses_its_text_below_800(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     let mut ui = epics_of(cx, &fake);
     ui.resize(1200., 800.);
     let wide = ui.bounds(NEW_EPIC).size.width;
 
-    ui.resize(860., 800.);
+    ui.resize(799., 800.);
 
     let narrow = ui.bounds(NEW_EPIC).size.width;
     let button = ui.node(NEW_EPIC);
@@ -54,7 +54,7 @@ fn the_top_bar_button_keeps_its_name_and_loses_its_text_at_860(cx: &mut TestAppC
 
     ui.resize(1200., 800.);
     ui.click("project-CASE-issues");
-    for width in [1200., 860.] {
+    for width in [1200., 799.] {
         ui.resize(width, 800.);
         assert_eq!(ui.label("issues-new-issue"), copy::NEW_ISSUE);
         none(ui.find(NEW_EPIC));
@@ -508,7 +508,7 @@ fn the_new_epic_shows_first_in_its_status_group_as_just_now(cx: &mut TestAppCont
     assert_eq!(ui.label("epics-count"), "6 epics");
     let older = row(&epics.to_do);
     assert_eq!(ui.label(&format!("{older}-age")), "3d");
-    for width in [940., 1200.] {
+    for width in [1140., 1200.] {
         ui.resize(width, 800.);
         for part in ["age", "progress", "summary"] {
             let new = ui.bounds(&format!("{id}-{part}"));

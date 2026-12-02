@@ -339,6 +339,7 @@ fn the_list_scrolls_the_highlighted_row_into_view(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     scenarios::with_open_issues(&fake, "CASE", 102);
     let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.resize(1440., 800.);
     ui.press("j");
     for _ in 0..25 {
         ui.press("j");

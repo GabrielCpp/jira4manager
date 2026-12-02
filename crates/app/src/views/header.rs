@@ -13,13 +13,14 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::detail_pane::LEADING_SHRINK;
+use crate::views::layout::Band;
 use crate::views::sidebar::Chosen;
 use crate::views::{epics_list, issues_toolbar, send};
 use crate::widgets::{button, note, project_dot, quiet_text, region, region_of};
 use crate::{a11y, strings};
 
 pub const MENU_ID: &str = "sidebar-menu";
-const HEIGHT: f32 = 44.;
+pub const HEIGHT: f32 = 44.;
 const GAP: f32 = 10.;
 const FIRST_TO_GIVE_WAY: f32 = LEADING_SHRINK * LEADING_SHRINK;
 const REFRESH_ICON: &str = "icons/refresh-cw.svg";
@@ -167,7 +168,7 @@ pub fn tab_row(
 pub fn render(
     header: Option<&HeaderView>,
     menu: Option<Menu>,
-    narrow: bool,
+    band: Band,
     new_epic: Option<NewEpic>,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -249,5 +250,8 @@ pub fn render(
                 );
         }
     }
-    bar.children(new_epic.and_then(|state| epics_list::top_bar_new_epic(state, narrow, handle)))
+    bar.children(
+        new_epic
+            .and_then(|state| epics_list::top_bar_new_epic(state, band == Band::Narrow, handle)),
+    )
 }

@@ -6,6 +6,8 @@ use j4m_core::snapshot::{
 use crate::a11y;
 use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
 use crate::views::create_fields::focus_id;
+use crate::views::header::MENU_ID;
+use crate::views::layout::Band;
 use crate::views::windowed;
 
 pub const FOCUS_TRIES: u8 = 3;
@@ -14,6 +16,7 @@ const SWAPS: [(&str, &str); 2] = [
     ("epic-pane-close", "epic-pane-back"),
 ];
 const MOVED_BY_WIDTH: [&str; 2] = ["prop-", "status-"];
+const SIDEBAR_PREFIXES: [&str; 4] = ["project-", "projects-retry", "sign-out", "sidebar-"];
 const PANE_PREFIXES: [&str; 9] = [
     "epic-pane",
     "epic-child-",
@@ -170,7 +173,7 @@ fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> boo
 pub struct PaneFocus {
     due: Option<Due>,
     filled: Option<bool>,
-    narrow: Option<bool>,
+    band: Option<Band>,
     held: Option<String>,
 }
 
@@ -211,17 +214,29 @@ impl PaneFocus {
                         row: origin.origin_row.clone(),
                         tries: FOCUS_TRIES,
                     });
+                } else if let Some(row) = self.uncovered_row(before, after) {
+                    self.due = Some(Due::Control(row));
                 }
             }
         }
     }
 
-    pub fn resized(&mut self, filled: Option<bool>, narrow: bool, held: Option<&str>) {
-        let crossed = self.narrow.replace(narrow).is_some_and(|was| was != narrow);
+    pub fn resized(&mut self, filled: Option<bool>, band: Band, held: Option<&str>) {
+        let crossed = self.band.replace(band).is_some_and(|was| was != band);
         let moved = held
             .filter(|held| crossed && MOVED_BY_WIDTH.iter().any(|prefix| held.starts_with(prefix)));
         if let Some(moved) = moved {
             self.due = Some(Due::Control(moved.to_owned()));
+        }
+        let undocked = crossed
+            && band == Band::Narrow
+            && held.is_some_and(|held| {
+                SIDEBAR_PREFIXES
+                    .iter()
+                    .any(|prefix| held.starts_with(prefix))
+            });
+        if undocked {
+            self.due = Some(Due::Control(MENU_ID.to_owned()));
         }
         let before = std::mem::replace(&mut self.filled, filled);
         let (Some(before), Some(filled)) = (before, filled) else {
@@ -237,6 +252,14 @@ impl PaneFocus {
         if let Some(arriving) = arriving {
             self.due = Some(Due::Control(arriving.to_owned()));
         }
+    }
+
+    fn uncovered_row(&self, before: Option<&MainView>, after: &MainView) -> Option<String> {
+        let closed = before
+            .filter(|before| before.view == ViewKind::Issues && after.view == ViewKind::Issues)
+            .and_then(issue_pane)
+            .filter(|_| self.covers_list() && after.pane.is_none())?;
+        Some(format!("issue-{}", closed.key))
     }
 
     #[must_use]

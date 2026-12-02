@@ -421,7 +421,7 @@ impl Btn {
         }
         if let Some(height) = self.height {
             button = button.h(height);
-            if bare {
+            if bare && self.mark.is_some() {
                 button = button.w(height);
             }
         }

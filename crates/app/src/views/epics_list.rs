@@ -10,6 +10,7 @@ use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView, NewEpic
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::issue_groups::{self, Entry as GroupEntry, category_icon};
+use crate::views::layout::RowFit;
 use crate::views::list_states::{
     self, Failure, centered, glyph, loading, placeholders, retry_button,
 };
@@ -25,11 +26,14 @@ const AGE_WIDTH: f32 = 58.;
 const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
 const DIMMED_GRAPHIC: f32 = 0.6;
 
+const SHORT_BAR_WIDTH: f32 = 90.;
+const STATUS_MAX: f32 = 110.;
+const SUMMARY_FLOOR: f32 = 60.;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Density {
-    Full,
-    Compact,
-    Narrow,
+struct RowLook {
+    fit: RowFit,
+    narrow: bool,
 }
 
 #[derive(Clone)]
@@ -116,7 +120,7 @@ fn done_line(done: &DoneLine, handle: &Rc<CoreHandle>, cx: &App) -> Option<AnyEl
     }
 }
 
-fn render_entry(entry: &Entry, density: Density, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+fn render_entry(entry: &Entry, look: RowLook, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
     match entry {
         Entry::Cap => note("epics-cap-notice", Role::Status, copy::EPICS_CAP_NOTICE)
             .pb_1()
@@ -125,7 +129,7 @@ fn render_entry(entry: &Entry, density: Density, handle: &Rc<CoreHandle>, cx: &A
             GroupEntry::Header { head, spaced } => {
                 issue_groups::spaced_header(head, *spaced, handle, cx)
             }
-            GroupEntry::Row(item) => render_row(item, density, handle, cx).into_any_element(),
+            GroupEntry::Row(item) => render_row(item, look, handle, cx).into_any_element(),
         },
         Entry::Done(done) => {
             done_line(done, handle, cx).unwrap_or_else(|| div().into_any_element())
@@ -146,10 +150,11 @@ fn key_cell(item: &EpicRowView, id: &str, quiet: Hsla) -> Div {
 
 fn render_row(
     item: &EpicRowView,
-    density: Density,
+    look: RowLook,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
+    let RowLook { fit, narrow } = look;
     let quiet = quiet_text(item.selected, cx);
     let id = row_id(&item.key);
     let label = format!("{} {} {}", item.key, item.summary, item.status);
@@ -157,8 +162,8 @@ fn render_row(
     let icon = category_icon(&format!("{id}-icon"), item.category, cx)
         .when(item.dimmed, |icon| icon.opacity(DIMMED_GRAPHIC));
     let status = note(&format!("{id}-status"), Role::Label, &item.status)
-        .w(px(110.))
-        .flex_none()
+        .max_w(px(STATUS_MAX))
+        .when_else(fit.core(), gpui::Styled::min_w_0, gpui::Styled::flex_none)
         .truncate()
         .text_color(quiet);
     let summary = div()
@@ -167,67 +172,64 @@ fn render_row(
             move || selector
         })
         .flex_1()
-        .min_w_0()
+        .min_w(px(SUMMARY_FLOOR))
         .truncate()
         .child(item.summary.clone())
         .when(item.dimmed, |summary| summary.text_color(quiet));
-    let progress = div()
-        .flex_none()
-        .min_w(px(match density {
-            Density::Full => FULL_PROGRESS_WIDTH,
-            Density::Compact => 160.,
-            Density::Narrow => 90.,
-        }))
-        .child(progress_bar::render(
-            &id,
-            &item.progress,
-            &Look {
-                selected: item.selected,
-                counted_text: density != Density::Narrow,
-                text: quiet,
-                text_width: (density != Density::Narrow).then_some(px(COUNT_WIDTH)),
-            },
+    let progress = fit.bar.then(|| {
+        let width = if fit.percentage {
+            FULL_PROGRESS_WIDTH
+        } else {
+            SHORT_BAR_WIDTH
+        };
+        div()
+            .w(px(width))
+            .flex_none()
+            .overflow_hidden()
+            .child(progress_bar::render(
+                &id,
+                &item.progress,
+                &Look {
+                    selected: item.selected,
+                    counted_text: fit.percentage,
+                    text: quiet,
+                    text_width: fit.percentage.then_some(px(COUNT_WIDTH)),
+                },
+                cx,
+            ))
+    });
+    let assignee = div().flex_none().child(
+        avatar(
+            &format!("{id}-assignee"),
+            item.assignee.as_deref(),
+            copy::UNASSIGNED,
             cx,
-        ));
-    let assignee = avatar(
-        &format!("{id}-assignee"),
-        item.assignee.as_deref(),
-        copy::UNASSIGNED,
-        cx,
-    )
-    .when(item.dimmed, |assignee| assignee.opacity(DIMMED_GRAPHIC));
-    let age = note(&format!("{id}-age"), Role::Label, &item.age)
-        .w(px(AGE_WIDTH))
-        .flex_none()
-        .text_color(quiet)
-        .text_xs();
+        )
+        .when(item.dimmed, |assignee| assignee.opacity(DIMMED_GRAPHIC)),
+    );
+    let age = fit.time.then(|| {
+        note(&format!("{id}-age"), Role::Label, &item.age)
+            .w(px(AGE_WIDTH))
+            .flex_none()
+            .text_color(quiet)
+            .text_xs()
+    });
     let saving = item.saving.then(|| saving_mark(&id, quiet).flex_none());
-    let line = || h_flex().gap_3().items_center();
-    let body = match density {
-        Density::Full => v_flex().child(
-            line()
-                .child(key)
-                .child(icon)
-                .child(status)
-                .child(summary)
-                .child(progress)
-                .child(assignee)
-                .child(age)
-                .children(saving),
-        ),
-        Density::Compact | Density::Narrow => v_flex()
-            .gap_1()
-            .child(
-                line()
-                    .child(key)
-                    .child(icon)
-                    .child(status.flex_1())
-                    .child(assignee)
-                    .child(age)
-                    .children(saving),
-            )
-            .child(line().child(summary).child(progress)),
+    let line = if fit.core() {
+        h_flex().gap_2()
+    } else {
+        h_flex().gap_3()
     };
+    let body = line
+        .items_center()
+        .child(key)
+        .child(icon)
+        .child(status)
+        .child(summary)
+        .children(progress)
+        .child(assignee)
+        .children(age)
+        .children(saving);
     row(&id, &label)
         .selected(item.selected)
         .on_click(send(
@@ -236,11 +238,7 @@ fn render_row(
                 key: item.key.clone(),
             },
         ))
-        .when_else(
-            density == Density::Narrow,
-            gpui::Styled::pl_3,
-            gpui::Styled::pl_8,
-        )
+        .when_else(narrow || fit.core(), gpui::Styled::pl_3, gpui::Styled::pl_8)
         .pr_2()
         .py_1()
         .child(body)
@@ -304,12 +302,7 @@ pub fn top_bar_new_epic(state: NewEpic, narrow: bool, handle: &Rc<CoreHandle>) -
     })
 }
 
-fn toolbar(
-    epics: &EpicsView,
-    density: Density,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> impl IntoElement {
+fn toolbar(epics: &EpicsView, narrow: bool, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let mut bar =
         h_flex()
             .flex_wrap()
@@ -321,7 +314,7 @@ fn toolbar(
                 handle,
             ));
     if let Some(count) = &epics.count
-        && density != Density::Narrow
+        && !narrow
     {
         bar = bar.child(
             note("epics-count", Role::Status, count)
@@ -337,7 +330,8 @@ pub struct Controls<'a> {
     pub rows: &'a ListState,
     pub list_focus: &'a FocusHandle,
     pub list_focused: bool,
-    pub density: Density,
+    pub row_fit: RowFit,
+    pub narrow: bool,
 }
 
 pub fn render(
@@ -347,7 +341,7 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("epics");
-    let toolbar = toolbar(epics, controls.density, handle, cx);
+    let toolbar = toolbar(epics, controls.narrow, handle, cx);
     let list_focus = controls.list_focus.clone().tab_index(0).tab_stop(true);
     let windowed = matches!(epics.content, EpicsContent::Groups { .. });
     let mut list = select("epic-list", strings::EPIC_LIST)
@@ -407,11 +401,14 @@ pub fn render(
             progress_failed = progress_failure.as_deref();
             let shown = Rc::new(entries(&epics.content));
             let handle = Rc::clone(handle);
-            let density = controls.density;
+            let look = RowLook {
+                fit: controls.row_fit,
+                narrow: controls.narrow,
+            };
             list = list.child(
                 gpui::list(controls.rows.clone(), move |at, _, cx| {
                     let _scope = a11y::enter("epics");
-                    render_entry(&shown[at], density, &handle, cx)
+                    render_entry(&shown[at], look, &handle, cx)
                 })
                 .size_full(),
             );

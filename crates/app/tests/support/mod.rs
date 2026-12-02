@@ -40,6 +40,7 @@ pub const REDRAW_BUDGET: Duration = if cfg!(debug_assertions) {
 pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
 pub const TOKEN: &str = TEST_TOKEN;
+pub const ROW_LINE: f32 = 36.;
 
 #[derive(Default)]
 pub struct RecordingOpener {
@@ -270,6 +271,10 @@ impl Rig {
 
     pub fn requests_of(&self, call: Call) -> Vec<Recorded> {
         requests_of(&self.jira, call)
+    }
+
+    pub fn request_total(&self) -> usize {
+        self.jira.requests().len()
     }
 
     pub fn hold(&self, call: Call) -> Held {
@@ -693,6 +698,50 @@ impl Ui<'_> {
         let at = gpui::point(bounds.right() - gpui::px(6.), bounds.top() + gpui::px(6.));
         self.cx.simulate_click(at, gpui::Modifiers::none());
         self.settle();
+    }
+
+    pub fn assert_inside(&mut self, id: &str, outer: &str) {
+        let (inner, around) = (self.bounds(id), self.bounds(outer));
+        assert!(
+            inner.left() >= around.left()
+                && inner.right() <= around.right()
+                && inner.top() >= around.top()
+                && inner.bottom() <= around.bottom(),
+            "{id} {inner:?} outside {outer} {around:?}"
+        );
+    }
+
+    pub fn assert_one_line(&mut self, id: &str, max_height: f32) {
+        let height = self.bounds(id).size.height;
+        assert!(
+            height <= gpui::px(max_height),
+            "{id} is {height:?} tall, more than one line of {max_height}"
+        );
+    }
+
+    pub fn assert_fits(&mut self, state: &str, width: f32) {
+        let ids: Vec<(String, Role)> = self
+            .nodes()
+            .into_iter()
+            .map(|node| (node.id, node.role))
+            .collect();
+        let mut checked = 0;
+        for (id, role) in ids {
+            if !self.shown(&id) {
+                continue;
+            }
+            checked += 1;
+            let drawn = self.bounds(&id);
+            assert!(
+                drawn.left() >= gpui::px(0.) && drawn.right() <= gpui::px(width),
+                "{state}: {id} at {drawn:?} leaves the {width} px window"
+            );
+            let row = id.starts_with("issue-") || id.starts_with("epic-");
+            if role == Role::ListItem && row {
+                self.assert_one_line(&id, ROW_LINE);
+            }
+        }
+        assert!(checked > 10, "{state}: only {checked} elements drawn");
     }
 
     pub fn shown(&mut self, id: &str) -> bool {

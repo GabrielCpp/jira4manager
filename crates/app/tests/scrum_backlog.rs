@@ -334,7 +334,7 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     ui.resize(1600., 800.);
     let whole = ui.bounds("board-line-sprint").size.width;
     let tabs = ["board-tab-board", "board-tab-backlog"].map(|id| ui.bounds(id).size.width);
-    ui.resize(1100., 800.);
+    ui.resize(1400., 800.);
     let row = row_of(&mix.keys[1]);
     let bar = ui.bounds("board-filters").top();
     let before = below_the_bar(&mut ui, &row);

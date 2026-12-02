@@ -33,9 +33,9 @@ use j4m_app::widgets::{
     success_text,
 };
 use j4m_core::snapshot::{
-    BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
-    MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody, PickerView, Screen, SectionKey,
-    Tab, ViewKind,
+    BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, FilterBarView, IssuesState, Lead,
+    ListView, MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody, PickerView, Pill,
+    Screen, SectionKey, Tab, ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 171] = [
+const STATES: [&str; 182] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -219,6 +219,17 @@ const STATES: [&str; 171] = [
     "goto-not-found",
     "goto-failed",
     "goto-lookup-beside",
+    "issues-720",
+    "issues-1440",
+    "issue-pane-720",
+    "issue-pane-1440",
+    "epics-720",
+    "epics-1440",
+    "epic-pane-720",
+    "epic-pane-1440",
+    "sidebar-shown-720",
+    "create-dialog-720",
+    "issues-640x480",
 ];
 const GOTO_UNKNOWN_KEY: &str = "CASE-999999";
 const GOTO_BESIDE_KEY: &str = "CASE-777777";
@@ -274,6 +285,41 @@ fn first_row(snapshot: &Snapshot) -> String {
     match &main.issues.as_ref().unwrap().state {
         IssuesState::Groups { groups, .. } => groups[0].rows[0].key.clone(),
         other => panic!("expected groups, got {other:?}"),
+    }
+}
+
+fn filter_bar(snapshot: &Snapshot) -> FilterBarView {
+    let Screen::Main(main) = &snapshot.screen else {
+        panic!("expected the main screen");
+    };
+    main.issues.as_ref().unwrap().toolbar.filters.clone()
+}
+
+fn tick_every_pill(rig: &support::Rig) {
+    let id = chip_id(&rig.handle.latest(), "Bug");
+    rig.handle.send(Intent::ChooseType { id });
+    rig.quiet();
+    let pills: Vec<Pill> = filter_bar(&rig.handle.latest())
+        .pills
+        .iter()
+        .map(|view| view.pill)
+        .collect();
+    for pill in pills {
+        rig.handle.send(Intent::TogglePill { pill });
+        rig.quiet();
+        let token = filter_bar(&rig.handle.latest())
+            .pills
+            .into_iter()
+            .find(|view| view.pill == pill)
+            .and_then(|view| view.list)
+            .and_then(|list| list.values.into_iter().max_by_key(|value| value.count))
+            .map(|value| value.token);
+        if let Some(token) = token {
+            rig.handle.send(Intent::ToggleValue { pill, token });
+            rig.quiet();
+        }
+        rig.handle.send(Intent::ClosePill);
+        rig.quiet();
     }
 }
 
@@ -1035,7 +1081,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
         "epic-children"
         | "epic-children-loading"
         | "epic-children-failed"
-        | "epic-children-new-child" => "Intake form v3",
+        | "epic-children-new-child"
+        | "epic-pane-720"
+        | "epic-pane-1440" => "Intake form v3",
         "epic-no-children" => "Attachments",
         "epic-children-capped" => "Bulk migration",
         _ => return loading,
@@ -1078,6 +1126,9 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
     }
     if state == "epics-toolbar-new-epic" {
         return Some("epics-new-epic".to_owned());
+    }
+    if state == "sidebar-shown-720" {
+        return Some("sidebar-menu".to_owned());
     }
     if state == "epic-children-new-child" {
         return Some("epic-new-child".to_owned());
@@ -1534,6 +1585,18 @@ fn shows_epics(state: &str) -> bool {
         || removes(state)
 }
 
+fn shows_the_list(rig: &support::Rig, state: &str) -> bool {
+    if matches!(state, "issues-720" | "issues-640x480") {
+        tick_every_pill(rig);
+        return true;
+    }
+    NAV_STATES.contains(&state)
+        || matches!(
+            state,
+            "issues-empty" | "issues-failed" | "list-focused" | "issues-1440" | "sidebar-shown-720"
+        )
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -1563,9 +1626,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         filter_view(rig, state);
         return held.or_else(|| move_a_row(rig, state));
     }
-    if NAV_STATES.contains(&state)
-        || matches!(state, "issues-empty" | "issues-failed" | "list-focused")
-    {
+    if shows_the_list(rig, state) {
         return None;
     }
     if state.starts_with("filter-") {
@@ -1708,6 +1769,18 @@ fn show_summary(
 }
 
 fn window_size(state: &str) -> (f32, f32) {
+    if state == "issues-640x480" {
+        return (640.0, 480.0);
+    }
+    if state.ends_with("-720") {
+        return (720.0, 800.0);
+    }
+    if state.ends_with("-1440") {
+        return (1440.0, 800.0);
+    }
+    if state.starts_with("epic-children") || state == "epic-no-children" {
+        return (1440.0, 720.0);
+    }
     let width = match state {
         "pane-narrow-back" => 700.0,
         "epics-toolbar-new-epic" | "epic-narrow-controls" => 860.0,
@@ -1807,6 +1880,9 @@ fn capture_then<T>(
     if let Some(target) = focus_target(state, keys.as_ref()) {
         tab_to(&mut cx, window.into(), &target);
     }
+    if state == "sidebar-shown-720" {
+        show_sidebar(&mut cx, window.into());
+    }
     let top = (state == "epic-dialog-browser").then(|| {
         draw(&mut cx, window.into());
         let top = draw(&mut cx, window.into());
@@ -1831,6 +1907,17 @@ fn capture_then<T>(
     let after = then(&mut cx, window.into());
     drop(held);
     (image, after)
+}
+
+fn show_sidebar(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    let toggle = j4m_app::a11y::query::find(window.window_id(), "sidebar-menu")
+        .and_then(|node| node.handler)
+        .unwrap();
+    cx.update_window(window, |_, window, app| toggle(window, app))
+        .unwrap();
+    draw(cx, window);
+    draw(cx, window);
+    assert!(j4m_app::a11y::query::find(window.window_id(), "project-CASE").is_some());
 }
 
 fn below_the_toolbar(image: &RgbaImage) -> RgbaImage {
@@ -2058,6 +2145,34 @@ fn screens_are_written_in_both_themes() {
             .find(|(t, s, _)| s == state && t != theme)
             .unwrap();
         assert_ne!(pixel, &other.2, "{state} looks the same in both themes");
+    }
+}
+
+#[test]
+fn the_narrow_renders_keep_every_control_inside_the_window() {
+    let narrow = STATES
+        .into_iter()
+        .filter(|state| state.ends_with("-720") || *state == "issues-640x480");
+    for state in narrow {
+        let dispatcher = TestDispatcher::new(0);
+        let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
+        let fake = FakeJira::mockup_world();
+        if shows_epics(state) {
+            epic_world(&fake, state);
+        }
+        let rig = Setup::new().jira(&fake).start();
+        let mut ui = rig.open(&mut cx);
+        let (width, height) = window_size(state);
+        ui.resize(width, height);
+        let held = reach(&ui.rig, state);
+        ui.settle();
+        ui.settle();
+        if state == "sidebar-shown-720" {
+            ui.click("sidebar-menu");
+        }
+        ui.assert_fits(state, width);
+        drop(held);
+        cx.quit();
     }
 }
 

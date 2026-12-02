@@ -6,32 +6,26 @@ use gpui::{
     Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{
-    ChildrenView, EpicParts, ListView, PaneBody, PaneView, PickerView, PropertiesView,
-};
+use j4m_core::snapshot::{ChildrenView, EpicParts, ListView, PaneBody, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::attach_picker::{ADD_ID, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::child_row::{ChildRow, HEADING_ID};
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
-    BORDER_WIDTH, MAIN_MIN_WIDTH, PANE_MIN_WIDTH, PANE_WIDTH, PROPERTIES_MIN_WIDTH, PaneFields,
-    browser_button, closing, content_blocks, header_crumb, properties_column, title_block,
+    MAIN_MIN_WIDTH, PaneFields, PaneFit, browser_button, closing, content_blocks, header_crumb,
+    pane_body, properties_column, title_block,
 };
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{
-    PLUS_ICON, comments, issue_properties, option_list, progress_bar, send, status_picker,
-};
+use crate::views::{PLUS_ICON, comments, option_list, progress_bar, send};
 use crate::widgets::{
     Btn, Row, button, danger_text, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
 use crate::{a11y, strings};
 
-const CONTROL_MIN_WIDTH: f32 = 180.;
 const NEW_CHILD_ID: &str = "epic-new-child";
 const PICKER_MAX_WIDTH: f32 = 480.;
-const STACKED_MIN_WIDTH: f32 = PROPERTIES_MIN_WIDTH + BORDER_WIDTH;
 
 pub struct Controls<'a> {
     pub focus: &'a FocusHandle,
@@ -40,16 +34,8 @@ pub struct Controls<'a> {
     pub main_focused: bool,
     pub reveal: &'a Reveal,
     pub attach: &'a AttachControls,
-    pub back: Option<&'a str>,
-    pub columns: Columns,
+    pub fit: PaneFit<'a>,
     pub held: Option<&'a str>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Columns {
-    Beside,
-    Stacked,
-    Hidden,
 }
 
 fn tracked(
@@ -96,48 +82,6 @@ fn children_title(holder: &FocusHandle) -> Row {
         .press_focuses(holder)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(copy::CHILD_ISSUES)
-}
-
-fn narrow_controls(
-    key: &str,
-    picker: &PickerView,
-    view: &PropertiesView,
-    fields: &PaneFields<'_>,
-    reveal: &Reveal,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
-) -> Stateful<Div> {
-    let _scope = a11y::enter("epic-controls");
-    let control = |field: &str| {
-        view.rows.iter().find(|row| row.id == field).map(|row| {
-            let drawn_in = (fields.properties, reveal);
-            issue_properties::row_with_list(row, view, key, drawn_in, handle, cx)
-        })
-    };
-    let cell = || v_flex().flex_1().min_w(px(CONTROL_MIN_WIDTH)).gap_2();
-    let status = cell()
-        .children(control("status"))
-        .child(status_picker::render(
-            key,
-            picker,
-            &fields.properties.status_focus,
-            reveal,
-            handle,
-            cx,
-        ));
-    let others = ["assignee", "priority"]
-        .into_iter()
-        .filter_map(control)
-        .map(|row| cell().child(row));
-    region("epic-controls", strings::PROPERTIES, Role::Group)
-        .debug_selector(|| "epic-controls".to_owned())
-        .flex()
-        .flex_wrap()
-        .items_start()
-        .gap_3()
-        .text_sm()
-        .child(status)
-        .children(others)
 }
 
 fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
@@ -300,20 +244,10 @@ fn main_column(
 ) -> Div {
     let reveal = controls.reveal;
     let mut main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
-    let hidden = controls.columns == Columns::Hidden;
-    if hidden
-        && let PaneBody::Shown {
-            picker, properties, ..
-        } = &pane.body
-    {
-        main = main.child(narrow_controls(
-            &pane.key, picker, properties, fields, reveal, handle, cx,
-        ));
-    }
     if pane.body == PaneBody::Loading {
         main = main.child(loading("epic-loading", strings::LOADING_EPIC, cx));
     }
-    main = content_blocks(main, pane, fields, reveal, !hidden, handle, cx);
+    main = content_blocks(main, pane, fields, reveal, true, handle, cx);
     let main = main.children(
         parts
             .children
@@ -332,10 +266,10 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("epic-pane");
-    let hidden = controls.columns == Columns::Hidden;
-    let stacked = controls.columns == Columns::Stacked;
-    let squeezed = controls.back.is_none() && controls.columns != Columns::Beside;
-    let header = header(pane, controls.back, handle, cx).when(squeezed, gpui::Styled::flex_wrap);
+    let fit = controls.fit;
+    let stacked = fit.stacked();
+    let squeezed = fit.back.is_none() && stacked;
+    let header = header(pane, fit.back, handle, cx).when(squeezed, gpui::Styled::flex_wrap);
     let main = main_column(pane, parts, fields, controls, handle, cx);
     let focus = controls.focus.clone().tab_stop(false);
     let stored = focus.clone();
@@ -369,51 +303,23 @@ pub fn render(
             .right_0()
             .bottom_0()
     });
-    let side = (!hidden)
-        .then(|| properties_column(pane, fields, handle, cx))
-        .flatten()
-        .map(|side| {
-            side.when(stacked, |side| {
-                side.w_full().flex_1().min_h_0().border_l_0().border_t_1()
-            })
-        });
-    let min_width = if squeezed {
-        STACKED_MIN_WIDTH
-    } else {
-        PANE_MIN_WIDTH
-    };
-    let panel = if controls.back.is_some() {
-        panel.flex_1().min_w_0()
-    } else {
-        panel
-            .w(px(PANE_WIDTH))
-            .min_w(px(min_width))
-            .border_l_1()
-            .border_color(cx.theme().border)
-    };
+    let side = properties_column(pane, fields, handle, cx);
     let main = v_flex()
         .relative()
         .flex_1()
-        .when(!hidden, |column| column.min_w(px(MAIN_MIN_WIDTH)))
-        .when(hidden, gpui::Styled::min_w_0)
+        .when_else(stacked, gpui::Styled::w_full, |column| {
+            column.min_w(px(MAIN_MIN_WIDTH))
+        })
         .h_full()
         .min_h_0()
         .child(main)
         .children(main_ring);
-    panel
+    fit.size(panel, cx)
         .h_full()
         .min_h_0()
         .flex()
         .flex_col()
         .child(header)
-        .child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_start()
-                .when(stacked, gpui::Styled::flex_col)
-                .child(main.when(stacked, gpui::Styled::w_full))
-                .children(side),
-        )
+        .child(pane_body(main, side, fit.columns))
         .children(controls.focused.then(|| focus_ring(ring_color(cx))))
 }

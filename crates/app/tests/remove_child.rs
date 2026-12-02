@@ -30,7 +30,7 @@ fn open_pair(cx: &mut TestAppContext) -> (FakeJira, RemovalProject, Ui<'_>) {
 fn open_full(cx: &mut TestAppContext) -> (FakeJira, RemovalProject, Ui<'_>) {
     let (fake, records) = removal_world();
     let mut ui = open_epic(cx, &fake, &records.full);
-    ui.resize(1280., 800.);
+    ui.resize(1720., 800.);
     (fake, records, ui)
 }
 
@@ -126,13 +126,13 @@ fn the_action_draws_on_hover_and_focus_and_always_when_narrow(cx: &mut TestAppCo
     ui.press("tab");
     assert!(!drawn(&mut ui, &first));
 
-    for width in [860., 700.] {
+    for width in [999., 700.] {
         ui.resize(width, 800.);
         for key in &records.full_children {
             assert!(drawn(&mut ui, key), "{width} {key}");
         }
     }
-    ui.resize(861., 800.);
+    ui.resize(1000., 800.);
     ui.leave();
     ui.click("project-CASE-epics");
     assert!(!drawn(&mut ui, &second));

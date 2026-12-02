@@ -1016,78 +1016,62 @@ fn the_pane_and_the_row_show_the_value_jira_kept_and_updated_just_now(cx: &mut T
 fn narrow(cx: &mut TestAppContext) -> (FakeJira, EpicEditProject, Ui<'_>) {
     let (fake, epics) = edit_world();
     let mut ui = editing(cx, &fake, &epics.full);
-    ui.resize(860., 800.);
+    ui.resize(720., 800.);
     (fake, epics, ui)
 }
 
 #[gpui::test]
-fn the_narrow_pane_keeps_three_controls_under_the_title(cx: &mut TestAppContext) {
+fn the_covering_pane_keeps_every_property_beside_or_under_its_content(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = narrow(cx);
 
-    none(ui.find("properties"));
-    none(ui.find("pane-key-hints"));
     none(ui.find("epics"));
+    none(ui.find("epic-controls"));
     assert_eq!(ui.label("epic-pane"), epic_label(&epics.full));
-    let inside: Vec<String> = ui
-        .within("epic-controls")
-        .into_iter()
-        .map(|node| node.id)
-        .collect();
-    for id in ["status-options", "prop-assignee", "prop-priority"] {
-        assert!(inside.iter().any(|found| found == id), "{id}: {inside:?}");
+    assert_eq!(ui.label("epic-pane-back"), "Back to epics");
+    for id in [
+        "properties",
+        "prop-status",
+        "prop-assignee",
+        "prop-priority",
+        "prop-labels",
+    ] {
+        assert!(ui.has(id), "{id}");
     }
-    none(ui.find("prop-labels"));
-    let title = ui.bounds("pane-title");
-    let controls = ui.bounds("epic-controls");
-    let description = ui.bounds(DESCRIPTION);
-    assert!(title.bottom() <= controls.top());
-    assert!(controls.bottom() <= description.top());
-    let status = ui.bounds("prop-status");
-    for id in ["prop-assignee", "prop-priority"] {
-        let other = ui.bounds(id);
-        assert_eq!(other.top(), status.top(), "{id} is on another line");
-        assert!(other.left() > status.left(), "{id}");
-    }
-    assert!(ui.bounds("prop-assignee").left() < ui.bounds("prop-priority").left());
+    let (main, properties) = (ui.bounds("epic-pane-main"), ui.bounds("pane-properties"));
+    assert!(properties.left() >= main.right());
     ui.assert_unique_ids();
 
-    ui.resize(861., 800.);
-    assert!(ui.has("properties"));
-    none(ui.find("epic-controls"));
+    ui.resize(800., 800.);
+
+    let (main, properties) = (ui.bounds("epic-pane-main"), ui.bounds("pane-properties"));
+    assert!(properties.top() >= main.bottom());
+    for id in [
+        "prop-status",
+        "prop-assignee",
+        "prop-priority",
+        "prop-labels",
+    ] {
+        assert!(ui.has(id), "{id}");
+    }
+    ui.assert_unique_ids();
 }
 
 #[gpui::test]
-fn the_narrow_pane_opens_its_controls_by_key_and_ignores_l(cx: &mut TestAppContext) {
-    let (fake, epics, mut ui) = narrow(cx);
+fn the_covering_pane_opens_each_control_by_key_labels_included(cx: &mut TestAppContext) {
+    let (_, epics, mut ui) = narrow(cx);
 
     ui.press("s");
     focus_is(&mut ui, "status-options");
 
-    for (key, field) in [("a", "assignee"), ("p", "priority")] {
+    for (key, field) in [("a", "assignee"), ("p", "priority"), ("l", "labels")] {
         ui.press(key);
 
         focus_is(&mut ui, LIST_SEARCH);
-        support::some(list_rows(&mut ui));
-        assert!(
-            ui.within("epic-controls")
-                .iter()
-                .any(|node| node.id == LIST_SEARCH),
-            "{key}"
-        );
         ui.press("escape");
         assert!(!ui.has(LIST_SEARCH), "{key}");
         focus_is(&mut ui, &value_button(field));
         assert_eq!(ui.label("epic-pane"), epic_label(&epics.full), "{key}");
     }
-    let sent = fake.requests().len();
-    let focus = ui.focused_id();
-
-    ui.press("l");
-
-    assert!(!ui.has(LIST_SEARCH));
-    none(list_rows(&mut ui));
-    assert_eq!(ui.focused_id(), focus);
-    assert_eq!(fake.requests().len(), sent);
 }
 
 fn assert_inside_the_window(ui: &mut Ui<'_>, ids: &[&str], width: f32) {
@@ -1102,34 +1086,35 @@ fn assert_inside_the_window(ui: &mut Ui<'_>, ids: &[&str], width: f32) {
 }
 
 #[gpui::test]
-fn the_pane_beside_the_list_ends_inside_a_window_just_above_the_narrow_width(
-    cx: &mut TestAppContext,
-) {
+fn the_pane_stacks_its_properties_only_when_it_is_narrower_than_620(cx: &mut TestAppContext) {
     let (fake, epics) = edit_world();
     let mut ui = editing(cx, &fake, &epics.full);
 
-    for width in [861., 940., 1040., 1041.] {
+    for (width, stacked) in [
+        (800., true),
+        (859., true),
+        (860., false),
+        (999., false),
+        (1000., true),
+        (1219., true),
+        (1220., false),
+    ] {
         ui.resize(width, 800.);
 
+        let close = if width < 1000. {
+            "epic-pane-back"
+        } else {
+            "epic-pane-close"
+        };
         assert_inside_the_window(
             &mut ui,
-            &[
-                "epic-pane",
-                "pane-properties",
-                "epic-pane-close",
-                "prop-priority",
-            ],
+            &["epic-pane", "pane-properties", close, "prop-priority"],
             width,
         );
-        assert!(ui.bounds("prop-priority").bottom() <= gpui::px(800.));
         let (main, properties) = (ui.bounds("epic-pane-main"), ui.bounds("pane-properties"));
-        let stacked = properties.top() >= main.bottom();
+        let under = properties.top() >= main.bottom();
         let beside = properties.left() >= main.right();
-        assert_eq!(
-            (stacked, beside),
-            (width < 1041., width >= 1041.),
-            "{width}"
-        );
+        assert_eq!((under, beside), (stacked, !stacked), "{width}");
     }
 }
 
@@ -1185,31 +1170,30 @@ fn widening_a_scrolled_pane_never_moves_the_main_column_for_a_column_control(
 }
 
 #[gpui::test]
-fn crossing_the_narrow_width_keeps_the_focused_control(cx: &mut TestAppContext) {
+fn crossing_a_breakpoint_keeps_the_focused_control(cx: &mut TestAppContext) {
     let (fake, epics) = edit_world();
     let mut ui = editing(cx, &fake, &epics.full);
 
-    for id in ["prop-priority-value", "prop-assignee-value"] {
+    for id in [
+        "prop-priority-value",
+        "prop-assignee-value",
+        "prop-labels-value",
+    ] {
         ui.resize(1280., 800.);
         ui.tab_to(id);
 
-        for width in [860., 861.] {
+        for width in [999., 1000., 799., 800., 1280.] {
             ui.resize(width, 800.);
 
             focus_is(&mut ui, id);
         }
     }
     ui.press("s");
-    for width in [860., 861.] {
+    for width in [999., 1000., 799.] {
         ui.resize(width, 800.);
 
         focus_is(&mut ui, "status-options");
     }
-    ui.tab_to("prop-labels-value");
-
-    ui.resize(860., 800.);
-
-    focus_is(&mut ui, "epic-pane");
 }
 
 #[gpui::test]

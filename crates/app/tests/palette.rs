@@ -749,7 +749,7 @@ fn palette_a_pane_that_failed_to_read_lists_none_but_names_its_issue(cx: &mut Te
 }
 
 #[gpui::test]
-fn palette_set_epic_is_absent_for_an_epic_and_edit_labels_in_the_narrow_epics_layout(
+fn palette_set_epic_is_absent_for_an_epic_and_edit_labels_kept_at_every_width(
     cx: &mut TestAppContext,
 ) {
     let (fake, epics) = edit_world();
@@ -760,8 +760,8 @@ fn palette_set_epic_is_absent_for_an_epic_and_edit_labels_in_the_narrow_epics_la
         assert!(wide.contains(&kept.to_owned()), "{kept}");
     }
 
-    ui.resize(860., 800.);
+    ui.resize(720., 800.);
     let narrow = issue_offers(&mut ui);
-    assert!(!narrow.contains(&"edit-labels".to_owned()), "{narrow:?}");
+    assert!(narrow.contains(&"edit-labels".to_owned()), "{narrow:?}");
     assert!(narrow.contains(&"assign".to_owned()));
 }

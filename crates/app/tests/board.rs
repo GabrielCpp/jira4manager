@@ -24,7 +24,7 @@ mod support;
 
 const CASE1_LINE: &str = "Jira board CASE1 board \u{b7} Kanban";
 const CASE1_URL: &str = "https://acme-labs.atlassian.net/browse/CASE1";
-const NARROW: f32 = 860.;
+const NARROW: f32 = 720.;
 
 struct Chips {
     fake: FakeJira,
@@ -557,7 +557,7 @@ fn enter_on_a_focused_chip_opens_the_epic_and_escape_returns_focus_to_it(cx: &mu
 }
 
 #[gpui::test]
-fn at_860_px_a_chips_pane_covers_the_window_with_back_to_board(cx: &mut TestAppContext) {
+fn at_720_px_a_chips_pane_covers_the_window_with_back_to_board(cx: &mut TestAppContext) {
     let world = chips_world();
     let mut ui = signed_in_to_board(cx, &world.fake, "CASE1");
     ui.resize(NARROW, 800.);
@@ -598,7 +598,7 @@ fn at_860_px_a_chips_pane_covers_the_window_with_back_to_board(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn at_860_px_a_cards_pane_keeps_the_issues_layout(cx: &mut TestAppContext) {
+fn at_720_px_a_cards_pane_covers_the_board_with_back_to_board(cx: &mut TestAppContext) {
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.resize(NARROW, 800.);
@@ -606,15 +606,14 @@ fn at_860_px_a_cards_pane_keeps_the_issues_layout(cx: &mut TestAppContext) {
     ui.click("card-CASE1-2");
 
     assert_issue_pane(&mut ui, "CASE1-2");
-    some(ui.find("pane-close"));
-    none(ui.find("pane-back"));
-    some(ui.within("sidebar"));
-    none(ui.find("sidebar-menu"));
-    assert!(ui.has("card-CASE1-2"), "the pane covers the board");
-    assert!(ui.bounds("issue-pane").size.width < px(NARROW));
-    assert!(ui.bounds("issue-pane").left() >= ui.bounds("board").right());
+    assert_eq!(ui.label("pane-back"), "Back to board");
+    none(ui.find("pane-close"));
+    none(ui.within("sidebar"));
+    some(ui.find("sidebar-menu"));
+    assert!(!ui.shown("card-CASE1-2"), "the pane covers the board");
+    assert_eq!(ui.bounds("issue-pane").size.width, px(NARROW));
 
-    ui.click("pane-close");
+    ui.click("pane-back");
 
     assert_no_pane(&mut ui);
     none(ui.within("sidebar"));

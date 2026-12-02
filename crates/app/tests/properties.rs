@@ -444,7 +444,7 @@ fn the_pane_keeps_the_whole_locked_value_at_1280(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_open_pane_leaves_every_title_in_the_list_readable(cx: &mut TestAppContext) {
     let (mut ui, _bug) = open_bug(cx, Some(backend_database()));
-    for (width, height, readable) in [(1100., 720., 50.), (1280., 800., 130.)] {
+    for (width, height, readable) in [(1000., 720., 60.), (1280., 800., 60.), (1600., 800., 130.)] {
         ui.resize(width, height);
         let rows = ui.rows();
         let mut measured = 0;
@@ -453,14 +453,14 @@ fn the_open_pane_leaves_every_title_in_the_list_readable(cx: &mut TestAppContext
             let Some(title) = ui.cx.debug_bounds(selector) else {
                 continue;
             };
-            let age = ui.bounds(&format!("issue-{key}-age"));
+            let assignee = ui.bounds(&format!("issue-{key}-assignee"));
             assert!(
                 title.size.width >= px(readable),
                 "{key} at {width}: title {title:?}"
             );
             assert!(
-                age.right() <= ui.bounds("issue-pane").left(),
-                "{key} at {width}: age {age:?}"
+                assignee.right() <= ui.bounds("issue-pane").left(),
+                "{key} at {width}: assignee {assignee:?}"
             );
             measured += 1;
         }

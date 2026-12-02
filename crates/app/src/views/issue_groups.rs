@@ -10,6 +10,7 @@ use j4m_core::snapshot::{Category, EpicChip, GroupHead, MoveControl, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::strings;
+use crate::views::layout::RowFit;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widgets::{
@@ -18,6 +19,10 @@ use crate::widgets::{
 };
 
 const EPIC_CHIP_MAX: f32 = 240.;
+const KEY_WIDTH: f32 = 90.;
+const STATUS_MAX: f32 = 110.;
+const LABEL_CHIP_HEIGHT: f32 = 22.;
+const SUMMARY_FLOOR: f32 = 60.;
 pub const AGE_WIDTH: f32 = 36.;
 pub const SPELLED_AGE_WIDTH: f32 = 56.;
 const MOVE_WIDTH: f32 = 76.;
@@ -97,12 +102,12 @@ pub fn render(
     entry: &Entry,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
-    compact: bool,
+    fit: RowFit,
     cx: &App,
 ) -> AnyElement {
     match entry {
         Entry::Header { head, spaced } => spaced_header(head, *spaced, handle, cx),
-        Entry::Row(item) => render_row(item, handle, press, compact, cx).into_any_element(),
+        Entry::Row(item) => render_row(item, handle, press, fit, cx).into_any_element(),
     }
 }
 
@@ -259,6 +264,7 @@ pub(crate) fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>, press: &
         .child(
             button(id, &name)
                 .clipped(text, LABEL_MAX)
+                .height(LABEL_CHIP_HEIGHT)
                 .ghost()
                 .on_click(alone(handle, intent)),
         )
@@ -267,10 +273,12 @@ pub(crate) fn label_chip(id: &str, text: &str, handle: &Rc<CoreHandle>, press: &
 fn attribute(id: &str, text: Option<&str>, width: f32, color: gpui::Hsla) -> gpui::AnyElement {
     match text {
         Some(text) => note(id, Role::Label, text)
+            .flex_none()
             .w(px(width))
+            .truncate()
             .text_color(color)
             .into_any_element(),
-        None => div().w(px(width)).into_any_element(),
+        None => div().flex_none().w(px(width)).into_any_element(),
     }
 }
 
@@ -299,7 +307,7 @@ fn render_row(
     item: &RowView,
     handle: &Rc<CoreHandle>,
     press: &LabelPress,
-    compact: bool,
+    fit: RowFit,
     cx: &App,
 ) -> impl IntoElement {
     let controls = RowControls {
@@ -315,62 +323,75 @@ fn render_row(
         select: None,
         to_board: false,
     };
-    issue_row(item, controls, compact, handle, cx)
+    issue_row(item, controls, fit, handle, cx)
 }
 
 pub fn issue_row(
     item: &RowView,
     controls: RowControls,
-    compact: bool,
+    fit: RowFit,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Row {
     let quiet = quiet_text(item.selected, cx);
-    let id = controls.id;
+    let id = controls.id.clone();
     let mut label = format!("{} {} {}", item.key, item.summary, item.status);
     if item.saving && controls.move_to.is_some() {
         label = copy::saving_label(&label);
     }
     let selects = controls.select.is_some();
+    let meta = meta_cells(item, &controls, &id, fit, handle, cx);
     let base = row(&id, &label)
         .selected(item.selected)
         .on_click(open_or_pick(handle, controls.open, controls.select.clone()));
     let check = controls
         .select
         .map(|select| check_cell(&id, item, select, handle));
-    let mut meta = h_flex().gap_2().items_center();
-    let epic = item.epic.as_ref().map(|epic| {
-        let intent = (controls.epic)(item.key.clone(), epic.key.clone());
-        epic_chip(&id, epic, None, ChipFit::Whole, intent, handle, cx)
-    });
-    let (leading, trailing) = match controls.order {
-        ChipOrder::EpicFirst => (epic, None),
-        ChipOrder::LabelsFirst => (None, epic),
-    };
-    meta = meta.children(leading);
-    meta = label_cells(meta, item, &id, controls.press, handle, cx);
-    meta = meta.children(trailing);
     let to_board = controls.to_board;
     let move_to = controls
         .move_to
         .map(|intent| move_cell(&id, item, intent, to_board, handle));
-    let base = if selects { base.pl_2() } else { base.pl_8() };
+    let base = if selects {
+        base.pl_2()
+    } else if fit.core() {
+        base.pl_3()
+    } else {
+        base.pl_8()
+    };
+    let age = fit.time.then(|| {
+        note(&format!("{id}-age"), Role::Label, &item.age)
+            .flex_none()
+            .min_w(px(controls.age_width))
+            .whitespace_nowrap()
+            .text_color(quiet)
+            .text_xs()
+    });
+    let cells = if fit.core() {
+        h_flex().gap_2()
+    } else {
+        h_flex().gap_3()
+    };
     let mut line = base.pr_2().py_1().child(
-        h_flex()
-            .gap_3()
+        cells
             .items_center()
             .children(check)
-            .child(attribute(
-                &format!("{id}-priority"),
-                item.priority.as_deref(),
-                64.,
-                quiet,
-            ))
-            .child(div().w(px(90.)).child(item.key.clone()))
-            .when(!compact, |cells| {
-                cells.child(div().text_color(quiet).child(item.status.clone()))
+            .when(fit.kind, |cells| {
+                cells.child(attribute(
+                    &format!("{id}-priority"),
+                    item.priority.as_deref(),
+                    64.,
+                    quiet,
+                ))
             })
-            .when(!compact, |cells| {
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(KEY_WIDTH))
+                    .whitespace_nowrap()
+                    .child(item.key.clone()),
+            )
+            .child(status_cell(&id, &item.status, fit, quiet))
+            .when(fit.kind, |cells| {
                 cells.child(attribute(
                     &format!("{id}-type"),
                     item.issue_type.as_deref(),
@@ -385,31 +406,78 @@ pub fn issue_row(
                         move || selector
                     })
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(SUMMARY_FLOOR))
                     .truncate()
                     .child(item.summary.clone()),
             )
-            .child(meta)
-            .child(avatar(
+            .children(meta)
+            .child(div().flex_none().child(avatar(
                 &format!("{id}-assignee"),
                 item.assignee.as_deref(),
                 copy::UNASSIGNED,
                 cx,
-            ))
-            .child(
-                note(&format!("{id}-age"), Role::Label, &item.age)
-                    .flex_none()
-                    .min_w(px(controls.age_width))
-                    .whitespace_nowrap()
-                    .text_color(quiet)
-                    .text_xs(),
-            )
+            )))
+            .children(age)
             .children(move_to),
     );
     if item.saving {
         line = line.child(saving_mark(&id, quiet));
     }
     line
+}
+
+fn status_cell(id: &str, status: &str, fit: RowFit, quiet: gpui::Hsla) -> Div {
+    div()
+        .debug_selector({
+            let selector = format!("{id}-status");
+            move || selector
+        })
+        .max_w(px(STATUS_MAX))
+        .when_else(fit.core(), gpui::Styled::min_w_0, gpui::Styled::flex_none)
+        .truncate()
+        .text_color(quiet)
+        .child(status.to_owned())
+}
+
+fn meta_cells(
+    item: &RowView,
+    controls: &RowControls,
+    id: &str,
+    fit: RowFit,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Option<Div> {
+    let chip_fit = if fit.labels {
+        ChipFit::Whole
+    } else {
+        ChipFit::Shrinks
+    };
+    let epic = item.epic.as_ref().filter(|_| fit.epic).map(|epic| {
+        let intent = (controls.epic)(item.key.clone(), epic.key.clone());
+        epic_chip(id, epic, None, chip_fit, intent, handle, cx)
+    });
+    let labelled = fit.labels && (!item.labels.is_empty() || item.more_labels.is_some());
+    if epic.is_none() && !labelled {
+        return None;
+    }
+    let (leading, trailing) = match controls.order {
+        ChipOrder::EpicFirst => (epic, None),
+        ChipOrder::LabelsFirst => (None, epic),
+    };
+    let mut meta = h_flex()
+        .debug_selector({
+            let selector = format!("{id}-meta");
+            move || selector
+        })
+        .min_w_0()
+        .overflow_hidden()
+        .gap_2()
+        .items_center()
+        .children(leading);
+    if fit.labels {
+        meta = label_cells(meta, item, id, controls.press, handle, cx);
+    }
+    Some(meta.children(trailing))
 }
 
 fn open_or_pick(

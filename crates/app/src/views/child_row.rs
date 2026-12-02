@@ -11,7 +11,8 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::views::description::Reveal;
 use crate::views::issue_groups::category_icon;
-use crate::views::{CLOSE_ICON, SUMMARY_MIN_WIDTH, epics_screen, send};
+use crate::views::layout::Band;
+use crate::views::{CLOSE_ICON, SUMMARY_MIN_WIDTH, send};
 use crate::widgets::{Press, Row, avatar, button, note, pressable, saving_mark};
 
 pub const HEADING_ID: &str = "epic-children-heading";
@@ -82,7 +83,7 @@ impl RenderOnce for ChildRow {
         );
         let drawn = self.holds_focus
             || *hover.read(cx)
-            || epics_screen::narrow_width(window.viewport_size().width);
+            || !Band::of(window.viewport_size().width).pane_beside();
         let action = self.action.map(|action| {
             let slot = div().flex_none().child(action);
             if drawn {

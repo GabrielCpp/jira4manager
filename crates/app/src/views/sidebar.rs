@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, Window, div};
 use gpui_component::{ActiveTheme as _, v_flex};
-use j4m_core::snapshot::{ProjectsView, ViewKind};
+use j4m_core::snapshot::{MainView, ProjectsView, ViewKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::header::MENU_ID;
 use crate::views::send;
 use crate::widgets::{button, note, region, row, select};
 use crate::{a11y, strings};
@@ -12,6 +13,87 @@ use crate::{a11y, strings};
 pub const WIDTH: f32 = 240.;
 
 pub type Chosen = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Debug, Default)]
+pub struct Drawer {
+    shown: bool,
+    focus_due: bool,
+}
+
+fn place(main: &MainView) -> (Option<&str>, ViewKind) {
+    let project = main.header.as_ref().map(|header| header.key.as_str());
+    (project, main.view)
+}
+
+fn current_project(main: &MainView) -> Option<&str> {
+    match &main.projects {
+        ProjectsView::Loaded(entries) => entries
+            .iter()
+            .find(|entry| entry.current)
+            .map(|entry| entry.key.as_str()),
+        _ => None,
+    }
+}
+
+fn first_project(main: &MainView) -> Option<&str> {
+    match &main.projects {
+        ProjectsView::Loaded(entries) => entries.first().map(|entry| entry.key.as_str()),
+        _ => None,
+    }
+}
+
+impl Drawer {
+    #[must_use]
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    #[must_use]
+    pub fn focus_due(&self) -> bool {
+        self.focus_due
+    }
+
+    pub fn toggle(&mut self) {
+        self.shown = !self.shown;
+        self.focus_due = self.shown;
+    }
+
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.focus_due = false;
+    }
+
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut App) {
+        self.hide();
+        a11y::focus(MENU_ID, window, cx);
+    }
+
+    pub fn forget(&mut self) {
+        self.hide();
+    }
+
+    pub fn follow(&mut self, before: Option<&MainView>, after: Option<&MainView>) {
+        let moved = match (before, after) {
+            (Some(before), Some(after)) => place(before) != place(after),
+            _ => true,
+        };
+        if moved {
+            self.hide();
+        }
+    }
+
+    pub fn settle_focus(&mut self, main: &MainView, window: &mut Window, cx: &mut App) {
+        if !std::mem::take(&mut self.focus_due) {
+            return;
+        }
+        let entry = current_project(main).map(|key| view_id(key, main.view));
+        let first = first_project(main).map(|key| format!("project-{key}"));
+        let placed = entry.is_some_and(|id| a11y::focus(&id, window, cx));
+        if !placed && let Some(first) = first {
+            a11y::focus(&first, window, cx);
+        }
+    }
+}
 
 pub struct Sidebar<'a> {
     pub projects: &'a ProjectsView,

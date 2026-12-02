@@ -161,7 +161,7 @@ fn pane_from<'c>(
         }
         PaneFrom::IssuesChip => {
             let mut ui = Ui::signed_in_with(cx, fake);
-            ui.resize(1280., 800.);
+            ui.resize(1600., 800.);
             ui.click(&format!("issue-{}-epic", case.first_children[0]));
             ui.await_has(ADD);
             ui
@@ -956,7 +956,7 @@ fn a_narrow_window_wraps_the_from_note_only_when_it_does_not_fit(cx: &mut TestAp
         world.issue_mut(&long).unwrap().summary = "Trail ".repeat(34);
     });
     let mut ui = open_epic(cx, &fake, &case.first);
-    ui.resize(860., 700.);
+    ui.resize(799., 700.);
     let button = ui.bounds(ADD);
     open_picker(&mut ui);
     retype_line(&mut ui, &long);

@@ -107,6 +107,8 @@ pub struct PillControls<'a> {
     pub label_press: &'a LabelPress,
 }
 
+const PILL_MAX: f32 = 260.;
+
 #[must_use]
 pub fn pill_id(bar: Bar, pill: Pill) -> String {
     format!("{}-pill-{}", bar.prefix(), pill.slug())
@@ -452,6 +454,7 @@ fn render_pill(
         .capture_any_mouse_down(own_press(controls.label_press))
         .child(
             button(&id, &view.label)
+                .clipped(&view.label, PILL_MAX)
                 .selected(view.applied)
                 .disabled(!view.enabled)
                 .expanded(open)

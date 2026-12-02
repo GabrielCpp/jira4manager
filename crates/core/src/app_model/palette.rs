@@ -169,7 +169,7 @@ impl AppModel {
         };
         let target = target_of(main, card, row.clone());
         let selected = target.as_ref().map(|target| target.key.clone());
-        let issue = target.map(|target| self.issue_facts(main, target, context.narrow));
+        let issue = target.map(|target| self.issue_facts(target));
         Here {
             projects: matches!(&main.projects, ProjectsView::Loaded(list) if !list.is_empty()),
             project: main.header.is_some(),
@@ -211,7 +211,7 @@ impl AppModel {
             .or_else(|| self.drawn_backlog_row(key))
     }
 
-    fn issue_facts(&self, main: &MainView, target: Target, narrow: bool) -> IssueFacts {
+    fn issue_facts(&self, target: Target) -> IssueFacts {
         let row = self.target_row(&target.key);
         let project = self.current.clone().unwrap_or_default();
         let pane = self.shown_pane().filter(|pane| pane.key == target.key);
@@ -243,22 +243,12 @@ impl AppModel {
             (None, Some(name)) => name != "Epic",
             (None, None) => true,
         };
-        let epic_pane = main
-            .pane
-            .as_ref()
-            .is_some_and(|pane| pane.epic_parts.is_some());
-        let hidden_layout = if main.pane.is_some() {
-            epic_pane
-        } else {
-            main.view == ViewKind::Epics
-        };
         IssueFacts {
             key: target.key,
             open: target.open,
             pane: state,
             leads,
             standard: typed && !pane.is_some_and(Pane::is_epic),
-            labels_hidden: narrow && hidden_layout,
         }
     }
 

@@ -505,17 +505,17 @@ fn a_narrow_top_bar_still_says_the_refresh_failed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn at_860_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppContext) {
+fn below_800_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let key = epics.with_children.clone();
     open_epic(&mut ui, &key);
 
-    ui.resize(860., 800.);
+    ui.resize(720., 800.);
 
     none(ui.within("sidebar"));
     none(ui.epic_rows());
-    assert_eq!(ui.bounds("epic-pane").size.width, gpui::px(860.));
+    assert_eq!(ui.bounds("epic-pane").size.width, gpui::px(720.));
     assert_eq!(ui.label("epic-pane-back"), copy::BACK_TO_EPICS);
     assert_eq!(ui.node("epic-pane-back").role, Role::Button);
     some(ui.find("epic-children-progress"));
@@ -533,7 +533,7 @@ fn at_860_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppCon
     assert_eq!(ui.selected_epics(), std::slice::from_ref(&key));
     focus_is(&mut ui, &row(&key));
 
-    ui.resize(861., 800.);
+    ui.resize(1100., 800.);
 
     some(ui.within("sidebar"));
     none(ui.find("sidebar-menu"));
@@ -543,7 +543,7 @@ fn at_860_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestAppCon
     none(ui.find("epic-pane-back"));
     assert!(ui.has("epic-children-progress-text"));
     some(ui.epic_rows());
-    assert!(ui.bounds("epic-pane").size.width < gpui::px(861.));
+    assert!(ui.bounds("epic-pane").size.width < gpui::px(1100.));
 }
 
 #[gpui::test]
@@ -644,10 +644,15 @@ fn the_sidebar_entries_move_between_the_views_and_keep_the_filters(cx: &mut Test
 }
 
 #[gpui::test]
-fn the_issues_layout_is_unchanged_in_a_narrow_window(cx: &mut TestAppContext) {
+fn issues_hides_the_sidebar_behind_the_toggle_below_800(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
 
-    ui.resize(700., 800.);
+    ui.resize(799., 800.);
+
+    none(ui.within("sidebar"));
+    some(ui.find("sidebar-menu"));
+
+    ui.resize(800., 800.);
 
     some(ui.within("sidebar"));
     none(ui.find("sidebar-menu"));
@@ -703,7 +708,7 @@ fn a_long_list_scrolls_the_selection_into_view_and_back_to_it(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn an_open_pane_wraps_the_rows_only_when_the_list_is_squeezed(cx: &mut TestAppContext) {
+fn an_epic_row_stays_on_one_line_beside_an_open_pane(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let id = row(&epics.with_children);
@@ -719,19 +724,17 @@ fn an_open_pane_wraps_the_rows_only_when_the_list_is_squeezed(cx: &mut TestAppCo
 
     open_epic(&mut ui, &epics.with_children);
 
-    assert!(wraps(&mut ui));
-    for width in [861., 1100., 1200.] {
+    for width in [1000., 1100., 1200., 1600.] {
         ui.resize(width, 800.);
+        assert!(!wraps(&mut ui), "{width}");
         let pane = ui.bounds("epic-pane");
-        for id in ["refresh", "refresh-status", "epics-new-epic", "epics-count"] {
+        for id in ["refresh", "epics-new-epic", "epics-count"] {
             assert!(ui.bounds(id).right() <= pane.left(), "{id} at {width}");
         }
         for (id, wide) in natural {
             assert_eq!(ui.bounds(id).size.width, wide, "{id} at {width}");
         }
     }
-    ui.resize(1600., 800.);
-    assert!(!wraps(&mut ui));
 }
 
 fn assert_retry_inside(ui: &mut Ui<'_>, banner: &str, left: f32, right: gpui::Pixels, at: f32) {
@@ -774,12 +777,12 @@ fn every_failure_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext)
             ui.resize(1600., 900.);
             open_epic(&mut ui, &epics.with_children);
         }
-        for width in [1600., 1100., 861., 860., 420., 390.] {
-            if open && width <= 860. {
+        for width in [1600., 1100., 1000., 999., 800., 799., 420., 390.] {
+            if open && width < 1000. {
                 continue;
             }
             ui.resize(width, 900.);
-            let left = if width > 860. { 240. } else { 0. };
+            let left = if width >= 800. { 240. } else { 0. };
             let right = if open {
                 ui.bounds("epic-pane").left()
             } else {
@@ -823,9 +826,9 @@ fn a_long_jira_message_wraps_inside_the_epics_error(cx: &mut TestAppContext) {
     );
     ui.resize(1600., 900.);
     let wide = ui.bounds("epics-error-line").size.height;
-    for width in [1600., 861., 860., 390.] {
+    for width in [1600., 800., 799., 390.] {
         ui.resize(width, 900.);
-        let left = if width > 860. { 240. } else { 0. };
+        let left = if width >= 800. { 240. } else { 0. };
         assert_inside(
             &mut ui,
             "epics-error-line",
@@ -849,7 +852,7 @@ fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppCo
     ui.resize(1600., 2000.);
     open_epic(&mut ui, &epics.with_children);
 
-    for width in [1600., 1100., 861.] {
+    for width in [1600., 1100., 1000.] {
         ui.resize(width, 2000.);
         let pane = ui.bounds("epic-pane");
         for banner in ["epics-progress-error", "epics-done-error"] {
@@ -861,7 +864,7 @@ fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppCo
             assert_inside(&mut ui, id, pane.left(), pane.right(), width);
         }
     }
-    for width in [860., 390.] {
+    for width in [999., 799., 390.] {
         ui.resize(width, 2000.);
         for id in ["pane-error", "epic-children-error"] {
             assert_inside(&mut ui, id, gpui::px(0.), gpui::px(width), width);
@@ -874,7 +877,7 @@ fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn a_narrow_row_shows_the_summary_on_its_own_line(cx: &mut TestAppContext) {
+fn a_narrow_row_keeps_its_key_status_and_assignee_on_one_line(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     fake.with_world(|world| {
         world.issue_mut(&epics.with_children).unwrap().assignee = Some(MANAGER_ID.to_owned());
@@ -882,36 +885,38 @@ fn a_narrow_row_shows_the_summary_on_its_own_line(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let id = row(&epics.with_children);
 
-    for width in [390., 480., 700., 860.] {
+    for (width, bar) in [(390., false), (480., false), (700., true), (860., true)] {
         ui.resize(width, 800.);
         let whole = ui.bounds(&id);
-        let [status, summary, track, assignee, age] =
-            ["status", "summary", "progress-track", "assignee", "age"]
-                .map(|part| ui.bounds(&format!("{id}-{part}")));
+        let [status, summary, assignee] =
+            ["status", "summary", "assignee"].map(|part| ui.bounds(&format!("{id}-{part}")));
         for (part, bounds) in [
             ("status", status),
             ("summary", summary),
-            ("progress", track),
             ("assignee", assignee),
-            ("age", age),
         ] {
             assert!(bounds.size.width > gpui::px(0.), "{part} at {width}");
             assert!(
                 bounds.left() >= whole.left() && bounds.right() <= whole.right(),
                 "{part} at {width}: {bounds:?} outside {whole:?}"
             );
+            assert!(bounds.top() < status.bottom(), "{part} wraps at {width}");
         }
-        assert!(summary.size.width >= gpui::px(150.), "{width}: {summary:?}");
-        assert!(summary.top() >= status.bottom(), "{width}: {summary:?}");
-        assert!(track.left() >= summary.right(), "{width}: {track:?}");
+        assert!(summary.size.width >= gpui::px(60.), "{width}: {summary:?}");
+        assert!(!ui.shown(&format!("{id}-age")), "{width}");
         none(ui.find(&format!("{id}-progress-text")));
+        let track = format!("{id}-progress-track");
+        assert_eq!(ui.shown(&track), bar, "{width}");
+        if bar {
+            assert!(ui.bounds(&track).left() >= summary.right(), "{width}");
+        }
     }
 }
 
 fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str) {
     let id = row(key);
     assert_eq!(ui.label(&format!("{id}-progress-text")), words);
-    for width in [390., 480., 700., 860., 861., 1100., 1600.] {
+    for width in [700., 860., 861., 1100., 1600.] {
         ui.resize(width, 800.);
         let whole = ui.bounds(&id);
         let [summary, column, text, assignee] =
@@ -995,9 +1000,9 @@ fn a_child_row_wraps_before_its_summary_is_squeezed_out(cx: &mut TestAppContext)
         let key = ui.bounds(&format!("{id}-key"));
         ui.bounds(&format!("{id}-summary")).top() >= key.bottom()
     };
-    ui.resize(860., 800.);
+    ui.resize(1219., 800.);
     assert!(!wraps(&mut ui));
-    ui.resize(861., 800.);
+    ui.resize(1600., 800.);
     assert!(wraps(&mut ui));
 }
 
@@ -1050,13 +1055,13 @@ fn the_keyboard_scrolls_the_epic_pane_wide_and_narrow(cx: &mut TestAppContext) {
     let [first, last] = [1, 40].map(|at| format!("epic-child-CASE-{}", number + at));
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
-    for width in [1100., 700.] {
+    for (width, steps) in [(1100., true), (700., false)] {
         ui.resize(width, 600.);
         assert_the_keys_scroll_the_pane(&mut ui, &long, &first, &last);
 
         let opened = pane_label(&mut ui);
         ui.press("j");
-        assert_ne!(pane_label(&mut ui), opened, "{width}");
+        assert_eq!(pane_label(&mut ui) != opened, steps, "{width}");
         ui.press("k");
         assert_eq!(pane_label(&mut ui), opened, "{width}");
         focus_is(&mut ui, "epic-pane-main");
@@ -1088,37 +1093,37 @@ fn the_arrows_stay_in_the_pane_from_a_control_inside_it(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn opening_an_epic_closes_the_narrow_menu(cx: &mut TestAppContext) {
+fn a_click_outside_the_shown_sidebar_hides_it_and_opens_nothing(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     ui.resize(700., 800.);
     let id = row(&epics.with_children);
-
-    for leave in ["escape", "back"] {
-        ui.click("sidebar-menu");
-        some(ui.within("sidebar"));
-
-        ui.pointer_click_id(&id);
-
-        assert!(ui.has("epic-pane"), "{leave}");
-        none(ui.within("sidebar"));
-        match leave {
-            "escape" => ui.press("escape"),
-            _ => ui.click("epic-pane-back"),
-        }
-        none(ui.find("epic-pane"));
-        none(ui.within("sidebar"));
-        assert!(!ui.node("sidebar-menu").selected, "{leave}");
-        focus_is(&mut ui, &id);
-    }
+    let sent = fake.requests().len();
 
     ui.click("sidebar-menu");
-    ui.tab_to(&id);
-    ui.activate("enter");
+    some(ui.within("sidebar"));
+    assert!(ui.shown("sidebar-scrim"));
+
+    ui.pointer_click_id(&id);
+
+    none(ui.within("sidebar"));
+    none(ui.find("epic-pane"));
+    assert!(!ui.node("sidebar-menu").selected);
+    focus_is(&mut ui, "sidebar-menu");
+    assert_eq!(fake.requests().len(), sent);
+
+    ui.pointer_click_id(&id);
+
+    assert!(ui.has("epic-pane"));
+    ui.click("sidebar-menu");
+    some(ui.within("sidebar"));
     ui.press("escape");
 
-    none(ui.find("epic-pane"));
     none(ui.within("sidebar"));
+    assert!(ui.has("epic-pane"));
+    focus_is(&mut ui, "sidebar-menu");
+    ui.press("escape");
+    none(ui.find("epic-pane"));
 }
 
 #[gpui::test]
@@ -1199,17 +1204,17 @@ fn a_wide_window_that_squeezes_the_list_keeps_each_summary_readable(cx: &mut Tes
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let summary = format!("{}-summary", row(&epics.with_children));
 
-    for width in [861., 900., 939., 940., 1000., 1100.] {
+    for width in [640., 720., 800., 1000., 1100.] {
         ui.resize(width, 800.);
         let shown = ui.bounds(&summary).size.width;
-        assert!(shown >= gpui::px(120.), "closed at {width}: {shown:?}");
+        assert!(shown >= gpui::px(100.), "closed at {width}: {shown:?}");
     }
 
     open_epic(&mut ui, &epics.with_children);
 
-    for width in [1100., 1520., 1599., 1600.] {
+    for width in [1000., 1100., 1260., 1440., 1600.] {
         ui.resize(width, 800.);
         let shown = ui.bounds(&summary).size.width;
-        assert!(shown >= gpui::px(100.), "open at {width}: {shown:?}");
+        assert!(shown >= gpui::px(60.), "open at {width}: {shown:?}");
     }
 }

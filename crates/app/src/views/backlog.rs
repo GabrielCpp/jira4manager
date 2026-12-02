@@ -25,6 +25,7 @@ use crate::views::issue_groups::{
     AGE_WIDTH, ChipOrder, RowControls, RowSelect, SPELLED_AGE_WIDTH, category_icon, chip_owner,
     issue_row,
 };
+use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::selection_bar;
 use crate::views::send;
@@ -389,7 +390,7 @@ pub struct Controls<'a> {
     pub scroll: &'a BacklogScroll,
     pub focus: &'a FocusHandle,
     pub focused: bool,
-    pub compact_rows: bool,
+    pub row_fit: RowFit,
     pub menu: MenuControls,
 }
 
@@ -464,7 +465,7 @@ fn content(
 struct Drawing {
     shown: Rc<BacklogView>,
     slots: Vec<Slot>,
-    compact: bool,
+    fit: RowFit,
     press: LabelPress,
     pending: Pending,
     handle: Rc<CoreHandle>,
@@ -569,7 +570,7 @@ impl Drawing {
             }),
             to_board: !scrum,
         };
-        let mut line = issue_row(item, controls, self.compact, &self.handle, cx).flex_none();
+        let mut line = issue_row(item, controls, self.fit, &self.handle, cx).flex_none();
         if scrum && item.move_to == MoveControl::Ready {
             let count = self
                 .shown
@@ -734,7 +735,7 @@ fn list(
     let drawing = Drawing {
         slots: slots(&backlog.content),
         shown: Rc::clone(&shown),
-        compact: controls.compact_rows,
+        fit: controls.row_fit,
         press: Rc::clone(controls.bar.pills.label_press),
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),

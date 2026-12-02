@@ -288,7 +288,6 @@ pub struct PaletteContext {
     pub row: Option<String>,
     pub card: Option<String>,
     pub filter_box: bool,
-    pub narrow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListState, ParentElement as _, Pixels, Render, Role, Styled as _, Subscription,
+    IntoElement, ListState, ParentElement as _, Render, Role, Styled as _, Subscription,
     WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
@@ -34,13 +34,12 @@ use crate::views::create_dialog::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
-use crate::views::detail_pane::PaneFields;
-use crate::views::epic_pane::Columns;
-use crate::views::epics_list::Density;
+use crate::views::detail_pane::{PaneFields, PaneFit};
 use crate::views::epics_screen::{self, EpicsScreen};
 use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
+use crate::views::layout::{Band, Layout};
 use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
@@ -56,11 +55,8 @@ use crate::views::{
 use crate::widgets::{button, danger_text, note, popover_list_height, region, success_text};
 use crate::{a11y, strings, theme};
 
-const LIST_MIN_WIDTH: f32 = 360.;
-const OPEN_LIST_WIDTH: f32 = 560.;
-const FULL_ROWS_WIDTH: f32 = 620.;
-const FULL_EPIC_ROWS_WIDTH: f32 = 700.;
 const TOAST_BOTTOM: f32 = 18.;
+const SCRIM_ID: &str = "sidebar-scrim";
 const TOAST_PRIORITY: usize = 3;
 
 pub struct Shell {
@@ -105,6 +101,7 @@ pub struct Shell {
     highlighted: Option<String>,
     reveal_due: bool,
     epics: EpicsScreen,
+    drawer: sidebar::Drawer,
     bodies: Bodies,
     pane_focus: PaneFocus,
     _subscriptions: Vec<Subscription>,
@@ -206,6 +203,7 @@ impl Shell {
             highlighted: None,
             reveal_due: false,
             epics: EpicsScreen::new(cx.focus_handle(), cx.focus_handle()),
+            drawer: sidebar::Drawer::default(),
             bodies: Bodies::default(),
             pane_focus: PaneFocus::default(),
             _subscriptions: subscriptions,
@@ -473,7 +471,6 @@ impl Shell {
             row,
             card,
             filter_box: self.filters_shown(),
-            narrow: epics_screen::narrow_width(window.viewport_size().width),
         }
     }
 
@@ -757,15 +754,16 @@ impl Shell {
                 .filter(|main| main.view == ViewKind::Epics)
                 .map(|main| EpicKeys {
                     pane_open: main.nav.is_some(),
-                    nav_open: self.epics.nav_open(),
                     new_epic: main
                         .epics
                         .as_ref()
                         .is_some_and(|epics| epics.new_epic == NewEpic::Enabled),
                 }),
-            board_menu: main_of(&self.snapshot)
-                .filter(|main| main.view == ViewKind::Board)
-                .map(|_| self.epics.nav_open()),
+            shown: Shown {
+                board: main_of(&self.snapshot).is_some_and(|main| main.view == ViewKind::Board),
+                sidebar: self.drawer.shown(),
+                covering: self.pane_focus.covers_list(),
+            },
             clear_selection: self
                 .can_clear_selection()
                 .then_some(Intent::Board(BoardIntent::ClearSelection)),
@@ -942,12 +940,12 @@ impl Shell {
     fn leave_last_frame(&mut self, window: &mut Window) {
         self.epics.child_focus.hold(window);
         let width = window.viewport_size().width;
-        let fills = main_of(&self.snapshot)
+        let covering = main_of(&self.snapshot)
             .filter(|main| main.nav.is_some())
-            .map(|main| epics_screen::pane_fills(main, width));
+            .map(|_| Layout::of(width, true).covering());
         self.pane_focus.resized(
-            fills,
-            epics_screen::narrow_width(width),
+            covering,
+            Band::of(width),
             a11y::focused_id(window).as_deref(),
         );
         for reveal in [
@@ -965,12 +963,11 @@ impl Shell {
         if focused == self.revealed {
             return;
         }
-        let narrow = epics_screen::narrow_width(window.viewport_size().width);
         let column = &self.properties.reveal;
-        let reveals = match (self.epic_pane_open(), narrow) {
-            (false, _) => [&self.pane_reveal, column],
-            (true, false) => [column, &self.epics.reveal],
-            (true, true) => [&self.epics.reveal, column],
+        let reveals = if self.epic_pane_open() {
+            [column, &self.epics.reveal]
+        } else {
+            [&self.pane_reveal, column]
         };
         if focused
             .as_deref()
@@ -1197,8 +1194,14 @@ impl Shell {
         let width = window.viewport_size().width;
         let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
-            let narrow = epics_screen::is_narrow(main, width);
-            self.epics.settle_focus(main, narrow, &homes, window, cx);
+            let covering = Layout::of(width, main.nav.is_some()).covering();
+            self.epics.settle_focus(main, covering, &homes, window, cx);
+        }
+    }
+
+    fn settle_drawer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Screen::Main(main) = &self.snapshot.screen {
+            self.drawer.settle_focus(main, window, cx);
         }
     }
 
@@ -1344,6 +1347,8 @@ impl Shell {
         let before = std::mem::replace(&mut self.snapshot, snapshot);
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
+        self.drawer
+            .follow(main_of(&before), main_of(&self.snapshot));
         if let Some(held) = &held
             && self
                 .picker()
@@ -1549,14 +1554,13 @@ impl Shell {
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
             || self.pane_list().is_some()
-            || self.epics.nav_open()
     }
 
     fn epic_pane_open(&self) -> bool {
         self.pane().is_some_and(|pane| pane.epic_parts.is_some())
     }
 
-    fn main_area(&self, main: &MainView, window: &Window, cx: &gpui::App) -> Div {
+    fn main_area(&self, main: &MainView, layout: &Layout, window: &Window, cx: &gpui::App) -> Div {
         let mut area = v_flex().flex_1().h_full().min_h_0();
         match &main.projects {
             ProjectsView::Failed(message) => {
@@ -1581,7 +1585,7 @@ impl Shell {
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
                     let controls = issues_list::Controls {
-                        compact_rows: compact_rows(main, window),
+                        row_fit: layout.row_fit(),
                         rows: &self.rows,
                         filter: &self.filter,
                         list_focus: &self.list_focus,
@@ -1592,20 +1596,12 @@ impl Shell {
                     area = area.child(issues_list::render(issues, &controls, &self.handle, cx));
                 }
                 if let Some(epics) = &main.epics {
-                    let width = window.viewport_size().width;
-                    let pane = main.nav.as_ref().map_or(0., |_| detail_pane::PANE_WIDTH);
-                    let density = if epics_screen::is_narrow(main, width) {
-                        Density::Narrow
-                    } else if width < px(sidebar::WIDTH + FULL_EPIC_ROWS_WIDTH + pane) {
-                        Density::Compact
-                    } else {
-                        Density::Full
-                    };
                     let controls = epics_list::Controls {
                         rows: &self.epics.rows,
                         list_focus: &self.list_focus,
                         list_focused: self.list_focus.is_focused(window),
-                        density,
+                        row_fit: layout.row_fit(),
+                        narrow: layout.band == Band::Narrow,
                     };
                     area = area.child(epics_list::render(epics, &controls, &self.handle, cx));
                 }
@@ -1624,7 +1620,7 @@ impl Shell {
                         scroll: &self.bodies.backlog,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
-                        compact_rows: compact_rows(main, window),
+                        row_fit: layout.row_fit(),
                         menu: backlog_menu::MenuControls {
                             scroll: self.menu_scroll.handle.clone(),
                             max_height: popover_list_height(window),
@@ -1655,38 +1651,44 @@ impl Shell {
     fn column(
         &self,
         main: &MainView,
-        narrow: bool,
+        layout: &Layout,
+        covering_pane: Option<gpui::AnyElement>,
         shell: &WeakEntity<Shell>,
         window: &Window,
         cx: &gpui::App,
     ) -> impl IntoElement {
-        let overlay =
-            (narrow && self.epics.nav_open()).then(|| self.overlay_sidebar(main, shell, cx));
-        let menu = narrow.then(|| {
+        let menu = (layout.band == Band::Narrow).then(|| {
             let shell = shell.clone();
             Menu {
-                open: self.epics.nav_open(),
+                open: self.drawer.shown(),
                 toggle: Rc::new(move |_, cx| {
                     shell
                         .update(cx, |shell, cx| {
-                            shell.epics.toggle_nav();
+                            shell.drawer.toggle();
                             cx.notify();
                         })
                         .ok();
                 }),
             }
         });
-        let pane_open = main.nav.is_some();
+        let body = match covering_pane {
+            Some(pane) => v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(pane)
+                .into_any_element(),
+            None => self.main_area(main, layout, window, cx).into_any_element(),
+        };
         v_flex()
             .flex_1()
-            .min_w(px(LIST_MIN_WIDTH))
-            .when(pane_open, |list| list.flex_basis(px(OPEN_LIST_WIDTH)))
+            .min_w_0()
             .h_full()
             .min_h_0()
             .child(header::render(
                 main.header.as_ref(),
                 menu,
-                narrow,
+                layout.band,
                 main.epics.as_ref().map(|epics| epics.new_epic),
                 &self.handle,
                 cx,
@@ -1703,39 +1705,54 @@ impl Shell {
                 },
                 cx,
             ))
-            .child(
-                self.main_area(main, window, cx)
-                    .relative()
-                    .children(overlay),
-            )
+            .child(body)
     }
 
-    fn overlay_sidebar(
+    fn drawer_layers(
         &self,
         main: &MainView,
         shell: &WeakEntity<Shell>,
         cx: &gpui::App,
-    ) -> impl IntoElement {
+    ) -> [gpui::AnyElement; 2] {
+        let dismiss = shell.clone();
+        let scrim = div()
+            .id(SCRIM_ID)
+            .debug_selector(|| SCRIM_ID.to_owned())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(cx.theme().overlay)
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                dismiss
+                    .update(cx, |shell, cx| {
+                        shell.drawer.dismiss(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                cx.stop_propagation();
+            });
         let shell = shell.clone();
         let chosen: sidebar::Chosen = Rc::new(move |window, cx| {
             shell
                 .update(cx, |shell, cx| {
-                    shell.epics.close_nav();
+                    shell.drawer.hide();
                     window.focus(&shell.list_focus, cx);
                     cx.notify();
                 })
                 .ok();
         });
-        div()
+        let overlay = div()
             .id("sidebar-overlay")
+            .debug_selector(|| "sidebar-overlay".to_owned())
             .absolute()
-            .top_0()
+            .top(px(header::HEIGHT + 1.))
             .left_0()
             .bottom_0()
             .occlude()
             .bg(cx.theme().background)
             .shadow_lg()
-            .child(self.sidebar(main, Some(chosen), cx))
+            .child(self.sidebar(main, Some(chosen), cx));
+        [scrim.into_any_element(), overlay.into_any_element()]
     }
 
     fn main(
@@ -1745,22 +1762,17 @@ impl Shell {
         window: &Window,
         cx: &gpui::App,
     ) -> impl IntoElement {
-        let width = window.viewport_size().width;
-        let narrow = epics_screen::is_narrow(main, width);
-        let fills = epics_screen::pane_fills(main, width);
-        let back = main
-            .nav
-            .as_ref()
-            .filter(|_| fills)
-            .map(|nav| nav.back.as_str());
-        let mut layout = h_flex().relative().flex_1().min_h_0().w_full();
-        if !narrow && !fills {
-            layout = layout.child(self.sidebar(main, None, cx));
-        }
-        if !fills {
-            layout = layout.child(self.column(main, narrow, shell, window, cx));
-        }
-        if let Some(pane) = &main.pane {
+        let layout = Layout::of(window.viewport_size().width, main.nav.is_some());
+        let fit = PaneFit {
+            back: main
+                .nav
+                .as_ref()
+                .filter(|_| layout.covering())
+                .map(|nav| nav.back.as_str()),
+            width: layout.beside_width(),
+            columns: layout.columns(),
+        };
+        let pane = main.pane.as_ref().map(|pane| {
             let fields = PaneFields {
                 title: &self.title,
                 editor: EditorParts {
@@ -1769,7 +1781,7 @@ impl Shell {
                 },
                 properties: &self.properties,
             };
-            layout = layout.child(match &pane.epic_parts {
+            match &pane.epic_parts {
                 Some(parts) => {
                     let controls = epic_pane::Controls {
                         focus: &self.epics.pane_focus,
@@ -1778,19 +1790,30 @@ impl Shell {
                         main_focused: self.epics.main_focus.is_focused(window),
                         reveal: &self.epics.reveal,
                         attach: &self.attach,
-                        back,
-                        columns: epic_columns(width, back.is_some()),
+                        fit,
                         held: self.epics.child_focus.held(),
                     };
                     epic_pane::render(pane, parts, &fields, &controls, &self.handle, cx)
                         .into_any_element()
                 }
                 None => {
-                    detail_pane::render(pane, &fields, &self.pane_reveal, back, &self.handle, cx)
+                    detail_pane::render(pane, &fields, &self.pane_reveal, fit, &self.handle, cx)
                         .into_any_element()
                 }
-            });
+            }
+        });
+        let (covering, beside) = if layout.covering() {
+            (pane, None)
+        } else {
+            (None, pane)
+        };
+        let mut layers = h_flex().relative().flex_1().min_h_0().w_full();
+        if layout.sidebar_docked() {
+            layers = layers.child(self.sidebar(main, None, cx));
         }
+        layers = layers
+            .child(self.column(main, &layout, covering, shell, window, cx))
+            .children(beside);
         if let Some(create) = &main.create {
             let controls = DialogControls {
                 summary: &self.create_summary,
@@ -1803,32 +1826,19 @@ impl Shell {
                 rows: &self.create_inputs.rows,
                 viewport: window.viewport_size(),
             };
-            layout = layout.child(create_dialog::render(create, &controls, &self.handle, cx));
+            layers = layers.child(create_dialog::render(create, &controls, &self.handle, cx));
         }
-        layout
+        if layout.band == Band::Narrow && self.drawer.shown() {
+            layers = layers.children(self.drawer_layers(main, shell, cx));
+        }
+        layers
     }
-}
-
-fn compact_rows(main: &MainView, window: &Window) -> bool {
-    let beside_pane = sidebar::WIDTH + FULL_ROWS_WIDTH + detail_pane::PANE_WIDTH;
-    main.nav.is_some() && window.viewport_size().width < px(beside_pane)
 }
 
 fn main_of(snapshot: &Snapshot) -> Option<&MainView> {
     match &snapshot.screen {
         Screen::Main(main) => Some(main),
         _ => None,
-    }
-}
-
-fn epic_columns(width: Pixels, fills: bool) -> Columns {
-    let beside_fits = px(sidebar::WIDTH + LIST_MIN_WIDTH + detail_pane::PANE_MIN_WIDTH);
-    if epics_screen::narrow_width(width) {
-        Columns::Hidden
-    } else if !fills && width < beside_fits {
-        Columns::Stacked
-    } else {
-        Columns::Beside
     }
 }
 
@@ -2032,9 +2042,15 @@ enum Subject {
 }
 
 #[derive(Clone, Copy)]
+struct Shown {
+    board: bool,
+    sidebar: bool,
+    covering: bool,
+}
+
+#[derive(Clone, Copy)]
 struct EpicKeys {
     pane_open: bool,
-    nav_open: bool,
     new_epic: bool,
 }
 
@@ -2101,7 +2117,7 @@ struct Keys {
     subject: Subject,
     in_main: bool,
     epics: Option<EpicKeys>,
-    board_menu: Option<bool>,
+    shown: Shown,
     clear_selection: Option<Intent>,
     create: Option<CreateView>,
     filters_enabled: bool,
@@ -2163,7 +2179,17 @@ impl Keys {
         {
             return;
         }
-        if self.board_menu == Some(false) && self.press_on_cards(keystroke, window, cx) {
+        if self.shown.sidebar {
+            if keystroke.key == "escape" && !modified {
+                match &self.listing {
+                    Some(close) => self.handle.send(close.clone()),
+                    None => self.dismiss_menu(window, cx),
+                }
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.shown.board && self.press_on_cards(keystroke, window, cx) {
             return;
         }
         if modified {
@@ -2175,10 +2201,10 @@ impl Keys {
         {
             return;
         }
-        match (self.epics, self.board_menu) {
+        match (self.epics, self.shown.board) {
             (Some(epics), _) => self.press_in_epics(epics, keystroke, window, cx),
-            (None, Some(menu_open)) => self.press_in_board(menu_open, keystroke, window, cx),
-            (None, None) => self.press_on_list(keystroke, window, cx),
+            (None, true) => self.press_in_board(keystroke, window, cx),
+            (None, false) => self.press_on_list(keystroke, window, cx),
         }
     }
 
@@ -2224,15 +2250,8 @@ impl Keys {
         true
     }
 
-    fn press_in_board(
-        &self,
-        menu_open: bool,
-        keystroke: &gpui::Keystroke,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
+    fn press_in_board(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
         match keystroke.key.as_str() {
-            "escape" if menu_open => self.dismiss_menu(window, cx),
             "escape" if self.clear_selection.is_some() && !self.closes_a_tip(window) => {
                 if let Some(clear) = &self.clear_selection {
                     self.handle.send(clear.clone());
@@ -2271,7 +2290,7 @@ impl Keys {
     fn dismiss_menu(&self, window: &mut Window, cx: &mut gpui::App) {
         self.shell
             .update(cx, |shell, cx| {
-                shell.epics.dismiss_nav(window, cx);
+                shell.drawer.dismiss(window, cx);
                 cx.notify();
             })
             .ok();
@@ -2301,11 +2320,10 @@ impl Keys {
             return;
         }
         let shown = self.pane != PaneKeys::Closed;
-        if !epics.nav_open && shown && self.press_pane_keys(keystroke, window, cx) {
+        if shown && self.press_pane_keys(keystroke, window, cx) {
             return;
         }
         match keystroke.key.as_str() {
-            "escape" if epics.nav_open => self.dismiss_menu(window, cx),
             "escape" if epics.pane_open => self.handle.send(Intent::ClosePane),
             _ => self.move_or_open(keystroke, window, cx),
         }
@@ -2331,6 +2349,9 @@ impl Keys {
     }
 
     fn move_or_open(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
+        if self.shown.covering {
+            return;
+        }
         match keystroke.key.as_str() {
             "j" | "down" => self.move_highlight(Intent::HighlightNext, window, cx),
             "k" | "up" => self.move_highlight(Intent::HighlightPrevious, window, cx),
@@ -2464,9 +2485,6 @@ impl Keys {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> bool {
-        let hidden = (self.subject == Subject::Epic
-            && epics_screen::narrow_width(window.viewport_size().width))
-        .then_some(Lead::Labels);
         if keystroke.key == "escape"
             && let Some(close) = &self.listing
         {
@@ -2481,7 +2499,7 @@ impl Keys {
                 cx.stop_propagation();
             }
             key if self.pane != PaneKeys::Closed => {
-                let Some(lead) = lead_for(key).filter(|lead| Some(*lead) != hidden) else {
+                let Some(lead) = lead_for(key) else {
                     return false;
                 };
                 self.handle.send(Intent::OpenLead { lead });
@@ -2532,13 +2550,11 @@ impl Render for Shell {
         let width = window.viewport_size().width;
         self.leave_last_frame(window);
         self.bodies.frame_starts();
-        let narrow =
-            main_of(&self.snapshot).is_some_and(|main| epics_screen::is_narrow(main, width));
-        let menu_has_a_column =
-            narrow && main_of(&self.snapshot).is_some_and(|main| main.nav.is_none());
-        if !menu_has_a_column {
-            self.epics.close_nav();
+        if Band::of(width) != Band::Narrow {
+            self.drawer.forget();
         }
+        let covering = main_of(&self.snapshot)
+            .is_some_and(|main| Layout::of(width, main.nav.is_some()).covering());
         let shell = cx.weak_entity();
         self.count_tip.focus(self.count_focus.is_focused(window));
         let message = self.message_line(cx);
@@ -2590,8 +2606,12 @@ impl Render for Shell {
             .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
         let epics_focus_after_frame = main_of(&self.snapshot)
-            .is_some_and(|main| self.epics.needs_focus(main, narrow))
+            .is_some_and(|main| self.epics.needs_focus(main, covering))
             .then(|| after_prepaint(&shell, Shell::settle_epics_focus));
+        let drawer_focus_after_frame = self
+            .drawer
+            .focus_due()
+            .then(|| after_prepaint(&shell, Shell::settle_drawer_focus));
         v_flex()
             .id("shell")
             .relative()
@@ -2623,6 +2643,7 @@ impl Render for Shell {
             .children(child_focus_after_frame)
             .children(pane_focus_after_frame)
             .children(epics_focus_after_frame)
+            .children(drawer_focus_after_frame)
             .children(board_reveal_after_frame)
     }
 }

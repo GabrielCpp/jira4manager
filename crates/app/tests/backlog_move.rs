@@ -442,7 +442,10 @@ fn a_drop_after_scrolling_no_section_under_the_pointer_sends_nothing(cx: &mut Te
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
     ui.resize(1200., 560.);
-    let at = drag_to_a_point(&mut ui, &mix.keys[0], &row_of(&mix.keys[5]));
+    let last = row_of(&mix.keys[5]);
+    let at = drag_to_a_point(&mut ui, &mix.keys[0], &last);
+    let at = at + point(px(0.), ui.bounds(&last).size.height);
+    ui.drag_to(at);
     assert_eq!(marked_sections(&mut ui), [SPRINT_15]);
 
     for _ in 0..2 {
@@ -474,8 +477,8 @@ fn a_refresh_that_reflows_the_sections_mid_drag_moves_the_mark(cx: &mut TestAppC
     await_backlog(&mut ui);
 
     assert!(ui.dragging());
-    let row = ui.bounds(&row_of(&mix.keys[0]));
-    assert!(row.contains(&at), "{row:?} {at:?}");
+    let section = ui.bounds(UNPLANNED);
+    assert!(section.contains(&at), "{section:?} {at:?}");
     assert_eq!(ui.row_in(UNPLANNED)[0], mix.keys[0]);
     assert_eq!(marked_sections(&mut ui), [UNPLANNED]);
     fake.clear_requests();
