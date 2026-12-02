@@ -353,6 +353,7 @@ fn open_in_browser_follows_a_card_and_a_row_the_app_names() {
     open_on_row(&backlog, &mix.keys[0]);
     assert!(offers(&backlog, "open-in-browser"));
 
+    palette_intent(&board, PaletteIntent::Close);
     open_with(
         &board,
         PaletteContext {
