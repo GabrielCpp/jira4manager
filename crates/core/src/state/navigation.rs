@@ -7,6 +7,7 @@ pub enum Start {
     CardChip(String),
     BacklogRow(String),
     BacklogChip(String),
+    Palette { origin: String, row: String },
 }
 
 impl Start {
@@ -19,7 +20,8 @@ impl Start {
             | Self::BoardCard(row)
             | Self::CardChip(row)
             | Self::BacklogRow(row)
-            | Self::BacklogChip(row) => row,
+            | Self::BacklogChip(row)
+            | Self::Palette { row, .. } => row,
         }
     }
 
@@ -33,6 +35,7 @@ impl Start {
             Self::CardChip(row) => format!("card-{row}-epic"),
             Self::BacklogRow(row) => format!("backlog-row-{row}"),
             Self::BacklogChip(row) => format!("backlog-row-{row}-epic"),
+            Self::Palette { origin, .. } => origin.clone(),
         }
     }
 }
@@ -79,6 +82,13 @@ mod tests {
             (Start::CardChip(row.clone()), "card-CASE-2-epic"),
             (Start::BacklogRow(row.clone()), "backlog-row-CASE-2"),
             (Start::BacklogChip(row.clone()), "backlog-row-CASE-2-epic"),
+            (
+                Start::Palette {
+                    origin: "filter-box".to_owned(),
+                    row: row.clone(),
+                },
+                "filter-box",
+            ),
         ] {
             assert_eq!(start.control_id(), control);
             assert_eq!(start.row(), "CASE-2");

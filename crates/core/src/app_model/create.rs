@@ -781,6 +781,7 @@ fn created_row(
             parent: extras.parent.clone(),
             labels: extras.labels.clone(),
             updated: format_jira_time(now),
+            project: None,
         },
     })
 }

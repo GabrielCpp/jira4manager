@@ -2191,16 +2191,24 @@ impl Keys {
     ) -> bool {
         let chord = palette::chord(keystroke, cfg!(target_os = "macos"));
         if self.palette.open {
-            if chord || (keystroke.key == "escape" && !keystroke.modifiers.modified()) {
+            let escape = keystroke.key == "escape" && !keystroke.modifiers.modified();
+            if chord.is_some() || escape {
                 if !is_held {
-                    self.handle.send(Intent::Palette(PaletteIntent::Close));
+                    let intent = match chord {
+                        Some(mode) => PaletteIntent::Chord { mode },
+                        None => PaletteIntent::Close,
+                    };
+                    self.handle.send(Intent::Palette(intent));
                 }
                 cx.stop_propagation();
             }
             return true;
         }
-        if !chord || self.palette.blocked || cx.has_active_drag() {
-            return chord;
+        let Some(mode) = chord else {
+            return false;
+        };
+        if self.palette.blocked || cx.has_active_drag() {
+            return true;
         }
         if !is_held {
             let context = self
@@ -2209,7 +2217,7 @@ impl Keys {
                 .ok();
             if let Some(context) = context {
                 self.handle
-                    .send(Intent::Palette(PaletteIntent::Open { context }));
+                    .send(Intent::Palette(PaletteIntent::Open { context, mode }));
             }
         }
         cx.stop_propagation();

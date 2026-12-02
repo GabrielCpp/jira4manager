@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup, Trailing};
+use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup, RowMark, Trailing};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -235,7 +235,16 @@ fn option_row(
     if role != Role::ListBoxOption {
         choice = choice.toggled(option.chosen);
     }
+    if option.mark == Some(RowMark::Busy) {
+        a11y::update(&id, |node| node.pending = true);
+    }
     let mut body = v_flex().child(choice);
+    if option.mark == Some(RowMark::Failed) {
+        body = body.child(
+            button(&format!("{id}-retry"), strings::TRY_AGAIN)
+                .on_click(send(handle, actions.retry.clone())),
+        );
+    }
     if let Some(detail) = &option.detail {
         let click = Rc::clone(handle);
         let selector = format!("{id}-detail");
@@ -285,6 +294,10 @@ fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div
             .child(text.to_owned())
     };
     let summary = format!("{id}-summary");
+    let status = issue
+        .status
+        .as_deref()
+        .map(|text| part("status", text).text_color(quiet));
     h_flex()
         .w_full()
         .py_1()
@@ -298,6 +311,7 @@ fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div
                 .map(|kind| part("type", kind).text_color(quiet)),
         )
         .child(part("key", &issue.key))
+        .children(status)
         .child(
             div()
                 .debug_selector(move || summary)

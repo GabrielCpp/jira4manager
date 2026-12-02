@@ -249,6 +249,8 @@ pub struct RowFields {
     pub labels: Vec<String>,
     #[serde(default)]
     pub updated: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 impl RowFields {

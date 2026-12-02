@@ -328,6 +328,12 @@ pub enum Msg {
         of: NewRow,
         result: Result<IssueRow, JiraError>,
     },
+    IssueLookedUp {
+        epoch: u64,
+        key: String,
+        serial: u64,
+        result: Result<IssueRow, JiraError>,
+    },
     ChildScreensLoaded {
         epoch: u64,
         generation: u64,
@@ -488,6 +494,19 @@ impl Msg {
         }
     }
 
+    fn failed_lookup(&self) -> Option<(u64, &JiraError)> {
+        if let Self::IssueLookedUp {
+            epoch,
+            result: Err(error),
+            ..
+        } = self
+        {
+            Some((*epoch, error))
+        } else {
+            None
+        }
+    }
+
     fn failed_move(&self) -> Option<(u64, &JiraError)> {
         if let Self::IssuesMoved {
             epoch,
@@ -596,6 +615,7 @@ impl Msg {
             | Self::ProgressCounted { .. }
             | Self::ChildrenLoaded { .. }
             | Self::NewRowRead { .. }
+            | Self::IssueLookedUp { .. }
             | Self::CandidatesLoaded { .. }
             | Self::AttachSent { .. }
             | Self::MembershipRead { .. }
@@ -617,6 +637,7 @@ impl Msg {
                 .failed_answer()
                 .or_else(|| self.failed_read())
                 .or_else(|| self.failed_move())
+                .or_else(|| self.failed_lookup())
                 .filter(|(_, error)| error.status_code() == Some(401))
                 .map(|(epoch, _)| epoch),
             Self::LandingLoaded {
@@ -875,6 +896,11 @@ pub enum Cmd {
         epoch: u64,
         key: String,
     },
+    LookUpIssue {
+        epoch: u64,
+        key: String,
+        serial: u64,
+    },
 }
 
 impl Cmd {
@@ -888,6 +914,7 @@ impl Cmd {
             | Self::LoadIssues { .. }
             | Self::LoadPage { .. }
             | Self::ReadIssue { .. }
+            | Self::LookUpIssue { .. }
             | Self::ReadComments { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
@@ -1104,6 +1131,7 @@ impl AppModel {
         let selection = self.filters.selection();
         let epic_in_sight = self.selected_epic_in_sight();
         let mut cmds = self.apply(msg);
+        cmds.extend(self.start_pending_lookup());
         if selection != self.filters.selection() {
             self.filters.pinned.clear();
         }
@@ -1211,6 +1239,12 @@ impl AppModel {
             removal @ (Msg::ParentCleared { .. } | Msg::RemovalRead { .. }) => {
                 self.removal_answered(removal)
             }
+            Msg::IssueLookedUp {
+                epoch,
+                key,
+                serial,
+                result,
+            } => self.lookup_answered(epoch, &key, serial, result),
             create @ (Msg::CreateTypesLoaded { .. }
             | Msg::CreateFieldsLoaded { .. }
             | Msg::PicksLoaded { .. }
@@ -2527,6 +2561,7 @@ mod content;
 mod create;
 mod create_fields;
 mod epics;
+mod go_to_issue;
 mod issues;
 mod membership;
 mod navigate;

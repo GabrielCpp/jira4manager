@@ -158,7 +158,9 @@ fn returns_to_origin(held: &NavView, before: &MainView, after: &MainView) -> boo
         return false;
     }
     match after.view {
-        ViewKind::Issues => held.navigated && issues_project(before) == issues_project(after),
+        ViewKind::Issues => {
+            (held.navigated || held.palette) && issues_project(before) == issues_project(after)
+        }
         ViewKind::Board => board_pages(before) == board_pages(after),
         ViewKind::Epics => false,
     }
@@ -186,7 +188,7 @@ impl PaneFocus {
         };
         let held = before.and_then(|main| main.nav.as_ref());
         match &after.nav {
-            Some(nav) if nav.navigated => {
+            Some(nav) if nav.navigated || nav.palette => {
                 let chosen = held.is_none_or(|held| held.serial != nav.serial);
                 if failed(after) && (chosen || !before.is_some_and(failed)) {
                     self.due = Some(Due::Control("pane-retry".to_owned()));

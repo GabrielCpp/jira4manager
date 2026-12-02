@@ -11,7 +11,7 @@ use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use session_support::assert_revoked_screen;
 use support::{
-    choose_type, core_budget, issues_view, pick_value, pill_list, row_keys, shown_rows, signed_in,
+    choose_type, core_budget, issues_view, pick_value, pill_list, row_keys, signed_in,
     signed_in_to, signed_in_to_case1_with_a_triage_task, toolbar_view, type_text,
 };
 
@@ -142,12 +142,7 @@ fn a_401_on_the_types_read_still_revokes_the_session() {
 #[test]
 fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_the_core_budget() {
     let fake = jira_with_open_issues("CASE", 1000);
-    let harness = signed_in_to(&fake);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while shown_rows(&harness) < 1000 && Instant::now() < deadline {
-        harness.settle();
-    }
-    assert_eq!(row_keys(&harness).len(), 1000);
+    let harness = support::signed_in_to_a_thousand(&fake);
     let mut slowest = Duration::ZERO;
     let mut typed = String::new();
 
@@ -233,12 +228,7 @@ fn the_value_mix_narrows_by_each_pill_and_the_tooltip_follows() {
 #[test]
 fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
     let fake = jira_with_open_issues("CASE", 1000);
-    let harness = signed_in_to(&fake);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while shown_rows(&harness) < 1000 && Instant::now() < deadline {
-        harness.settle();
-    }
-    assert_eq!(row_keys(&harness).len(), 1000);
+    let harness = support::signed_in_to_a_thousand(&fake);
     let mut slowest = Duration::ZERO;
 
     for pill in [Pill::Status, Pill::Priority, Pill::Assignee, Pill::Epic] {
@@ -349,12 +339,7 @@ fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() 
 #[test]
 fn a_search_keystroke_on_a_thousand_issues_lands_within_the_core_budget() {
     let fake = jira_with_open_issues("CASE", 1000);
-    let harness = signed_in_to(&fake);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while shown_rows(&harness) < 1000 && Instant::now() < deadline {
-        harness.settle();
-    }
-    assert_eq!(row_keys(&harness).len(), 1000);
+    let harness = support::signed_in_to_a_thousand(&fake);
     harness.send_without_settling(Intent::TogglePill { pill: Pill::Epic });
     while !toolbar_view(&harness)
         .filters

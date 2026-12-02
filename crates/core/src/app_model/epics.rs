@@ -431,7 +431,7 @@ impl AppModel {
         cmds
     }
 
-    fn leave_view(&mut self) -> Option<Cmd> {
+    pub(super) fn leave_view(&mut self) -> Option<Cmd> {
         match self.view {
             ViewKind::Issues => {
                 self.leave_project();

@@ -8,7 +8,7 @@ pub mod property;
 use std::fs::File;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use j4m_core::snapshot::{
     BacklogContent, BoardContent, BoardIntent, BoardTab, FilterBarView, GroupView, Indicator,
@@ -18,7 +18,7 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_view,
     board_content, board_failure, board_line, board_loaded, board_ready, board_sync, card_keys,
-    show_backlog, show_board, show_tab,
+    project_open, show_backlog, show_board, show_tab,
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
@@ -270,6 +270,23 @@ pub fn open_first_issue(harness: &CoreHarness) -> String {
         .unwrap_or_else(|| panic!("expected at least one row"));
     harness.send(Intent::SelectIssue { key: key.clone() });
     key
+}
+
+pub fn signed_in_to_a_thousand(fake: &FakeJira) -> CoreHarness {
+    let harness = signed_in_to(fake);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_rows(&harness) < 1000 && Instant::now() < deadline {
+        harness.settle();
+    }
+    assert_eq!(row_keys(&harness).len(), 1000);
+    harness
+}
+
+pub fn issues_open(project: &str) -> (FakeJira, CoreHarness) {
+    let fake = FakeJira::mockup_world();
+    let harness = project_open(&fake, project);
+    harness.settle();
+    (fake, harness)
 }
 
 pub fn current_projects(harness: &CoreHarness) -> Vec<String> {

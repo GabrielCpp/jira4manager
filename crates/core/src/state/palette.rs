@@ -1,7 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crate::commands::{CommandId, IssueAct};
 use crate::snapshot::{PaletteContext, PaletteMode};
+use crate::state::go_to_issue::Lookup;
 
 const KEPT: usize = 5;
 
@@ -12,6 +13,8 @@ pub struct Palette {
     pub highlight: Option<String>,
     pub context: PaletteContext,
     pub revision: u64,
+    pub lookups: HashMap<String, Lookup>,
+    pub queued: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

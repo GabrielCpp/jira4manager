@@ -44,6 +44,7 @@ pub fn row_with(key: &str, summary: &str, status_name: &str) -> IssueRow {
             parent: None,
             labels: Vec::new(),
             updated: String::new(),
+            project: None,
         },
     }
 }

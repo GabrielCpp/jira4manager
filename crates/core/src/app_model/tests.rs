@@ -31,6 +31,7 @@ mod create_screen;
 mod create_values;
 mod epic_edit;
 mod filters;
+mod go_to_issue;
 mod kanban_backlog;
 mod members;
 mod pills;

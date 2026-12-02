@@ -26,6 +26,18 @@ pub const ROW_FIELDS: [&str; 8] = [
     "updated",
 ];
 
+pub const LOOKUP_FIELDS: [&str; 9] = [
+    "summary",
+    "status",
+    "issuetype",
+    "priority",
+    "assignee",
+    "parent",
+    "labels",
+    "updated",
+    "project",
+];
+
 pub const EPIC_FIELDS: [&str; 2] = ["summary", "status"];
 
 pub const EPIC_ROW_FIELDS: [&str; 4] = ["summary", "status", "assignee", "updated"];
@@ -442,6 +454,12 @@ mod tests {
             sprint(&["1", "2", "3"]).jql(),
             "project = CASE AND status in (1, 2, 3)"
         );
+    }
+
+    #[test]
+    fn the_key_lookup_asks_for_the_row_fields_and_the_project_and_no_more() {
+        assert_eq!(LOOKUP_FIELDS[..ROW_FIELDS.len()], ROW_FIELDS);
+        assert_eq!(LOOKUP_FIELDS[ROW_FIELDS.len()..], ["project"]);
     }
 
     #[test]

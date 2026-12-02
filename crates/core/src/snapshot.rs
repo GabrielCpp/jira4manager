@@ -129,6 +129,7 @@ pub struct MainView {
 pub struct NavView {
     pub serial: u64,
     pub navigated: bool,
+    pub palette: bool,
     pub origin_id: String,
     pub origin_row: String,
     pub back: String,
@@ -259,6 +260,13 @@ pub struct ListRowView {
     pub group: Option<RowGroup>,
     pub issue: Option<IssueOption>,
     pub trailing: Option<Trailing>,
+    pub mark: Option<RowMark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowMark {
+    Busy,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +279,7 @@ pub enum Trailing {
 pub enum PaletteMode {
     Commands,
     Projects,
+    Issues,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -284,12 +293,26 @@ pub struct PaletteContext {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteIntent {
-    Open { context: PaletteContext },
+    Open {
+        context: PaletteContext,
+        mode: PaletteMode,
+    },
+    Chord {
+        mode: PaletteMode,
+    },
+    Retry,
     Close,
-    Search { text: String, revision: u64 },
-    Step { down: bool },
+    Search {
+        text: String,
+        revision: u64,
+    },
+    Step {
+        down: bool,
+    },
     ChooseHighlighted,
-    Choose { token: String },
+    Choose {
+        token: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,6 +336,7 @@ pub struct IssueOption {
     pub issue_type: Option<String>,
     pub key: String,
     pub summary: String,
+    pub status: Option<String>,
     pub from: Option<String>,
 }
 

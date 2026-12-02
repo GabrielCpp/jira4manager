@@ -7,13 +7,14 @@ use j4m_core::snapshot::{
     Trailing, ViewKind,
 };
 use j4m_core::test_support::{
-    CoreHarness, backlog_open, backlog_sections, board_loaded, board_open, epics_open,
-    project_open, sent_calls, show_backlog, show_board,
+    CoreHarness, backlog_open, backlog_sections, board_loaded, board_open, epics_open, sent_calls,
+    show_backlog, show_board,
 };
 use j4m_core::{CoreEvent, Intent, copy};
 use jira_api::fake::scenarios::{self, BacklogMix, add_issue};
 use jira_api::fake::{Call, FakeJira};
 use support::backlog::{mix_world, row};
+use support::issues_open as issues;
 use support::{main_view, select_project};
 
 fn palette_intent(harness: &CoreHarness, intent: PaletteIntent) {
@@ -21,7 +22,13 @@ fn palette_intent(harness: &CoreHarness, intent: PaletteIntent) {
 }
 
 fn open_with(harness: &CoreHarness, context: PaletteContext) {
-    palette_intent(harness, PaletteIntent::Open { context });
+    palette_intent(
+        harness,
+        PaletteIntent::Open {
+            context,
+            mode: PaletteMode::Commands,
+        },
+    );
 }
 
 fn open(harness: &CoreHarness) {
@@ -150,13 +157,6 @@ fn requests(fake: &FakeJira) -> usize {
 fn on_the_board(project: &str) -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
     let harness = board_open(&fake, project);
-    (fake, harness)
-}
-
-fn issues(project: &str) -> (FakeJira, CoreHarness) {
-    let fake = FakeJira::mockup_world();
-    let harness = project_open(&fake, project);
-    harness.settle();
     (fake, harness)
 }
 

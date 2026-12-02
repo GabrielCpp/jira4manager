@@ -34,8 +34,8 @@ use j4m_app::widgets::{
 };
 use j4m_core::snapshot::{
     BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, IssuesState, Lead, ListView,
-    MainView, PaletteContext, PaletteIntent, PaneBody, PickerView, Screen, SectionKey, Tab,
-    ViewKind,
+    MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody, PickerView, Screen, SectionKey,
+    Tab, ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -1399,6 +1399,7 @@ fn run_palette_command(rig: &support::Rig, token: &str) {
         rig,
         PaletteIntent::Open {
             context: PaletteContext::default(),
+            mode: PaletteMode::Commands,
         },
     );
     palette_intent(
@@ -1426,6 +1427,7 @@ fn open_palette(rig: &support::Rig, state: &str) {
                 filter_box: true,
                 ..PaletteContext::default()
             },
+            mode: PaletteMode::Commands,
         },
     );
     if state.starts_with("palette-projects") {

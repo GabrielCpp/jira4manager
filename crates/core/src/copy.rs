@@ -931,6 +931,9 @@ pub const PALETTE_COMMAND_PLACEHOLDER: &str = "Type a command";
 pub const PALETTE_PROJECT_PLACEHOLDER: &str = "Find a project";
 pub const PALETTE_RECENT: &str = "Recent";
 pub const PALETTE_HINT: &str = "↑↓ move · Enter run · Esc close";
+pub const PALETTE_ISSUES: &str = "Go to issue";
+pub const PALETTE_ISSUE_PLACEHOLDER: &str = "Find an issue by key or summary";
+pub const PALETTE_ISSUE_HINT: &str = "↑↓ move · Enter open · Esc close";
 pub const GO_TO_PROJECT: &str = "Go to project";
 pub const GO_TO_ISSUES: &str = "Go to Issues";
 pub const GO_TO_EPICS: &str = "Go to Epics";
@@ -951,6 +954,54 @@ pub const EDIT_LABELS_COMMAND: &str = "Edit labels";
 #[must_use]
 pub fn palette_issue_group(key: &str) -> String {
     format!("On {key}")
+}
+
+#[must_use]
+pub fn palette_searching(project: &str) -> String {
+    format!("Searching {project}")
+}
+
+#[must_use]
+pub fn palette_recent_issues(project: &str) -> String {
+    format!("Recently updated in {project}")
+}
+
+#[must_use]
+pub fn looking_up(key: &str) -> String {
+    format!("Looking up {key}…")
+}
+
+#[must_use]
+pub fn no_issue_under(key: &str) -> String {
+    format!("Jira has no issue you can browse under {key}.")
+}
+
+#[must_use]
+pub fn lookup_failed(key: &str, status: Option<u16>) -> String {
+    match status {
+        Some(status) => format!("Looking up {key} failed · HTTP {status}"),
+        None => format!("Looking up {key} failed"),
+    }
+}
+
+#[must_use]
+pub fn issue_result_label(
+    kind: &str,
+    key: &str,
+    status: &str,
+    summary: &str,
+    from: Option<&str>,
+) -> String {
+    let head = if kind.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{kind} {key}")
+    };
+    let label = format!("{head}, {status}, {summary}");
+    match from {
+        Some(project) => format!("{label}, {project}"),
+        None => label,
+    }
 }
 
 #[must_use]

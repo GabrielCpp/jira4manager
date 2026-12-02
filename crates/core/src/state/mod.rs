@@ -13,6 +13,7 @@ pub mod field_kind;
 pub mod field_value;
 pub mod filters;
 pub mod fuzzy;
+pub mod go_to_issue;
 pub mod groups;
 pub mod highlight;
 pub mod in_flight;

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use jira_api::IssueRow;
 
@@ -10,9 +11,9 @@ use crate::commands::{
 };
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, Intent, ListFooter,
-    ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode, PaletteView,
-    ProjectsView, RowGroup, Trailing, ViewKind,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, Intent, IssueOption,
+    ListFooter, ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode,
+    PaletteView, ProjectsView, RowGroup, RowMark, Trailing, ViewKind,
 };
 use crate::state::detail::{Pane, ReadState};
 use crate::state::filters::is_standard;
@@ -34,13 +35,15 @@ struct Target {
     open: Option<Intent>,
 }
 
-struct Row {
-    token: String,
-    label: String,
-    trailing: Option<Trailing>,
-    group: Option<RowGroup>,
-    command: Option<CommandId>,
-    chosen: bool,
+pub(super) struct Row {
+    pub token: String,
+    pub label: String,
+    pub trailing: Option<Trailing>,
+    pub group: Option<RowGroup>,
+    pub command: Option<CommandId>,
+    pub chosen: bool,
+    pub issue: Option<IssueOption>,
+    pub mark: Option<RowMark>,
 }
 
 struct Shown {
@@ -319,6 +322,8 @@ impl AppModel {
             group,
             command: Some(command),
             chosen: false,
+            issue: None,
+            mark: None,
         };
         let text = palette.text.trim();
         if !text.is_empty() {
@@ -371,6 +376,8 @@ impl AppModel {
             group: None,
             command: None,
             chosen: entry.current,
+            issue: None,
+            mark: None,
         })
         .collect()
     }
@@ -381,6 +388,7 @@ impl AppModel {
         let rows = match palette.mode {
             PaletteMode::Commands => self.command_rows(palette, &here),
             PaletteMode::Projects => Self::project_rows(palette, main),
+            PaletteMode::Issues => self.issue_rows(&palette.text),
         };
         let tokens: Vec<String> = rows.iter().map(|row| row.token.clone()).collect();
         let highlighted = highlight::settle(&tokens, palette.highlight.as_deref());
@@ -405,6 +413,7 @@ impl AppModel {
         let (name, placeholder) = match palette.mode {
             PaletteMode::Commands => (copy::PALETTE_COMMANDS, copy::PALETTE_COMMAND_PLACEHOLDER),
             PaletteMode::Projects => (copy::PALETTE_PROJECTS, copy::PALETTE_PROJECT_PLACEHOLDER),
+            PaletteMode::Issues => (copy::PALETTE_ISSUES, copy::PALETTE_ISSUE_PLACEHOLDER),
         };
         let trimmed = palette.text.trim();
         let nothing =
@@ -418,23 +427,29 @@ impl AppModel {
                 detail: None,
                 chosen: row.chosen,
                 group: row.group,
-                issue: None,
+                issue: row.issue,
                 trailing: row.trailing,
+                mark: row.mark,
             })
             .collect();
         let mut list = single_view("palette", name, views);
         list.title = Some(name.to_owned());
         name.clone_into(&mut list.search_label);
         list.nothing = nothing;
-        copy::PALETTE_HINT.clone_into(&mut list.hint);
-        list.footer = here
-            .selected
-            .as_deref()
-            .filter(|_| palette.mode == PaletteMode::Commands)
-            .map(|key| ListFooter {
-                text: copy::palette_context(key),
-                clear: false,
-            });
+        let hint = match palette.mode {
+            PaletteMode::Issues => copy::PALETTE_ISSUE_HINT,
+            _ => copy::PALETTE_HINT,
+        };
+        hint.clone_into(&mut list.hint);
+        list.footer = match palette.mode {
+            PaletteMode::Commands => here.selected.as_deref().map(copy::palette_context),
+            PaletteMode::Issues => self
+                .current
+                .as_ref()
+                .map(|_| copy::palette_searching(&self.selected_project_name())),
+            PaletteMode::Projects => None,
+        }
+        .map(|text| ListFooter { text, clear: false });
         Some(PaletteView {
             mode: palette.mode,
             placeholder,
@@ -450,19 +465,26 @@ impl AppModel {
             return Vec::new();
         }
         match intent {
-            PaletteIntent::Open { context } => {
+            PaletteIntent::Open { context, mode } => {
                 if self.palette.is_none() && self.create.is_none() {
                     self.palette_serial += 1;
                     self.palette = Some(Palette {
-                        mode: PaletteMode::Commands,
+                        mode,
                         text: String::new(),
                         highlight: None,
                         context,
                         revision: self.palette_serial,
+                        lookups: HashMap::new(),
+                        queued: None,
                     });
                 }
                 Vec::new()
             }
+            PaletteIntent::Chord { mode } => {
+                self.palette_chord(mode);
+                Vec::new()
+            }
+            PaletteIntent::Retry => self.retry_lookup(),
             PaletteIntent::Close => {
                 self.palette = None;
                 Vec::new()
@@ -471,6 +493,7 @@ impl AppModel {
                 if let Some(palette) = self.palette.as_mut().filter(|p| p.revision == revision) {
                     palette.text = text;
                     palette.highlight = None;
+                    palette.queued = None;
                 }
                 Vec::new()
             }
@@ -495,6 +518,26 @@ impl AppModel {
         }
     }
 
+    fn palette_chord(&mut self, mode: PaletteMode) {
+        let Some(open) = self.palette.as_ref().map(|palette| palette.mode) else {
+            return;
+        };
+        if (open == PaletteMode::Issues) == (mode == PaletteMode::Issues) {
+            self.palette = None;
+            return;
+        }
+        self.palette_serial += 1;
+        let revision = self.palette_serial;
+        if let Some(palette) = self.palette.as_mut() {
+            palette.mode = mode;
+            palette.text.clear();
+            palette.highlight = None;
+            palette.revision = revision;
+            palette.lookups.clear();
+            palette.queued = None;
+        }
+    }
+
     fn palette_run(&mut self, token: &str) -> Vec<Cmd> {
         let Some(shown) = self.palette_shown() else {
             return Vec::new();
@@ -505,6 +548,10 @@ impl AppModel {
         let Some(row) = shown.rows.iter().find(|row| row.token == token) else {
             return Vec::new();
         };
+        if mode == PaletteMode::Issues {
+            let token = row.token.clone();
+            return self.choose_issue(&token);
+        }
         if mode == PaletteMode::Projects {
             let key = row.token.clone();
             self.palette = None;

@@ -11,8 +11,8 @@ use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
-    JiraApi, JiraError, LABEL_PAGE_SIZE, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope, SearchPage,
-    SectionList, SectionQuery, Sprint, SprintStates,
+    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope,
+    SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -1377,6 +1377,18 @@ impl Executor {
             Cmd::ReadMembership { epoch, key } => {
                 let result = self.read_membership(&key).await;
                 self.send(Msg::MembershipRead { epoch, key, result });
+            }
+            Cmd::LookUpIssue { epoch, key, serial } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.read_row(&key, &LOOKUP_FIELDS)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::IssueLookedUp {
+                    epoch,
+                    key,
+                    serial,
+                    result,
+                });
             }
             _ => {}
         }

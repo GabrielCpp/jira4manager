@@ -90,8 +90,12 @@ impl AppModel {
         self.open_epic_pane(epic, None, start, true)
     }
 
-    fn set_nav(&mut self, start: Start, navigated: bool) {
-        let serial = if navigated { self.next_generation() } else { 0 };
+    pub(super) fn set_nav(&mut self, start: Start, navigated: bool) {
+        let serial = if navigated || matches!(start, Start::Palette { .. }) {
+            self.next_generation()
+        } else {
+            0
+        };
         self.nav = Some(Navigation {
             start,
             navigated,
@@ -242,6 +246,7 @@ impl AppModel {
         Some(NavView {
             serial: nav.serial,
             navigated: nav.navigated,
+            palette: matches!(nav.start, Start::Palette { .. }),
             origin_id: nav.start.control_id(),
             origin_row: nav.start.row().to_owned(),
             back: back.to_owned(),

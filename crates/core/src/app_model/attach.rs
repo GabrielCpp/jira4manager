@@ -51,9 +51,11 @@ fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> ListRowView {
             issue_type,
             key: row.key.clone(),
             summary: row.fields.summary.clone(),
+            status: None,
             from,
         }),
         trailing: None,
+        mark: None,
     }
 }
 

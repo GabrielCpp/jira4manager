@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::InputState;
-use j4m_core::snapshot::{PaletteIntent, PaletteView};
+use j4m_core::snapshot::{PaletteIntent, PaletteMode, PaletteView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -27,7 +27,7 @@ pub const ACTIONS: ListActions = ListActions {
     choose_highlighted: Intent::Palette(PaletteIntent::ChooseHighlighted),
     choose: |token| Intent::Palette(PaletteIntent::Choose { token }),
     step: |down| Intent::Palette(PaletteIntent::Step { down }),
-    retry: Intent::Palette(PaletteIntent::Close),
+    retry: Intent::Palette(PaletteIntent::Retry),
     close: Intent::Palette(PaletteIntent::Close),
     clear: None,
     loading: option_list::loading_line,
@@ -41,14 +41,21 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 #[must_use]
-pub fn chord(keystroke: &Keystroke, mac: bool) -> bool {
+pub fn chord(keystroke: &Keystroke, mac: bool) -> Option<PaletteMode> {
     let held = keystroke.modifiers;
     let secondary = if mac {
         held.platform && !held.control
     } else {
         held.control && !held.platform
     };
-    keystroke.key == "k" && secondary && !held.shift && !held.alt && !held.function
+    if !secondary || held.shift || held.alt || held.function {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "k" => Some(PaletteMode::Commands),
+        "p" => Some(PaletteMode::Issues),
+        _ => None,
+    }
 }
 
 pub fn render(
@@ -95,25 +102,37 @@ pub fn render(
 mod tests {
     use super::*;
 
-    fn chord_of(text: &'static str, mac: bool) -> bool {
+    fn chord_of(text: &'static str, mac: bool) -> Option<PaletteMode> {
         chord(&Keystroke::parse(text).unwrap(), mac)
     }
 
     #[test]
-    fn the_platforms_secondary_modifier_alone_with_k_is_the_chord() {
-        assert!(chord_of("ctrl-k", false));
-        assert!(chord_of("cmd-k", true));
+    fn the_platforms_secondary_modifier_alone_with_k_or_p_is_the_chord() {
+        assert_eq!(chord_of("ctrl-k", false), Some(PaletteMode::Commands));
+        assert_eq!(chord_of("cmd-k", true), Some(PaletteMode::Commands));
+        assert_eq!(chord_of("ctrl-p", false), Some(PaletteMode::Issues));
+        assert_eq!(chord_of("cmd-p", true), Some(PaletteMode::Issues));
     }
 
     #[test]
     fn the_other_modifier_or_an_extra_one_is_not_the_chord() {
-        assert!(!chord_of("cmd-k", false));
-        assert!(!chord_of("ctrl-k", true));
-        assert!(!chord_of("ctrl-shift-k", false));
-        assert!(!chord_of("ctrl-alt-k", false));
-        assert!(!chord_of("cmd-shift-k", true));
-        assert!(!chord_of("k", false));
-        assert!(!chord_of("ctrl-j", false));
-        assert!(!chord_of("ctrl-cmd-k", false));
+        for text in [
+            "cmd-k",
+            "cmd-p",
+            "ctrl-shift-k",
+            "ctrl-shift-p",
+            "ctrl-alt-k",
+            "ctrl-alt-p",
+            "k",
+            "p",
+            "ctrl-j",
+            "ctrl-cmd-k",
+            "ctrl-cmd-p",
+        ] {
+            assert_eq!(chord_of(text, false), None, "{text}");
+        }
+        for text in ["ctrl-k", "ctrl-p", "cmd-shift-k", "cmd-shift-p"] {
+            assert_eq!(chord_of(text, true), None, "{text}");
+        }
     }
 }
