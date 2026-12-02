@@ -599,6 +599,35 @@ Checked on 2026-11-29 against the sandbox site, on the team-managed kanban proje
 - That day a debug build of the app ran against the site with no display. It drew the `CASE1` board with the Board tab alone. So a manager cannot open Backlog on this board, and the choice between the list and the fallback is unobserved on the live site.
 - Open: criteria 13 and 14 of the story `show-kanban-backlog` are not met. On 2026-11-30 the operator accepted them as open, waiting on one manual step. The step is to open the `CASE1` project settings, then Features, and turn Backlog on. After it, run `the_sandbox_reads_the_kanban_backlog` again. Then open Backlog in a debug build of the app against the site, and compare the rows and their order with Jira's own Backlog. Record here what the list answered, which path the app took and whether the rows matched.
 
+## Command palette
+
+Ctrl+K, or Cmd+K on macOS, opens one overlay over the main screen.
+The palette sends no Jira request.
+The core owns it: `AppModel.palette`, the recent list and the registry in `crates/core/src/commands.rs`.
+The registry holds every command id with its name, its shortcut label and the rule that offers it, and `run` returns the intents the same key or button sends.
+A command and its key share one function where a key had its own rule, such as `backlog_intent` for X and M.
+
+The shell reads the chord before its dialog, filter, inline edit and editor branches.
+It sends `Palette(Open)` with the focused element, the focused Backlog row, the focused card and whether a filter box shows.
+The chord does nothing and propagates while the create dialog, an open pill list, the board picker, the Move to menu, a pane list, the narrow nav menu or a drag is active.
+While the palette is open the chord and Esc close it, and the shell swallows Esc so an open pane stays open.
+Closing returns focus to the origin by its accessible id, or to the list when that element is gone.
+
+The list is the shared `option_list::panel`, drawn in a deferred scrim.
+A click on the scrim closes the palette, and a click on the card does not.
+Tab and Shift+Tab keep focus in the search box through the `Palette` key context.
+A command mode and a project mode share the box.
+Go to project switches the mode, clears the text and bumps the revision.
+A search intent carries the revision it was typed under, and the core drops one from an older revision, such as the echo of the Enter key.
+
+Fuzzy match is in `state/fuzzy.rs`.
+Every typed character must appear in the name in order, ignoring case.
+The rank is the earliest first hit, then the shortest span, and ties keep the registry order.
+The recent list holds five command ids, newest first, shows while the box is empty and clears when the session leaves the main screen.
+Commands that need no Jira call run inside the core.
+Switch theme and Focus filter go out as `CoreEvent`s through `Cmd::Notify`, because the window owns the theme and the focus.
+The theme switch lasts for the session and writes nothing to the config.
+
 ## Unconfirmed
 
 The address of Create in the browser, `/secure/CreateIssueDetails!init.jspa?pid=<project id>&issuetype=<type id>`, is the direct link Atlassian documents for Jira Cloud.
