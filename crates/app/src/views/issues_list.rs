@@ -19,14 +19,7 @@ use crate::{a11y, strings};
 
 #[must_use]
 pub fn highlighted(issues: &IssuesView) -> Option<String> {
-    let IssuesState::Groups { groups, .. } = &issues.state else {
-        return None;
-    };
-    groups
-        .iter()
-        .flat_map(|group| &group.rows)
-        .find(|row| row.selected)
-        .map(|row| row.key.clone())
+    issues.highlighted().map(str::to_owned)
 }
 
 #[must_use]

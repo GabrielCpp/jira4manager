@@ -178,13 +178,7 @@ pub fn sections(backlog: &BacklogView) -> &[SectionView] {
 
 #[must_use]
 pub fn rows(backlog: &BacklogView) -> Vec<&RowView> {
-    match &backlog.content {
-        BacklogContent::Sections(sections) => {
-            sections.iter().flat_map(|section| &section.rows).collect()
-        }
-        BacklogContent::Kanban(held) => held.rows.iter().collect(),
-        BacklogContent::Loading | BacklogContent::Failed(_) => Vec::new(),
-    }
+    backlog.rows()
 }
 
 #[must_use]

@@ -51,6 +51,7 @@ fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> ListRowView {
             summary: row.fields.summary.clone(),
             from,
         }),
+        trailing: None,
     }
 }
 

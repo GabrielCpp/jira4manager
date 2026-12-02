@@ -65,6 +65,7 @@ pub(super) fn row_views(
             detail: row.detail,
             group: None,
             issue: None,
+            trailing: None,
         })
         .collect()
 }

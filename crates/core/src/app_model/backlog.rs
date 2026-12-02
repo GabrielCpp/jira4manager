@@ -449,13 +449,26 @@ impl AppModel {
     }
 
     fn backlog_offered(&self, load: &BoardLoad) -> bool {
-        let Some(memory) = self.board_memories.get(&load.project) else {
+        self.board_draws_backlog(
+            &load.project,
+            load.shown.as_ref(),
+            load.tab == BoardTab::Backlog,
+        )
+    }
+
+    pub(super) fn board_draws_backlog(
+        &self,
+        project: &str,
+        shown: Option<&BoardLine>,
+        on_backlog: bool,
+    ) -> bool {
+        let Some(memory) = self.board_memories.get(project) else {
             return false;
         };
         memory.list.is_some()
-            && load.shown.as_ref().is_some_and(|line| {
+            && shown.is_some_and(|line| {
                 line.kind == BoardKind::Scrum
-                    || load.tab == BoardTab::Backlog
+                    || on_backlog
                     || memory
                         .configured
                         .get(&line.id)

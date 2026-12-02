@@ -924,6 +924,30 @@ pub fn nothing_matches(trimmed: &str) -> String {
     format!("Nothing matches \"{trimmed}\"")
 }
 
+pub const PALETTE: &str = "Command palette";
+pub const PALETTE_COMMANDS: &str = "Commands";
+pub const PALETTE_PROJECTS: &str = "Go to project";
+pub const PALETTE_COMMAND_PLACEHOLDER: &str = "Type a command";
+pub const PALETTE_PROJECT_PLACEHOLDER: &str = "Find a project";
+pub const PALETTE_RECENT: &str = "Recent";
+pub const PALETTE_HINT: &str = "↑↓ move · Enter run · Esc close";
+pub const GO_TO_PROJECT: &str = "Go to project";
+pub const GO_TO_ISSUES: &str = "Go to Issues";
+pub const GO_TO_EPICS: &str = "Go to Epics";
+pub const GO_TO_BOARD: &str = "Go to Board";
+pub const GO_TO_BACKLOG: &str = "Go to Backlog";
+pub const SHOW_DONE_COMMAND: &str = "Show done";
+pub const HIDE_DONE_COMMAND: &str = "Hide done";
+pub const SELECT: &str = "Select";
+pub const FOCUS_FILTER: &str = "Focus filter";
+pub const SWITCH_THEME: &str = "Switch theme";
+pub const SIGN_OUT_COMMAND: &str = "Sign out";
+
+#[must_use]
+pub fn palette_context(key: &str) -> String {
+    format!("Issue commands apply to {key}")
+}
+
 #[must_use]
 pub fn value_label(text: &str, count: usize) -> String {
     format!("{text}, {}", issue_count(count))

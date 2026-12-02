@@ -473,6 +473,9 @@ impl Executor {
             Cmd::OpenUrl(url) => {
                 let _ = self.events.try_send(CoreEvent::OpenUrl(url));
             }
+            Cmd::Notify(event) => {
+                let _ = self.events.try_send(event);
+            }
             other => self.execute_pane(other).await,
         }
     }

@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod commands;
 pub mod config;
 pub mod copy;
 pub mod ports;

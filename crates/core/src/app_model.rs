@@ -14,9 +14,9 @@ use crate::config::DebugSession;
 use crate::copy::{self, Messages};
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
-    BoardTab, ChildFocusMove, CreateReturn, CrumbView, HeaderView, Indicator, Intent, MainView,
-    MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry, ProjectsView, Screen,
-    SectionKey, SignInView, Snapshot, ViewKind,
+    BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
+    MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
+    ProjectsView, Screen, SectionKey, SignInView, Snapshot, ViewKind,
 };
 use crate::state::backlog::{BacklogResult, Section};
 use crate::state::backlog_move::{BacklogMove, MoveRun};
@@ -37,6 +37,7 @@ use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
+use crate::state::palette::{Palette, Recent};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -735,6 +736,7 @@ pub enum Cmd {
         duration: Duration,
     },
     OpenUrl(String),
+    Notify(CoreEvent),
     LoadCreateTypes {
         epoch: u64,
         project: String,
@@ -923,7 +925,8 @@ impl Cmd {
             | Self::StopRead
             | Self::EndSession
             | Self::StartTimer { .. }
-            | Self::OpenUrl(_) => false,
+            | Self::OpenUrl(_)
+            | Self::Notify(_) => false,
         }
     }
 }
@@ -1006,6 +1009,9 @@ pub struct AppModel {
     standard_types: HashMap<String, Vec<String>>,
     parent_moves: HashMap<String, ParentMove>,
     child_focus: Option<(String, ChildFocusMove)>,
+    palette: Option<Palette>,
+    palette_serial: u64,
+    recent: Recent,
 }
 
 impl AppModel {
@@ -1072,6 +1078,9 @@ impl AppModel {
             standard_types: HashMap::new(),
             parent_moves: HashMap::new(),
             child_focus: None,
+            palette: None,
+            palette_serial: 0,
+            recent: Recent::default(),
         }
     }
 
@@ -1100,6 +1109,8 @@ impl AppModel {
         if was_main && self.place != Place::Main {
             self.filters.values.close_list();
             self.board_filters.filters.values.close_list();
+            self.palette = None;
+            self.recent.clear();
             cmds.push(Cmd::StopIssues);
         }
         cmds
@@ -1695,12 +1706,12 @@ impl AppModel {
             intent @ (Intent::StartTitleEdit { .. }
             | Intent::SetTitleText { .. }
             | Intent::SubmitTitle { .. }
-            | Intent::CancelTitleEdit { .. }) => self.title_intent(intent),
-            intent @ (Intent::StartContentEdit { .. }
+            | Intent::CancelTitleEdit { .. }
+            | Intent::StartContentEdit { .. }
             | Intent::SetContentText { .. }
             | Intent::ChooseContentTab { .. }
             | Intent::SubmitContent { .. }
-            | Intent::CancelContentEdit { .. }) => self.content_intent(intent),
+            | Intent::CancelContentEdit { .. }) => self.edit_intent(intent),
             intent @ (Intent::OpenProperty { .. }
             | Intent::OpenLead { .. }
             | Intent::SetPropertySearch { .. }
@@ -1737,12 +1748,29 @@ impl AppModel {
             | Intent::SubmitCreate
             | Intent::RetryCreateRead
             | Intent::OpenCreated { .. }) => self.create_intent(intent),
-            Intent::SignOut => self.sign_out(),
+            intent @ (Intent::SignOut | Intent::Palette(_)) => self.window_intent(intent),
+        }
+    }
+
+    fn window_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::Palette(intent) => self.palette_intent(intent),
+            _ => self.sign_out(),
         }
     }
 
     fn epics_view_takes(&self, intent: &Intent) -> bool {
         self.view == ViewKind::Epics && epics::takes(intent)
+    }
+
+    fn edit_intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::StartTitleEdit { .. }
+            | Intent::SetTitleText { .. }
+            | Intent::SubmitTitle { .. }
+            | Intent::CancelTitleEdit { .. } => self.title_intent(intent),
+            _ => self.content_intent(intent),
+        }
     }
 
     fn content_intent(&mut self, intent: Intent) -> Vec<Cmd> {
@@ -2286,7 +2314,11 @@ impl AppModel {
                 form_revision: self.form.revision,
                 token_reset: self.form.token_reset,
             }),
-            Place::Main => Screen::Main(Box::new(self.main_view())),
+            Place::Main => {
+                let mut main = self.main_view();
+                main.palette = self.palette_view(&main);
+                Screen::Main(Box::new(main))
+            }
         };
         Snapshot {
             screen,
@@ -2383,6 +2415,7 @@ impl AppModel {
             create_return: self.create_return.clone(),
             signing_out: self.signing_out,
             nav,
+            palette: None,
         }
     }
 
@@ -2483,6 +2516,7 @@ mod issues;
 mod membership;
 mod navigate;
 mod option_list;
+mod palette;
 mod pills;
 mod properties;
 mod property_edit;

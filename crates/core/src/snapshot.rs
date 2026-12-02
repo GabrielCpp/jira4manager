@@ -120,6 +120,7 @@ pub struct MainView {
     pub create_return: Option<CreateReturn>,
     pub signing_out: bool,
     pub nav: Option<NavView>,
+    pub palette: Option<PaletteView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +256,47 @@ pub struct ListRowView {
     pub highlighted: bool,
     pub group: Option<RowGroup>,
     pub issue: Option<IssueOption>,
+    pub trailing: Option<Trailing>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trailing {
+    Shortcut(String),
+    Key(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteMode {
+    Commands,
+    Projects,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PaletteContext {
+    pub focused: Option<String>,
+    pub row: Option<String>,
+    pub card: Option<String>,
+    pub filter_box: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteIntent {
+    Open { context: PaletteContext },
+    Close,
+    Search { text: String },
+    Step { down: bool },
+    ChooseHighlighted,
+    Choose { token: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteView {
+    pub mode: PaletteMode,
+    pub placeholder: &'static str,
+    pub list: ListView,
+    pub origin: Option<String>,
+    pub revision: u64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -575,6 +617,33 @@ impl<C> BoardPage<C> {
     #[must_use]
     pub fn drawn(&self) -> (&str, Option<u64>) {
         (&self.project_key, self.board)
+    }
+}
+
+impl BacklogView {
+    #[must_use]
+    pub fn rows(&self) -> Vec<&RowView> {
+        match &self.content {
+            BacklogContent::Sections(sections) => {
+                sections.iter().flat_map(|section| &section.rows).collect()
+            }
+            BacklogContent::Kanban(held) => held.rows.iter().collect(),
+            BacklogContent::Loading | BacklogContent::Failed(_) => Vec::new(),
+        }
+    }
+}
+
+impl IssuesView {
+    #[must_use]
+    pub fn highlighted(&self) -> Option<&str> {
+        let IssuesState::Groups { groups, .. } = &self.state else {
+            return None;
+        };
+        groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .find(|row| row.selected)
+            .map(|row| row.key.as_str())
     }
 }
 
@@ -1302,11 +1371,14 @@ pub enum Intent {
         key: String,
     },
     SignOut,
+    Palette(PaletteIntent),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     OpenUrl(String),
+    FocusFilter,
+    SwitchTheme,
 }
 
 #[cfg(test)]
