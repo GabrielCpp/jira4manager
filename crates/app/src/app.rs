@@ -13,6 +13,7 @@ pub fn init(cx: &mut App) {
     crate::views::backlog_menu::bind_keys(cx);
     crate::views::board_picker::bind_keys(cx);
     crate::views::body_walk::bind_keys(cx);
+    crate::views::palette::bind_keys(cx);
 }
 
 pub fn run(ports: Ports, opener: Arc<dyn Opener>) {

@@ -30,6 +30,7 @@ pub mod issues_list;
 pub mod issues_toolbar;
 pub mod list_states;
 pub mod option_list;
+pub mod palette;
 pub mod pane_focus;
 pub mod progress_bar;
 pub mod property_controls;

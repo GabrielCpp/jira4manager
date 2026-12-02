@@ -11,11 +11,12 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use j4m_core::commands::{self, CommandId};
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
     CreateView, EditorView, FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView,
-    NewEpic, OpenedBy, Opens, PaneBody, PaneView, PickerView, Pill, PillList, ProjectsView, Screen,
-    Tab, TitleControl, ViewKind,
+    NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody, PaneView, PickerView, Pill,
+    PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -41,6 +42,7 @@ use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
 use crate::views::option_list::{self, ListActions};
+use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
 use crate::views::sidebar::Sidebar;
@@ -52,7 +54,7 @@ use crate::views::{
     sidebar, sign_in,
 };
 use crate::widgets::{button, danger_text, note, popover_list_height, region, success_text};
-use crate::{a11y, strings};
+use crate::{a11y, strings, theme};
 
 const LIST_MIN_WIDTH: f32 = 360.;
 const OPEN_LIST_WIDTH: f32 = 560.;
@@ -72,6 +74,7 @@ pub struct Shell {
     filter_revision: Option<(Bar, u64)>,
     pill_search: Entity<InputState>,
     pill_search_revision: Option<(Bar, u64)>,
+    palette: PaletteState,
     create_summary: Entity<InputState>,
     create_description: Entity<TextareaState>,
     create_revision: Option<u64>,
@@ -127,6 +130,7 @@ impl Shell {
             window,
             cx,
         ));
+        let palette = PaletteState::new(&handle, &mut subscriptions, window, cx);
         let create_summary = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SUMMARY));
         let create_description = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -157,14 +161,7 @@ impl Shell {
         let focus = cx.focus_handle();
         let list_focus = cx.focus_handle();
         let count_focus = cx.focus_handle();
-        let weak = cx.weak_entity();
-        let count_hover: HoverFn = Rc::new(move |over, _, cx| {
-            weak.update(cx, |shell, cx| {
-                shell.count_tip.hover(over);
-                cx.notify();
-            })
-            .ok();
-        });
+        let count_hover = Self::count_hover(cx);
         window.focus(&focus, cx);
         let mut shell = Self {
             snapshot: handle.latest(),
@@ -177,6 +174,7 @@ impl Shell {
             filter_revision: None,
             pill_search,
             pill_search_revision: None,
+            palette,
             create_summary,
             create_description,
             create_revision: None,
@@ -213,6 +211,17 @@ impl Shell {
         shell.sync_form(window, cx);
         Self::watch(&shell.handle, window, cx);
         shell
+    }
+
+    fn count_hover(cx: &mut Context<Self>) -> HoverFn {
+        let weak = cx.weak_entity();
+        Rc::new(move |over, _, cx| {
+            weak.update(cx, |shell, cx| {
+                shell.count_tip.hover(over);
+                cx.notify();
+            })
+            .ok();
+        })
     }
 
     fn subscribe_enter(
@@ -399,26 +408,106 @@ impl Shell {
         })
         .detach();
         let events = handle.events();
-        cx.spawn(async move |this, cx| {
-            while let Ok(CoreEvent::OpenUrl(url)) = events.recv().await {
-                let Ok(opener) = this.update(cx, |shell, _| Arc::clone(&shell.opener)) else {
-                    break;
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let alive = match event {
+                    CoreEvent::OpenUrl(url) => Self::open_url(&this, url, cx).await,
+                    CoreEvent::FocusFilter => this.update_in(cx, Shell::focus_filter).is_ok(),
+                    CoreEvent::SwitchTheme => this.update(cx, |_, cx| theme::switch(cx)).is_ok(),
                 };
-                let target = url.clone();
-                let failed = cx
-                    .background_executor()
-                    .spawn(async move { opener.open(&target).is_err() })
-                    .await;
-                if failed
-                    && this
-                        .update(cx, |shell, _| shell.browser_failed(&url))
-                        .is_err()
-                {
+                if !alive {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    async fn open_url(
+        this: &WeakEntity<Shell>,
+        url: String,
+        cx: &mut gpui::AsyncWindowContext,
+    ) -> bool {
+        let Ok(opener) = this.update(cx, |shell, _| Arc::clone(&shell.opener)) else {
+            return false;
+        };
+        let target = url.clone();
+        let failed = cx
+            .background_executor()
+            .spawn(async move { opener.open(&target).is_err() })
+            .await;
+        !failed
+            || this
+                .update(cx, |shell, _| shell.browser_failed(&url))
+                .is_ok()
+    }
+
+    fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.count_tip.dismiss();
+        let filter = self.filter.read(cx).focus_handle(cx);
+        window.focus(&filter, cx);
+        cx.notify();
+    }
+
+    fn filters_shown(&self) -> bool {
+        !self.pane_focus.covers_list() && self.filters().is_some_and(|filters| filters.enabled)
+    }
+
+    fn palette_context(&self, window: &Window) -> PaletteContext {
+        let focused = a11y::focused_id(window);
+        let main = main_of(&self.snapshot);
+        let row = main
+            .and_then(|main| main.backlog.as_ref())
+            .and_then(|listed| focused_row(listed, window));
+        let card = main
+            .and_then(|main| main.board.as_ref())
+            .zip(focused.as_deref())
+            .and_then(|(held, id)| {
+                let spot = board::spot(held, id)?;
+                board::card_key(held, spot).map(str::to_owned)
+            });
+        PaletteContext {
+            focused,
+            row,
+            card,
+            filter_box: self.filters_shown(),
+        }
+    }
+
+    fn sync_palette(
+        &mut self,
+        before: Option<PaletteOrigin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = main_of(&self.snapshot)
+            .and_then(|main| main.palette.as_ref())
+            .map(|view| (view.revision, view.text.clone(), view.placeholder));
+        let Some((revision, text, placeholder)) = shown else {
+            self.palette.revision = None;
+            let Some(PaletteOrigin(origin)) = before.filter(|_| main_of(&self.snapshot).is_some())
+            else {
+                return;
+            };
+            let search = self.palette.search.read(cx).focus_handle(cx);
+            if search.is_focused(window) || window.focused(cx).is_none() {
+                let back = origin.is_some_and(|id| a11y::focus(&id, window, cx));
+                if !back {
+                    window.focus(&self.list_focus, cx);
+                }
+            }
+            return;
+        };
+        if self.palette.revision == Some(revision) {
+            return;
+        }
+        self.palette.revision = Some(revision);
+        self.palette.search.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            state.set_placeholder(placeholder, window, cx);
+        });
+        let search = self.palette.search.read(cx).focus_handle(cx);
+        window.focus(&search, cx);
     }
 
     fn browser_failed(&self, url: &str) {
@@ -459,6 +548,11 @@ impl Shell {
     #[must_use]
     pub fn property_search(&self) -> &Entity<InputState> {
         &self.properties.search.state
+    }
+
+    #[must_use]
+    pub fn palette_search(&self) -> &Entity<InputState> {
+        &self.palette.search
     }
 
     #[must_use]
@@ -673,9 +767,12 @@ impl Shell {
                 .can_clear_selection()
                 .then_some(Intent::Board(BoardIntent::ClearSelection)),
             create: self.create().cloned(),
-            filters_enabled: !self.pane_focus.covers_list()
-                && self.filters().is_some_and(|filters| filters.enabled),
+            filters_enabled: self.filters_shown(),
             tip_shown: self.count_tip.shown(),
+            palette: PaletteGate {
+                open: self.palette_open(),
+                blocked: self.blocks_palette(),
+            },
         };
         (pastes, keys)
     }
@@ -793,7 +890,11 @@ impl Shell {
         let attach = option_list::highlight(attach_picker::open_list(self.pane()));
         let picked = self.picker().and_then(board_picker::focused_row);
         let destination = self.move_menu().and_then(backlog_menu::highlighted_item);
+        let listed = main_of(&self.snapshot)
+            .and_then(|main| main.palette.as_ref())
+            .and_then(|view| option_list::highlight(Some(&view.list)));
         let moved = [
+            self.palette.scroll.follow(listed),
             self.menu_scroll.follow(destination),
             self.picker_scroll.follow(picked),
             self.pill_scroll.follow(value),
@@ -812,7 +913,9 @@ impl Shell {
             || self.create_list_field().is_some()
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
+            || self.palette_open()
             || [
+                &self.palette.scroll,
                 &self.menu_scroll,
                 &self.picker_scroll,
                 &self.pill_scroll,
@@ -945,21 +1048,25 @@ impl Shell {
             return false;
         };
         let intent = match keystroke.key.as_str() {
-            "x" => focused_row(listed, window).map(|key| BoardIntent::ToggleSelect { key }),
+            "x" => focused_row(listed, window)
+                .and_then(|key| commands::backlog_intent(CommandId::Select, Some(&key), false)),
             "m" if listed.selection.is_some() => {
                 let to_board = listed.selection.as_ref().is_some_and(|held| held.to_board);
                 self.selection_takes_keys(listed, window)
-                    .then_some(if to_board {
-                        BoardIntent::MoveSelectionToBoard
-                    } else {
-                        BoardIntent::OpenSelectionMenu { by_key: true }
+                    .then(|| {
+                        if to_board {
+                            Some(BoardIntent::MoveSelectionToBoard)
+                        } else {
+                            commands::backlog_intent(CommandId::MoveTo, None, true)
+                        }
                     })
+                    .flatten()
             }
-            "m" => focused_row(listed, window).map(|key| {
+            "m" => focused_row(listed, window).and_then(|key| {
                 if matches!(listed.content, BacklogContent::Kanban(_)) {
-                    BoardIntent::MoveToBoard { key }
+                    Some(BoardIntent::MoveToBoard { key })
                 } else {
-                    BoardIntent::OpenMoveMenu { key, by_key: true }
+                    commands::backlog_intent(CommandId::MoveTo, Some(&key), false)
                 }
             }),
             _ => None,
@@ -1219,6 +1326,9 @@ impl Shell {
         let pane_was_open = self.pane_open();
         let list_before = self.snapshot_list();
         let held = a11y::focused_id(window);
+        let palette_before = main_of(&self.snapshot)
+            .and_then(|main| main.palette.as_ref())
+            .map(|view| PaletteOrigin(view.origin.clone()));
         let before = std::mem::replace(&mut self.snapshot, snapshot);
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
@@ -1253,6 +1363,7 @@ impl Shell {
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
+        self.sync_palette(palette_before, window, cx);
         self.sync_create(main_of(&before), window, cx);
         self.sync_title(window, cx);
         self.sync_editor(window, cx);
@@ -1384,6 +1495,49 @@ impl Shell {
 
     fn pane_open(&self) -> bool {
         self.pane().is_some()
+    }
+
+    fn field_followers(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 3] {
+        let free = !self.palette_open();
+        [
+            self.open_title()
+                .filter(|_| free)
+                .map(|_| after_prepaint(shell, Shell::follow_title_focus)),
+            property_controls::open_input(self.pane())
+                .filter(|_| free)
+                .map(|_| after_prepaint(shell, Shell::follow_input_focus)),
+            self.pane_list()
+                .filter(|_| free)
+                .map(|_| after_prepaint(shell, Shell::follow_list_focus)),
+        ]
+    }
+
+    fn palette_layer(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        main_of(&self.snapshot)
+            .and_then(|main| main.palette.as_ref())
+            .map(|view| {
+                palette::render(
+                    view,
+                    &self.palette.search,
+                    &self.palette.scroll.handle,
+                    &self.handle,
+                    cx,
+                )
+                .into_any_element()
+            })
+    }
+
+    fn palette_open(&self) -> bool {
+        main_of(&self.snapshot).is_some_and(|main| main.palette.is_some())
+    }
+
+    fn blocks_palette(&self) -> bool {
+        self.create().is_some()
+            || self.open_list().is_some()
+            || self.picker().is_some_and(|picker| picker.open)
+            || self.move_menu().is_some()
+            || self.pane_list().is_some()
+            || self.epics.nav_open()
     }
 
     fn epic_pane_open(&self) -> bool {
@@ -1877,6 +2031,49 @@ struct InlineKeys {
     cancel: Option<Intent>,
 }
 
+struct PaletteOrigin(Option<String>);
+
+struct PaletteState {
+    search: Entity<InputState>,
+    scroll: HighlightScroll,
+    revision: Option<u64>,
+}
+
+impl PaletteState {
+    fn new(
+        handle: &Rc<CoreHandle>,
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(copy::PALETTE_COMMAND_PLACEHOLDER));
+        subscriptions.push(option_list::wire_search_with(
+            &search,
+            palette::ACTIONS.choose_highlighted.clone(),
+            handle,
+            window,
+            cx,
+            |shell, text| {
+                Intent::Palette(PaletteIntent::Search {
+                    text,
+                    revision: shell.palette.revision.unwrap_or_default(),
+                })
+            },
+        ));
+        Self {
+            search,
+            scroll: HighlightScroll::default(),
+            revision: None,
+        }
+    }
+}
+
+struct PaletteGate {
+    open: bool,
+    blocked: bool,
+}
+
 struct Keys {
     handle: Rc<CoreHandle>,
     focus: FocusHandle,
@@ -1898,16 +2095,26 @@ struct Keys {
     create: Option<CreateView>,
     filters_enabled: bool,
     tip_shown: bool,
+    palette: PaletteGate,
 }
 
 impl Keys {
-    fn press(&self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut gpui::App) {
+    fn press(
+        &self,
+        keystroke: &gpui::Keystroke,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
         if !self.in_main {
             return;
         }
         if keystroke.key == "escape" && cx.has_active_drag() {
             cx.stop_active_drag(window);
             cx.stop_propagation();
+            return;
+        }
+        if self.press_palette_chord(keystroke, is_held, window, cx) {
             return;
         }
         if self.create.is_some() {
@@ -1962,6 +2169,40 @@ impl Keys {
             (None, Some(menu_open)) => self.press_in_board(menu_open, keystroke, window, cx),
             (None, None) => self.press_on_list(keystroke, window, cx),
         }
+    }
+
+    fn press_palette_chord(
+        &self,
+        keystroke: &gpui::Keystroke,
+        is_held: bool,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let chord = palette::chord(keystroke, cfg!(target_os = "macos"));
+        if self.palette.open {
+            if chord || (keystroke.key == "escape" && !keystroke.modifiers.modified()) {
+                if !is_held {
+                    self.handle.send(Intent::Palette(PaletteIntent::Close));
+                }
+                cx.stop_propagation();
+            }
+            return true;
+        }
+        if !chord || self.palette.blocked || cx.has_active_drag() {
+            return chord;
+        }
+        if !is_held {
+            let context = self
+                .shell
+                .update(cx, |shell, _| shell.palette_context(window))
+                .ok();
+            if let Some(context) = context {
+                self.handle
+                    .send(Intent::Palette(PaletteIntent::Open { context }));
+            }
+        }
+        cx.stop_propagation();
+        true
     }
 
     fn press_in_board(
@@ -2173,8 +2414,9 @@ impl Keys {
         }
         match keystroke.key.as_str() {
             "/" if self.filters_enabled => {
-                dismiss_tip(&self.shell, cx);
-                window.focus(&self.filter_focus, cx);
+                self.shell
+                    .update(cx, |shell, cx| shell.focus_filter(window, cx))
+                    .ok();
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -2305,14 +2547,8 @@ impl Render for Shell {
             || self.create().is_some_and(|view| view.fields.is_some())
             || self.create_inputs.has_pending())
         .then(|| after_prepaint(&shell, |shell, window, cx| shell.settle_focus(window, cx)));
-        let title_after_frame = self
-            .open_title()
-            .map(|_| after_prepaint(&shell, Shell::follow_title_focus));
-        let input_after_frame = property_controls::open_input(self.pane())
-            .map(|_| after_prepaint(&shell, Shell::follow_input_focus));
-        let list_after_frame = self
-            .pane_list()
-            .map(|_| after_prepaint(&shell, Shell::follow_list_focus));
+        let [title_after_frame, input_after_frame, list_after_frame] = self.field_followers(&shell);
+        let palette_layer = self.palette_layer(cx);
         let highlight_after_frame = self
             .lists_to_follow()
             .then(|| after_prepaint(&shell, Shell::follow_list_highlights));
@@ -2347,13 +2583,16 @@ impl Render for Shell {
                     pasting.paste(window, cx);
                 }
             })
-            .on_key_down(move |event, window, cx| keys.press(&event.keystroke, window, cx))
+            .on_key_down(move |event, window, cx| {
+                keys.press(&event.keystroke, event.is_held, window, cx);
+            })
             .map(|root| tab_actions(root, cx))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(floating(message))
             .child(body)
+            .children(palette_layer)
             .children(focus_after_frame)
             .children(title_after_frame)
             .children(input_after_frame)

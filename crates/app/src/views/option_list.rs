@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup};
+use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup, Trailing};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -106,17 +106,35 @@ pub fn wire_search(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> Subscription {
+    wire_search_with(
+        search,
+        actions.choose_highlighted.clone(),
+        handle,
+        window,
+        cx,
+        move |_, text| (actions.search)(text),
+    )
+}
+
+pub fn wire_search_with(
+    search: &Entity<InputState>,
+    choose_highlighted: Intent,
+    handle: &Rc<CoreHandle>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+    typed: impl Fn(&Shell, String) -> Intent + 'static,
+) -> Subscription {
     let handle = Rc::clone(handle);
     cx.subscribe_in(
         search,
         window,
-        move |_, state, event: &InputEvent, _, cx| match event {
+        move |shell, state, event: &InputEvent, _, cx| match event {
             InputEvent::Change => {
-                handle.send((actions.search)(state.read(cx).value().to_string()));
+                handle.send(typed(shell, state.read(cx).value().to_string()));
             }
             InputEvent::PressEnter {
                 secondary: false, ..
-            } => handle.send(actions.choose_highlighted.clone()),
+            } => handle.send(choose_highlighted.clone()),
             _ => {}
         },
     )
@@ -145,15 +163,25 @@ fn option_row(
         Role::ListBoxOption
     };
     let id = option_id(prefix, &option.token);
-    let label = match &option.detail {
-        Some(detail) => format!("{}, {detail}", option.label),
-        None => option.label.clone(),
+    let label = match (&option.detail, &option.trailing) {
+        (Some(detail), _) => format!("{}, {detail}", option.label),
+        (None, Some(Trailing::Key(key))) => format!("{} {key}", option.label),
+        (None, _) => option.label.clone(),
     };
     let choose = (actions.choose)(option.token.clone());
     let choice = select_option(&id, &label).role(role);
-    let mut choice = match &option.issue {
-        Some(issue) => choice.body(issue_line(&id, issue, option.highlighted, cx)),
-        None => choice.text(&text),
+    let mut choice = match (&option.issue, &option.trailing) {
+        (Some(issue), _) => choice.body(issue_line(&id, issue, option.highlighted, cx)),
+        (None, Some(trailing)) => {
+            let body = trailing_line(&text, trailing, option.highlighted, cx);
+            a11y::update(&id, |node| {
+                if let Trailing::Shortcut(hint) = trailing {
+                    node.shortcut = Some(hint.clone());
+                }
+            });
+            choice.body(body)
+        }
+        (None, None) => choice.text(&text),
     }
     .selected(option.chosen)
     .tab_stop(false)
@@ -181,6 +209,24 @@ fn option_row(
     highlight_frame(div(), option.highlighted, cx)
         .child(body)
         .into_any_element()
+}
+
+fn trailing_line(text: &str, trailing: &Trailing, highlighted: bool, cx: &App) -> Div {
+    let (Trailing::Shortcut(hint) | Trailing::Key(hint)) = trailing;
+    h_flex()
+        .w_full()
+        .py_1()
+        .gap_3()
+        .justify_between()
+        .items_center()
+        .child(div().min_w_0().truncate().child(text.to_owned()))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(quiet_text(highlighted, cx))
+                .child(hint.clone()),
+        )
 }
 
 fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div {
