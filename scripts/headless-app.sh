@@ -495,6 +495,9 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
   read -r first_x first_y <<<"$first_at"
   timeout 20 "${xdo[@]}" mousemove "$first_x" "$first_y" click 1
   sleep 3
+  shot 02q-comments
+  shows comments-header comments-list comment-row-1 comment-row-3 comment-edited-1 \
+    comments-add-in-browser
   edit_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds description-edit)" || exit 1
   read -r edit_x edit_y <<<"$edit_at"
   timeout 20 "${xdo[@]}" mousemove "$edit_x" "$edit_y" click 1
