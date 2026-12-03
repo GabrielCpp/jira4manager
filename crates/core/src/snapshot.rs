@@ -427,6 +427,7 @@ pub struct BoardLineView {
     pub board: String,
     pub kind: String,
     pub sprint: Option<String>,
+    pub ends: Option<String>,
     pub picker: Option<BoardPickerView>,
 }
 
@@ -451,6 +452,7 @@ impl BoardLineView {
             self.board.as_str(),
             self.kind.as_str(),
             self.sprint.as_deref().unwrap_or_default(),
+            self.ends.as_deref().unwrap_or_default(),
         ]
         .concat()
     }

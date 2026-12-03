@@ -45,7 +45,11 @@ fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
 }
 
 fn sprint_text(id: u64) -> String {
-    let suffix = copy::sprint_suffix(&format!("Sprint {id}"), Some("Nov 30"));
+    let suffix = [
+        copy::sprint_suffix(&format!("Sprint {id}")),
+        copy::sprint_end_suffix("Nov 30"),
+    ]
+    .concat();
     format!("{}{suffix}", line_text(1, "Scrum"))
 }
 

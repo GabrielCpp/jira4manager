@@ -126,6 +126,7 @@ pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
 pub const BACK_TO_EPICS: &str = "Back to epics";
 pub const BACK_TO_ISSUES: &str = "Back to issues";
 pub const BACK_TO_BOARD: &str = "Back to board";
+pub const BOARD_COLUMNS: &str = "Board columns";
 pub const BACK_TO_BACKLOG: &str = "Back to backlog";
 pub const REFRESH: &str = "Refresh";
 pub const HAS_ANY_OF: &str = "Has any of";
@@ -360,11 +361,13 @@ pub fn board_picker_label(line: &str) -> String {
 }
 
 #[must_use]
-pub fn sprint_suffix(sprint: &str, ends: Option<&str>) -> String {
-    match ends {
-        Some(date) => format!(" \u{b7} {sprint}, ends {date}"),
-        None => format!(" \u{b7} {sprint}"),
-    }
+pub fn sprint_suffix(sprint: &str) -> String {
+    format!(" \u{b7} {sprint}")
+}
+
+#[must_use]
+pub fn sprint_end_suffix(date: &str) -> String {
+    format!(", ends {date}")
 }
 
 #[must_use]
@@ -1581,7 +1584,7 @@ mod tests {
         open_field_in_browser,
     };
     use super::{removal_kept, removal_reason, removal_refused, removal_unconfirmed};
-    use super::{sprint_empty, sprint_suffix};
+    use super::{sprint_empty, sprint_end_suffix, sprint_suffix};
     use jira_api::FieldError;
 
     fn refused(code: u16, messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -2148,12 +2151,9 @@ mod tests {
     }
 
     #[test]
-    fn a_sprint_suffix_names_the_sprint_and_its_end_when_it_has_one() {
-        assert_eq!(
-            sprint_suffix("Sprint 14", Some("Nov 28")),
-            " \u{b7} Sprint 14, ends Nov 28"
-        );
-        assert_eq!(sprint_suffix("Sprint 14", None), " \u{b7} Sprint 14");
+    fn a_sprint_suffix_names_the_sprint_and_its_end_suffix_names_the_day() {
+        assert_eq!(sprint_suffix("Sprint 14"), " \u{b7} Sprint 14");
+        assert_eq!(sprint_end_suffix("Nov 28"), ", ends Nov 28");
     }
 
     #[test]

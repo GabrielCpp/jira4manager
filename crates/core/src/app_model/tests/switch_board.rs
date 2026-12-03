@@ -375,7 +375,7 @@ fn the_sprint_joins_the_picker_label_while_the_first_load_still_runs() {
 
     sprint_read(&mut model, "A", third, 3, Some(sprint));
 
-    let suffix = copy::sprint_suffix("Sprint 14", None);
+    let suffix = copy::sprint_suffix("Sprint 14");
     let labelled = format!("{}{suffix}", line_text(3, "Scrum"));
     assert_eq!(header_line(&model), Some(labelled.clone()));
     assert_eq!(content(&model), BoardContent::Loading);

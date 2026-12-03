@@ -263,7 +263,11 @@ fn the_board_line_waits_for_the_sprint_list_on_backlog() {
 
     sprints_read(&mut model, generation, Some(ShownSprint::of_head(&head())));
 
-    let suffix = copy::sprint_suffix("Sprint 14", Some("Nov 30"));
+    let suffix = [
+        copy::sprint_suffix("Sprint 14"),
+        copy::sprint_end_suffix("Nov 30"),
+    ]
+    .concat();
     let wanted = format!("{}{suffix}", line_text(1, "Scrum"));
     assert_eq!(header_line(&model), Some(wanted.clone()));
     answered(&mut model, generation, Some(1), Err(server_error()));

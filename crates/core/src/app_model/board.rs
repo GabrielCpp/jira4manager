@@ -601,8 +601,10 @@ impl AppModel {
         Some(BoardLineView {
             board: copy::board_name(&line.name),
             kind: copy::board_kind(line.kind == BoardKind::Scrum),
-            sprint: sprint
-                .map(|sprint| copy::sprint_suffix(&sprint.name, sprint.ends(self.now).as_deref())),
+            sprint: sprint.map(|sprint| copy::sprint_suffix(&sprint.name)),
+            ends: sprint
+                .and_then(|sprint| sprint.ends(self.now))
+                .map(|date| copy::sprint_end_suffix(&date)),
             picker: several.then(|| BoardPickerView {
                 open: load.picker.is_some(),
                 focused: load.picker,
