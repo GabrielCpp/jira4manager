@@ -429,6 +429,20 @@ impl Ui<'_> {
         })
     }
 
+    pub fn row_parts(&mut self, row: &str) -> Vec<&'static str> {
+        [
+            ("priority", format!("{row}-priority")),
+            ("type", format!("{row}-type")),
+            ("labels", format!("{row}-label-0")),
+            ("epic", format!("{row}-epic")),
+            ("age", format!("{row}-age")),
+        ]
+        .into_iter()
+        .filter(|(_, part)| self.shown(part))
+        .map(|(name, _)| name)
+        .collect()
+    }
+
     pub fn identities(&mut self) -> BTreeMap<String, (Role, String)> {
         self.nodes()
             .into_iter()
@@ -2057,4 +2071,16 @@ pub fn save_line(ui: &mut Ui<'_>, field: &str, text: &str) {
     open_property(ui, field);
     retype_line(ui, text);
     ui.press("enter");
+}
+
+pub fn assert_identities_kept(
+    wide: &BTreeMap<String, (Role, String)>,
+    narrow: &BTreeMap<String, (Role, String)>,
+    width: f32,
+) {
+    for (id, seen) in narrow {
+        if let Some(before) = wide.get(id) {
+            assert_eq!(seen, before, "{id} at {width}");
+        }
+    }
 }

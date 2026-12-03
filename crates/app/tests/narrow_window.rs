@@ -7,7 +7,7 @@ use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::{self, NavigationKeys};
 use jira_api::fake::world::MANAGER_ID;
 use support::epics::focus_is;
-use support::{ROW_LINE, Ui, none, open_pill, some};
+use support::{ROW_LINE, Ui, assert_identities_kept, none, open_pill, some};
 
 mod support;
 
@@ -318,21 +318,6 @@ fn a_shown_sidebar_is_forgotten_when_the_window_widens(cx: &mut TestAppContext) 
     assert!(!ui.node("sidebar-menu").selected);
 }
 
-fn parts(ui: &mut Ui<'_>, key: &str) -> Vec<&'static str> {
-    let id = row(key);
-    let kept = [
-        ("priority", format!("{id}-priority")),
-        ("type", format!("{id}-type")),
-        ("labels", format!("{id}-label-0")),
-        ("epic", format!("{id}-epic")),
-        ("age", format!("{id}-age")),
-    ];
-    kept.into_iter()
-        .filter(|(_, part)| ui.shown(part))
-        .map(|(name, _)| name)
-        .collect()
-}
-
 #[gpui::test]
 fn a_row_drops_time_then_labels_then_epic_then_kind_and_never_wraps(cx: &mut TestAppContext) {
     let (fake, keys) = world();
@@ -358,7 +343,7 @@ fn a_row_drops_time_then_labels_then_epic_then_kind_and_never_wraps(cx: &mut Tes
             ui.open_issue(&other);
         }
 
-        assert_eq!(parts(&mut ui, &key), kept, "{width} {open}");
+        assert_eq!(ui.row_parts(&row(&key)), kept, "{width} {open}");
         let id = row(&key);
         for part in ["status", "summary", "assignee"] {
             assert!(ui.shown(&format!("{id}-{part}")), "{part} at {width}");
@@ -571,11 +556,7 @@ fn every_element_keeps_its_role_label_and_id_at_each_width(cx: &mut TestAppConte
             assert_eq!(narrow.get(id), wide.get(id), "{id} at {width}");
             assert!(narrow.contains_key(id), "{id} at {width}");
         }
-        for (id, seen) in &narrow {
-            if let Some(before) = wide.get(id) {
-                assert_eq!(seen, before, "{id} at {width}");
-            }
-        }
+        assert_identities_kept(&wide, &narrow, width);
     }
 }
 

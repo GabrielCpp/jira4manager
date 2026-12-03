@@ -12,7 +12,7 @@ use support::board::{
     card_keys, column_body, mix_world, row_of, send, signed_in_to_backlog, signed_in_to_board,
 };
 use support::epics::focus_is;
-use support::{Ui, some};
+use support::{Ui, assert_identities_kept, some};
 
 mod support;
 
@@ -528,21 +528,6 @@ fn the_board_picker_stays_reachable_on_one_line_at_640(cx: &mut TestAppContext) 
     }
 }
 
-fn kept_parts(ui: &mut Ui<'_>, key: &str) -> Vec<&'static str> {
-    let id = row_of(key);
-    [
-        ("priority", format!("{id}-priority")),
-        ("type", format!("{id}-type")),
-        ("labels", format!("{id}-label-0")),
-        ("epic", format!("{id}-epic")),
-        ("age", format!("{id}-age")),
-    ]
-    .into_iter()
-    .filter(|(_, part)| ui.shown(part))
-    .map(|(name, _)| name)
-    .collect()
-}
-
 fn section_parts(ui: &mut Ui<'_>, suffix: &str) -> Vec<String> {
     ui.nodes()
         .into_iter()
@@ -558,7 +543,7 @@ fn at_720_the_backlog_sections_show_their_headers_counts_and_rows(cx: &mut TestA
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     ui.resize(1440., 800.);
     let key = mix.keys[1].clone();
-    let wide = kept_parts(&mut ui, &key);
+    let wide = ui.row_parts(&row_of(&key));
     let goals = section_parts(&mut ui, "-goal");
     let subtitles = section_parts(&mut ui, "-subtitle");
     let categories = section_parts(&mut ui, "-count-todo");
@@ -572,7 +557,7 @@ fn at_720_the_backlog_sections_show_their_headers_counts_and_rows(cx: &mut TestA
         .copied()
         .filter(|part| !matches!(*part, "age" | "labels"))
         .collect();
-    assert_eq!(kept_parts(&mut ui, &key), narrow);
+    assert_eq!(ui.row_parts(&row_of(&key)), narrow);
     for part in ["status", "summary", "assignee"] {
         ui.assert_inside(&format!("{}-{part}", row_of(&key)), &row_of(&key));
     }
@@ -900,10 +885,6 @@ fn every_board_and_backlog_element_keeps_its_role_label_and_id(cx: &mut TestAppC
         for id in ["board-column-0", BAR, "backlog-selection-move"] {
             assert!(narrow.contains_key(id), "{id} at {width}");
         }
-        for (id, seen) in &narrow {
-            if let Some(before) = wide.get(id) {
-                assert_eq!(seen, before, "{id} at {width}");
-            }
-        }
+        assert_identities_kept(&wide, &narrow, width);
     }
 }
