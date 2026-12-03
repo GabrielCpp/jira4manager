@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, Styled as _, div, px,
+    ParentElement as _, Pixels, Role, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{
@@ -30,6 +30,42 @@ pub struct Menu {
     pub toggle: Chosen,
 }
 
+const SPRINT_MIN: f32 = 60.;
+
+fn sprint_part(
+    prefix: &str,
+    line: &BoardLineView,
+    controls: PickerControls,
+    cx: &App,
+) -> Option<(Div, Pixels)> {
+    let sprint = line.sprint.clone()?;
+    let ends = line.ends.clone().unwrap_or_default();
+    let name_min = board_picker::text_width(&sprint, controls, cx).min(px(SPRINT_MIN));
+    let kept = name_min + board_picker::text_width(&ends, controls, cx);
+    let selector = |name: &str| {
+        let selector = format!("{prefix}{name}");
+        move || selector
+    };
+    let part = h_flex()
+        .debug_selector(selector("-sprint"))
+        .min_w(kept)
+        .child(
+            div()
+                .debug_selector(selector("-sprint-name"))
+                .min_w(name_min)
+                .truncate()
+                .child(sprint),
+        )
+        .child(
+            div()
+                .debug_selector(selector("-ends"))
+                .flex_none()
+                .whitespace_nowrap()
+                .child(ends),
+        );
+    Some((part, kept))
+}
+
 fn picker_line(
     line: &BoardLineView,
     picker: &BoardPickerView,
@@ -38,32 +74,27 @@ fn picker_line(
     controls: PickerControls,
     cx: &App,
 ) -> AnyElement {
-    let kept = |selector: &'static str, text: String| {
-        div()
-            .debug_selector(move || selector.to_owned())
-            .flex_none()
-            .whitespace_nowrap()
-            .child(text)
-    };
     let name = div()
         .debug_selector(|| "board-picker-name".to_owned())
         .min_w_0()
+        .flex_shrink(FIRST_TO_GIVE_WAY)
         .truncate()
         .child(line.board.clone());
-    let tail: Vec<&str> = std::iter::once(line.kind.as_str())
-        .chain(line.sprint.as_deref())
-        .collect();
-    let floor = board_picker::floor_width(&tail, controls, cx);
+    let kind = div()
+        .debug_selector(|| "board-picker-kind".to_owned())
+        .min_w_0()
+        .flex_shrink(LEADING_SHRINK)
+        .truncate()
+        .child(line.kind.clone());
+    let sprint = sprint_part("board-picker", line, controls, cx);
+    let kept = sprint.as_ref().map_or(px(0.), |(_, kept)| *kept);
+    let floor = board_picker::floor_width(kept, controls, cx);
     let body = h_flex()
         .min_w_0()
         .text_color(color)
         .child(name)
-        .child(kept("board-picker-kind", line.kind.clone()))
-        .children(
-            line.sprint
-                .clone()
-                .map(|sprint| kept("board-picker-sprint", sprint)),
-        );
+        .child(kind)
+        .children(sprint.map(|(part, _)| part));
     div()
         .flex()
         .flex_1()
@@ -75,7 +106,12 @@ fn picker_line(
         .into_any_element()
 }
 
-fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElement> {
+fn board_line(
+    line: &BoardLineView,
+    color: Hsla,
+    controls: PickerControls,
+    cx: &App,
+) -> impl Iterator<Item = AnyElement> {
     let part = |element: Div| {
         element
             .min_w_0()
@@ -85,13 +121,12 @@ fn board_line(line: &BoardLineView, color: Hsla) -> impl Iterator<Item = AnyElem
     };
     let name = region_of(part(div()), "board-line", &line.text(), Role::Label)
         .child([line.board.as_str(), line.kind.as_str()].concat());
-    let sprint = line.sprint.clone();
+    let sprint = sprint_part("board-line", line, controls, cx);
     let name = name.when(sprint.is_some(), |name| name.flex_shrink(FIRST_TO_GIVE_WAY));
-    let sprint = sprint.map(|sprint| {
-        part(div())
-            .debug_selector(|| "board-line-sprint".to_owned())
-            .ml(px(-GAP))
-            .child(sprint)
+    let sprint = sprint.map(|(part, _)| {
+        part.ml(px(-GAP))
+            .text_size(px(12.))
+            .text_color(color)
             .into_any_element()
     });
     std::iter::once(name.into_any_element()).chain(sprint)
@@ -138,21 +173,16 @@ pub fn tab_row(
     let muted = cx.theme().muted_foreground;
     let line = header.board_line.iter().flat_map(|line| {
         line.picker.as_ref().map_or_else(
-            || board_line(line, muted).collect(),
+            || board_line(line, muted, controls, cx).collect(),
             |picker| {
                 let color = quiet_text(true, cx);
                 vec![picker_line(line, picker, color, handle, controls, cx)]
             },
         )
     });
-    let picked = header
-        .board_line
-        .as_ref()
-        .is_some_and(|line| line.picker.is_some());
     let row = h_flex()
         .flex_none()
         .min_w_0()
-        .when(picked, gpui::Styled::flex_wrap)
         .gap(px(GAP))
         .items_center()
         .px(px(10.))

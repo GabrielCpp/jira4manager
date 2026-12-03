@@ -1,11 +1,11 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement as _,
-    IntoElement, ListState, ParentElement as _, Pixels, Render, Role, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    IntoElement, ListState, ParentElement as _, Pixels, Point, Render, Role, ScrollHandle,
+    Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -16,9 +16,11 @@ use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
+use crate::views::edge_scroll::{EdgeScroll, Target};
 use crate::views::issue_filters::no_match_line;
 use crate::views::issue_groups::{ChipFit, chip_owner, epic_chip, label_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
+use crate::views::scroll_bar;
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
@@ -27,6 +29,8 @@ use crate::widgets::{
 };
 
 pub const REGION_ID: &str = "board";
+pub const COLUMNS_ID: &str = "board-columns";
+pub const SCROLLBAR_ID: &str = "board-columns-scrollbar";
 const COLUMN_WIDTH: f32 = 260.;
 const SKELETON_COLUMNS: usize = 3;
 const SKELETON_CARDS: usize = 3;
@@ -40,6 +44,8 @@ pub struct BoardScroll {
     page: DrawnPage,
     revealed: Option<Revealed>,
     selection: Selection,
+    edge: EdgeScroll,
+    bar: Rc<Cell<bool>>,
 }
 
 pub type Followed = Rc<RefCell<Option<String>>>;
@@ -61,7 +67,7 @@ struct Revealed {
 impl BoardScroll {
     pub fn apply(&mut self, after: Option<&MainView>, cx: &App) {
         let board = after.and_then(|main| main.board.as_ref());
-        if let Some(page) = self.page.turned_to(board) {
+        if let Some(page) = self.page.turned_to_board(after) {
             *self = Self {
                 page,
                 ..Self::default()
@@ -74,6 +80,11 @@ impl BoardScroll {
                 items.sync(keys.collect(), CARD_HINT, cx);
             }
         }
+    }
+
+    #[must_use]
+    pub fn across_offset(&self) -> Point<Pixels> {
+        self.across.offset()
     }
 
     #[must_use]
@@ -346,12 +357,13 @@ fn columns_row(
     cx: &App,
 ) -> impl IntoElement {
     let scroll = controls.scroll;
-    div()
-        .id("board-columns")
+    let mut row = div()
+        .id(COLUMNS_ID)
+        .debug_selector(|| COLUMNS_ID.to_owned())
         .flex()
         .gap_3()
+        .flex_1()
         .min_h_0()
-        .when(!short, gpui::Styled::flex_1)
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .track_scroll(&scroll.across)
@@ -364,7 +376,46 @@ fn columns_row(
                 handle,
             };
             column(at, held, &drawing, cx)
-        }))
+        }));
+    if movable {
+        let edge = scroll.edge.clone();
+        let across = scroll.across.clone();
+        row = row.on_drag_move::<DraggedCard>(move |event, window, cx| {
+            let target = Target::Across(across.clone());
+            edge.follow(target, event.event.position, window, cx);
+        });
+    }
+    let overflows = f32::from(scroll.across.max_offset().x) > 0.;
+    scroll.bar.set(overflows);
+    let bar = if overflows {
+        scroll_bar::across(SCROLLBAR_ID, copy::BOARD_COLUMNS, &scroll.across, cx).into_any_element()
+    } else {
+        div()
+            .flex_none()
+            .h(px(scroll_bar::HEIGHT))
+            .into_any_element()
+    };
+    v_flex()
+        .min_h_0()
+        .when(!short, gpui::Styled::flex_1)
+        .child(row)
+        .child(bar)
+        .child(bar_follower(scroll.across.clone(), Rc::clone(&scroll.bar)))
+}
+
+fn bar_follower(across: ScrollHandle, drawn: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            let overflows = f32::from(across.max_offset().x) > 0.;
+            if overflows != drawn.get() {
+                drawn.set(overflows);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 struct Drawing<'a> {

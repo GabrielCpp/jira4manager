@@ -567,7 +567,8 @@ fn an_open_pane_never_pushes_the_picker_out_of_the_column(cx: &mut TestAppContex
     let parts = [
         "board-picker-name",
         "board-picker-kind",
-        "board-picker-sprint",
+        "board-picker-sprint-name",
+        "board-picker-ends",
     ];
     let wide = parts.map(|id| ui.bounds(id).size);
 
@@ -576,12 +577,20 @@ fn an_open_pane_never_pushes_the_picker_out_of_the_column(cx: &mut TestAppContex
 
         let header = ui.bounds("header");
         let picker = ui.bounds(PICKER);
-        let [name, kind, sprint] = parts.map(|id| ui.bounds(id));
+        let [name, kind, sprint, ends] = parts.map(|id| ui.bounds(id));
         assert!(picker.right() <= header.right(), "{width} {picker:?}");
-        assert!(sprint.right() <= header.right(), "{width} {sprint:?}");
-        assert_eq!([kind.size, sprint.size], wide[1..], "{width}");
+        assert!(ends.right() <= header.right(), "{width} {ends:?}");
+        assert_eq!(ends.size, wide[3], "{width}");
+        assert_sprint_kept(sprint.size.width, wide[2].width, width);
         assert!(kind.left() >= name.right(), "{width} {name:?} {kind:?}");
     }
+}
+
+fn assert_sprint_kept(drawn: gpui::Pixels, whole: gpui::Pixels, width: f32) {
+    assert!(
+        drawn >= whole.min(gpui::px(60.)) - gpui::px(0.5),
+        "{width}: the sprint name is {drawn:?} of {whole:?}"
+    );
 }
 
 #[gpui::test]
@@ -601,7 +610,8 @@ fn an_open_pane_cuts_a_long_board_name_before_the_sprint(cx: &mut TestAppContext
     let parts = [
         "board-picker-name",
         "board-picker-kind",
-        "board-picker-sprint",
+        "board-picker-sprint-name",
+        "board-picker-ends",
     ];
     let wide = parts.map(|id| ui.bounds(id).size);
     ui.click(&card(&mix.ready));
@@ -610,11 +620,15 @@ fn an_open_pane_cuts_a_long_board_name_before_the_sprint(cx: &mut TestAppContext
     ui.resize(1100., 800.);
 
     let header = ui.bounds("header");
-    let [name, kind, sprint] = parts.map(|id| ui.bounds(id));
+    let [name, kind, sprint, ends] = parts.map(|id| ui.bounds(id));
     assert!(name.size.width < wide[0].width, "{name:?} {wide:?}");
-    assert_eq!([kind.size, sprint.size], wide[1..]);
+    if sprint.size.width < wide[2].width {
+        assert!(name.size.width < gpui::px(1.), "{name:?} {sprint:?}");
+    }
+    assert_sprint_kept(sprint.size.width, wide[2].width, 1100.);
+    assert_eq!(ends.size, wide[3]);
     assert!(kind.left() >= name.right(), "{name:?} {kind:?}");
-    assert!(sprint.right() <= header.right(), "{sprint:?} {header:?}");
+    assert!(ends.right() <= header.right(), "{ends:?} {header:?}");
 }
 
 #[gpui::test]

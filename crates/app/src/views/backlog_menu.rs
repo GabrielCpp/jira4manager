@@ -49,6 +49,11 @@ pub fn opens_rightward(menu: &MoveMenuView) -> bool {
     menu.by_key || menu.subject == MenuSubject::Selection { row: None }
 }
 
+#[must_use]
+pub fn opens_upward(menu: &MoveMenuView) -> bool {
+    menu.subject == MenuSubject::Selection { row: None }
+}
+
 fn send(handle: &Rc<CoreHandle>, intent: BoardIntent) {
     handle.send(Intent::Board(intent));
 }
@@ -151,10 +156,10 @@ pub fn render(
         |_| true,
     )
     .on_action(move |_: &Leave, _, _| send(&leave_handle, BoardIntent::CloseMoveMenu));
-    let corner = if opens_rightward(menu) {
-        Anchor::TopLeft
-    } else {
-        Anchor::TopRight
+    let corner = match (opens_upward(menu), opens_rightward(menu)) {
+        (true, _) => Anchor::BottomLeft,
+        (false, true) => Anchor::TopLeft,
+        (false, false) => Anchor::TopRight,
     };
     deferred(anchored().anchor(corner).snap_to_window().child(keys))
         .with_priority(1)

@@ -13,6 +13,9 @@ const TIME_FROM: f32 = 900.;
 const LABELS_FROM: f32 = 800.;
 const EPIC_FROM: f32 = 700.;
 const KIND_FROM: f32 = 560.;
+pub const BAR_MAX: f32 = 620.;
+pub const BAR_INSET: f32 = 28.;
+const HINT_FROM: f32 = 420.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Band {
@@ -63,6 +66,7 @@ pub struct Layout {
     pub band: Band,
     pub pane: PaneSpot,
     pub list_width: f32,
+    pub view_width: f32,
 }
 
 impl Layout {
@@ -87,6 +91,7 @@ impl Layout {
             band,
             pane,
             list_width,
+            view_width: view,
         }
     }
 
@@ -161,6 +166,39 @@ impl RowFit {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadFit {
+    pub goal: bool,
+    pub extras: bool,
+}
+
+impl HeadFit {
+    #[must_use]
+    pub fn of(row_width: f32) -> Self {
+        Self {
+            goal: row_width >= EPIC_FROM,
+            extras: row_width >= KIND_FROM,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarFit {
+    pub width: f32,
+    pub hint: bool,
+}
+
+impl BarFit {
+    #[must_use]
+    pub fn of(list_width: f32) -> Self {
+        let width = BAR_MAX.min(list_width - BAR_INSET).max(0.);
+        Self {
+            width,
+            hint: width >= HINT_FROM,
+        }
+    }
+}
+
 #[must_use]
 pub fn launch_size(work_area: Option<Size<Pixels>>) -> Size<Pixels> {
     let (width, height) = LAUNCH_WINDOW;
@@ -189,7 +227,9 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 mod tests {
     use gpui::{Bounds, point, px, size};
 
-    use super::{Band, Columns, Layout, PaneSpot, RowFit, launch_size, window_options};
+    use super::{
+        Band, BarFit, Columns, HeadFit, Layout, PaneSpot, RowFit, launch_size, window_options,
+    };
 
     #[test]
     fn the_band_follows_the_width() {
@@ -304,5 +344,34 @@ mod tests {
             options.window_bounds,
             Some(gpui::WindowBounds::Windowed(opened)) if opened == bounds
         ));
+    }
+
+    #[test]
+    fn a_section_header_drops_the_goal_below_700_and_the_extras_below_560() {
+        let fit = |width: f32| {
+            let fit = HeadFit::of(width);
+            [fit.goal, fit.extras]
+        };
+        assert_eq!(fit(700.), [true, true]);
+        assert_eq!(fit(699.), [false, true]);
+        assert_eq!(fit(560.), [false, true]);
+        assert_eq!(fit(559.), [false, false]);
+    }
+
+    #[test]
+    fn the_selection_bar_is_at_most_620_and_28_narrower_than_the_list() {
+        let fit = |width: f32| {
+            let fit = BarFit::of(width);
+            (fit.width, fit.hint)
+        };
+        assert_eq!(fit(1440.), (620., true));
+        assert_eq!(fit(640.), (612., true));
+        assert_eq!(fit(360.), (332., false));
+    }
+
+    #[test]
+    fn the_view_width_leaves_out_the_docked_sidebar() {
+        assert!((Layout::of(px(1440.), false).view_width - 1200.).abs() < f32::EPSILON);
+        assert!((Layout::of(px(720.), false).view_width - 720.).abs() < f32::EPSILON);
     }
 }

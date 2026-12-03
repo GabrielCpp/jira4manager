@@ -18,14 +18,15 @@ use crate::a11y;
 use crate::views::backlog_menu::{self, MenuControls};
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
-use crate::views::detail_pane::browser_button;
+use crate::views::detail_pane::{LEADING_SHRINK, browser_button};
 use crate::views::drawn_page::DrawnPage;
+use crate::views::edge_scroll::{EdgeScroll, Target};
 use crate::views::issue_filters::no_match_line;
 use crate::views::issue_groups::{
     AGE_WIDTH, ChipOrder, RowControls, RowSelect, SPELLED_AGE_WIDTH, category_icon, chip_owner,
     issue_row,
 };
-use crate::views::layout::RowFit;
+use crate::views::layout::{BarFit, HeadFit, RowFit};
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::selection_bar;
 use crate::views::send;
@@ -40,7 +41,7 @@ const BROWSER_ID: &str = "backlog-open-in-browser";
 const ROW_PREFIX: &str = "backlog-row-";
 const ROW_HINT: Pixels = px(32.);
 const GLYPH_WIDTH: f32 = 14.;
-const UNDER_NAME: f32 = 22.;
+const NAME_MIN: f32 = 60.;
 const SKELETON_SECTIONS: usize = 3;
 const SKELETON_ROWS: usize = 3;
 const PREVIEW_WIDTH: f32 = 260.;
@@ -300,6 +301,7 @@ pub struct BacklogScroll {
     page: DrawnPage,
     revealed: Option<(String, usize)>,
     moves: Moves,
+    edge: EdgeScroll,
 }
 
 impl BacklogScroll {
@@ -390,7 +392,7 @@ pub struct Controls<'a> {
     pub scroll: &'a BacklogScroll,
     pub focus: &'a FocusHandle,
     pub focused: bool,
-    pub row_fit: RowFit,
+    pub list_width: f32,
     pub menu: MenuControls,
 }
 
@@ -414,20 +416,30 @@ pub fn render(
         focused: controls.focused,
     };
     let content = || content(backlog, controls, handle, cx);
-    let selection = backlog
-        .selection
-        .as_ref()
-        .map(|selection| selection_bar::render(selection, backlog, controls, handle, cx));
+    let fit = BarFit::of(controls.list_width);
+    let selection = backlog.selection.as_ref().map(|selection| {
+        h_flex()
+            .absolute()
+            .bottom(px(selection_bar::BAR_GAP + list_states::AREA_PADDING))
+            .left_0()
+            .right_0()
+            .justify_center()
+            .child(selection_bar::render(
+                selection, backlog, controls, fit, handle, cx,
+            ))
+    });
     let bar = backlog
         .bar
         .as_ref()
         .map(|bar| board_bar::render(bar, &controls.bar, handle, cx));
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .children(bar)
-        .children(selection)
-        .child(list_states::area(area, content, handle, cx))
+    v_flex().flex_1().min_h_0().children(bar).child(
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list_states::area(area, content, handle, cx))
+            .children(selection),
+    )
 }
 
 fn retry() -> Intent {
@@ -466,6 +478,7 @@ struct Drawing {
     shown: Rc<BacklogView>,
     slots: Vec<Slot>,
     fit: RowFit,
+    head_fit: HeadFit,
     press: LabelPress,
     pending: Pending,
     handle: Rc<CoreHandle>,
@@ -498,7 +511,8 @@ impl Drawing {
         match self.slots[at] {
             Slot::Head(at) => section(content, at).map(|held| {
                 let marked = self.moves.over.get() == Some(held.key);
-                spaced_head(held, at > 0, marked, handle, cx).into_any_element()
+                let fit = self.head_fit;
+                spaced_head(held, (at > 0, marked, fit), handle, cx).into_any_element()
             }),
             Slot::Row(at, row) => row_of(content, at, row).map(|row| self.line_of(row, cx)),
             Slot::Empty(at) => section(content, at).and_then(|held| {
@@ -735,7 +749,8 @@ fn list(
     let drawing = Drawing {
         slots: slots(&backlog.content),
         shown: Rc::clone(&shown),
-        fit: controls.row_fit,
+        fit: RowFit::of(controls.list_width),
+        head_fit: HeadFit::of(controls.list_width),
         press: Rc::clone(controls.bar.pills.label_press),
         pending: Rc::clone(controls.bar.pills.pending),
         handle: Rc::clone(handle),
@@ -750,11 +765,22 @@ fn list(
         windowed::item(holder, &body, || drawing.item(at, cx))
     })
     .size_full();
+    let reserved = backlog
+        .selection
+        .is_some()
+        .then_some(px(selection_bar::BAR_HEIGHT + selection_bar::BAR_GAP));
+    let edge = controls.scroll.edge.clone();
+    let followed = controls.scroll.rows();
     let area = region(id, copy::BACKLOG, Role::List)
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
+        .when_some(reserved, gpui::Styled::pb)
+        .on_drag_move::<DraggedRow>(move |event, window, cx| {
+            let target = Target::Down(followed.clone());
+            edge.follow(target, event.event.position, window, cx);
+        })
         .child(rows);
     let scrolled = controls.scroll.rows();
     drop_zone(area, shown, scrolled, &controls.scroll.moves, handle).into_any_element()
@@ -762,8 +788,7 @@ fn list(
 
 fn spaced_head(
     section: &SectionView,
-    spaced: bool,
-    marked: bool,
+    (spaced, marked, fit): (bool, bool, HeadFit),
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Div {
@@ -771,12 +796,13 @@ fn spaced_head(
         .flex()
         .flex_col()
         .when(spaced, gpui::Styled::pt_2)
-        .child(head(section, marked, handle, cx))
+        .child(head(section, marked, fit, handle, cx))
 }
 
 fn head(
     section: &SectionView,
     marked: bool,
+    fit: HeadFit,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -784,20 +810,40 @@ fn head(
     let muted = cx.theme().muted_foreground;
     let part = |name: &str, text: &str| note(&format!("{id}-{name}"), Role::Label, text);
     let quiet = |name: &str, text: &str| part(name, text).text_color(muted);
-    let spare = |name: &str, text: Option<&str>| {
-        text.map(|text| quiet(name, text).flex_1().min_w_0().truncate())
+    let spare = |name: &str, text: Option<&str>, shown: bool| {
+        text.filter(|_| shown)
+            .map(|text| quiet(name, text).flex_1().min_w_0().truncate())
     };
     let glyph = if section.expanded { "▾" } else { "▸" };
     let toggle = Intent::Board(BoardIntent::ToggleSection {
         section: section.key,
     });
-    let title = h_flex()
-        .gap_2()
+    let subtitle = spare("subtitle", section.subtitle.as_deref(), fit.extras);
+    let goal = spare("goal", section.goal.as_deref(), fit.goal);
+    let spacer = (subtitle.is_none() && goal.is_none()).then(|| div().flex_1());
+    let counts = section
+        .counts
+        .iter()
+        .filter(|_| fit.extras)
+        .map(|held| category(id, held, cx));
+    let label = if marked {
+        &section.marked_label
+    } else {
+        &section.label
+    };
+    header(id, label, section.expanded)
+        .on_click(send(handle, toggle))
+        .flex()
+        .flex_none()
         .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
         .child(div().flex_none().w(px(GLYPH_WIDTH)).child(glyph))
         .child(
             part("name", &section.name)
-                .min_w_0()
+                .min_w(px(NAME_MIN))
+                .flex_shrink(LEADING_SHRINK)
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD),
         )
@@ -811,36 +857,17 @@ fn head(
             section
                 .dates
                 .as_deref()
-                .map(|dates| quiet("dates", dates).flex_none()),
-        );
-    let tally = h_flex()
-        .flex_none()
-        .ml_auto()
-        .gap_2()
-        .items_center()
-        .children(section.counts.iter().map(|held| category(id, held, cx)))
-        .child(quiet("count", &section.count_text));
-    let facts = h_flex()
-        .gap_2()
-        .items_center()
-        .pl(px(UNDER_NAME))
-        .children(spare("subtitle", section.subtitle.as_deref()))
-        .children(spare("goal", section.goal.as_deref()))
-        .child(tally);
-    let label = if marked {
-        &section.marked_label
-    } else {
-        &section.label
-    };
-    header(id, label, section.expanded)
-        .on_click(send(handle, toggle))
-        .flex()
-        .flex_none()
-        .flex_col()
-        .px_2()
-        .py_1()
-        .child(title)
-        .child(facts)
+                .map(|dates| quiet("dates", dates).min_w_0().truncate()),
+        )
+        .children(subtitle)
+        .children(goal)
+        .children(spacer)
+        .children(counts)
+        .child(
+            quiet("count", &section.count_text)
+                .flex_none()
+                .whitespace_nowrap(),
+        )
 }
 
 fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {

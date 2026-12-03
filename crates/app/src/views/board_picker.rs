@@ -28,6 +28,7 @@ const CURRENT: &str = "\u{2713}";
 const CHECK_WIDTH: f32 = 14.;
 const LINE_TEXT: f32 = 12.;
 const LINE_CHROME: f32 = 16.;
+const BUTTON_MIN: f32 = 120.;
 
 actions!(board_picker, [LeaveList]);
 
@@ -44,29 +45,29 @@ pub struct PickerControls<'a> {
     pub scroll: &'a ScrollHandle,
     pub press: &'a LabelPress,
     pub max_height: Pixels,
+    pub max_width: Pixels,
     pub text: &'a Rc<WindowTextSystem>,
 }
 
 #[must_use]
-pub fn floor_width(tail: &[&str], controls: PickerControls, cx: &App) -> Pixels {
-    let font = font(cx.theme().font_family.clone());
-    let width = |text: &str| {
-        let run = TextRun {
-            len: text.len(),
-            font: font.clone(),
-            color: Hsla::default(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        controls
-            .text
-            .shape_line(text.to_owned().into(), px(LINE_TEXT), &[run], None)
-            .width
+pub fn text_width(text: &str, controls: PickerControls, cx: &App) -> Pixels {
+    let run = TextRun {
+        len: text.len(),
+        font: font(cx.theme().font_family.clone()),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
     };
-    tail.iter()
-        .chain([&CHEVRON])
-        .fold(px(LINE_CHROME), |sum, text| sum + width(text))
+    controls
+        .text
+        .shape_line(text.to_owned().into(), px(LINE_TEXT), &[run], None)
+        .width
+}
+
+#[must_use]
+pub fn floor_width(kept: Pixels, controls: PickerControls, cx: &App) -> Pixels {
+    (px(LINE_CHROME) + kept + text_width(CHEVRON, controls, cx)).max(px(BUTTON_MIN))
 }
 
 #[must_use]
@@ -191,7 +192,8 @@ fn list(
     let panel = popover_panel(cx)
         .id("board-picker-panel")
         .occlude()
-        .min_w(px(LIST_MIN_WIDTH))
+        .min_w(px(LIST_MIN_WIDTH).min(controls.max_width))
+        .max_w(controls.max_width)
         .shadow_lg()
         .text_size(px(13.))
         .child(rows);

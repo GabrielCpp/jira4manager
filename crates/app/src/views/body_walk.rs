@@ -5,7 +5,7 @@ use crate::a11y;
 use crate::views::backlog::{self, BacklogScroll};
 use crate::views::backlog_menu;
 use crate::views::board::{self, BoardScroll};
-use crate::views::pane_focus::{FOCUS_TRIES, bring_into_sight, shows_whole};
+use crate::views::pane_focus::{self, FOCUS_TRIES, bring_into_sight, shows_whole};
 use crate::views::selection_bar;
 
 const CONTEXT: &str = "Shell";
@@ -132,6 +132,9 @@ impl Bodies {
     }
 
     pub fn reveal(&mut self, main: &MainView, focused: Option<String>, keyed: bool) -> bool {
+        if focused.as_deref().is_some_and(pane_focus::in_pane) {
+            return false;
+        }
         match (&main.board, &main.backlog) {
             (Some(held), _) => self.board.reveal(held, focused, keyed),
             (None, Some(held)) => self.backlog.reveal(held, focused, keyed),

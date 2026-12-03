@@ -33,9 +33,9 @@ use j4m_app::widgets::{
     success_text,
 };
 use j4m_core::snapshot::{
-    BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, FilterBarView, IssuesState, Lead,
-    ListView, MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody, PickerView, Pill,
-    Screen, SectionKey, Tab, ViewKind,
+    BoardContent, BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, FilterBarView,
+    IssuesState, Lead, ListView, MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody,
+    PickerView, Pill, Screen, SectionKey, Tab, ViewKind,
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 182] = [
+const STATES: [&str; 196] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -230,7 +230,22 @@ const STATES: [&str; 182] = [
     "sidebar-shown-720",
     "create-dialog-720",
     "issues-640x480",
+    "board-720",
+    "board-1440",
+    "board-scrolled-720",
+    "board-long-line-720",
+    "board-pane-720",
+    "backlog-720",
+    "backlog-1440",
+    "backlog-selected-720",
+    "kanban-backlog-selected-720",
+    "backlog-create-720",
+    "board-create-720",
+    "board-filters-720",
+    "board-640x480",
+    "backlog-640x480",
 ];
+const LONG_NAME_LENGTH: usize = 255;
 const GOTO_UNKNOWN_KEY: &str = "CASE-999999";
 const GOTO_BESIDE_KEY: &str = "CASE-777777";
 const GOTO_ELSEWHERE_KEY: &str = "CASE1-2";
@@ -292,7 +307,15 @@ fn filter_bar(snapshot: &Snapshot) -> FilterBarView {
     let Screen::Main(main) = &snapshot.screen else {
         panic!("expected the main screen");
     };
-    main.issues.as_ref().unwrap().toolbar.filters.clone()
+    if let Some(issues) = &main.issues {
+        return issues.toolbar.filters.clone();
+    }
+    let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
+    let backlog = main
+        .backlog
+        .as_ref()
+        .and_then(|backlog| backlog.bar.as_ref());
+    board.or(backlog).unwrap().filters.clone()
 }
 
 fn tick_every_pill(rig: &support::Rig) {
@@ -347,14 +370,7 @@ fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) -> RgbaImage
 }
 
 fn chip_id(snapshot: &Snapshot, name: &str) -> Option<String> {
-    let Screen::Main(main) = &snapshot.screen else {
-        panic!("expected the main screen");
-    };
-    main.issues
-        .as_ref()
-        .unwrap()
-        .toolbar
-        .filters
+    filter_bar(snapshot)
         .types
         .iter()
         .find(|chip| chip.name == name)
@@ -1150,6 +1166,7 @@ fn board_project(state: &str) -> &'static str {
         "board-sprint" | "board-sprint-empty" | "board-no-sprint" | "board-filtered"
         | "board-no-match" | "board-bar-disabled" | "board-count-tip" => "CASE",
         picker if picker.starts_with("board-picker-") => "MULTI",
+        narrow if fits_the_window(narrow) => "CASE",
         _ => "CASE1",
     }
 }
@@ -1201,6 +1218,15 @@ fn board_world(fake: &FakeJira, state: &str) {
             );
         }
         "board-no-sprint" => scenarios::set_sprint(fake, 14, "closed", None),
+        narrow if fits_the_window(narrow) => {
+            scenarios::sprint_mix(
+                fake,
+                Some(&scenarios::utc_noon(scenarios::fake_year(), 11, 28)),
+            );
+            if narrow == "board-long-line-720" {
+                long_board_line(fake);
+            }
+        }
         "board-no-board" => set_boards(fake, "CASE1", Vec::new()),
         picker if picker.starts_with("board-picker-") => {
             let _ = scenarios::multi_mix(fake);
@@ -1228,6 +1254,86 @@ fn board_world(fake: &FakeJira, state: &str) {
             issue.labels = vec!["ux".to_owned()];
         }
     });
+}
+
+fn fits_the_window(state: &str) -> bool {
+    state.ends_with("-720") || state.ends_with("-1440") || state.ends_with("-640x480")
+}
+
+fn long_board_line(fake: &FakeJira) {
+    let mut boards = scenarios::listed_boards(fake, &[1]);
+    "N".repeat(LONG_NAME_LENGTH).clone_into(&mut boards[0].name);
+    set_boards(fake, "CASE", boards);
+    fake.with_world(|world| {
+        if let Some(sprint) = world.sprint_mut(14) {
+            sprint.name = "S".repeat(LONG_NAME_LENGTH);
+        }
+    });
+}
+
+fn first_card(rig: &support::Rig) -> String {
+    let board = shown_main(rig).board.unwrap();
+    let BoardContent::Columns { columns, .. } = board.content else {
+        panic!("expected the board columns");
+    };
+    columns[0].cards[0].key.clone()
+}
+
+fn last_card(rig: &support::Rig) -> String {
+    let board = shown_main(rig).board.unwrap();
+    let BoardContent::Columns { columns, .. } = board.content else {
+        panic!("expected the board columns");
+    };
+    let column = columns
+        .iter()
+        .rev()
+        .find(|held| !held.cards.is_empty())
+        .unwrap();
+    format!("card-{}", column.cards[0].key)
+}
+
+fn narrow_board(rig: &support::Rig, state: &str) {
+    match state {
+        "board-pane-720" => {
+            rig.handle.send(Intent::Board(BoardIntent::OpenCard {
+                key: first_card(rig),
+            }));
+            rig.quiet();
+        }
+        "board-create-720" => create_dialog(rig, state),
+        "board-filters-720" => tick_every_pill(rig),
+        _ => {}
+    }
+}
+
+fn select_rows(rig: &support::Rig, first: usize, last: Option<usize>) {
+    let backlog = shown_main(rig).backlog.unwrap();
+    let keys: Vec<String> = backlog
+        .rows()
+        .into_iter()
+        .map(|row| row.key.clone())
+        .collect();
+    for key in &keys[..first] {
+        rig.handle.send(Intent::Board(BoardIntent::ToggleSelect {
+            key: key.clone(),
+        }));
+        rig.quiet();
+    }
+    if let Some(last) = last {
+        rig.handle.send(Intent::Board(BoardIntent::RangeSelect {
+            key: keys[last.min(keys.len() - 1)].clone(),
+        }));
+        rig.quiet();
+    }
+}
+
+fn narrow_backlog(rig: &support::Rig, state: &str) {
+    match state {
+        "backlog-selected-720" => select_rows(rig, 1, Some(999)),
+        "kanban-backlog-selected-720" | "backlog-640x480" => select_rows(rig, 3, None),
+        "backlog-create-720" => create_dialog(rig, state),
+        _ => {}
+    }
 }
 
 fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -1619,11 +1725,13 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state.starts_with("board-") {
         let held = show_board(rig, state);
         filter_view(rig, state);
+        narrow_board(rig, state);
         return held.or_else(|| move_a_card(rig, state));
     }
     if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
         let held = show_backlog(rig, state);
         filter_view(rig, state);
+        narrow_backlog(rig, state);
         return held.or_else(|| move_a_row(rig, state));
     }
     if shows_the_list(rig, state) {
@@ -1769,7 +1877,7 @@ fn show_summary(
 }
 
 fn window_size(state: &str) -> (f32, f32) {
-    if state == "issues-640x480" {
+    if state.ends_with("-640x480") {
         return (640.0, 480.0);
     }
     if state.ends_with("-720") {
@@ -1803,6 +1911,28 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     capture_then(assets, state, theme, |_, _| ()).0
 }
 
+fn world_for(fake: &FakeJira, state: &str) {
+    match state {
+        "issues-empty" => scenarios::with_project_without_open_issues(fake),
+        "issues-failed" => fake.refuse_next(Call::Search, 503),
+        goto if goto.starts_with("goto-") => goto_world(fake, goto),
+        "properties-revealed" => bug_with_root_cause(fake),
+        epics if shows_epics(epics) => epic_world(fake, epics),
+        board if board.starts_with("board-") => board_world(fake, board),
+        "backlog-filtered" | "backlog-section-no-match" => {
+            let _ = scenarios::filter_mix(fake);
+        }
+        "backlog-selected-720" => {
+            let _ = scenarios::backlog_cap(fake, 1_000);
+        }
+        backlog if backlog.starts_with("backlog-") => {
+            let _ = scenarios::backlog_mix(fake);
+        }
+        kanban if kanban.starts_with("kanban-backlog-") => kanban_backlog_world(fake, kanban),
+        _ => {}
+    }
+}
+
 fn capture_then<T>(
     assets: Arc<dyn AssetSource>,
     state: &str,
@@ -1813,22 +1943,7 @@ fn capture_then<T>(
     let keys = NAV_STATES
         .contains(&state)
         .then(|| scenarios::navigation_records(&fake));
-    match state {
-        "issues-empty" => scenarios::with_project_without_open_issues(&fake),
-        "issues-failed" => fake.refuse_next(Call::Search, 503),
-        goto if goto.starts_with("goto-") => goto_world(&fake, goto),
-        "properties-revealed" => bug_with_root_cause(&fake),
-        epics if shows_epics(epics) => epic_world(&fake, epics),
-        board if board.starts_with("board-") => board_world(&fake, board),
-        "backlog-filtered" | "backlog-section-no-match" => {
-            let _ = scenarios::filter_mix(&fake);
-        }
-        backlog if backlog.starts_with("backlog-") => {
-            let _ = scenarios::backlog_mix(&fake);
-        }
-        kanban if kanban.starts_with("kanban-backlog-") => kanban_backlog_world(&fake, kanban),
-        _ => {}
-    }
+    world_for(&fake, state);
     let rig = Setup::new().jira(&fake).start();
     let text_system = text_system();
     let mut cx = HeadlessAppContext::with_platform(text_system, assets, || {
@@ -1882,6 +1997,10 @@ fn capture_then<T>(
     }
     if state == "sidebar-shown-720" {
         show_sidebar(&mut cx, window.into());
+    }
+    if state == "board-scrolled-720" {
+        draw(&mut cx, window.into());
+        tab_to(&mut cx, window.into(), &last_card(&rig));
     }
     let top = (state == "epic-dialog-browser").then(|| {
         draw(&mut cx, window.into());
@@ -2152,14 +2271,12 @@ fn screens_are_written_in_both_themes() {
 fn the_narrow_renders_keep_every_control_inside_the_window() {
     let narrow = STATES
         .into_iter()
-        .filter(|state| state.ends_with("-720") || *state == "issues-640x480");
+        .filter(|state| state.ends_with("-720") || state.ends_with("-640x480"));
     for state in narrow {
         let dispatcher = TestDispatcher::new(0);
         let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
         let fake = FakeJira::mockup_world();
-        if shows_epics(state) {
-            epic_world(&fake, state);
-        }
+        world_for(&fake, state);
         let rig = Setup::new().jira(&fake).start();
         let mut ui = rig.open(&mut cx);
         let (width, height) = window_size(state);
@@ -2170,7 +2287,14 @@ fn the_narrow_renders_keep_every_control_inside_the_window() {
         if state == "sidebar-shown-720" {
             ui.click("sidebar-menu");
         }
+        if state == "board-scrolled-720" {
+            let card = last_card(&ui.rig);
+            ui.tab_to(&card);
+        }
         ui.assert_fits(state, width);
+        if state.contains("backlog") {
+            ui.assert_backlog_lines(state);
+        }
         drop(held);
         cx.quit();
     }

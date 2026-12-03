@@ -58,6 +58,7 @@ use crate::{a11y, strings, theme};
 const TOAST_BOTTOM: f32 = 18.;
 const SCRIM_ID: &str = "sidebar-scrim";
 const TOAST_PRIORITY: usize = 3;
+const PICKER_INSET: f32 = 32.;
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -519,6 +520,16 @@ impl Shell {
     #[must_use]
     pub fn rows(&self) -> &ListState {
         &self.rows
+    }
+
+    #[must_use]
+    pub fn board_across_offset(&self) -> gpui::Point<gpui::Pixels> {
+        self.bodies.board.across_offset()
+    }
+
+    #[must_use]
+    pub fn backlog_rows(&self) -> ListState {
+        self.bodies.backlog.rows()
     }
 
     #[must_use]
@@ -1440,6 +1451,9 @@ impl Shell {
         let Some(main) = main_of(&self.snapshot) else {
             return;
         };
+        if Layout::of(window.viewport_size().width, true).covering() {
+            return;
+        }
         let found = match main.view {
             ViewKind::Issues => main.issues.as_ref().and_then(|issues| {
                 let key = issues_list::highlighted(issues)?;
@@ -1620,7 +1634,7 @@ impl Shell {
                         scroll: &self.bodies.backlog,
                         focus: &self.list_focus,
                         focused: self.list_focus.is_focused(window),
-                        row_fit: layout.row_fit(),
+                        list_width: layout.list_width,
                         menu: backlog_menu::MenuControls {
                             scroll: self.menu_scroll.handle.clone(),
                             max_height: popover_list_height(window),
@@ -1701,6 +1715,7 @@ impl Shell {
                     scroll: &self.picker_scroll.handle,
                     press: &self.label_press,
                     max_height: popover_list_height(window),
+                    max_width: px(layout.view_width - PICKER_INSET),
                     text: window.text_system(),
                 },
                 cx,

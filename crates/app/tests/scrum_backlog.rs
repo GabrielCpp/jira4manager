@@ -367,16 +367,29 @@ fn assert_head_holds_its_parts(ui: &mut Ui<'_>, head: &str, dates: gpui::Pixels)
     let area = ui.bounds("backlog-sections");
     let drawn = ui.bounds(head);
     assert!(drawn.right() <= area.right(), "{drawn:?} {area:?}");
-    assert_eq!(ui.bounds(&format!("{head}-dates")).size.width, dates);
-    for part in [
-        "name",
-        "state",
-        "dates",
-        "count-todo",
-        "count-progress",
-        "count-done",
-        "count",
-    ] {
+    let shown = ui.bounds(&format!("{head}-dates")).size.width;
+    let name = ui.bounds(&format!("{head}-name")).size.width;
+    if shown < dates {
+        assert_eq!(name, gpui::px(60.), "the name gives way before the dates");
+    }
+    let categories = area.size.width >= gpui::px(560.);
+    for part in ["count-todo", "count-progress", "count-done"] {
+        assert_eq!(ui.shown(&format!("{head}-{part}")), categories, "{part}");
+    }
+    let kept: &[&str] = if categories {
+        &[
+            "name",
+            "state",
+            "dates",
+            "count-todo",
+            "count-progress",
+            "count-done",
+            "count",
+        ]
+    } else {
+        &["name", "state", "dates", "count"]
+    };
+    for part in kept {
         let part = ui.bounds(&format!("{head}-{part}"));
         assert!(
             part.size.width > gpui::px(0.)
@@ -389,23 +402,30 @@ fn assert_head_holds_its_parts(ui: &mut Ui<'_>, head: &str, dates: gpui::Pixels)
 }
 
 #[gpui::test]
-fn a_narrow_section_header_keeps_its_dates_and_counts(cx: &mut TestAppContext) {
+fn a_narrow_section_header_stays_one_line_and_cuts_its_name_then_its_dates(
+    cx: &mut TestAppContext,
+) {
     let (fake, mix) = mix_world();
     let goal = "Move every intake form, its audit trail and the reassignment queue to staging";
     goal_sprint(&fake, 14, Some(goal));
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     ui.resize(1600., 800.);
     let dates = ui.bounds("backlog-sprint-14-dates").size.width;
+    let spoken = ui.label("backlog-sprint-14-dates");
 
     ui.resize(1100., 720.);
     assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
+    assert_eq!(ui.bounds("backlog-sprint-14-dates").size.width, dates);
     let height = ui.bounds(SPRINT_14).size.height;
     ui.pointer_click_id(&row_of(&mix.keys[1]));
     assert_issue_pane(&mut ui, &mix.keys[1]);
 
     assert_head_holds_its_parts(&mut ui, SPRINT_14, dates);
     assert_eq!(ui.bounds(SPRINT_14).size.height, height);
-    assert!(ui.bounds("backlog-sprint-14-goal").size.width > gpui::px(0.));
+    assert!(!ui.shown("backlog-sprint-14-goal"));
+    let label = ui.label(SPRINT_14);
+    assert!(label.contains(goal), "{label}");
+    assert!(label.contains(&spoken), "{label}");
 }
 
 #[gpui::test]

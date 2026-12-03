@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
-
 use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
@@ -551,14 +549,6 @@ fn focus_survives_a_breakpoint_change(cx: &mut TestAppContext) {
     focus_is(&mut ui, "sidebar-menu");
 }
 
-fn identities(ui: &mut Ui<'_>) -> BTreeMap<String, (Role, String)> {
-    ui.nodes()
-        .into_iter()
-        .filter(|node| node.id != "pane-close" && node.id != "pane-back")
-        .map(|node| (node.id, (node.role, node.label)))
-        .collect()
-}
-
 #[gpui::test]
 fn every_element_keeps_its_role_label_and_id_at_each_width(cx: &mut TestAppContext) {
     let (fake, keys) = world();
@@ -566,11 +556,11 @@ fn every_element_keeps_its_role_label_and_id_at_each_width(cx: &mut TestAppConte
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(1440., 800.);
     ui.open_issue(&key);
-    let wide = identities(&mut ui);
+    let wide = ui.identities();
 
     for width in [900., 720.] {
         ui.resize(width, 800.);
-        let narrow = identities(&mut ui);
+        let narrow = ui.identities();
         for id in [
             "issue-pane",
             "pane-main",

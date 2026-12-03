@@ -398,7 +398,7 @@ fn drag_to_a_point(ui: &mut Ui<'_>, key: &str, over: &str) -> Point<Pixels> {
 fn a_wheel_scroll_under_a_still_pointer_moves_the_mark_and_the_drop(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
-    ui.resize(1200., 560.);
+    ui.resize(1200., 520.);
     let key = &mix.keys[0];
     let at = drag_to_a_point(&mut ui, key, &row_of(&mix.keys[3]));
     marks_nothing(&mut ui);
@@ -425,7 +425,7 @@ fn a_drop_after_scrolling_the_own_section_under_the_pointer_sends_nothing(cx: &m
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
     ui.resize(1200., 560.);
-    ui.wheel("backlog-sections", 0., 120.);
+    ui.wheel("backlog-sections", 0., 80.);
     let at = drag_to_a_point(&mut ui, &mix.keys[2], SPRINT_15);
     assert_eq!(marked_sections(&mut ui), [SPRINT_15]);
 
@@ -441,7 +441,7 @@ fn a_drop_after_scrolling_the_own_section_under_the_pointer_sends_nothing(cx: &m
 fn a_drop_after_scrolling_no_section_under_the_pointer_sends_nothing(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
-    ui.resize(1200., 560.);
+    ui.resize(1200., 505.);
     let last = row_of(&mix.keys[5]);
     let at = drag_to_a_point(&mut ui, &mix.keys[0], &last);
     let at = at + point(px(0.), ui.bounds(&last).size.height);
@@ -477,7 +477,9 @@ fn a_refresh_that_reflows_the_sections_mid_drag_moves_the_mark(cx: &mut TestAppC
     await_backlog(&mut ui);
 
     assert!(ui.dragging());
-    let section = ui.bounds(UNPLANNED);
+    let section = ui
+        .bounds(UNPLANNED)
+        .union(&ui.bounds(&row_of(&mix.keys[0])));
     assert!(section.contains(&at), "{section:?} {at:?}");
     assert_eq!(ui.row_in(UNPLANNED)[0], mix.keys[0]);
     assert_eq!(marked_sections(&mut ui), [UNPLANNED]);

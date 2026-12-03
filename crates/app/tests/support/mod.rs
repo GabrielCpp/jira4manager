@@ -6,6 +6,7 @@ pub mod content;
 pub mod epics;
 pub mod screen_fields;
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -41,6 +42,7 @@ pub const SITE: &str = TEST_SITE;
 pub const EMAIL: &str = TEST_EMAIL;
 pub const TOKEN: &str = TEST_TOKEN;
 pub const ROW_LINE: f32 = 36.;
+pub const SECTION_LINE: f32 = 40.;
 
 #[derive(Default)]
 pub struct RecordingOpener {
@@ -404,6 +406,37 @@ impl Ui<'_> {
         self.settle();
     }
 
+    pub fn tick(&mut self, by: Duration) {
+        self.cx.executor().advance_clock(by);
+        self.settle();
+    }
+
+    pub fn board_offset(&mut self) -> f32 {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            -f32::from(shell.board_across_offset().x)
+        })
+    }
+
+    pub fn backlog_offset(&mut self) -> f32 {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            -f32::from(shell.backlog_rows().scroll_px_offset_for_scrollbar().y)
+        })
+    }
+
+    pub fn backlog_top(&mut self) -> gpui::ListOffset {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.backlog_rows().logical_scroll_top()
+        })
+    }
+
+    pub fn identities(&mut self) -> BTreeMap<String, (Role, String)> {
+        self.nodes()
+            .into_iter()
+            .filter(|node| node.id != "pane-close" && node.id != "pane-back")
+            .map(|node| (node.id, (node.role, node.label)))
+            .collect()
+    }
+
     pub fn nodes(&mut self) -> Vec<Node> {
         let window = query::window_id(self.cx);
         query::all(window)
@@ -726,22 +759,77 @@ impl Ui<'_> {
             .map(|node| (node.id, node.role))
             .collect();
         let mut checked = 0;
+        let scrolled = self.shown("board-columns");
         for (id, role) in ids {
             if !self.shown(&id) {
                 continue;
             }
             checked += 1;
+            if scrolled && (id.starts_with("board-column-") || id.starts_with("card-")) {
+                continue;
+            }
             let drawn = self.bounds(&id);
             assert!(
                 drawn.left() >= gpui::px(0.) && drawn.right() <= gpui::px(width),
                 "{state}: {id} at {drawn:?} leaves the {width} px window"
             );
-            let row = id.starts_with("issue-") || id.starts_with("epic-");
+            let row = id.starts_with("issue-")
+                || id.starts_with("epic-")
+                || id.starts_with("backlog-row-");
             if role == Role::ListItem && row {
                 self.assert_one_line(&id, ROW_LINE);
             }
         }
         assert!(checked > 10, "{state}: only {checked} elements drawn");
+        if scrolled {
+            for id in ["board-columns", "board-columns-scrollbar"] {
+                if self.shown(id) {
+                    let drawn = self.bounds(id);
+                    assert!(
+                        drawn.left() >= gpui::px(0.) && drawn.right() <= gpui::px(width),
+                        "{state}: {id} at {drawn:?} leaves the {width} px window"
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn assert_backlog_lines(&mut self, state: &str) {
+        let ids: Vec<(String, Role)> = self
+            .nodes()
+            .into_iter()
+            .map(|node| (node.id, node.role))
+            .collect();
+        for (id, role) in ids {
+            if !self.shown(&id) {
+                continue;
+            }
+            let head = id == "backlog-section"
+                || id
+                    .strip_prefix("backlog-sprint-")
+                    .is_some_and(|rest| rest.chars().all(|at| at.is_ascii_digit()));
+            let row = role == Role::ListItem && id.starts_with("backlog-row-");
+            let line = if head { SECTION_LINE } else { ROW_LINE };
+            if head || row {
+                let height = self.bounds(&id).size.height;
+                assert!(
+                    height <= gpui::px(line),
+                    "{state}: {id} is {height:?} tall, more than one line"
+                );
+            }
+        }
+        if self.shown("backlog-selection") {
+            let height = self.bounds("backlog-selection").size.height;
+            assert!(
+                height <= gpui::px(SECTION_LINE),
+                "{state}: the selection bar is {height:?} tall"
+            );
+            for id in ["backlog-selection-move", "backlog-selection-clear"] {
+                if self.shown(id) {
+                    self.assert_inside(id, "backlog-selection");
+                }
+            }
+        }
     }
 
     pub fn shown(&mut self, id: &str) -> bool {

@@ -12,6 +12,8 @@ use crate::views::send;
 use crate::widgets::{button, focus_ring, note, region, ring_color};
 use crate::{a11y, strings};
 
+pub const AREA_PADDING: f32 = 12.;
+
 pub struct Failure<'a> {
     pub prefix: &'a str,
     pub heading: &'a str,
@@ -59,7 +61,7 @@ pub fn area(
         .relative()
         .flex_1()
         .min_h_0()
-        .p_3()
+        .p(px(AREA_PADDING))
         .child(held.children(shown).child(content()))
         .children(ring)
 }

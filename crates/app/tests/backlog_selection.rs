@@ -581,7 +581,7 @@ fn m_with_a_selection_opens_its_menu_from_anywhere_but_a_field_pane_or_menu(
 }
 
 #[gpui::test]
-fn the_selection_menu_opens_under_the_bar_or_the_row_that_asked(cx: &mut TestAppContext) {
+fn the_selection_menu_opens_over_the_bar_or_under_the_row_that_asked(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
     tick_all(&mut ui, &[&mix.keys[0], &mix.keys[6]]);
@@ -589,9 +589,9 @@ fn the_selection_menu_opens_under_the_bar_or_the_row_that_asked(cx: &mut TestApp
     ui.pointer_click_id(MOVE);
     let button = ui.bounds(MOVE);
     let menu = ui.bounds("move-menu");
-    assert!(menu.top() >= button.bottom(), "{menu:?} {button:?}");
+    assert!(menu.bottom() <= button.top(), "{menu:?} {button:?}");
     assert!(
-        menu.top() - button.bottom() <= gpui::px(60.),
+        button.top() - menu.bottom() <= gpui::px(60.),
         "{menu:?} {button:?}"
     );
     assert!(menu.left() >= button.left(), "{menu:?} {button:?}");
