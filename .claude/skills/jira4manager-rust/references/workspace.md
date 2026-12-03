@@ -40,9 +40,7 @@ http-body-util = "0.1"
 predicates = "3"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
-slint = "1.18"
-slint-build = "1.18"
-i-slint-backend-testing = "=1.18.1"
+gpui-kit = "=0.12.0"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -60,7 +58,9 @@ must_use_candidate = "allow"
 module_name_repetitions = "allow"
 ```
 
-`unsafe_code` is `deny` and not `forbid`. Slint generates code that carries `#[allow(unsafe_code)]`, and `forbid` rejects that attribute and fails the desktop build.
+`unsafe_code` is `deny` and not `forbid`. `forbid` cannot be overridden, so one reviewed `#[allow(unsafe_code)]` on a single item, such as a platform call in the desktop host, would fail the build.
+
+`gpui-kit` is pinned with `=` because GPUI is pre-1.0 and each release breaks its API. The desktop crate turns on `test-support` under `[dev-dependencies]`.
 
 ## `clippy.toml`
 

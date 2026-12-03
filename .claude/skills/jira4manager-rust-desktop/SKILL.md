@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-desktop
-description: "Rust desktop apps with Slint 1.x: .slint markup, presenter, tokio calls, design tokens, accessible labels, headless tests. Load when adding or changing a window, component, callback, property or UI test, or the UI freezes during a call."
+description: "Rust desktop apps with GPUI and gpui-component through gpui-kit: views as entities, Render, presenter, tokio calls from cx.spawn, theme colours, actions and key bindings, accessible labels, headless #[gpui_kit::test] tests. Load when adding or changing a window, view, component, action, key binding or UI test, or the UI freezes during a call."
 metadata:
   name: rust-desktop
   generated_by: farrier
@@ -12,72 +12,92 @@ metadata:
 
 # Desktop App
 
-The generic contracts are [ui-design-system](~/.claude/skills/ui-design-system/SKILL.md), [ui-accessibility](~/.claude/skills/ui-accessibility/SKILL.md) and [ui-context-ownership](~/.claude/skills/ui-context-ownership/SKILL.md). This skill states how they land in a Slint app. Load [jira4manager-rust](../jira4manager-rust/SKILL.md) first for the crate map.
+The generic contracts are [ui-design-system](~/.claude/skills/ui-design-system/SKILL.md), [ui-accessibility](~/.claude/skills/ui-accessibility/SKILL.md) and [ui-context-ownership](~/.claude/skills/ui-context-ownership/SKILL.md). This skill states how they land in a GPUI app. Load [jira4manager-rust](../jira4manager-rust/SKILL.md) first for the crate map.
 
-Slint draws its own widgets with its own renderer. The app ships as one native binary with no browser engine inside.
+GPUI is the GPU-accelerated UI framework from Zed. gpui-component, from Longbridge, adds styled controls, the theme and the window `Root`. Both draw every pixel themselves, so the app ships as one native binary with no browser engine and no webview inside.
+
+## Dependency
+
+- Depend on `gpui-kit` alone. It pins the matching `gpui-pre`, `gpui-base`, `gpui-component` and assets, so the versions never drift apart. Never list `gpui`, `gpui-pre` or `gpui-component` in a manifest beside it.
+- Pin `gpui-kit` with `=` to one exact version, and turn on `test-support` under `[dev-dependencies]`. GPUI is pre-1.0 and gpui-kit releases about weekly with breaking changes.
+- Upgrade on purpose, in its own commit, after reading the release notes. Record the pinned version and the reason in the repo's dependency notes.
+- Import with `use gpui_kit::*;` for GPUI and `gpui_kit::component::<module>` for a control. Do not write `gpui::` paths.
+- APIs in blog posts and older answers are often stale. Before using a control for the first time, read its source or its test in the pinned gpui-kit crate under `~/.cargo/registry/src/`.
 
 ## Layout
 
 ```text
 crates/desktop/
-  build.rs            compiles ui/app.slint into Rust
-  ui/
-    app.slint         the window: properties in, callbacks out
-    task-row.slint    one component per file
-    tokens.slint      the Tokens global
   src/
-    lib.rs            the generated module and the re-exports
-    main.rs           runtime, composition root, ui.run()
-    presenter.rs      Action in, ViewState out, no Slint type
-    view.rs           render(state) and wire(callbacks)
+    lib.rs          the module tree and re-exports
+    main.rs         runtime, composition root, application().run
+    actions.rs      actions! and the key bindings
+    presenter.rs    Action in, ViewState out, no GPUI type
+    tasks_view.rs   one view entity per file: state, dispatch, Render
+    task_row.rs     a RenderOnce component for one row
+  tests/
+    tasks_view.rs   headless window tests
 ```
 
 ## Data flow
 
-1. The markup fires a callback such as `add(title)`.
-2. `wire` turns it into an `Action` and spawns the presenter on the tokio runtime.
-3. The presenter calls the service and returns a `ViewState`.
-4. `render` runs on the UI thread and sets the window properties from that state.
+1. A control's handler, wrapped in `cx.listener`, calls a method on the view.
+2. The method sets `busy`, calls `cx.notify()` and dispatches an `Action`.
+3. The presenter runs on the tokio runtime, calls the service and returns a `ViewState`.
+4. The task returns to the UI thread, stores the state on the view and calls `cx.notify()`. GPUI then calls `render` again.
 
-State lives in one place: the service. The window holds the last rendered copy.
+State lives in one place: the service. The view holds the last `ViewState` it received.
 
-## Markup
+## Views
 
-```slint
-export component TaskRow inherits HorizontalLayout {
-    in property <TaskItem> task;
-    callback complete();
-    callback remove();
+```rust
+pub struct TasksView {
+    tasks: TaskService,
+    runtime: Handle,
+    title: Entity<InputState>,
+    state: ViewState,
+    busy: bool,
+    pending: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
 
-    spacing: Tokens.space-s;
-
-    CheckBox {
-        text: root.task.title;
-        checked: root.task.done;
-        enabled: !root.task.done;
-        toggled => {
-            root.complete();
-        }
-    }
-
-    Button {
-        text: "Remove";
-        accessible-label: "Remove \{root.task.title}";
-        clicked => {
-            root.remove();
-        }
+impl TasksView {
+    fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.busy = true;
+        cx.notify();
+        let tasks = self.tasks.clone();
+        let job = self
+            .runtime
+            .spawn(async move { presenter::handle(action, &tasks).await });
+        self.pending = Some(cx.spawn(async move |this, cx| {
+            let state = job
+                .await
+                .unwrap_or_else(|error| ViewState::failed(error.to_string()));
+            this.update(cx, |view, cx| {
+                view.state = state;
+                view.busy = false;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 }
 ```
 
-- Declare data as `in property` and events as `callback`. A component receives data from its parent and reports events to it.
-- Keep markup free of rules about the data. A handler body calls a callback and clears its own input, nothing more.
-- Declare a row type as an `export struct` in markup. The build generates the matching Rust struct.
-- Show a conditional element with `if condition: Element`, and a list with `for item in root.items: Row` inside a `ListView`.
-- A binding re-evaluates when a property it reads changes. Set the property from Rust and write no refresh call.
-- Read every size, space and colour from the `Tokens` global. A literal `px` or colour value appears in `tokens.slint` alone, apart from the window's preferred size.
+- Make each screen a view: a struct that implements `Render`, created with `cx.new(...)` and held as `Entity<T>`. Make a stateless piece, such as one row, a `#[derive(IntoElement)]` struct that implements `RenderOnce`.
+- Keep the state a control owns, such as `InputState`, in an `Entity` field created in `new`. Creating it inside `render` loses the text and the focus on every frame.
+- Call `cx.notify()` after every change that `render` reads. GPUI re-renders a view only when it is notified.
+- Wrap every handler in `cx.listener(|this, event, window, cx| ...)`. It holds a weak handle, so a dropped view does not run its handlers.
+- Hold every `Subscription` from `cx.subscribe_in` and `cx.observe` in a field. Dropping one ends it.
+- Have one view talk to another through `cx.emit` and `EventEmitter`, or through a method on its `Entity`. Do not share a `RefCell` between them.
 
-The full `app.slint` and `tokens.slint` are in [references/markup.md](references/markup.md). Copy from there when starting a window.
+## Async work
+
+- Run every service call on the tokio runtime with `runtime.spawn`, and await the `JoinHandle` inside `cx.spawn`. GPUI runs its own executor, and HTTP clients such as reqwest need the tokio reactor.
+- Never block inside `render` or a handler, and never call `Handle::block_on` there. The window freezes until the call returns.
+- Store the `Task` that `cx.spawn` returns in a field. Dropping it cancels the task, so a new dispatch replaces the old one, and the view ignores the stale result. Call `.detach()` only on a task whose result nothing reads.
+- Return to the view with `this.update(cx, ...)` on the `WeakEntity` that `cx.spawn` passes in. It returns an error once the window has closed, and `.ok()` ignores that case on purpose.
+- Set `busy` before the spawn and clear it when the state arrives. Pass `.loading(self.busy)` to the button or `.disabled(self.busy)` to a control that must not fire twice.
 
 ## Presenter
 
@@ -95,123 +115,118 @@ pub async fn handle(action: Action, tasks: &TaskService) -> ViewState {
             rows: listed.iter().map(Row::from).collect(),
             error: failure.map(|error| error.to_string()),
         },
-        Err(error) => ViewState {
-            rows: Vec::new(),
-            error: Some(error.to_string()),
-        },
+        Err(error) => ViewState::failed(error.to_string()),
     }
 }
 ```
 
-- Write the presenter with no `slint` import. Its tests then run as plain `#[tokio::test]` functions over the fakes.
+- Write the presenter with no `gpui_kit` import. Its tests then run as plain `#[tokio::test]` functions over the fakes.
 - Model every user intent as a variant of one `Action` enum, and return the whole `ViewState` each time.
 - Carry a failure as text in the state. A rejected action keeps the rows on screen and shows the reason.
 
-## View
+## Render
 
 ```rust
-pub fn wire(ui: &AppWindow, tasks: TaskService, runtime: Handle) {
-    let weak = ui.as_weak();
-    let dispatch = move |action: Action| {
-        if let Some(ui) = weak.upgrade() {
-            ui.set_busy(true);
-        }
-        let weak = weak.clone();
-        let tasks = tasks.clone();
-        runtime.spawn(async move {
-            let state = presenter::handle(action, &tasks).await;
-            let _ = weak.upgrade_in_event_loop(move |ui| render(&ui, state));
-        });
-    };
-
-    ui.on_add({
-        let dispatch = dispatch.clone();
-        move |title| dispatch(Action::Add(title.into()))
-    });
-    dispatch(Action::Load);
+impl Render for TasksView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .p_4()
+            .gap_4()
+            .key_context("TasksView")
+            .on_action(cx.listener(Self::focus_title))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Input::new(&self.title).id("title").aria_label("New task title"))
+                    .child(
+                        Button::new("add")
+                            .primary()
+                            .label("Add")
+                            .loading(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                    ),
+            )
+            .children(self.state.error.as_ref().map(|error| {
+                div()
+                    .id("error")
+                    .role(Role::Alert)
+                    .test_support()
+                    .aria_label(format!("Error: {error}"))
+                    .text_color(cx.theme().danger)
+                    .child(error.clone())
+            }))
+            .children(self.state.rows.iter().map(|row| self.row(row, cx)))
+    }
 }
 ```
 
-The block shows one of the three callbacks.
+- Lay out with `v_flex()`, `h_flex()` and `div()`, and space with the scale methods: `gap_2`, `p_4`, `px_3`. A `px(...)` literal appears for a window size or a fixed column width alone, named as a `const` in one module.
+- Read every colour from `cx.theme()`: `foreground`, `muted_foreground`, `border`, `danger` and the rest. A literal `rgb(...)` or `hsla(...)` breaks the dark theme. Change the palette by changing the theme, not a view.
+- Use the gpui-component controls (`Button`, `Input`, `Checkbox`, `Select`, `List`, `Table`, `Dialog`, `Popover`) before drawing your own. They carry focus, keyboard handling and accessibility roles that a hand-drawn `div` lacks.
+- Show a long list with the virtualized `List` or `uniform_list`. A plain `.children(...)` lays out every row on every frame.
+- Give every interactive element a stable `id`. A repeated element gets an id that is unique within its parent, under a parent whose id names the item, such as the record id.
 
-- Run every service call on the tokio runtime with `runtime.spawn`. A call made inside the callback itself freezes the window until it returns.
-- Return to the UI thread with `weak.upgrade_in_event_loop`. The window handle is not `Send`, so the task carries the `Weak` handle.
-- Capture `ui.as_weak()` in every callback. A strong handle inside its own callback keeps the window alive forever.
-- Set `busy` before the spawn and clear it in `render`. Markup binds `enabled: !root.busy` on the controls that must not fire twice.
-- Fill a list property with `ModelRc::new(VecModel::from(items))`.
-- Convert between `String` and Slint's `SharedString` with `.into()`.
+The full view, row component and `main.rs` are in [references/app.md](references/app.md). Copy from there when starting a window.
 
-## Build and lints
+## Keyboard
 
-```rust
-fn main() -> Result<(), slint_build::CompileError> {
-    let debug = std::env::var("PROFILE").is_ok_and(|profile| profile == "debug");
-    let config = slint_build::CompilerConfiguration::new().with_debug_info(debug);
-    slint_build::compile_with_config("ui/app.slint", config)
-}
-```
-
-```rust
-#[allow(
-    unsafe_code,
-    clippy::all,
-    clippy::pedantic,
-    clippy::unwrap_used,
-    clippy::expect_used
-)]
-mod ui {
-    slint::include_modules!();
-}
-pub use ui::*;
-```
-
-- Compile the root `.slint` file in `build.rs`. A markup error then fails `cargo build` with a file and line.
-- Turn debug info on for debug builds. The test API finds elements only when the markup was compiled with it.
-- Include the generated code inside one module that carries the `allow` list. The workspace lints then apply to your code and skip the generated code.
-- Keep `unsafe_code = "deny"` in the workspace lints. `forbid` cannot be overridden and breaks the build of this crate.
+- Declare commands with `actions!(tasks, [NewTask, Refresh])` and bind them in one function with `cx.bind_keys([KeyBinding::new("secondary-n", NewTask, Some("TasksView"))])`. `secondary` is Cmd on macOS and Ctrl elsewhere.
+- Mark the element with `.key_context("TasksView")` and handle the action with `.on_action(cx.listener(Self::method))`. The binding then fires only while focus is inside that view.
+- Give a view that takes keys a `FocusHandle` from `cx.focus_handle()`, implement `Focusable`, and attach it with `.track_focus(&handle)`.
+- Every action reachable by mouse is reachable by keyboard. Show the shortcut with the `Kbd` component or a tooltip.
 
 ## Accessibility
 
-- Set `accessible-label` on every control whose visible text does not name its target: a repeated "Remove" button, an icon button, a text field with only a placeholder.
-- Give an error text `accessible-role: text` and a label that starts with "Error:". A screen reader then announces what a sighted user sees in red.
-- Use the `std-widgets.slint` controls. They carry keyboard focus, roles and default actions that a hand-drawn `Rectangle` with a `TouchArea` lacks.
+- Give every `Input` an `aria_label`. A placeholder disappears as soon as the user types.
+- Give a custom element that carries meaning a `role` and an `aria_label`, and call `.test_support()` before `.aria_label(...)` and `.track_focus(...)`. GPUI exposes only elements that set a role, and drops the rest of the layout from the tree.
+- A button takes its accessible name from its label. A repeated "Remove" button sits inside a row element whose `aria_label` names the item.
+- Give an error `Role::Alert` and a label that starts with "Error:". A screen reader then announces what a sighted user sees in red.
 
 ## Tests
 
 ```rust
-fn window() -> AppWindow {
-    i_slint_backend_testing::init_no_event_loop();
-    AppWindow::new().unwrap()
-}
-
-#[test]
-fn the_remove_button_reports_the_task_id() {
-    let ui = window();
-    let removed = Rc::new(RefCell::new(Vec::new()));
-    ui.on_remove({
-        let removed = removed.clone();
-        move |id| removed.borrow_mut().push(id.to_string())
+#[gpui_kit::test]
+async fn adding_a_task_lists_it(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let handle = runtime.handle().clone();
+    let (window, _) = open(cx, move |window, cx| {
+        cx.new(|cx| TasksView::new(fake_tasks(), handle, window, cx))
     });
-    render(&ui, state(None));
 
-    let button = ElementHandle::find_by_accessible_label(&ui, "Remove buy milk")
-        .next()
-        .unwrap();
-    button.invoke_accessible_default_action();
+    cx.update_window(window, |_, window, cx| {
+        window.click("title", cx);
+        window.input("buy milk", cx);
+        window.click("add", cx);
+    })
+    .unwrap();
 
-    assert_eq!(*removed.borrow(), vec!["id-1".to_owned()]);
+    cx.wait_for(window, Duration::from_secs(5), |window, _| {
+        window.try_find_by_label("buy milk").is_some()
+    })
+    .await;
 }
 ```
 
 - Test the presenter for every state: success, rejected action, failed load. [jira4manager-rust-testing](../jira4manager-rust-testing/SKILL.md) covers the fakes.
-- Test the view with `i-slint-backend-testing`. It runs with no display, so the tests pass in CI.
-- Call `init_no_event_loop()` before creating the window in each test.
-- Find elements by accessible label and act through `invoke_accessible_default_action()`. A test that passes this way proves the control is reachable by assistive technology.
-- Pin the testing backend with `=` to the exact version of `slint` in `Cargo.lock`. Its API is internal and changes between minor releases.
+- Test each view in a headless window with `#[gpui_kit::test]` and `gpui_kit::test::{TestWindowExt, TestAppContextExt, TestQueryExt}`. It needs no display, so the tests pass in CI.
+- Call `cx.update(gpui_kit::init)` first, and open the window through `gpui_kit::open_window`, the same entry point `main` uses.
+- Drive the window the way a user does: `click` and `input` by element id, `press("secondary-n")` for a shortcut. Then assert on `find(id)` or `find_by_label(label)`: `value()`, `checked()`, `focused()`, `disabled()`. A test that passes this way proves the control is reachable by assistive technology.
+- Call `cx.executor().allow_parking()` in a test whose view awaits the tokio runtime, and wait for the result with `cx.wait_for`. Run `wait_for` outside `update_window`.
+- Re-query after every interaction. A snapshot records one frame and does not change.
+- Assert on the view's own state through `entity.read(cx)` when the screen does not show it.
+
+## Platform build
+
+- Linux needs the Vulkan, Wayland and X11 development packages: `libvulkan-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libx11-xcb-dev`, `libfontconfig-dev`. Headless CI renders with Mesa lavapipe (`mesa-vulkan-drivers`).
+- macOS needs Xcode and its Metal toolchain. Windows needs the MSVC toolchain.
+- List these in the README beside the build command.
 
 ## Licence
 
-Slint ships under three licences: GPLv3, a royalty-free licence that requires attribution, and a paid one. Ask the project owner which applies before the first release build, and record the answer in the repo README.
+GPUI is Apache-2.0, gpui-component and gpui-kit are Apache-2.0. Check the licence of every pinned crate with `cargo deny check licenses` before the first release, and keep the result compatible with the app's own licence.
 
 ## Closing check
 

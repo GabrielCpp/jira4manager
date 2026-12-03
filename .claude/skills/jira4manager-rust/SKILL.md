@@ -22,7 +22,7 @@ This is the root skill for a Rust workspace. Load it first, then load the siblin
 | `crates/infra` | `tally-infra` | Adapters that implement the ports: files, databases, HTTP clients, the system clock |
 | `crates/api` | `tally-api` | The axum host: routes, error mapping, config, composition root |
 | `crates/cli` | `tally-cli` | The clap host: argument tree, `run`, composition root |
-| `crates/desktop` | `tally-desktop` | The Slint host: markup, presenter, view wiring, composition root |
+| `crates/desktop` | `tally-desktop` | The GPUI host: views, presenter, actions and key bindings, composition root |
 
 A feature lands in `tally-core` first. A host changes only to expose the feature on its own surface.
 
@@ -32,7 +32,7 @@ A feature lands in `tally-core` first. A host changes only to expose the feature
 - Ports, services and composition roots: [jira4manager-rust-di](../jira4manager-rust-di/SKILL.md)
 - HTTP API with axum: [jira4manager-rust-api](../jira4manager-rust-api/SKILL.md)
 - Command line with clap: [jira4manager-rust-cli](../jira4manager-rust-cli/SKILL.md)
-- Desktop app with Slint: [jira4manager-rust-desktop](../jira4manager-rust-desktop/SKILL.md)
+- Desktop app with GPUI and gpui-component: [jira4manager-rust-desktop](../jira4manager-rust-desktop/SKILL.md)
 - Tests, fakes and harnesses: [jira4manager-rust-testing](../jira4manager-rust-testing/SKILL.md)
 
 When two rules conflict, the more specific sibling wins within its domain.

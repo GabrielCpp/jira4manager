@@ -23,7 +23,7 @@ The generic contracts are [hexagonal-architecture](~/.claude/skills/hexagonal-ar
 | a host (`api`, `cli`, `desktop`) | `tally-core`, `tally-infra`, its own framework, `anyhow` | One delivery surface |
 
 - A crate boundary is the layer boundary. The compiler rejects an import that the manifest does not allow, so the manifest is the rule.
-- Keep axum, clap, Slint, serde and the tokio runtime out of `tally-core`. Core lists `tokio` under `[dev-dependencies]` alone, for `#[tokio::test]`.
+- Keep axum, clap, GPUI, serde and the tokio runtime out of `tally-core`. Core lists `tokio` under `[dev-dependencies]` alone, for `#[tokio::test]`.
 - Give the package a prefixed name such as `tally-core`. A package named `core` shadows the standard library crate of the same name.
 - A host never depends on another host.
 
