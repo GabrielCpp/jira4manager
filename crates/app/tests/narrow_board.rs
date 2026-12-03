@@ -72,6 +72,11 @@ fn max_offset(ui: &mut Ui<'_>) -> f32 {
     max
 }
 
+fn live_max(ui: &mut Ui<'_>, last: usize) -> f32 {
+    let content = ui.bounds(&column(last)).right() - ui.bounds(&column(0)).left();
+    f32::from(content - ui.bounds(COLUMNS).size.width).max(0.)
+}
+
 fn hold(ui: &mut Ui<'_>, key: &str, at: gpui::Point<Pixels>) {
     ui.drag_start(&card(key));
     ui.drag_to(at);
@@ -785,14 +790,16 @@ fn a_resize_sends_nothing_and_keeps_the_board_state(cx: &mut TestAppContext) {
     let held = ui.board_offset();
     assert!(held > 0.);
 
+    let mut kept = held;
     for width in [900., 1000., 720., 640.] {
         ui.resize(width, 800.);
 
         assert_eq!(ui.rig.request_total(), sent, "{width}");
         focus_is(&mut ui, &card(&keys[2]));
-        let offset = ui.board_offset();
-        assert!(offset <= held + 0.5, "{width}: {offset}");
+        let wanted = kept.min(live_max(&mut ui, 2));
+        near(ui.board_offset(), wanted, &format!("the offset at {width}"));
         assert!(ui.shown(&card(&keys[2])), "{width}");
+        kept = ui.board_offset();
     }
 }
 
