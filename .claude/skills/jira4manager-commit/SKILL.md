@@ -104,6 +104,10 @@ Story: <story id>
   Do not invent one: a change with no story behind it — a drive-by typo fix, a
   release chore — omits the footer rather than making an id up, because a wrong
   id points a reader at somebody else's work.
+- **no angle-bracket token**: the subject and a `BREAKING CHANGE:` paragraph hold no
+  `<name>`. release-please copies both into the release pull request and reads the
+  token as an HTML tag, and every package listed after it can lose its tag and its
+  upload. Write `NAME` or `{name}`. The body and the trailers may keep them.
 - **trailer block stays contiguous**: a trailer added after the story id, such
   as an attribution line like `Co-Authored-By:`, goes directly under it with no
   blank line in between. Git's trailer parser reads only the last contiguous
