@@ -40,7 +40,12 @@ http-body-util = "0.1"
 predicates = "3"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
-gpui-kit = "=0.12.0"
+async-channel = "2"
+gpui = { version = "=0.3.12", package = "gpui-pre" }
+gpui-component = "=0.10.0"
+gpui-kit-assets = "=0.10.0"
+gpui_platform = { version = "=0.3.12", package = "gpui-pre-platform" }
+gpui_wgpu = { version = "=0.3.12", package = "gpui-pre-wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -58,9 +63,7 @@ must_use_candidate = "allow"
 module_name_repetitions = "allow"
 ```
 
-`unsafe_code` is `deny` and not `forbid`. `forbid` cannot be overridden, so one reviewed `#[allow(unsafe_code)]` on a single item, such as a platform call in the desktop host, would fail the build.
-
-`gpui-kit` is pinned with `=` because GPUI is pre-1.0 and each release breaks its API. The desktop crate turns on `test-support` under `[dev-dependencies]`.
+`unsafe_code` is `deny` and not `forbid`. A dependency's macro may expand to `#[allow(unsafe_code)]` inside the workspace, and `forbid` rejects that attribute and fails the build.
 
 ## `clippy.toml`
 

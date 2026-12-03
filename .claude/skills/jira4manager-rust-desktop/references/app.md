@@ -6,11 +6,9 @@ Edit the library source instead, then regenerate:
 Editable path on this machine: `farrier source .claude/skills/jira4manager-rust-desktop/references/app.md`
 -->
 
-# GPUI app files
+# Desktop crate files
 
-These files target `gpui-kit` 0.12 with its default features. Check each name against the pinned version before copying, because GPUI moves between releases.
-
-## `Cargo.toml`
+## `crates/desktop/Cargo.toml`
 
 ```toml
 [package]
@@ -19,371 +17,303 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+name = "tally_desktop"
+
+[[bin]]
+name = "tally"
+path = "src/main.rs"
+
+[[test]]
+name = "screens"
+path = "tests/screens.rs"
+test = false
+
+[features]
+test-support = ["tally-core/test-support", "gpui/test-support"]
+x11 = ["gpui_platform/x11"]
+
 [dependencies]
 tally-core.workspace = true
-tally-infra.workspace = true
 anyhow.workspace = true
-gpui-kit.workspace = true
-tokio.workspace = true
+async-channel.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+gpui_platform.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
+tally-desktop = { path = ".", features = ["test-support"] }
 tally-core = { workspace = true, features = ["test-support"] }
-gpui-kit = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_wgpu.workspace = true
 
 [lints]
 workspace = true
 ```
 
-## `src/actions.rs`
+The crate lists itself under `[dev-dependencies]` with `test-support`. The files in `tests/` then compile against a library that carries `a11y::query`, and a release build leaves it out.
+
+## `src/a11y.rs`
 
 ```rust
-use gpui_kit::{App, KeyBinding, actions};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
-actions!(tasks, [FocusTitle, Refresh]);
+use gpui::{App, Role, Window, WindowId};
 
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("secondary-n", FocusTitle, Some("TasksView")),
-        KeyBinding::new("secondary-r", Refresh, Some("TasksView")),
-    ]);
-}
-```
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-## `src/task_row.rs`
-
-```rust
-use gpui_kit::component::{
-    ActiveTheme,
-    button::{Button, ButtonVariants},
-    checkbox::Checkbox,
-    h_flex,
-};
-use gpui_kit::{App, Role, SharedString, TestSupportExt, Window, prelude::*};
-
-use crate::presenter::Row;
-
-type Handler = Box<dyn Fn(&(), &mut Window, &mut App) + 'static>;
-
-#[derive(IntoElement)]
-pub struct TaskRow {
-    row: Row,
-    on_complete: Handler,
-    on_remove: Handler,
+#[derive(Clone)]
+pub struct Node {
+    pub id: String,
+    pub role: Role,
+    pub label: String,
+    pub disabled: bool,
+    pub invalid: bool,
+    pub handler: Option<Handler>,
 }
 
-impl TaskRow {
-    pub fn new(row: Row) -> Self {
+impl Node {
+    #[must_use]
+    pub fn new(id: &str, role: Role, label: &str) -> Self {
         Self {
-            row,
-            on_complete: Box::new(|_, _, _| {}),
-            on_remove: Box::new(|_, _, _| {}),
+            id: id.to_owned(),
+            role,
+            label: label.to_owned(),
+            disabled: false,
+            invalid: false,
+            handler: None,
         }
     }
-
-    pub fn on_complete(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
-        self.on_complete = Box::new(handler);
-        self
-    }
-
-    pub fn on_remove(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
-        self.on_remove = Box::new(handler);
-        self
-    }
 }
 
-impl RenderOnce for TaskRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let on_complete = self.on_complete;
-        let on_remove = self.on_remove;
-        h_flex()
-            .id(SharedString::from(self.row.id.clone()))
-            .role(Role::ListItem)
-            .test_support()
-            .aria_label(self.row.title.clone())
-            .gap_2()
-            .py_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Checkbox::new("done")
-                    .label(self.row.title.clone())
-                    .checked(self.row.done)
-                    .on_change(move |_, window, cx| on_complete(&(), window, cx)),
-            )
-            .child(
-                Button::new("remove")
-                    .ghost()
-                    .label("Remove")
-                    .on_click(move |_, window, cx| on_remove(&(), window, cx)),
-            )
-    }
-}
-```
-
-The row's id is the record id, so `within(id)` in a test finds its "done" and "remove" controls, and a screen reader reads the title before the button.
-
-## `src/tasks_view.rs`
-
-```rust
-use gpui_kit::component::{
-    ActiveTheme,
-    button::{Button, ButtonVariants},
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex,
-};
-use gpui_kit::{
-    AppContext, Context, Entity, Role, Subscription, Task, TestSupportExt, Window, div, prelude::*,
-};
-use tally_core::tasks::TaskService;
-use tokio::runtime::Handle;
-
-use crate::actions::{FocusTitle, Refresh};
-use crate::presenter::{self, Action, ViewState};
-use crate::task_row::TaskRow;
-
-pub struct TasksView {
-    tasks: TaskService,
-    runtime: Handle,
-    title: Entity<InputState>,
-    state: ViewState,
-    busy: bool,
-    pending: Option<Task<()>>,
-    _subscriptions: Vec<Subscription>,
+#[derive(Default)]
+struct State {
+    frames: HashMap<WindowId, Vec<Node>>,
+    current: Option<WindowId>,
 }
 
-impl TasksView {
-    pub fn new(
-        tasks: TaskService,
-        runtime: Handle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("New task"));
-        let on_enter = cx.subscribe_in(&title, window, |this, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.add(window, cx);
-            }
-        });
-        let mut view = Self {
-            tasks,
-            runtime,
-            title,
-            state: ViewState::default(),
-            busy: false,
-            pending: None,
-            _subscriptions: vec![on_enter],
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+pub fn begin_frame(window: &Window) {
+    let id = window.window_handle().window_id();
+    STATE.with_borrow_mut(|state| {
+        state.current = Some(id);
+        state.frames.insert(id, Vec::new());
+    });
+}
+
+pub fn register(node: Node) {
+    STATE.with_borrow_mut(|state| {
+        let Some(window) = state.current else {
+            return;
         };
-        view.dispatch(Action::Load, cx);
-        view
-    }
-
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = self.title.read(cx).value().to_string();
-        self.title.update(cx, |input, cx| input.set_value("", window, cx));
-        self.dispatch(Action::Add(title), cx);
-    }
-
-    fn focus_title(&mut self, _: &FocusTitle, window: &mut Window, cx: &mut Context<Self>) {
-        let handle = self.title.read(cx).focus_handle(cx);
-        handle.focus(window, cx);
-    }
-
-    fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch(Action::Load, cx);
-    }
-
-    fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
-        self.busy = true;
-        cx.notify();
-        let tasks = self.tasks.clone();
-        let job = self
-            .runtime
-            .spawn(async move { presenter::handle(action, &tasks).await });
-        self.pending = Some(cx.spawn(async move |this, cx| {
-            let state = job
-                .await
-                .unwrap_or_else(|error| ViewState::failed(error.to_string()));
-            this.update(cx, |view, cx| {
-                view.state = state;
-                view.busy = false;
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
+        let nodes = state.frames.entry(window).or_default();
+        debug_assert!(
+            nodes.iter().all(|held| held.id != node.id),
+            "duplicate accessible id {}",
+            node.id
+        );
+        nodes.push(node);
+    });
 }
 
-impl Render for TasksView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.state.rows.iter().cloned().map(|row| {
-            let complete = row.id.clone();
-            let remove = row.id.clone();
-            TaskRow::new(row)
-                .on_complete(cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Action::Complete(complete.clone()), cx);
-                }))
-                .on_remove(cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Action::Remove(remove.clone()), cx);
-                }))
-        });
-
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .key_context("TasksView")
-            .on_action(cx.listener(Self::focus_title))
-            .on_action(cx.listener(Self::refresh))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(Input::new(&self.title).id("title").aria_label("New task title"))
-                    .child(
-                        Button::new("add")
-                            .primary()
-                            .label("Add")
-                            .loading(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
-            )
-            .children(self.state.error.as_ref().map(|error| {
-                div()
-                    .id("error")
-                    .role(Role::Alert)
-                    .test_support()
-                    .aria_label(format!("Error: {error}"))
-                    .text_color(cx.theme().danger)
-                    .child(error.clone())
-            }))
-            .child(v_flex().id("tasks").role(Role::List).test_support().children(rows))
-    }
-}
-```
-
-`cx.listener` adapts a view closure to the `Fn(&E, &mut Window, &mut App)` shape the row takes, so the row knows nothing about `TasksView`. `application().run` takes a `'static` closure, so a failure to open the window is logged there and ends the app.
-
-## `src/main.rs`
-
-```rust
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use gpui_kit::{AppContext, WindowOptions};
-use tally_core::tasks::TaskService;
-use tally_desktop::{TasksView, actions};
-use tally_infra::{JsonFileTaskRepository, SystemClock};
-
-fn main() -> anyhow::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
-    let handle = runtime.handle().clone();
-    let data_file =
-        std::env::var_os("TALLY_DATA_FILE").map_or_else(|| "tally.json".into(), PathBuf::from);
-    let tasks = TaskService::new(
-        Arc::new(JsonFileTaskRepository::new(data_file)),
-        Arc::new(SystemClock),
-    );
-
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        actions::bind_keys(cx);
-        let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| TasksView::new(tasks, handle, window, cx))
-        });
-        if let Err(error) = opened {
-            tracing::error!(%error, "the main window did not open");
-            cx.quit();
+pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
+    STATE.with_borrow_mut(|state| {
+        let node = state
+            .current
+            .and_then(|window| state.frames.get_mut(&window))
+            .and_then(|nodes| nodes.iter_mut().find(|node| node.id == id));
+        if let Some(node) = node {
+            change(node);
         }
     });
-    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub mod query {
+    use gpui::{Role, VisualTestContext, WindowId};
+
+    use super::{Node, STATE};
+
+    #[must_use]
+    pub fn window_id(cx: &mut VisualTestContext) -> WindowId {
+        cx.update(|window, _| window.window_handle().window_id())
+    }
+
+    #[must_use]
+    pub fn all(window: WindowId) -> Vec<Node> {
+        STATE.with_borrow(|state| state.frames.get(&window).cloned().unwrap_or_default())
+    }
+
+    #[must_use]
+    pub fn find(window: WindowId, id: &str) -> Option<Node> {
+        all(window).into_iter().find(|node| node.id == id)
+    }
+
+    #[must_use]
+    pub fn find_by_label(window: WindowId, label: &str) -> Option<Node> {
+        all(window).into_iter().find(|node| node.label == label)
+    }
+
+    #[must_use]
+    pub fn find_all_by_role(window: WindowId, role: Role) -> Vec<Node> {
+        all(window).into_iter().filter(|node| node.role == role).collect()
+    }
+
+    pub fn click(cx: &mut VisualTestContext, id: &str) -> bool {
+        let Some(node) = find(window_id(cx), id) else {
+            return false;
+        };
+        match node.handler {
+            Some(handler) if !node.disabled => {
+                cx.update(|window, app| handler(window, app));
+                true
+            }
+            _ => false,
+        }
+    }
 }
 ```
 
-The tokio runtime lives in `main` for the whole run, so every `JoinHandle` the views await stays valid. The desktop host composes in `main.rs`, because its graph is one service. Move the wiring to `compose.rs` when a second service arrives.
+The registry is thread-local because GPUI draws every window of the app on the UI thread. A test window and its queries share that thread.
 
-## `tests/tasks_view.rs`
+## A widget in `src/widgets.rs`
 
 ```rust
-use std::time::Duration;
-
-use gpui_kit::test::{TestAppContextExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Point, Render, TestAppContext, Window,
-    WindowBounds, WindowOptions, px, size,
-};
-use tally_desktop::{TasksView, actions};
-
-fn open<V: Render>(
-    cx: &mut TestAppContext,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
-) -> (AnyWindowHandle, Entity<V>) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        actions::bind_keys(cx);
-        let bounds = Bounds { origin: Point::default(), size: size(px(640.), px(480.)) };
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            cx,
-            build,
-        )
-        .unwrap()
-    })
-}
-
-#[gpui_kit::test]
-async fn a_refused_remove_keeps_the_row_and_shows_the_reason(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let handle = runtime.handle().clone();
-    let (window, _) = open(cx, move |window, cx| {
-        cx.new(|cx| TasksView::new(refusing_remove(&["buy milk"]), handle, window, cx))
-    });
-    cx.wait_for(window, Duration::from_secs(5), |window, _| {
-        window.try_find_by_label("buy milk").is_some()
-    })
-    .await;
-
-    cx.update_window(window, |_, window, cx| {
-        window.within("id-1").click("remove", cx);
-    })
-    .unwrap();
-    cx.wait_for(window, Duration::from_secs(5), |window, _| {
-        window.try_find("error").is_some()
-    })
-    .await;
-
-    cx.update_window(window, |_, window, _| {
-        assert!(window.find("error").label().is_some_and(|label| label.starts_with("Error:")));
-        assert!(window.try_find_by_label("buy milk").is_some());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-async fn secondary_n_focuses_the_title(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let handle = runtime.handle().clone();
-    let (window, _) = open(cx, move |window, cx| {
-        cx.new(|cx| TasksView::new(fake_tasks(), handle, window, cx))
-    });
-
-    cx.update_window(window, |_, window, cx| {
-        window.click("add", cx);
-        window.press("secondary-n", cx);
-        assert_eq!(window.find("title").focused(), Some(true));
-    })
-    .unwrap();
+pub fn button(
+    id: &str,
+    label: &str,
+    disabled: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    let handler: Handler = Rc::new(on_click);
+    let mut node = Node::new(id, Role::Button, label);
+    node.disabled = disabled;
+    node.handler = Some(Rc::clone(&handler));
+    a11y::register(node);
+    Button::new(SharedString::from(id.to_owned()))
+        .label(SharedString::from(label.to_owned()))
+        .disabled(disabled)
+        .on_click(move |_, window, cx| handler(window, cx))
 }
 ```
 
-`refusing_remove` and `fake_tasks` build a `TaskService` over the core fakes, as the rust-testing skill shows.
+The node and the drawn control take the same handler and the same `disabled` value. A test click through the registry then runs the code a pointer click runs, and refuses a control the user cannot press.
+
+## `tests/support/mod.rs`
+
+```rust
+#![allow(clippy::unwrap_used)]
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
+use gpui_component::Root;
+use tally_core::testing::{FixedClock, MemoryTaskRepository};
+use tally_core::{Core, CoreHandle, Ports};
+use tally_desktop::a11y::{Node, query};
+use tally_desktop::views::shell::Shell;
+
+pub struct Setup {
+    pub handle: Rc<CoreHandle>,
+    pub tasks: Arc<MemoryTaskRepository>,
+}
+
+impl Setup {
+    pub fn new() -> Self {
+        let tasks = Arc::new(MemoryTaskRepository::default());
+        let ports = Ports {
+            tasks: tasks.clone(),
+            clock: Arc::new(FixedClock::default()),
+        };
+        Self {
+            handle: Rc::new(Core::start(ports)),
+            tasks,
+        }
+    }
+
+    pub fn open(self, cx: &mut TestAppContext) -> Ui<'_> {
+        cx.executor().allow_parking();
+        cx.update(tally_desktop::app::init);
+        let handle = Rc::clone(&self.handle);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| Shell::new(handle, window, cx));
+            Root::new(shell, window, cx)
+        });
+        let mut ui = Ui { cx: window, rig: self };
+        ui.settle();
+        ui
+    }
+
+    pub fn quiet(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = self.handle.revision();
+        let mut still = 0;
+        while still < 20 && Instant::now() < deadline {
+            sleep(Duration::from_millis(3));
+            let now = self.handle.revision();
+            still = if now == seen && self.handle.is_idle() {
+                still + 1
+            } else {
+                0
+            };
+            seen = now;
+        }
+    }
+}
+
+pub struct Ui<'a> {
+    pub cx: &'a mut VisualTestContext,
+    pub rig: Setup,
+}
+
+impl Ui<'_> {
+    pub fn settle(&mut self) {
+        self.rig.quiet();
+        self.cx.run_until_parked();
+    }
+
+    pub fn node(&mut self, id: &str) -> Node {
+        let window = query::window_id(self.cx);
+        query::find(window, id).unwrap_or_else(|| panic!("{id} is not drawn"))
+    }
+
+    pub fn label(&mut self, id: &str) -> String {
+        self.node(id).label
+    }
+
+    pub fn click(&mut self, id: &str) {
+        assert!(
+            query::click(self.cx, id),
+            "{id} is missing, disabled or has no handler"
+        );
+        self.settle();
+    }
+
+    pub fn fill(&mut self, id: &str, text: &str) {
+        let bounds = self
+            .cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is not drawn"));
+        self.cx.simulate_click(bounds.center(), Modifiers::none());
+        self.cx.simulate_input(text);
+        self.settle();
+    }
+}
+```
+
+`CoreHandle` counts the messages still in flight and bumps a revision on each update, and exposes both as `is_idle()` and `revision()`. `quiet` waits until the count is zero and the revision has held still for 20 polls. A failing test then fails on its assertion and not on a race with the runner.

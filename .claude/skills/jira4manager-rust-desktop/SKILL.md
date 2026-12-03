@@ -1,6 +1,6 @@
 ---
 name: jira4manager-rust-desktop
-description: "Rust desktop apps with GPUI and gpui-component through gpui-kit: views as entities, Render, presenter, tokio calls from cx.spawn, theme colours, actions and key bindings, accessible labels, headless #[gpui_kit::test] tests. Load when adding or changing a window, view, component, action, key binding or UI test, or the UI freezes during a call."
+description: "Rust desktop apps with GPUI and Longbridge's gpui-component: views and Render, the snapshot and intent channels to the core, theme colours, actions and focus, accessible ids and roles, #[gpui::test] tests and screenshots. Load when adding or changing a window, view, widget, key binding, focus rule or UI test, or the window stops redrawing or freezes during a call."
 metadata:
   name: rust-desktop
   generated_by: farrier
@@ -14,225 +14,229 @@ metadata:
 
 The generic contracts are [ui-design-system](~/.claude/skills/ui-design-system/SKILL.md), [ui-accessibility](~/.claude/skills/ui-accessibility/SKILL.md) and [ui-context-ownership](~/.claude/skills/ui-context-ownership/SKILL.md). This skill states how they land in a GPUI app. Load [jira4manager-rust](../jira4manager-rust/SKILL.md) first for the crate map.
 
-GPUI is the GPU-accelerated UI framework from Zed. gpui-component, from Longbridge, adds styled controls, the theme and the window `Root`. Both draw every pixel themselves, so the app ships as one native binary with no browser engine and no webview inside.
+GPUI is the GPU-drawn UI framework of the Zed editor. gpui-component, from Longbridge, adds the widgets, the theme and the `Root` that hosts dialogs and popovers. The app ships as one native binary with no browser engine inside.
 
-## Dependency
+## Versions
 
-- Depend on `gpui-kit` alone. It pins the matching `gpui-pre`, `gpui-base`, `gpui-component` and assets, so the versions never drift apart. Never list `gpui`, `gpui-pre` or `gpui-component` in a manifest beside it.
-- Pin `gpui-kit` with `=` to one exact version, and turn on `test-support` under `[dev-dependencies]`. GPUI is pre-1.0 and gpui-kit releases about weekly with breaking changes.
-- Upgrade on purpose, in its own commit, after reading the release notes. Record the pinned version and the reason in the repo's dependency notes.
-- Import with `use gpui_kit::*;` for GPUI and `gpui_kit::component::<module>` for a control. Do not write `gpui::` paths.
-- APIs in blog posts and older answers are often stale. Before using a control for the first time, read its source or its test in the pinned gpui-kit crate under `~/.cargo/registry/src/`.
+```toml
+gpui = { version = "=0.3.12", package = "gpui-pre" }
+gpui-component = "=0.10.0"
+gpui-kit-assets = "=0.10.0"
+gpui_platform = { version = "=0.3.12", package = "gpui-pre-platform" }
+gpui_wgpu = { version = "=0.3.12", package = "gpui-pre-wgpu" }
+```
+
+- Pin every GPUI crate with `=`. gpui-component builds against one GPUI release, and the GPUI API changes between pre-releases. Bump the set in one commit.
+- Rename the `gpui-pre` packages in the manifest. Code then writes `gpui::` and `gpui_platform::`.
+- Give the desktop crate an `x11` feature that turns on `gpui_platform/x11`. A Linux build also needs `libxkbcommon-x11-dev`, `libwayland-dev`, `libxcb1-dev`, `libfontconfig-dev` and a Vulkan driver.
 
 ## Layout
 
 ```text
 crates/desktop/
   src/
-    lib.rs          the module tree and re-exports
-    main.rs         runtime, composition root, application().run
-    actions.rs      actions! and the key bindings
-    presenter.rs    Action in, ViewState out, no GPUI type
-    tasks_view.rs   one view entity per file: state, dispatch, Render
-    task_row.rs     a RenderOnce component for one row
+    lib.rs          the modules, so tests/ can import them
+    main.rs         tracing, compose(), app::run
+    app.rs          init(cx) and run(): application, window, Root
+    compose.rs      the composition root: the core's ports
+    theme.rs        gpui_component::init and the theme changes
+    assets.rs       the AssetSource for icons
+    strings.rs      every visible text the core does not own
+    a11y.rs         the accessibility registry the tests query
+    widgets.rs      the controls, each with an id, a role and a label
+    views/
+      mod.rs
+      shell.rs      the root view: holds the snapshot, draws the screen
+      sign_in.rs    one file per screen, pane or dialog
   tests/
-    tasks_view.rs   headless window tests
+    support/mod.rs  Setup and Ui: a window over fakes, click, type, settle
+    sign_in.rs      one file per journey
+    screens.rs      a screenshot of every state, run on demand
 ```
 
 ## Data flow
 
-1. A control's handler, wrapped in `cx.listener`, calls a method on the view.
-2. The method sets `busy`, calls `cx.notify()` and dispatches an `Action`.
-3. The presenter runs on the tokio runtime, calls the service and returns a `ViewState`.
-4. The task returns to the UI thread, stores the state on the view and calls `cx.notify()`. GPUI then calls `render` again.
+1. A control's handler sends an `Intent` through the `CoreHandle`.
+2. The core's reducer, `Model::update(Msg) -> Vec<Cmd>`, changes the state and returns commands. It does no I/O and reads no clock.
+3. The core's runner executes each `Cmd` through the ports on its own tokio runtime, and feeds the result back as a `Msg`.
+4. After each update the runner publishes a `Snapshot` on an `async_channel`.
+5. The root view receives the snapshot on the GPUI executor, stores it and calls `cx.notify()`. GPUI then calls `render`.
 
-State lives in one place: the service. The view holds the last `ViewState` it received.
+State lives in one place: the core's model. A view holds the last snapshot and the GPUI entities a widget keeps between frames.
+
+- Keep tokio inside the core. `Core::start(ports)` builds the runtime and the `CoreHandle` shuts it down on drop. GPUI runs its own executor, and `tokio::spawn` from a view panics for want of a runtime.
+- Cross between the two executors with `async_channel`. Its channels work from either side.
+- Put every rule about the data in the reducer, where a plain `#[test]` proves it. A view decides how the snapshot looks.
+- Give each request a generation token in the model. The reducer drops an answer whose token is stale, so a slow reply cannot overwrite a newer screen.
+
+## Application and window
+
+```rust
+pub fn run(ports: Ports) {
+    let handle = Rc::new(Core::start(ports));
+    gpui_platform::application()
+        .with_assets(AppAssets)
+        .run(move |cx| {
+            init(cx);
+            cx.spawn(async move |cx| {
+                let options = cx.update(|cx| layout::window_options(cx));
+                let opened = cx.open_window(options, |window, cx| {
+                    let shell = cx.new(|cx| Shell::new(handle, window, cx));
+                    cx.new(|cx| Root::new(shell, window, cx))
+                });
+                if let Err(error) = opened {
+                    tracing::error!(%error, "the window did not open");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+        });
+}
+```
+
+- Call `gpui_component::init(cx)` from `init` before a window opens. Its widgets read the theme and the key bindings it installs.
+- Wrap the root view in `gpui_component::Root`. Dialogs, popovers and notifications draw in its layers.
+- Make every `bind_keys` call from `init`. The tests call the same `init`, so a test runs with the production bindings.
 
 ## Views
 
 ```rust
-pub struct TasksView {
-    tasks: TaskService,
-    runtime: Handle,
-    title: Entity<InputState>,
-    state: ViewState,
-    busy: bool,
-    pending: Option<Task<()>>,
-    _subscriptions: Vec<Subscription>,
+fn watch(handle: &Rc<CoreHandle>, window: &mut Window, cx: &mut Context<Shell>) {
+    let snapshots = handle.snapshots();
+    cx.spawn_in(window, async move |this, cx| {
+        while let Ok(snapshot) = snapshots.recv().await {
+            let applied = this.update_in(cx, |shell, window, cx| {
+                shell.apply(snapshot, window, cx);
+            });
+            if applied.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
-impl TasksView {
-    fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
-        self.busy = true;
-        cx.notify();
-        let tasks = self.tasks.clone();
-        let job = self
-            .runtime
-            .spawn(async move { presenter::handle(action, &tasks).await });
-        self.pending = Some(cx.spawn(async move |this, cx| {
-            let state = job
-                .await
-                .unwrap_or_else(|error| ViewState::failed(error.to_string()));
-            this.update(cx, |view, cx| {
-                view.state = state;
-                view.busy = false;
-                cx.notify();
-            })
-            .ok();
-        }));
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        a11y::begin_frame(window);
+        match &self.snapshot.screen {
+            Screen::SignIn(view) => sign_in::render(view, &self.form, &self.handle, cx).into_any_element(),
+            Screen::Main(main) => self.main(main, window, cx).into_any_element(),
+        }
     }
 }
 ```
 
-- Make each screen a view: a struct that implements `Render`, created with `cx.new(...)` and held as `Entity<T>`. Make a stateless piece, such as one row, a `#[derive(IntoElement)]` struct that implements `RenderOnce`.
-- Keep the state a control owns, such as `InputState`, in an `Entity` field created in `new`. Creating it inside `render` loses the text and the focus on every frame.
-- Call `cx.notify()` after every change that `render` reads. GPUI re-renders a view only when it is notified.
-- Wrap every handler in `cx.listener(|this, event, window, cx| ...)`. It holds a weak handle, so a dropped view does not run its handlers.
-- Hold every `Subscription` from `cx.subscribe_in` and `cx.observe` in a field. Dropping one ends it.
-- Have one view talk to another through `cx.emit` and `EventEmitter`, or through a method on its `Entity`. Do not share a `RefCell` between them.
+- Make a view an entity only when it keeps state between frames: the root, an `InputState`, a `ListState`, a `FocusHandle`. Draw the rest with a function from a snapshot slice to `impl IntoElement`, or a `#[derive(IntoElement)]` struct with `RenderOnce`.
+- End `apply` and every change to a view's own fields with `cx.notify()`. Without it the window keeps the old frame.
+- Let the spawned loop hold the `WeakEntity` it is given. `update_in` fails once the window closes, and the loop ends.
+- Keep each `Subscription` in a `_subscriptions: Vec<Subscription>` field. Dropping one unsubscribes it.
+- Lay out with `div()`, `h_flex()` and `v_flex()` and the style methods: `.gap_2()`, `.p_6()`, `.flex_1()`.
+- Draw a long list with `gpui::list` over a `ListState`, or `uniform_list` when every row has one height. Only the visible rows draw.
+- Hand a handler the core handle as `Rc<CoreHandle>`. It lives on the UI thread with the views.
 
-## Async work
-
-- Run every service call on the tokio runtime with `runtime.spawn`, and await the `JoinHandle` inside `cx.spawn`. GPUI runs its own executor, and HTTP clients such as reqwest need the tokio reactor.
-- Never block inside `render` or a handler, and never call `Handle::block_on` there. The window freezes until the call returns.
-- Store the `Task` that `cx.spawn` returns in a field. Dropping it cancels the task, so a new dispatch replaces the old one, and the view ignores the stale result. Call `.detach()` only on a task whose result nothing reads.
-- Return to the view with `this.update(cx, ...)` on the `WeakEntity` that `cx.spawn` passes in. It returns an error once the window has closed, and `.ok()` ignores that case on purpose.
-- Set `busy` before the spawn and clear it when the state arrives. Pass `.loading(self.busy)` to the button or `.disabled(self.busy)` to a control that must not fire twice.
-
-## Presenter
+## Text fields
 
 ```rust
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ViewState {
-    pub rows: Vec<Row>,
-    pub error: Option<String>,
-}
-
-pub async fn handle(action: Action, tasks: &TaskService) -> ViewState {
-    let failure = perform(action, tasks).await.err();
-    match tasks.list().await {
-        Ok(listed) => ViewState {
-            rows: listed.iter().map(Row::from).collect(),
-            error: failure.map(|error| error.to_string()),
-        },
-        Err(error) => ViewState::failed(error.to_string()),
+let site = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SITE_PLACEHOLDER));
+let enter = cx.subscribe_in(&site, window, move |_, _, event: &InputEvent, _, cx| {
+    if let InputEvent::PressEnter { .. } = event {
+        handle.send(form.intent(cx));
     }
-}
+});
 ```
 
-- Write the presenter with no `gpui_kit` import. Its tests then run as plain `#[tokio::test]` functions over the fakes.
-- Model every user intent as a variant of one `Action` enum, and return the whole `ViewState` each time.
-- Carry a failure as text in the state. A rejected action keeps the rows on screen and shows the reason.
+- Create each `InputState` once, when the view is built, and keep it in the view. One created in `render` loses the typed text on the next frame.
+- Read the text when the intent is sent: `state.read(cx).value().to_string()`.
+- Send the raw text in the `Intent`. The reducer validates it and the snapshot carries the error back.
 
-## Render
+## Theme
+
+- Read every colour from the theme through `cx.theme()`, such as `cx.theme().muted_foreground` or `cx.theme().danger`. A literal colour appears in `theme.rs` alone.
+- Adjust the light and dark `ThemeConfig` in `theme.rs` during `init`, then apply them with `Theme::change(mode, None, cx)`.
+- Size with the style steps: `gap_2`, `p_6`, `text_sm`. A raw `px(...)` is a named `const` for a size the design states.
+
+## Keyboard and focus
 
 ```rust
-impl Render for TasksView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_4()
-            .key_context("TasksView")
-            .on_action(cx.listener(Self::focus_title))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(Input::new(&self.title).id("title").aria_label("New task title"))
-                    .child(
-                        Button::new("add")
-                            .primary()
-                            .label("Add")
-                            .loading(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
-            )
-            .children(self.state.error.as_ref().map(|error| {
-                div()
-                    .id("error")
-                    .role(Role::Alert)
-                    .test_support()
-                    .aria_label(format!("Error: {error}"))
-                    .text_color(cx.theme().danger)
-                    .child(error.clone())
-            }))
-            .children(self.state.rows.iter().map(|row| self.row(row, cx)))
-    }
+actions!(palette, [Close]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", Close, Some("Palette"))]);
 }
+
+v_flex()
+    .key_context("Palette")
+    .track_focus(&self.focus)
+    .on_action(cx.listener(|this, _: &Close, _, _| this.handle.send(Intent::ClosePalette)))
 ```
 
-- Lay out with `v_flex()`, `h_flex()` and `div()`, and space with the scale methods: `gap_2`, `p_4`, `px_3`. A `px(...)` literal appears for a window size or a fixed column width alone, named as a `const` in one module.
-- Read every colour from `cx.theme()`: `foreground`, `muted_foreground`, `border`, `danger` and the rest. A literal `rgb(...)` or `hsla(...)` breaks the dark theme. Change the palette by changing the theme, not a view.
-- Use the gpui-component controls (`Button`, `Input`, `Checkbox`, `Select`, `List`, `Table`, `Dialog`, `Popover`) before drawing your own. They carry focus, keyboard handling and accessibility roles that a hand-drawn `div` lacks.
-- Show a long list with the virtualized `List` or `uniform_list`. A plain `.children(...)` lays out every row on every frame.
-- Give every interactive element a stable `id`. A repeated element gets an id that is unique within its parent, under a parent whose id names the item, such as the record id.
-
-The full view, row component and `main.rs` are in [references/app.md](references/app.md). Copy from there when starting a window.
-
-## Keyboard
-
-- Declare commands with `actions!(tasks, [NewTask, Refresh])` and bind them in one function with `cx.bind_keys([KeyBinding::new("secondary-n", NewTask, Some("TasksView"))])`. `secondary` is Cmd on macOS and Ctrl elsewhere.
-- Mark the element with `.key_context("TasksView")` and handle the action with `.on_action(cx.listener(Self::method))`. The binding then fires only while focus is inside that view.
-- Give a view that takes keys a `FocusHandle` from `cx.focus_handle()`, implement `Focusable`, and attach it with `.track_focus(&handle)`.
-- Every action reachable by mouse is reachable by keyboard. Show the shortcut with the `Kbd` component or a tooltip.
+- Declare an action with `actions!` and bind it inside a key context. The binding fires only while focus sits inside an element with that `key_context`.
+- Make a `FocusHandle` with `cx.focus_handle()` once, keep it in the view and attach it with `track_focus`. Move focus with `window.focus(&handle, cx)`.
+- Set `tab_index` on the controls of a form in reading order.
+- Move focus to a named neighbour when a snapshot removes the focused control. A window whose focus fell to nothing ignores the keyboard.
 
 ## Accessibility
 
-- Give every `Input` an `aria_label`. A placeholder disappears as soon as the user types.
-- Give a custom element that carries meaning a `role` and an `aria_label`, and call `.test_support()` before `.aria_label(...)` and `.track_focus(...)`. GPUI exposes only elements that set a role, and drops the rest of the layout from the tree.
-- A button takes its accessible name from its label. A repeated "Remove" button sits inside a row element whose `aria_label` names the item.
-- Give an error `Role::Alert` and a label that starts with "Error:". A screen reader then announces what a sighted user sees in red.
+GPUI hands an element's role and name to the platform through `.role(...)` and `.aria_label(...)`. gpui-component ships no test query by label or role. The app therefore draws every control through `widgets.rs`, and each widget also registers a node in the registry in `a11y.rs`:
+
+```rust
+pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
+    a11y::register(Node::new(id, role, label));
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .debug_selector({
+            let id = id.to_owned();
+            move || id
+        })
+        .role(role)
+        .aria_label(SharedString::from(label.to_owned()))
+}
+```
+
+- Give every control a stable kebab-case id and the label a screen reader says. Debug builds panic on a duplicate id within one frame.
+- Name a repeated or icon control by its target: "Remove buy milk", not "Remove".
+- Give an error note `Role::Alert` and a progress note `Role::Status`.
+- Keep visible text in `strings.rs` or the core's copy module. A test asserts on the constant the view draws.
+
+The registry, the widget pattern and the desktop manifest are in [references/app.md](references/app.md). Copy them when starting a desktop crate.
 
 ## Tests
 
 ```rust
-#[gpui_kit::test]
-async fn adding_a_task_lists_it(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    cx.executor().allow_parking();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let handle = runtime.handle().clone();
-    let (window, _) = open(cx, move |window, cx| {
-        cx.new(|cx| TasksView::new(fake_tasks(), handle, window, cx))
-    });
+#[gpui::test]
+fn a_blank_title_shows_the_reason(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
 
-    cx.update_window(window, |_, window, cx| {
-        window.click("title", cx);
-        window.input("buy milk", cx);
-        window.click("add", cx);
-    })
-    .unwrap();
+    ui.fill("new-title", "   ");
+    ui.click("add");
 
-    cx.wait_for(window, Duration::from_secs(5), |window, _| {
-        window.try_find_by_label("buy milk").is_some()
-    })
-    .await;
+    assert_eq!(ui.label("add-error"), copy::BLANK_TITLE);
+    assert_eq!(ui.node("add-error").role, Role::Alert);
 }
 ```
 
-- Test the presenter for every state: success, rejected action, failed load. [jira4manager-rust-testing](../jira4manager-rust-testing/SKILL.md) covers the fakes.
-- Test each view in a headless window with `#[gpui_kit::test]` and `gpui_kit::test::{TestWindowExt, TestAppContextExt, TestQueryExt}`. It needs no display, so the tests pass in CI.
-- Call `cx.update(gpui_kit::init)` first, and open the window through `gpui_kit::open_window`, the same entry point `main` uses.
-- Drive the window the way a user does: `click` and `input` by element id, `press("secondary-n")` for a shortcut. Then assert on `find(id)` or `find_by_label(label)`: `value()`, `checked()`, `focused()`, `disabled()`. A test that passes this way proves the control is reachable by assistive technology.
-- Call `cx.executor().allow_parking()` in a test whose view awaits the tokio runtime, and wait for the result with `cx.wait_for`. Run `wait_for` outside `update_window`.
-- Re-query after every interaction. A snapshot records one frame and does not change.
-- Assert on the view's own state through `entity.read(cx)` when the screen does not show it.
+- Prove each rule first as a reducer test, `Msg` in and `Cmd` and state out. [jira4manager-rust-testing](../jira4manager-rust-testing/SKILL.md) covers the fakes.
+- Write a UI test as `#[gpui::test]` over a `TestAppContext`. It runs on GPUI's test platform with no display, so it passes in CI.
+- Open the window as production does: `cx.update(app::init)`, then `cx.add_window_view` with the shell wrapped in `Root`. Call `cx.executor().allow_parking()` first, because the core answers from another thread.
+- Settle in two steps: wait until the core handle is idle and its revision holds still, then `run_until_parked()`. `run_until_parked` alone returns before the core's reply lands.
+- Find a control in the registry by id, label or role. Click through its registered handler, or with `simulate_click` at the centre of `debug_bounds(id)` when the pointer path matters. Type with `simulate_input` and press keys with `simulate_keystrokes`.
+- Hold a fake's reply to see an in-flight state, then release it. Keep `sleep` out of the assertion path.
+- Enable `gpui/test-support` and the core's `test-support` feature under the desktop crate's dev-dependencies.
 
-## Platform build
+The `Setup` and `Ui` harness is in [references/app.md](references/app.md).
 
-- Linux needs the Vulkan, Wayland and X11 development packages: `libvulkan-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libx11-xcb-dev`, `libfontconfig-dev`. Headless CI renders with Mesa lavapipe (`mesa-vulkan-drivers`).
-- macOS needs Xcode and its Metal toolchain. Windows needs the MSVC toolchain.
-- List these in the README beside the build command.
+## Screenshots
 
-## Licence
-
-GPUI is Apache-2.0, gpui-component and gpui-kit are Apache-2.0. Check the licence of every pinned crate with `cargo deny check licenses` before the first release, and keep the result compatible with the app's own licence.
+- Keep a `tests/screens.rs` target with `test = false`. It draws each named state and writes a PNG under `target/screens/`.
+- Run it with `cargo test -p tally-desktop --test screens`. On Linux it draws text through `gpui_wgpu`, a dev-dependency.
+- Look at the PNG of every state the change touched before calling the work done.
 
 ## Closing check
 
 ```bash
 cargo test -p tally-desktop
-cargo run -p tally-desktop
+cargo run -p tally-desktop --features x11
 ```
 
-The window opens, the changed control works with the keyboard alone, and a failed action shows its reason. Then run the closing commands in [jira4manager-rust](../jira4manager-rust/SKILL.md).
+Drop `--features x11` off Linux. The window opens, the changed control works with the keyboard alone, and a failed action shows its reason. Then run the closing commands in [jira4manager-rust](../jira4manager-rust/SKILL.md).

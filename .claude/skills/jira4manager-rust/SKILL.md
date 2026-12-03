@@ -22,7 +22,7 @@ This is the root skill for a Rust workspace. Load it first, then load the siblin
 | `crates/infra` | `tally-infra` | Adapters that implement the ports: files, databases, HTTP clients, the system clock |
 | `crates/api` | `tally-api` | The axum host: routes, error mapping, config, composition root |
 | `crates/cli` | `tally-cli` | The clap host: argument tree, `run`, composition root |
-| `crates/desktop` | `tally-desktop` | The GPUI host: views, presenter, actions and key bindings, composition root |
+| `crates/desktop` | `tally-desktop` | The GPUI host: views, widgets, accessibility registry, composition root |
 
 A feature lands in `tally-core` first. A host changes only to expose the feature on its own surface.
 
