@@ -131,8 +131,14 @@ impl Bodies {
         self.place(main, control)
     }
 
-    pub fn reveal(&mut self, main: &MainView, focused: Option<String>, keyed: bool) -> bool {
-        if focused.as_deref().is_some_and(pane_focus::in_pane) {
+    pub fn reveal(
+        &mut self,
+        main: &MainView,
+        focused: Option<String>,
+        keyed: bool,
+        covered: bool,
+    ) -> bool {
+        if covered && focused.as_deref().is_some_and(pane_focus::in_pane) {
             return false;
         }
         match (&main.board, &main.backlog) {

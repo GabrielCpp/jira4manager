@@ -716,6 +716,51 @@ fn below_1000_a_backlog_row_opens_over_the_list_and_esc_returns_to_it(cx: &mut T
 }
 
 #[gpui::test]
+fn esc_from_a_pane_beside_brings_a_scrolled_away_card_back_into_view(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = on_case(cx, &fake, 1100.);
+    let key = card_keys(&mut ui, 0)[0].clone();
+    ui.tab_to(&card(&key));
+    ui.activate("enter");
+    assert!(ui.shown(COLUMNS));
+    ui.pointer_click_id("pane-header");
+    focus_is(&mut ui, "pane-header");
+    let at = ui.bounds(COLUMNS).center();
+    ui.wheel_at(at, 100_000., 0.);
+    assert!(!whole_in_view(&mut ui, 0));
+
+    ui.press("escape");
+
+    assert!(!ui.shown("pane-close"));
+    focus_is(&mut ui, &card(&key));
+    assert!(whole_in_view(&mut ui, 0));
+}
+
+#[gpui::test]
+fn esc_from_a_pane_beside_brings_a_scrolled_away_row_back_into_view(cx: &mut TestAppContext) {
+    let (_fake, keys, mut ui) = long_backlog(cx, 200);
+    ui.resize(1440., 800.);
+    let key = keys
+        .iter()
+        .find(|key| in_list(&mut ui, &row_of(key)))
+        .unwrap()
+        .clone();
+    ui.pointer_click_id(&row_of(&key));
+    assert!(ui.shown("pane-close"));
+    assert!(ui.shown(LIST));
+    ui.pointer_click_id("pane-header");
+    focus_is(&mut ui, "pane-header");
+    let at = ui.bounds(LIST).center();
+    ui.wheel_at(at, 0., 4000.);
+    assert!(!in_list(&mut ui, &row_of(&key)));
+
+    ui.press("escape");
+
+    focus_is(&mut ui, &row_of(&key));
+    assert!(in_list(&mut ui, &row_of(&key)));
+}
+
+#[gpui::test]
 fn a_pane_beside_the_board_keeps_the_opened_cards_column_in_view(cx: &mut TestAppContext) {
     let (fake, keys) = ops_world();
     let mut ui = on_ops(cx, &fake, 1000.);

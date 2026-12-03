@@ -996,7 +996,7 @@ impl Shell {
             self.bodies.follow_card(main, homes, window, cx);
             self.bodies.follow_row(main, homes, window, cx);
         }
-        if self.follow_held(a11y::focused_id(window), window.last_input_was_keyboard()) {
+        if self.follow_held(a11y::focused_id(window), window) {
             cx.notify();
         }
     }
@@ -1118,11 +1118,13 @@ impl Shell {
         self.open_list().is_some() || self.picker().is_some_and(|picker| picker.open)
     }
 
-    fn follow_held(&mut self, focused: Option<String>, keyed: bool) -> bool {
+    fn follow_held(&mut self, focused: Option<String>, window: &Window) -> bool {
         let Some(main) = main_of(&self.snapshot) else {
             return false;
         };
-        self.bodies.reveal(main, focused, keyed)
+        let keyed = window.last_input_was_keyboard();
+        self.bodies
+            .reveal(main, focused, keyed, pane_would_cover(window))
     }
 
     fn create_list_field(&self) -> Option<&str> {
@@ -1377,7 +1379,7 @@ impl Shell {
             cx.stop_active_drag(window);
         }
         self.bodies.apply(main_of(&self.snapshot), cx);
-        self.follow_held(held, window.last_input_was_keyboard());
+        self.follow_held(held, window);
         if self.snapshot_list() != list_before {
             self.revealed = None;
         }
@@ -1451,7 +1453,7 @@ impl Shell {
         let Some(main) = main_of(&self.snapshot) else {
             return;
         };
-        if Layout::of(window.viewport_size().width, true).covering() {
+        if pane_would_cover(window) {
             return;
         }
         let found = match main.view {
@@ -2680,4 +2682,8 @@ impl Render for Shell {
             .children(drawer_focus_after_frame)
             .children(board_reveal_after_frame)
     }
+}
+
+fn pane_would_cover(window: &Window) -> bool {
+    Layout::of(window.viewport_size().width, true).covering()
 }
