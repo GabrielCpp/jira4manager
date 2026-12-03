@@ -804,6 +804,37 @@ fn a_resize_sends_nothing_and_keeps_the_board_state(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_scroll_bar_thumb_follows_a_resize_that_keeps_the_overflow(cx: &mut TestAppContext) {
+    let (fake, _) = mix_world();
+    let mut ui = on_case(cx, &fake, 720.);
+    let at = ui.bounds(COLUMNS).center();
+    ui.wheel_at(at, 100., 0.);
+
+    for width in [900., 760., 640.] {
+        ui.resize_with_no_extra_frame(width, 800.);
+
+        let viewport = f32::from(ui.bounds(COLUMNS).size.width);
+        let max = live_max(&mut ui, 3);
+        assert!(max > 0., "{width}");
+        let offset = ui.board_offset();
+        let track = ui.bounds(SCROLLBAR);
+        let thumb = ui.bounds(THUMB);
+        let width_wanted = viewport * viewport / (viewport + max);
+        let left_wanted = (viewport - width_wanted) * offset / max;
+        near(
+            f32::from(thumb.size.width),
+            width_wanted,
+            &format!("the thumb width at {width}"),
+        );
+        near(
+            f32::from(thumb.left() - track.left()),
+            left_wanted,
+            &format!("the thumb place at {width}"),
+        );
+    }
+}
+
+#[gpui::test]
 fn a_resize_keeps_the_backlog_selection_bar_and_scroll(cx: &mut TestAppContext) {
     let (_fake, keys, mut ui) = long_backlog(cx, 300);
     ui.resize(1440., 800.);

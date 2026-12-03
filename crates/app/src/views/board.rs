@@ -5,7 +5,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, FocusHandle, InteractiveElement as _,
     IntoElement, ListState, ParentElement as _, Pixels, Point, Render, Role, ScrollHandle,
-    Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, canvas, div, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnView, MainView};
@@ -45,7 +45,7 @@ pub struct BoardScroll {
     revealed: Option<Revealed>,
     selection: Selection,
     edge: EdgeScroll,
-    bar: Rc<Cell<bool>>,
+    bar: Rc<Cell<scroll_bar::Shown>>,
 }
 
 pub type Followed = Rc<RefCell<Option<String>>>;
@@ -385,9 +385,9 @@ fn columns_row(
             edge.follow(target, event.event.position, window, cx);
         });
     }
-    let overflows = f32::from(scroll.across.max_offset().x) > 0.;
-    scroll.bar.set(overflows);
-    let bar = if overflows {
+    let shown = scroll_bar::Shown::of(&scroll.across);
+    scroll.bar.set(shown);
+    let bar = if shown.overflows() {
         scroll_bar::across(SCROLLBAR_ID, copy::BOARD_COLUMNS, &scroll.across, cx).into_any_element()
     } else {
         div()
@@ -400,22 +400,10 @@ fn columns_row(
         .when(!short, gpui::Styled::flex_1)
         .child(row)
         .child(bar)
-        .child(bar_follower(scroll.across.clone(), Rc::clone(&scroll.bar)))
-}
-
-fn bar_follower(across: ScrollHandle, drawn: Rc<Cell<bool>>) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |_, (), window, cx| {
-            let overflows = f32::from(across.max_offset().x) > 0.;
-            if overflows != drawn.get() {
-                drawn.set(overflows);
-                window.defer(cx, |window, _| window.refresh());
-            }
-        },
-    )
-    .absolute()
-    .size_0()
+        .child(scroll_bar::follower(
+            scroll.across.clone(),
+            Rc::clone(&scroll.bar),
+        ))
 }
 
 struct Drawing<'a> {

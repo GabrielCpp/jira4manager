@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{
     App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, px,
+    Styled as _, Window, canvas, div, point, px,
 };
 use gpui_component::ActiveTheme as _;
 
@@ -68,6 +68,45 @@ fn geometry(handle: &ScrollHandle) -> Geometry {
         max: f32::from(handle.max_offset().x).max(0.),
         offset: -f32::from(handle.offset().x),
     }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Shown {
+    viewport: f32,
+    max: f32,
+    offset: f32,
+}
+
+impl Shown {
+    #[must_use]
+    pub fn of(handle: &ScrollHandle) -> Self {
+        let at = geometry(handle);
+        Self {
+            viewport: at.viewport,
+            max: at.max,
+            offset: at.offset,
+        }
+    }
+
+    #[must_use]
+    pub fn overflows(self) -> bool {
+        self.max > 0.
+    }
+}
+
+pub fn follower(handle: ScrollHandle, drawn: Rc<Cell<Shown>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            let live = Shown::of(&handle);
+            if live != drawn.get() {
+                drawn.set(live);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 fn set_across(handle: &ScrollHandle, to: f32) {
