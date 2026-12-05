@@ -10,6 +10,7 @@ use crate::views::layout;
 use crate::views::shell::Shell;
 
 pub fn init(cx: &mut App) {
+    cx.set_app_identity(crate::APP_NAME, crate::APP_NAME);
     crate::theme::init(cx);
     crate::views::backlog_menu::bind_keys(cx);
     crate::views::board_picker::bind_keys(cx);

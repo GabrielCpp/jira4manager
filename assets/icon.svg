@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="64" y1="24" x2="448" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222036"/>
+      <stop offset="55%" stop-color="#151520"/>
+      <stop offset="100%" stop-color="#0f0f17"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="96" r="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7c6cf0" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#7c6cf0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.26"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.09"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="256" y1="122" x2="256" y2="354" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a294ff"/>
+      <stop offset="48%" stop-color="#7c6cf0"/>
+      <stop offset="100%" stop-color="#5f4ed4"/>
+    </linearGradient>
+    <linearGradient id="card" x1="147" y1="122" x2="147" y2="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8f8fc"/>
+      <stop offset="100%" stop-color="#dcdce9"/>
+    </linearGradient>
+    <linearGradient id="muted" x1="147" y1="306" x2="147" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8b8ba8" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#686884" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="done" x1="365" y1="122" x2="365" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#54d3a7"/>
+      <stop offset="100%" stop-color="#33a47c"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#glow)"/>
+  <rect x="26" y="26" width="460" height="460" rx="106" stroke="url(#rim)" stroke-width="4"/>
+
+  <rect x="108" y="122" width="78" height="158" rx="22" fill="url(#card)"/>
+  <rect x="108" y="306" width="78" height="86" rx="22" fill="url(#muted)"/>
+
+  <rect x="217" y="122" width="78" height="232" rx="22" fill="url(#accent)"/>
+
+  <rect x="326" y="122" width="78" height="132" rx="22" fill="url(#done)"/>
+</svg>

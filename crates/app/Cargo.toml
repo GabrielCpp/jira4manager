@@ -29,6 +29,7 @@ gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true
 gpui_platform.workspace = true
+image.workspace = true
 jira4manager-core.workspace = true
 open.workspace = true
 tracing.workspace = true
@@ -42,7 +43,7 @@ jira4manager-core = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 jira-api = { workspace = true, features = ["fake"] }
 serde_json.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

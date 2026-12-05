@@ -1,4 +1,6 @@
-use gpui::{Bounds, Pixels, Size, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    Bounds, Pixels, SharedString, Size, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 
 use crate::views::sidebar;
 
@@ -219,6 +221,12 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(min_width), px(min_height))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(crate::APP_NAME)),
+            ..TitlebarOptions::default()
+        }),
+        app_id: Some(crate::APP_NAME.to_owned()),
+        icon: crate::assets::window_icon(),
         ..WindowOptions::default()
     }
 }
@@ -344,6 +352,16 @@ mod tests {
             options.window_bounds,
             Some(gpui::WindowBounds::Windowed(opened)) if opened == bounds
         ));
+    }
+
+    #[test]
+    fn the_window_sets_the_app_title_id_and_icon() {
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.)));
+        let options = window_options(bounds);
+        let title = options.titlebar.and_then(|bar| bar.title);
+        assert_eq!(title.as_deref(), Some(crate::APP_NAME));
+        assert_eq!(options.app_id.as_deref(), Some(crate::APP_NAME));
+        assert_eq!(options.icon.map(|icon| icon.dimensions()), Some((128, 128)));
     }
 
     #[test]
