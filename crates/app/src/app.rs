@@ -24,6 +24,12 @@ pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
         .with_assets(crate::assets::AppAssets)
         .run(move |cx| {
             init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
             cx.spawn(async move |cx| {
                 let options = cx.update(|cx| {
                     let area = cx
