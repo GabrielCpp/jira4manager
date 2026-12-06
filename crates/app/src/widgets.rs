@@ -1101,6 +1101,16 @@ pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
 }
 
 #[must_use]
+pub fn field_label(field_id: &str, text: &str) -> Div {
+    let selector = format!("{field_id}-label");
+    div()
+        .debug_selector(move || selector)
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(SharedString::from(text.to_owned()))
+}
+
+#[must_use]
 pub fn saving_mark(row_id: &str, color: Hsla) -> Stateful<Div> {
     note(&format!("{row_id}-saving"), Role::Status, strings::SAVING)
         .text_xs()

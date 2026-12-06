@@ -33,6 +33,19 @@ fn sign_in_first_launch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn sign_in_fields_show_their_label_above_the_box(cx: &mut TestAppContext) {
+    let mut ui = Setup::new().open(cx);
+    for id in ["site", "email", "token"] {
+        let label = format!("{id}-label");
+        assert!(ui.shown(&label), "{id} draws no label");
+        assert!(
+            ui.bounds(&label).bottom() <= ui.bounds(id).top(),
+            "{id} label is not above its box"
+        );
+    }
+}
+
+#[gpui::test]
 fn sign_in_controls_carry_ids(cx: &mut TestAppContext) {
     let mut ui = Setup::new().open(cx);
     assert_eq!(ui.node("site").role, Role::TextInput);

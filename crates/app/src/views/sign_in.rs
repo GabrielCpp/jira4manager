@@ -9,7 +9,7 @@ use j4m_core::snapshot::SignInView;
 use j4m_core::{CoreHandle, Intent, copy, shows_atlassian_suffix};
 
 use crate::views::send;
-use crate::widgets::{button, link, note, region, text_input};
+use crate::widgets::{button, field_label, link, note, region, text_input};
 use crate::{a11y, strings};
 
 #[derive(Clone)]
@@ -45,14 +45,19 @@ fn site_row(view: &SignInView, form: &Form, cx: &App) -> impl IntoElement {
             .tab_index(1),
     );
     let row = h_flex().gap_2().items_center().w_full().child(field);
-    if shows_atlassian_suffix(&form.site.read(cx).value()) {
+    let row = if shows_atlassian_suffix(&form.site.read(cx).value()) {
         row.child(
             note("site-suffix", Role::Paragraph, strings::SITE_SUFFIX)
                 .text_color(cx.theme().muted_foreground),
         )
     } else {
         row
-    }
+    };
+    labelled("site", strings::SITE, row)
+}
+
+fn labelled(id: &str, label: &str, field: impl IntoElement) -> impl IntoElement {
+    v_flex().gap_1().child(field_label(id, label)).child(field)
 }
 
 pub fn render(
@@ -84,13 +89,19 @@ pub fn render(
                 .text_sm()
                 .text_color(cx.theme().muted_foreground),
         )
-        .child(text_input("email", strings::EMAIL, &form.email).tab_index(2))
-        .child(
+        .child(labelled(
+            "email",
+            strings::EMAIL,
+            text_input("email", strings::EMAIL, &form.email).tab_index(2),
+        ))
+        .child(labelled(
+            "token",
+            strings::API_TOKEN,
             text_input("token", strings::API_TOKEN, &form.token)
                 .password()
                 .invalid(view.token_marked)
                 .tab_index(3),
-        )
+        ))
         .child(
             link("token-link", strings::TOKEN_LINK, copy::TOKEN_URL)
                 .tab_index(5)
