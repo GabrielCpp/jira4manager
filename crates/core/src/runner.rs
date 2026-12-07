@@ -1267,8 +1267,17 @@ impl Executor {
     ) -> Result<BoardResult, JiraError> {
         let api = &self.api()?;
         let configuration = self.configuration(api, asked, &line).await?;
-        let (columns, list, sprint) = if line.kind == BoardKind::Scrum {
-            let sprint = self.active_sprint(api, line.id).await?;
+        let probed = match line.kind {
+            BoardKind::Scrum => Some(self.active_sprint(api, line.id).await?),
+            BoardKind::Simple => match self.active_sprint(api, line.id).await {
+                Ok(Some(sprint)) => Some(Some(sprint)),
+                Ok(None) => None,
+                Err(error) if error.status_code() == Some(400) => None,
+                Err(error) => return Err(error),
+            },
+            BoardKind::Kanban => None,
+        };
+        let (columns, list, sprint) = if let Some(sprint) = probed {
             self.send(Msg::BoardSprintRead {
                 epoch: asked.epoch,
                 project: asked.project.clone(),
@@ -1298,8 +1307,7 @@ impl Executor {
                 .flat_map(|column| column.status_ids.iter().cloned())
                 .collect(),
         };
-        let wanted =
-            line.kind != BoardKind::Scrum && !asked.statuses_held && !query.status_ids.is_empty();
+        let wanted = sprint.is_none() && !asked.statuses_held && !query.status_ids.is_empty();
         let reads = self.project_reads(api, asked, wanted);
         let listed = async {
             if query.status_ids.is_empty() {

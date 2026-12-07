@@ -183,7 +183,7 @@ impl AppModel {
     fn scope_clause(&self, project: &str, tab: LoadedTab<'_>) -> Option<String> {
         let (status_ids, rows): (Vec<String>, _) = match tab {
             LoadedTab::Board(cards) => {
-                if cards.line.kind == BoardKind::Scrum {
+                if cards.sprint.is_some() || cards.line.kind == BoardKind::Scrum {
                     return cards
                         .sprint
                         .as_ref()

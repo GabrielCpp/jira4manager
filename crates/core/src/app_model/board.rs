@@ -700,7 +700,7 @@ impl AppModel {
         let active = filters.active();
         let mut loaded = 0;
         let mut matched = 0;
-        let movable = held.line.kind != BoardKind::Scrum;
+        let movable = held.line.kind != BoardKind::Scrum && held.sprint.is_none();
         let mut columns: Vec<ColumnView> = held
             .columns_moving(&self.moves_on(held.line.id))
             .into_iter()

@@ -33,7 +33,7 @@ impl AppModel {
     fn card_move_to(&self, key: &str, column: usize) -> Option<CardMove> {
         let load = self.board.as_ref()?;
         let held = self.drawn_cards()?;
-        if held.line.kind == BoardKind::Scrum {
+        if held.line.kind == BoardKind::Scrum || held.sprint.is_some() {
             return None;
         }
         let columns = held.columns_moving(&self.moves_on(held.line.id));

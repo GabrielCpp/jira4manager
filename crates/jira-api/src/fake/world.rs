@@ -3157,7 +3157,8 @@ impl World {
         max_results: Option<u32>,
     ) -> Outcome {
         let (_, board) = self.board(id)?;
-        if board.kind != "scrum" {
+        let sprinted = board.kind == "simple" && self.sprints.iter().any(|s| s.board == board.id);
+        if board.kind != "scrum" && !sprinted {
             return Err(Refusal::new(400, "The board does not support sprints"));
         }
         let wanted: Vec<&str> = state.map(|s| s.split(',').collect()).unwrap_or_default();

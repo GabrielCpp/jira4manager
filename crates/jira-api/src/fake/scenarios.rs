@@ -164,6 +164,23 @@ pub fn sprint_mix(fake: &FakeJira, end: Option<&str>) -> SprintMix {
     SprintMix { epic, keys }
 }
 
+pub fn team_managed_sprint(fake: &FakeJira) -> SprintMix {
+    let mix = sprint_mix(fake, Some(&utc_noon(fake_year(), 11, 28)));
+    set_boards(
+        fake,
+        "CASE",
+        vec![BoardDef::new(
+            1,
+            "CASE board",
+            "simple",
+            &CASE_BOARD_SCRUM_COLUMNS,
+        )],
+    );
+    let stray = add_issue(fake, "CASE1", "Task", "Another project's task", "To Do");
+    in_sprint(fake, &stray, 14);
+    mix
+}
+
 #[must_use]
 pub fn sprint_mix_world() -> (FakeJira, SprintMix) {
     let fake = FakeJira::mockup_world();
