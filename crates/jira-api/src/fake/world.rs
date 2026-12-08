@@ -36,6 +36,9 @@ const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
 const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
+const TODO_PAGE_FAILED: &str = "The page could not be read.";
+const TODO_COUNT_FAILED: &str = "The count could not be read.";
+const TODO_LIMITED: &str = "Rate limit exceeded.";
 pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
 const PRIORITIES: [(&str, &str); 5] = [
@@ -469,6 +472,7 @@ pub struct Screen {
 pub struct Refusal {
     pub status: u16,
     pub body: Value,
+    pub retry_after: Option<u64>,
 }
 
 impl Refusal {
@@ -477,6 +481,7 @@ impl Refusal {
         Self {
             status,
             body: json!({"errorMessages": [text], "errors": {}}),
+            retry_after: None,
         }
     }
 
@@ -485,6 +490,15 @@ impl Refusal {
         Self {
             status,
             body: Value::Null,
+            retry_after: None,
+        }
+    }
+
+    #[must_use]
+    pub fn limited(seconds: u64) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..Self::new(429, TODO_LIMITED)
         }
     }
 
@@ -530,6 +544,7 @@ fn field_error(field: &str, text: &str) -> Refusal {
     Refusal {
         status: 400,
         body: json!({"errorMessages": [], "errors": {field: text}}),
+        retry_after: None,
     }
 }
 
@@ -881,6 +896,41 @@ impl ProjectDef {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TodoFault {
+    PageFails {
+        project: String,
+        page: u32,
+    },
+    CountFails {
+        project: String,
+    },
+    Limited {
+        project: String,
+        seconds: u64,
+        text_only: bool,
+        times: Option<u32>,
+    },
+    Delayed {
+        project: String,
+        millis: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoSearch {
+    pub project: String,
+    pub page: u32,
+    pub text: bool,
+    pub token: bool,
+}
+
+impl TodoSearch {
+    fn of(&self, project: &str) -> bool {
+        self.project.eq_ignore_ascii_case(project)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BacklogFault {
     pub status: u16,
@@ -1149,7 +1199,7 @@ pub struct World {
     next_comment: u64,
     clock: i64,
     next_token: u64,
-    tokens: BTreeMap<String, (String, usize)>,
+    tokens: BTreeMap<String, (String, usize, u32)>,
     without_summary: BTreeSet<String>,
     type_quirks: BTreeMap<String, TypeQuirks>,
     screen_overrides: BTreeMap<(String, String), Vec<&'static str>>,
@@ -1161,6 +1211,7 @@ pub struct World {
     failing_board_lists: BTreeSet<String>,
     backlog_faults: BTreeMap<u32, BacklogFault>,
     move_faults: BTreeMap<String, u16>,
+    todo_faults: Vec<TodoFault>,
     closed_routes: BTreeSet<(String, String, String)>,
     unreachable: BTreeSet<(String, String)>,
     project_screens: BTreeMap<String, ScreenKind>,
@@ -1589,20 +1640,45 @@ impl World {
         priority: &str,
     ) -> String {
         let at = self.tick();
-        let counter = self.counters.entry(project.to_owned()).or_insert(0);
-        *counter += 1;
-        let key = format!("{project}-{counter}");
-        self.next_id += 1;
-        self.issues.push(IssueRec {
-            id: 10_000 + self.next_id,
-            key: key.clone(),
+        let priority = self.priority_for(project, type_name, priority);
+        self.push_issue(IssueRec {
             project: project.to_owned(),
             issue_type: type_name.to_owned(),
             summary: summary.to_owned(),
             status: status.to_owned(),
-            priority: self.priority_for(project, type_name, priority),
+            priority,
             ..IssueRec::untouched(at)
-        });
+        })
+    }
+
+    pub fn put_issue(
+        &mut self,
+        project: &str,
+        type_name: &str,
+        summary: &str,
+        status: &str,
+        priority: &str,
+        updated: i64,
+    ) -> String {
+        self.push_issue(IssueRec {
+            project: project.to_owned(),
+            issue_type: type_name.to_owned(),
+            summary: summary.to_owned(),
+            status: status.to_owned(),
+            priority: Some(priority.to_owned()),
+            created: updated - 86_400,
+            ..IssueRec::untouched(updated)
+        })
+    }
+
+    fn push_issue(&mut self, mut issue: IssueRec) -> String {
+        let counter = self.counters.entry(issue.project.clone()).or_insert(0);
+        *counter += 1;
+        issue.key = format!("{}-{counter}", issue.project);
+        self.next_id += 1;
+        issue.id = 10_000 + self.next_id;
+        let key = issue.key.clone();
+        self.issues.push(issue);
         key
     }
 
@@ -2111,7 +2187,30 @@ impl World {
                         .as_deref()
                         .is_some_and(|p| p.eq_ignore_ascii_case(v))
                 }),
+                Field::Labels if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                    issue.labels.is_empty()
+                }
                 Field::Labels => values.iter().any(|v| issue.labels.contains(v)),
+                Field::Assignee if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                    issue.assignee.is_none()
+                }
+                Field::Assignee => values
+                    .iter()
+                    .any(|v| issue.assignee.as_deref() == Some(v.as_str())),
+                Field::Priority if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                    issue.priority.is_none()
+                }
+                Field::Priority => values.iter().any(|v| {
+                    PRIORITIES.iter().any(|(id, name)| {
+                        issue.priority.as_deref() == Some(*name)
+                            && (*id == v.as_str() || name.eq_ignore_ascii_case(v))
+                    })
+                }),
+                Field::Sprint => values
+                    .iter()
+                    .any(|v| v.parse().is_ok_and(|id| holds_sprint(issue, id))),
+                Field::Key => values.iter().any(|v| issue.key.eq_ignore_ascii_case(v)),
+                Field::Text => values.iter().all(|v| holds_words(&issue.summary, v)),
             };
             any != filter.cmp.is_negative()
         })
@@ -2136,6 +2235,12 @@ impl World {
         if order.descending { ord.reverse() } else { ord }
     }
 
+    fn found(&self, text: &str) -> Result<(Query, Vec<usize>), Refusal> {
+        let query = parse_query(text)?;
+        let hits = self.ordered(|issue| self.matches(issue, &query), &query.order);
+        Ok((query, hits))
+    }
+
     pub fn search(
         &mut self,
         text: &str,
@@ -2143,9 +2248,103 @@ impl World {
         fields: &[String],
         next_page_token: Option<&str>,
     ) -> Outcome {
-        let query = parse_query(text)?;
-        let hits = self.ordered(|issue| self.matches(issue, &query), &query.order);
+        let (query, hits) = self.found(text)?;
+        self.meet_todo_search(&query, next_page_token)?;
         self.token_page(text, &hits, max_results, fields, next_page_token)
+    }
+
+    pub fn count(&self, text: &str) -> Outcome {
+        let (query, hits) = self.found(text)?;
+        let todo = self.todo_of(&query, None);
+        let failing = todo.is_some_and(|todo| {
+            self.todo_faults
+                .iter()
+                .any(|fault| matches!(fault, TodoFault::CountFails { project } if todo.of(project)))
+        });
+        if failing {
+            return Err(Refusal::new(500, TODO_COUNT_FAILED));
+        }
+        ok(json!({ "count": hits.len() }))
+    }
+
+    pub fn add_todo_fault(&mut self, fault: TodoFault) {
+        self.todo_faults.push(fault);
+    }
+
+    pub fn clear_todo_faults(&mut self) {
+        self.todo_faults.clear();
+    }
+
+    #[must_use]
+    pub fn todo_search(&self, text: &str, token: Option<&str>) -> Option<TodoSearch> {
+        let query = jql::parse(text).ok()?;
+        self.todo_of(&query, token)
+    }
+
+    #[must_use]
+    pub fn todo_delay(&self, todo: &TodoSearch) -> Option<u64> {
+        if !todo.token && !todo.text {
+            return None;
+        }
+        self.todo_faults
+            .iter()
+            .filter_map(|fault| match fault {
+                TodoFault::Delayed { project, millis } if todo.of(project) => Some(*millis),
+                _ => None,
+            })
+            .max()
+    }
+
+    fn todo_of(&self, query: &Query, token: Option<&str>) -> Option<TodoSearch> {
+        let single = |field: Field| {
+            query.filters.iter().find_map(|f| {
+                (f.field == field && f.cmp == jql::Cmp::Eq && f.values.len() == 1)
+                    .then(|| f.values[0].clone())
+            })
+        };
+        let project = single(Field::Project)?;
+        if !single(Field::StatusCategory).is_some_and(|v| category_matches(&v, "new")) {
+            return None;
+        }
+        let page = token
+            .and_then(|token| self.tokens.get(token))
+            .map_or(1, |(_, _, page)| *page);
+        Some(TodoSearch {
+            project,
+            page,
+            text: query.filters.iter().any(|f| f.field == Field::Text),
+            token: token.is_some(),
+        })
+    }
+
+    fn meet_todo_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
+        let Some(todo) = self.todo_of(query, token) else {
+            return Ok(());
+        };
+        for fault in &mut self.todo_faults {
+            match fault {
+                TodoFault::PageFails { project, page }
+                    if todo.of(project) && *page == todo.page =>
+                {
+                    return Err(Refusal::new(500, TODO_PAGE_FAILED));
+                }
+                TodoFault::Limited {
+                    project,
+                    seconds,
+                    text_only,
+                    times,
+                } if todo.of(project) && (todo.text || !*text_only) => match times {
+                    Some(0) => {}
+                    Some(left) => {
+                        *left -= 1;
+                        return Err(Refusal::limited(*seconds));
+                    }
+                    None => return Err(Refusal::limited(*seconds)),
+                },
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn sprint_issues(&mut self, sprint: &str, ask: &PageAsk) -> Outcome {
@@ -2201,7 +2400,7 @@ impl World {
         let offset = match next_page_token {
             None => 0,
             Some(token) => match self.tokens.get(token) {
-                Some((issued, at)) if issued == scope => *at,
+                Some((issued, at, _)) if issued == scope => *at,
                 _ => return Err(Refusal::new(400, BAD_TOKEN)),
             },
         };
@@ -2227,8 +2426,9 @@ impl World {
         if more {
             self.next_token += 1;
             let token = format!("fake-page-{}", self.next_token);
+            let page = u32::try_from((offset + size) / size + 1).unwrap_or(u32::MAX);
             self.tokens
-                .insert(token.clone(), (scope.to_owned(), offset + size));
+                .insert(token.clone(), (scope.to_owned(), offset + size, page));
             body["nextPageToken"] = json!(token);
         }
         ok(body)
@@ -3278,7 +3478,21 @@ fn parse_query(text: &str) -> Result<Query, Refusal> {
     jql::parse(text).map_err(|error| match error {
         JqlError::Unbounded => Refusal::new(400, UNBOUNDED),
         JqlError::Invalid(message) => Refusal::new(400, &message),
+        JqlError::Outside(field) => {
+            Refusal::new(400, &format!("The fake Jira takes no clause on '{field}'."))
+        }
     })
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+fn holds_words(summary: &str, wanted: &str) -> bool {
+    let held: BTreeSet<String> = words(summary).collect();
+    words(wanted).all(|word| held.contains(&word))
 }
 
 fn holds_sprint(issue: &IssueRec, sprint: u32) -> bool {

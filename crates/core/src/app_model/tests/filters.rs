@@ -40,7 +40,8 @@ fn answered_with(
     types: Option<Vec<IssueType>>,
     page: IssuesPage,
 ) -> Vec<Cmd> {
-    model.update(Msg::IssuesOpened {
+    let rows = page.rows.clone();
+    let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_string(),
         generation,
@@ -51,7 +52,8 @@ fn answered_with(
             epic_types: Some(Vec::new()),
             page,
         }),
-    })
+    });
+    super::echo_todo(model, cmds, &rows)
 }
 
 fn open(rows: Vec<IssueRow>) -> AppModel {
@@ -277,7 +279,7 @@ fn type_and_text_combine_with_and_and_empty_groups_vanish() {
         .into_iter()
         .map(|group| group.head.name)
         .collect();
-    assert_eq!(names, ["To Do"]);
+    assert_eq!(names, [copy::TODO_GROUP]);
 }
 
 #[test]
@@ -390,7 +392,7 @@ fn a_filter_while_a_page_runs_shows_the_yet_line_and_the_last_page_can_end_it() 
         1,
         Some(offered()),
         IssuesPage {
-            rows: vec![task("A-1", "Login fails", "To Do")],
+            rows: vec![task("A-1", "Login fails", "In Progress")],
             ..paged(&[], "t2")
         },
     );
@@ -407,7 +409,7 @@ fn a_filter_while_a_page_runs_shows_the_yet_line_and_the_last_page_can_end_it() 
         1,
         &request("t2"),
         IssuesPage {
-            rows: vec![bug("A-2", "Crash", "To Do")],
+            rows: vec![bug("A-2", "Crash", "In Progress")],
             next: None,
         },
     );

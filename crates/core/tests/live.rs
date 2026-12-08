@@ -305,16 +305,14 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
     )
     .unwrap();
     let row_of = |key: &str| {
-        let query = jira_api::IssueQuery::new(
-            &project,
-            std::slice::from_ref(&task.id),
-            jira_api::Scope::Open,
-        );
+        let jql =
+            j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, "")
+                .jql();
         for _ in 0..10 {
             let mut token: Option<String> = None;
             for _ in 0..10 {
                 let page = runtime
-                    .block_on(api.search_page(&query, token.as_deref()))
+                    .block_on(api.search_jql(&jql, &jira_api::ROW_FIELDS, token.as_deref()))
                     .unwrap();
                 if let Some(row) = page.issues.iter().find(|row| row.key == key) {
                     return row.clone();
@@ -326,7 +324,7 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
-        panic!("{key} is not in the open Tasks");
+        panic!("{key} is not in the to-do Tasks");
     };
     let read = row_of(&labelled.key);
     writeln!(report, "{} labels {:?}", read.key, read.fields.labels).unwrap();
@@ -496,7 +494,7 @@ fn the_sandbox_lists_the_epics_of_the_project() {
         .collect();
     assert_ne!(epic_ids, Vec::<String>::new());
 
-    let open = jira_api::IssueQuery::new(&project, &epic_ids, jira_api::Scope::OpenEpicRows);
+    let open = jira_api::IssueQuery::new(&project, &epic_ids, jira_api::PortScope::OpenEpicRows);
     let epics = runtime.block_on(api.search_page(&open, None)).unwrap();
     for row in &epics.issues {
         writeln!(report, "{project} open epic {}", row.key).unwrap();
@@ -512,7 +510,7 @@ fn the_sandbox_lists_the_epics_of_the_project() {
         return;
     }
     let asked = &keys[..keys.len().min(100)];
-    let progress = jira_api::IssueQuery::under(&project, asked, jira_api::Scope::Progress);
+    let progress = jira_api::IssueQuery::under(&project, asked, jira_api::PortScope::Progress);
     let children = runtime.block_on(api.search_page(&progress, None)).unwrap();
     for row in &children.issues {
         let parent = row.fields.parent.as_ref().map(|held| held.key.as_str());
@@ -800,4 +798,79 @@ fn the_sandbox_reads_the_kanban_backlog() {
         }
         Err(error) => panic!("the backlog list failed: {error:?}"),
     }
+}
+
+fn standard_task(
+    runtime: &Runtime,
+    api: &std::sync::Arc<dyn jira_api::JiraApi>,
+    project: &str,
+) -> IssueType {
+    runtime
+        .block_on(api.creatable_types(project))
+        .unwrap()
+        .into_iter()
+        .find(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
+        .unwrap()
+}
+
+#[test]
+#[ignore = "creates one issue on the sandbox site named by JIRA_SITE"]
+fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let task = standard_task(&runtime, &api, &project);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let words = format!("quillwort zephyrine{stamp}");
+    let created = runtime
+        .block_on(api.create_issue(&jira_api::NewIssue {
+            project_key: project.clone(),
+            type_id: task.id.clone(),
+            summary: format!("j4m live text {words}"),
+            description: adf::from_markdown("Created by the live text check"),
+            values: Vec::new(),
+        }))
+        .unwrap();
+    let jql =
+        j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, &words)
+            .jql();
+
+    let mut found = Vec::new();
+    for _ in 0..30 {
+        let page = runtime
+            .block_on(api.search_jql(&jql, &jira_api::ROW_FIELDS, None))
+            .unwrap();
+        found = page.issues.into_iter().map(|row| row.key).collect();
+        if found.contains(&created.key) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+
+    assert_eq!(found, [created.key]);
+}
+
+#[test]
+#[ignore = "reads the to-do count of the project named by JIRA_PROJECT and writes nothing"]
+fn the_sandbox_counts_the_to_do_query() {
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let task = standard_task(&runtime, &api, &project);
+    let query = j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, "");
+
+    let counted = runtime.block_on(api.count_issues(&query.count_jql()));
+    let page = runtime
+        .block_on(api.search_jql(&query.jql(), &jira_api::ROW_FIELDS, None))
+        .unwrap();
+
+    let count = counted.unwrap();
+    assert!(
+        count >= page.issues.len() as u64,
+        "{count} < {}",
+        page.issues.len()
+    );
 }

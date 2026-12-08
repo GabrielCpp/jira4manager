@@ -1,19 +1,24 @@
 use std::collections::HashMap;
 
 use jira_api::{
-    FieldError, IssueDetail, IssueQuery, IssueRow, IssueStatus, IssueType, JiraError, LoopbackHttp,
+    FieldError, IssueDetail, IssueRow, IssueStatus, IssueType, JiraError, ListScope, LoopbackHttp,
     ParentRef, Project, Scope, ScreenField, Site, Status, StatusCategory, StatusFields, Token,
     Transition, TypeStatuses,
 };
 
 use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, PageRequest};
 use crate::copy;
+use crate::jql::ListQuery;
 use crate::snapshot::ViewKind;
 use crate::snapshot::{
     GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, PaneView,
     ProjectsView, Screen, ToolbarView,
 };
 use crate::test_rows::{row_with, status};
+
+fn head_count(head: &crate::snapshot::GroupHead) -> usize {
+    head.count_text.replace(',', "").parse().unwrap()
+}
 
 mod attach;
 mod backlog;
@@ -42,6 +47,7 @@ mod scrum_board;
 mod sprint_move;
 mod switch_board;
 mod title;
+mod todo;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
     row_with(key, &format!("Summary of {key}"), status_name)
@@ -49,7 +55,7 @@ fn row(key: &str, status_name: &str) -> IssueRow {
 
 fn page(keys: &[&str]) -> IssuesPage {
     IssuesPage {
-        rows: keys.iter().map(|key| row(key, "To Do")).collect(),
+        rows: keys.iter().map(|key| row(key, "In Progress")).collect(),
         next: None,
     }
 }
@@ -63,14 +69,14 @@ fn done_rows(keys: &[&str]) -> IssuesPage {
 
 fn request(token: &str) -> PageRequest {
     PageRequest {
-        query: IssueQuery::new("A", &["1".to_string()], Scope::Open),
+        query: crate::jql::issues_search("A", &["1".to_string()], ListScope::Open),
         token: Some(token.to_string()),
     }
 }
 
 fn done_request(token: Option<&str>) -> PageRequest {
     PageRequest {
-        query: IssueQuery::new("A", &["1".to_string()], Scope::DoneRecent),
+        query: crate::jql::issues_search("A", &["1".to_string()], ListScope::DoneRecent),
         token: token.map(str::to_string),
     }
 }
@@ -135,12 +141,86 @@ fn opened(page: IssuesPage) -> Opened {
 }
 
 fn answered(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) -> Vec<Cmd> {
-    model.update(Msg::IssuesOpened {
+    let rows = page.rows.clone();
+    answered_listing(model, project, generation, page, &rows)
+}
+
+fn answered_listing(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    page: IssuesPage,
+    to_do: &[IssueRow],
+) -> Vec<Cmd> {
+    let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: project.to_string(),
         generation,
         result: Ok(opened(page)),
-    })
+    });
+    echo_todo(model, cmds, to_do)
+}
+
+fn to_do_page(keys: &[&str]) -> IssuesPage {
+    IssuesPage {
+        rows: keys.iter().map(|key| row(key, "To Do")).collect(),
+        next: None,
+    }
+}
+
+fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow) -> bool {
+    let memory = model.memories.get(project);
+    let to_do = memory.is_some_and(|memory| super::todo::todo_category(memory, row));
+    let scoped = memory
+        .and_then(|memory| memory.todo.as_ref())
+        .is_some_and(|todo| todo.scope == query.type_ids);
+    let type_id = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
+    let typed = scoped
+        || query.type_ids.is_empty()
+        || type_id.is_none_or(|id| query.type_ids.iter().any(|taken| taken == id));
+    let summary = row.fields.summary.to_lowercase();
+    let worded = query.text.as_ref().is_none_or(|text| {
+        text.to_lowercase()
+            .split_whitespace()
+            .all(|word| summary.contains(word))
+    });
+    to_do && typed && worded
+}
+
+fn echo_todo(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<Cmd> {
+    let mut rest = Vec::new();
+    for cmd in cmds {
+        let Cmd::ListPage {
+            epoch,
+            project,
+            list,
+            generation,
+            asked,
+            query,
+            token,
+            ..
+        } = cmd
+        else {
+            rest.push(cmd);
+            continue;
+        };
+        let found = rows
+            .iter()
+            .filter(|row| jira_takes(model, &project, &query, row))
+            .cloned()
+            .collect();
+        let more = model.update(Msg::ListPage {
+            epoch,
+            project,
+            list,
+            generation,
+            asked,
+            token,
+            result: Ok((found, None)),
+        });
+        rest.extend(echo_todo(model, more, rows));
+    }
+    rest
 }
 
 fn answer(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) {
@@ -412,6 +492,13 @@ fn a_visited_project_with_an_empty_earlier_result_shows_the_empty_state_at_once(
         shown(&model),
         ("A".to_string(), Shown::Empty { banner: None })
     );
+
+    answer(&mut model, "A", 3, page(&[]));
+
+    assert_eq!(
+        shown(&model),
+        ("A".to_string(), Shown::Empty { banner: None })
+    );
 }
 
 #[test]
@@ -514,10 +601,10 @@ fn a_status_read_back_for_another_project_updates_only_its_cached_row() {
             },
         }),
     });
-    assert_eq!(statuses(&model), ["To Do"]);
+    assert_eq!(statuses(&model), ["In Progress"]);
     assert_eq!(keys(&model), ["B-1"]);
     select(&mut model, "A");
-    assert_eq!(statuses(&model), ["To Do", "Done"]);
+    assert_eq!(statuses(&model), ["In Progress", "Done"]);
 }
 
 #[test]
@@ -620,7 +707,10 @@ fn an_error_after_the_first_page_keeps_the_rows_and_shows_the_banner() {
             banner,
         } => {
             assert_eq!(
-                groups.iter().map(|group| group.head.count).sum::<usize>(),
+                groups
+                    .iter()
+                    .map(|group| head_count(&group.head))
+                    .sum::<usize>(),
                 2
             );
             assert!(!cap_notice);
@@ -747,7 +837,10 @@ fn the_page_after_an_empty_first_page_decides_the_state() {
             ..
         } => {
             assert_eq!(
-                groups.iter().map(|group| group.head.count).sum::<usize>(),
+                groups
+                    .iter()
+                    .map(|group| head_count(&group.head))
+                    .sum::<usize>(),
                 2
             );
             assert!(loading_more);
@@ -846,12 +939,12 @@ fn rows_group_by_status_in_the_category_order() {
 
     assert_eq!(
         group_names(&model),
-        ["In Progress", "To Do", "Blocked", "Done"]
+        ["In Progress", "To do", "Blocked", "Done"]
     );
     assert!(
         groups(&model)
             .iter()
-            .all(|group| group.head.count == 1 && group.head.expanded)
+            .all(|group| head_count(&group.head) == 1 && group.head.expanded)
     );
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(4)));
 }
@@ -865,13 +958,13 @@ fn turning_show_done_on_reads_the_first_done_page_and_shows_it_when_it_lands() {
     assert_eq!(done_page, done_request(None));
     assert!(toolbar(&model).show_done.pending);
     assert!(!toolbar(&model).show_done.on);
-    assert_eq!(group_names(&model), ["To Do"]);
+    assert_eq!(group_names(&model), ["In Progress"]);
 
     later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
 
     assert!(toolbar(&model).show_done.on);
     assert!(!toolbar(&model).show_done.pending);
-    assert_eq!(group_names(&model), ["To Do", "Done"]);
+    assert_eq!(group_names(&model), ["In Progress", "Done"]);
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
 }
 
@@ -882,11 +975,11 @@ fn turning_show_done_off_hides_the_rows_and_on_again_shows_them_while_it_refresh
     later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
 
     assert!(toggle(&mut model).is_empty());
-    assert_eq!(group_names(&model), ["To Do"]);
+    assert_eq!(group_names(&model), ["In Progress"]);
     assert!(!toolbar(&model).show_done.on);
 
     let (generation, refresh) = done_cmd(&toggle(&mut model));
-    assert_eq!(group_names(&model), ["To Do", "Done"]);
+    assert_eq!(group_names(&model), ["In Progress", "Done"]);
     assert!(toolbar(&model).show_done.on);
 
     later(
@@ -934,7 +1027,7 @@ fn turning_show_done_off_drops_the_done_page_still_on_its_way() {
     let cmds = later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
 
     assert!(cmds.is_empty());
-    assert_eq!(group_names(&model), ["To Do"]);
+    assert_eq!(group_names(&model), ["In Progress"]);
     assert!(!toolbar(&model).show_done.on);
     assert!(!toolbar(&model).show_done.pending);
 
@@ -970,7 +1063,7 @@ fn a_group_collapses_keeping_its_count_and_stays_collapsed_on_the_next_visit() {
     model.update(Msg::Intent(Intent::ToggleGroup { id: id.clone() }));
     let collapsed = groups(&model);
     assert!(!collapsed[0].head.expanded);
-    assert_eq!(collapsed[0].head.count, 2);
+    assert_eq!(head_count(&collapsed[0].head), 2);
     assert_eq!(collapsed[0].rows, Vec::new());
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
 
@@ -985,13 +1078,13 @@ fn a_group_collapses_keeping_its_count_and_stays_collapsed_on_the_next_visit() {
 
 #[test]
 fn a_row_carries_its_epic_labels_and_age_and_the_epic_falls_back_to_its_key() {
-    let mut with_epic = row("A-1", "To Do");
+    let mut with_epic = row("A-1", "In Progress");
     with_epic.fields.parent = Some(ParentRef {
         key: "A-100".to_string(),
         fields: None,
     });
     with_epic.fields.labels = vec!["x".to_string(), "y".to_string(), "z".to_string()];
-    let mut without_name = row("A-2", "To Do");
+    let mut without_name = row("A-2", "In Progress");
     without_name.fields.parent = Some(ParentRef {
         key: "A-200".to_string(),
         fields: None,

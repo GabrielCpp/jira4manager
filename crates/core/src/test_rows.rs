@@ -1,3 +1,5 @@
+use crate::state::paged_list::Ask;
+use crate::state::value_filters::ValueKey;
 use jira_api::{
     CreateField, FieldSchema, IssueRow, IssueType, ParentRef, RowFields, Sprint, Status,
 };
@@ -25,6 +27,12 @@ pub fn status(name: &str) -> Status {
         name: name.to_string(),
         status_category: None,
     }
+}
+
+pub fn to_do_rows(from: usize, to: usize) -> Vec<IssueRow> {
+    (from..to)
+        .map(|n| row_with(&format!("ACME-{n}"), "s", "To Do"))
+        .collect()
 }
 
 pub fn row_with(key: &str, summary: &str, status_name: &str) -> IssueRow {
@@ -221,4 +229,32 @@ pub fn sprint_field(required: bool) -> CreateField {
         ..FieldSchema::default()
     };
     typed_field("customfield_10000", "Sprint", required, schema, &[])
+}
+
+pub fn epic(key: &str, summary: &str) -> ValueKey {
+    ValueKey::Epic {
+        key: key.to_owned(),
+        summary: summary.to_owned(),
+    }
+}
+
+pub fn person(id: &str, name: &str) -> ValueKey {
+    ValueKey::Person {
+        account_id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+pub fn priority(id: &str, name: &str) -> ValueKey {
+    ValueKey::Priority {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+pub fn token_of(asks: &[Ask]) -> Option<String> {
+    asks.iter().find_map(|ask| match ask {
+        Ask::Page { token, .. } => token.clone(),
+        Ask::Count { .. } => None,
+    })
 }

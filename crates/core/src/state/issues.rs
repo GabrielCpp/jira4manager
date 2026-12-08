@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::app_model::{IssuesPage, PageRequest};
 use crate::state::groups::StatusBook;
+use crate::state::todo::TodoGroup;
 
 pub const ISSUE_CAP: usize = 1000;
 
@@ -283,6 +284,7 @@ pub struct ProjectMemory {
     pub show_done: ShowDone,
     pub done_loaded: bool,
     pub epic_types: Option<Vec<String>>,
+    pub todo: Option<TodoGroup>,
 }
 
 impl ProjectMemory {
@@ -304,6 +306,7 @@ impl ProjectMemory {
             show_done: ShowDone::Off,
             epic_types: None,
             done_loaded: false,
+            todo: None,
         }
     }
 
@@ -319,12 +322,29 @@ impl ProjectMemory {
     pub fn set_status(&mut self, issue_key: &str, status: &Status) {
         self.open.set_status(issue_key, status);
         self.done.set_status(issue_key, status);
+        if let Some(todo) = self.todo.as_mut() {
+            for list in todo.lists_mut() {
+                list.set_status(issue_key, status);
+            }
+        }
     }
 
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
         self.open.set_saved(issue_key, patch);
         self.done.set_saved(issue_key, patch);
+        if let Some(todo) = self.todo.as_mut() {
+            for list in todo.lists_mut() {
+                list.set_saved(issue_key, patch);
+            }
+        }
         rename_epic(&mut self.epics, issue_key, patch);
+    }
+
+    #[must_use]
+    pub fn todo_rows(&self) -> &[IssueRow] {
+        self.todo
+            .as_ref()
+            .map_or(&[], |todo| todo.shown.rows.rows())
     }
 
     #[must_use]
@@ -487,11 +507,12 @@ pub struct IssuesLoad {
     pub project: String,
     pub generation: u64,
     pub state: IssuesState,
+    pub todo_asked: Option<u64>,
 }
 
 #[cfg(test)]
 mod tests {
-    use jira_api::{IssueQuery, Scope};
+    use jira_api::ListScope;
 
     use super::*;
     use crate::test_rows::{row_with, status};
@@ -502,7 +523,7 @@ mod tests {
 
     fn next() -> PageRequest {
         PageRequest {
-            query: IssueQuery::new("ACME", &["10001".to_string()], Scope::Open),
+            query: crate::jql::issues_search("ACME", &["10001".to_string()], ListScope::Open),
             token: Some("t".to_string()),
         }
     }

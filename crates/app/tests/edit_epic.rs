@@ -87,7 +87,7 @@ fn pick_manager(ui: &mut Ui<'_>) {
 
 fn row_assignee(ui: &mut Ui<'_>, key: &str) -> (String, Option<String>) {
     let node = ui.node(&format!("{}-assignee", row(key)));
-    (node.label, node.tooltip)
+    (node.label, node.description)
 }
 
 fn allowed_priorities(fake: &FakeJira, key: &str) -> Vec<String> {
@@ -197,7 +197,7 @@ fn a_pending_title_shows_in_pane_row_and_chip_then_the_row_heads_its_group(
 
     let chip = ui.node(&format!("issue-{}-epic", epics.child));
     assert_eq!(
-        chip.tooltip,
+        chip.description,
         Some(copy::epic_chip_text(&key, "Intake revamp"))
     );
 
@@ -218,7 +218,7 @@ fn a_pending_title_shows_in_pane_row_and_chip_then_the_row_heads_its_group(
 
     let chip = ui.node(&format!("issue-{}-epic", epics.child));
     assert_eq!(
-        chip.tooltip,
+        chip.description,
         Some(copy::epic_chip_text(&key, "Intake revamp"))
     );
 }
@@ -1294,7 +1294,7 @@ fn a_late_refusal_leaves_the_issues_view_as_it_was_but_for_the_chip(cx: &mut Tes
     ui.click("project-CASE-issues");
     let chip = format!("issue-{}-epic", epics.child);
     assert_eq!(
-        ui.node(&chip).tooltip,
+        ui.node(&chip).description,
         Some(copy::epic_chip_text(&key, "Never kept"))
     );
     let rows = ui.rows();
@@ -1307,7 +1307,7 @@ fn a_late_refusal_leaves_the_issues_view_as_it_was_but_for_the_chip(cx: &mut Tes
     assert_eq!((ui.rows(), ui.pane_key()), (rows, pane));
     assert!(!ui.has("epic-pane"));
     assert_eq!(
-        ui.node(&chip).tooltip,
+        ui.node(&chip).description,
         Some(copy::epic_chip_text(&key, "Full screen epic"))
     );
     let toast = ui.message().unwrap();

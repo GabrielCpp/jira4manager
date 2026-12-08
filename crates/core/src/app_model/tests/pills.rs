@@ -103,7 +103,8 @@ fn answer_rows(model: &mut AppModel, generation: u64, rows: Vec<IssueRow>) -> Ve
 }
 
 fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<Cmd> {
-    model.update(Msg::IssuesOpened {
+    let rows = page.rows.clone();
+    let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_string(),
         generation,
@@ -114,7 +115,8 @@ fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<C
             epic_types: Some(Vec::new()),
             page,
         }),
-    })
+    });
+    super::echo_todo(model, cmds, &rows)
 }
 
 pub(super) fn open(rows: Vec<IssueRow>) -> AppModel {
@@ -366,7 +368,7 @@ fn a_page_that_lands_while_a_list_is_open_adds_its_values() {
         &mut model,
         1,
         IssuesPage {
-            rows: vec![labelled(row("A-1", "To Do"), &["backend"])],
+            rows: vec![labelled(row("A-1", "In Progress"), &["backend"])],
             next: Some(request("p2")),
         },
     );
@@ -379,7 +381,7 @@ fn a_page_that_lands_while_a_list_is_open_adds_its_values() {
         1,
         &request("p2"),
         IssuesPage {
-            rows: vec![labelled(row("A-2", "To Do"), &["urgent"])],
+            rows: vec![labelled(row("A-2", "In Progress"), &["urgent"])],
             next: None,
         },
     );
@@ -584,12 +586,13 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
     let header = |model: &AppModel| -> Vec<(String, usize)> {
         groups(model)
             .into_iter()
-            .map(|group| (group.head.name, group.head.count))
+            .map(|group| (super::head_count(&group.head), group.head.name))
+            .map(|(count, name)| (name, count))
             .collect()
     };
     assert_eq!(
         header(&model),
-        [("In Progress".to_string(), 2), ("To Do".to_string(), 2)]
+        [("In Progress".to_string(), 2), ("To do".to_string(), 2)]
     );
     model.update(Msg::Intent(Intent::ToggleGroup {
         id: groups(&model)[0].head.id.clone(),
@@ -599,7 +602,7 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
 
     assert_eq!(
         header(&model),
-        [("In Progress".to_string(), 1), ("To Do".to_string(), 1)]
+        [("In Progress".to_string(), 1), ("To do".to_string(), 1)]
     );
     assert!(!groups(&model)[0].head.expanded);
     assert!(groups(&model)[1].head.expanded);
@@ -696,12 +699,12 @@ fn a_refresh_keeps_the_ticks_and_a_project_switch_clears_them_without_a_read() {
     let mut model = mix();
     select(&mut model, "B");
     select(&mut model, "A");
-    tick(&mut model, Pill::Priority, "High");
+    tick(&mut model, Pill::Priority, "Medium");
     tick(&mut model, Pill::Label, "backend");
 
     answer_rows(&mut model, 3, mix_rows());
 
-    assert_eq!(keys(&model), ["A-1"]);
+    assert_eq!(keys(&model), ["A-2"]);
     assert!(pill(&model, Pill::Label).open);
 
     select(&mut model, "B");
@@ -1089,7 +1092,7 @@ fn counted(model: &AppModel, which: Pill) -> Vec<(String, usize)> {
     list(model, which)
         .values
         .into_iter()
-        .map(|value| (value.text, value.count))
+        .map(|value| (value.text, value.count.unwrap()))
         .collect()
 }
 
@@ -1313,7 +1316,7 @@ fn a_value_with_no_issue_in_scope_stays_listed_ticked_with_a_zero_count() {
         .find(|value| value.text == "To Do")
         .unwrap();
     assert!(to_do.ticked);
-    assert_eq!(to_do.count, 0);
+    assert_eq!(to_do.count, Some(0));
     assert_eq!(to_do.label, "To Do, 0 issues");
     let backend = {
         open_list(&mut model, Pill::Label);
@@ -1495,12 +1498,17 @@ fn closing_the_list_keeps_every_filter_and_clears_the_text() {
 
 fn grouped_rows() -> Vec<IssueRow> {
     vec![
-        epic_of(row("A-1", "To Do"), "A-10", "Beta", Some("indeterminate")),
-        epic_of(row("A-2", "To Do"), "A-11", "Zed", Some("done")),
-        epic_of(row("A-3", "To Do"), "A-12", "Alpha", Some("new")),
-        epic_of(row("A-4", "To Do"), "A-13", "No category", None),
-        epic_of(row("A-5", "To Do"), "A-14", "Odd", Some("mystery")),
-        row("A-6", "To Do"),
+        epic_of(
+            row("A-1", "In Progress"),
+            "A-10",
+            "Beta",
+            Some("indeterminate"),
+        ),
+        epic_of(row("A-2", "In Progress"), "A-11", "Zed", Some("done")),
+        epic_of(row("A-3", "In Progress"), "A-12", "Alpha", Some("new")),
+        epic_of(row("A-4", "In Progress"), "A-13", "No category", None),
+        epic_of(row("A-5", "In Progress"), "A-14", "Odd", Some("mystery")),
+        row("A-6", "In Progress"),
     ]
 }
 
@@ -1663,7 +1671,7 @@ fn two_pages() -> AppModel {
         &mut model,
         1,
         IssuesPage {
-            rows: vec![labelled(row("A-1", "To Do"), &["backend"])],
+            rows: vec![labelled(row("A-1", "In Progress"), &["backend"])],
             next: Some(request("p2")),
         },
     );
@@ -1677,7 +1685,7 @@ fn second_page(model: &mut AppModel) {
         1,
         &request("p2"),
         IssuesPage {
-            rows: vec![labelled(row("A-2", "To Do"), &["urgent", "backend"])],
+            rows: vec![labelled(row("A-2", "In Progress"), &["urgent", "backend"])],
             next: None,
         },
     );

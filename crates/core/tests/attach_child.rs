@@ -25,6 +25,14 @@ fn attach_world() -> (FakeJira, AttachRecords) {
     (fake, records)
 }
 
+fn in_progress(fake: &FakeJira, keys: &[&String]) {
+    fake.with_world(|world| {
+        for key in keys {
+            "In Progress".clone_into(&mut world.issue_mut(key).unwrap().status);
+        }
+    });
+}
+
 fn first_of_case() -> (FakeJira, AttachProject, CoreHarness) {
     let (fake, records) = attach_world();
     let harness = open_epic(&fake, "CASE", &records.case.first);
@@ -273,9 +281,10 @@ fn an_attach_sends_one_parent_edit_and_one_read_and_confirms() {
 fn a_move_updates_both_epics_and_the_issues_view_without_a_reload() {
     let (fake, records) = attach_world();
     let records = records.case;
+    let moved = records.second_children[1].clone();
+    in_progress(&fake, &[&moved]);
     let harness = issues_loaded(&fake, "CASE", &records.second);
     open_from_issues(&harness, &records.first);
-    let moved = records.second_children[1].clone();
     let before = progress(&harness, &records.second);
 
     attach(&harness, &moved);
@@ -351,6 +360,7 @@ fn a_refused_attach_leaves_the_issues_chip_on_the_former_epic_or_none() {
     let moved = records.second_children[1].clone();
     let loose = records.loose[2].clone();
     let former = [(&moved, Some(records.second.clone())), (&loose, None)];
+    in_progress(&fake, &[&moved, &loose]);
     let harness = issues_loaded(&fake, "CASE", &records.second);
     for (key, epic) in &former {
         assert_eq!(&chip_of(&harness, key), epic, "{key}");

@@ -29,7 +29,7 @@ pub use world::{
     Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
     SprintDef, World,
 };
-pub use world::{CommentRec, RILEY_ID};
+pub use world::{CommentRec, RILEY_ID, TodoFault, TodoSearch};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -87,10 +87,12 @@ pub enum Call {
     Filter,
     RankIssues,
     IssueComments,
+    SearchToDo,
+    CountIssues,
 }
 
 impl Call {
-    pub const ALL: [Call; 37] = [
+    pub const ALL: [Call; 39] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -128,6 +130,8 @@ impl Call {
         Call::Filter,
         Call::RankIssues,
         Call::IssueComments,
+        Call::SearchToDo,
+        Call::CountIssues,
     ];
 }
 
@@ -159,7 +163,27 @@ struct Hold {
     call: Call,
     target: Option<String>,
     detail: Option<String>,
+    page: Option<(String, u32)>,
     gate: watch::Receiver<bool>,
+}
+
+impl Hold {
+    fn meets(
+        &self,
+        call: Option<Call>,
+        target: &str,
+        detail: &str,
+        todo: Option<&TodoSearch>,
+    ) -> bool {
+        Some(self.call) == call
+            && matches_target(self.target.as_ref(), target)
+            && matches_target(self.detail.as_ref(), detail)
+            && self.page.as_ref().is_none_or(|(project, page)| {
+                todo.is_some_and(|todo| {
+                    todo.project.eq_ignore_ascii_case(project) && todo.page == *page
+                })
+            })
+    }
 }
 
 struct Refuse {
@@ -405,15 +429,37 @@ impl FakeJira {
         self.add_hold(call, None, Some(detail.to_owned()))
     }
 
+    #[must_use]
+    pub fn hold_todo_page(&self, project: &str, page: u32) -> Held {
+        let (gate, receiver) = watch::channel(false);
+        self.lock().holds.push(Hold {
+            call: Call::SearchToDo,
+            target: None,
+            detail: None,
+            page: Some((project.to_owned(), page)),
+            gate: receiver,
+        });
+        Held { gate }
+    }
+
     fn add_hold(&self, call: Call, target: Option<String>, detail: Option<String>) -> Held {
         let (gate, receiver) = watch::channel(false);
         self.lock().holds.push(Hold {
             call,
             target,
             detail,
+            page: None,
             gate: receiver,
         });
         Held { gate }
+    }
+
+    pub fn todo_fault(&self, fault: TodoFault) {
+        self.lock().world.add_todo_fault(fault);
+    }
+
+    pub fn clear_todo_faults(&self) {
+        self.lock().world.clear_todo_faults();
     }
 
     #[must_use]
@@ -491,27 +537,33 @@ impl FakeJira {
                 (None, None) => Admission::Go,
             };
             state.holds.retain(|h| !*h.gate.borrow());
+            let todo = call
+                .filter(|c| *c == Call::SearchToDo)
+                .and_then(|_| state.world.todo_search(detail, token));
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
                 .iter()
-                .filter(|h| {
-                    Some(h.call) == call
-                        && matches_target(h.target.as_ref(), target)
-                        && matches_target(h.detail.as_ref(), detail)
-                })
+                .filter(|h| h.meets(call, target, detail, todo.as_ref()))
                 .map(|h| h.gate.clone())
                 .collect();
-            let delay = state.delay.max(call.map_or(Duration::ZERO, |c| {
-                state
-                    .delays
-                    .iter()
-                    .filter(|(held, wanted, _)| {
-                        *held == c && matches_target(wanted.as_ref(), target)
-                    })
-                    .map(|(_, _, by)| *by)
-                    .max()
-                    .unwrap_or(Duration::ZERO)
-            }));
+            let todo_delay = todo
+                .as_ref()
+                .and_then(|todo| state.world.todo_delay(todo))
+                .map_or(Duration::ZERO, Duration::from_millis);
+            let delay = state
+                .delay
+                .max(todo_delay)
+                .max(call.map_or(Duration::ZERO, |c| {
+                    state
+                        .delays
+                        .iter()
+                        .filter(|(held, wanted, _)| {
+                            *held == c && matches_target(wanted.as_ref(), target)
+                        })
+                        .map(|(_, _, by)| *by)
+                        .max()
+                        .unwrap_or(Duration::ZERO)
+                }));
             (gates, delay, admission)
         };
         for mut gate in gates {
@@ -538,7 +590,23 @@ impl FakeJira {
     where
         F: FnOnce(&mut World) -> Outcome,
     {
-        match self.admit(call, target, detail, None, write, false).await {
+        self.run_with_token(call, target, detail, None, write, op)
+            .await
+    }
+
+    pub async fn run_with_token<F>(
+        &self,
+        call: Option<Call>,
+        target: &str,
+        detail: &str,
+        token: Option<&str>,
+        write: bool,
+        op: F,
+    ) -> Outcome
+    where
+        F: FnOnce(&mut World) -> Outcome,
+    {
+        match self.admit(call, target, detail, token, write, false).await {
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Fail(_) | Admission::Go | Admission::Lose | Admission::Ignore => {
                 op(&mut self.lock().world)
@@ -634,7 +702,7 @@ enum Admission {
 
 fn into_error(refusal: &Refusal) -> JiraError {
     if refusal.status == 429 {
-        return JiraError::rate_limited(None);
+        return JiraError::rate_limited(refusal.retry_after);
     }
     JiraError::Status {
         code: refusal.status,
@@ -901,6 +969,29 @@ impl JiraApi for FakeJira {
             }
         })
         .await
+    }
+
+    async fn search_jql(
+        &self,
+        jql: &str,
+        fields: &[&str],
+        next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let fields: Vec<String> = fields.iter().map(|f| (*f).to_owned()).collect();
+        let call = http::search_call(jql, &fields);
+        let target = http::project_of(jql);
+        self.typed_with_token(call, &target, jql, next_page_token, |w| {
+            w.search(jql, Some(PAGE_SIZE), &fields, next_page_token)
+        })
+        .await
+    }
+
+    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
+        let target = http::project_of(jql);
+        let answer: crate::model::CountAnswer = self
+            .typed(Call::CountIssues, &target, jql, |w| w.count(jql))
+            .await?;
+        Ok(answer.count)
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

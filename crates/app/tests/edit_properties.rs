@@ -3,6 +3,7 @@
 use gpui::{ClipboardItem, Role, TestAppContext};
 use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
+use j4m_core::test_support::move_to_review;
 use j4m_core::{Intent, copy};
 use jira_api::AllowedValue;
 use jira_api::fake::{Call, FakeJira, scenarios};
@@ -502,6 +503,7 @@ fn a_lead_letter_with_ctrl_or_alt_is_no_shortcut(cx: &mut TestAppContext) {
 fn an_epic_issue_has_no_epic_control_and_e_opens_nothing(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let epic = created(&fake, "CASE", "Epic", "Checkout revamp", &json!({}));
+    move_to_review(&fake, std::slice::from_ref(&epic));
     fake.answer_next_search(&[&epic], Some(true), None);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(&epic);

@@ -11,7 +11,7 @@ use crate::state::create::{
     SUMMARY_TARGET, Sent, board_kind, create_path,
 };
 use crate::state::field_value::Pick;
-use crate::state::groups::group_id;
+use crate::state::groups::{Category, group_id};
 use crate::state::issues::IssuesState;
 use crate::state::messages::Toast;
 use crate::state::pick_list::{PickAnswer, PickRead};
@@ -702,6 +702,16 @@ impl AppModel {
         memory
             .collapsed
             .remove(&group_id(category, &row.fields.status.name));
+        if category == Category::ToDo {
+            memory
+                .collapsed
+                .remove(&group_id(category, copy::TODO_GROUP));
+            if let Some(todo) = memory.todo.as_mut()
+                && todo.shown.query.admits(&row)
+            {
+                todo.shown.rows.keep(row.clone());
+            }
+        }
         memory.open.keep(row)
     }
 

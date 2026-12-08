@@ -479,6 +479,7 @@ fn projects_a_failed_refresh_shows_the_banner_and_the_project_stays_visited(
     ui.settle();
     assert_eq!(ui.rows(), earlier);
     assert!(!ui.has("issues-error"));
+    assert!(!ui.has("todo-error"));
     assert_eq!(
         ui.label("issues-banner"),
         copy::refresh_banner("Jira answered with 500 Internal Server Error")

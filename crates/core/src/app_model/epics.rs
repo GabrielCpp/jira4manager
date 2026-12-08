@@ -1298,7 +1298,7 @@ impl AppModel {
         };
         EpicGroupView {
             head: GroupHead {
-                count: group.rows.len(),
+                count_text: group.rows.len().to_string(),
                 count_label: copy::epic_count(group.rows.len(), false),
                 id: group.id,
                 name: group.name,

@@ -4,7 +4,7 @@ use j4m_core::snapshot::{Category, ChildrenView, Indicator, PaneBody, ProgressVi
 use j4m_core::test_support::{CoreHarness, epics_open};
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeJira, scenarios};
-use jira_api::{IssueQuery, JiraError, Scope};
+use jira_api::{IssueQuery, JiraError, PortScope};
 use support::epics::{
     await_progress, child_keys, child_rows, children, choose_epic, counted, description_shown,
     epic_keys, epic_pane, number, opened_epic, progress, refresh, selected_epic, sync, toggle_done,
@@ -210,7 +210,7 @@ fn children_run_by_category_then_key_number_and_stay_in_the_project() {
         &IssueQuery::under(
             "CASE",
             std::slice::from_ref(&epics.with_children),
-            Scope::Children
+            PortScope::Children
         )
         .jql()
     );

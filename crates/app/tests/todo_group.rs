@@ -1,0 +1,283 @@
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use gpui::{Role, TestAppContext};
+use j4m_core::copy;
+use jira_api::fake::{Call, FakeJira, TodoFault, scenarios};
+use support::Ui;
+
+mod support;
+
+const LARGE: &str = "LARGE";
+const OPEN: usize = 1_500;
+const FILTER: &str = "issues-filter-text";
+
+fn total() -> Option<u64> {
+    u64::try_from(scenarios::large_todo(OPEN)).ok()
+}
+
+fn large() -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    scenarios::large_project(&fake, LARGE, OPEN, OPEN);
+    fake
+}
+
+fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
+    let mut ui = Ui::signed_in_with(cx, fake);
+    ui.click(&format!("project-{LARGE}"));
+    ui.settle();
+    ui
+}
+
+fn faulted(fault: TodoFault) -> FakeJira {
+    let fake = large();
+    fake.todo_fault(fault);
+    fake
+}
+
+fn to_do_rows(ui: &mut Ui<'_>) -> usize {
+    let last = scenarios::large_todo(OPEN);
+    ui.loaded_rows()
+        .iter()
+        .filter_map(|key| key.strip_prefix("LARGE-")?.parse::<usize>().ok())
+        .filter(|at| *at <= last)
+        .count()
+}
+
+fn assert_region(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
+    let node = ui.node(id);
+    assert_eq!(node.role, role, "{id}");
+    assert_eq!(node.label, label, "{id}");
+}
+
+#[gpui::test]
+fn load_more_carries_its_counts_in_its_name_and_enter_loads_the_next_run(cx: &mut TestAppContext) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+    ui.scroll_to_end();
+
+    assert_region(
+        &mut ui,
+        "todo-end",
+        Role::Label,
+        &copy::shown_of(1_000, total()),
+    );
+    assert_region(
+        &mut ui,
+        "todo-load-more",
+        Role::Button,
+        &copy::load_more_name(1_000, total()),
+    );
+    ui.tab_to("todo-load-more");
+    ui.activate("enter");
+
+    assert_eq!(ui.loaded_rows().len(), OPEN);
+    assert!(!ui.has("todo-load-more"));
+}
+
+#[gpui::test]
+fn a_failed_page_keeps_the_rows_and_space_on_try_again_finishes_the_run(cx: &mut TestAppContext) {
+    let fake = faulted(TodoFault::PageFails {
+        project: LARGE.to_owned(),
+        page: 2,
+    });
+    let mut ui = opened(cx, &fake);
+    ui.scroll_to_end();
+
+    assert_region(
+        &mut ui,
+        "todo-end",
+        Role::Alert,
+        &copy::page_not_loaded(100, total()),
+    );
+    assert!(!ui.has("issues-banner"));
+    fake.clear_todo_faults();
+    ui.tab_to("todo-page-retry");
+    ui.activate("space");
+    ui.scroll_to_end();
+
+    assert_region(
+        &mut ui,
+        "todo-end",
+        Role::Label,
+        &copy::shown_of(1_000, total()),
+    );
+}
+
+#[gpui::test]
+fn a_failed_first_page_shows_the_failure_in_the_group_and_enter_tries_again(
+    cx: &mut TestAppContext,
+) {
+    let fake = faulted(TodoFault::PageFails {
+        project: LARGE.to_owned(),
+        page: 1,
+    });
+    let mut ui = opened(cx, &fake);
+    let open = ui.loaded_rows().len();
+    ui.scroll_to_end();
+
+    let alert = ui.node("todo-error");
+    assert_eq!(alert.role, Role::Alert);
+    assert!(
+        alert.label.starts_with(copy::ISSUES_FAILED),
+        "{}",
+        alert.label
+    );
+    assert!(open > 0);
+    assert!(!ui.has("issues-error"));
+    fake.clear_todo_faults();
+    ui.tab_to("todo-retry");
+    ui.activate("enter");
+
+    assert!(!ui.has("todo-error"));
+    assert_eq!(ui.loaded_rows().len(), open + 1_000);
+}
+
+#[gpui::test]
+fn the_throttle_line_is_announced_once_takes_no_focus_and_stop_clears_it(cx: &mut TestAppContext) {
+    let fake = faulted(TodoFault::Limited {
+        project: LARGE.to_owned(),
+        seconds: 20,
+        text_only: true,
+        times: None,
+    });
+    let mut ui = opened(cx, &fake);
+    ui.type_into(FILTER, "export");
+
+    let first = copy::throttle_line(20);
+    assert_region(&mut ui, "issues-throttle", Role::Status, &first);
+    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
+    ui.advance(Duration::from_secs(1));
+    assert_region(&mut ui, "issues-throttle", Role::Status, &first);
+    ui.tab_to("issues-throttle-stop");
+    ui.activate("enter");
+
+    assert!(!ui.has("issues-throttle"));
+    assert_eq!(to_do_rows(&mut ui), 1_000);
+}
+
+fn assert_countdown_beside_status(ui: &mut Ui<'_>, label: &str) -> String {
+    assert_region(ui, "issues-throttle", Role::Status, label);
+    let text = ui.issues_view().throttle.unwrap().text;
+    assert_region(ui, "issues-throttle-countdown", Role::Label, &text);
+    let status = ui.bounds("issues-throttle");
+    assert!(
+        status.size.width > gpui::px(0.) && status.size.height > gpui::px(0.),
+        "the status region has no area: {status:?}"
+    );
+    assert_eq!(status, ui.bounds("issues-throttle-countdown"));
+    text
+}
+
+#[gpui::test]
+fn the_throttle_countdown_is_read_beside_its_steady_status_region(cx: &mut TestAppContext) {
+    let fake = faulted(TodoFault::Limited {
+        project: LARGE.to_owned(),
+        seconds: 20,
+        text_only: true,
+        times: None,
+    });
+    let mut ui = opened(cx, &fake);
+    ui.type_into(FILTER, "export");
+    let label = copy::throttle_line(20);
+
+    let before = assert_countdown_beside_status(&mut ui, &label);
+    ui.advance(Duration::from_secs(1));
+    let after = assert_countdown_beside_status(&mut ui, &label);
+
+    assert_ne!(before, after);
+}
+
+#[gpui::test]
+fn counting_is_read_on_the_count_but_no_live_region_carries_it(cx: &mut TestAppContext) {
+    let fake = large();
+    let held = fake.hold(Call::CountIssues);
+    let mut ui = opened(cx, &fake);
+
+    assert_region(&mut ui, "issues-count", Role::Status, "");
+    assert_region(&mut ui, "issues-count-text", Role::Label, copy::COUNTING);
+    ui.tab_to("issues-count");
+    let focused = ui.node("issues-count");
+    assert_eq!(focused.description.as_deref(), Some(copy::COUNTING));
+    let live: Vec<String> = ui
+        .nodes()
+        .into_iter()
+        .filter(|node| matches!(node.role, Role::Status | Role::Alert))
+        .filter(|node| node.label.contains(copy::COUNTING))
+        .map(|node| node.id)
+        .collect();
+    assert_eq!(live, Vec::<String>::new());
+    held.release();
+    ui.settle();
+    let count = ui.node("issues-count");
+    assert_eq!(count.role, Role::Status);
+    assert!(count.label.starts_with("about "), "{}", count.label);
+    assert!(!ui.has("issues-count-text"));
+    assert_eq!(count.description, None);
+}
+
+#[gpui::test]
+fn the_count_reads_filtering_while_a_filter_search_is_out(cx: &mut TestAppContext) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+    let held = fake.hold(Call::SearchToDo);
+
+    ui.type_into(FILTER, "export");
+
+    assert_region(&mut ui, "issues-count", Role::Status, copy::FILTERING);
+    held.release();
+    ui.settle();
+    assert_ne!(ui.label("issues-count"), copy::FILTERING);
+}
+
+#[gpui::test]
+fn a_failed_count_reads_count_unavailable(cx: &mut TestAppContext) {
+    let fake = faulted(TodoFault::CountFails {
+        project: LARGE.to_owned(),
+    });
+    let mut ui = opened(cx, &fake);
+
+    assert_region(
+        &mut ui,
+        "issues-count",
+        Role::Status,
+        copy::COUNT_UNAVAILABLE,
+    );
+}
+
+#[gpui::test]
+fn the_count_tooltip_says_the_count_is_approximate_for_the_to_do_search(cx: &mut TestAppContext) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+
+    ui.tab_to("issues-count");
+
+    assert_eq!(
+        ui.label("issues-count-jql-note"),
+        copy::JIRA_COUNT_APPROXIMATE
+    );
+    assert!(
+        ui.label("issues-count-jql")
+            .contains("statusCategory = \"To Do\"")
+    );
+}
+
+#[gpui::test]
+fn a_text_no_to_do_issue_holds_shows_no_match_in_the_group_and_clear_restores_it(
+    cx: &mut TestAppContext,
+) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+
+    ui.type_into(FILTER, "gateway");
+
+    assert_region(&mut ui, "todo-no-match-line", Role::Heading, copy::NO_MATCH);
+    assert_eq!(to_do_rows(&mut ui), 0);
+    assert_eq!(ui.loaded_rows().len(), 2);
+    ui.tab_to("todo-no-match-clear");
+    ui.activate("enter");
+
+    assert!(!ui.has("todo-no-match"));
+    assert_eq!(ui.filter_text_in_snapshot(), "");
+}

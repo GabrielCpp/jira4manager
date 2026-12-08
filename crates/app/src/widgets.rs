@@ -354,7 +354,7 @@ impl Btn {
     #[must_use]
     pub fn tooltip(mut self, text: &str) -> Self {
         self.tooltip = Some(SharedString::from(text.to_owned()));
-        a11y::update(&self.id, |node| node.tooltip = Some(text.to_owned()));
+        a11y::update(&self.id, |node| node.description = Some(text.to_owned()));
         self
     }
 
@@ -1186,11 +1186,15 @@ pub fn avatar(id: &str, name: Option<&str>, empty: &str, cx: &App) -> Stateful<D
 
 #[must_use]
 pub fn tip(id: &str, element: Stateful<Div>, text: &str) -> Stateful<Div> {
-    a11y::update(id, |node| node.tooltip = Some(text.to_owned()));
     let shown = SharedString::from(text.to_owned());
-    element
-        .aria_description(shown.clone())
+    described(id, element, text)
         .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
+}
+
+#[must_use]
+pub fn described(id: &str, element: Stateful<Div>, text: &str) -> Stateful<Div> {
+    a11y::update(id, |node| node.description = Some(text.to_owned()));
+    element.aria_description(SharedString::from(text.to_owned()))
 }
 
 pub fn list_moves(
@@ -1317,6 +1321,37 @@ mod tests {
         );
 
         assert_eq!(written, [Some(true), Some(false)]);
+    }
+
+    struct Described(Arc<Mutex<Option<String>>>);
+
+    impl Render for Described {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let written = self.0.clone();
+            canvas(
+                move |_, _, _| {
+                    let mut element = div();
+                    let mut drawn =
+                        described("count", region("count", "", Role::Status), "Counting…");
+                    std::mem::swap(element.interactivity(), drawn.interactivity());
+                    let mut node = accesskit::Node::new(Role::Status);
+                    element.write_a11y_info(&mut node);
+                    *written.lock().unwrap() = node.description().map(str::to_owned);
+                },
+                |_, (), _, _| {},
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_described_element_gives_assistive_technology_its_description(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let written = Arc::new(Mutex::new(None));
+        let shared = written.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Described(shared));
+        cx.update(|window, app| window.draw(app).clear(app));
+
+        assert_eq!(written.lock().unwrap().as_deref(), Some("Counting…"));
     }
 
     #[gpui::test]

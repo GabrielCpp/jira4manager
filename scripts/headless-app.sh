@@ -170,7 +170,8 @@ sleep 3
 export DISPLAY=:99
 shot 01-sign-in
 
-timeout 20 "${xdo[@]}" mousemove 590 84 click 1
+shows site
+click_id site
 timeout 20 "${xdo[@]}" type --delay 20 "http://127.0.0.1:18788"
 timeout 20 "${xdo[@]}" key Tab
 timeout 20 "${xdo[@]}" type --delay 20 "ana.ruiz@acme-labs.test"
@@ -805,6 +806,108 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
     echo "the fake still holds a parent on CASE-14: $removed" >&2
     exit 1
   fi
+fi
+
+large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1500 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2"
+cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
+pids+=("$!")
+for _ in $(seq 1 100); do
+  if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18789' 2>/dev/null; then
+    break
+  fi
+  sleep 0.3
+done
+
+scroll_rows_down() {
+  if [ "${xdo[0]}" = "xdotool" ]; then
+    timeout 120 xdotool mousemove 700 500 click --repeat "$1" --delay 2 5
+  else
+    timeout 120 "${xdo[@]}" mousemove 700 500 scroll down "$1"
+  fi
+}
+
+scroll_until() {
+  for _ in $(seq 1 12); do
+    scroll_rows_down 300
+    sleep 1
+    if timeout 15 python3 -I "$root/scripts/atspi_ids.py" "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  echo "scrolling never showed $*" >&2
+  exit 1
+}
+
+refill() {
+  timeout 20 "${xdo[@]}" key ctrl+a
+  timeout 20 "${xdo[@]}" type --delay 20 "$1"
+}
+
+filter_by() {
+  timeout 20 "${xdo[@]}" key Escape
+  timeout 20 "${xdo[@]}" key slash
+  refill "$1"
+}
+
+timeout 20 "${xdo[@]}" key Escape
+click_id sign-out
+shows site
+click_id site
+refill "http://127.0.0.1:18789"
+timeout 20 "${xdo[@]}" key Tab
+refill "ana.ruiz@acme-labs.test"
+timeout 20 "${xdo[@]}" key Tab
+refill "fake-jira-token"
+timeout 20 "${xdo[@]}" key Return
+shows project-LARGE
+click_id project-LARGE
+sleep 18
+scroll_until todo-load-more
+sleep 1
+shot 20a-todo-cut-off-load-more
+
+click_id todo-load-more
+sleep 0.5
+shot 20b-todo-loading-more
+
+sleep 4
+scroll_until todo-page-retry
+sleep 1
+shot 20c-todo-page-failed
+
+filter_by "export"
+sleep 0.5
+shot 20d-todo-filtering
+sleep 3
+
+filter_by "gateway"
+sleep 3
+shows todo-no-match
+shot 20g-todo-no-match
+filter_by ""
+timeout 20 "${xdo[@]}" key BackSpace
+timeout 20 "${xdo[@]}" key Escape
+
+click_id project-LARGE2
+sleep 4
+count_text="$(shows --name issues-count)" || exit 1
+if [ "$count_text" != "Count unavailable" ]; then
+  echo "the LARGE2 count reads: $count_text" >&2
+  exit 1
+fi
+shot 20f-todo-count-unavailable
+
+filter_by "export"
+shows issues-throttle issues-throttle-stop
+sleep 1
+shot 20e-todo-throttled-stop
+shows --steady issues-throttle
+click_id issues-throttle-stop
+shows --gone issues-throttle
+
+if grep -q "fake-jira does not serve" "$out/fake-large.err"; then
+  echo "the large fake-jira reported an unserved route" >&2
+  exit 1
 fi
 
 if grep -q "fake-jira does not serve" "$out/fake.err"; then

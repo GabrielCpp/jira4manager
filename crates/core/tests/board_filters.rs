@@ -168,7 +168,7 @@ fn open_list(harness: &CoreHarness, pill: Pill) -> PillList {
 fn values_of(list: &PillList) -> Vec<(&str, usize)> {
     list.values
         .iter()
-        .map(|value| (value.text.as_str(), value.count))
+        .map(|value| (value.text.as_str(), value.count.unwrap()))
         .collect()
 }
 

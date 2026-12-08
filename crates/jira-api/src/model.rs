@@ -283,6 +283,11 @@ impl SearchPage {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct CountAnswer {
+    pub count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DetailFields {
     #[serde(default)]

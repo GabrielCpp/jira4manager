@@ -11,8 +11,8 @@ use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
-    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS, Scope,
-    SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
+    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, ListScope, MEMBERSHIP_FIELDS, PortScope,
+    ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -25,11 +25,12 @@ use crate::app_model::{
 };
 use crate::config::DebugOverrides;
 use crate::copy::NO_ANSWER_TIME;
+use crate::jql::ListQuery;
 use crate::ports::{
     Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
     SaveFailure,
 };
-use crate::snapshot::{CoreEvent, Intent, SectionKey, Snapshot};
+use crate::snapshot::{CoreEvent, Intent, ListId, SectionKey, Snapshot};
 use crate::state::attach::Gather;
 use crate::state::backlog::{
     BacklogLists, BacklogResult, KanbanRows, Section, SectionRows, SprintHead, section_heads,
@@ -45,6 +46,7 @@ use crate::state::filters::{
 };
 use crate::state::groups::StatusBook;
 use crate::state::issues::{Appended, IssueList, PageSink};
+use crate::state::paged_list::PageAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
 
@@ -164,6 +166,7 @@ struct Executor {
     ports: Ports,
     api: Mutex<Option<Arc<dyn JiraApi>>>,
     paging: Mutex<Option<tokio::task::AbortHandle>>,
+    lists: Mutex<HashMap<ListId, tokio::task::AbortHandle>>,
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     commenting: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
@@ -226,6 +229,7 @@ impl Core {
             ports,
             api: Mutex::new(None),
             paging: Mutex::new(None),
+            lists: Mutex::new(HashMap::new()),
             reading: Mutex::new(None),
             commenting: Mutex::new(None),
             session: Mutex::new(Vec::new()),
@@ -285,11 +289,20 @@ fn keychain_task(
 impl Executor {
     fn dispatch(self: &Arc<Self>, cmd: Cmd) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. } | Cmd::LoadPage { .. });
+        let list = match &cmd {
+            Cmd::ListPage { list, .. } => Some(*list),
+            _ => None,
+        };
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
         let commenting = matches!(cmd, Cmd::ReadComments { .. });
         match cmd {
             Cmd::StopIssues => {
                 self.stop_paging();
+                self.stop_lists();
+                return;
+            }
+            Cmd::StopList { list } => {
+                self.stop_list(list);
                 return;
             }
             Cmd::StopRead => {
@@ -322,6 +335,16 @@ impl Executor {
             let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
             session.retain(|held| !held.is_finished());
             session.push(handle.abort_handle());
+        }
+        if let Some(list) = list {
+            let previous = self
+                .lists
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(list, handle.abort_handle());
+            if let Some(previous) = previous {
+                previous.abort();
+            }
         }
         if pages {
             let previous = self
@@ -358,6 +381,7 @@ impl Executor {
             task.abort();
         }
         self.stop_paging();
+        self.stop_lists();
         self.stop_reading();
         *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(OnceCell::new());
         *self.api.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -371,6 +395,24 @@ impl Executor {
             .take();
         if let Some(held) = held {
             held.abort();
+        }
+    }
+
+    fn stop_list(&self, list: ListId) {
+        let held = self
+            .lists
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&list);
+        if let Some(held) = held {
+            held.abort();
+        }
+    }
+
+    fn stop_lists(&self) {
+        let held = std::mem::take(&mut *self.lists.lock().unwrap_or_else(PoisonError::into_inner));
+        for task in held.into_values() {
+            task.abort();
         }
     }
 
@@ -462,7 +504,8 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::StopIssues | Cmd::StopRead | Cmd::EndSession => {}
+            cmd @ (Cmd::ListPage { .. } | Cmd::ListCount { .. }) => self.execute_list(cmd).await,
+            Cmd::StopList { .. } | Cmd::StopIssues | Cmd::StopRead | Cmd::EndSession => {}
             Cmd::StartTimer {
                 generation,
                 duration,
@@ -838,7 +881,7 @@ impl Executor {
                 type_ids,
                 taken,
             } => {
-                let query = IssueQuery::new(&project, &type_ids, Scope::DoneEpicRows);
+                let query = IssueQuery::new(&project, &type_ids, PortScope::DoneEpicRows);
                 let result = self.gathered(&query, taken).await;
                 self.send(Msg::DoneEpicsLoaded {
                     epoch,
@@ -855,7 +898,7 @@ impl Executor {
                 serial,
                 keys,
             } => {
-                let query = IssueQuery::under(&project, &keys, Scope::Progress);
+                let query = IssueQuery::under(&project, &keys, PortScope::Progress);
                 let result = self.gathered(&query, 0).await;
                 self.send(Msg::ProgressCounted {
                     epoch,
@@ -872,7 +915,7 @@ impl Executor {
                 generation,
             } => {
                 let parents = std::slice::from_ref(&key);
-                let query = IssueQuery::under(&project, parents, Scope::Children);
+                let query = IssueQuery::under(&project, parents, PortScope::Children);
                 let result = self.gathered(&query, 0).await;
                 self.send(Msg::ChildrenLoaded {
                     epoch,
@@ -1543,7 +1586,7 @@ impl Executor {
                 },
             });
         }
-        let query = IssueQuery::new(project, &standard_ids, Scope::Open);
+        let query = crate::jql::issues_search(project, &standard_ids, ListScope::Open);
         let (epics, page) = futures::try_join!(
             self.read_epics(&api, project, epic_types.as_deref().unwrap_or_default()),
             self.search_with_wait(&api, &query, None),
@@ -1567,7 +1610,7 @@ impl Executor {
         if epic_types.is_empty() {
             return Ok(epics);
         }
-        let query = IssueQuery::new(project, epic_types, Scope::Epics);
+        let query = IssueQuery::new(project, epic_types, PortScope::Epics);
         for epic in self.search_all(api, &query, Backoff::AsAsked).await? {
             epics.insert(epic.key, epic.fields.summary);
         }
@@ -1662,7 +1705,7 @@ impl Executor {
         if type_ids.is_empty() {
             return Ok(EpicsOpened::NoType);
         }
-        let query = IssueQuery::new(project, &type_ids, Scope::OpenEpicRows);
+        let query = IssueQuery::new(project, &type_ids, PortScope::OpenEpicRows);
         let gathered = self
             .gather_search(&api, &query, 0, Backoff::AsAsked)
             .await?;
@@ -1701,7 +1744,7 @@ impl Executor {
             ids_of(&standard_types(&creatable, levels.as_deref()))
         };
         if !type_ids.is_empty() {
-            let query = IssueQuery::new(project, &type_ids, Scope::Candidates);
+            let query = IssueQuery::new(project, &type_ids, PortScope::Candidates);
             let mut token: Option<String> = None;
             loop {
                 let page = self
@@ -1829,7 +1872,7 @@ impl Executor {
         if types.is_empty() {
             return Ok(Vec::new());
         }
-        let query = IssueQuery::new(project, &types, Scope::OpenEpics);
+        let query = IssueQuery::new(project, &types, PortScope::OpenEpics);
         self.search_all(api, &query, Backoff::Growing).await
     }
 
@@ -1895,7 +1938,101 @@ impl Executor {
         Ok(sprints)
     }
 
-    async fn with_wait<T, F, Fut>(&self, backoff: Backoff, mut op: F) -> Result<T, JiraError>
+    async fn execute_list(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::ListPage {
+                epoch,
+                project,
+                list,
+                generation,
+                asked,
+                query,
+                token,
+                reports_throttle,
+            } => {
+                let throttled = |seconds: u64| {
+                    if reports_throttle && seconds > 0 {
+                        self.send(Msg::ListThrottled {
+                            epoch,
+                            project: project.clone(),
+                            list,
+                            generation,
+                            seconds,
+                        });
+                    }
+                };
+                let result = self.list_page(&query, token.as_deref(), throttled).await;
+                self.send(Msg::ListPage {
+                    epoch,
+                    project,
+                    list,
+                    generation,
+                    asked,
+                    token,
+                    result,
+                });
+            }
+            Cmd::ListCount {
+                epoch,
+                project,
+                list,
+                generation,
+                query,
+            } => {
+                let result = self.list_count(&query).await;
+                self.send(Msg::ListCount {
+                    epoch,
+                    project,
+                    list,
+                    generation,
+                    result,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    async fn list_page(
+        &self,
+        query: &ListQuery,
+        token: Option<&str>,
+        on_wait: impl Fn(u64),
+    ) -> PageAnswer {
+        let api = self.api()?;
+        let jql = query.jql();
+        let page = self
+            .with_wait_reporting(
+                Backoff::AsAsked,
+                || api.search_jql(&jql, &ROW_FIELDS, token),
+                on_wait,
+            )
+            .await?;
+        let (mut rows, next) = token_page(page);
+        standard_only(&query.type_ids, &mut rows);
+        Ok((rows, next))
+    }
+
+    async fn list_count(&self, query: &ListQuery) -> Result<u64, JiraError> {
+        let api = self.api()?;
+        let jql = query.count_jql();
+        self.with_wait(Backoff::AsAsked, || api.count_issues(&jql))
+            .await
+    }
+
+    async fn with_wait<T, F, Fut>(&self, backoff: Backoff, op: F) -> Result<T, JiraError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<T, JiraError>> + Send,
+    {
+        self.with_wait_reporting(backoff, op, |_| {}).await
+    }
+
+    async fn with_wait_reporting<T, F, Fut>(
+        &self,
+        backoff: Backoff,
+        mut op: F,
+        on_wait: impl Fn(u64),
+    ) -> Result<T, JiraError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, JiraError>> + Send,
@@ -1907,6 +2044,7 @@ impl Executor {
                     retry_after: Some(seconds),
                     ..
                 }) if attempt < WAIT_ATTEMPTS => {
+                    on_wait(seconds);
                     self.ports.clock.sleep(backoff.wait(attempt, seconds)).await;
                     attempt += 1;
                 }
@@ -1959,10 +2097,16 @@ fn issues_page_of(page: SearchPage, query: &IssueQuery) -> IssuesPage {
 
 fn searched_page(page: SearchPage, query: &IssueQuery) -> (Vec<IssueRow>, Option<String>) {
     let (mut rows, next) = token_page(page);
-    if query.type_ids.is_empty() && matches!(query.scope, Scope::Open | Scope::DoneRecent) {
-        rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
+    if matches!(query.scope, Scope::Open | Scope::DoneRecent) {
+        standard_only(&query.type_ids, &mut rows);
     }
     (rows, next)
+}
+
+fn standard_only(type_ids: &[String], rows: &mut Vec<IssueRow>) {
+    if type_ids.is_empty() {
+        rows.retain(|row| row.fields.issuetype.as_ref().is_none_or(is_standard));
+    }
 }
 
 fn token_page(mut page: SearchPage) -> (Vec<IssueRow>, Option<String>) {

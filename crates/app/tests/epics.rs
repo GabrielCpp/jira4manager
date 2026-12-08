@@ -61,7 +61,7 @@ fn a_row_shows_the_epics_fields(cx: &mut TestAppContext) {
     );
     assert_eq!(ui.label(&format!("{id}-progress-text")), "1 of 3");
     assert_eq!(
-        ui.node(&format!("{id}-assignee")).tooltip.as_deref(),
+        ui.node(&format!("{id}-assignee")).description.as_deref(),
         Some("Ana Ruiz")
     );
     assert_ne!(ui.label(&format!("{id}-age")), "");

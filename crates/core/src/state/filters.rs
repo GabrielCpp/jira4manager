@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueRow, IssueType, ParentType};
 
-use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey, quote};
+use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
 use crate::copy;
 use crate::snapshot::TypeChip;
 
@@ -10,11 +10,6 @@ pub const EPIC_LEVEL: i32 = 1;
 pub const EPIC_PARENT: ParentType = ParentType {
     hierarchy_level: Some(EPIC_LEVEL),
 };
-const ORDER: &str = "ORDER BY priority DESC, updated DESC";
-const BOARD_ORDER: &str = "ORDER BY Rank ASC";
-const DONE_OFF: &str = "statusCategory != Done";
-const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
     pub type_id: Option<String>,
@@ -54,19 +49,6 @@ pub fn type_chips<'a>(
         selected: chosen == Some(kind.id.as_str()),
     });
     std::iter::once(all).chain(typed).collect()
-}
-
-fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
-    let mut clauses = vec![match type_name {
-        None => "issuetype in standardIssueTypes()".to_string(),
-        Some(name) => format!("issuetype = {}", quote(name)),
-    }];
-    clauses.extend(values.jql_clauses());
-    let trimmed = text.trim();
-    if !trimmed.is_empty() {
-        clauses.push(format!("text ~ {}", quote(trimmed)));
-    }
-    clauses
 }
 
 #[must_use]
@@ -182,6 +164,17 @@ impl Filters {
     }
 
     #[must_use]
+    pub fn lists_by_values(&self, row: &IssueRow) -> bool {
+        self.pinned.contains(&row.key) || self.values.passes_except(row, None)
+    }
+
+    fn matches_type(&self, row: &IssueRow) -> bool {
+        self.type_id.as_ref().is_none_or(|id| {
+            row.fields.issuetype.as_ref().map(|kind| kind.id.as_str()) == Some(id.as_str())
+        })
+    }
+
+    #[must_use]
     pub fn selection(&self) -> Selection {
         Selection {
             type_id: self.type_id.clone(),
@@ -197,50 +190,16 @@ impl Filters {
         needle: Option<&str>,
         except: Option<Pill>,
     ) -> bool {
-        if let Some(id) = &self.type_id {
-            let own = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
-            if own != Some(id.as_str()) {
-                return false;
-            }
-        }
-        if !self.values.passes_except(row, except) {
-            return false;
-        }
-        match needle {
-            Some(needle) => {
-                contains_needle(&row.key, needle) || contains_needle(&row.fields.summary, needle)
-            }
-            None => true,
-        }
+        self.matches_type(row)
+            && self.values.passes_except(row, except)
+            && matches_text(row, needle)
     }
+}
 
-    #[must_use]
-    pub fn jql(
-        project: &str,
-        type_name: Option<&str>,
-        values: &ValueFilters,
-        text: &str,
-        show_done: bool,
-    ) -> String {
-        let mut clauses = vec![format!("project = {project}")];
-        clauses.extend(narrowing_clauses(type_name, values, text));
-        clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
-        format!("{} {ORDER}", clauses.join(" AND "))
-    }
-
-    #[must_use]
-    pub fn board_jql(
-        project: &str,
-        scope: Option<&str>,
-        type_name: Option<&str>,
-        values: &ValueFilters,
-        text: &str,
-    ) -> String {
-        let mut clauses = vec![format!("project = {project}")];
-        clauses.extend(scope.map(str::to_owned));
-        clauses.extend(narrowing_clauses(type_name, values, text));
-        format!("{} {BOARD_ORDER}", clauses.join(" AND "))
-    }
+pub(crate) fn matches_text(row: &IssueRow, needle: Option<&str>) -> bool {
+    needle.is_none_or(|needle| {
+        contains_needle(&row.key, needle) || contains_needle(&row.fields.summary, needle)
+    })
 }
 
 #[cfg(test)]
@@ -423,99 +382,6 @@ mod tests {
         assert!(filters.values.search_revision > search_revision);
     }
 
-    fn done_clause(on: bool) -> &'static str {
-        if on { DONE_ON } else { DONE_OFF }
-    }
-
-    #[test]
-    fn the_echo_matches_the_storys_examples() {
-        let tail = " ORDER BY priority DESC, updated DESC";
-        let cases = [
-            (
-                None,
-                "",
-                false,
-                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
-            ),
-            (
-                Some("Bug"),
-                "",
-                false,
-                "project = CASE AND issuetype = \"Bug\" AND statusCategory != Done",
-            ),
-            (
-                Some("Bug"),
-                "login",
-                false,
-                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND statusCategory != Done",
-            ),
-            (
-                None,
-                "  login  ",
-                false,
-                "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"login\" AND statusCategory != Done",
-            ),
-            (
-                None,
-                "   ",
-                false,
-                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
-            ),
-            (
-                None,
-                "",
-                true,
-                "project = CASE AND issuetype in standardIssueTypes() AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
-            ),
-            (
-                Some("Bug"),
-                "login",
-                true,
-                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
-            ),
-            (
-                Some("Service Request"),
-                "say \"hi\"",
-                false,
-                "project = CASE AND issuetype = \"Service Request\" AND text ~ \"say \\\"hi\\\"\" AND statusCategory != Done",
-            ),
-        ];
-
-        for (name, text, show_done, head) in cases {
-            assert_eq!(
-                Filters::jql("CASE", name, &ValueFilters::default(), text, show_done),
-                format!("{head}{tail}")
-            );
-            assert!(head.contains(done_clause(show_done)));
-        }
-    }
-
-    #[test]
-    fn a_board_echo_orders_the_scope_before_the_narrowing_and_ends_by_rank() {
-        let mut values = ValueFilters::default();
-        values.tick_label("intake");
-        let scope = "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
-
-        assert_eq!(
-            Filters::board_jql("CASE", Some(scope), Some("Bug"), &values, ""),
-            "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = \"Bug\" AND labels in (\"intake\") ORDER BY Rank ASC"
-        );
-        assert_eq!(
-            Filters::board_jql(
-                "CASE1",
-                Some("status in (\"Backlog\")"),
-                None,
-                &ValueFilters::default(),
-                " say \"hi\" "
-            ),
-            "project = CASE1 AND status in (\"Backlog\") AND issuetype in standardIssueTypes() AND text ~ \"say \\\"hi\\\"\" ORDER BY Rank ASC"
-        );
-        assert_eq!(
-            Filters::board_jql("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
-            "project = CASE1 AND issuetype = \"Bug\" ORDER BY Rank ASC"
-        );
-    }
-
     #[test]
     fn the_chips_lead_with_all_types_and_select_the_chosen_one() {
         let offered = [named("1", "bug", Some(0)), named("2", "Story", Some(0))];
@@ -547,55 +413,6 @@ mod tests {
 
         assert!(filters.active());
         assert_eq!(shown(&filters, &rows), ["CASE-1"]);
-    }
-
-    #[test]
-    fn the_value_clauses_follow_the_type_and_come_before_the_text() {
-        let mut values = ValueFilters::default();
-        values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
-        values.set_mode(crate::state::value_filters::LabelMode::All);
-        values.tick_label("ui");
-        values.tick_label("urgent");
-
-        assert_eq!(
-            Filters::jql("CASE", Some("Bug"), &values, "x", false),
-            "project = CASE AND issuetype = \"Bug\" AND labels = \"ui\" AND labels = \"urgent\" AND status in (\"In Progress\") AND text ~ \"x\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-        );
-    }
-
-    #[test]
-    fn the_echo_writes_each_backslash_twice_before_escaping_quotes() {
-        assert_eq!(
-            Filters::jql("CASE", None, &ValueFilters::default(), "a\\b", false),
-            "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-        );
-    }
-
-    #[test]
-    fn a_type_name_with_a_quote_or_a_backslash_is_escaped_like_the_text() {
-        assert_eq!(
-            Filters::jql(
-                "CASE",
-                Some("Odd \"one\" a\\b"),
-                &ValueFilters::default(),
-                "",
-                false
-            ),
-            "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-        );
-    }
-
-    #[test]
-    fn a_type_name_with_a_jql_reserved_character_is_quoted() {
-        for name in ["Bug/Fix", "Sub,task", "Q&A", "Idea (new)", "Bug"] {
-            assert_eq!(
-                Filters::jql("CASE", Some(name), &ValueFilters::default(), "", false),
-                format!(
-                    "project = CASE AND issuetype = \"{name}\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-                ),
-                "{name}"
-            );
-        }
     }
 
     fn named(id: &str, name: &str, level: Option<i32>) -> IssueType {

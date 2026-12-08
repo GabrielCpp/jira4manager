@@ -57,7 +57,7 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
         [
             "In Progress, 2 issues, expanded",
             "In Review, 1 issue, expanded",
-            "To Do, 4 issues, expanded"
+            "To do, 4 issues, expanded"
         ]
     );
     assert_eq!(
@@ -88,6 +88,7 @@ fn issues_cap_notice_shows_at_a_thousand_rows_and_no_first_100_line_ever(cx: &mu
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
     assert_eq!(ui.loaded_rows().len(), 1000);
+    ui.scroll_to_end();
     assert_eq!(ui.label("issues-cap"), copy::CAP_NOTICE);
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issues-loading"));
@@ -395,13 +396,13 @@ fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestApp
     assert_eq!(ui.rows().len(), 7);
     assert!(!ui.has("issues-error"));
     let held = fake.hold(Call::Search);
-    fake.answer_next_search(&["CASE-1", "CASE-2", "CASE-3", "CASE-4"], Some(true), None);
+    fake.answer_next_search(&["CASE-2", "CASE-4"], Some(true), None);
     ui.click("issues-retry");
     assert!(!ui.has("issues-banner"));
     assert_eq!(ui.rows().len(), 7);
     held.release();
     ui.settle();
-    assert_eq!(ui.rows().len(), 4);
+    assert_eq!(ui.rows_outside("group-to-do-to-do"), ["CASE-2", "CASE-4"]);
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-banner"));
 }

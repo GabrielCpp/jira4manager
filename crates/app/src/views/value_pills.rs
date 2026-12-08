@@ -208,7 +208,7 @@ fn value_row(
 ) -> AnyElement {
     let id = value_id(bar, pill, &value.token);
     let text = format!("{} {}", tick_glyph(value.ticked), value.text);
-    let zero = value.count == 0;
+    let zero = value.count == Some(0);
     let option = select_option(&id, &value.label)
         .role(Role::CheckBox)
         .text(&text)
@@ -222,19 +222,19 @@ fn value_row(
                 token: value.token.clone(),
             },
         ));
-    let mut count = note(
-        &format!("{id}-count"),
-        Role::Label,
-        &value.count.to_string(),
-    )
-    .px_2()
-    .text_xs();
-    if zero {
-        count = count.text_color(quiet_text(highlighted, cx));
-    }
+    let count = value.count.map(|count| {
+        let shown = note(&format!("{id}-count"), Role::Label, &count.to_string())
+            .px_2()
+            .text_xs();
+        if zero {
+            shown.text_color(quiet_text(highlighted, cx))
+        } else {
+            shown
+        }
+    });
     highlight_frame(h_flex().items_center().justify_between(), highlighted, cx)
         .child(gpui::div().flex_1().child(option))
-        .child(count)
+        .children(count)
         .into_any_element()
 }
 

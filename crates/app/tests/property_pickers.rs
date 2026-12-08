@@ -390,7 +390,7 @@ fn a_required_multi_value_field_keeps_its_last_value_ticked_and_sends_nothing(
 fn assert_empty_person(ui: &mut Ui<'_>, field: &str, text: &str) {
     let avatar = ui.node(&format!("prop-{field}-avatar"));
     assert_eq!(avatar.label, text, "{field}");
-    assert_eq!(avatar.tooltip, None, "{field}");
+    assert_eq!(avatar.description, None, "{field}");
 }
 
 #[gpui::test]
@@ -411,7 +411,7 @@ fn a_cleared_value_shows_empty_at_once_is_sent_as_null_and_stays_empty_once_conf
     );
     let mut ui = opened_issue(cx, &fake, KEY);
     assert_eq!(
-        ui.node("prop-assignee-avatar").tooltip.as_deref(),
+        ui.node("prop-assignee-avatar").description.as_deref(),
         Some("Omar Haddad")
     );
     let cases = [
@@ -474,7 +474,7 @@ fn a_refused_clear_brings_the_person_back_in_the_pane_and_the_row(cx: &mut TestA
     assert_eq!(shown(&mut ui, "assignee"), "Assignee: Omar Haddad");
     for avatar in ["prop-assignee-avatar", "issue-CASE-2-assignee"] {
         let node = ui.node(avatar);
-        assert_eq!(node.tooltip.as_deref(), Some("Omar Haddad"), "{avatar}");
+        assert_eq!(node.description.as_deref(), Some("Omar Haddad"), "{avatar}");
         assert_eq!(node.label, "O", "{avatar}");
     }
     assert_eq!(ui.edit_bodies(), [json!({"fields": {"assignee": null}})]);
@@ -498,7 +498,7 @@ fn assert_epic_chips(ui: &mut Ui<'_>, epic: &str) {
     );
     let row = ui.node("issue-CASE-2-epic");
     assert_eq!(row.label, copy::open_epic_label(epic));
-    assert_eq!(row.tooltip, Some(format!("{epic} Audit trail")));
+    assert_eq!(row.description, Some(format!("{epic} Audit trail")));
 }
 
 fn assert_no_epic_chips(ui: &mut Ui<'_>) {

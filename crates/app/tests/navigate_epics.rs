@@ -117,7 +117,7 @@ fn a_row_chip_is_a_button_and_a_row_in_no_epic_has_none(cx: &mut TestAppContext)
 
     assert_eq!(node.role, Role::Button);
     assert_eq!(node.label, copy::open_epic_label(&epic));
-    assert_eq!(node.tooltip, Some(format!("{epic} Intake form v3")));
+    assert_eq!(node.description, Some(format!("{epic} Intake form v3")));
     none(
         open.ui
             .find(&format!("issue-{}-epic", open.keys.case.no_epic)),
@@ -247,7 +247,7 @@ fn the_header_chip_follows_the_header_and_opens_the_epic(cx: &mut TestAppContext
     let node = open.ui.node("pane-epic");
     assert_eq!(node.role, Role::Button);
     assert_eq!(node.label, copy::open_epic_label(&epic));
-    assert_eq!(node.tooltip, Some(format!("{epic} Intake form v3")));
+    assert_eq!(node.description, Some(format!("{epic} Intake form v3")));
     assert_eq!(open.ui.node("pane-header").role, Role::Heading);
     assert!(open.ui.label("pane-header").ends_with(&child));
     open.ui.assert_unique_ids();
@@ -275,7 +275,7 @@ fn a_long_epic_summary_is_cut_and_the_header_stays_one_line(cx: &mut TestAppCont
     let chip = format!("issue-{child}-epic");
     open.ui.click(&chip);
     open.ui.click(&format!("epic-child-{child}"));
-    let tooltip = open.ui.node("pane-epic").tooltip.unwrap();
+    let tooltip = open.ui.node("pane-epic").description.unwrap();
     assert_eq!(tooltip.chars().count(), epic.len() + 1 + LONG_CHIP);
 
     let mut cut = Vec::new();
@@ -423,7 +423,7 @@ fn above_860_close_shows_with_its_tip_and_no_back(cx: &mut TestAppContext) {
     ] {
         let node = open.ui.node(close);
         assert_eq!(node.role, Role::Button);
-        assert_eq!(node.tooltip.as_deref(), Some(strings::CLOSE_TIP));
+        assert_eq!(node.description.as_deref(), Some(strings::CLOSE_TIP));
         none(open.ui.find(back));
         some(open.ui.rows());
         open.ui.click(&next);
@@ -1025,7 +1025,7 @@ fn another_projects_epic_chip_is_a_label_with_its_tip(cx: &mut TestAppContext) {
         let node = open.ui.node(chip);
 
         assert_eq!(node.role, Role::Label, "{chip}");
-        assert_eq!(node.tooltip, Some(tooltip), "{chip}");
+        assert_eq!(node.description, Some(tooltip), "{chip}");
         assert!(node.focus.is_none() && node.handler.is_none(), "{chip}");
         open.ui.pointer_click_id(chip);
         none(open.ui.find("epic-pane"));

@@ -71,6 +71,37 @@ def name_of(wanted, seconds=20):
         time.sleep(0.5)
 
 
+def spoken(node):
+    try:
+        text = node.get_text_iface()
+        said = [node.get_role_name() or "", node.get_name() or ""]
+        if text is not None:
+            said.append(text.get_text(0, text.get_character_count()))
+        children = [node.get_child_at_index(at) for at in range(node.get_child_count())]
+    except GLib.Error:
+        return []
+    for child in children:
+        if child is not None:
+            said.extend(spoken(child))
+    return said
+
+
+def steady(wanted, gap=2.5, seconds=20):
+    reads = []
+    for _ in range(2):
+        if reads:
+            time.sleep(gap)
+        deadline = time.monotonic() + seconds
+        node = find(Atspi.get_desktop(0), wanted)
+        while node is None and time.monotonic() <= deadline:
+            time.sleep(0.5)
+            node = find(Atspi.get_desktop(0), wanted)
+        if node is None:
+            return None
+        reads.append(spoken(node))
+    return reads
+
+
 def gone(wanted, seconds=20):
     deadline = time.monotonic() + seconds
     while find(Atspi.get_desktop(0), wanted) is not None:
@@ -87,7 +118,18 @@ if __name__ == "__main__":
     parser.add_argument("--bounds")
     parser.add_argument("--gone")
     parser.add_argument("--name")
+    parser.add_argument("--steady")
     asked = parser.parse_args()
+    if asked.steady:
+        reads = steady(asked.steady)
+        if reads is None:
+            sys.exit("AT-SPI holds no " + asked.steady + " to read twice")
+        first, second = reads
+        print("first read:  " + repr(first))
+        print("second read: " + repr(second))
+        if first != second:
+            sys.exit("AT-SPI changed what " + asked.steady + " says between two reads")
+        sys.exit(0)
     if asked.gone:
         if not gone(asked.gone):
             sys.exit("AT-SPI still holds " + asked.gone)
@@ -105,7 +147,7 @@ if __name__ == "__main__":
         print(*centre)
         sys.exit(0)
     if not asked.ids:
-        parser.error("name an accessible_id, --bounds, --gone or --name")
+        parser.error("name an accessible_id, --bounds, --gone, --name or --steady")
     absent, buttons = region_ids_reach_atspi(asked.ids)
     if absent:
         sys.exit("AT-SPI holds no accessible_id " + ", ".join(absent))

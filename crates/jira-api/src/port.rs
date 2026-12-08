@@ -247,32 +247,89 @@ pub enum Scope {
     Candidates,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortScope {
+    Epics,
+    OpenEpics,
+    OpenEpicRows,
+    DoneEpicRows,
+    Progress,
+    Children,
+    Candidates,
+}
+
+impl From<PortScope> for Scope {
+    fn from(scope: PortScope) -> Self {
+        match scope {
+            PortScope::Epics => Self::Epics,
+            PortScope::OpenEpics => Self::OpenEpics,
+            PortScope::OpenEpicRows => Self::OpenEpicRows,
+            PortScope::DoneEpicRows => Self::DoneEpicRows,
+            PortScope::Progress => Self::Progress,
+            PortScope::Children => Self::Children,
+            PortScope::Candidates => Self::Candidates,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListScope {
+    Open,
+    DoneRecent,
+}
+
+impl From<ListScope> for Scope {
+    fn from(scope: ListScope) -> Self {
+        match scope {
+            ListScope::Open => Self::Open,
+            ListScope::DoneRecent => Self::DoneRecent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Text {
+    Port(PortScope),
+    Rendered(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueQuery {
     pub project_key: String,
     pub type_ids: Vec<String>,
     pub parents: Vec<String>,
     pub scope: Scope,
+    text: Text,
 }
 
 impl IssueQuery {
     #[must_use]
-    pub fn new(project_key: &str, type_ids: &[String], scope: Scope) -> Self {
+    pub fn new(project_key: &str, type_ids: &[String], scope: PortScope) -> Self {
         Self {
             project_key: project_key.to_owned(),
             type_ids: type_ids.to_vec(),
             parents: Vec::new(),
-            scope,
+            scope: scope.into(),
+            text: Text::Port(scope),
         }
     }
 
     #[must_use]
-    pub fn under(project_key: &str, parents: &[String], scope: Scope) -> Self {
+    pub fn rendered(project_key: &str, type_ids: &[String], scope: ListScope, jql: String) -> Self {
         Self {
             project_key: project_key.to_owned(),
-            type_ids: Vec::new(),
+            type_ids: type_ids.to_vec(),
+            parents: Vec::new(),
+            scope: scope.into(),
+            text: Text::Rendered(jql),
+        }
+    }
+
+    #[must_use]
+    pub fn under(project_key: &str, parents: &[String], scope: PortScope) -> Self {
+        Self {
             parents: parents.to_vec(),
-            scope,
+            ..Self::new(project_key, &[], scope)
         }
     }
 
@@ -294,25 +351,25 @@ impl IssueQuery {
                 self.type_ids.join(", ")
             )
         };
-        match self.scope {
-            Scope::Open => {
-                format!("{head} AND statusCategory != Done ORDER BY priority DESC, updated DESC")
-            }
-            Scope::DoneRecent => format!(
-                "{head} AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
-            ),
-            Scope::Epics => format!("{head} ORDER BY updated DESC"),
-            Scope::OpenEpics | Scope::Candidates => {
+        let scope = match &self.text {
+            Text::Rendered(jql) => return jql.clone(),
+            Text::Port(scope) => scope,
+        };
+        match scope {
+            PortScope::Epics => format!("{head} ORDER BY updated DESC"),
+            PortScope::OpenEpics | PortScope::Candidates => {
                 format!("{head} AND statusCategory != Done ORDER BY key ASC")
             }
-            Scope::OpenEpicRows => {
+            PortScope::OpenEpicRows => {
                 format!("{head} AND statusCategory != Done ORDER BY updated DESC")
             }
-            Scope::DoneEpicRows => {
+            PortScope::DoneEpicRows => {
                 format!("{head} AND statusCategory = Done ORDER BY updated DESC")
             }
-            Scope::Progress => format!("{head} AND {} ORDER BY updated DESC", self.parent_clause()),
-            Scope::Children => {
+            PortScope::Progress => {
+                format!("{head} AND {} ORDER BY updated DESC", self.parent_clause())
+            }
+            PortScope::Children => {
                 format!("{head} AND {} ORDER BY status ASC", self.parent_clause())
             }
         }
@@ -385,7 +442,17 @@ pub trait JiraApi: Send + Sync {
         &self,
         query: &IssueQuery,
         next_page_token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        self.search_jql(&query.jql(), query.fields(), next_page_token)
+            .await
+    }
+    async fn search_jql(
+        &self,
+        jql: &str,
+        fields: &[&str],
+        next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError>;
+    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError>;
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError>;
     async fn comments_page(&self, key: &str, start_at: u32) -> Result<CommentPage, JiraError>;
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;
@@ -404,24 +471,20 @@ pub trait JiraApi: Send + Sync {
 mod tests {
     use super::*;
 
-    fn query(scope: Scope) -> IssueQuery {
+    fn query(scope: PortScope) -> IssueQuery {
         IssueQuery::new("CASE", &["10100".to_owned(), "10101".to_owned()], scope)
     }
 
-    #[test]
-    fn the_open_search_asks_for_open_standard_issues_by_priority_then_change() {
-        assert_eq!(
-            query(Scope::Open).jql(),
-            "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-        );
+    fn listed(scope: ListScope) -> IssueQuery {
+        IssueQuery::rendered("CASE", &[], scope, "rendered by core".to_owned())
     }
 
     #[test]
-    fn the_done_search_is_the_open_one_over_the_last_thirty_days_of_done() {
-        assert_eq!(
-            query(Scope::DoneRecent).jql(),
-            "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
-        );
+    fn the_issues_searches_send_the_text_core_rendered_and_build_none_of_their_own() {
+        for scope in [ListScope::Open, ListScope::DoneRecent] {
+            assert_eq!(listed(scope).jql(), "rendered by core");
+            assert_eq!(listed(scope).scope, Scope::from(scope));
+        }
     }
 
     fn status_ids(statuses: &[&str]) -> Vec<String> {
@@ -586,15 +649,15 @@ mod tests {
     #[test]
     fn the_open_epics_search_leaves_out_done_and_orders_by_key() {
         assert_eq!(
-            query(Scope::OpenEpics).jql(),
+            query(PortScope::OpenEpics).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY key ASC"
         );
-        assert_eq!(query(Scope::OpenEpics).fields(), &EPIC_FIELDS);
+        assert_eq!(query(PortScope::OpenEpics).fields(), &EPIC_FIELDS);
     }
 
     #[test]
     fn the_candidate_search_asks_the_open_issues_of_the_types_by_key_with_their_parent() {
-        let candidates = query(Scope::Candidates);
+        let candidates = query(PortScope::Candidates);
 
         assert_eq!(
             candidates.jql(),
@@ -614,49 +677,38 @@ mod tests {
     }
 
     #[test]
-    fn a_search_with_no_type_id_leaves_out_the_type_clause() {
-        let none = IssueQuery::new("CASE", &[], Scope::Open);
-
-        assert_eq!(
-            none.jql(),
-            "project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC"
-        );
-        assert!(!none.jql().contains("standardIssueTypes"));
-    }
-
-    #[test]
     fn the_epic_search_has_no_category_clause_and_asks_for_the_chip_fields() {
-        let epics = query(Scope::Epics);
+        let epics = query(PortScope::Epics);
         assert_eq!(
             epics.jql(),
             "project = CASE AND issuetype in (10100, 10101) ORDER BY updated DESC"
         );
         assert_eq!(epics.fields(), ["summary", "status"]);
-        assert_eq!(query(Scope::Open).fields(), ROW_FIELDS);
-        assert_eq!(query(Scope::DoneRecent).fields(), ROW_FIELDS);
+        assert_eq!(listed(ListScope::Open).fields(), ROW_FIELDS);
+        assert_eq!(listed(ListScope::DoneRecent).fields(), ROW_FIELDS);
     }
 
     #[test]
     fn the_epics_view_searches_ask_open_and_done_apart_by_change() {
         assert_eq!(
-            query(Scope::OpenEpicRows).jql(),
+            query(PortScope::OpenEpicRows).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY updated DESC"
         );
         assert_eq!(
-            query(Scope::DoneEpicRows).jql(),
+            query(PortScope::DoneEpicRows).jql(),
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done ORDER BY updated DESC"
         );
-        assert_eq!(query(Scope::OpenEpicRows).fields(), &EPIC_ROW_FIELDS);
-        assert_eq!(query(Scope::DoneEpicRows).fields(), &EPIC_ROW_FIELDS);
+        assert_eq!(query(PortScope::OpenEpicRows).fields(), &EPIC_ROW_FIELDS);
+        assert_eq!(query(PortScope::DoneEpicRows).fields(), &EPIC_ROW_FIELDS);
     }
 
     #[test]
     fn a_progress_search_names_one_parent_with_equals_and_several_with_in() {
-        let one = IssueQuery::under("CASE", &["CASE-1".to_owned()], Scope::Progress);
+        let one = IssueQuery::under("CASE", &["CASE-1".to_owned()], PortScope::Progress);
         let two = IssueQuery::under(
             "CASE",
             &["CASE-1".to_owned(), "CASE-2".to_owned()],
-            Scope::Progress,
+            PortScope::Progress,
         );
 
         assert_eq!(
@@ -672,7 +724,7 @@ mod tests {
 
     #[test]
     fn a_children_search_orders_by_status_and_asks_for_the_row_fields() {
-        let children = IssueQuery::under("CASE", &["CASE-1".to_owned()], Scope::Children);
+        let children = IssueQuery::under("CASE", &["CASE-1".to_owned()], PortScope::Children);
 
         assert_eq!(
             children.jql(),

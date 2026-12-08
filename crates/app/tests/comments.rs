@@ -277,6 +277,7 @@ fn opening_a_pane_and_using_the_section_sends_no_write(cx: &mut TestAppContext) 
                 | Call::Transitions
                 | Call::IssueComments
                 | Call::Search
+                | Call::SearchToDo
                 | Call::Projects
                 | Call::Myself
                 | Call::CreatableTypes

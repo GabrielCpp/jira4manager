@@ -153,6 +153,24 @@ pub fn group_views(harness: &CoreHarness) -> Vec<GroupView> {
     }
 }
 
+pub fn todo_group(harness: &CoreHarness) -> GroupView {
+    group_views(harness)
+        .into_iter()
+        .find(|group| group.head.name == copy::TODO_GROUP)
+        .unwrap_or_else(|| panic!("expected the {} group", copy::TODO_GROUP))
+}
+
+pub fn other_row_keys(harness: &CoreHarness) -> Vec<String> {
+    let mut keys: Vec<String> = group_views(harness)
+        .into_iter()
+        .filter(|group| group.head.name != copy::TODO_GROUP)
+        .flat_map(|group| group.rows)
+        .map(|row| row.key)
+        .collect();
+    keys.sort();
+    keys
+}
+
 pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
     issues_view(harness).toolbar
 }

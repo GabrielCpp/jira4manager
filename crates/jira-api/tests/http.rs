@@ -8,13 +8,17 @@ use base64::engine::general_purpose::STANDARD;
 use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardColumn, BoardIssueQuery, CardList, Credentials,
     EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LabelPage,
-    LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, ROW_FIELDS, Scope, SectionList, SectionQuery,
+    LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, PortScope, ROW_FIELDS, SectionList, SectionQuery,
     Site, SprintStates, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use support::open_query;
+
+mod support;
 
 const TOKEN: &str = "tok-SECRET-9f3a";
 const EMAIL: &str = "ana.ruiz@acme-labs.test";
@@ -229,7 +233,7 @@ async fn creatable_types_without_a_total_stops_at_a_short_page() {
 async fn search_page_posts_the_open_issues_jql() {
     let server = MockServer::start().await;
     let expected = json!({
-        "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC",
         "maxResults": 100,
         "fields": ["summary", "status", "issuetype", "priority", "assignee", "parent", "labels", "updated"],
     });
@@ -242,12 +246,7 @@ async fn search_page_posts_the_open_issues_jql() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "CASE".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec!["10004".into(), "10005".into(), "10006".into()],
-    };
+    let query = open_query("CASE", &["10004", "10005", "10006"]);
 
     let page = client_for(&server).search_page(&query, None).await.unwrap();
 
@@ -277,12 +276,7 @@ async fn search_page_reads_the_parents_summary_and_status_category_when_jira_sen
         .respond_with(json_answer("issues/search-epic-parent.json"))
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "CASE".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec![],
-    };
+    let query = open_query("CASE", &[]);
 
     let page = client_for(&server).search_page(&query, None).await.unwrap();
 
@@ -314,12 +308,7 @@ async fn search_page_keeps_a_parent_without_fields_as_its_key_alone() {
         .respond_with(json_answer("issues/search-first-page.json"))
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "CASE".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec![],
-    };
+    let query = open_query("CASE", &[]);
 
     let page = client_for(&server).search_page(&query, None).await.unwrap();
 
@@ -336,12 +325,7 @@ async fn search_page_an_empty_last_page_does_not_continue() {
         .respond_with(json_answer("issues/search-empty.json"))
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "OPS".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec!["1".into()],
-    };
+    let query = open_query("OPS", &["1"]);
 
     let page = client_for(&server).search_page(&query, None).await.unwrap();
 
@@ -781,7 +765,7 @@ async fn the_candidate_search_posts_its_jql_fields_size_and_page_token() {
         .mount(&server)
         .await;
     let ids = ["10004", "10005", "10006"].map(str::to_owned);
-    let query = IssueQuery::new("CASE", &ids, Scope::Candidates);
+    let query = IssueQuery::new("CASE", &ids, PortScope::Candidates);
 
     let page = client_for(&server)
         .search_page(&query, Some("Ci0xMDAwMw=="))
@@ -1344,12 +1328,7 @@ async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
         .respond_with(rate_limited())
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "CASE".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec!["1".into()],
-    };
+    let query = open_query("CASE", &["1"]);
 
     let error = client_for(&server)
         .search_page(&query, Some("fake-page-1"))
@@ -1364,7 +1343,7 @@ async fn search_page_a_429_is_sent_once_and_returned_with_its_wait() {
 async fn search_page_sends_the_token_with_the_same_jql_size_and_fields() {
     let server = MockServer::start().await;
     let expected = json!({
-        "jql": "project = CASE AND issuetype in (1) AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        "jql": "project = CASE AND issuetype in (1) AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC",
         "maxResults": 100,
         "fields": ["summary", "status", "issuetype", "priority", "assignee", "parent", "labels", "updated"],
         "nextPageToken": "fake-page-7",
@@ -1376,12 +1355,7 @@ async fn search_page_sends_the_token_with_the_same_jql_size_and_fields() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = IssueQuery {
-        project_key: "CASE".into(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: vec!["1".into()],
-    };
+    let query = open_query("CASE", &["1"]);
 
     client_for(&server)
         .search_page(&query, Some("fake-page-7"))
@@ -1433,12 +1407,7 @@ async fn a_429_carries_its_wait_only_for_a_whole_number_of_seconds_up_to_30() {
             .respond_with(answer)
             .mount(&server)
             .await;
-        let query = IssueQuery {
-            project_key: "CASE".into(),
-            parents: vec![],
-            scope: Scope::Open,
-            type_ids: vec!["1".into()],
-        };
+        let query = open_query("CASE", &["1"]);
 
         let error = client_for(&server)
             .search_page(&query, None)
@@ -1613,7 +1582,7 @@ async fn search_page_asks_an_epic_scope_for_the_summary_and_status_only() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = IssueQuery::new("CASE", &["7".to_owned()], Scope::Epics);
+    let query = IssueQuery::new("CASE", &["7".to_owned()], PortScope::Epics);
 
     client_for(&server).search_page(&query, None).await.unwrap();
 }
@@ -2304,7 +2273,7 @@ async fn the_open_epics_search_posts_the_key_ordered_query_once() {
         .expect(1)
         .mount(&server)
         .await;
-    let query = IssueQuery::new("CASE", &["10100".to_owned()], Scope::OpenEpics);
+    let query = IssueQuery::new("CASE", &["10100".to_owned()], PortScope::OpenEpics);
 
     client_for(&server).search_page(&query, None).await.unwrap();
 }
@@ -2437,6 +2406,43 @@ async fn create_issue_is_never_retried_after_a_429() {
         .unwrap_err();
 
     assert_eq!(error, JiraError::rate_limited(Some(1)));
+}
+
+#[tokio::test]
+async fn count_issues_posts_the_jql_and_answers_the_approximate_count() {
+    let jql = "project = CASE AND statusCategory != Done";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/approximate-count"))
+        .and(header("authorization", basic().as_str()))
+        .and(body_json(json!({ "jql": jql })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "count": 153 })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let total = client_for(&server).count_issues(jql).await.unwrap();
+
+    assert_eq!(total, 153);
+}
+
+#[tokio::test(start_paused = true)]
+async fn count_issues_is_never_retried_after_a_429() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/approximate-count"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "20"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server)
+        .count_issues("project = CASE")
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, JiraError::rate_limited(Some(20)));
+    assert_eq!(count(&server).await, 1);
 }
 
 #[tokio::test]
@@ -2713,11 +2719,11 @@ async fn project_issue_types_maps_a_refusal_to_jiras_message() {
 
 #[tokio::test]
 async fn each_epics_view_search_posts_its_query_and_fields_and_passes_the_token() {
-    let epics = IssueQuery::new("CASE", &["10103".to_owned()], Scope::OpenEpicRows);
-    let done = IssueQuery::new("CASE", &["10103".to_owned()], Scope::DoneEpicRows);
+    let epics = IssueQuery::new("CASE", &["10103".to_owned()], PortScope::OpenEpicRows);
+    let done = IssueQuery::new("CASE", &["10103".to_owned()], PortScope::DoneEpicRows);
     let parents = ["CASE-1".to_owned(), "CASE-2".to_owned()];
-    let progress = IssueQuery::under("CASE", &parents, Scope::Progress);
-    let children = IssueQuery::under("CASE", &parents[..1], Scope::Children);
+    let progress = IssueQuery::under("CASE", &parents, PortScope::Progress);
+    let children = IssueQuery::under("CASE", &parents[..1], PortScope::Children);
     let cases = [
         (
             epics,

@@ -299,7 +299,7 @@ fn assert_each_count_is_the_rows_it_shows(harness: &CoreHarness, pills: &[Pill])
                 token: value.token.clone(),
             });
             assert_eq!(
-                row_keys(harness).len(),
+                Some(row_keys(harness).len()),
                 value.count,
                 "{pill:?} {}",
                 value.text

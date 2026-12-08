@@ -4,6 +4,7 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_app::views::SUMMARY_MIN_WIDTH;
 use j4m_core::copy;
+use j4m_core::test_support::move_to_review;
 use jira_api::fake::scenarios::{self, RemovalProject, parent_of};
 use jira_api::fake::{Call, FakeJira};
 use support::epics::{
@@ -99,7 +100,7 @@ fn each_listed_child_offers_a_labelled_action_and_a_loading_or_failed_section_no
     for key in &keys {
         let label = copy::remove_child_label(key, &records.full);
         assert_role(&mut ui, &action(key), Role::Button, &label);
-        assert_eq!(ui.node(&action(key)).tooltip, Some(label));
+        assert_eq!(ui.node(&action(key)).description, Some(label));
     }
     assert_named(&mut ui);
 }
@@ -258,6 +259,7 @@ fn a_returned_only_child_takes_focus_back_from_the_heading(cx: &mut TestAppConte
 fn the_mark_shows_on_the_epic_row_and_the_issues_row_and_on_no_child_row(cx: &mut TestAppContext) {
     let (fake, records) = removal_world();
     let [gone, stays] = records.pair_children.clone();
+    move_to_review(&fake, &records.pair_children);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.advance(std::time::Duration::from_secs(5));
     assert!(

@@ -641,6 +641,66 @@ pub fn progress_label(done: usize, in_progress: usize, total: usize) -> String {
     format!("{done} done, {in_progress} in progress, {waiting} to do")
 }
 
+pub const TODO_GROUP: &str = "To do";
+pub const COUNTING: &str = "Counting…";
+pub const FILTERING: &str = "Filtering…";
+pub const LOAD_MORE: &str = "Load more";
+pub const STOP: &str = "Stop";
+pub const JIRA_COUNT_APPROXIMATE: &str = "Jira's count is approximate.";
+pub const NO_COUNT_ASKED: &str =
+    "The issue types could not be read, so only standard types are kept and no count is asked.";
+
+#[must_use]
+pub fn about(count: u64) -> String {
+    format!("about {}", grouped_u64(count))
+}
+
+#[must_use]
+pub fn about_issues(count: u64) -> String {
+    format!("about {} issues", grouped_u64(count))
+}
+
+#[must_use]
+pub fn exact_issues(count: usize) -> String {
+    if count == 1 {
+        "1 issue".to_owned()
+    } else {
+        format!("{} issues", grouped(count))
+    }
+}
+
+#[must_use]
+pub fn issues_shown(count: usize) -> String {
+    format!("{} shown", exact_issues(count))
+}
+
+#[must_use]
+pub fn shown_of(rows: usize, total: Option<u64>) -> String {
+    match total {
+        Some(total) => format!("{} of about {} shown", grouped(rows), grouped_u64(total)),
+        None => format!("{} shown", grouped(rows)),
+    }
+}
+
+#[must_use]
+pub fn page_not_loaded(rows: usize, total: Option<u64>) -> String {
+    format!("{}. A page did not load.", shown_of(rows, total))
+}
+
+#[must_use]
+pub fn load_more_name(rows: usize, total: Option<u64>) -> String {
+    format!("{LOAD_MORE}, {}", shown_of(rows, total))
+}
+
+#[must_use]
+pub fn throttle_line(seconds: u64) -> String {
+    format!("Jira is limiting requests. Trying again in {seconds} s.")
+}
+
+fn grouped_u64(count: u64) -> String {
+    grouped(usize::try_from(count).unwrap_or(usize::MAX))
+}
+
 #[must_use]
 pub fn issue_count(count: usize) -> String {
     if count == 1 {

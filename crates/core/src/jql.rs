@@ -1,0 +1,611 @@
+use jira_api::{IssueQuery, IssueRow, ListScope};
+
+use crate::state::filters::{is_standard, matches_text, needle_of};
+use crate::state::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
+
+const ORDER: &str = "ORDER BY priority DESC, updated DESC";
+const BOARD_ORDER: &str = "ORDER BY Rank ASC";
+const DONE_OFF: &str = "statusCategory != Done";
+const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
+const TODO: &str = "statusCategory = \"To Do\"";
+const NOT_TODO: &str = "statusCategory != \"To Do\"";
+const DONE_RECENT: &str = "statusCategory = Done AND updated >= -30d";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListQuery {
+    pub project: String,
+    pub type_ids: Vec<String>,
+    pub text: Option<String>,
+}
+
+impl ListQuery {
+    #[must_use]
+    pub fn todo(
+        project: &str,
+        scope_type_ids: &[String],
+        chosen_type: Option<&str>,
+        text: &str,
+    ) -> Self {
+        let type_ids = match chosen_type {
+            Some(id) => vec![id.to_owned()],
+            None => scope_type_ids.to_vec(),
+        };
+        let trimmed = text.trim();
+        Self {
+            project: project.to_owned(),
+            type_ids,
+            text: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+        }
+    }
+
+    #[must_use]
+    pub fn jql(&self) -> String {
+        format!("{} {ORDER}", self.count_jql())
+    }
+
+    #[must_use]
+    pub fn count_jql(&self) -> String {
+        let mut clauses = vec![format!("project = {}", self.project), TODO.to_owned()];
+        if !self.type_ids.is_empty() {
+            clauses.push(format!("issuetype in ({})", self.type_ids.join(", ")));
+        }
+        clauses.extend(
+            self.text
+                .as_deref()
+                .map(|text| format!("text ~ {}", quote(text))),
+        );
+        clauses.join(" AND ")
+    }
+
+    #[must_use]
+    pub fn counts(&self) -> bool {
+        !self.type_ids.is_empty()
+    }
+
+    #[must_use]
+    pub fn is_unfiltered(&self, scope_type_ids: &[String]) -> bool {
+        self.text.is_none() && self.type_ids == scope_type_ids
+    }
+
+    #[must_use]
+    pub fn admits(&self, row: &IssueRow) -> bool {
+        let kind = row.fields.issuetype.as_ref();
+        let typed = if self.type_ids.is_empty() {
+            kind.is_none_or(is_standard)
+        } else {
+            kind.is_some_and(|kind| self.type_ids.contains(&kind.id))
+        };
+        typed
+            && matches_text(
+                row,
+                needle_of(self.text.as_deref().unwrap_or_default()).as_deref(),
+            )
+    }
+}
+
+#[must_use]
+pub fn issues_search(project: &str, type_ids: &[String], scope: ListScope) -> IssueQuery {
+    let mut clauses = vec![format!("project = {project}")];
+    if !type_ids.is_empty() {
+        clauses.push(format!("issuetype in ({})", type_ids.join(", ")));
+    }
+    if scope == ListScope::DoneRecent {
+        clauses.push(DONE_RECENT.to_owned());
+    } else {
+        clauses.push(DONE_OFF.to_owned());
+        clauses.push(NOT_TODO.to_owned());
+    }
+    let jql = format!("{} {ORDER}", clauses.join(" AND "));
+    IssueQuery::rendered(project, type_ids, scope, jql)
+}
+
+#[must_use]
+pub fn issues_echo(
+    project: &str,
+    type_name: Option<&str>,
+    values: &ValueFilters,
+    text: &str,
+    show_done: bool,
+) -> String {
+    let mut clauses = vec![format!("project = {project}")];
+    clauses.extend(narrowing_clauses(type_name, values, text));
+    clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
+    format!("{} {ORDER}", clauses.join(" AND "))
+}
+
+#[must_use]
+pub fn board_echo(
+    project: &str,
+    scope: Option<&str>,
+    type_name: Option<&str>,
+    values: &ValueFilters,
+    text: &str,
+) -> String {
+    let mut clauses = vec![format!("project = {project}")];
+    clauses.extend(scope.map(str::to_owned));
+    clauses.extend(narrowing_clauses(type_name, values, text));
+    format!("{} {BOARD_ORDER}", clauses.join(" AND "))
+}
+
+#[must_use]
+pub fn value_clauses(values: &ValueFilters) -> Vec<String> {
+    let mut clauses = Vec::new();
+    clauses.extend(epic_clause(values));
+    clauses.extend(label_clauses(values));
+    clauses.extend(assignee_clause(values));
+    clauses.extend(priority_clause(values));
+    clauses.extend(status_clause(values));
+    clauses
+}
+
+#[must_use]
+pub fn status_in(names: &[&str]) -> Option<String> {
+    let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
+    (!quoted.is_empty()).then(|| format!("status in ({})", quoted.join(", ")))
+}
+
+fn quote(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
+    let mut clauses = vec![match type_name {
+        None => "issuetype in standardIssueTypes()".to_string(),
+        Some(name) => format!("issuetype = {}", quote(name)),
+    }];
+    clauses.extend(value_clauses(values));
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        clauses.push(format!("text ~ {}", quote(trimmed)));
+    }
+    clauses
+}
+
+fn either(listed: Option<String>, empty: Option<String>) -> Option<String> {
+    match (listed, empty) {
+        (Some(listed), Some(empty)) => Some(format!("({listed} OR {empty})")),
+        (Some(only), None) | (None, Some(only)) => Some(only),
+        (None, None) => None,
+    }
+}
+
+fn sorted(values: &ValueFilters, pill: Pill) -> Vec<&ValueKey> {
+    let mut keys: Vec<&ValueKey> = values.ticked(pill).iter().collect();
+    keys.sort_by(|left, right| left.order(right));
+    keys
+}
+
+fn epic_clause(values: &ValueFilters) -> Option<String> {
+    let keys: Vec<&str> = sorted(values, Pill::Epic)
+        .into_iter()
+        .filter_map(|key| match key {
+            ValueKey::Epic { key, .. } => Some(key.as_str()),
+            _ => None,
+        })
+        .collect();
+    let listed = (!keys.is_empty()).then(|| format!("parent in ({})", keys.join(", ")));
+    let none = values
+        .is_ticked(Pill::Epic, &ValueKey::None)
+        .then(|| "parent is EMPTY".to_string());
+    either(listed, none)
+}
+
+fn label_clauses(values: &ValueFilters) -> Vec<String> {
+    let labels: Vec<String> = sorted(values, Pill::Label)
+        .into_iter()
+        .filter_map(|key| match key {
+            ValueKey::Label(text) => Some(quote(text)),
+            _ => None,
+        })
+        .collect();
+    match values.label_mode() {
+        LabelMode::All => labels
+            .iter()
+            .map(|label| format!("labels = {label}"))
+            .collect(),
+        LabelMode::Any => {
+            let listed = (!labels.is_empty()).then(|| format!("labels in ({})", labels.join(", ")));
+            let none = values
+                .is_ticked(Pill::Label, &ValueKey::None)
+                .then(|| "labels is EMPTY".to_string());
+            either(listed, none).into_iter().collect()
+        }
+    }
+}
+
+fn assignee_clause(values: &ValueFilters) -> Option<String> {
+    let ids: Vec<String> = sorted(values, Pill::Assignee)
+        .into_iter()
+        .filter_map(|key| match key {
+            ValueKey::Person { account_id, .. } => Some(quote(account_id)),
+            _ => None,
+        })
+        .collect();
+    let listed = (!ids.is_empty()).then(|| format!("assignee in ({})", ids.join(", ")));
+    let none = values
+        .is_ticked(Pill::Assignee, &ValueKey::None)
+        .then(|| "assignee is EMPTY".to_string());
+    either(listed, none)
+}
+
+fn priority_clause(values: &ValueFilters) -> Option<String> {
+    let names: Vec<String> = sorted(values, Pill::Priority)
+        .into_iter()
+        .filter_map(|key| match key {
+            ValueKey::Priority { name, .. } => Some(quote(name)),
+            _ => None,
+        })
+        .collect();
+    (!names.is_empty()).then(|| format!("priority in ({})", names.join(", ")))
+}
+
+fn status_clause(values: &ValueFilters) -> Option<String> {
+    let names: Vec<&str> = sorted(values, Pill::Status)
+        .into_iter()
+        .filter_map(|key| match key {
+            ValueKey::Status(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    status_in(&names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_rows::{epic, person, priority};
+
+    fn scope() -> Vec<String> {
+        vec!["10001".to_string(), "10002".to_string()]
+    }
+
+    fn done_clause(on: bool) -> &'static str {
+        if on { DONE_ON } else { DONE_OFF }
+    }
+
+    #[test]
+    fn the_echo_matches_the_storys_examples() {
+        let tail = " ORDER BY priority DESC, updated DESC";
+        let cases = [
+            (
+                None,
+                "",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
+            ),
+            (
+                Some("Bug"),
+                "",
+                false,
+                "project = CASE AND issuetype = \"Bug\" AND statusCategory != Done",
+            ),
+            (
+                Some("Bug"),
+                "login",
+                false,
+                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND statusCategory != Done",
+            ),
+            (
+                None,
+                "  login  ",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"login\" AND statusCategory != Done",
+            ),
+            (
+                None,
+                "   ",
+                false,
+                "project = CASE AND issuetype in standardIssueTypes() AND statusCategory != Done",
+            ),
+            (
+                None,
+                "",
+                true,
+                "project = CASE AND issuetype in standardIssueTypes() AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
+            ),
+            (
+                Some("Bug"),
+                "login",
+                true,
+                "project = CASE AND issuetype = \"Bug\" AND text ~ \"login\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d))",
+            ),
+            (
+                Some("Service Request"),
+                "say \"hi\"",
+                false,
+                "project = CASE AND issuetype = \"Service Request\" AND text ~ \"say \\\"hi\\\"\" AND statusCategory != Done",
+            ),
+        ];
+
+        for (name, text, show_done, head) in cases {
+            assert_eq!(
+                issues_echo("CASE", name, &ValueFilters::default(), text, show_done),
+                format!("{head}{tail}")
+            );
+            assert!(head.contains(done_clause(show_done)));
+        }
+    }
+
+    #[test]
+    fn a_board_echo_orders_the_scope_before_the_narrowing_and_ends_by_rank() {
+        let mut values = ValueFilters::default();
+        values.tick_label("intake");
+        let scope = "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
+
+        assert_eq!(
+            board_echo("CASE", Some(scope), Some("Bug"), &values, ""),
+            "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = \"Bug\" AND labels in (\"intake\") ORDER BY Rank ASC"
+        );
+        assert_eq!(
+            board_echo(
+                "CASE1",
+                Some("status in (\"Backlog\")"),
+                None,
+                &ValueFilters::default(),
+                " say \"hi\" "
+            ),
+            "project = CASE1 AND status in (\"Backlog\") AND issuetype in standardIssueTypes() AND text ~ \"say \\\"hi\\\"\" ORDER BY Rank ASC"
+        );
+        assert_eq!(
+            board_echo("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
+            "project = CASE1 AND issuetype = \"Bug\" ORDER BY Rank ASC"
+        );
+    }
+
+    #[test]
+    fn the_value_clauses_follow_the_type_and_come_before_the_text() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
+        values.set_mode(LabelMode::All);
+        values.tick_label("ui");
+        values.tick_label("urgent");
+
+        assert_eq!(
+            issues_echo("CASE", Some("Bug"), &values, "x", false),
+            "project = CASE AND issuetype = \"Bug\" AND labels = \"ui\" AND labels = \"urgent\" AND status in (\"In Progress\") AND text ~ \"x\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn the_echo_writes_each_backslash_twice_before_escaping_quotes() {
+        assert_eq!(
+            issues_echo("CASE", None, &ValueFilters::default(), "a\\b", false),
+            "project = CASE AND issuetype in standardIssueTypes() AND text ~ \"a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn a_type_name_with_a_quote_or_a_backslash_is_escaped_like_the_text() {
+        assert_eq!(
+            issues_echo(
+                "CASE",
+                Some("Odd \"one\" a\\b"),
+                &ValueFilters::default(),
+                "",
+                false
+            ),
+            "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn a_type_name_with_a_jql_reserved_character_is_quoted() {
+        for name in ["Bug/Fix", "Sub,task", "Q&A", "Idea (new)", "Bug"] {
+            assert_eq!(
+                issues_echo("CASE", Some(name), &ValueFilters::default(), "", false),
+                format!(
+                    "project = CASE AND issuetype = \"{name}\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_status_clause_quotes_and_escapes_each_name_and_is_absent_with_none() {
+        assert_eq!(
+            status_in(&["To Do", "Say \"go\"", "a\\b"]).as_deref(),
+            Some("status in (\"To Do\", \"Say \\\"go\\\"\", \"a\\\\b\")")
+        );
+        assert_eq!(status_in(&[]), None);
+    }
+
+    #[test]
+    fn no_tick_writes_no_clause() {
+        assert_eq!(
+            value_clauses(&ValueFilters::default()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn every_pill_writes_its_clause_in_the_fixed_order_with_values_in_list_order() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
+        values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
+        values.toggle(Pill::Priority, priority("3", "Medium"));
+        values.toggle(Pill::Priority, priority("2", "High"));
+        values.toggle(Pill::Assignee, ValueKey::None);
+        values.toggle(Pill::Assignee, person("b", "Zed"));
+        values.toggle(Pill::Assignee, person("a", "Ana"));
+        values.tick_label("a\"b\\c");
+        values.toggle(Pill::Label, ValueKey::None);
+        values.toggle(Pill::Epic, ValueKey::None);
+        values.toggle(Pill::Epic, epic("A-10", "Ten"));
+        values.toggle(Pill::Epic, epic("A-9", "Nine"));
+
+        assert_eq!(
+            value_clauses(&values),
+            vec![
+                "(parent in (A-9, A-10) OR parent is EMPTY)",
+                "(labels in (\"a\\\"b\\\\c\") OR labels is EMPTY)",
+                "(assignee in (\"a\", \"b\") OR assignee is EMPTY)",
+                "priority in (\"High\", \"Medium\")",
+                "status in (\"In Progress\", \"To Do\")",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_none_entry_alone_writes_is_empty() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Epic, ValueKey::None);
+        values.toggle(Pill::Label, ValueKey::None);
+        values.toggle(Pill::Assignee, ValueKey::None);
+
+        assert_eq!(
+            value_clauses(&values),
+            vec!["parent is EMPTY", "labels is EMPTY", "assignee is EMPTY"]
+        );
+    }
+
+    #[test]
+    fn labels_under_all_write_one_equality_each_and_none_when_nothing_is_ticked() {
+        let mut values = ValueFilters::default();
+        values.set_mode(LabelMode::All);
+
+        assert_eq!(value_clauses(&values), Vec::<String>::new());
+
+        values.tick_label("urgent");
+        values.tick_label("ui");
+
+        assert_eq!(
+            value_clauses(&values),
+            vec!["labels = \"ui\"", "labels = \"urgent\""]
+        );
+    }
+
+    #[test]
+    fn a_todo_list_query_takes_the_chosen_type_and_the_trimmed_text() {
+        let query = ListQuery::todo("CASE", &scope(), Some("10001"), "  export timeout ");
+
+        assert_eq!(
+            query.jql(),
+            "project = CASE AND statusCategory = \"To Do\" AND issuetype in (10001) AND text ~ \"export timeout\" ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn a_todo_list_query_without_a_chosen_type_lists_every_scope_type() {
+        let query = ListQuery::todo("CASE", &scope(), None, "");
+
+        assert_eq!(query.type_ids, scope());
+        assert_eq!(
+            query.jql(),
+            "project = CASE AND statusCategory = \"To Do\" AND issuetype in (10001, 10002) ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn blank_text_writes_no_text_clause() {
+        let query = ListQuery::todo("CASE", &scope(), None, "  \t ");
+
+        assert_eq!(query.text, None);
+        assert!(!query.jql().contains("text ~"));
+    }
+
+    #[test]
+    fn a_list_query_with_no_type_ids_leaves_the_type_clause_out_and_counts_nothing() {
+        let query = ListQuery::todo("CASE", &[], None, "");
+
+        assert_eq!(
+            query.jql(),
+            "project = CASE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC"
+        );
+        assert!(!query.counts());
+        assert!(ListQuery::todo("CASE", &scope(), None, "").counts());
+    }
+
+    #[test]
+    fn the_open_search_asks_for_the_standard_issues_neither_done_nor_to_do_by_priority_then_change()
+    {
+        assert_eq!(
+            issues_search("CASE", &scope(), ListScope::Open).jql(),
+            "project = CASE AND issuetype in (10001, 10002) AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC"
+        );
+        assert_eq!(
+            issues_search("CASE", &[], ListScope::Open).jql(),
+            "project = CASE AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn the_done_search_is_the_open_one_over_the_last_thirty_days_of_done() {
+        let done = issues_search("CASE", &scope(), ListScope::DoneRecent);
+
+        assert_eq!(
+            done.jql(),
+            "project = CASE AND issuetype in (10001, 10002) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
+        );
+        assert_eq!(done.scope, jira_api::Scope::DoneRecent);
+        assert_eq!(done.type_ids, scope());
+    }
+
+    #[test]
+    fn a_list_query_admits_a_row_of_its_types_whose_key_or_summary_holds_its_text() {
+        let typed = ListQuery::todo("CASE", &["1".to_owned()], None, "Export");
+        let other_type = ListQuery::todo("CASE", &["2".to_owned()], None, "");
+        let standard = ListQuery::todo("CASE", &[], None, "");
+        let row = crate::test_rows::row_with("CASE-7", "export timeout", "To Do");
+        let mut sub_task = row.clone();
+        if let Some(kind) = sub_task.fields.issuetype.as_mut() {
+            kind.subtask = true;
+        }
+
+        assert!(typed.admits(&row));
+        assert!(!ListQuery::todo("CASE", &["1".to_owned()], None, "gateway").admits(&row));
+        assert!(!other_type.admits(&row));
+        assert!(standard.admits(&row));
+        assert!(!standard.admits(&sub_task));
+    }
+
+    #[test]
+    fn a_quote_in_the_list_text_is_escaped() {
+        let query = ListQuery::todo("CASE", &scope(), None, "export \"timeout\"");
+
+        assert!(
+            query.jql().contains("text ~ \"export \\\"timeout\\\"\""),
+            "{}",
+            query.jql()
+        );
+    }
+
+    #[test]
+    fn a_backslash_in_the_list_text_is_written_twice_before_quotes_are_escaped() {
+        let query = ListQuery::todo("CASE", &scope(), None, "a\\\"b");
+
+        assert!(
+            query.jql().contains("text ~ \"a\\\\\\\"b\""),
+            "{}",
+            query.jql()
+        );
+    }
+
+    #[test]
+    fn a_key_looking_text_goes_as_a_text_clause_alone() {
+        let query = ListQuery::todo("CASE", &scope(), None, "CASE-812");
+
+        assert_eq!(
+            query.count_jql(),
+            "project = CASE AND statusCategory = \"To Do\" AND issuetype in (10001, 10002) AND text ~ \"CASE-812\""
+        );
+    }
+
+    #[test]
+    fn the_count_query_is_the_list_query_without_its_order() {
+        let query = ListQuery::todo("CASE", &scope(), Some("10002"), "x");
+
+        assert!(!query.count_jql().contains("ORDER BY"));
+        assert_eq!(
+            query.jql(),
+            format!("{} ORDER BY priority DESC, updated DESC", query.count_jql())
+        );
+    }
+
+    #[test]
+    fn a_list_query_is_unfiltered_only_with_no_text_and_every_scope_type() {
+        assert!(ListQuery::todo("CASE", &scope(), None, " ").is_unfiltered(&scope()));
+        assert!(!ListQuery::todo("CASE", &scope(), None, "x").is_unfiltered(&scope()));
+        assert!(!ListQuery::todo("CASE", &scope(), Some("10001"), "").is_unfiltered(&scope()));
+    }
+}

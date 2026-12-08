@@ -21,6 +21,7 @@ pub mod edge_scroll;
 pub mod epic_pane;
 pub mod epics_list;
 pub mod epics_screen;
+pub mod group_foot;
 pub mod header;
 pub mod highlight_scroll;
 pub mod inline_input;
@@ -42,6 +43,7 @@ pub mod shell;
 pub mod sidebar;
 pub mod sign_in;
 pub mod status_picker;
+pub mod throttle_line;
 pub mod value_pills;
 pub mod windowed;
 

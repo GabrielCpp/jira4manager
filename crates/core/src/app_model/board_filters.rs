@@ -7,12 +7,12 @@ use super::backlog::kanban_line_names;
 use super::pills::{idle_pills, pills_over};
 use super::{AppModel, Place};
 use crate::copy;
+use crate::jql::{self, status_in};
 use crate::snapshot::{BoardBarView, ClearView, FilterBarView, ViewKind};
 use crate::state::backlog::{BacklogLists, BacklogResult, Section};
 use crate::state::board::{BoardCards, BoardKind};
 use crate::state::filters::{EPIC_LEVEL, Filters};
 use crate::state::groups::StatusBook;
-use crate::state::value_filters::status_in;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterScope {
@@ -217,6 +217,7 @@ impl AppModel {
                 clear: filters.active().then_some(ClearView { enabled: false }),
                 enabled: false,
                 jql: None,
+                jql_note: None,
                 pills: idle_pills(filters),
             },
             count: None,
@@ -231,7 +232,7 @@ impl AppModel {
         let matched = active.then(|| matching(filters, rows.iter().copied()).len());
         let offered = self.offered_types(project);
         let scope = self.scope_clause(project, tab);
-        let jql = Filters::board_jql(
+        let jql = jql::board_echo(
             project,
             scope.as_deref(),
             self.board_filters.type_name(offered),
@@ -245,8 +246,9 @@ impl AppModel {
                 text_revision: filters.revision,
                 clear: active.then_some(ClearView { enabled: true }),
                 enabled: true,
+                jql_note: None,
                 jql: Some(jql),
-                pills: pills_over(&rows, &self.board_epics(), filters),
+                pills: pills_over(&rows, &self.board_epics(), filters, true),
             },
             count: Some(copy::issue_tally(matched, tab.loaded(), tab.capped())),
         }

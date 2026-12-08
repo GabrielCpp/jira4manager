@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
+    App, Div, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
 };
 use gpui_component::ActiveTheme as _;
 
 use crate::a11y;
-use crate::widgets::{focus_ring, region, ring_color};
+use crate::widgets::{self, focus_ring, region, ring_color};
 
 pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -24,44 +24,65 @@ pub enum Opens {
     Leftward,
 }
 
+pub struct Query<'a> {
+    pub jql: Option<&'a str>,
+    pub note: Option<&'a str>,
+}
+
 pub fn count_anchor(
     prefix: &str,
     text: &str,
-    jql: Option<&str>,
+    quiet: bool,
+    query: &Query,
     opens: Opens,
     count: &CountControls,
     cx: &App,
 ) -> Div {
     let id = format!("{prefix}-count");
-    let mut anchor = div().relative().child(count_stop(&id, text, count, cx));
-    if let (true, Some(jql)) = (count.shown, jql) {
-        let line = query_line(&format!("{id}-jql"), jql, opens, cx);
+    let mut anchor = div()
+        .relative()
+        .child(count_stop(&id, text, quiet, count, cx));
+    if let (true, Some(jql)) = (count.shown, query.jql) {
+        let line = query_line(&format!("{id}-jql"), jql, query.note, opens, cx);
         anchor = anchor.child(deferred(line).with_priority(1));
     }
     anchor
 }
 
-fn count_stop(id: &str, text: &str, count: &CountControls, cx: &App) -> Stateful<Div> {
+fn count_stop(id: &str, text: &str, quiet: bool, count: &CountControls, cx: &App) -> Div {
     let focus = count.focus.clone().tab_index(1).tab_stop(true);
     let stored = focus.clone();
     let hover = Rc::clone(&count.hover);
-    let mut stop = region(id, text, Role::Status)
-        .relative()
-        .px_1()
+    let shown = if quiet {
+        widgets::note(&format!("{id}-text"), Role::Label, text).into_any_element()
+    } else {
+        div().child(text.to_owned()).into_any_element()
+    };
+    let live = if quiet { "" } else { text };
+    let mut stop = region(id, live, Role::Status);
+    if quiet {
+        stop = widgets::described(id, stop, text);
+    }
+    let mut stop = stop
+        .absolute()
+        .inset_0()
         .rounded_md()
         .track_focus(&focus)
-        .on_hover(move |over, window, cx| hover(*over, window, cx))
-        .child(text.to_owned());
+        .on_hover(move |over, window, cx| hover(*over, window, cx));
     a11y::update(id, |node| node.focus = Some(stored));
     if count.focused {
         stop = stop.child(focus_ring(ring_color(cx)));
     }
-    stop
+    div().relative().px_1().child(shown).child(stop)
 }
 
-fn query_line(id: &str, jql: &str, opens: Opens, cx: &App) -> Stateful<Div> {
+fn query_line(id: &str, jql: &str, note: Option<&str>, opens: Opens, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    let line = region(id, jql, Role::Tooltip)
+    let label = note.map_or_else(|| jql.to_owned(), |note| format!("{jql} {note}"));
+    let note = note.map(|text| widgets::note(&format!("{id}-note"), Role::Paragraph, text));
+    let line = region(id, &label, Role::Tooltip)
+        .flex()
+        .flex_col()
         .absolute()
         .top(px(30.))
         .px_2()
@@ -73,7 +94,8 @@ fn query_line(id: &str, jql: &str, opens: Opens, cx: &App) -> Stateful<Div> {
         .text_color(theme.popover_foreground)
         .text_xs()
         .whitespace_nowrap()
-        .child(jql.to_owned());
+        .child(jql.to_owned())
+        .children(note);
     match opens {
         Opens::Rightward => line.left_0(),
         Opens::Leftward => line.right_0(),

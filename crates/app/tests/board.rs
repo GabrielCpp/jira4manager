@@ -258,12 +258,15 @@ fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut Te
         assert_eq!(ui.label(&format!("{full}-{part}")), text, "{part}");
     }
     assert_eq!(
-        ui.node(&format!("{full}-assignee")).tooltip.as_deref(),
+        ui.node(&format!("{full}-assignee")).description.as_deref(),
         Some("Ana Ruiz")
     );
     let chip = ui.node(&chip_of(&world.full));
     assert_eq!(chip.label, copy::open_epic_label(&world.epic));
-    assert_eq!(chip.tooltip, Some(format!("{} Client portal", world.epic)));
+    assert_eq!(
+        chip.description,
+        Some(format!("{} Client portal", world.epic))
+    );
     let around = ui.bounds(&full);
     for part in parts_of(&mut ui, &world.full) {
         let id = format!("{full}-{part}");
@@ -281,7 +284,7 @@ fn a_card_shows_its_fields_and_a_bare_card_the_unassigned_mark_alone(cx: &mut Te
         ["assignee", "key", "summary", "type"]
     );
     assert_eq!(ui.label(&format!("{loose}-assignee")), "Unassigned");
-    assert_eq!(ui.node(&format!("{loose}-assignee")).tooltip, None);
+    assert_eq!(ui.node(&format!("{loose}-assignee")).description, None);
 }
 
 #[gpui::test]
@@ -377,7 +380,7 @@ fn only_a_level_one_parent_makes_a_chip_and_only_this_projects_epic_is_a_stop(
     assert_eq!(plain.role, Role::Label);
     assert_eq!(plain.label, format!("{} Other platform", world.other));
     assert_eq!(
-        plain.tooltip.as_deref(),
+        plain.description.as_deref(),
         Some(world.other.as_str()),
         "the plain chip names no key"
     );

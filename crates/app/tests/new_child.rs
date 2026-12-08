@@ -610,7 +610,7 @@ fn the_new_child_takes_its_place_in_the_section(cx: &mut TestAppContext) {
     assert_eq!(ui.label(&format!("{id}-type")), "Story");
     assert_eq!(ui.label(&format!("{id}-status")), "To Do");
     assert_eq!(
-        ui.node(&format!("{id}-assignee")).tooltip.as_deref(),
+        ui.node(&format!("{id}-assignee")).description.as_deref(),
         Some("Ana Ruiz")
     );
     assert_eq!(child_view(&ui, &key).summary, SUMMARY);

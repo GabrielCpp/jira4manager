@@ -40,12 +40,12 @@ fn authorised(headers: &HeaderMap) -> bool {
 }
 
 fn reply(outcome: Outcome) -> Response {
-    let (status, body) = match outcome {
-        Ok(answer) => (answer.status, answer.body),
-        Err(refusal) => (refusal.status, refusal.body),
+    let (status, body, retry_after) = match outcome {
+        Ok(answer) => (answer.status, answer.body, None),
+        Err(refusal) => (refusal.status, refusal.body, refusal.retry_after),
     };
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    if body.is_null() {
+    let mut response = if body.is_null() {
         code.into_response()
     } else {
         (
@@ -54,7 +54,13 @@ fn reply(outcome: Outcome) -> Response {
             body.to_string(),
         )
             .into_response()
+    };
+    if let Some(seconds) = retry_after {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, seconds.into());
     }
+    response
 }
 
 async fn handle(State(fake): State<FakeJira>, request: Request<Body>) -> Response {
@@ -186,7 +192,18 @@ fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
     })
 }
 
-fn search_call(text: &str, fields: &[String]) -> Call {
+fn count_jql(value: &Value) -> Result<String, Refusal> {
+    match value.as_object().ok_or_else(bad_payload)?.get("jql") {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(_) => Err(bad_payload()),
+    }
+}
+
+pub(super) fn search_call(text: &str, fields: &[String]) -> Call {
+    if text.contains("statusCategory = \"To Do\"") {
+        return Call::SearchToDo;
+    }
     if fields.iter().map(String::as_str).eq(CANDIDATE_FIELDS) {
         return Call::SearchCandidates;
     }
@@ -371,13 +388,20 @@ async fn route(
             };
             let target = project_of(&args.jql);
             let call = search_call(&args.jql, &args.fields);
-            fake.run(Some(call), &target, &args.jql, false, |w| {
-                w.search(
-                    &args.jql,
-                    args.max_results,
-                    &args.fields,
-                    args.token.as_deref(),
-                )
+            let token = args.token.as_deref();
+            fake.run_with_token(Some(call), &target, &args.jql, token, false, |w| {
+                w.search(&args.jql, args.max_results, &args.fields, token)
+            })
+            .await
+        }
+        ("POST", ["rest", "api", "3", "search", "approximate-count"]) => {
+            let jql = match json_body(bytes).and_then(|v| count_jql(&v)) {
+                Ok(jql) => jql,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let target = project_of(&jql);
+            fake.run(Some(Call::CountIssues), &target, &jql, false, |w| {
+                w.count(&jql)
             })
             .await
         }

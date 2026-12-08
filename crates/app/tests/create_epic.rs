@@ -110,7 +110,7 @@ fn a_story_and_a_task_are_stored_under_the_epic_and_shown_under_its_chip(cx: &mu
         assert_eq!(parent_key(&stored), parent_key(&sibling));
         let parent = parent_key(&stored).unwrap();
         assert_eq!(
-            ui.node(&format!("issue-{key}-epic")).tooltip,
+            ui.node(&format!("issue-{key}-epic")).description,
             Some(format!("{parent} {ALPHA}"))
         );
     }

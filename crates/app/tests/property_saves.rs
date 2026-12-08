@@ -69,7 +69,7 @@ fn row_parts(ui: &mut Ui<'_>, key: &str) -> Vec<NodeText> {
     ui.nodes()
         .into_iter()
         .filter(|node| node.id.starts_with(&prefix))
-        .map(|node| (node.id, node.label, node.tooltip))
+        .map(|node| (node.id, node.label, node.description))
         .collect()
 }
 
@@ -89,7 +89,7 @@ fn row_text(ui: &mut Ui<'_>, key: &str, part: &str) -> String {
 
 fn row_assignee(ui: &mut Ui<'_>, key: &str) -> (String, Option<String>) {
     let node = ui.node(&format!("issue-{key}-assignee"));
-    (node.label, node.tooltip)
+    (node.label, node.description)
 }
 
 fn person(initial: &str, name: &str) -> (String, Option<String>) {
@@ -614,7 +614,7 @@ fn a_row_shows_two_labels_and_loses_its_epic_and_assignee(cx: &mut TestAppContex
     );
     let mut ui = opened_issue(cx, &fake, KEY);
     assert_eq!(
-        ui.node(&format!("issue-{KEY}-epic")).tooltip,
+        ui.node(&format!("issue-{KEY}-epic")).description,
         Some(format!("{epic} Audit trail"))
     );
 
@@ -1067,7 +1067,7 @@ fn the_token_shows_in_no_node_on_a_refused_failed_or_revoked_property_edit(
         none(ui.nodes().into_iter().filter(|node| {
             node.label.contains(&basic)
                 || node
-                    .tooltip
+                    .description
                     .as_ref()
                     .is_some_and(|tip| tip.contains(&basic))
         }));

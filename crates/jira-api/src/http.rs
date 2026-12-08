@@ -15,14 +15,14 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, NoSuchHost};
 use crate::model::{
-    BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
-    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
-    Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions,
-    TypeStatuses,
+    BoardConfiguration, BoardsPage, CommentPage, CountAnswer, CreateField, Created, IssueContent,
+    IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself,
+    NewIssue, Paged, Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition,
+    Transitions, TypeStatuses,
 };
 use crate::port::{
-    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, IssueQuery, JiraApi,
-    LABEL_PAGE_SIZE, PAGE_SIZE, SectionQuery, SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, JiraApi, LABEL_PAGE_SIZE, PAGE_SIZE,
+    SectionQuery, SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -180,32 +180,6 @@ impl HttpJira {
             parameters.push(("nextPageToken", token.to_owned()));
         }
         self.read_once(path, &parameters).await
-    }
-
-    async fn search_jql(
-        &self,
-        jql: &str,
-        fields: &[&str],
-        next_page_token: Option<&str>,
-    ) -> Result<SearchPage, JiraError> {
-        let mut body = json!({
-            "jql": jql,
-            "maxResults": PAGE_SIZE,
-            "fields": fields,
-        });
-        if let Some(token) = next_page_token {
-            body["nextPageToken"] = json!(token);
-        }
-        let response = self
-            .send(
-                Method::POST,
-                "/rest/api/3/search/jql",
-                &[],
-                Some(&body),
-                Retry::Never,
-            )
-            .await?;
-        decode(response).await
     }
 
     async fn read_once<T: DeserializeOwned>(
@@ -566,13 +540,45 @@ impl JiraApi for HttpJira {
             .await
     }
 
-    async fn search_page(
+    async fn search_jql(
         &self,
-        query: &IssueQuery,
+        jql: &str,
+        fields: &[&str],
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.search_jql(&query.jql(), query.fields(), next_page_token)
-            .await
+        let mut body = json!({
+            "jql": jql,
+            "maxResults": PAGE_SIZE,
+            "fields": fields,
+        });
+        if let Some(token) = next_page_token {
+            body["nextPageToken"] = json!(token);
+        }
+        let response = self
+            .send(
+                Method::POST,
+                "/rest/api/3/search/jql",
+                &[],
+                Some(&body),
+                Retry::Never,
+            )
+            .await?;
+        decode(response).await
+    }
+
+    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
+        let body = json!({ "jql": jql });
+        let response = self
+            .send(
+                Method::POST,
+                "/rest/api/3/search/approximate-count",
+                &[],
+                Some(&body),
+                Retry::Never,
+            )
+            .await?;
+        let answer: CountAnswer = decode(response).await?;
+        Ok(answer.count)
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

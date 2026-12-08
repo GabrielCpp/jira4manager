@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(feature = "fake")]
 
+mod support;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -1513,4 +1515,161 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         let error = scenarios::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
+}
+
+const LARGE_TODO: &str =
+    "project = LARGE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
+
+fn large_app(settings: &[&str]) -> (FakeJira, Router) {
+    let (fake, app) = app();
+    scenarios::apply(&fake, "large-project=LARGE:250:300").unwrap();
+    for setting in settings {
+        scenarios::apply(&fake, setting).unwrap();
+    }
+    (fake, app)
+}
+
+async fn post(app: &Router, uri: &str, payload: &Value) -> axum::response::Response {
+    let request = Request::post(uri)
+        .header(header::AUTHORIZATION, basic("fake-jira-token"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_count_route_answers_the_count_of_its_jql_and_is_logged_as_a_count() {
+    let (fake, app) = app();
+    fake.clear_requests();
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/approximate-count",
+        Some(json!({"jql": "project = CASE AND statusCategory = \"To Do\""})),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"count": 4}));
+    assert_eq!(
+        support::calls_and_targets(&fake),
+        [(Call::CountIssues, "CASE".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn the_count_route_refuses_a_missing_jql_and_a_bad_payload() {
+    let (_, app) = app();
+    let unbounded = "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
+    let bad = "Invalid request payload. Refer to the REST API documentation and try again.";
+    for (payload, message) in [
+        (json!({}), unbounded),
+        (json!({"jql": null}), unbounded),
+        (json!({"jql": 5}), bad),
+        (json!(["project = CASE"]), bad),
+        (
+            json!({"jql": "project = CASE AND summary ~ intake"}),
+            "The fake Jira takes no clause on 'summary'.",
+        ),
+    ] {
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/rest/api/3/search/approximate-count",
+            Some(payload.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+        assert_eq!(body["errorMessages"], json!([message]), "{payload}");
+    }
+}
+
+#[tokio::test]
+async fn a_limited_to_do_search_answers_429_with_its_retry_after() {
+    let (_, app) = large_app(&["todo-limited=LARGE:20"]);
+
+    let limited = post(&app, "/rest/api/3/search/jql", &json!({"jql": LARGE_TODO})).await;
+    let other = post(
+        &app,
+        "/rest/api/3/search/jql",
+        &json!({"jql": "project = CASE AND statusCategory = \"To Do\""}),
+    )
+    .await;
+
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.headers()["Retry-After"], "20");
+    let bytes = limited.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["errorMessages"], json!(["Rate limit exceeded."]));
+    assert_eq!(other.status(), StatusCode::OK);
+    assert!(other.headers().get("Retry-After").is_none());
+}
+
+#[tokio::test]
+async fn a_failing_to_do_page_and_count_answer_500_over_http() {
+    let (_, app) = large_app(&["todo-page-fail=LARGE:2", "todo-count-fail=LARGE"]);
+    let search =
+        |token: Option<&str>| json!({"jql": LARGE_TODO, "maxResults": 100, "nextPageToken": token});
+
+    let (first_status, first) =
+        send(&app, "POST", "/rest/api/3/search/jql", Some(search(None))).await;
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let (second_status, second) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(search(Some(&token))),
+    )
+    .await;
+    let (count_status, count) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/approximate-count",
+        Some(json!({"jql": "project = LARGE AND statusCategory = \"To Do\""})),
+    )
+    .await;
+
+    assert_eq!(first_status, StatusCode::OK);
+    assert_eq!(first["issues"].as_array().unwrap().len(), 100);
+    assert_eq!(second_status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        second["errorMessages"],
+        json!(["The page could not be read."])
+    );
+    assert_eq!(count_status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        count["errorMessages"],
+        json!(["The count could not be read."])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delayed_to_do_search_over_http_waits_on_its_second_page() {
+    let (fake, app) = large_app(&["todo-delay=LARGE:3000"]);
+    let started = tokio::time::Instant::now();
+
+    let (_, first) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": LARGE_TODO, "maxResults": 100})),
+    )
+    .await;
+    let quick = started.elapsed();
+    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": LARGE_TODO, "maxResults": 100, "nextPageToken": token})),
+    )
+    .await;
+
+    assert_eq!(quick, std::time::Duration::ZERO);
+    assert_eq!(status, StatusCode::OK);
+    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+    let logged = fake.requests().pop().unwrap();
+    assert_eq!((logged.call, logged.token), (Call::SearchToDo, Some(token)));
 }

@@ -49,7 +49,7 @@ fn grouped_unlisted_status_sits_between_to_do_and_done(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn grouped_backlog_and_to_do_are_two_groups_of_one_category(cx: &mut TestAppContext) {
+fn grouped_backlog_and_to_do_are_one_to_do_group(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     fake.with_world(|world| {
         let _ = world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
@@ -57,10 +57,7 @@ fn grouped_backlog_and_to_do_are_two_groups_of_one_category(cx: &mut TestAppCont
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     let labels = ui.group_labels();
-    assert_eq!(
-        labels,
-        ["Backlog, 1 issue, expanded", "To Do, 1 issue, expanded"]
-    );
+    assert_eq!(labels, ["To do, 2 issues, expanded"]);
     for id in ui.groups() {
         assert_eq!(
             ui.label(&format!("{id}-icon")),
@@ -91,14 +88,17 @@ fn grouped_row_shows_labels_epic_chip_avatar_and_age(cx: &mut TestAppContext) {
     let chip = ui.node("issue-CASE-4-epic");
     assert_eq!(chip.role, Role::Button);
     assert_eq!(chip.label, copy::open_epic_label(&epic));
-    assert_eq!(chip.tooltip, Some(format!("{epic} Case intake overhaul")));
+    assert_eq!(
+        chip.description,
+        Some(format!("{epic} Case intake overhaul"))
+    );
     let avatar = ui.node("issue-CASE-4-assignee");
     assert_eq!(avatar.label, "A");
-    assert_eq!(avatar.tooltip.as_deref(), Some("Ana Ruiz"));
+    assert_eq!(avatar.description.as_deref(), Some("Ana Ruiz"));
     assert_eq!(ui.label("issue-CASE-4-age"), "2h");
     assert!(!ui.has("issue-CASE-2-epic"));
     assert_eq!(ui.label("issue-CASE-2-assignee"), copy::UNASSIGNED);
-    assert_eq!(ui.node("issue-CASE-2-assignee").tooltip, None);
+    assert_eq!(ui.node("issue-CASE-2-assignee").description, None);
 }
 
 #[gpui::test]
@@ -111,7 +111,7 @@ fn grouped_header_click_collapses_only_its_own_group(cx: &mut TestAppContext) {
     assert_eq!(ui.label(first), "In Progress, 2 issues, collapsed");
     none(ui.rows_in(first));
     assert_eq!(ui.rows_in(second), other);
-    assert_eq!(ui.label(second), "To Do, 4 issues, expanded");
+    assert_eq!(ui.label(second), "To do, 4 issues, expanded");
     ui.click(first);
     assert_eq!(ui.label(first), "In Progress, 2 issues, expanded");
     assert_eq!(ui.rows_in(first), ["CASE-2", "CASE-8"]);

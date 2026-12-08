@@ -7,8 +7,9 @@ use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
-    group_names, group_views, issues_view, requests_to, row_keys, select_project, shown_rows,
-    signed_in_to, signed_in_to_case1_with_a_triage_task, sorted_row_keys, toolbar_view,
+    group_names, group_views, issues_view, other_row_keys, requests_to, row_keys, select_project,
+    shown_rows, signed_in_to, signed_in_to_case1_with_a_triage_task, sorted_row_keys, todo_group,
+    toolbar_view,
 };
 
 mod support;
@@ -221,19 +222,18 @@ fn a_blocked_status_the_read_hides_groups_between_to_do_and_done() {
 }
 
 #[test]
-fn team_managed_backlog_and_to_do_are_two_groups_of_one_category() {
+fn team_managed_backlog_and_to_do_rows_share_the_one_to_do_group() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to_case1_with_a_triage_task(&fake);
-    let groups = group_views(&harness);
-    let names: Vec<&str> = groups
-        .iter()
-        .map(|group| group.head.name.as_str())
-        .collect();
-    let backlog = names.iter().position(|name| *name == "Backlog").unwrap();
-    let todo = names.iter().position(|name| *name == "To Do").unwrap();
-    assert!(backlog < todo);
-    assert_eq!(groups[backlog].head.category, Category::ToDo);
-    assert_eq!(groups[todo].head.category, Category::ToDo);
+    let names = group_names(&harness);
+    assert!(!names.contains(&"Backlog".to_string()), "{names:?}");
+    assert!(!names.contains(&"To Do".to_string()), "{names:?}");
+    let todo = todo_group(&harness);
+    assert_eq!(todo.head.id, "group-to-do-to-do");
+    assert_eq!(todo.head.category, Category::ToDo);
+    let mut statuses: Vec<String> = todo.rows.into_iter().map(|row| row.status).collect();
+    statuses.sort();
+    assert_eq!(statuses, ["Backlog", "To Do"]);
 }
 
 #[test]
@@ -321,6 +321,7 @@ fn a_revisit_shows_the_cache_at_once_and_the_refresh_reflects_jira() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     let first = sorted_row_keys(&harness);
+    let cached = other_row_keys(&harness);
     fake.with_world(|world| {
         world.add_issue("CASE", "Task", "Added meanwhile", "To Do", "High");
     });
@@ -328,6 +329,7 @@ fn a_revisit_shows_the_cache_at_once_and_the_refresh_reflects_jira() {
     harness.settle();
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
+    assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(sorted_row_keys(&harness), first);
     assert_eq!(toolbar_view(&harness).indicator, Indicator::Refreshing);
     held.release();
@@ -359,7 +361,7 @@ fn collapsed_groups_and_show_done_are_kept_per_project() {
     let first = groups.iter().find(|group| group.head.id == id).unwrap();
     assert!(!first.head.expanded);
     assert_eq!(first.rows, Vec::new());
-    assert!(first.head.count > 0);
+    assert_ne!(first.head.count_text, "0");
 }
 
 #[test]
@@ -367,18 +369,17 @@ fn a_failed_refresh_keeps_the_cached_rows_and_try_again_never_shows_the_skeleton
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     let first = sorted_row_keys(&harness);
+    let cached = other_row_keys(&harness);
     select_project(&harness, "CASE1");
     harness.settle();
     fake.refuse_next_on(Call::Search, "CASE", 503);
     select_project(&harness, "CASE");
     harness.settle();
+    let line = copy::issues_failure_line(&JiraError::status(503, Vec::new()));
+    assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(sorted_row_keys(&harness), first);
-    assert_eq!(
-        banner(&harness),
-        Some(copy::refresh_banner(&copy::issues_failure_line(
-            &JiraError::status(503, Vec::new())
-        )))
-    );
+    assert_eq!(todo_group(&harness).foot, None);
+    assert_eq!(banner(&harness), Some(copy::refresh_banner(&line)));
     assert_eq!(toolbar_view(&harness).indicator, Indicator::RefreshFailed);
     let held = fake.hold_on(Call::Search, "CASE");
     harness.send(Intent::RetryIssues);
@@ -388,6 +389,7 @@ fn a_failed_refresh_keeps_the_cached_rows_and_try_again_never_shows_the_skeleton
     held.release();
     harness.settle();
     assert_eq!(banner(&harness), None);
+    assert_eq!(sorted_row_keys(&harness), first);
 }
 
 #[test]
@@ -529,6 +531,7 @@ fn every_request_is_a_read_for_the_selected_project() {
                     | Call::ProjectStatuses
                     | Call::CreatableTypes
                     | Call::Search
+                    | Call::SearchToDo
                     | Call::SearchEpics
             ),
             "{:?}",
@@ -682,7 +685,7 @@ fn a_later_page_failing_again_on_try_again_shows_a_fresh_banner_over_the_same_ro
 fn a_refresh_failing_again_on_try_again_shows_a_fresh_banner_over_the_cached_rows() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
-    let first = sorted_row_keys(&harness);
+    let cached = other_row_keys(&harness);
     select_project(&harness, "CASE1");
     harness.settle();
     fake.refuse_next_on(Call::Search, "CASE", 503);
@@ -702,7 +705,7 @@ fn a_refresh_failing_again_on_try_again_shows_a_fresh_banner_over_the_cached_row
             &JiraError::status(500, Vec::new())
         )))
     );
-    assert_eq!(sorted_row_keys(&harness), first);
+    assert_eq!(other_row_keys(&harness), cached);
     assert!(!is_loading(&harness));
     assert_eq!(toolbar_view(&harness).indicator, Indicator::RefreshFailed);
 }

@@ -613,6 +613,14 @@ impl Ui<'_> {
             .collect()
     }
 
+    pub fn rows_outside(&mut self, group: &str) -> Vec<String> {
+        let inside = self.rows_in(group);
+        self.rows()
+            .into_iter()
+            .filter(|key| !inside.contains(key))
+            .collect()
+    }
+
     pub fn rows_in(&mut self, group: &str) -> Vec<String> {
         let mut inside = false;
         let mut keys = Vec::new();
@@ -1761,7 +1769,7 @@ pub fn click_option(ui: &mut Ui<'_>, label: &str) {
 pub fn assert_no_token(ui: &mut Ui<'_>) {
     for node in ui.nodes() {
         assert!(!node.label.contains(TOKEN), "{}", node.id);
-        assert!(!node.tooltip.clone().unwrap_or_default().contains(TOKEN));
+        assert!(!node.description.clone().unwrap_or_default().contains(TOKEN));
     }
 }
 

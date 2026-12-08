@@ -745,7 +745,8 @@ fn a_blank_summary_marks_the_field_names_the_type_and_sends_nothing() {
 
 #[test]
 fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
-    let mut model = settled(&["A-1", "A-2"]);
+    let mut model = model();
+    answer(&mut model, "A", 1, super::to_do_page(&["A-1", "A-2"]));
     let generation = ready(&mut model);
     typed(&mut model, "Fix login", "");
     submit(&mut model);
@@ -756,7 +757,7 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
     assert!(main(&model).create.is_none());
     assert_eq!(keys(&model), ["A-1", "A-2", "A-9"]);
     let group = &groups(&model)[0];
-    assert_eq!(group.head.count, 3);
+    assert_eq!(super::head_count(&group.head), 3);
     let added = group.rows.last().unwrap();
     assert_eq!(added.summary, "Fix login");
     assert_eq!(added.issue_type.as_deref(), Some("Task"));
@@ -773,7 +774,8 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
 
 #[test]
 fn the_new_row_shows_the_summary_that_was_sent_not_the_text_edited_in_flight() {
-    let mut model = settled(&["A-1"]);
+    let mut model = model();
+    answer(&mut model, "A", 1, super::to_do_page(&["A-1"]));
     let generation = ready(&mut model);
     typed(&mut model, "  Fix login  ", "");
     submit(&mut model);
@@ -815,7 +817,13 @@ fn a_refresh_in_flight_keeps_the_new_row_when_its_page_was_read_before_the_creat
     submit(&mut model);
     created(&mut model, generation, "A-9");
 
-    answered(&mut model, "A", refresh, page(&["A-1"]));
+    super::answered_listing(
+        &mut model,
+        "A",
+        refresh,
+        page(&["A-1"]),
+        &[row("A-9", "To Do")],
+    );
 
     assert_eq!(keys(&model), ["A-1", "A-9"]);
 }
@@ -840,13 +848,14 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
 
     let names: Vec<String> = groups(&model).iter().map(|g| g.head.name.clone()).collect();
     assert_eq!(names.len(), 2);
-    assert!(names.contains(&"To Do".to_string()));
+    assert!(names.contains(&copy::TODO_GROUP.to_string()));
     assert_eq!(keys(&model).len(), 2);
 }
 
 #[test]
 fn a_collapsed_group_expands_and_a_missing_group_appears() {
-    let mut model = settled(&["A-1"]);
+    let mut model = model();
+    answer(&mut model, "A", 1, super::to_do_page(&["A-1"]));
     let id = groups(&model)[0].head.id.clone();
     send(&mut model, Intent::ToggleGroup { id });
     assert!(!groups(&model)[0].head.expanded);
@@ -871,7 +880,7 @@ fn an_empty_project_gives_way_to_the_group_of_the_first_status() {
     created(&mut model, generation, "A-9");
 
     assert_eq!(keys(&model), ["A-9"]);
-    assert_eq!(groups(&model)[0].head.name, "To Do");
+    assert_eq!(groups(&model)[0].head.name, copy::TODO_GROUP);
 }
 
 #[test]

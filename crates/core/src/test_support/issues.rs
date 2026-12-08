@@ -4,8 +4,22 @@ use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 pub fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
     let jira = FakeJira::mockup_world();
     scenarios::with_open_issues(&jira, project, count);
+    let keys: Vec<String> = (1..=count).map(|at| format!("{project}-{at}")).collect();
+    move_to_review(&jira, &keys);
     jira
 }
+
+pub fn move_to_review(jira: &FakeJira, keys: &[String]) {
+    jira.with_world(|world| {
+        for key in keys {
+            if let Some(issue) = world.issue_mut(key) {
+                IN_REVIEW.clone_into(&mut issue.status);
+            }
+        }
+    });
+}
+
+const IN_REVIEW: &str = "In Review";
 
 #[must_use]
 pub fn requests_of(jira: &FakeJira, call: Call) -> Vec<Recorded> {

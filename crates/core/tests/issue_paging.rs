@@ -9,8 +9,8 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
-    issue_states, issues_view, main_view, pane_view, pick, rate_limited, row_keys, select,
-    select_project, showed_loading_more, sorted_row_keys,
+    issue_states, issues_view, main_view, other_row_keys, pane_view, pick, rate_limited, row_keys,
+    select, select_project, showed_loading_more,
 };
 
 mod session_support;
@@ -265,10 +265,10 @@ fn a_hundred_and_one_open_issues_send_two_requests() {
 #[test]
 fn a_page_that_says_it_is_not_last_but_gives_no_token_ends_the_paging() {
     let fake = FakeJira::mockup_world();
-    fake.answer_next_search(&["CASE-1", "CASE-2"], Some(false), None);
-    let harness = signed_in_with_rows(&fake, 2);
+    fake.answer_next_search(&["CASE-2", "CASE-4"], Some(false), None);
+    let harness = signed_in_to(&fake);
     harness.settle();
-    assert_eq!(sorted_row_keys(&harness), ["CASE-1", "CASE-2"]);
+    assert_eq!(other_row_keys(&harness), ["CASE-2", "CASE-4"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
 }
@@ -276,10 +276,10 @@ fn a_page_that_says_it_is_not_last_but_gives_no_token_ends_the_paging() {
 #[test]
 fn a_page_that_says_it_is_last_but_gives_a_token_ends_the_paging() {
     let fake = FakeJira::mockup_world();
-    fake.answer_next_search(&["CASE-1", "CASE-2"], Some(true), Some("more"));
-    let harness = signed_in_with_rows(&fake, 2);
+    fake.answer_next_search(&["CASE-2", "CASE-4"], Some(true), Some("more"));
+    let harness = signed_in_to(&fake);
     harness.settle();
-    assert_eq!(sorted_row_keys(&harness), ["CASE-1", "CASE-2"]);
+    assert_eq!(other_row_keys(&harness), ["CASE-2", "CASE-4"]);
     assert!(!shown(&harness).cap_notice);
     assert_eq!(searches(&fake).len(), 1);
 }

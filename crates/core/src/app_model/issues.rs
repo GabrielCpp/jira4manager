@@ -1,22 +1,28 @@
 use std::collections::HashSet;
 
-use jira_api::{IssueQuery, IssueRow, JiraError, Scope};
+use jira_api::{IssueRow, JiraError, ListScope, Scope};
 
 use super::board_filters::FilterScope;
 use super::pills::{epic_summary, idle_pills};
+use super::todo::{
+    TodoHead, holds_a_state, left_todo, throttle_view, todo_category, todo_foot, todo_head,
+    view_count,
+};
 use super::{AppModel, Cmd, IssuesPage, Opened, PageRequest, Place};
 use crate::copy;
+use crate::jql;
 use crate::snapshot::{
-    ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
-    IssuesView, MoveControl, RowView, ToggleView, ToolbarView, ViewKind,
+    ClearView, EpicChip, FilterBarView, GroupFoot, GroupHead, GroupView, Indicator,
+    IssuesState as Shown, IssuesView, MoveControl, RowView, ToggleView, ToolbarView, ViewKind,
 };
-use crate::state::filters::{Filters, type_chips};
-use crate::state::groups::{Group, StatusBook, group, shown_keys};
+use crate::state::filters::type_chips;
+use crate::state::groups::{Category, Group, StatusBook, group, group_id, shown_keys};
 use crate::state::issues::{
     Appended, Banner, ISSUE_CAP, IssueList, IssuesLoad, IssuesState, Listing, Paging,
     ProjectMemory, Refresh, ShowDone,
 };
 use crate::state::navigation::Start;
+use crate::state::todo::TodoGroup;
 
 impl AppModel {
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
@@ -43,29 +49,41 @@ impl AppModel {
         let generation = self.next_generation();
         let stop = self.clear_detail();
         self.highlight = None;
-        let state = match self.memories.get(key) {
-            Some(memory) => IssuesState::Listing(Box::new(Listing::remembered(memory))),
-            None => IssuesState::Skeleton,
+        let (state, kept_types) = match self.memories.get_mut(key) {
+            Some(memory) => (
+                IssuesState::Listing(Box::new(Listing::remembered(memory))),
+                Some(memory.types.clone()),
+            ),
+            None => (IssuesState::Skeleton, None),
         };
+        let asks_now = kept_types.filter(|_| self.todo_needs_filter_search(key));
         self.issues = Some(IssuesLoad {
             project: key.to_string(),
             generation,
             state,
+            todo_asked: asks_now.as_ref().map(|_| generation),
         });
-        stop.into_iter()
+        let mut cmds: Vec<Cmd> = stop
+            .into_iter()
             .chain([self.load_issues(key, generation)])
-            .collect()
+            .collect();
+        if let Some(types) = asks_now {
+            cmds.extend(self.open_todo(key, types.as_deref()));
+        }
+        cmds
     }
 
     pub(super) fn leave_project(&mut self) {
         let Some(load) = self.issues.as_ref() else {
             return;
         };
-        if let Some(memory) = self.memories.get_mut(&load.project)
-            && memory.show_done == ShowDone::Pending
-        {
+        let Some(memory) = self.memories.get_mut(&load.project) else {
+            return;
+        };
+        if memory.show_done == ShowDone::Pending {
             memory.show_done = ShowDone::Off;
         }
+        memory.todo = memory.todo.take().and_then(TodoGroup::left);
     }
 
     fn load_issues(&self, project: &str, generation: u64) -> Cmd {
@@ -231,6 +249,13 @@ impl AppModel {
             Ok(opened) => opened,
             Err(error) => {
                 self.open_failed(&copy::issues_failure_line(&error), true);
+                if let Some(todo) = self
+                    .memories
+                    .get_mut(project)
+                    .and_then(|memory| memory.todo.as_mut())
+                {
+                    todo.open_failed();
+                }
                 return self.after_open(false);
             }
         };
@@ -241,6 +266,7 @@ impl AppModel {
             epic_types,
             page,
         } = opened;
+        let todo_types = types.clone();
         let visible = !(page.rows.is_empty() && page.next.is_some());
         let skeleton = matches!(
             self.issues.as_ref().map(|load| &load.state),
@@ -273,6 +299,13 @@ impl AppModel {
             };
             self.after_append(appended)
         };
+        let asked = self
+            .issues
+            .as_ref()
+            .is_some_and(|load| load.todo_asked == Some(generation));
+        if !asked {
+            cmds.extend(self.open_todo(project, todo_types.as_deref()));
+        }
         if visible {
             cmds.extend(self.persist_choice(project));
         }
@@ -375,7 +408,7 @@ impl AppModel {
         }
         self.filters.type_id = id;
         self.retain_highlight();
-        Vec::new()
+        self.todo_filter_changed()
     }
 
     pub(super) fn set_filter_text(&mut self, text: &str) -> Vec<Cmd> {
@@ -384,17 +417,31 @@ impl AppModel {
         };
         self.filters_mut(scope).text = text.replace(['\r', '\n'], " ");
         self.retain_highlight();
-        Vec::new()
+        if scope == FilterScope::Issues {
+            self.todo_filter_changed()
+        } else {
+            Vec::new()
+        }
     }
 
     pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
-        match self.filter_scope() {
-            Some(FilterScope::Issues) => self.filters.reset(),
-            Some(FilterScope::Board) => self.board_filters.reset(),
+        let issues = match self.filter_scope() {
+            Some(FilterScope::Issues) => {
+                self.filters.reset();
+                true
+            }
+            Some(FilterScope::Board) => {
+                self.board_filters.reset();
+                false
+            }
             None => return Vec::new(),
-        }
+        };
         self.retain_highlight();
-        Vec::new()
+        if issues {
+            self.todo_filter_changed()
+        } else {
+            Vec::new()
+        }
     }
 
     fn after_open(&mut self, refreshed: bool) -> Vec<Cmd> {
@@ -564,7 +611,7 @@ impl AppModel {
         }
         listing.done_paging = Paging::Fetching;
         let request = PageRequest {
-            query: IssueQuery::new(&project, &memory.type_ids(), Scope::DoneRecent),
+            query: crate::jql::issues_search(&project, &memory.type_ids(), ListScope::DoneRecent),
             token: None,
         };
         self.load_page(request).into_iter().collect()
@@ -693,6 +740,7 @@ impl AppModel {
             .open
             .rows()
             .iter()
+            .chain(memory.todo_rows())
             .chain(memory.done.rows())
             .find(|row| row.key == key)
             .cloned()
@@ -749,6 +797,7 @@ impl AppModel {
                 ToolbarView {
                     show_done: idle,
                     count: None,
+                    count_quiet: false,
                     indicator: Indicator::RefreshFailed,
                     filters: self.idle_filter_bar(),
                 },
@@ -761,17 +810,26 @@ impl AppModel {
                 ToolbarView {
                     show_done: idle,
                     count: None,
+                    count_quiet: false,
                     indicator: Indicator::Refreshing,
                     filters: self.idle_filter_bar(),
                 },
                 Shown::Loading,
             ),
         };
+        let throttle = match &load.state {
+            IssuesState::Listing(_) => self
+                .memories
+                .get(&load.project)
+                .and_then(|memory| throttle_view(memory.todo.as_ref())),
+            IssuesState::Skeleton | IssuesState::Failed(_) => None,
+        };
         IssuesView {
             project_key: load.project.clone(),
             project_name: self.project_name(&load.project),
             toolbar,
             state,
+            throttle,
         }
     }
 
@@ -783,7 +841,14 @@ impl AppModel {
     ) -> (ToolbarView, Shown) {
         let on = memory.show_done == ShowDone::On;
         let groups = self.visible_groups(memory);
+        let todo = memory.todo.as_ref();
+        let todo_shown: usize = groups
+            .iter()
+            .filter(|group| group.category == Category::ToDo)
+            .map(|group| group.rows.len())
+            .sum();
         let displayed: usize = groups.iter().map(|group| group.rows.len()).sum();
+        let others = displayed - todo_shown;
         let in_flight = listing.open_busy()
             || listing.done_busy()
             || listing.done_waiting
@@ -807,7 +872,8 @@ impl AppModel {
                 pending: memory.show_done == ShowDone::Pending,
                 enabled: true,
             },
-            count: Some(copy::issue_count(displayed)),
+            count: None,
+            count_quiet: false,
             indicator,
             filters: self.filter_bar(memory),
         };
@@ -823,16 +889,16 @@ impl AppModel {
                 && !memory.done.is_empty());
         let cap_notice =
             listing.open_paging == Paging::Capped || (on && listing.done_paging == Paging::Capped);
-        if displayed == 0 && in_scope(memory) > 0 {
-            let line = if cap_notice {
-                copy::NO_MATCH_CAPPED
-            } else if banner.is_some() {
-                copy::NO_MATCH_INCOMPLETE
-            } else if in_flight {
-                copy::NO_MATCH_YET
-            } else {
-                copy::NO_MATCH
-            };
+        let (count, count_quiet) = view_count(todo, todo_shown, others, cap_notice);
+        let toolbar = ToolbarView {
+            count: Some(count),
+            count_quiet,
+            ..toolbar
+        };
+        let answered_empty = todo.is_some_and(|todo| !todo.on_screen()) && !holds_a_state(todo);
+        let empty_view = displayed == 0 && !holds_a_state(todo);
+        if empty_view && (in_scope(memory) > 0 || (answered_empty && self.filters.active())) {
+            let line = no_match_line(cap_notice, todo, banner.is_some(), in_flight);
             return (
                 toolbar,
                 Shown::NoMatch {
@@ -843,32 +909,22 @@ impl AppModel {
                 },
             );
         }
-        if displayed == 0 && listing.open_paging != Paging::Fetching {
+        if empty_view && listing.open_paging != Paging::Fetching {
             return (toolbar, Shown::Empty { banner });
         }
         let views = groups
             .iter()
             .map(|group| {
-                let expanded = !memory.collapsed.contains(&group.id);
-                GroupView {
-                    head: GroupHead {
-                        id: group.id.clone(),
-                        name: group.name.clone(),
-                        category: group.category,
-                        count: group.rows.len(),
-                        count_label: copy::issue_count(group.rows.len()),
-                        expanded,
-                    },
-                    rows: if expanded {
-                        group
-                            .rows
-                            .iter()
-                            .map(|row| self.row_view(row, memory, selected))
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                }
+                let foot = (group.category == Category::ToDo).then(|| {
+                    todo_foot(
+                        todo,
+                        listing.banner.as_ref(),
+                        group.rows.len(),
+                        others,
+                        self.filters.active(),
+                    )
+                });
+                self.group_view(group, memory, selected, foot.flatten())
             })
             .collect();
         (
@@ -882,6 +938,47 @@ impl AppModel {
         )
     }
 
+    fn group_view(
+        &self,
+        group: &Group<'_>,
+        memory: &ProjectMemory,
+        selected: Option<&str>,
+        foot: Option<GroupFoot>,
+    ) -> GroupView {
+        let expanded = !memory.collapsed.contains(&group.id);
+        let todo = memory.todo.as_ref();
+        let is_todo = group.category == Category::ToDo;
+        let head = if is_todo {
+            todo_head(todo, group.rows.len())
+        } else {
+            TodoHead {
+                text: group.rows.len().to_string(),
+                label: copy::issue_count(group.rows.len()),
+            }
+        };
+        GroupView {
+            head: GroupHead {
+                id: group.id.clone(),
+                name: group.name.clone(),
+                category: group.category,
+                count_text: head.text,
+                count_label: head.label,
+                expanded,
+            },
+            dimmed: is_todo && todo.is_some_and(TodoGroup::filtering),
+            foot,
+            rows: if expanded {
+                group
+                    .rows
+                    .iter()
+                    .map(|row| self.row_view(row, memory, selected))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
     fn idle_filter_bar(&self) -> FilterBarView {
         FilterBarView {
             types: type_chips([], self.filters.type_id.as_deref()),
@@ -893,6 +990,7 @@ impl AppModel {
                 .then_some(ClearView { enabled: false }),
             enabled: false,
             jql: None,
+            jql_note: None,
             pills: idle_pills(&self.filters),
         }
     }
@@ -912,19 +1010,35 @@ impl AppModel {
             .as_ref()
             .map(|load| load.project.as_str())
             .unwrap_or_default();
+        let jira_query = memory
+            .todo
+            .as_ref()
+            .filter(|todo| !todo.on_screen())
+            .map(TodoGroup::current_query);
         FilterBarView {
             types,
             text: self.filters.text.clone(),
             text_revision: self.filters.revision,
             clear: self.filters.active().then_some(ClearView { enabled: true }),
             enabled: true,
-            jql: Some(Filters::jql(
-                project,
-                type_name,
-                &self.filters.values,
-                &self.filters.text,
-                memory.show_done != ShowDone::Off,
-            )),
+            jql: Some(match jira_query {
+                Some(query) => query.jql(),
+                None => jql::issues_echo(
+                    project,
+                    type_name,
+                    &self.filters.values,
+                    &self.filters.text,
+                    memory.show_done != ShowDone::Off,
+                ),
+            }),
+            jql_note: jira_query.map(|query| {
+                if query.counts() {
+                    copy::JIRA_COUNT_APPROXIMATE
+                } else {
+                    copy::NO_COUNT_ASKED
+                }
+                .to_owned()
+            }),
             pills: self.pills_view(memory),
         }
     }
@@ -946,27 +1060,41 @@ impl AppModel {
     fn visible_groups<'a>(&self, memory: &'a ProjectMemory) -> Vec<Group<'a>> {
         let needle = self.filters.needle();
         let listed = |row: &&IssueRow| self.filters.lists(&self.shown_row(row), needle.as_deref());
-        let open = memory.open.rows().iter().filter(listed);
-        let done: Vec<&IssueRow> = if memory.show_done == ShowDone::On {
-            let open_keys: HashSet<&str> = memory
-                .open
-                .rows()
-                .iter()
-                .map(|row| row.key.as_str())
-                .collect();
-            memory
-                .done
-                .rows()
-                .iter()
-                .filter(|row| !open_keys.contains(row.key.as_str()))
-                .filter(listed)
-                .collect()
-        } else {
-            Vec::new()
+        let (others, todo_rows) = split_rows(memory);
+        let done: Vec<&IssueRow> = shown_done(memory).into_iter().filter(listed).collect();
+        let mut groups = group(
+            others.into_iter().filter(listed),
+            done,
+            &memory.statuses,
+            |key| memory.listed_unranked(key),
+        );
+        let todo = memory.todo.as_ref();
+        let by_values = |row: &&IssueRow| self.filters.lists_by_values(&self.shown_row(row));
+        let rows: Vec<&IssueRow> = match todo {
+            Some(todo) if todo.on_screen() => todo_rows.into_iter().filter(listed).collect(),
+            Some(todo) if todo.shown.is_whole() && !todo.filtering() => {
+                todo_rows.into_iter().filter(by_values).collect()
+            }
+            _ => todo_rows,
         };
-        group(open, done, &memory.statuses, |key| {
-            memory.listed_unranked(key)
-        })
+        let drawn =
+            !todo.is_some_and(TodoGroup::on_screen) || !rows.is_empty() || self.filters.active();
+        if drawn {
+            let at = groups
+                .iter()
+                .position(|group| group.category > Category::ToDo)
+                .unwrap_or(groups.len());
+            groups.insert(
+                at,
+                Group {
+                    id: group_id(Category::ToDo, copy::TODO_GROUP),
+                    name: copy::TODO_GROUP.to_owned(),
+                    category: Category::ToDo,
+                    rows,
+                },
+            );
+        }
+        groups
     }
 
     fn row_view(&self, row: &IssueRow, memory: &ProjectMemory, selected: Option<&str>) -> RowView {
@@ -1026,26 +1154,84 @@ pub(super) fn assignee_of(row: &IssueRow) -> Option<String> {
         .map(|assignee| assignee.display_name.clone())
 }
 
+fn no_match_line(
+    cap_notice: bool,
+    todo: Option<&TodoGroup>,
+    banner: bool,
+    in_flight: bool,
+) -> &'static str {
+    if cap_notice && todo.is_none_or(TodoGroup::on_screen) {
+        copy::NO_MATCH_CAPPED
+    } else if banner {
+        copy::NO_MATCH_INCOMPLETE
+    } else if in_flight {
+        copy::NO_MATCH_YET
+    } else {
+        copy::NO_MATCH
+    }
+}
+
+fn split_rows(memory: &ProjectMemory) -> (Vec<&IssueRow>, Vec<&IssueRow>) {
+    let open_keys: HashSet<&str> = memory
+        .open
+        .rows()
+        .iter()
+        .map(|row| row.key.as_str())
+        .collect();
+    let held: HashSet<&str> = memory
+        .todo_rows()
+        .iter()
+        .map(|row| row.key.as_str())
+        .collect();
+    let mut others = Vec::new();
+    let mut todo = Vec::new();
+    let mut moved_in = Vec::new();
+    for row in memory.open.rows() {
+        if !todo_category(memory, row) {
+            others.push(row);
+        } else if memory.todo.is_none() {
+            todo.push(row);
+        } else if memory
+            .todo
+            .as_ref()
+            .is_some_and(|group| !held.contains(row.key.as_str()) && group.shown.query.admits(row))
+        {
+            moved_in.push(row);
+        }
+    }
+    for row in memory.todo_rows() {
+        if !left_todo(memory, row) {
+            todo.push(row);
+        } else if !open_keys.contains(row.key.as_str()) {
+            others.push(row);
+        }
+    }
+    todo.extend(moved_in);
+    (others, todo)
+}
+
+fn shown_done(memory: &ProjectMemory) -> Vec<&IssueRow> {
+    if memory.show_done != ShowDone::On {
+        return Vec::new();
+    }
+    let held: HashSet<&str> = memory
+        .open
+        .rows()
+        .iter()
+        .chain(memory.todo_rows())
+        .map(|row| row.key.as_str())
+        .collect();
+    memory
+        .done
+        .rows()
+        .iter()
+        .filter(|row| !held.contains(row.key.as_str()))
+        .collect()
+}
+
 pub(super) fn scoped_rows(memory: &ProjectMemory) -> impl Iterator<Item = &IssueRow> {
-    let open_keys: HashSet<&str> = if memory.show_done == ShowDone::On {
-        memory
-            .open
-            .rows()
-            .iter()
-            .map(|row| row.key.as_str())
-            .collect()
-    } else {
-        HashSet::new()
-    };
-    let done: &[IssueRow] = if memory.show_done == ShowDone::On {
-        memory.done.rows()
-    } else {
-        &[]
-    };
-    memory.open.rows().iter().chain(
-        done.iter()
-            .filter(move |row| !open_keys.contains(row.key.as_str())),
-    )
+    let (others, todo) = split_rows(memory);
+    others.into_iter().chain(todo).chain(shown_done(memory))
 }
 
 fn in_scope(memory: &ProjectMemory) -> usize {

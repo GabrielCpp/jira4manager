@@ -6,7 +6,7 @@ use j4m_core::Intent;
 use j4m_core::snapshot::{Indicator, ProgressView, ViewKind};
 use j4m_core::test_support::epics_open;
 use jira_api::fake::{Call, FakeJira, scenarios};
-use jira_api::{IssueQuery, JiraError, Scope};
+use jira_api::{IssueQuery, JiraError, PortScope};
 use support::epics::{
     await_listed, await_progress, await_progress_queries, choose_epic, counted, epic_keys,
     epic_row, epic_rows, progress, progress_failure, refresh, show, sync, toggle_done,
@@ -23,7 +23,7 @@ fn progress_queries(fake: &FakeJira) -> Vec<String> {
 }
 
 fn progress_jql(keys: &[String]) -> String {
-    IssueQuery::under("CASE", keys, Scope::Progress).jql()
+    IssueQuery::under("CASE", keys, PortScope::Progress).jql()
 }
 
 fn keys_named(jql: &str) -> usize {

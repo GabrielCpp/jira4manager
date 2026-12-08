@@ -18,8 +18,8 @@ use session_support::{
     status_error, still_signed_in, stored_token, wait_for_timer,
 };
 use support::{
-    current_projects, group_views, issues_view, main_view, open_first_issue, pane_view,
-    project_keys, row_keys, row_view, signed_in,
+    current_projects, group_views, issues_view, main_view, open_first_issue, option_id, pane_view,
+    pick_status, project_keys, row_keys, row_view, signed_in,
 };
 
 mod session_support;
@@ -675,7 +675,7 @@ fn a_refused_sign_out_keeps_the_status_change_and_its_read_back() {
     let key = open_first_issue(&harness);
     let before = pane_view(&harness).status;
     let held = harness.jira.hold(Call::RunTransition);
-    pick_first_status(&harness, &key);
+    pick_status(&harness, &key, &option_id(&harness, "In Review"));
     harness.send(Intent::SignOut);
     assert_eq!(message(&harness), Some(refusal()));
     held.release();

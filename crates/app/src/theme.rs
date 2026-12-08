@@ -3,6 +3,8 @@ use std::rc::Rc;
 use gpui::App;
 use gpui_component::theme::{Theme, ThemeConfig, ThemeMode};
 
+pub const DIMMED: f32 = 0.6;
+
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     let theme = Theme::global_mut(cx);

@@ -39,3 +39,17 @@ reasons = [
   "the backlog view's import block names the section snapshot types and the issue row and header widgets its sections draw with, so it changes when a backlog section or row gains or drops a part",
   "the board view's import block names the column and card snapshot types and the chip and avatar widgets its cards draw with, so it changes when a board column or card gains or drops a part",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/jira-api/src/queue.rs", "crates/jira-api/src/port.rs"]
+reasons = [
+  "the queue's import block names every type the port's methods take, so it changes when the queue wraps another method",
+  "the port's import block names the types its declarations need, so it changes when the port gains or drops a method",
+]
+
+[[check-clones.coincidence]]
+files = ["crates/app/tests/support/screen_fields.rs", "crates/jira-api/src/queue.rs"]
+reasons = [
+  "the screen-fields test double forwards each port method to the fake unchanged, so it changes when an app test needs another field change",
+  "the queue forwards each port method after the per-site gate, so it changes when the gate's rule changes",
+]

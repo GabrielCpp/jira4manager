@@ -258,7 +258,7 @@ fn a_collapsed_group_hides_its_rows_and_keeps_its_count() {
 
     let first = groups(&harness).remove(0);
     assert!(!first.head.expanded);
-    assert_eq!(first.head.count, 2);
+    assert_eq!(first.head.count_text, "2");
     assert_eq!(first.rows, vec![]);
     assert_eq!(count_text(&harness).as_deref(), Some("5 epics"));
     harness.send(Intent::ToggleGroup { id });
@@ -605,7 +605,7 @@ fn a_project_switch_during_a_load_shows_no_foreign_epics() {
         &jira_api::IssueQuery::new(
             "CASE",
             &["10103".to_string()],
-            jira_api::Scope::OpenEpicRows,
+            jira_api::PortScope::OpenEpicRows,
         )
         .jql(),
     );

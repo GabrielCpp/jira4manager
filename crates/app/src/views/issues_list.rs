@@ -6,15 +6,16 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, v_flex};
-use j4m_core::snapshot::{IssuesState, IssuesView};
+use j4m_core::snapshot::{Category, GroupFoot, IssuesState, IssuesView};
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::theme::DIMMED;
 use crate::views::count_tip::CountControls;
 use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
-use crate::views::{issue_filters, issues_toolbar, send};
+use crate::views::{group_foot, issue_filters, issues_toolbar, send, throttle_line};
 use crate::widgets::{button, focus_ring, note, ring_color, select};
 use crate::{a11y, strings};
 
@@ -25,26 +26,9 @@ pub fn highlighted(issues: &IssuesView) -> Option<String> {
 
 #[must_use]
 pub fn row_index(issues: &IssuesView, key: &str) -> Option<usize> {
-    let IssuesState::Groups {
-        groups,
-        cap_notice,
-        banner,
-        ..
-    } = &issues.state
-    else {
-        return None;
-    };
-    let mut at = usize::from(*cap_notice) + usize::from(banner.is_some());
-    for group in groups {
-        at += 1;
-        for row in &group.rows {
-            if row.key == key {
-                return Some(at);
-            }
-            at += 1;
-        }
-    }
-    None
+    entries(&issues.state).iter().position(|entry| {
+        matches!(entry, Entry::Group { entry, .. } if matches!(entry.as_ref(), GroupEntry::Row(row) if row.key == key))
+    })
 }
 
 pub const ROW_HINT: gpui::Pixels = px(32.);
@@ -54,7 +38,11 @@ pub const OVERDRAW: gpui::Pixels = px(200.);
 enum Entry {
     Cap,
     Banner(String),
-    Group(Box<GroupEntry>),
+    Group {
+        entry: Box<GroupEntry>,
+        dimmed: bool,
+    },
+    Foot(Box<GroupFoot>, bool),
     More,
 }
 
@@ -68,53 +56,78 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
     else {
         return Vec::new();
     };
-    let banner = banner.clone().map(Entry::Banner);
-    issue_groups::listed(
-        cap_notice.then_some(Entry::Cap).into_iter().chain(banner),
-        groups
-            .iter()
-            .map(|group| (&group.head, group.rows.as_slice())),
-        Entry::Group,
-        loading_more.then_some(Entry::More),
-    )
+    let mut out: Vec<Entry> = banner.clone().map(Entry::Banner).into_iter().collect();
+    let cap_under = groups
+        .iter()
+        .rposition(|group| group.head.category != Category::ToDo);
+    if *cap_notice && cap_under.is_none() {
+        out.push(Entry::Cap);
+    }
+    for (at, group) in groups.iter().enumerate() {
+        out.push(Entry::Group {
+            entry: Box::new(GroupEntry::Header {
+                head: group.head.clone(),
+                spaced: at > 0,
+            }),
+            dimmed: false,
+        });
+        out.extend(group.rows.iter().map(|row| Entry::Group {
+            entry: Box::new(GroupEntry::Row(row.clone())),
+            dimmed: group.dimmed,
+        }));
+        if let Some(foot) = &group.foot {
+            out.push(Entry::Foot(Box::new(foot.clone()), group.dimmed));
+        }
+        if *cap_notice && cap_under == Some(at) {
+            out.push(Entry::Cap);
+        }
+    }
+    if *loading_more {
+        out.push(Entry::More);
+    }
+    out
 }
 
 #[must_use]
 pub fn entry_count(issues: &IssuesView) -> usize {
-    let IssuesState::Groups {
-        groups,
-        cap_notice,
-        loading_more,
-        banner,
-    } = &issues.state
-    else {
-        return 0;
-    };
-    usize::from(*cap_notice)
-        + usize::from(banner.is_some())
-        + groups
-            .iter()
-            .map(|group| 1 + group.rows.len())
-            .sum::<usize>()
-        + usize::from(*loading_more)
+    entries(&issues.state).len()
 }
 
-fn render_entry(
-    entry: &Entry,
-    handle: &Rc<CoreHandle>,
-    press: &LabelPress,
+fn dim(element: AnyElement, dimmed: bool) -> AnyElement {
+    if dimmed {
+        div().opacity(DIMMED).child(element).into_any_element()
+    } else {
+        element
+    }
+}
+
+struct EntryControls {
+    handle: Rc<CoreHandle>,
+    press: LabelPress,
+    pending: Pending,
     fit: RowFit,
-    cx: &App,
-) -> AnyElement {
+}
+
+fn render_entry(entry: &Entry, controls: &EntryControls, cx: &App) -> AnyElement {
+    let EntryControls {
+        handle,
+        press,
+        pending,
+        fit,
+    } = controls;
     match entry {
         Entry::Cap => note("issues-cap", Role::Status, copy::CAP_NOTICE)
-            .pb_1()
+            .py_1()
             .into_any_element(),
         Entry::Banner(message) => div()
             .pb_1()
             .child(banner_line(message, handle, cx))
             .into_any_element(),
-        Entry::Group(entry) => issue_groups::render(entry, handle, press, fit, cx),
+        Entry::Group { entry, dimmed } => dim(
+            issue_groups::render(entry, handle, press, *fit, cx),
+            *dimmed,
+        ),
+        Entry::Foot(foot, dimmed) => dim(group_foot::render(foot, handle, pending, cx), *dimmed),
         Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
             .pt_1()
             .text_color(cx.theme().muted_foreground)
@@ -130,6 +143,25 @@ pub struct Controls<'a> {
     pub list_focused: bool,
     pub row_fit: RowFit,
     pub count: CountControls<'a>,
+}
+
+fn windowed_rows(
+    state: &IssuesState,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+) -> impl IntoElement {
+    let shown = Rc::new(entries(state));
+    let drawn = EntryControls {
+        handle: Rc::clone(handle),
+        press: Rc::clone(controls.pills.label_press),
+        pending: Rc::clone(controls.pills.pending),
+        fit: controls.row_fit,
+    };
+    gpui::list(controls.rows.clone(), move |at, _, cx| {
+        let _scope = a11y::enter("issues");
+        render_entry(&shown[at], &drawn, cx)
+    })
+    .size_full()
 }
 
 pub fn render(
@@ -170,17 +202,7 @@ pub fn render(
                 .child(placeholders(cx));
         }
         IssuesState::Groups { .. } => {
-            let shown = Rc::new(entries(&issues.state));
-            let handle = Rc::clone(handle);
-            let press = Rc::clone(controls.pills.label_press);
-            let fit = controls.row_fit;
-            list = list.child(
-                gpui::list(controls.rows.clone(), move |at, _, cx| {
-                    let _scope = a11y::enter("issues");
-                    render_entry(&shown[at], &handle, &press, fit, cx)
-                })
-                .size_full(),
-            );
+            list = list.child(windowed_rows(&issues.state, controls, handle));
         }
         IssuesState::Empty { banner } => {
             if let Some(message) = banner {
@@ -200,7 +222,7 @@ pub fn render(
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx).mb_1());
             }
-            list = list.child(no_match(line, controls.pills.pending, handle, cx));
+            list = list.child(no_match("issues", line, controls.pills.pending, handle, cx));
             if *loading_more {
                 list = list.child(
                     note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
@@ -226,6 +248,12 @@ pub fn render(
         .p_3()
         .gap_2()
         .child(toolbar)
+        .children(
+            issues
+                .throttle
+                .as_ref()
+                .map(|throttle| throttle_line::render(throttle, handle, cx)),
+        )
         .child(
             v_flex()
                 .relative()
@@ -251,16 +279,29 @@ fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
         .child(button("issues-new", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)))
 }
 
-fn no_match(line: &str, pending: &Pending, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
-    centered("issues-no-match", line)
+pub(crate) fn no_match(
+    prefix: &str,
+    line: &str,
+    pending: &Pending,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Stateful<Div> {
+    centered(&format!("{prefix}-no-match"), line)
         .child(glyph("∅", cx.theme().muted_foreground))
-        .child(note("issues-no-match-line", Role::Heading, line).text_color(cx.theme().foreground))
         .child(
-            note("issues-no-match-hint", Role::Paragraph, copy::NO_MATCH_HINT)
-                .text_color(cx.theme().muted_foreground),
+            note(&format!("{prefix}-no-match-line"), Role::Heading, line)
+                .text_color(cx.theme().foreground),
         )
         .child(
-            button("issues-no-match-clear", copy::CLEAR_FILTERS)
+            note(
+                &format!("{prefix}-no-match-hint"),
+                Role::Paragraph,
+                copy::NO_MATCH_HINT,
+            )
+            .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            button(&format!("{prefix}-no-match-clear"), copy::CLEAR_FILTERS)
                 .on_click(issue_filters::clear_and_focus(handle, pending)),
         )
 }

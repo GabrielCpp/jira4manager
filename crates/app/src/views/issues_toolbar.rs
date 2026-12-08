@@ -9,7 +9,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::count_tip::{CountControls, Opens, count_anchor};
+use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
 use crate::views::value_pills::PillControls;
 use crate::views::{issue_filters, send};
 use crate::widgets::{Btn, button, region};
@@ -32,12 +32,16 @@ pub fn render(
             button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
         );
     if let Some(text) = &toolbar.count {
-        let jql = toolbar.filters.jql.as_deref();
+        let query = Query {
+            jql: toolbar.filters.jql.as_deref(),
+            note: toolbar.filters.jql_note.as_deref(),
+        };
         let opens = Opens::Rightward;
         bar = bar.child(count_anchor(
             pills.bar.prefix(),
             text,
-            jql,
+            toolbar.count_quiet,
+            &query,
             opens,
             count,
             cx,

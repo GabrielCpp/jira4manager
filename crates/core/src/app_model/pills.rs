@@ -11,6 +11,7 @@ use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
 use crate::state::filters::{Filters, contains_needle, needle_of};
 use crate::state::highlight;
 use crate::state::issues::ProjectMemory;
+use crate::state::todo::TodoGroup;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 
 type PillSource<'a> = (Vec<Cow<'a, IssueRow>>, Cow<'a, HashMap<String, String>>);
@@ -229,6 +230,7 @@ fn pill_view(
     rows: &[&IssueRow],
     epics: &HashMap<String, String>,
     enabled: bool,
+    counted: bool,
 ) -> PillView {
     let values = &filters.values;
     let ticks = values.count(pill);
@@ -279,13 +281,17 @@ fn pill_view(
             values: visible
                 .iter()
                 .map(|option| {
-                    let count = tally.get(&option.key.token()).copied().unwrap_or(0);
+                    let count =
+                        counted.then(|| tally.get(&option.key.token()).copied().unwrap_or(0));
                     ValueView {
                         token: option.key.token(),
                         text: option.text.clone(),
                         ticked: values.is_ticked(pill, &option.key),
                         count,
-                        label: copy::value_label(&option.text, count),
+                        label: count.map_or_else(
+                            || option.text.clone(),
+                            |count| copy::value_label(&option.text, count),
+                        ),
                         group: option.group,
                     }
                 })
@@ -308,10 +314,11 @@ pub(super) fn pills_over(
     rows: &[&IssueRow],
     epics: &HashMap<String, String>,
     filters: &Filters,
+    counted: bool,
 ) -> Vec<PillView> {
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, filters, rows, epics, true))
+        .map(|&pill| pill_view(pill, filters, rows, epics, true, counted))
         .collect()
 }
 
@@ -319,7 +326,7 @@ pub(super) fn idle_pills(filters: &Filters) -> Vec<PillView> {
     let epics = HashMap::new();
     Pill::ALL
         .iter()
-        .map(|&pill| pill_view(pill, filters, &[], &epics, false))
+        .map(|&pill| pill_view(pill, filters, &[], &epics, false, true))
         .collect()
 }
 
@@ -327,7 +334,8 @@ impl AppModel {
     pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
         let rows = self.pill_rows(memory);
         let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        pills_over(&rows, &memory.epics, &self.filters)
+        let counted = memory.todo.as_ref().is_none_or(TodoGroup::on_screen);
+        pills_over(&rows, &memory.epics, &self.filters, counted)
     }
 
     fn pill_rows<'a>(&self, memory: &'a ProjectMemory) -> Vec<Cow<'a, IssueRow>> {

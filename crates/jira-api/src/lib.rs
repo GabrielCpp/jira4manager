@@ -5,6 +5,7 @@ mod http;
 mod model;
 mod ordered;
 mod port;
+mod queue;
 mod time;
 
 #[cfg(feature = "fake")]
@@ -25,9 +26,10 @@ pub use model::{
 pub use port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS,
     CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, LABEL_PAGE_SIZE, LOOKUP_FIELDS,
-    MEMBERSHIP_FIELDS, MOVE_LIMIT, PAGE_SIZE, PROGRESS_FIELDS, ROW_FIELDS, Scope, SectionList,
-    SectionQuery, SprintStates,
+    ListScope, MEMBERSHIP_FIELDS, MOVE_LIMIT, PAGE_SIZE, PROGRESS_FIELDS, PortScope, ROW_FIELDS,
+    Scope, SectionList, SectionQuery, SprintStates,
 };
+pub use queue::Queued;
 pub use time::{
     civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,
 };

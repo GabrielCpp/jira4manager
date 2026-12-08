@@ -2,6 +2,7 @@ pub mod adapters;
 pub mod commands;
 pub mod config;
 pub mod copy;
+pub mod jql;
 pub mod ports;
 pub mod runner;
 pub mod snapshot;

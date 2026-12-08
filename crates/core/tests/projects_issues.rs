@@ -2,15 +2,15 @@
 
 use std::time::Duration;
 
-use j4m_core::snapshot::{IssuesState, ProjectsView, RowView};
+use j4m_core::snapshot::{GroupFoot, IssuesState, ProjectsView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, scenarios};
 use support::{
-    current_projects, issue_states, issues_view, main_view, open_first_issue, pane_view,
-    project_keys, requests_to, row_keys, select_project, showed_loading_more, signed_in_to,
-    state_kinds,
+    current_projects, issue_states, issues_view, main_view, open_first_issue, other_row_keys,
+    pane_view, project_keys, requests_to, row_keys, select_project, showed_loading_more,
+    signed_in_to, state_kinds,
 };
 
 mod support;
@@ -179,12 +179,13 @@ fn the_first_page_reads_the_types_then_searches_open_standard_issues() {
             (Call::CreatableTypes, "CASE".to_string()),
             (Call::SearchEpics, "CASE".to_string()),
             (Call::Search, "CASE".to_string()),
+            (Call::SearchToDo, "CASE".to_string()),
         ]
     );
     let searches = requests_to(&fake, Call::Search);
     assert_eq!(
         searches[0].detail,
-        "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC"
     );
     assert_eq!(
         row_keys(&harness),
@@ -381,12 +382,14 @@ fn a_visited_project_shows_its_earlier_rows_at_once_and_then_the_refreshed_list(
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
     assert_eq!(rows(&harness).len(), 7);
+    let cached = other_row_keys(&harness);
     select_project(&harness, "CASE1");
     fake.with_world(|world| {
         world.add_issue("CASE", "Task", "Added meanwhile", "To Do", "High");
     });
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE");
+    assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(rows(&harness).len(), 7);
     held.release();
     harness.settle();
@@ -397,13 +400,16 @@ fn a_visited_project_shows_its_earlier_rows_at_once_and_then_the_refreshed_list(
 fn a_failed_refresh_of_a_visited_project_keeps_the_rows_under_a_banner_and_try_again_refreshes() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
+    let cached = other_row_keys(&harness);
     fake.refuse_next_on(Call::Search, "CASE", 500);
     let held = fake.hold_on(Call::Search, "CASE");
     select_project(&harness, "CASE1");
     select_project(&harness, "CASE");
+    assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(rows(&harness).len(), 7);
     held.release();
     harness.settle();
+    assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(rows(&harness).len(), 7);
     assert_eq!(
         banner_text(&harness),
@@ -461,12 +467,49 @@ fn a_status_change_in_flight_survives_a_switch_and_shows_on_return() {
     assert_eq!(row_keys(&harness), ["CASE1-1"]);
     assert!(main_view(&harness).pane.is_none());
     let held = fake.hold_on(Call::Search, "CASE");
+    let held_to_do = fake.hold_on(Call::SearchToDo, "CASE");
     select_project(&harness, "CASE");
     let shown = rows(&harness);
     let row = shown.iter().find(|row| row.key == "CASE-3").unwrap();
     assert_eq!(row.status, "In Progress");
     held.release();
+    held_to_do.release();
     harness.settle();
+    let shown = rows(&harness);
+    let row = shown.iter().find(|row| row.key == "CASE-3").unwrap();
+    assert_eq!(row.status, "In Progress");
+}
+
+#[test]
+fn a_status_change_in_flight_shows_on_return_while_the_open_search_alone_is_held() {
+    let fake = FakeJira::mockup_world();
+    let harness = signed_in_to(&fake);
+    let held = fake.hold_on(Call::RunTransition, "CASE-3");
+    harness.send(Intent::SelectIssue {
+        key: "CASE-3".to_string(),
+    });
+    harness.send(Intent::PickStatus {
+        key: "CASE-3".to_string(),
+        status_id: "20001".to_string(),
+    });
+    select_project(&harness, "CASE1");
+    held.release();
+    harness.settle();
+    assert_eq!(requests_to(&fake, Call::RunTransition).len(), 1);
+    assert_eq!(requests_to(&fake, Call::ReadStatus).len(), 1);
+    assert_eq!(row_keys(&harness), ["CASE1-1"]);
+    assert!(main_view(&harness).pane.is_none());
+    let held = fake.hold_on(Call::Search, "CASE");
+    select_project(&harness, "CASE");
+    harness.settle();
+    let shown = rows(&harness);
+    let row = shown.iter().find(|row| row.key == "CASE-3").unwrap();
+    assert_eq!(row.status, "In Progress");
+    held.release();
+    harness.settle();
+    let shown = rows(&harness);
+    let row = shown.iter().find(|row| row.key == "CASE-3").unwrap();
+    assert_eq!(row.status, "In Progress");
 }
 
 #[test]
@@ -506,7 +549,7 @@ fn the_header_names_the_current_project_only_while_the_list_is_loaded() {
 }
 
 #[test]
-fn the_progress_state_gives_way_to_rows_and_to_the_empty_state_in_one_update() {
+fn the_progress_state_gives_way_to_rows_and_after_the_to_do_wait_to_the_empty_state() {
     let fake = FakeJira::mockup_world();
     let held = fake.hold_on(Call::Search, "CASE");
     let harness = signed_in_to(&fake);
@@ -520,7 +563,19 @@ fn the_progress_state_gives_way_to_rows_and_to_the_empty_state_in_one_update() {
     let harness = signed_in_to(&fake);
     held.release();
     harness.settle();
-    assert_eq!(state_kinds(&issue_states(&harness)), ["Loading", "Empty"]);
+    let states = issue_states(&harness);
+    assert_eq!(state_kinds(&states), ["Loading", "Rows", "Empty"]);
+    for state in &states {
+        if let IssuesState::Groups { groups, .. } = state {
+            let heads: Vec<(&str, &str)> = groups
+                .iter()
+                .map(|group| (group.head.name.as_str(), group.head.count_text.as_str()))
+                .collect();
+            assert_eq!(heads, [(copy::TODO_GROUP, copy::COUNTING)]);
+            assert_eq!(groups[0].rows, Vec::new());
+            assert_eq!(groups[0].foot, Some(GroupFoot::Loading));
+        }
+    }
 }
 
 #[test]
@@ -617,6 +672,7 @@ fn try_again_sends_only_the_calls_a_first_open_sends_and_no_write() {
             (Call::CreatableTypes, "CASE".to_string()),
             (Call::SearchEpics, "CASE".to_string()),
             (Call::Search, "CASE".to_string()),
+            (Call::SearchToDo, "CASE".to_string()),
         ]
     );
     assert_eq!(rows(&harness).len(), 7);

@@ -118,7 +118,7 @@ fn a_scrum_card_shows_its_fields_chip_and_first_label(cx: &mut TestAppContext) {
         "Filter by label intake"
     );
     assert_eq!(
-        ui.node(&chip_of(first)).tooltip,
+        ui.node(&chip_of(first)).description,
         Some(format!("{} Intake v2", mix.epic))
     );
     assert_eq!(

@@ -171,24 +171,6 @@ fn number_order(left: &str, right: &str) -> Ordering {
     }
 }
 
-pub(super) fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-#[must_use]
-pub(crate) fn status_in(names: &[&str]) -> Option<String> {
-    let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
-    (!quoted.is_empty()).then(|| format!("status in ({})", quoted.join(", ")))
-}
-
-fn either(listed: Option<String>, empty: Option<String>) -> Option<String> {
-    match (listed, empty) {
-        (Some(listed), Some(empty)) => Some(format!("({listed} OR {empty})")),
-        (Some(only), None) | (None, Some(only)) => Some(only),
-        (None, None) => None,
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValueFilters {
     ticks: [Vec<ValueKey>; 5],
@@ -365,104 +347,6 @@ impl ValueFilters {
             ),
         }
     }
-
-    fn sorted(&self, pill: Pill) -> Vec<&ValueKey> {
-        let mut keys: Vec<&ValueKey> = self.ticked(pill).iter().collect();
-        keys.sort_by(|left, right| left.order(right));
-        keys
-    }
-
-    #[must_use]
-    pub fn jql_clauses(&self) -> Vec<String> {
-        let mut clauses = Vec::new();
-        clauses.extend(self.epic_clause());
-        clauses.extend(self.label_clauses());
-        clauses.extend(self.assignee_clause());
-        clauses.extend(self.priority_clause());
-        clauses.extend(self.status_clause());
-        clauses
-    }
-
-    fn epic_clause(&self) -> Option<String> {
-        let keys: Vec<&str> = self
-            .sorted(Pill::Epic)
-            .into_iter()
-            .filter_map(|key| match key {
-                ValueKey::Epic { key, .. } => Some(key.as_str()),
-                _ => None,
-            })
-            .collect();
-        let listed = (!keys.is_empty()).then(|| format!("parent in ({})", keys.join(", ")));
-        let none = self
-            .is_ticked(Pill::Epic, &ValueKey::None)
-            .then(|| "parent is EMPTY".to_string());
-        either(listed, none)
-    }
-
-    fn label_clauses(&self) -> Vec<String> {
-        let labels: Vec<String> = self
-            .sorted(Pill::Label)
-            .into_iter()
-            .filter_map(|key| match key {
-                ValueKey::Label(text) => Some(quote(text)),
-                _ => None,
-            })
-            .collect();
-        match self.label_mode {
-            LabelMode::All => labels
-                .iter()
-                .map(|label| format!("labels = {label}"))
-                .collect(),
-            LabelMode::Any => {
-                let listed =
-                    (!labels.is_empty()).then(|| format!("labels in ({})", labels.join(", ")));
-                let none = self
-                    .is_ticked(Pill::Label, &ValueKey::None)
-                    .then(|| "labels is EMPTY".to_string());
-                either(listed, none).into_iter().collect()
-            }
-        }
-    }
-
-    fn assignee_clause(&self) -> Option<String> {
-        let ids: Vec<String> = self
-            .sorted(Pill::Assignee)
-            .into_iter()
-            .filter_map(|key| match key {
-                ValueKey::Person { account_id, .. } => Some(quote(account_id)),
-                _ => None,
-            })
-            .collect();
-        let listed = (!ids.is_empty()).then(|| format!("assignee in ({})", ids.join(", ")));
-        let none = self
-            .is_ticked(Pill::Assignee, &ValueKey::None)
-            .then(|| "assignee is EMPTY".to_string());
-        either(listed, none)
-    }
-
-    fn priority_clause(&self) -> Option<String> {
-        let names: Vec<String> = self
-            .sorted(Pill::Priority)
-            .into_iter()
-            .filter_map(|key| match key {
-                ValueKey::Priority { name, .. } => Some(quote(name)),
-                _ => None,
-            })
-            .collect();
-        (!names.is_empty()).then(|| format!("priority in ({})", names.join(", ")))
-    }
-
-    fn status_clause(&self) -> Option<String> {
-        let names: Vec<&str> = self
-            .sorted(Pill::Status)
-            .into_iter()
-            .filter_map(|key| match key {
-                ValueKey::Status(name) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
-        status_in(&names)
-    }
 }
 
 #[cfg(test)]
@@ -470,31 +354,10 @@ mod tests {
     use jira_api::{Myself, ParentFields, ParentRef, Priority, Status, StatusCategory};
 
     use super::*;
-    use crate::test_rows::row_with;
-
-    fn epic(key: &str, summary: &str) -> ValueKey {
-        ValueKey::Epic {
-            key: key.to_string(),
-            summary: summary.to_string(),
-        }
-    }
+    use crate::test_rows::{epic, person, priority, row_with};
 
     fn label(text: &str) -> ValueKey {
         ValueKey::Label(text.to_string())
-    }
-
-    fn person(id: &str, name: &str) -> ValueKey {
-        ValueKey::Person {
-            account_id: id.to_string(),
-            name: name.to_string(),
-        }
-    }
-
-    fn priority(id: &str, name: &str) -> ValueKey {
-        ValueKey::Priority {
-            id: id.to_string(),
-            name: name.to_string(),
-        }
     }
 
     fn sorted(mut keys: Vec<ValueKey>) -> Vec<ValueKey> {
@@ -608,15 +471,6 @@ mod tests {
         let keys = sorted(vec![label("a"), ValueKey::None]);
 
         assert_eq!(keys, vec![ValueKey::None, label("a")]);
-    }
-
-    #[test]
-    fn a_status_clause_quotes_and_escapes_each_name_and_is_absent_with_none() {
-        assert_eq!(
-            status_in(&["To Do", "Say \"go\"", "a\\b"]).as_deref(),
-            Some("status in (\"To Do\", \"Say \\\"go\\\"\", \"a\\\\b\")")
-        );
-        assert_eq!(status_in(&[]), None);
     }
 
     #[test]
@@ -831,68 +685,6 @@ mod tests {
         assert!(values.passes(&both));
         assert!(!values.passes(&under("A-2", "A-9")));
         assert!(!values.passes(&labelled("A-3", &["ui"])));
-    }
-
-    #[test]
-    fn no_tick_writes_no_clause() {
-        assert_eq!(ValueFilters::default().jql_clauses(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn every_pill_writes_its_clause_in_the_fixed_order_with_values_in_list_order() {
-        let mut values = ValueFilters::default();
-        values.toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
-        values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
-        values.toggle(Pill::Priority, priority("3", "Medium"));
-        values.toggle(Pill::Priority, priority("2", "High"));
-        values.toggle(Pill::Assignee, ValueKey::None);
-        values.toggle(Pill::Assignee, person("b", "Zed"));
-        values.toggle(Pill::Assignee, person("a", "Ana"));
-        values.tick_label("a\"b\\c");
-        values.toggle(Pill::Label, ValueKey::None);
-        values.toggle(Pill::Epic, ValueKey::None);
-        values.toggle(Pill::Epic, epic("A-10", "Ten"));
-        values.toggle(Pill::Epic, epic("A-9", "Nine"));
-
-        assert_eq!(
-            values.jql_clauses(),
-            vec![
-                "(parent in (A-9, A-10) OR parent is EMPTY)",
-                "(labels in (\"a\\\"b\\\\c\") OR labels is EMPTY)",
-                "(assignee in (\"a\", \"b\") OR assignee is EMPTY)",
-                "priority in (\"High\", \"Medium\")",
-                "status in (\"In Progress\", \"To Do\")",
-            ]
-        );
-    }
-
-    #[test]
-    fn the_none_entry_alone_writes_is_empty() {
-        let mut values = ValueFilters::default();
-        values.toggle(Pill::Epic, ValueKey::None);
-        values.toggle(Pill::Label, ValueKey::None);
-        values.toggle(Pill::Assignee, ValueKey::None);
-
-        assert_eq!(
-            values.jql_clauses(),
-            vec!["parent is EMPTY", "labels is EMPTY", "assignee is EMPTY"]
-        );
-    }
-
-    #[test]
-    fn labels_under_all_write_one_equality_each_and_none_when_nothing_is_ticked() {
-        let mut values = ValueFilters::default();
-        values.set_mode(LabelMode::All);
-
-        assert_eq!(values.jql_clauses(), Vec::<String>::new());
-
-        values.tick_label("urgent");
-        values.tick_label("ui");
-
-        assert_eq!(
-            values.jql_clauses(),
-            vec!["labels = \"ui\"", "labels = \"urgent\""]
-        );
     }
 
     fn parent_with(category: Option<&str>) -> ParentRef {

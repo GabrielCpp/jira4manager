@@ -4,7 +4,7 @@ use super::world::{
     BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, World,
     field_id, generated_project, plain_document,
 };
-use super::{BacklogFault, BoardDef, Call, FakeJira, ScreenKind, descriptions};
+use super::{BacklogFault, BoardDef, Call, FakeJira, ScreenKind, TodoFault, descriptions};
 use crate::time::civil_from_days;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -18,7 +18,9 @@ board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
-comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>";
+comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
+large-project=<project>[:<open>[:<total>]], todo-page-fail=<project>:<page>, todo-count-fail=<project>, \
+todo-limited=<project>:<seconds>, todo-text-limited=<project>:<seconds>, todo-delay=<project>:<millis>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -41,6 +43,135 @@ pub fn with_open_issues(fake: &FakeJira, project: &str, count: usize) {
 }
 
 pub const BOARD_CAP_ISSUES: usize = 1250;
+
+pub const LARGE_OPEN: usize = 5_000;
+pub const LARGE_TOTAL: usize = 50_000;
+pub const LARGE_MATCH: &str = "Export timeout on the claims report";
+pub const LARGE_MATCH_AT: usize = 1_500;
+pub const LARGE_RETRY: &str = "Export timeout retry in the gateway";
+pub const LARGE_STALL: &str = "Gateway queue stalls";
+const LARGE_TYPES: [&str; 3] = ["Bug", "Story", "Task"];
+
+#[must_use]
+pub fn large_todo(open: usize) -> usize {
+    (open * 3_980 + 2_500) / 5_000
+}
+
+fn large_row(at: usize, todo: usize, open: usize) -> (&'static str, &'static str, String) {
+    let numbered = format!("Large issue {}", at + 1);
+    if at < todo {
+        let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
+        let priority = PRIORITY_CYCLE[at * PRIORITY_CYCLE.len() / todo];
+        if at == LARGE_MATCH_AT.min(todo) - 1 {
+            return ("Bug", priority, LARGE_MATCH.to_owned());
+        }
+        return (kind, priority, numbered);
+    }
+    let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
+    match at - todo {
+        0 if at < open => ("Task", "Medium", LARGE_RETRY.to_owned()),
+        1 if at < open => ("Task", "Medium", LARGE_STALL.to_owned()),
+        _ => (kind, "Medium", numbered),
+    }
+}
+
+pub fn large_project(fake: &FakeJira, key: &str, open: usize, total: usize) {
+    fake.with_world(|world| {
+        if world.project(key).is_none() {
+            let ordinal = world
+                .projects
+                .iter()
+                .map(|def| def.ordinal + 1)
+                .max()
+                .unwrap_or(0)
+                .max(3);
+            let name = format!("Large project {key}");
+            world
+                .projects
+                .push(ProjectDef::new(key, &name, ordinal, Profile::Case));
+        }
+        let todo = large_todo(open);
+        for at in 0..total.max(open) {
+            let status = if at < todo {
+                "To Do"
+            } else if at < open {
+                "In Progress"
+            } else {
+                "Done"
+            };
+            let (kind, priority, summary) = large_row(at, todo, open);
+            let updated = -60 * i64::try_from(at + 1).unwrap_or_default();
+            world.put_issue(key, kind, &summary, status, priority, updated);
+        }
+    });
+}
+
+fn large_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let mut parts = text.split(':');
+    let key = parts.next().filter(|key| !key.is_empty());
+    let key = key.ok_or_else(|| format!("{name} needs <project>[:<open>[:<total>]]"))?;
+    let open = parts
+        .next()
+        .map_or(Ok(LARGE_OPEN), |n| number(name, Some(n)))?;
+    let total = parts
+        .next()
+        .map_or(Ok(LARGE_TOTAL), |n| number(name, Some(n)))?;
+    if parts.next().is_some() {
+        return Err(format!("{name} needs <project>[:<open>[:<total>]]"));
+    }
+    large_project(fake, key, open, total);
+    Ok(())
+}
+
+fn todo_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, value) = text
+        .split_once(':')
+        .map_or((text, None), |(key, value)| (key, Some(value)));
+    let project = key.to_owned();
+    let what = match name {
+        "todo-page-fail" => "page",
+        "todo-count-fail" => "",
+        "todo-delay" => "millis",
+        _ => "seconds",
+    };
+    if key.is_empty() || what.is_empty() == value.is_some() {
+        let shape = if what.is_empty() {
+            "<project>".to_owned()
+        } else {
+            format!("<project>:<{what}>")
+        };
+        return Err(format!("{name} needs {shape}"));
+    }
+    let amount = value
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| format!("scenario {name}={text} needs a number after the colon"))
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let fault = match name {
+        "todo-page-fail" => TodoFault::PageFails {
+            project,
+            page: u32::try_from(amount).map_err(|_| format!("{name}: bad page {amount}"))?,
+        },
+        "todo-count-fail" => TodoFault::CountFails { project },
+        "todo-delay" => TodoFault::Delayed {
+            project,
+            millis: amount,
+        },
+        _ => TodoFault::Limited {
+            project,
+            seconds: amount,
+            text_only: name == "todo-text-limited",
+            times: None,
+        },
+    };
+    fake.todo_fault(fault);
+    Ok(())
+}
 
 pub fn board_rank(fake: &FakeJira) {
     fake.with_world(|world| {
@@ -2314,6 +2445,9 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
         "lookup-delay" => lookup_delay(fake, name, arg)?,
+        "large-project" => large_setting(fake, name, arg)?,
+        "todo-page-fail" | "todo-count-fail" | "todo-limited" | "todo-text-limited"
+        | "todo-delay" => todo_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

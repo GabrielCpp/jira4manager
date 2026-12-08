@@ -224,7 +224,6 @@ fn the_issues_row_loses_its_chip_at_the_click_and_stays_so_after_a_relaunch() {
     let sent = fake.hold(Call::EditIssue);
 
     remove(&harness, &gone);
-    let reload = fake.hold(Call::Search);
     show(&harness, ViewKind::Issues);
     harness.settle();
 
@@ -234,7 +233,7 @@ fn the_issues_row_loses_its_chip_at_the_click_and_stays_so_after_a_relaunch() {
     sent.release();
     harness.settle_until(|_| saving_issues(&harness).is_empty());
     assert_eq!(chip_of(&harness, &gone), None);
-    reload.release();
+    refresh(&harness);
     harness.settle();
     assert_eq!(chip_of(&harness, &gone), None);
     tick_epic(&harness, &records.pair);
@@ -445,7 +444,6 @@ fn a_failed_read_keeps_the_child_out_until_refresh_shows_what_jira_holds() {
         let reload = fake.hold(Call::Search);
         show(&harness, ViewKind::Issues);
         harness.settle();
-        assert_eq!(chip_of(&harness, &key), None);
         reload.release();
         harness.settle();
         assert_eq!(chip_of(&harness, &key).is_some(), kept);
@@ -867,7 +865,6 @@ fn the_issues_row_keeps_its_mark_through_every_wait_and_clears_it_on_every_endin
         let held = ending.arrange(&fake, &key);
         fake.clear_requests();
         remove(&harness, &key);
-        let reload = fake.hold(Call::Search);
         show(&harness, ViewKind::Issues);
         harness.settle();
         let still_saving = |harness: &CoreHarness| {
@@ -886,7 +883,6 @@ fn the_issues_row_keeps_its_mark_through_every_wait_and_clears_it_on_every_endin
 
         let chip = ending.restores().then(|| records.full.clone());
         assert_eq!(chip_of(&harness, &key), chip, "{ending:?}");
-        drop(reload);
         show(&harness, ViewKind::Epics);
         harness.settle();
         assert_eq!(saving_epics(&harness), Vec::<String>::new(), "{ending:?}");

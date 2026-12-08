@@ -152,7 +152,7 @@ pub(super) fn read_of(key: &str, values: &Value) -> IssueDetail {
 }
 
 fn listed_row(key: &str) -> IssueRow {
-    let mut listed = row(key, "To Do");
+    let mut listed = row(key, "In Progress");
     listed.fields.priority = Some(Priority {
         id: "4".to_owned(),
         name: "Low".to_owned(),
@@ -201,12 +201,14 @@ pub(super) fn listed_model() -> AppModel {
     model.set_now(NOW);
     let mut first = opened(listing());
     first.epic_types = Some(vec!["10000".to_owned()]);
-    model.update(Msg::IssuesOpened {
+    let rows = first.page.rows.clone();
+    let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_owned(),
         generation: 1,
         result: Ok(first),
     });
+    super::echo_todo(&mut model, cmds, &rows);
     model
 }
 

@@ -1,0 +1,570 @@
+use jira_api::{IssueRow, JiraError};
+
+use crate::copy;
+use crate::jql::ListQuery;
+use crate::state::issues::IssueList;
+
+pub const RUN_PAGES: u32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run {
+    First,
+    More,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    Running {
+        run: Run,
+        token: Option<String>,
+        left: u32,
+    },
+    Halted {
+        run: Run,
+        token: Option<String>,
+        left: u32,
+    },
+    PageFailed {
+        run: Run,
+        token: Option<String>,
+        left: u32,
+        line: String,
+    },
+    FailedEmpty {
+        line: String,
+    },
+    CutOff {
+        token: String,
+    },
+    Whole,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountState {
+    None,
+    Counting,
+    About(u64),
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    Page {
+        generation: u64,
+        token: Option<String>,
+    },
+    Count {
+        generation: u64,
+    },
+}
+
+pub type PageAnswer = Result<(Vec<IssueRow>, Option<String>), JiraError>;
+
+#[derive(Debug, Clone)]
+pub struct PagedList {
+    pub query: ListQuery,
+    pub generation: u64,
+    pub rows: IssueList,
+    pub phase: Phase,
+    pub count: CountState,
+}
+
+impl PagedList {
+    #[must_use]
+    pub fn start(query: ListQuery, generation: u64) -> (Self, Vec<Ask>) {
+        let list = Self {
+            query,
+            generation,
+            rows: IssueList::default(),
+            phase: Phase::Running {
+                run: Run::First,
+                token: None,
+                left: RUN_PAGES,
+            },
+            count: CountState::None,
+        };
+        let asks = vec![list.page(None)];
+        (list, asks)
+    }
+
+    #[must_use]
+    pub fn empty(query: ListQuery, generation: u64) -> Self {
+        Self {
+            query,
+            generation,
+            rows: IssueList::default(),
+            phase: Phase::Whole,
+            count: CountState::None,
+        }
+    }
+
+    fn page(&self, token: Option<String>) -> Ask {
+        Ask::Page {
+            generation: self.generation,
+            token,
+        }
+    }
+
+    pub fn on_page(&mut self, token_asked: Option<&str>, answer: PageAnswer) -> Vec<Ask> {
+        let Phase::Running { run, token, left } = &self.phase else {
+            return Vec::new();
+        };
+        if token.as_deref() != token_asked {
+            return Vec::new();
+        }
+        let (run, token, left) = (*run, token.clone(), *left);
+        let (rows, next) = match answer {
+            Ok(page) => page,
+            Err(error) => {
+                let line = copy::issues_failure_line(&error);
+                self.phase = if self.rows.is_empty() {
+                    Phase::FailedEmpty { line }
+                } else {
+                    Phase::PageFailed {
+                        run,
+                        token,
+                        left,
+                        line,
+                    }
+                };
+                return Vec::new();
+            }
+        };
+        for row in rows {
+            self.rows.keep(row);
+        }
+        let mut asks = Vec::new();
+        if token.is_none()
+            && next.is_some()
+            && self.count == CountState::None
+            && self.query.counts()
+        {
+            self.count = CountState::Counting;
+            asks.push(Ask::Count {
+                generation: self.generation,
+            });
+        }
+        let left = left.saturating_sub(1);
+        self.phase = match next {
+            None => Phase::Whole,
+            Some(next) if left == 0 => Phase::CutOff { token: next },
+            Some(next) => {
+                asks.insert(0, self.page(Some(next.clone())));
+                Phase::Running {
+                    run,
+                    token: Some(next),
+                    left,
+                }
+            }
+        };
+        asks
+    }
+
+    pub fn on_count(&mut self, answer: Result<u64, JiraError>) {
+        if matches!(self.count, CountState::About(_)) {
+            return;
+        }
+        self.count = answer.map_or(CountState::Unavailable, CountState::About);
+    }
+
+    pub fn load_more(&mut self) -> Vec<Ask> {
+        let Phase::CutOff { token } = &self.phase else {
+            return Vec::new();
+        };
+        let token = token.clone();
+        self.phase = Phase::Running {
+            run: Run::More,
+            token: Some(token.clone()),
+            left: RUN_PAGES,
+        };
+        let mut asks = vec![self.page(Some(token))];
+        asks.extend(self.recount());
+        asks
+    }
+
+    fn recount(&mut self) -> Option<Ask> {
+        if self.count != CountState::Unavailable {
+            return None;
+        }
+        self.count = CountState::Counting;
+        Some(Ask::Count {
+            generation: self.generation,
+        })
+    }
+
+    pub fn try_again_page(&mut self) -> Vec<Ask> {
+        let Phase::PageFailed {
+            run, token, left, ..
+        } = &self.phase
+        else {
+            return Vec::new();
+        };
+        let (run, token, left) = (*run, token.clone(), *left);
+        let mut asks = self.run_from(run, token, left);
+        asks.extend(self.recount());
+        asks
+    }
+
+    pub fn resume(&mut self) -> Vec<Ask> {
+        let Phase::Halted { run, token, left } = &self.phase else {
+            return Vec::new();
+        };
+        let (run, token, left) = (*run, token.clone(), *left);
+        self.run_from(run, token, left)
+    }
+
+    fn run_from(&mut self, run: Run, token: Option<String>, left: u32) -> Vec<Ask> {
+        self.phase = Phase::Running {
+            run,
+            token: token.clone(),
+            left,
+        };
+        vec![self.page(token)]
+    }
+
+    pub fn halt(&mut self) {
+        if let Phase::Running { run, token, left } = &self.phase {
+            self.phase = Phase::Halted {
+                run: *run,
+                token: token.clone(),
+                left: *left,
+            };
+        }
+    }
+
+    pub fn fail_halted(&mut self, line: &str) {
+        let Phase::Halted { run, token, left } = &self.phase else {
+            return;
+        };
+        self.phase = if self.rows.is_empty() {
+            Phase::FailedEmpty {
+                line: line.to_owned(),
+            }
+        } else {
+            Phase::PageFailed {
+                run: *run,
+                token: token.clone(),
+                left: *left,
+                line: line.to_owned(),
+            }
+        };
+    }
+
+    pub fn resume_halted(&mut self, line: &str) {
+        let Phase::Halted { token, .. } = &self.phase else {
+            return;
+        };
+        self.phase = match token.clone() {
+            Some(token) if !self.rows.is_empty() => Phase::CutOff { token },
+            _ if self.rows.is_empty() => Phase::FailedEmpty {
+                line: line.to_owned(),
+            },
+            _ => Phase::Whole,
+        };
+    }
+
+    #[must_use]
+    pub fn in_first_run(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Running {
+                run: Run::First,
+                ..
+            } | Phase::Halted {
+                run: Run::First,
+                ..
+            }
+        )
+    }
+
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        self.phase == Phase::Whole
+    }
+
+    #[must_use]
+    pub fn header(&self) -> Header {
+        if self.is_whole() {
+            return Header::Exact(self.rows.len());
+        }
+        let failed = matches!(self.phase, Phase::FailedEmpty { .. });
+        if !self.query.counts() && !failed {
+            return Header::Shown(self.rows.len());
+        }
+        match self.count {
+            CountState::None | CountState::Counting if failed => Header::Unavailable,
+            CountState::None | CountState::Counting => Header::Counting,
+            CountState::About(count) => Header::About(count),
+            CountState::Unavailable => Header::Unavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Header {
+    Exact(usize),
+    Shown(usize),
+    Counting,
+    About(u64),
+    Unavailable,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_rows::{to_do_rows as rows, token_of};
+
+    fn query() -> ListQuery {
+        ListQuery::todo("ACME", &["1".to_owned()], None, "")
+    }
+
+    fn page(from: usize, to: usize, next: Option<&str>) -> PageAnswer {
+        let rows = rows(from, to);
+        if rows.is_empty() {
+            return Err(JiraError::status(500, Vec::new()));
+        }
+        Ok((rows, next.map(str::to_owned)))
+    }
+
+    fn started() -> PagedList {
+        PagedList::start(query(), 7).0
+    }
+
+    fn run_to_cut_off(list: &mut PagedList) {
+        run_pages(list, 0, None);
+    }
+
+    fn run_pages(list: &mut PagedList, first: usize, mut token: Option<String>) {
+        for n in first..first + 10 {
+            let next = format!("t{}", n + 1);
+            let asks = list.on_page(token.as_deref(), page(n * 100, n * 100 + 100, Some(&next)));
+            token = token_of(&asks);
+        }
+    }
+
+    #[test]
+    fn starting_asks_page_one_without_a_token() {
+        let (_, asks) = PagedList::start(query(), 7);
+
+        assert_eq!(
+            asks,
+            [Ask::Page {
+                generation: 7,
+                token: None
+            }]
+        );
+    }
+
+    #[test]
+    fn a_first_page_with_a_token_asks_the_next_page_and_one_count() {
+        let mut list = started();
+
+        let asks = list.on_page(None, page(0, 100, Some("t1")));
+
+        assert_eq!(
+            asks,
+            [
+                Ask::Page {
+                    generation: 7,
+                    token: Some("t1".to_owned())
+                },
+                Ask::Count { generation: 7 }
+            ]
+        );
+        assert_eq!(list.header(), Header::Counting);
+    }
+
+    #[test]
+    fn a_list_of_unknown_types_reads_its_shown_rows_and_never_asks_a_count() {
+        let unknown = ListQuery::todo("ACME", &[], None, "");
+        let (mut list, _) = PagedList::start(unknown, 7);
+
+        let first = list.on_page(None, page(0, 100, Some("t1")));
+        assert_eq!(list.header(), Header::Shown(100));
+        assert_eq!(token_of(&first).as_deref(), Some("t1"));
+        run_pages(&mut list, 1, token_of(&first));
+        let counted = first.iter().any(|ask| matches!(ask, Ask::Count { .. }));
+        let more = list.load_more();
+
+        assert!(!counted);
+        assert!(!more.iter().any(|ask| matches!(ask, Ask::Count { .. })));
+        assert_eq!(list.count, CountState::None);
+        assert_eq!(list.header(), Header::Shown(1_000));
+    }
+
+    #[test]
+    fn a_first_page_without_a_token_is_whole_at_once_and_asks_no_count() {
+        let mut list = started();
+
+        let asks = list.on_page(None, page(0, 37, None));
+
+        assert_eq!(asks, Vec::<Ask>::new());
+        assert_eq!(list.header(), Header::Exact(37));
+    }
+
+    #[test]
+    fn the_tenth_page_with_a_token_ends_cut_off_at_a_thousand_rows() {
+        let mut list = started();
+
+        run_to_cut_off(&mut list);
+
+        assert_eq!(
+            list.phase,
+            Phase::CutOff {
+                token: "t10".to_owned()
+            }
+        );
+        assert_eq!(list.rows.len(), 1000);
+    }
+
+    #[test]
+    fn a_count_answer_turns_counting_into_about() {
+        let mut list = started();
+        run_to_cut_off(&mut list);
+
+        list.on_count(Ok(3980));
+
+        assert_eq!(list.header(), Header::About(3980));
+    }
+
+    #[test]
+    fn a_count_answered_after_the_list_became_whole_leaves_an_exact_header() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.on_page(Some("t1"), page(100, 150, None));
+
+        list.on_count(Ok(400));
+
+        assert_eq!(list.header(), Header::Exact(150));
+    }
+
+    #[test]
+    fn load_more_asks_ten_pages_from_the_kept_token() {
+        let mut list = started();
+        run_to_cut_off(&mut list);
+
+        let asks = list.load_more();
+
+        assert_eq!(token_of(&asks).as_deref(), Some("t10"));
+        assert_eq!(
+            list.phase,
+            Phase::Running {
+                run: Run::More,
+                token: Some("t10".to_owned()),
+                left: RUN_PAGES
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_later_page_keeps_the_rows_and_try_again_asks_it_again() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+
+        list.on_page(Some("t1"), Err(JiraError::status(500, Vec::new())));
+
+        assert!(matches!(list.phase, Phase::PageFailed { left: 9, .. }));
+        assert_eq!(list.rows.len(), 100);
+        assert_eq!(token_of(&list.try_again_page()).as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn a_failed_first_page_with_no_rows_is_failed_empty() {
+        let mut list = started();
+
+        list.on_page(None, Err(JiraError::status(500, Vec::new())));
+
+        assert!(matches!(list.phase, Phase::FailedEmpty { .. }));
+    }
+
+    #[test]
+    fn a_page_asked_with_another_token_is_ignored() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+
+        let asks = list.on_page(Some("old"), page(500, 600, None));
+
+        assert_eq!(asks, Vec::<Ask>::new());
+        assert_eq!(list.rows.len(), 100);
+    }
+
+    #[test]
+    fn a_halted_list_drops_its_pages_and_resumes_cut_off_at_the_token_not_yet_landed() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.halt();
+
+        let dropped = list.on_page(Some("t1"), page(100, 200, Some("t2")));
+
+        assert_eq!(dropped, Vec::<Ask>::new());
+        list.resume_halted("x");
+
+        assert_eq!(
+            list.phase,
+            Phase::CutOff {
+                token: "t1".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_halted_list_with_no_rows_resumes_in_its_failure_state() {
+        let mut list = started();
+        list.halt();
+
+        list.resume_halted("Stopped");
+
+        assert_eq!(
+            list.phase,
+            Phase::FailedEmpty {
+                line: "Stopped".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_first_load_reads_count_unavailable_not_a_number() {
+        let mut list = started();
+
+        list.on_page(None, Err(JiraError::status(500, Vec::new())));
+
+        assert_eq!(list.header(), Header::Unavailable);
+    }
+
+    #[test]
+    fn every_load_more_after_a_failed_count_counts_again() {
+        let mut list = started();
+        run_to_cut_off(&mut list);
+        for first in [10, 20] {
+            list.on_count(Err(JiraError::status(500, Vec::new())));
+            assert_eq!(list.header(), Header::Unavailable);
+
+            let asks = list.load_more();
+
+            assert!(asks.contains(&Ask::Count { generation: 7 }));
+            assert_eq!(list.header(), Header::Counting);
+            run_pages(&mut list, first, token_of(&asks));
+        }
+    }
+
+    #[test]
+    fn a_count_in_flight_is_not_asked_again_by_load_more() {
+        let mut list = started();
+        run_to_cut_off(&mut list);
+
+        let asks = list.load_more();
+
+        assert!(!asks.contains(&Ask::Count { generation: 7 }));
+        assert_eq!(list.header(), Header::Counting);
+    }
+
+    #[test]
+    fn a_repeated_key_is_kept_once_at_its_first_place() {
+        let mut list = started();
+        list.on_page(None, page(0, 3, Some("t1")));
+
+        list.on_page(Some("t1"), page(2, 5, None));
+
+        assert_eq!(list.rows.len(), 5);
+    }
+}

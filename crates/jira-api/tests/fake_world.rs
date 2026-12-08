@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(feature = "fake")]
 
+mod support;
+
 use std::time::Duration;
 
 use jira_api::fake::scenarios::parent_of;
@@ -11,7 +13,7 @@ use jira_api::fake::{
 };
 use jira_api::{
     BacklogSearch, BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi,
-    JiraError, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
+    JiraError, ListScope, PortScope, ROW_FIELDS, SectionList, SectionQuery, SprintStates,
 };
 use serde_json::{Value, json};
 
@@ -86,13 +88,10 @@ fn unknown_project_has_no_creatable_types() {
         ["No project could be found with key 'NOPE'."]
     );
     let types = body(world.creatable_types("CASE", None, None));
-    let names: Vec<&str> = types["issueTypes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["Bug", "Story", "Task", "Epic"]);
+    assert_eq!(
+        support::type_names(&types),
+        ["Bug", "Story", "Task", "Epic"]
+    );
     assert_eq!(types["issueTypes"][3]["hierarchyLevel"], json!(1));
 }
 
@@ -1146,18 +1145,10 @@ async fn the_port_reads_the_world() {
         .map(|t| t.id.clone())
         .collect();
     let page = fake
-        .search_page(
-            &IssueQuery {
-                project_key: "CASE".to_owned(),
-                parents: vec![],
-                scope: Scope::Open,
-                type_ids: ids,
-            },
-            None,
-        )
+        .search_page(&support::issues_query("CASE", &ids, ListScope::Open), None)
         .await
         .unwrap();
-    assert_eq!(page.issues.len(), 6);
+    assert_eq!(page.issues.len(), 3);
     assert_eq!(page.issues[0].key, "CASE-2");
     let detail = fake.read_issue("CASE-1").await.unwrap();
     assert!(detail.fields.description.is_some());
@@ -1293,21 +1284,28 @@ async fn a_delay_over_thirty_seconds_never_answers() {
     assert!(waited.is_err());
 }
 
+fn reviewing(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| {
+        for issue in &mut world.issues {
+            if issue.project == project && matches!(issue.status.as_str(), "To Do" | "Backlog") {
+                "In Review".clone_into(&mut issue.status);
+            }
+        }
+    });
+}
+
 fn open_query(fake: &FakeJira) -> IssueQuery {
     scenarios::with_open_issues(fake, "CASE", 250);
-    IssueQuery {
-        project_key: "CASE".to_owned(),
-        parents: vec![],
-        scope: Scope::Open,
-        type_ids: fake.with_world(|world| {
-            body(world.creatable_types("CASE", None, None))["issueTypes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|kind| kind["id"].as_str().unwrap().to_owned())
-                .collect()
-        }),
-    }
+    reviewing(fake, "CASE");
+    let ids: Vec<String> = fake.with_world(|world| {
+        body(world.creatable_types("CASE", None, None))["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kind| kind["id"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    support::issues_query("CASE", &ids, ListScope::Open)
 }
 
 #[tokio::test]
@@ -1376,21 +1374,6 @@ async fn a_refused_search_with_status_429_is_a_rate_limit_without_a_wait() {
     assert_eq!(error, JiraError::rate_limited(None));
 }
 
-fn status_names(world: &World, project: &str, type_at: usize) -> Vec<(String, String)> {
-    let body = body(world.project_statuses(project));
-    body[type_at]["statuses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| {
-            (
-                s["name"].as_str().unwrap().to_owned(),
-                s["statusCategory"]["key"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
 #[test]
 fn the_statuses_read_matches_the_checked_in_fixture() {
     let world = World::mockup();
@@ -1437,7 +1420,7 @@ fn an_added_status_is_listed_and_a_hidden_one_is_not_but_both_keep_their_issues(
     scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
 
     fake.with_world(|world| {
-        let listed = status_names(world, "CASE", 0);
+        let listed = support::status_names(world, "CASE", 0);
         assert!(listed.contains(&("Won't do".to_owned(), "done".to_owned())));
         assert!(!listed.iter().any(|(name, _)| name == "Blocked"));
         let on_issues: Vec<_> = world.issues.iter().map(|i| i.status.as_str()).collect();
@@ -1461,11 +1444,14 @@ async fn a_hidden_status_still_counts_as_open_and_a_wont_do_as_done() {
             .map(|t| t["id"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>()
     });
-    let query = |scope| IssueQuery::new("CASE", &ids, scope);
+    let query = |scope| support::issues_query("CASE", &ids, scope);
 
-    let open = fake.search_page(&query(Scope::Open), None).await.unwrap();
+    let open = fake
+        .search_page(&query(ListScope::Open), None)
+        .await
+        .unwrap();
     let done = fake
-        .search_page(&query(Scope::DoneRecent), None)
+        .search_page(&query(ListScope::DoneRecent), None)
         .await
         .unwrap();
 
@@ -1484,6 +1470,7 @@ async fn a_priorityless_issue_sorts_after_every_prioritised_one() {
     let fake = FakeJira::mockup_world();
     scenarios::with_open_issues(&fake, "CASE", 3);
     scenarios::with_priorityless_issue(&fake, "CASE");
+    reviewing(&fake, "CASE");
     let ids = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
             .as_array()
@@ -1495,7 +1482,7 @@ async fn a_priorityless_issue_sorts_after_every_prioritised_one() {
     });
 
     let page = fake
-        .search_page(&IssueQuery::new("CASE", &ids, Scope::Open), None)
+        .search_page(&support::issues_query("CASE", &ids, ListScope::Open), None)
         .await
         .unwrap();
 
@@ -1520,7 +1507,7 @@ async fn an_epic_search_returns_only_the_summary_and_status_fields() {
     });
 
     let page = fake
-        .search_page(&IssueQuery::new("CASE", &[epic_id], Scope::Epics), None)
+        .search_page(&IssueQuery::new("CASE", &[epic_id], PortScope::Epics), None)
         .await
         .unwrap();
 
@@ -1533,6 +1520,7 @@ async fn an_epic_search_returns_only_the_summary_and_status_fields() {
 async fn the_value_mix_seeds_two_people_with_one_name_epics_and_a_priorityless_issue() {
     let fake = FakeJira::mockup_world();
     scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    reviewing(&fake, "CASE");
     let ids = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
             .as_array()
@@ -1544,7 +1532,7 @@ async fn the_value_mix_seeds_two_people_with_one_name_epics_and_a_priorityless_i
     });
 
     let page = fake
-        .search_page(&IssueQuery::new("CASE", &ids, Scope::Open), None)
+        .search_page(&support::issues_query("CASE", &ids, ListScope::Open), None)
         .await
         .unwrap();
 
@@ -2842,7 +2830,7 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
     assert!(matches!(refusal, JiraError::Status { code: 400, .. }));
     let types = fake.creatable_types("CASE").await.unwrap();
     let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
-    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), Scope::OpenEpics);
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), PortScope::OpenEpics);
     let page = fake.search_page(&query, None).await.unwrap();
     assert!(
         page.issues
@@ -2871,7 +2859,7 @@ async fn open_epics_come_by_project_then_number_not_by_text() {
     scenarios::with_epic(&fake, "CASE");
     let types = fake.creatable_types("CASE").await.unwrap();
     let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
-    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), Scope::OpenEpics);
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), PortScope::OpenEpics);
 
     let page = fake.search_page(&query, None).await.unwrap();
 
@@ -3542,7 +3530,11 @@ async fn a_renamed_level_one_type_shows_its_name_and_keeps_its_id() {
     let saga = types.iter().find(|t| t.hierarchy_level == Some(1)).unwrap();
     let rows = fake
         .search_page(
-            &IssueQuery::new("CASE1", std::slice::from_ref(&saga.id), Scope::OpenEpicRows),
+            &IssueQuery::new(
+                "CASE1",
+                std::slice::from_ref(&saga.id),
+                PortScope::OpenEpicRows,
+            ),
             None,
         )
         .await
@@ -3593,7 +3585,7 @@ async fn the_epic_scenario_counts_a_foreign_child_out_of_its_project() {
     let query = IssueQuery::under(
         "CASE",
         std::slice::from_ref(&epics.with_children),
-        Scope::Progress,
+        PortScope::Progress,
     );
 
     let page = fake.search_page(&query, None).await.unwrap();
@@ -3615,7 +3607,7 @@ async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
     let (epic, gone, kept) = (&keys.with_children, &keys.children[0], &keys.children[1]);
 
     scenarios::forget_issue(&fake, gone);
-    let under = IssueQuery::under("CASE", std::slice::from_ref(epic), Scope::Children);
+    let under = IssueQuery::under("CASE", std::slice::from_ref(epic), PortScope::Children);
     let listed = fake.search_page(&under, None).await.unwrap();
     assert!(listed.issues.iter().all(|row| &row.key != gone));
     assert!(listed.issues.iter().any(|row| &row.key == kept));
@@ -3699,7 +3691,7 @@ async fn the_attach_records_hold_every_kind_of_candidate_and_the_rest_in_both_st
             .filter(|kind| kind.hierarchy_level == Some(0) && !kind.subtask)
             .map(|kind| kind.id.clone())
             .collect();
-        let query = IssueQuery::new(project, &standard, Scope::Candidates);
+        let query = IssueQuery::new(project, &standard, PortScope::Candidates);
         fake.clear_requests();
 
         let page = fake.search_page(&query, None).await.unwrap();
@@ -3739,7 +3731,7 @@ async fn the_attach_records_hold_every_kind_of_candidate_and_the_rest_in_both_st
         .map(|kind| kind.id.clone())
         .collect();
     let page = fake
-        .search_page(&IssueQuery::new("ATN", &ids, Scope::Candidates), None)
+        .search_page(&IssueQuery::new("ATN", &ids, PortScope::Candidates), None)
         .await
         .unwrap();
     assert_eq!(page.issues.len(), 1);

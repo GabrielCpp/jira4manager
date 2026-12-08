@@ -12,10 +12,11 @@ use jira_api::{
 use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::copy::{self, Messages};
+use crate::jql::ListQuery;
 use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
-    MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
+    ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
     ProjectsView, Screen, SectionKey, SignInView, Snapshot, ViewKind,
 };
 use crate::state::backlog::{BacklogResult, Section};
@@ -37,6 +38,7 @@ use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
+use crate::state::paged_list::PageAnswer;
 use crate::state::palette::{Palette, PendingPick, Recent};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
@@ -151,6 +153,29 @@ pub enum Msg {
         generation: u64,
         request: PageRequest,
         result: Result<IssuesPage, JiraError>,
+    },
+    ListPage {
+        epoch: u64,
+        project: String,
+        list: ListId,
+        generation: u64,
+        asked: u64,
+        token: Option<String>,
+        result: PageAnswer,
+    },
+    ListCount {
+        epoch: u64,
+        project: String,
+        list: ListId,
+        generation: u64,
+        result: Result<u64, JiraError>,
+    },
+    ListThrottled {
+        epoch: u64,
+        project: String,
+        list: ListId,
+        generation: u64,
+        seconds: u64,
     },
     IssueRead {
         epoch: u64,
@@ -540,6 +565,16 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::ListPage {
+            epoch,
+            result: Err(error),
+            ..
+        }
+        | Self::ListCount {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::IssueRead {
             epoch,
             result: Err(error),
@@ -624,6 +659,8 @@ impl Msg {
             | Self::ProjectsLoaded { .. }
             | Self::IssuesOpened { .. }
             | Self::PageLoaded { .. }
+            | Self::ListPage { .. }
+            | Self::ListCount { .. }
             | Self::IssueRead { .. }
             | Self::CommentsRead { .. }
             | Self::TransitionsLoaded { .. }
@@ -659,6 +696,7 @@ impl Msg {
             | Self::BoardConfigured { .. }
             | Self::BacklogListed { .. }
             | Self::BacklogSprintsRead { .. }
+            | Self::ListThrottled { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -700,6 +738,26 @@ pub enum Cmd {
         project: String,
         generation: u64,
         page: PageRequest,
+    },
+    ListPage {
+        epoch: u64,
+        project: String,
+        list: ListId,
+        generation: u64,
+        asked: u64,
+        query: ListQuery,
+        token: Option<String>,
+        reports_throttle: bool,
+    },
+    ListCount {
+        epoch: u64,
+        project: String,
+        list: ListId,
+        generation: u64,
+        query: ListQuery,
+    },
+    StopList {
+        list: ListId,
     },
     StopIssues,
     StopRead,
@@ -913,6 +971,8 @@ impl Cmd {
             | Self::LoadBacklog { .. }
             | Self::LoadIssues { .. }
             | Self::LoadPage { .. }
+            | Self::ListPage { .. }
+            | Self::ListCount { .. }
             | Self::ReadIssue { .. }
             | Self::LookUpIssue { .. }
             | Self::ReadComments { .. }
@@ -949,6 +1009,7 @@ impl Cmd {
             | Self::SaveSignIn { .. }
             | Self::SaveConfig(_)
             | Self::DeleteToken { .. }
+            | Self::StopList { .. }
             | Self::StopIssues
             | Self::StopRead
             | Self::EndSession
@@ -982,6 +1043,7 @@ struct Pending {
 }
 
 pub struct AppModel {
+    list_generation: u64,
     loopback: LoopbackHttp,
     debug: Option<DebugSession>,
     epoch: u64,
@@ -1058,6 +1120,7 @@ impl AppModel {
             debug,
             epoch: 0,
             generation: 0,
+            list_generation: 0,
             place: Place::Checking,
             form: Form::default(),
             saved: None,
@@ -1153,6 +1216,7 @@ impl AppModel {
         cmds
     }
 
+    #[allow(clippy::too_many_lines)]
     fn apply(&mut self, msg: Msg) -> Vec<Cmd> {
         if let Some(epoch) = msg.rejected_epoch() {
             if !self.in_main(epoch) {
@@ -1177,7 +1241,7 @@ impl AppModel {
                 reason,
                 result,
             } => self.token_deleted(epoch, reason, result),
-            Msg::Timer { generation } => timer(self.messages.expire(generation)),
+            Msg::Timer { generation } => self.timer_fired(generation),
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
             Msg::IssuesOpened {
                 epoch,
@@ -1192,6 +1256,9 @@ impl AppModel {
                 request,
                 result,
             } => self.page_loaded(epoch, &project, generation, request, result),
+            msg @ (Msg::ListPage { .. } | Msg::ListCount { .. } | Msg::ListThrottled { .. }) => {
+                self.list_message(msg)
+            }
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -1307,6 +1374,11 @@ impl AppModel {
             ),
             _ => Vec::new(),
         }
+    }
+
+    fn next_list_generation(&mut self) -> u64 {
+        self.list_generation += 1;
+        self.list_generation
     }
 
     fn next_generation(&mut self) -> u64 {
@@ -1692,6 +1764,7 @@ impl AppModel {
         cmds
     }
 
+    #[allow(clippy::too_many_lines)]
     fn intent(&mut self, intent: Intent) -> Vec<Cmd> {
         match intent {
             intent if self.epics_view_takes(&intent) => self.epics_intent(intent),
@@ -1727,6 +1800,10 @@ impl AppModel {
             Intent::ChooseType { id } => self.choose_type(id),
             Intent::SetFilterText { text } => self.set_filter_text(&text),
             Intent::ClearFilters => self.clear_filters(),
+            intent @ (Intent::LoadMore { .. }
+            | Intent::RetryListPage { .. }
+            | Intent::RetryList { .. }
+            | Intent::StopThrottle { .. }) => self.list_intent(&intent),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
             Intent::SetPillSearch { text } => self.set_pill_search(&text),
@@ -2574,6 +2651,7 @@ mod remove;
 mod selection;
 mod sprint_move;
 mod title;
+mod todo;
 
 #[cfg(test)]
 mod tests;

@@ -479,12 +479,14 @@ pub struct IssuesView {
     pub project_name: String,
     pub toolbar: ToolbarView,
     pub state: IssuesState,
+    pub throttle: Option<ThrottleView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolbarView {
     pub show_done: ToggleView,
     pub count: Option<String>,
+    pub count_quiet: bool,
     pub indicator: Indicator,
     pub filters: FilterBarView,
 }
@@ -497,6 +499,7 @@ pub struct FilterBarView {
     pub clear: Option<ClearView>,
     pub enabled: bool,
     pub jql: Option<String>,
+    pub jql_note: Option<String>,
     pub pills: Vec<PillView>,
 }
 
@@ -535,7 +538,7 @@ pub struct ValueView {
     pub token: String,
     pub text: String,
     pub ticked: bool,
-    pub count: usize,
+    pub count: Option<usize>,
     pub label: String,
     pub group: Option<EpicGroup>,
 }
@@ -600,7 +603,7 @@ pub struct GroupHead {
     pub id: String,
     pub name: String,
     pub category: Category,
-    pub count: usize,
+    pub count_text: String,
     pub count_label: String,
     pub expanded: bool,
 }
@@ -609,6 +612,35 @@ pub struct GroupHead {
 pub struct GroupView {
     pub head: GroupHead,
     pub rows: Vec<RowView>,
+    pub dimmed: bool,
+    pub foot: Option<GroupFoot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupFoot {
+    Loading,
+    More { line: String, button: MoreButton },
+    PageFailed { line: String, enabled: bool },
+    Failed { line: String },
+    NoMatch { line: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoreButton {
+    pub label: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThrottleView {
+    pub text: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListId {
+    IssuesToDo,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1176,6 +1208,18 @@ pub enum Intent {
     },
     RetryProjects,
     RetryIssues,
+    LoadMore {
+        list: ListId,
+    },
+    RetryListPage {
+        list: ListId,
+    },
+    RetryList {
+        list: ListId,
+    },
+    StopThrottle {
+        list: ListId,
+    },
     ShowView {
         view: ViewKind,
     },

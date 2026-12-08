@@ -169,7 +169,7 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                 .child(
                     div()
                         .text_color(cx.theme().muted_foreground)
-                        .child(head.count.to_string()),
+                        .child(head.count_text.clone()),
                 ),
         )
 }
