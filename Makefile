@@ -6,7 +6,6 @@
 
 FAKE_PORT ?= 8788
 FAKE_SCENARIOS ?= --scenario multi-mix
-export CARGO_TARGET_DIR ?= $(CURDIR)/target
 
 ifeq ($(shell uname -s),Linux)
 APP_FEATURES := --features x11

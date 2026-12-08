@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -eu
+
+for target in "$@"; do
+  for deps in "$target"/*/deps; do
+    [ -d "$deps" ] || continue
+    seen=""
+    while IFS= read -r file; do
+      case "$file" in
+        *.*) continue ;;
+        *-????????????????) ;;
+        *) continue ;;
+      esac
+      path="$deps/$file"
+      [ -f "$path" ] && [ -x "$path" ] || continue
+      name="${file%-*}"
+      if printf '%s\n' "$seen" | grep -Fxq "$name"; then
+        if [ -n "$(find "$path" -mmin +60)" ]; then
+          rm -f "$path" "$path.d"
+        fi
+      else
+        seen="$seen
+$name"
+      fi
+    done < <(ls -1t "$deps")
+  done
+done

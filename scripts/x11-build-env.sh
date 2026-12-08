@@ -1,4 +1,5 @@
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/headless-build}"
+bash "$root/scripts/prune-target.sh" "$CARGO_TARGET_DIR"
 lib_dir=/usr/lib/x86_64-linux-gnu
 if [ ! -e "$lib_dir/libxkbcommon-x11.so" ] && [ -e "$lib_dir/libxkbcommon-x11.so.0" ]; then
   mkdir -p "$root/target/headless/xkb"
