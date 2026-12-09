@@ -15,54 +15,82 @@ use crate::views::send;
 use crate::views::value_pills::Pending;
 use crate::widgets::{button, note};
 
-const LIST: ListId = ListId::IssuesToDo;
+#[must_use]
+pub fn slug(list: ListId) -> &'static str {
+    match list {
+        ListId::Issues(kind) => kind.slug(),
+    }
+}
+
+#[must_use]
+pub fn load_more_id(list: ListId) -> String {
+    format!("{}-load-more", slug(list))
+}
+
+#[must_use]
+pub fn page_retry_id(list: ListId) -> String {
+    format!("{}-page-retry", slug(list))
+}
 
 pub fn render(
+    list: ListId,
     foot: &GroupFoot,
     handle: &Rc<CoreHandle>,
     pending: &Pending,
     cx: &App,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
+    let prefix = slug(list);
+    let id = |part: &str| format!("{prefix}-{part}");
     match foot {
-        GroupFoot::Loading => note("todo-loading", Role::Status, copy::LOADING_MORE_ISSUES)
+        GroupFoot::Loading => note(&id("loading"), Role::Status, copy::LOADING_MORE_ISSUES)
             .pt_1()
             .text_color(muted)
             .into_any_element(),
         GroupFoot::More { line, button: more } => end_line()
-            .child(note("todo-end", Role::Label, line).text_color(muted))
+            .child(note(&id("end"), Role::Label, line).text_color(muted))
             .child(
-                button("todo-load-more", &more.name)
+                button(&load_more_id(list), &more.name)
                     .text(&more.label)
                     .disabled(!more.enabled)
-                    .on_click(send(handle, Intent::LoadMore { list: LIST })),
+                    .on_click(send(handle, Intent::LoadMore { list })),
             )
             .into_any_element(),
-        GroupFoot::PageFailed { line, enabled } => end_line()
-            .child(note("todo-end", Role::Alert, line).text_color(cx.theme().foreground))
+        GroupFoot::PageFailed {
+            line,
+            enabled,
+            retry_name,
+        } => end_line()
+            .child(note(&id("end"), Role::Alert, line).text_color(cx.theme().foreground))
             .child(
-                button("todo-page-retry", strings::TRY_AGAIN)
+                button(&page_retry_id(list), retry_name)
+                    .text(strings::TRY_AGAIN)
                     .disabled(!enabled)
-                    .on_click(send(handle, Intent::RetryListPage { list: LIST })),
+                    .on_click(send(handle, Intent::RetryListPage { list })),
             )
             .into_any_element(),
-        GroupFoot::Failed { line } => {
+        GroupFoot::Failed { line, retry_name } => {
             let failed = Failure {
-                prefix: "todo",
+                prefix,
                 heading: copy::ISSUES_FAILED,
                 line,
-                retry: Intent::RetryList { list: LIST },
+                retry: Intent::RetryList { list },
+                retry_name,
             };
             let held = div()
-                .id("todo-failure")
+                .id(id("failure"))
                 .w_full()
                 .flex()
                 .flex_col()
                 .items_center();
             list_states::failure(held, failed, handle, cx).into_any_element()
         }
-        GroupFoot::NoMatch { line } => no_match("todo", line, pending, handle, cx)
+        GroupFoot::NoMatch { line } => no_match(prefix, line, pending, handle, cx)
             .w_full()
+            .into_any_element(),
+        GroupFoot::Empty { line } => note(&id("empty"), Role::Status, line)
+            .pt_1()
+            .text_color(muted)
             .into_any_element(),
     }
 }

@@ -6,7 +6,7 @@ use adf::DescriptionView;
 pub use crate::state::content::{OpenedBy, Tab};
 pub use crate::state::properties::{Lead, Reading};
 
-pub use crate::state::groups::Category;
+pub use crate::state::groups::{Category, GroupKind};
 pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 
 pub use crate::state::create::{DESCRIPTION_TARGET, SUBMIT_TARGET, SUMMARY_TARGET};
@@ -582,8 +582,6 @@ pub enum IssuesState {
     Loading,
     Groups {
         groups: Vec<GroupView>,
-        cap_notice: bool,
-        loading_more: bool,
         banner: Option<String>,
     },
     Empty {
@@ -591,8 +589,6 @@ pub enum IssuesState {
     },
     NoMatch {
         line: String,
-        cap_notice: bool,
-        loading_more: bool,
         banner: Option<String>,
     },
     Failed(String),
@@ -610,6 +606,7 @@ pub struct GroupHead {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupView {
+    pub list: ListId,
     pub head: GroupHead,
     pub rows: Vec<RowView>,
     pub dimmed: bool,
@@ -619,10 +616,25 @@ pub struct GroupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupFoot {
     Loading,
-    More { line: String, button: MoreButton },
-    PageFailed { line: String, enabled: bool },
-    Failed { line: String },
-    NoMatch { line: String },
+    More {
+        line: String,
+        button: MoreButton,
+    },
+    PageFailed {
+        line: String,
+        enabled: bool,
+        retry_name: String,
+    },
+    Failed {
+        line: String,
+        retry_name: String,
+    },
+    NoMatch {
+        line: String,
+    },
+    Empty {
+        line: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -640,7 +652,7 @@ pub struct ThrottleView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListId {
-    IssuesToDo,
+    Issues(GroupKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1217,9 +1229,7 @@ pub enum Intent {
     RetryList {
         list: ListId,
     },
-    StopThrottle {
-        list: ListId,
-    },
+    StopThrottle,
     ShowView {
         view: ViewKind,
     },

@@ -320,18 +320,20 @@ fn sign_in_writes_the_account_and_the_token_and_lists_the_projects() {
     );
     let view = main_view(&harness);
     assert_eq!(view.issues.unwrap().project_key, "CASE");
+    let calls = calls(&harness);
     assert_eq!(
-        calls(&harness),
-        vec![
+        calls[..5],
+        [
             Call::Myself,
             Call::Projects,
             Call::ProjectStatuses,
             Call::CreatableTypes,
             Call::SearchEpics,
-            Call::Search,
-            Call::SearchToDo
         ]
     );
+    assert_eq!(calls.len(), 7);
+    assert!(calls[5..].contains(&Call::Search));
+    assert!(calls[5..].contains(&Call::SearchToDo));
 }
 
 fn saved_account_only() -> j4m_core::Config {
@@ -345,9 +347,9 @@ fn saved_account_only() -> j4m_core::Config {
 }
 
 #[test]
-fn the_first_project_is_saved_only_after_its_first_page_answers() {
+fn the_first_project_is_saved_only_after_its_reads_answer() {
     let harness = CoreHarness::builder().start();
-    let held = harness.jira.hold(Call::Search);
+    let held = harness.jira.hold(Call::ProjectStatuses);
     harness.sign_in();
     assert_eq!(harness.config.saves(), vec![saved_account_only()]);
     held.release();

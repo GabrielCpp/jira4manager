@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use adf::is_web_address;
 use jira_api::{
-    Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail, IssueEdit,
-    IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
+    AllowedValue, Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
     NewIssue, Project, Site, SiteError, Status, Token, Transition, TypeStatuses, format_jira_time,
     parse_jira_time,
 };
@@ -33,7 +33,9 @@ use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, upd
 use crate::state::epics::{EpicPane, EpicsLoad, EpicsMemory};
 use crate::state::filters::Filters;
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{IssueList, IssuesLoad, ProjectMemory, RowPatch};
+use crate::state::issues::{
+    ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
+};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::messages::{Messages as Toasts, Timer, Toast};
@@ -68,18 +70,6 @@ pub enum DeleteReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageRequest {
-    pub query: IssueQuery,
-    pub token: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IssuesPage {
-    pub rows: Vec<IssueRow>,
-    pub next: Option<PageRequest>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gathered {
     pub list: IssueList,
     pub capped: bool,
@@ -100,7 +90,6 @@ pub struct Opened {
     pub types: Option<Vec<IssueType>>,
     pub epics: HashMap<String, String>,
     pub epic_types: Option<Vec<String>>,
-    pub page: IssuesPage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,13 +135,6 @@ pub enum Msg {
         project: String,
         generation: u64,
         result: Result<Opened, JiraError>,
-    },
-    PageLoaded {
-        epoch: u64,
-        project: String,
-        generation: u64,
-        request: PageRequest,
-        result: Result<IssuesPage, JiraError>,
     },
     ListPage {
         epoch: u64,
@@ -560,11 +542,6 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::PageLoaded {
-            epoch,
-            result: Err(error),
-            ..
-        }
         | Self::ListPage {
             epoch,
             result: Err(error),
@@ -658,7 +635,6 @@ impl Msg {
             | Self::RemovalRead { .. }
             | Self::ProjectsLoaded { .. }
             | Self::IssuesOpened { .. }
-            | Self::PageLoaded { .. }
             | Self::ListPage { .. }
             | Self::ListCount { .. }
             | Self::IssueRead { .. }
@@ -733,12 +709,6 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
-    LoadPage {
-        epoch: u64,
-        project: String,
-        generation: u64,
-        page: PageRequest,
-    },
     ListPage {
         epoch: u64,
         project: String,
@@ -758,6 +728,7 @@ pub enum Cmd {
     },
     StopList {
         list: ListId,
+        counts: bool,
     },
     StopIssues,
     StopRead,
@@ -970,7 +941,6 @@ impl Cmd {
             | Self::LoadBoard { .. }
             | Self::LoadBacklog { .. }
             | Self::LoadIssues { .. }
-            | Self::LoadPage { .. }
             | Self::ListPage { .. }
             | Self::ListCount { .. }
             | Self::ReadIssue { .. }
@@ -1249,13 +1219,6 @@ impl AppModel {
                 generation,
                 result,
             } => self.issues_opened(epoch, &project, generation, result),
-            Msg::PageLoaded {
-                epoch,
-                project,
-                generation,
-                request,
-                result,
-            } => self.page_loaded(epoch, &project, generation, request, result),
             msg @ (Msg::ListPage { .. } | Msg::ListCount { .. } | Msg::ListThrottled { .. }) => {
                 self.list_message(msg)
             }
@@ -1803,7 +1766,7 @@ impl AppModel {
             intent @ (Intent::LoadMore { .. }
             | Intent::RetryListPage { .. }
             | Intent::RetryList { .. }
-            | Intent::StopThrottle { .. }) => self.list_intent(&intent),
+            | Intent::StopThrottle) => self.list_intent(&intent),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
             Intent::SetPillSearch { text } => self.set_pill_search(&text),
@@ -2120,6 +2083,24 @@ impl AppModel {
         let Some(pane) = self.live_pane(epoch, generation) else {
             return Vec::new();
         };
+        let asked = pane.read_asked;
+        let fresh = result.as_ref().ok().map(|detail| {
+            let patch = RowPatch {
+                summary: Some(detail.fields.summary.clone()),
+                values: [PRIORITY_ID, ASSIGNEE_ID]
+                    .into_iter()
+                    .filter_map(|field| RowValue::of(field, detail.fields.values.get(field)?))
+                    .collect(),
+                ..RowPatch::default()
+            };
+            (patch, updated_of(detail))
+        });
+        let priorities: Vec<AllowedValue> = result
+            .iter()
+            .flat_map(|detail| &detail.editmeta.fields)
+            .filter(|field| field.id == PRIORITY_ID)
+            .flat_map(|field| field.allowed_values.clone())
+            .collect();
         let mut kept = None;
         match result {
             Ok(detail) => {
@@ -2151,6 +2132,19 @@ impl AppModel {
             }
             Err(line) => pane.read = ReadState::Failed(line),
         }
+        if let Some((project, _)) = key.rsplit_once('-') {
+            self.learn_priorities(project, &priorities);
+            let saved = self
+                .kept
+                .get(&key)
+                .and_then(|ends| Kept::merged_since(ends, asked));
+            if let (Some((fresh, seen)), Some(memory)) = (fresh, self.memories.get_mut(project)) {
+                memory.offer_parked(&key, &fresh, seen);
+                if let Some(saved) = saved {
+                    memory.patch_parked(&key, &saved);
+                }
+            }
+        }
         if let (Some((kind, leads)), Some(project)) = (kept, self.current.clone()) {
             self.kept_screens.keep(&project, &kind, leads);
         }
@@ -2158,12 +2152,14 @@ impl AppModel {
     }
 
     fn retry_issue(&mut self) -> Vec<Cmd> {
+        let asked = self.generation + 1;
         let Some((epoch, pane)) = self.open_pane() else {
             return Vec::new();
         };
         if !matches!(pane.read, ReadState::Failed(_)) {
             return Vec::new();
         }
+        pane.read_asked = asked;
         pane.read = ReadState::Loading;
         pane.reveal = false;
         pane.status_confirmed = false;
@@ -2178,6 +2174,7 @@ impl AppModel {
             key: pane.key.clone(),
             generation: pane.generation,
         };
+        self.next_generation();
         self.bump_navigated();
         let mut cmds = vec![read];
         cmds.extend(self.start_comments());
@@ -2404,7 +2401,7 @@ impl AppModel {
 
     fn status_confirmed(&mut self, key: &str, status: Status, updated: i64) -> Vec<Cmd> {
         for memory in self.memories.values_mut() {
-            memory.set_status(key, &status);
+            memory.set_status(key, &status, Some(updated));
         }
         let patch = RowPatch {
             status: Some(status.clone()),
@@ -2640,6 +2637,7 @@ mod create_fields;
 mod epics;
 mod go_to_issue;
 mod issues;
+mod issues_groups;
 mod membership;
 mod navigate;
 mod option_list;
@@ -2651,7 +2649,6 @@ mod remove;
 mod selection;
 mod sprint_move;
 mod title;
-mod todo;
 
 #[cfg(test)]
 mod tests;

@@ -14,9 +14,9 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::commands::{self, CommandId};
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
-    CreateView, EditorView, FilterBarView, Lead, ListView, MainView, MessageKind, MoveMenuView,
-    NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody, PaneView, PickerView, Pill,
-    PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
+    CreateView, EditorView, FilterBarView, GroupFoot, IssuesState, Lead, ListView, MainView,
+    MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody,
+    PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -35,6 +35,7 @@ use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{PaneFields, PaneFit};
+use crate::views::due_focus::DueFocus;
 use crate::views::epics_screen::{self, EpicsScreen};
 use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
@@ -49,8 +50,8 @@ use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::windowed;
 use crate::views::{
-    board, detail_pane, epic_pane, epics_list, header, issue_properties, issues_list, send,
-    sidebar, sign_in,
+    board, detail_pane, epic_pane, epics_list, group_foot, header, issue_properties, issues_list,
+    send, sidebar, sign_in,
 };
 use crate::widgets::{button, danger_text, note, popover_list_height, region, success_text};
 use crate::{a11y, strings, theme};
@@ -95,6 +96,7 @@ pub struct Shell {
     list_focus: FocusHandle,
     pending_focus: Pending,
     focus_due: Cell<bool>,
+    group_focus: DueFocus,
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
@@ -197,6 +199,7 @@ impl Shell {
             list_focus,
             pending_focus: Pending::default(),
             focus_due: Cell::default(),
+            group_focus: DueFocus::default(),
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
@@ -673,7 +676,7 @@ impl Shell {
         }
     }
 
-    fn returns_after_frame(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 2] {
+    fn returns_after_frame(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 3] {
         let button = self.attach.button_focus.is_due().then(|| {
             after_prepaint(shell, |shell, window, cx| {
                 let due = &mut shell.attach.button_focus;
@@ -686,7 +689,13 @@ impl Shell {
                 due.pay(&shell.focus, &shell.list_focus, window, cx);
             })
         });
-        [button, value]
+        let group = self.group_focus.is_due().then(|| {
+            after_prepaint(shell, |shell, window, cx| {
+                let due = &mut shell.group_focus;
+                due.pay(&shell.focus, &shell.list_focus, window, cx);
+            })
+        });
+        [button, value, group]
     }
 
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1358,6 +1367,12 @@ impl Shell {
             .and_then(|main| main.palette.as_ref())
             .map(|view| PaletteOrigin(view.origin.clone()));
         let before = std::mem::replace(&mut self.snapshot, snapshot);
+        let moved = held
+            .as_deref()
+            .and_then(|held| foot_focus(held, main_of(&self.snapshot)));
+        if let Some(target) = &moved {
+            self.group_focus.owe(target.clone(), window, cx);
+        }
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         self.drawer
@@ -1369,8 +1384,9 @@ impl Shell {
         {
             self.pending_focus.set(Some(FocusTarget::BoardFocused));
         }
+        let unowed = held.clone().filter(|_| moved.is_none());
         self.pane_focus
-            .apply(main_of(&before), main_of(&self.snapshot), held.clone());
+            .apply(main_of(&before), main_of(&self.snapshot), unowed);
         let shown = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
         let listed = main_of(&self.snapshot).and_then(|main| main.backlog.as_ref());
         if self.bodies.board.drag_left_the_board(shown)
@@ -1409,8 +1425,23 @@ impl Shell {
         self.create_inputs.sync(view.as_ref(), window, cx);
         self.focus_due.set(self.pending_focus.get().is_some());
         self.sync_rows();
+        if let Some(target) = moved {
+            self.reveal_focus(&target);
+        }
         self.follow_highlight();
         cx.notify();
+    }
+
+    fn reveal_focus(&self, target: &str) {
+        let at = main_of(&self.snapshot)
+            .and_then(|main| main.issues.as_ref())
+            .and_then(|issues| {
+                issues_list::head_index(issues, target)
+                    .or_else(|| issues_list::foot_index(issues, target))
+            });
+        if let Some(at) = at {
+            self.rows.scroll_to_reveal_item(at);
+        }
     }
 
     fn snapshot_list(&self) -> Option<(bool, usize)> {
@@ -1849,6 +1880,23 @@ impl Shell {
             layers = layers.children(self.drawer_layers(main, shell, cx));
         }
         layers
+    }
+}
+
+fn foot_focus(held: &str, main: Option<&MainView>) -> Option<String> {
+    let IssuesState::Groups { groups, .. } = &main?.issues.as_ref()?.state else {
+        return None;
+    };
+    let group = groups.iter().find(|group| {
+        group_foot::load_more_id(group.list) == held
+            || group_foot::page_retry_id(group.list) == held
+    })?;
+    let more = group_foot::load_more_id(group.list);
+    match (&group.foot, held == more) {
+        (Some(GroupFoot::More { .. }), true) | (Some(GroupFoot::PageFailed { .. }), false) => None,
+        (Some(GroupFoot::More { .. }), false) => Some(more),
+        (Some(GroupFoot::PageFailed { .. }), true) => Some(group_foot::page_retry_id(group.list)),
+        _ => Some(group.head.id.clone()),
     }
 }
 

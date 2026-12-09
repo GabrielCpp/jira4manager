@@ -192,7 +192,7 @@ fn the_new_issue_shows_under_the_epic_with_a_plain_toast_and_the_filter_stays() 
 
     created(&mut model, generation, "A-9");
 
-    assert_eq!(keys(&model), ["A-1", "A-9"]);
+    assert_eq!(keys(&model), ["A-9", "A-1"]);
     assert_eq!(toast_text(&model).as_deref(), Some("Created A-9."));
     assert_eq!(ticked(&model, Pill::Epic), [ALPHA]);
 }

@@ -360,6 +360,7 @@ fn a_long_summary_ends_in_an_ellipsis_on_one_line_beside_the_pane(cx: &mut TestA
     let (fake, keys) = world();
     let key = keys.case.children[0].clone();
     fake.with_world(|world| {
+        world.add_status("CASE", "Waiting for customer approval", "indeterminate");
         let issue = world.issue_mut(&key).unwrap();
         issue.summary = "Intake ".repeat(36).trim_end().to_owned();
         issue.status = "Waiting for customer approval".to_owned();

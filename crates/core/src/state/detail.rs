@@ -176,6 +176,7 @@ pub struct Crumb {
 #[derive(Debug, Clone)]
 pub struct Pane {
     pub key: String,
+    pub read_asked: u64,
     pub crumb: Crumb,
     pub title: Option<String>,
     pub status: Status,

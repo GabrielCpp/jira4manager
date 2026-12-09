@@ -11,8 +11,9 @@ use crate::state::create::{
     SUMMARY_TARGET, Sent, board_kind, create_path,
 };
 use crate::state::field_value::Pick;
-use crate::state::groups::{Category, group_id};
-use crate::state::issues::IssuesState;
+use crate::state::groups::GroupKind;
+use crate::state::issues::{IssuesState, PRIORITY_ID};
+use crate::state::issues_group::Taken;
 use crate::state::messages::Toast;
 use crate::state::pick_list::{PickAnswer, PickRead};
 
@@ -299,6 +300,19 @@ impl AppModel {
         read: u64,
         result: Result<Vec<CreateField>, JiraError>,
     ) -> Vec<Cmd> {
+        let Some(project) = self
+            .live_create(epoch, generation)
+            .map(|dialog| dialog.project_key.clone())
+        else {
+            return Vec::new();
+        };
+        if let Some(priority) = result
+            .iter()
+            .flatten()
+            .find(|field| field.field_id == PRIORITY_ID)
+        {
+            self.learn_priorities(&project, &priority.allowed_values);
+        }
         let Some(dialog) = self.live_create(epoch, generation) else {
             return Vec::new();
         };
@@ -646,12 +660,17 @@ impl AppModel {
         let known = dialog.start_status().cloned();
         let extras = dialog.sent(sent);
         let row = created_row(&dialog, sent, &extras, &key, known.clone(), self.now);
-        let placed = known.is_some()
-            && row
-                .clone()
-                .is_some_and(|row| self.insert_created(&dialog.project_key, row));
+        let taken = known
+            .is_some()
+            .then(|| row.clone())
+            .flatten()
+            .and_then(|row| self.insert_created(&dialog.project_key, &row));
         self.last_created = row;
-        let hidden = placed && !self.visible_keys().contains(&key);
+        let hidden = match taken {
+            Some(Taken::Excluded) => true,
+            Some(Taken::Shown) => !self.visible_keys().contains(&key),
+            Some(Taken::Waiting) | None => false,
+        };
         let text = match (&extras.sprint, hidden) {
             (Some(sprint), true) => copy::created_in_sprint_hidden(&key, sprint),
             (Some(sprint), false) => copy::created_in_sprint(&key, sprint),
@@ -673,46 +692,19 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn insert_created(&mut self, project: &str, row: IssueRow) -> bool {
-        let Some(load) = self.issues.as_mut() else {
-            return false;
-        };
-        if load.project != project {
-            return false;
+    pub(super) fn insert_created(&mut self, project: &str, row: &IssueRow) -> Option<Taken> {
+        let load = self.issues.as_mut()?;
+        if load.project != project || !matches!(load.state, IssuesState::Listing(_)) {
+            return None;
         }
-        let IssuesState::Listing(listing) = &mut load.state else {
-            return false;
-        };
-        let Some(memory) = self.memories.get_mut(project) else {
-            return false;
-        };
-        if listing.is_skeleton(memory) {
-            return false;
+        let memory = self.memories.get_mut(project)?;
+        if memory.shows_skeleton() {
+            return None;
         }
-        if let Some(refresh) = listing.refresh.as_mut() {
-            refresh.created.push(row.clone());
-        }
-        let type_id = row
-            .fields
-            .issuetype
-            .as_ref()
-            .map(|kind| kind.id.clone())
-            .unwrap_or_default();
-        let category = memory.statuses.category(&type_id, &row.fields.status.name);
-        memory
-            .collapsed
-            .remove(&group_id(category, &row.fields.status.name));
-        if category == Category::ToDo {
-            memory
-                .collapsed
-                .remove(&group_id(category, copy::TODO_GROUP));
-            if let Some(todo) = memory.todo.as_mut()
-                && todo.shown.query.admits(&row)
-            {
-                todo.shown.rows.keep(row.clone());
-            }
-        }
-        memory.open.keep(row)
+        let category = memory.category_of(row);
+        let kind = GroupKind::of(category).filter(|kind| memory.groups.get(*kind).is_some())?;
+        memory.collapsed.remove(&kind.id());
+        memory.groups.place(row, category)
     }
 
     pub(super) fn create_view(dialog: &CreateDialog) -> CreateView {

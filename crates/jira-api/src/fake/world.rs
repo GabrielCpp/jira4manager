@@ -36,8 +36,8 @@ const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
 const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
-const TODO_PAGE_FAILED: &str = "The page could not be read.";
-const TODO_COUNT_FAILED: &str = "The count could not be read.";
+const GROUP_PAGE_FAILED: &str = "The page could not be read.";
+const GROUP_COUNT_FAILED: &str = "The count could not be read.";
 const TODO_LIMITED: &str = "Rate limit exceeded.";
 pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
@@ -896,38 +896,50 @@ impl ProjectDef {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeGroup {
+    ToDo,
+    InProgress,
+    Done,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TodoFault {
+pub enum ListFault {
     PageFails {
+        group: FakeGroup,
         project: String,
         page: u32,
     },
     CountFails {
+        group: FakeGroup,
         project: String,
     },
     Limited {
+        group: FakeGroup,
         project: String,
         seconds: u64,
         text_only: bool,
         times: Option<u32>,
     },
     Delayed {
+        group: FakeGroup,
         project: String,
         millis: u64,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TodoSearch {
+pub struct GroupSearch {
+    pub group: FakeGroup,
     pub project: String,
     pub page: u32,
     pub text: bool,
     pub token: bool,
 }
 
-impl TodoSearch {
-    fn of(&self, project: &str) -> bool {
-        self.project.eq_ignore_ascii_case(project)
+impl GroupSearch {
+    fn of(&self, group: FakeGroup, project: &str) -> bool {
+        self.group == group && self.project.eq_ignore_ascii_case(project)
     }
 }
 
@@ -1211,7 +1223,7 @@ pub struct World {
     failing_board_lists: BTreeSet<String>,
     backlog_faults: BTreeMap<u32, BacklogFault>,
     move_faults: BTreeMap<String, u16>,
-    todo_faults: Vec<TodoFault>,
+    list_faults: Vec<ListFault>,
     closed_routes: BTreeSet<(String, String, String)>,
     unreachable: BTreeSet<(String, String)>,
     project_screens: BTreeMap<String, ScreenKind>,
@@ -2249,53 +2261,57 @@ impl World {
         next_page_token: Option<&str>,
     ) -> Outcome {
         let (query, hits) = self.found(text)?;
-        self.meet_todo_search(&query, next_page_token)?;
+        self.meet_group_search(&query, next_page_token)?;
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
 
     pub fn count(&self, text: &str) -> Outcome {
         let (query, hits) = self.found(text)?;
-        let todo = self.todo_of(&query, None);
-        let failing = todo.is_some_and(|todo| {
-            self.todo_faults
-                .iter()
-                .any(|fault| matches!(fault, TodoFault::CountFails { project } if todo.of(project)))
+        let group = self.group_of(&query, None);
+        let failing = group.is_some_and(|searched| {
+            self.list_faults.iter().any(|fault| {
+                matches!(fault, ListFault::CountFails { group, project } if searched.of(*group, project))
+            })
         });
         if failing {
-            return Err(Refusal::new(500, TODO_COUNT_FAILED));
+            return Err(Refusal::new(500, GROUP_COUNT_FAILED));
         }
         ok(json!({ "count": hits.len() }))
     }
 
-    pub fn add_todo_fault(&mut self, fault: TodoFault) {
-        self.todo_faults.push(fault);
+    pub fn add_list_fault(&mut self, fault: ListFault) {
+        self.list_faults.push(fault);
     }
 
-    pub fn clear_todo_faults(&mut self) {
-        self.todo_faults.clear();
+    pub fn clear_list_faults(&mut self) {
+        self.list_faults.clear();
     }
 
     #[must_use]
-    pub fn todo_search(&self, text: &str, token: Option<&str>) -> Option<TodoSearch> {
+    pub fn group_search(&self, text: &str, token: Option<&str>) -> Option<GroupSearch> {
         let query = jql::parse(text).ok()?;
-        self.todo_of(&query, token)
+        self.group_of(&query, token)
     }
 
     #[must_use]
-    pub fn todo_delay(&self, todo: &TodoSearch) -> Option<u64> {
-        if !todo.token && !todo.text {
+    pub fn group_delay(&self, searched: &GroupSearch) -> Option<u64> {
+        if !searched.token && !searched.text {
             return None;
         }
-        self.todo_faults
+        self.list_faults
             .iter()
             .filter_map(|fault| match fault {
-                TodoFault::Delayed { project, millis } if todo.of(project) => Some(*millis),
+                ListFault::Delayed {
+                    group,
+                    project,
+                    millis,
+                } if searched.of(*group, project) => Some(*millis),
                 _ => None,
             })
             .max()
     }
 
-    fn todo_of(&self, query: &Query, token: Option<&str>) -> Option<TodoSearch> {
+    fn group_of(&self, query: &Query, token: Option<&str>) -> Option<GroupSearch> {
         let single = |field: Field| {
             query.filters.iter().find_map(|f| {
                 (f.field == field && f.cmp == jql::Cmp::Eq && f.values.len() == 1)
@@ -2303,13 +2319,22 @@ impl World {
             })
         };
         let project = single(Field::Project)?;
-        if !single(Field::StatusCategory).is_some_and(|v| category_matches(&v, "new")) {
+        let category = single(Field::StatusCategory)?;
+        let windowed = query.filters.iter().any(|f| f.field == Field::Updated);
+        let group = if category_matches(&category, "new") {
+            FakeGroup::ToDo
+        } else if category_matches(&category, "indeterminate") {
+            FakeGroup::InProgress
+        } else if category_matches(&category, "done") && windowed {
+            FakeGroup::Done
+        } else {
             return None;
-        }
+        };
         let page = token
             .and_then(|token| self.tokens.get(token))
             .map_or(1, |(_, _, page)| *page);
-        Some(TodoSearch {
+        Some(GroupSearch {
+            group,
             project,
             page,
             text: query.filters.iter().any(|f| f.field == Field::Text),
@@ -2317,30 +2342,35 @@ impl World {
         })
     }
 
-    fn meet_todo_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
-        let Some(todo) = self.todo_of(query, token) else {
+    fn meet_group_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
+        let Some(searched) = self.group_of(query, token) else {
             return Ok(());
         };
-        for fault in &mut self.todo_faults {
+        for fault in &mut self.list_faults {
             match fault {
-                TodoFault::PageFails { project, page }
-                    if todo.of(project) && *page == todo.page =>
-                {
-                    return Err(Refusal::new(500, TODO_PAGE_FAILED));
+                ListFault::PageFails {
+                    group,
+                    project,
+                    page,
+                } if searched.of(*group, project) && *page == searched.page => {
+                    return Err(Refusal::new(500, GROUP_PAGE_FAILED));
                 }
-                TodoFault::Limited {
+                ListFault::Limited {
+                    group,
                     project,
                     seconds,
                     text_only,
                     times,
-                } if todo.of(project) && (todo.text || !*text_only) => match times {
-                    Some(0) => {}
-                    Some(left) => {
-                        *left -= 1;
-                        return Err(Refusal::limited(*seconds));
+                } if searched.of(*group, project) && (searched.text || !*text_only) => {
+                    match times {
+                        Some(0) => {}
+                        Some(left) => {
+                            *left -= 1;
+                            return Err(Refusal::limited(*seconds));
+                        }
+                        None => return Err(Refusal::limited(*seconds)),
                     }
-                    None => return Err(Refusal::limited(*seconds)),
-                },
+                }
                 _ => {}
             }
         }

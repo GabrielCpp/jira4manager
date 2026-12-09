@@ -15,6 +15,15 @@ pub fn dialog(harness: &CoreHarness) -> CreateView {
         .unwrap_or_else(|| panic!("expected an open dialog"))
 }
 
+pub fn choose_create_type(harness: &CoreHarness, name: &str) {
+    let chosen = dialog(harness)
+        .types
+        .into_iter()
+        .find(|kind| kind.name == name)
+        .unwrap_or_else(|| panic!("the dialog offers no {name} type"));
+    harness.send(Intent::ChooseCreateType { id: chosen.id });
+}
+
 pub fn type_summary(harness: &CoreHarness, text: &str) {
     harness.send(Intent::SetCreateSummary {
         text: text.to_owned(),

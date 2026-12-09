@@ -110,7 +110,12 @@ fn done_line(done: &DoneLine, handle: &Rc<CoreHandle>, cx: &App) -> Option<AnyEl
                 .child(list_states::banner(
                     "epics-done-error",
                     &format!("{}. {line}", copy::DONE_EPICS_FAILED),
-                    retry_button("epics-done", Intent::RetryDoneEpics, handle),
+                    retry_button(
+                        "epics-done",
+                        strings::TRY_AGAIN,
+                        Intent::RetryDoneEpics,
+                        handle,
+                    ),
                     cx,
                 ))
                 .into_any_element(),
@@ -324,6 +329,21 @@ pub struct Controls<'a> {
     pub narrow: bool,
 }
 
+fn progress_banner(line: &str, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    list_states::banner(
+        "epics-progress-error",
+        &format!("{}. {line}", copy::PROGRESS_UNAVAILABLE),
+        retry_button(
+            "epics-progress",
+            strings::TRY_AGAIN,
+            Intent::RetryEpicProgress,
+            handle,
+        ),
+        cx,
+    )
+    .into_any_element()
+}
+
 pub fn render(
     epics: &EpicsView,
     controls: &Controls,
@@ -357,6 +377,7 @@ pub fn render(
                 heading: copy::EPICS_FAILED,
                 line,
                 retry: Intent::RetryEpics,
+                retry_name: strings::TRY_AGAIN,
             };
             list = list_states::failure(list.flex().flex_col().items_center(), failed, handle, cx);
         }
@@ -404,14 +425,7 @@ pub fn render(
             );
         }
     }
-    let banner = progress_failed.map(|line| {
-        list_states::banner(
-            "epics-progress-error",
-            &format!("{}. {line}", copy::PROGRESS_UNAVAILABLE),
-            retry_button("epics-progress", Intent::RetryEpicProgress, handle),
-            cx,
-        )
-    });
+    let banner = progress_failed.map(|line| progress_banner(line, handle, cx));
     let ring = controls.list_focused.then(|| focus_ring(ring_color(cx)));
     v_flex()
         .flex_1()

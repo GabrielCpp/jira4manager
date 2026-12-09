@@ -7,7 +7,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::test_support::jira_with_open_issues;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::fake::{Call, FakeGroup, FakeJira, scenarios};
 use support::{Ui, none, some};
 
 mod support;
@@ -22,9 +22,10 @@ fn assert_only_progress(ui: &mut Ui<'_>) {
         "issues-empty",
         "issues-error",
         "issues-retry",
-        "issues-more",
-        "issues-cap",
         "issues-banner",
+        "progress-loading",
+        "todo-loading",
+        "todo-empty",
     ] {
         assert!(
             !ui.has(id),
@@ -37,7 +38,12 @@ fn assert_only_progress(ui: &mut Ui<'_>) {
 fn assert_only_failure(ui: &mut Ui<'_>) {
     assert!(ui.has("issues-error"));
     assert!(ui.has("issues-retry"));
-    for id in ["issues-loading", "issues-more", "issues-empty"] {
+    for id in [
+        "issues-loading",
+        "issues-empty",
+        "progress-loading",
+        "todo-loading",
+    ] {
         assert!(!ui.has(id), "{id} is on the screen beside the failure");
     }
     none(ui.rows());
@@ -49,26 +55,24 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
     assert_eq!(
         ui.rows(),
         [
-            "CASE-2", "CASE-8", "CASE-4", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
+            "CASE-2", "CASE-4", "CASE-8", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
         ]
     );
     assert_eq!(
         ui.group_labels(),
         [
-            "In Progress, 2 issues, expanded",
-            "In Review, 1 issue, expanded",
+            "In progress, 3 issues, expanded",
             "To do, 4 issues, expanded"
         ]
     );
     assert_eq!(
         ui.groups(),
-        [
-            "group-in-progress-in-progress",
-            "group-in-progress-in-review",
-            "group-to-do-to-do"
-        ]
+        ["group-in-progress-in-progress", "group-to-do-to-do"]
     );
-    assert_eq!(ui.rows_in("group-in-progress-in-review"), ["CASE-4"]);
+    assert_eq!(
+        ui.rows_in("group-in-progress-in-progress"),
+        ["CASE-2", "CASE-4", "CASE-8"]
+    );
     support::none(ui.selected_rows());
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issue-pane"));
@@ -76,20 +80,25 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
         "issues-loading",
         "issues-empty",
         "issues-error",
-        "issues-more",
+        "progress-loading",
+        "todo-loading",
     ] {
         assert!(!ui.has(id));
     }
 }
 
 #[gpui::test]
-fn issues_cap_notice_shows_at_a_thousand_rows_and_no_first_100_line_ever(cx: &mut TestAppContext) {
+fn a_cut_off_group_shows_a_thousand_rows_with_load_more_and_never_the_cap_notice(
+    cx: &mut TestAppContext,
+) {
     let fake = jira_with_open_issues("CASE", 1500);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
     assert_eq!(ui.loaded_rows().len(), 1000);
     ui.scroll_to_end();
-    assert_eq!(ui.label("issues-cap"), copy::CAP_NOTICE);
+    ui.await_has("progress-load-more");
+    assert_eq!(ui.node("progress-load-more").role, Role::Button);
+    assert!(!ui.has("issues-cap"));
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-error"));
@@ -106,48 +115,41 @@ fn issues_show_no_notice_when_all_pages_fit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issues_later_page_failure_keeps_rows_and_offers_try_again(cx: &mut TestAppContext) {
+fn a_later_page_failure_keeps_the_rows_and_offers_try_again_in_its_group(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
     let first = fake.hold(Call::Search);
     let mut ui = Ui::signed_in_with(cx, &fake);
     fake.refuse_next(Call::Search, 503);
     first.release();
-    ui.await_has("issues-banner");
-    assert_eq!(ui.loaded_rows().len(), 100);
-    assert_eq!(
-        ui.label("issues-banner"),
-        copy::incomplete_banner("Jira answered with 503 Service Unavailable")
-    );
-    assert_eq!(
-        ui.by_role("issues", Role::Alert)
-            .into_iter()
-            .map(|node| node.id)
-            .collect::<Vec<_>>(),
-        ["issues-banner"]
-    );
-    assert!(ui.has("issues-retry"));
-    assert!(!ui.has("issues-error"));
-    assert!(!ui.has("issues-loading"));
-    assert!(!ui.has("issues-more"));
-    let held = fake.hold(Call::Search);
-    ui.click("issues-retry");
-    assert!(!ui.has("issues-banner"));
-    assert_eq!(ui.loaded_rows().len(), 100);
+    ui.await_rows(100);
     ui.scroll_to_end();
-    assert!(ui.has("issues-more"));
+    assert_eq!(ui.loaded_rows().len(), 100);
+    assert_eq!(
+        ui.node("progress-page-retry").label,
+        copy::try_again_name(copy::IN_PROGRESS_GROUP)
+    );
+    let end = ui.node("progress-end");
+    assert_eq!(end.role, Role::Alert);
+    assert_eq!(end.label, copy::page_not_loaded(100, Some(250)));
+    assert!(!ui.has("issues-banner"));
+    assert!(!ui.has("issues-error"));
+    let held = fake.hold(Call::Search);
+    ui.click("progress-page-retry");
+    assert_eq!(ui.loaded_rows().len(), 100);
     held.release();
     ui.await_rows(250);
     assert_eq!(ui.loaded_rows().len(), 250);
+    ui.scroll_to_end();
+    assert!(!ui.has("progress-page-retry"));
+    assert!(!ui.has("progress-end"));
     assert!(!ui.has("issues-banner"));
-    assert!(!ui.has("issues-more"));
-    let searches = ui.search_targets();
-    assert!(searches.len() >= 3);
 }
 
 #[gpui::test]
 fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let held = fake.hold(Call::Search);
+    let to_do = fake.hold(Call::SearchToDo);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let loading = ui.node("issues-loading");
     assert_eq!(loading.role, Role::Status);
@@ -180,6 +182,7 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         ]
     );
     held.release();
+    to_do.release();
     ui.settle();
     assert!(!ui.has("issues-loading"));
     assert_eq!(ui.rows().len(), 7);
@@ -189,6 +192,7 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
 fn issues_window_handles_input_while_the_first_page_is_held(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let held = fake.hold(Call::Search);
+    let to_do = fake.hold(Call::SearchToDo);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     assert_eq!(
@@ -199,6 +203,7 @@ fn issues_window_handles_input_while_the_first_page_is_held(cx: &mut TestAppCont
     assert!(ui.has("sign-in"));
     assert!(!ui.has("issues-loading"));
     drop(held);
+    drop(to_do);
 }
 
 #[gpui::test]
@@ -234,8 +239,8 @@ fn a_team_managed_issue_row_draws_no_priority_mark_while_a_company_row_still_doe
 #[gpui::test]
 fn issues_per_project_states_survive_switches(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next_on(Call::Search, "CASE", 500);
-    let held = fake.hold_on(Call::Search, "CASE1");
+    fake.refuse_next_on(Call::ProjectStatuses, "CASE", 500);
+    let held = fake.hold_on(Call::ProjectStatuses, "CASE1");
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(ui.has("issues-error"));
     ui.click("project-CASE1");
@@ -306,11 +311,11 @@ fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppCon
 fn issues_empty_state_gives_way_to_progress_on_a_refresh(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     scenarios::with_project_without_open_issues(&fake);
-    fake.refuse_next(Call::Search, 500);
+    fake.refuse_next(Call::ProjectStatuses, 500);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(ui.has("issues-error"));
     assert!(!ui.has("issues-empty"));
-    let held = ui.rig.hold(Call::Search);
+    let held = ui.rig.hold(Call::ProjectStatuses);
     ui.click("issues-retry");
     assert_only_progress(&mut ui);
     held.release();
@@ -321,9 +326,9 @@ fn issues_empty_state_gives_way_to_progress_on_a_refresh(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn issues_first_page_refusal_shows_the_status_line_and_try_again(cx: &mut TestAppContext) {
+fn issues_read_refusal_shows_the_status_line_and_try_again(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::ProjectStatuses, 503);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let error = ui.node("issues-error");
     assert_eq!(error.role, Role::Alert);
@@ -338,9 +343,12 @@ fn issues_first_page_refusal_shows_the_status_line_and_try_again(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn issues_first_page_without_a_status_shows_the_no_answer_line(cx: &mut TestAppContext) {
+fn issues_read_without_a_status_shows_the_no_answer_line(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.fail_next(Call::Search, JiraError::Decode("not json".to_string()));
+    fake.fail_next(
+        Call::ProjectStatuses,
+        JiraError::Decode("not json".to_string()),
+    );
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert_eq!(
         ui.label("issues-error"),
@@ -351,11 +359,9 @@ fn issues_first_page_without_a_status_shows_the_no_answer_line(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn issues_first_page_with_no_answer_for_30_seconds_shows_the_no_answer_line(
-    cx: &mut TestAppContext,
-) {
+fn issues_read_with_no_answer_for_30_seconds_shows_the_no_answer_line(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(ui.has("issues-loading"));
     ui.advance(Duration::from_secs(30));
@@ -370,9 +376,9 @@ fn issues_first_page_with_no_answer_for_30_seconds_shows_the_no_answer_line(
 #[gpui::test]
 fn issues_try_again_shows_only_the_progress_state_then_the_rows(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::ProjectStatuses, 503);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     ui.click("issues-retry");
     assert_only_progress(&mut ui);
     held.release();
@@ -387,7 +393,7 @@ fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestApp
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
-    fake.refuse_next_on(Call::Search, "CASE", 500);
+    fake.refuse_next_on(Call::ProjectStatuses, "CASE", 500);
     ui.click("project-CASE");
     assert_eq!(
         ui.label("issues-banner"),
@@ -395,14 +401,23 @@ fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestApp
     );
     assert_eq!(ui.rows().len(), 7);
     assert!(!ui.has("issues-error"));
-    let held = fake.hold(Call::Search);
-    fake.answer_next_search(&["CASE-2", "CASE-4"], Some(true), None);
+    let held = fake.hold(Call::ProjectStatuses);
+    fake.with_world(|world| {
+        world.issues.retain(|issue| {
+            issue.project != "CASE" || ["CASE-2", "CASE-4"].contains(&issue.key.as_str())
+        });
+    });
     ui.click("issues-retry");
     assert!(!ui.has("issues-banner"));
     assert_eq!(ui.rows().len(), 7);
     held.release();
     ui.settle();
-    assert_eq!(ui.rows_outside("group-to-do-to-do"), ["CASE-2", "CASE-4"]);
+    assert_eq!(
+        ui.rows_in("group-in-progress-in-progress"),
+        ["CASE-2", "CASE-4"]
+    );
+    assert_eq!(ui.rows(), ["CASE-2", "CASE-4"]);
+    assert_eq!(ui.label("todo-empty"), copy::NO_TO_DO_ISSUES);
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-banner"));
 }
@@ -410,14 +425,14 @@ fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestApp
 #[gpui::test]
 fn issues_try_again_failure_replaces_the_earlier_failure_text(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::ProjectStatuses, 503);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    fake.refuse_next(Call::Search, 502);
+    fake.refuse_next(Call::ProjectStatuses, 502);
     ui.click("issues-retry");
     let text = ui.label("issues-error");
     assert_eq!(text, failure_label("Jira answered with 502 Bad Gateway"));
     assert!(!text.contains("503"));
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     ui.click("issues-retry");
     assert_only_progress(&mut ui);
     ui.advance(Duration::from_secs(30));
@@ -430,7 +445,7 @@ fn issues_try_again_failure_replaces_the_earlier_failure_text(cx: &mut TestAppCo
 
 fn retry_from_the_keyboard(cx: &mut TestAppContext, key: &'static str) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::ProjectStatuses, 503);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let retries: Vec<_> = ui
         .nodes()
@@ -440,7 +455,7 @@ fn retry_from_the_keyboard(cx: &mut TestAppContext, key: &'static str) {
     assert_eq!(retries.len(), 1);
     assert_eq!(retries[0].role, Role::Button);
     assert_eq!(retries[0].label, strings::TRY_AGAIN);
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     ui.tab_to("issues-retry");
     ui.activate(key);
     assert_only_progress(&mut ui);
@@ -460,38 +475,36 @@ fn issues_try_again_starts_from_the_space_key(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issues_loading_more_line_shows_under_the_rows_until_the_last_page(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
+    let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let second = fake.hold(Call::Search);
-    first.release();
     ui.await_rows(100);
     assert_eq!(ui.loaded_rows().len(), 100);
     ui.scroll_to_end();
-    let more = ui.node("issues-more");
+    let more = ui.node("progress-loading");
     assert_eq!(more.role, Role::Status);
     assert_eq!(more.label, copy::LOADING_MORE_ISSUES);
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-error"));
     second.release();
     ui.await_rows(250);
-    assert!(!ui.has("issues-more"));
+    ui.scroll_to_end();
+    assert!(!ui.has("progress-loading"));
 }
 
 #[gpui::test]
 fn issues_loading_more_line_ends_on_a_switch_and_on_sign_out(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
+    let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let second = fake.hold(Call::Search);
-    first.release();
     ui.await_rows(100);
     ui.scroll_to_end();
-    assert!(ui.has("issues-more"));
+    assert!(ui.has("progress-loading"));
     ui.click("project-CASE1");
-    assert!(!ui.has("issues-more"));
+    assert_eq!(ui.rows(), ["CASE1-1"]);
+    assert!(!ui.has("progress-loading"));
     ui.click("sign-out");
     assert!(ui.has("sign-in"));
-    assert!(!ui.has("issues-more"));
+    assert!(!ui.has("progress-loading"));
     drop(second);
 }
 
@@ -523,8 +536,8 @@ fn issues_selection_pane_and_saving_mark_survive_the_loading_line(cx: &mut TestA
 fn issues_journey_walks_every_state(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     scenarios::with_no_open_issues_in(&fake, "CASE1");
-    fake.refuse_next_on(Call::Search, "OPS", 503);
-    let slow = fake.hold_on(Call::Search, "CASE");
+    fake.refuse_next_on(Call::ProjectStatuses, "OPS", 503);
+    let slow = fake.hold_on(Call::ProjectStatuses, "CASE");
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert_only_progress(&mut ui);
     slow.release();
@@ -537,7 +550,7 @@ fn issues_journey_walks_every_state(cx: &mut TestAppContext) {
         ui.label("issues-error"),
         failure_label("Jira answered with 503 Service Unavailable")
     );
-    let retry = fake.hold_on(Call::Search, "OPS");
+    let retry = fake.hold_on(Call::ProjectStatuses, "OPS");
     ui.click("issues-retry");
     assert_only_progress(&mut ui);
     retry.release();
@@ -550,7 +563,7 @@ fn issues_journey_walks_every_state(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issues_error_label_after_a_refusal_never_holds_the_token(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 500);
+    fake.refuse_next(Call::ProjectStatuses, 500);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let label = ui.label("issues-error");
     assert!(!label.contains(support::TOKEN));

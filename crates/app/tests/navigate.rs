@@ -164,7 +164,9 @@ fn enter_opens_the_highlighted_issue_and_leaves_the_list_as_it_was(cx: &mut Test
     let groups = ui.groups();
     ui.press("enter");
     assert!(!ui.has("issue-pane"));
-    ui.press("j");
+    for _ in 0..4 {
+        ui.press("j");
+    }
     let collapsed = groups
         .iter()
         .find(|group| !ui.rows_in(group).contains(&ui.selected_rows()[0]))

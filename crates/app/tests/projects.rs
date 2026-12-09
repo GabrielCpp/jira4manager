@@ -429,7 +429,7 @@ fn projects_the_header_names_the_project_and_the_view_and_nothing_else(cx: &mut 
 fn projects_an_unvisited_project_shows_progress_until_its_answer(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let held = fake.hold_on(Call::Search, "CASE1");
+    let held = fake.hold_on(Call::ProjectStatuses, "CASE1");
     ui.click("project-CASE1");
     assert!(ui.has("issues-loading"));
     assert_eq!(ui.header(), mockup_headers());
@@ -447,7 +447,7 @@ fn projects_a_visited_project_shows_earlier_rows_at_once_then_the_refresh(cx: &m
     let mut ui = Ui::signed_in_with(cx, &fake);
     let earlier = ui.rows();
     ui.click("project-CASE1");
-    let held = fake.hold_on(Call::Search, "CASE");
+    let held = fake.hold_on(Call::ProjectStatuses, "CASE");
     fake.with_world(|world| {
         let initial = world.initial_status("CASE");
         world.add_issue("CASE", "Task", "Added meanwhile", initial, "Medium");
@@ -625,7 +625,7 @@ fn projects_signing_out_and_in_forgets_the_visited_projects(cx: &mut TestAppCont
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("sign-out");
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     ui.sign_in();
     assert!(ui.has("issues-loading"));
     support::none(ui.rows());

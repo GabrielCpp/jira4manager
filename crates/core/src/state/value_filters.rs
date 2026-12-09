@@ -4,6 +4,8 @@ use std::fmt::Write;
 
 use jira_api::{IssueRow, ParentRef};
 
+use crate::state::groups::id_rank;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Pill {
     Epic,
@@ -163,12 +165,9 @@ pub(crate) fn key_order(left: &str, right: &str) -> Ordering {
 }
 
 fn number_order(left: &str, right: &str) -> Ordering {
-    match (left.parse::<u64>(), right.parse::<u64>()) {
-        (Ok(left), Ok(right)) => left.cmp(&right),
-        (Ok(_), Err(_)) => Ordering::Less,
-        (Err(_), Ok(_)) => Ordering::Greater,
-        (Err(_), Err(_)) => left.cmp(right),
-    }
+    id_rank(left)
+        .cmp(&id_rank(right))
+        .then_with(|| left.cmp(right))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

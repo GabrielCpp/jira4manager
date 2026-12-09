@@ -29,7 +29,7 @@ pub use world::{
     Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
     SprintDef, World,
 };
-pub use world::{CommentRec, RILEY_ID, TodoFault, TodoSearch};
+pub use world::{CommentRec, FakeGroup, GroupSearch, ListFault, RILEY_ID};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -163,7 +163,7 @@ struct Hold {
     call: Call,
     target: Option<String>,
     detail: Option<String>,
-    page: Option<(String, u32)>,
+    page: Option<(FakeGroup, String, u32)>,
     gate: watch::Receiver<bool>,
 }
 
@@ -173,14 +173,16 @@ impl Hold {
         call: Option<Call>,
         target: &str,
         detail: &str,
-        todo: Option<&TodoSearch>,
+        searched: Option<&GroupSearch>,
     ) -> bool {
         Some(self.call) == call
             && matches_target(self.target.as_ref(), target)
             && matches_target(self.detail.as_ref(), detail)
-            && self.page.as_ref().is_none_or(|(project, page)| {
-                todo.is_some_and(|todo| {
-                    todo.project.eq_ignore_ascii_case(project) && todo.page == *page
+            && self.page.as_ref().is_none_or(|(group, project, page)| {
+                searched.is_some_and(|searched| {
+                    searched.group == *group
+                        && searched.project.eq_ignore_ascii_case(project)
+                        && searched.page == *page
                 })
             })
     }
@@ -212,6 +214,19 @@ struct State {
     delay: Duration,
     delays: Vec<(Call, Option<String>, Duration)>,
     offered: HashMap<String, Vec<IssueType>>,
+    in_flight: usize,
+    peak_in_flight: usize,
+}
+
+struct Flight {
+    state: Arc<Mutex<State>>,
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.in_flight = state.in_flight.saturating_sub(1);
+    }
 }
 
 #[derive(Debug)]
@@ -274,6 +289,8 @@ impl FakeJira {
                 delay: Duration::ZERO,
                 delays: Vec::new(),
                 offered: HashMap::new(),
+                in_flight: 0,
+                peak_in_flight: 0,
             })),
             scripted: Arc::new(Mutex::new(VecDeque::new())),
         }
@@ -431,12 +448,21 @@ impl FakeJira {
 
     #[must_use]
     pub fn hold_todo_page(&self, project: &str, page: u32) -> Held {
+        self.hold_group_page(FakeGroup::ToDo, project, page)
+    }
+
+    #[must_use]
+    pub fn hold_group_page(&self, group: FakeGroup, project: &str, page: u32) -> Held {
         let (gate, receiver) = watch::channel(false);
+        let call = match group {
+            FakeGroup::ToDo => Call::SearchToDo,
+            FakeGroup::InProgress | FakeGroup::Done => Call::Search,
+        };
         self.lock().holds.push(Hold {
-            call: Call::SearchToDo,
+            call,
             target: None,
             detail: None,
-            page: Some((project.to_owned(), page)),
+            page: Some((group, project.to_owned(), page)),
             gate: receiver,
         });
         Held { gate }
@@ -454,12 +480,17 @@ impl FakeJira {
         Held { gate }
     }
 
-    pub fn todo_fault(&self, fault: TodoFault) {
-        self.lock().world.add_todo_fault(fault);
+    pub fn list_fault(&self, fault: ListFault) {
+        self.lock().world.add_list_fault(fault);
     }
 
-    pub fn clear_todo_faults(&self) {
-        self.lock().world.clear_todo_faults();
+    pub fn clear_list_faults(&self) {
+        self.lock().world.clear_list_faults();
+    }
+
+    #[must_use]
+    pub fn peak_in_flight(&self) -> usize {
+        self.lock().peak_in_flight
     }
 
     #[must_use]
@@ -469,6 +500,15 @@ impl FakeJira {
 
     pub fn clear_requests(&self) {
         self.lock().log.clear();
+    }
+
+    fn enter(&self) -> Flight {
+        let mut state = self.lock();
+        state.in_flight += 1;
+        state.peak_in_flight = state.peak_in_flight.max(state.in_flight);
+        Flight {
+            state: Arc::clone(&self.state),
+        }
     }
 
     async fn admit(
@@ -537,18 +577,18 @@ impl FakeJira {
                 (None, None) => Admission::Go,
             };
             state.holds.retain(|h| !*h.gate.borrow());
-            let todo = call
-                .filter(|c| *c == Call::SearchToDo)
-                .and_then(|_| state.world.todo_search(detail, token));
+            let searched = call
+                .filter(|c| matches!(c, Call::SearchToDo | Call::Search))
+                .and_then(|_| state.world.group_search(detail, token));
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
                 .iter()
-                .filter(|h| h.meets(call, target, detail, todo.as_ref()))
+                .filter(|h| h.meets(call, target, detail, searched.as_ref()))
                 .map(|h| h.gate.clone())
                 .collect();
-            let todo_delay = todo
+            let todo_delay = searched
                 .as_ref()
-                .and_then(|todo| state.world.todo_delay(todo))
+                .and_then(|searched| state.world.group_delay(searched))
                 .map_or(Duration::ZERO, Duration::from_millis);
             let delay = state
                 .delay
@@ -606,6 +646,7 @@ impl FakeJira {
     where
         F: FnOnce(&mut World) -> Outcome,
     {
+        let _flight = self.enter();
         match self.admit(call, target, detail, token, write, false).await {
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Fail(_) | Admission::Go | Admission::Lose | Admission::Ignore => {
@@ -672,6 +713,7 @@ impl FakeJira {
         write: bool,
         op: impl FnOnce(&mut World) -> Outcome,
     ) -> Result<Answer, JiraError> {
+        let _flight = self.enter();
         match self
             .admit(Some(call), target, detail, token, write, true)
             .await

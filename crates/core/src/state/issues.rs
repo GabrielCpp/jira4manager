@@ -1,14 +1,18 @@
 use std::collections::{HashMap, HashSet};
 
-use jira_api::{IssueRow, IssueType, Myself, ParentFields, ParentRef, Priority, Scope, Status};
+use jira_api::{
+    IssueRow, IssueType, Myself, ParentFields, ParentRef, Priority, Status, parse_jira_time,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::app_model::{IssuesPage, PageRequest};
-use crate::state::groups::StatusBook;
-use crate::state::todo::TodoGroup;
+use crate::state::groups::Category;
+use crate::state::groups::{StatusBook, id_rank};
+use crate::state::issues_group::IssuesGroups;
 
 pub const ISSUE_CAP: usize = 1000;
+pub const PRIORITY_ID: &str = "priority";
+pub const ASSIGNEE_ID: &str = "assignee";
 
 #[must_use]
 pub fn capped_count(capped: bool, rows: impl FnOnce() -> usize) -> usize {
@@ -22,18 +26,80 @@ pub struct IssueList {
     unranked: HashSet<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct PriorityOrder {
+    jira: Vec<String>,
+    shown: Vec<Vec<String>>,
+}
+
+impl PriorityOrder {
+    #[must_use]
+    pub fn learn<'a, L>(jira: &[String], lists: impl IntoIterator<Item = L>) -> Self
+    where
+        L: IntoIterator<Item = &'a IssueRow>,
+    {
+        let shown = lists
+            .into_iter()
+            .map(|rows| {
+                let mut seen: Vec<String> = Vec::new();
+                for priority in rows
+                    .into_iter()
+                    .filter_map(|row| row.fields.priority.as_ref())
+                {
+                    if !seen.contains(&priority.id) {
+                        seen.push(priority.id.clone());
+                    }
+                }
+                seen
+            })
+            .filter(|seen| !seen.is_empty())
+            .collect();
+        Self {
+            jira: jira.to_vec(),
+            shown,
+        }
+    }
+
+    #[must_use]
+    pub fn above(&self, held: Option<&Priority>, row: Option<&Priority>) -> bool {
+        let (held, row) = match (held, row) {
+            (None, _) => return false,
+            (Some(_), None) => return true,
+            (Some(held), Some(row)) => (held.id.as_str(), row.id.as_str()),
+        };
+        if held == row {
+            return false;
+        }
+        let ranked_in = |seen: &[String]| {
+            let held_at = seen.iter().position(|id| id == held)?;
+            let row_at = seen.iter().position(|id| id == row)?;
+            Some(held_at < row_at)
+        };
+        let both =
+            ranked_in(&self.jira).or_else(|| self.shown.iter().find_map(|seen| ranked_in(seen)));
+        let extended = || {
+            self.shown.iter().find_map(|seen| {
+                let held_at = seen.iter().position(|id| id == held)?;
+                let slot = seen
+                    .iter()
+                    .rposition(|id| id_rank(id) < id_rank(row))
+                    .map_or(0, |at| at + 1);
+                Some(held_at < slot)
+            })
+        };
+        both.or_else(extended)
+            .unwrap_or_else(|| id_rank(held) < id_rank(row))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Appended<N = PageRequest> {
+pub enum Appended<N> {
     Next(N),
     Complete,
     Capped,
 }
 
 impl IssueList {
-    pub fn append(&mut self, page: IssuesPage, taken: usize) -> Appended {
-        self.append_rows(page.rows, page.next, taken)
-    }
-
     pub fn append_rows<N>(
         &mut self,
         rows: Vec<IssueRow>,
@@ -94,6 +160,20 @@ impl IssueList {
         if self.keep(row) {
             self.rows[at..].rotate_right(1);
         }
+    }
+
+    pub fn place(&mut self, row: IssueRow, order: &PriorityOrder) -> bool {
+        let priority = row.fields.priority.as_ref();
+        let at = self
+            .rows
+            .iter()
+            .position(|held| !order.above(held.fields.priority.as_ref(), priority))
+            .unwrap_or(self.rows.len());
+        if self.keys.contains(&row.key) {
+            return false;
+        }
+        self.put_at(at, row);
+        true
     }
 
     pub fn keep(&mut self, row: IssueRow) -> bool {
@@ -197,8 +277,8 @@ impl RowValue {
     #[must_use]
     pub fn of(field: &str, value: &Value) -> Option<Self> {
         Some(match field {
-            "priority" => Self::Priority(read_as(value)),
-            "assignee" => Self::Assignee(read_as(value)),
+            PRIORITY_ID => Self::Priority(read_as(value)),
+            ASSIGNEE_ID => Self::Assignee(read_as(value)),
             "parent" => Self::Parent(read_as(value)),
             "labels" => Self::Labels(read_as(value).unwrap_or_default()),
             _ => return None,
@@ -242,29 +322,6 @@ impl RowPatch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Paging {
-    Fetching,
-    Complete,
-    Capped,
-}
-
-impl Paging {
-    #[must_use]
-    pub fn resting(capped: bool) -> Self {
-        if capped { Self::Capped } else { Self::Complete }
-    }
-
-    #[must_use]
-    pub fn of(appended: &Appended) -> Self {
-        match appended {
-            Appended::Next(_) => Self::Fetching,
-            Appended::Complete => Self::Complete,
-            Appended::Capped => Self::Capped,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowDone {
     Off,
     Pending,
@@ -276,15 +333,10 @@ pub struct ProjectMemory {
     pub statuses: StatusBook,
     pub epics: HashMap<String, String>,
     pub types: Option<Vec<IssueType>>,
-    pub open: IssueList,
-    pub open_capped: bool,
-    pub done: IssueList,
-    pub done_capped: bool,
+    pub groups: IssuesGroups,
     pub collapsed: HashSet<String>,
     pub show_done: ShowDone,
-    pub done_loaded: bool,
     pub epic_types: Option<Vec<String>>,
-    pub todo: Option<TodoGroup>,
 }
 
 impl ProjectMemory {
@@ -298,185 +350,85 @@ impl ProjectMemory {
             statuses,
             epics,
             types,
-            open: IssueList::default(),
-            open_capped: false,
-            done: IssueList::default(),
-            done_capped: false,
+            groups: IssuesGroups::default(),
             collapsed: HashSet::new(),
             show_done: ShowDone::Off,
             epic_types: None,
-            done_loaded: false,
-            todo: None,
         }
     }
 
     #[must_use]
-    pub fn type_ids(&self) -> Vec<String> {
-        self.types
+    pub fn shows_skeleton(&self) -> bool {
+        self.groups
             .iter()
-            .flatten()
-            .map(|kind| kind.id.clone())
-            .collect()
+            .all(|group| group.shown.rows.is_empty() && group.shown.in_first_run())
     }
 
-    pub fn set_status(&mut self, issue_key: &str, status: &Status) {
-        self.open.set_status(issue_key, status);
-        self.done.set_status(issue_key, status);
-        if let Some(todo) = self.todo.as_mut() {
-            for list in todo.lists_mut() {
-                list.set_status(issue_key, status);
-            }
+    pub fn category_of(&self, row: &IssueRow) -> Category {
+        let type_id = row
+            .fields
+            .issuetype
+            .as_ref()
+            .map_or("", |kind| kind.id.as_str());
+        self.statuses
+            .category_of_status(type_id, &row.fields.status)
+    }
+
+    pub fn set_status(&mut self, issue_key: &str, status: &Status, at: Option<i64>) {
+        let type_id = self
+            .groups
+            .rows()
+            .find(|row| row.key == issue_key)
+            .and_then(|row| row.fields.issuetype.as_ref())
+            .map(|kind| kind.id.clone())
+            .unwrap_or_default();
+        let category = self.statuses.category_of_status(&type_id, status);
+        self.groups.move_row(issue_key, status, category, at);
+    }
+
+    pub fn offer_parked(&mut self, issue_key: &str, patch: &RowPatch, seen: Option<i64>) {
+        self.groups.offer_parked(issue_key, patch, seen);
+    }
+
+    pub fn patch_parked(&mut self, issue_key: &str, patch: &RowPatch) {
+        if let Some(row) = self.groups.parked_row(issue_key) {
+            patch.write_row(row);
         }
     }
 
     pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
-        self.open.set_saved(issue_key, patch);
-        self.done.set_saved(issue_key, patch);
-        if let Some(todo) = self.todo.as_mut() {
-            for list in todo.lists_mut() {
+        if let Some(status) = &patch.status {
+            let at = patch.updated.as_deref().and_then(parse_jira_time);
+            self.set_status(issue_key, status, at);
+        }
+        for group in self.groups.iter_mut() {
+            for list in group.lists_mut() {
                 list.set_saved(issue_key, patch);
             }
         }
+        self.patch_parked(issue_key, patch);
         rename_epic(&mut self.epics, issue_key, patch);
     }
-
-    #[must_use]
-    pub fn todo_rows(&self) -> &[IssueRow] {
-        self.todo
-            .as_ref()
-            .map_or(&[], |todo| todo.shown.rows.rows())
-    }
-
-    #[must_use]
-    pub fn listed_unranked(&self, key: &str) -> bool {
-        let list = if self.open.keys.contains(key) {
-            &self.open
-        } else {
-            &self.done
-        };
-        list.listed_unranked(key)
-    }
 }
 
-#[derive(Debug, Clone)]
-pub struct Refresh {
-    pub list: IssueList,
-    pub statuses: StatusBook,
-    pub epics: HashMap<String, String>,
-    pub types: Option<Vec<IssueType>>,
-    pub created: Vec<IssueRow>,
-}
-
-impl Refresh {
-    #[must_use]
-    pub fn starting(memory: &ProjectMemory) -> Self {
-        Self {
-            list: IssueList::default(),
-            statuses: memory.statuses.clone(),
-            epics: memory.epics.clone(),
-            types: memory.types.clone(),
-            created: Vec::new(),
-        }
-    }
-
-    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
-        self.list.set_saved(issue_key, patch);
-        for row in &mut self.created {
-            if row.key == issue_key {
-                patch.write_row(row);
-            }
-            write_parent(
-                row.fields.parent.as_mut(),
-                issue_key,
-                patch.summary.as_deref(),
-                patch.status.as_ref(),
-            );
-        }
-        rename_epic(&mut self.epics, issue_key, patch);
-    }
-
-    #[must_use]
-    pub fn finish(
-        mut self,
-    ) -> (
-        IssueList,
-        StatusBook,
-        HashMap<String, String>,
-        Option<Vec<IssueType>>,
-    ) {
-        for row in self.created {
-            self.list.keep(row);
-        }
-        (self.list, self.statuses, self.epics, self.types)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Banner {
-    Refresh(String),
-    Done(String),
-    Page { text: String, resume: PageRequest },
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Listing {
-    pub open_paging: Paging,
-    pub done_paging: Paging,
-    pub done_waiting: bool,
-    pub refresh: Option<Refresh>,
-    pub done_refresh: Option<IssueList>,
-    pub banner: Option<Banner>,
+    pub reading: bool,
+    pub banner: Option<String>,
 }
 
 impl Listing {
-    pub fn clear_done_banner(&mut self) {
-        if matches!(&self.banner, Some(Banner::Done(_)))
-            || matches!(
-                &self.banner,
-                Some(Banner::Page { resume, .. }) if resume.query.scope == Scope::DoneRecent
-            )
-        {
-            self.banner = None;
-        }
-    }
-
     #[must_use]
     pub fn fresh() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn remembered() -> Self {
         Self {
-            open_paging: Paging::Fetching,
-            done_paging: Paging::Complete,
-            done_waiting: false,
-            refresh: None,
-            done_refresh: None,
+            reading: true,
             banner: None,
         }
-    }
-
-    #[must_use]
-    pub fn remembered(memory: &ProjectMemory) -> Self {
-        Self {
-            open_paging: Paging::resting(memory.open_capped),
-            done_paging: Paging::resting(memory.done_capped),
-            done_waiting: false,
-            refresh: Some(Refresh::starting(memory)),
-            done_refresh: None,
-            banner: None,
-        }
-    }
-
-    #[must_use]
-    pub fn open_busy(&self) -> bool {
-        self.open_paging == Paging::Fetching || self.refresh.is_some()
-    }
-
-    #[must_use]
-    pub fn done_busy(&self) -> bool {
-        self.done_paging == Paging::Fetching || self.done_refresh.is_some()
-    }
-
-    #[must_use]
-    pub fn is_skeleton(&self, memory: &ProjectMemory) -> bool {
-        memory.open.is_empty() && self.open_paging == Paging::Fetching && self.refresh.is_none()
     }
 }
 
@@ -487,52 +439,42 @@ pub enum IssuesState {
     Listing(Box<Listing>),
 }
 
-impl IssuesState {
-    pub fn set_saved(&mut self, issue_key: &str, patch: &RowPatch) {
-        let listing = match self {
-            Self::Skeleton | Self::Failed(_) => return,
-            Self::Listing(listing) => listing,
-        };
-        if let Some(refresh) = listing.refresh.as_mut() {
-            refresh.set_saved(issue_key, patch);
-        }
-        if let Some(list) = listing.done_refresh.as_mut() {
-            list.set_saved(issue_key, patch);
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct IssuesLoad {
     pub project: String,
     pub generation: u64,
     pub state: IssuesState,
-    pub todo_asked: Option<u64>,
+    pub filter_asked: Option<u64>,
 }
 
 #[cfg(test)]
 mod tests {
-    use jira_api::ListScope;
-
     use super::*;
-    use crate::test_rows::{row_with, status};
+    use crate::state::groups::GroupKind;
+    use crate::test_rows::row_with;
 
     fn row(key: &str, summary: &str) -> IssueRow {
         row_with(key, summary, "To Do")
     }
 
-    fn next() -> PageRequest {
-        PageRequest {
-            query: crate::jql::issues_search("ACME", &["10001".to_string()], ListScope::Open),
-            token: Some("t".to_string()),
-        }
+    fn next() -> String {
+        "t".to_owned()
     }
 
-    fn page(keys: &[String], more: bool) -> IssuesPage {
-        IssuesPage {
+    struct Page {
+        rows: Vec<IssueRow>,
+        next: Option<String>,
+    }
+
+    fn page(keys: &[String], more: bool) -> Page {
+        Page {
             rows: keys.iter().map(|key| row(key, key)).collect(),
             next: more.then(next),
         }
+    }
+
+    fn append(list: &mut IssueList, page: Page, taken: usize) -> Appended<String> {
+        list.append_rows(page.rows, page.next, taken)
     }
 
     fn keys(from: usize, to: usize) -> Vec<String> {
@@ -547,7 +489,10 @@ mod tests {
     fn an_empty_page_with_a_token_asks_for_the_next() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&[], true), 0), Appended::Next(next()));
+        assert_eq!(
+            append(&mut list, page(&[], true), 0),
+            Appended::Next(next())
+        );
         assert_eq!(list.rows().len(), 0);
     }
 
@@ -556,10 +501,37 @@ mod tests {
         let mut list = IssueList::default();
 
         assert_eq!(
-            list.append(page(&keys(1, 101), true), 0),
+            append(&mut list, page(&keys(1, 101), true), 0),
             Appended::Next(next())
         );
         assert_eq!(list.rows().len(), 100);
+    }
+
+    #[test]
+    fn a_local_row_goes_above_the_first_row_of_its_priority_or_lower() {
+        let mut list = IssueList::default();
+        let ranked = |key: &str, id: Option<&str>| {
+            let mut row = row(key, key);
+            row.fields.priority = id.map(|id| Priority {
+                id: id.to_owned(),
+                name: id.to_owned(),
+            });
+            row
+        };
+        for row in [
+            ranked("A-1", Some("1")),
+            ranked("A-2", Some("3")),
+            ranked("A-3", None),
+        ] {
+            list.keep(row);
+        }
+
+        let order = PriorityOrder::default();
+        assert!(list.place(ranked("A-4", Some("3")), &order));
+        assert!(list.place(ranked("A-5", None), &order));
+        assert!(!list.place(ranked("A-1", Some("5")), &order));
+
+        assert_eq!(held(&list), ["A-1", "A-4", "A-2", "A-5", "A-3"]);
     }
 
     #[test]
@@ -567,7 +539,7 @@ mod tests {
         let mut list = IssueList::default();
 
         assert_eq!(
-            list.append(page(&keys(1, 101), false), 0),
+            append(&mut list, page(&keys(1, 101), false), 0),
             Appended::Complete
         );
         assert_eq!(list.rows().len(), 100);
@@ -578,7 +550,7 @@ mod tests {
         let mut list = IssueList::default();
 
         assert_eq!(
-            list.append(page(&keys(1, 1001), false), 0),
+            append(&mut list, page(&keys(1, 1001), false), 0),
             Appended::Complete
         );
         assert_eq!(list.rows().len(), ISSUE_CAP);
@@ -588,16 +560,19 @@ mod tests {
     fn exactly_the_cap_with_a_token_is_capped_and_asks_for_nothing() {
         let mut list = IssueList::default();
 
-        assert_eq!(list.append(page(&keys(1, 1001), true), 0), Appended::Capped);
+        assert_eq!(
+            append(&mut list, page(&keys(1, 1001), true), 0),
+            Appended::Capped
+        );
         assert_eq!(list.rows().len(), ISSUE_CAP);
     }
 
     #[test]
     fn rows_past_the_cap_are_dropped_and_the_list_is_capped() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 951), true), 0);
+        let _ = append(&mut list, page(&keys(1, 951), true), 0);
 
-        let outcome = list.append(page(&keys(951, 1051), false), 0);
+        let outcome = append(&mut list, page(&keys(951, 1051), false), 0);
 
         assert_eq!(outcome, Appended::Capped);
         assert_eq!(held(&list), keys(1, 1001));
@@ -607,7 +582,7 @@ mod tests {
     fn rows_already_taken_by_another_list_count_against_the_cap() {
         let mut list = IssueList::default();
 
-        let outcome = list.append(page(&keys(1, 101), true), 950);
+        let outcome = append(&mut list, page(&keys(1, 101), true), 950);
 
         assert_eq!(outcome, Appended::Capped);
         assert_eq!(held(&list), keys(1, 51));
@@ -616,9 +591,9 @@ mod tests {
     #[test]
     fn a_page_of_only_repeats_with_a_token_adds_nothing_and_asks_for_the_next() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 4), true), 0);
+        let _ = append(&mut list, page(&keys(1, 4), true), 0);
 
-        let outcome = list.append(page(&keys(1, 4), true), 0);
+        let outcome = append(&mut list, page(&keys(1, 4), true), 0);
 
         assert_eq!(outcome, Appended::Next(next()));
         assert_eq!(held(&list), keys(1, 4));
@@ -627,10 +602,10 @@ mod tests {
     #[test]
     fn repeats_of_held_rows_at_the_cap_do_not_cap_a_finished_list() {
         let mut list = IssueList::default();
-        let _ = list.append(page(&keys(1, 1001), true), 0);
+        let _ = append(&mut list, page(&keys(1, 1001), true), 0);
 
         assert_eq!(
-            list.append(page(&keys(1, 11), false), 0),
+            append(&mut list, page(&keys(1, 11), false), 0),
             Appended::Complete
         );
         assert_eq!(list.rows().len(), ISSUE_CAP);
@@ -639,17 +614,17 @@ mod tests {
     #[test]
     fn a_repeated_key_keeps_its_first_position_and_fields() {
         let mut list = IssueList::default();
-        let first = IssuesPage {
+        let first = Page {
             rows: vec![row("ACME-1", "first"), row("ACME-2", "two")],
             next: Some(next()),
         };
-        let second = IssuesPage {
+        let second = Page {
             rows: vec![row("ACME-3", "three"), row("ACME-1", "second")],
             next: None,
         };
 
-        let _ = list.append(first, 0);
-        let _ = list.append(second, 0);
+        let _ = append(&mut list, first, 0);
+        let _ = append(&mut list, second, 0);
 
         assert_eq!(held(&list), ["ACME-1", "ACME-2", "ACME-3"]);
         assert_eq!(list.rows()[0].fields.summary, "first");
@@ -658,15 +633,51 @@ mod tests {
     #[test]
     fn a_key_repeated_inside_one_page_keeps_its_first_fields() {
         let mut list = IssueList::default();
-        let page = IssuesPage {
+        let page = Page {
             rows: vec![row("ACME-1", "first"), row("ACME-1", "second")],
             next: None,
         };
 
-        let _ = list.append(page, 0);
+        let _ = append(&mut list, page, 0);
 
         assert_eq!(list.rows().len(), 1);
         assert_eq!(list.rows()[0].fields.summary, "first");
+    }
+
+    #[test]
+    fn a_row_edited_while_in_hidden_done_returns_with_the_edit() {
+        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
+        let query = crate::jql::ListQuery::of(GroupKind::ToDo, "ACME", &[], None, "");
+        let (mut group, _) = crate::state::issues_group::IssuesGroup::start(query, Vec::new(), 1);
+        group.on_page(1, None, Ok((vec![row("ACME-1", "first")], None)));
+        memory.groups.set(GroupKind::ToDo, Some(group));
+        let moved = |key: &str, category: &str| RowPatch {
+            status: Some(Status {
+                id: key.to_owned(),
+                name: key.to_owned(),
+                status_category: Some(jira_api::StatusCategory {
+                    key: category.to_owned(),
+                }),
+            }),
+            ..RowPatch::default()
+        };
+
+        memory.set_saved("ACME-1", &moved("Done", "done"));
+        memory.set_saved(
+            "ACME-1",
+            &RowPatch {
+                summary: Some("renamed".to_owned()),
+                ..RowPatch::default()
+            },
+        );
+        memory.set_saved("ACME-1", &moved("To Do", "new"));
+
+        let rows: Vec<(&str, &str)> = memory
+            .groups
+            .rows()
+            .map(|row| (row.key.as_str(), row.fields.summary.as_str()))
+            .collect();
+        assert_eq!(rows, [("ACME-1", "renamed")]);
     }
 
     #[test]
@@ -676,46 +687,13 @@ mod tests {
             HashMap::from([("ACME-9".to_owned(), "Old".to_owned())]),
             None,
         );
-        let mut refresh = Refresh::starting(&memory);
         let patch = RowPatch {
             summary: Some("New".to_owned()),
             ..RowPatch::default()
         };
 
         memory.set_saved("ACME-9", &patch);
-        refresh.set_saved("ACME-9", &patch);
 
-        for epics in [memory.epics, refresh.epics] {
-            assert_eq!(epics.get("ACME-9").map(String::as_str), Some("New"));
-        }
-    }
-
-    #[test]
-    fn memory_set_status_changes_the_open_and_the_done_copy() {
-        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
-        let _ = memory.open.append(page(&keys(1, 3), false), 0);
-        let _ = memory.done.append(page(&keys(3, 5), false), 0);
-        let moved = status("Done");
-
-        memory.set_status("ACME-2", &moved);
-        memory.set_status("ACME-4", &moved);
-
-        assert_eq!(memory.open.rows()[1].fields.status.name, "Done");
-        assert_eq!(memory.open.rows()[0].fields.status.name, "To Do");
-        assert_eq!(memory.done.rows()[1].fields.status.name, "Done");
-    }
-
-    #[test]
-    fn a_remembered_listing_starts_a_refresh_and_rests_where_the_memory_did() {
-        let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
-        memory.open_capped = true;
-
-        let listing = Listing::remembered(&memory);
-
-        assert_eq!(listing.open_paging, Paging::Capped);
-        assert_eq!(listing.done_paging, Paging::Complete);
-        assert!(listing.refresh.is_some());
-        assert!(listing.open_busy());
-        assert!(!listing.done_busy());
+        assert_eq!(memory.epics.get("ACME-9").map(String::as_str), Some("New"));
     }
 }

@@ -4,7 +4,9 @@ use super::world::{
     BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, World,
     field_id, generated_project, plain_document,
 };
-use super::{BacklogFault, BoardDef, Call, FakeJira, ScreenKind, TodoFault, descriptions};
+use super::{
+    BacklogFault, BoardDef, Call, FakeGroup, FakeJira, ListFault, ScreenKind, descriptions,
+};
 use crate::time::civil_from_days;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -19,8 +21,9 @@ backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-c
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
-large-project=<project>[:<open>[:<total>]], todo-page-fail=<project>:<page>, todo-count-fail=<project>, \
-todo-limited=<project>:<seconds>, todo-text-limited=<project>:<seconds>, todo-delay=<project>:<millis>";
+large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], \
+<group>-page-fail=<project>:<page>, <group>-count-fail=<project>, <group>-limited=<project>:<seconds>, \
+<group>-text-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, where <group> is todo, progress or done";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -57,25 +60,73 @@ pub fn large_todo(open: usize) -> usize {
     (open * 3_980 + 2_500) / 5_000
 }
 
-fn large_row(at: usize, todo: usize, open: usize) -> (&'static str, &'static str, String) {
-    let numbered = format!("Large issue {}", at + 1);
-    if at < todo {
-        let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
-        let priority = PRIORITY_CYCLE[at * PRIORITY_CYCLE.len() / todo];
-        if at == LARGE_MATCH_AT.min(todo) - 1 {
-            return ("Bug", priority, LARGE_MATCH.to_owned());
+pub const LARGE_RECENT: usize = 2_100;
+pub const LARGE_RETRY_AT: usize = 1_010;
+pub const LARGE_STALL_AT: usize = 5;
+const RECENT_DAY: i64 = 86_400;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargeShape {
+    pub open: usize,
+    pub total: usize,
+    pub progress: usize,
+    pub recent: usize,
+}
+
+impl LargeShape {
+    #[must_use]
+    pub fn new(open: usize, total: usize) -> Self {
+        Self {
+            open,
+            total: total.max(open),
+            progress: open - large_todo(open),
+            recent: LARGE_RECENT,
         }
-        return (kind, priority, numbered);
     }
-    let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
-    match at - todo {
-        0 if at < open => ("Task", "Medium", LARGE_RETRY.to_owned()),
-        1 if at < open => ("Task", "Medium", LARGE_STALL.to_owned()),
-        _ => (kind, "Medium", numbered),
+
+    #[must_use]
+    pub fn todo(&self) -> usize {
+        self.open - self.progress.min(self.open)
+    }
+
+    #[must_use]
+    pub fn done_recent(&self) -> usize {
+        self.recent.min(self.total - self.open)
     }
 }
 
-pub fn large_project(fake: &FakeJira, key: &str, open: usize, total: usize) {
+fn large_row(at: usize, shape: &LargeShape) -> (&'static str, &'static str, &'static str, String) {
+    let numbered = format!("Large issue {}", at + 1);
+    let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
+    let todo = shape.todo();
+    if at < todo {
+        let priority = PRIORITY_CYCLE[at * PRIORITY_CYCLE.len() / todo];
+        if at == LARGE_MATCH_AT.min(todo) - 1 {
+            return ("To Do", "Bug", priority, LARGE_MATCH.to_owned());
+        }
+        return ("To Do", kind, priority, numbered);
+    }
+    if at < shape.open {
+        let inside = at - todo;
+        let progress = shape.open - todo;
+        let priority = PRIORITY_CYCLE[inside * PRIORITY_CYCLE.len() / progress];
+        let status = if inside % 4 == 3 {
+            "In Review"
+        } else {
+            "In Progress"
+        };
+        if inside == LARGE_RETRY_AT.min(progress) - 1 {
+            return (status, "Task", priority, LARGE_RETRY.to_owned());
+        }
+        if inside == LARGE_STALL_AT.min(progress) - 1 {
+            return (status, "Task", priority, LARGE_STALL.to_owned());
+        }
+        return (status, kind, priority, numbered);
+    }
+    ("Done", kind, "Medium", numbered)
+}
+
+pub fn large_project(fake: &FakeJira, key: &str, shape: LargeShape) {
     fake.with_world(|world| {
         if world.project(key).is_none() {
             let ordinal = world
@@ -90,50 +141,62 @@ pub fn large_project(fake: &FakeJira, key: &str, open: usize, total: usize) {
                 .projects
                 .push(ProjectDef::new(key, &name, ordinal, Profile::Case));
         }
-        let todo = large_todo(open);
-        for at in 0..total.max(open) {
-            let status = if at < todo {
-                "To Do"
-            } else if at < open {
-                "In Progress"
+        let recent_end = shape.open + shape.done_recent();
+        for at in 0..shape.total {
+            let (status, kind, priority, summary) = large_row(at, &shape);
+            let step = -60 * i64::try_from(at + 1).unwrap_or_default();
+            let updated = if at < recent_end {
+                step
             } else {
-                "Done"
+                step - 31 * RECENT_DAY
             };
-            let (kind, priority, summary) = large_row(at, todo, open);
-            let updated = -60 * i64::try_from(at + 1).unwrap_or_default();
             world.put_issue(key, kind, &summary, status, priority, updated);
         }
     });
 }
 
+const LARGE_SHAPE: &str = "<project>[:<open>[:<total>[:<progress>[:<recent>]]]]";
+
 fn large_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     let text = required(name, arg)?;
     let mut parts = text.split(':');
     let key = parts.next().filter(|key| !key.is_empty());
-    let key = key.ok_or_else(|| format!("{name} needs <project>[:<open>[:<total>]]"))?;
-    let open = parts
-        .next()
-        .map_or(Ok(LARGE_OPEN), |n| number(name, Some(n)))?;
-    let total = parts
-        .next()
-        .map_or(Ok(LARGE_TOTAL), |n| number(name, Some(n)))?;
+    let key = key.ok_or_else(|| format!("{name} needs {LARGE_SHAPE}"))?;
+    let mut next = |fallback: usize| parts.next().map_or(Ok(fallback), |n| number(name, Some(n)));
+    let open = next(LARGE_OPEN)?;
+    let total = next(LARGE_TOTAL)?;
+    let mut shape = LargeShape::new(open, total);
+    shape.progress = next(shape.progress)?.min(open);
+    shape.recent = next(shape.recent)?;
     if parts.next().is_some() {
-        return Err(format!("{name} needs <project>[:<open>[:<total>]]"));
+        return Err(format!("{name} needs {LARGE_SHAPE}"));
     }
-    large_project(fake, key, open, total);
+    large_project(fake, key, shape);
     Ok(())
 }
 
-fn todo_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let (group, kind) = name
+        .split_once('-')
+        .and_then(|(group, kind)| {
+            let group = match group {
+                "todo" => FakeGroup::ToDo,
+                "progress" => FakeGroup::InProgress,
+                "done" => FakeGroup::Done,
+                _ => return None,
+            };
+            Some((group, kind))
+        })
+        .ok_or_else(|| format!("unknown scenario {name}"))?;
     let text = required(name, arg)?;
     let (key, value) = text
         .split_once(':')
         .map_or((text, None), |(key, value)| (key, Some(value)));
     let project = key.to_owned();
-    let what = match name {
-        "todo-page-fail" => "page",
-        "todo-count-fail" => "",
-        "todo-delay" => "millis",
+    let what = match kind {
+        "page-fail" => "page",
+        "count-fail" => "",
+        "delay" => "millis",
         _ => "seconds",
     };
     if key.is_empty() || what.is_empty() == value.is_some() {
@@ -152,24 +215,27 @@ fn todo_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), St
         })
         .transpose()?
         .unwrap_or(0);
-    let fault = match name {
-        "todo-page-fail" => TodoFault::PageFails {
+    let fault = match kind {
+        "page-fail" => ListFault::PageFails {
+            group,
             project,
             page: u32::try_from(amount).map_err(|_| format!("{name}: bad page {amount}"))?,
         },
-        "todo-count-fail" => TodoFault::CountFails { project },
-        "todo-delay" => TodoFault::Delayed {
+        "count-fail" => ListFault::CountFails { group, project },
+        "delay" => ListFault::Delayed {
+            group,
             project,
             millis: amount,
         },
-        _ => TodoFault::Limited {
+        _ => ListFault::Limited {
+            group,
             project,
             seconds: amount,
-            text_only: name == "todo-text-limited",
+            text_only: kind == "text-limited",
             times: None,
         },
     };
-    fake.todo_fault(fault);
+    fake.list_fault(fault);
     Ok(())
 }
 
@@ -2446,8 +2512,21 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
-        "todo-page-fail" | "todo-count-fail" | "todo-limited" | "todo-text-limited"
-        | "todo-delay" => todo_setting(fake, name, arg)?,
+        "todo-page-fail"
+        | "todo-count-fail"
+        | "todo-limited"
+        | "todo-text-limited"
+        | "todo-delay"
+        | "progress-page-fail"
+        | "progress-count-fail"
+        | "progress-limited"
+        | "progress-text-limited"
+        | "progress-delay"
+        | "done-page-fail"
+        | "done-count-fail"
+        | "done-limited"
+        | "done-text-limited"
+        | "done-delay" => group_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

@@ -4,11 +4,12 @@ use jira_api::{
     IssueRow, IssueType, Myself, ParentFields, ParentRef, Priority, Status, StatusCategory,
 };
 
+use super::IssuesPage;
 use super::{
-    Shown, banner, done_cmd, flow, groups, keys, kind, later, model, refuse, request, row, select,
-    send, toggle, toolbar,
+    Shown, answered_cut, banner, flow, groups, keys, kind, later_page, model, refuse, row, select,
+    send, toggle_done, toolbar,
 };
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, Opened};
+use crate::app_model::{AppModel, Cmd, Msg, Opened};
 use crate::copy;
 use crate::snapshot::{EpicGroup, Intent, LabelMode, Pill, PillFooter, PillList, PillView};
 
@@ -61,6 +62,14 @@ pub(super) fn under(mut row: IssueRow, key: &str, summary: Option<&str>) -> Issu
     row
 }
 
+fn in_progress(key: &str, status_name: &str) -> IssueRow {
+    let mut issue = row(key, status_name);
+    issue.fields.status.status_category = Some(StatusCategory {
+        key: "indeterminate".to_string(),
+    });
+    issue
+}
+
 fn mix_rows() -> Vec<IssueRow> {
     vec![
         under(
@@ -99,11 +108,11 @@ fn mix_rows() -> Vec<IssueRow> {
 }
 
 fn answer_rows(model: &mut AppModel, generation: u64, rows: Vec<IssueRow>) -> Vec<Cmd> {
-    answer_page(model, generation, IssuesPage { rows, next: None })
+    answer_page(model, generation, IssuesPage { rows })
 }
 
 fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<Cmd> {
-    let rows = page.rows.clone();
+    let rows = page.rows;
     let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_string(),
@@ -113,10 +122,9 @@ fn answer_page(model: &mut AppModel, generation: u64, page: IssuesPage) -> Vec<C
             types: Some(vec![kind("1", "Task")]),
             epics: HashMap::new(),
             epic_types: Some(Vec::new()),
-            page,
         }),
     });
-    super::echo_todo(model, cmds, &rows)
+    super::echo_groups(model, cmds, &rows)
 }
 
 pub(super) fn open(rows: Vec<IssueRow>) -> AppModel {
@@ -294,7 +302,7 @@ fn values_sort_per_pill_and_show_done_never_reorders_priority() {
             Some("Same"),
         ),
         under(rated(row("A-2", "To Do"), "2", "High"), "A-9", Some("same")),
-        under(row("A-3", "In progress"), "A-2", Some("Zed")),
+        under(in_progress("A-3", "In progress"), "A-2", Some("Zed")),
         under(row("A-4", "In Progress"), "A-5", Some("alpha")),
         owned(row("A-5", "To Do"), "acc-b", "bob"),
         owned(row("A-6", "To Do"), "acc-a", "Bob"),
@@ -330,15 +338,10 @@ fn values_sort_per_pill_and_show_done_never_reorders_priority() {
     open_list(&mut model, Pill::Priority);
     let before = texts(&model, Pill::Priority);
     assert_eq!(before, ["High", "Medium"]);
-    let (generation, page) = done_cmd(&toggle(&mut model));
-    later(
+    toggle_done(
         &mut model,
-        "A",
-        generation,
-        &page,
         IssuesPage {
             rows: vec![rated(row("A-8", "Done"), "1", "Highest")],
-            next: None,
         },
     );
     assert_eq!(texts(&model, Pill::Priority), ["Highest", "High", "Medium"]);
@@ -364,25 +367,23 @@ fn a_ticked_person_who_left_the_issues_stays_listed_after_a_refresh() {
 #[test]
 fn a_page_that_lands_while_a_list_is_open_adds_its_values() {
     let mut model = model();
-    answer_page(
+    let pending = answered_cut(
         &mut model,
+        "A",
         1,
         IssuesPage {
             rows: vec![labelled(row("A-1", "In Progress"), &["backend"])],
-            next: Some(request("p2")),
         },
+        "p2",
     );
     open_list(&mut model, Pill::Label);
     assert_eq!(texts(&model, Pill::Label), ["No label", "backend"]);
 
-    later(
+    later_page(
         &mut model,
-        "A",
-        1,
-        &request("p2"),
+        &pending,
         IssuesPage {
             rows: vec![labelled(row("A-2", "In Progress"), &["urgent"])],
-            next: None,
         },
     );
 
@@ -592,7 +593,7 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
     };
     assert_eq!(
         header(&model),
-        [("In Progress".to_string(), 2), ("To do".to_string(), 2)]
+        [("In progress".to_string(), 2), ("To do".to_string(), 2)]
     );
     model.update(Msg::Intent(Intent::ToggleGroup {
         id: groups(&model)[0].head.id.clone(),
@@ -602,7 +603,7 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
 
     assert_eq!(
         header(&model),
-        [("In Progress".to_string(), 1), ("To do".to_string(), 1)]
+        [("In progress".to_string(), 1), ("To do".to_string(), 1)]
     );
     assert!(!groups(&model)[0].head.expanded);
     assert!(groups(&model)[1].head.expanded);
@@ -612,19 +613,13 @@ fn group_headers_count_what_passes_and_a_collapsed_group_stays_collapsed() {
 fn show_done_adds_done_issues_that_pass_the_ticks() {
     let mut model = mix();
     tick(&mut model, Pill::Label, "backend");
-    let (generation, page) = done_cmd(&toggle(&mut model));
-
-    later(
+    toggle_done(
         &mut model,
-        "A",
-        generation,
-        &page,
         IssuesPage {
             rows: vec![
                 labelled(row("A-8", "Done"), &["backend"]),
                 row("A-9", "Done"),
             ],
-            next: None,
         },
     );
 
@@ -948,7 +943,11 @@ fn each_pill_reads_its_one_value_and_its_plural_count() {
             Some("Beta"),
         ),
         owned(
-            rated(labelled(row("A-3", "Blocked"), &["c"]), "3", "Medium"),
+            rated(
+                labelled(in_progress("A-3", "Blocked"), &["c"]),
+                "3",
+                "Medium",
+            ),
             PEOPLE[2].0,
             PEOPLE[2].1,
         ),
@@ -1665,40 +1664,38 @@ fn the_counts_cover_only_the_issues_of_the_chosen_type_and_of_every_other_pill()
     );
 }
 
-fn two_pages() -> AppModel {
+fn two_pages() -> (AppModel, Vec<Cmd>) {
     let mut model = model();
-    answer_page(
+    let pending = answered_cut(
         &mut model,
+        "A",
         1,
         IssuesPage {
             rows: vec![labelled(row("A-1", "In Progress"), &["backend"])],
-            next: Some(request("p2")),
         },
+        "p2",
     );
-    model
+    (model, pending)
 }
 
-fn second_page(model: &mut AppModel) {
-    later(
+fn second_page(model: &mut AppModel, pending: &[Cmd]) {
+    later_page(
         model,
-        "A",
-        1,
-        &request("p2"),
+        pending,
         IssuesPage {
             rows: vec![labelled(row("A-2", "In Progress"), &["urgent", "backend"])],
-            next: None,
         },
     );
 }
 
 #[test]
 fn a_page_that_lands_keeps_the_highlight_on_its_value_and_refreshes_the_counts() {
-    let mut model = two_pages();
+    let (mut model, pending) = two_pages();
     open_list(&mut model, Pill::Label);
     step(&mut model, true);
     assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
 
-    second_page(&mut model);
+    second_page(&mut model, &pending);
 
     assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("backend"));
     assert_eq!(
@@ -1713,12 +1710,12 @@ fn a_page_that_lands_keeps_the_highlight_on_its_value_and_refreshes_the_counts()
 
 #[test]
 fn a_page_that_lands_settles_the_highlight_on_the_first_shown_value_when_none_was_shown() {
-    let mut model = two_pages();
+    let (mut model, pending) = two_pages();
     open_list(&mut model, Pill::Label);
     search(&mut model, "urgent");
     assert_eq!(list(&model, Pill::Label).highlight, None);
 
-    second_page(&mut model);
+    second_page(&mut model, &pending);
 
     assert_eq!(highlighted(&model, Pill::Label).as_deref(), Some("urgent"));
     assert_eq!(counted(&model, Pill::Label), [("urgent".to_string(), 1)]);

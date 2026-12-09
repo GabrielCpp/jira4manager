@@ -1,21 +1,21 @@
 #![allow(clippy::unwrap_used)]
 
 use j4m_core::ports::Clock;
-use j4m_core::snapshot::{Category, Indicator, IssuesState};
+use j4m_core::snapshot::{Category, GroupFoot, GroupKind, Indicator, IssuesState};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
 use support::{
-    group_names, group_views, issues_view, other_row_keys, requests_to, row_keys, select_project,
-    shown_rows, signed_in_to, signed_in_to_case1_with_a_triage_task, sorted_row_keys, todo_group,
-    toolbar_view,
+    failed_group, group_foot, group_names, group_of, group_views, issues_view, other_row_keys,
+    requests_to, retry_group, retry_group_page, row_keys, select_project, shown_group, shown_rows,
+    signed_in_to, signed_in_to_case1_with_a_triage_task, sorted_row_keys, todo_group, toolbar_view,
 };
 
 mod support;
 
 const DONE_CLAUSE: &str = "statusCategory = Done AND updated >= -30d";
-const DONE_JQL: &str = "project = CASE AND issuetype in (10100, 10101, 10102) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC";
+const DONE_JQL: &str = "project = CASE AND statusCategory = Done AND updated >= -30d AND issuetype in (10100, 10101, 10102) ORDER BY priority DESC, updated DESC";
 
 fn done_searches(fake: &FakeJira) -> Vec<Recorded> {
     requests_to(fake, Call::Search)
@@ -62,6 +62,16 @@ fn await_banner(harness: &CoreHarness) {
     harness.settle_until(|_| banner_of(harness).is_some());
 }
 
+fn await_page_failed(harness: &CoreHarness, kind: GroupKind) {
+    harness.settle_until(|_| {
+        matches!(
+            group_foot(harness, kind),
+            Some(GroupFoot::PageFailed { .. })
+        )
+    });
+    harness.settle();
+}
+
 fn banner_of(harness: &CoreHarness) -> Option<String> {
     match issues_view(harness).state {
         IssuesState::Groups { banner, .. } | IssuesState::Empty { banner } => banner,
@@ -78,19 +88,23 @@ fn with_done_issues(fake: &FakeJira, project: &str, count: usize) {
 }
 
 #[test]
-fn show_done_adds_done_groups_after_the_open_ones_in_one_extra_search() {
+fn show_done_adds_the_done_group_after_the_open_ones_in_one_extra_search() {
     let fake = FakeJira::mockup_world();
     scenarios::with_done_issue(&fake, "CASE");
     scenarios::with_wont_do(&fake, "CASE");
     let harness = signed_in_to(&fake);
     let open_groups = group_names(&harness);
-    assert!(!open_groups.contains(&"Done".to_string()));
+    assert!(!open_groups.contains(&copy::DONE_GROUP.to_string()));
     assert_eq!(done_searches(&fake).len(), 0);
     let held = fake.hold_where(Call::Search, DONE_JQL);
     toggle(&harness);
     let tool = toolbar_view(&harness);
+    assert!(tool.show_done.on);
     assert!(tool.show_done.pending);
-    assert_eq!(group_names(&harness), open_groups);
+    assert_eq!(
+        group_foot(&harness, GroupKind::Done),
+        Some(GroupFoot::Loading)
+    );
     assert_eq!(indicators(&harness).last(), Some(&Indicator::Refreshing));
     held.release();
     harness.settle();
@@ -100,52 +114,49 @@ fn show_done_adds_done_groups_after_the_open_ones_in_one_extra_search() {
         .filter(|group| group.head.category == Category::Done)
         .map(|group| group.head.name.as_str())
         .collect();
-    assert_eq!(done, ["Done", "Won't do"]);
-    assert_eq!(
-        groups.last().map(|group| group.head.category),
-        Some(Category::Done)
-    );
+    assert_eq!(done, [copy::DONE_GROUP]);
+    let last = groups.last().unwrap();
+    assert_eq!(last.head.category, Category::Done);
+    let mut statuses: Vec<&str> = last.rows.iter().map(|row| row.status.as_str()).collect();
+    statuses.sort_unstable();
+    statuses.dedup();
+    assert!(statuses.contains(&"Done"), "{statuses:?}");
+    assert!(statuses.contains(&"Won't do"), "{statuses:?}");
     assert!(toolbar_view(&harness).show_done.on);
+    assert!(!toolbar_view(&harness).show_done.pending);
     let searches = done_searches(&fake);
     assert_eq!(searches.len(), 1);
-    assert!(
-        searches[0]
-            .detail
-            .starts_with("project = CASE AND issuetype in")
-    );
-    assert!(
-        searches[0]
-            .detail
-            .ends_with("ORDER BY priority DESC, updated DESC")
-    );
+    assert_eq!(searches[0].detail, DONE_JQL);
 }
 
 #[test]
-fn turning_show_done_off_sends_nothing_and_on_again_shows_loaded_rows_at_once() {
+fn turning_show_done_off_sends_nothing_and_on_again_searches_done_afresh() {
     let fake = FakeJira::mockup_world();
     scenarios::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
     let with_done = group_names(&harness);
-    assert!(with_done.contains(&"Done".to_string()));
+    assert!(with_done.contains(&copy::DONE_GROUP.to_string()));
     let before = fake.requests().len();
     toggle(&harness);
     harness.settle();
-    assert!(!group_names(&harness).contains(&"Done".to_string()));
+    assert!(!group_names(&harness).contains(&copy::DONE_GROUP.to_string()));
     assert!(!toolbar_view(&harness).show_done.on);
     assert_eq!(fake.requests().len(), before);
     let held = fake.hold_where(Call::Search, DONE_JQL);
     toggle(&harness);
     assert_eq!(group_names(&harness), with_done);
+    assert_eq!(group_of(&harness, GroupKind::Done).rows, Vec::new());
     harness.settle_until(|_| done_searches(&fake).len() >= 2);
     held.release();
     harness.settle();
     assert_eq!(group_names(&harness), with_done);
+    assert_ne!(group_of(&harness, GroupKind::Done).rows, Vec::new());
 }
 
 #[test]
-fn a_failed_done_read_turns_the_switch_off_and_try_again_sends_only_a_done_search() {
+fn a_failed_done_read_fails_the_done_group_alone_and_try_again_sends_only_a_done_search() {
     let fake = FakeJira::mockup_world();
     scenarios::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
@@ -154,31 +165,44 @@ fn a_failed_done_read_turns_the_switch_off_and_try_again_sends_only_a_done_searc
     fake.fail_where(Call::Search, DONE_JQL, JiraError::status(503, Vec::new()));
     toggle(&harness);
     harness.settle();
-    assert!(!toolbar_view(&harness).show_done.on);
+    assert!(toolbar_view(&harness).show_done.on);
+    assert!(!toolbar_view(&harness).show_done.pending);
     assert_eq!(sorted_row_keys(&harness), open_rows);
-    assert_eq!(banner(&harness), Some(copy::done_banner(&failure)));
+    assert_eq!(banner(&harness), None);
+    assert_eq!(
+        group_foot(&harness, GroupKind::Done),
+        Some(failed_group(&failure, GroupKind::Done))
+    );
     fake.clear_requests();
     fake.fail_where(Call::Search, DONE_JQL, JiraError::status(503, Vec::new()));
     let held = fake.hold_where(Call::Search, DONE_JQL);
-    harness.send(Intent::RetryIssues);
-    assert_eq!(banner(&harness), None);
+    retry_group(&harness, GroupKind::Done);
+    assert_eq!(
+        group_foot(&harness, GroupKind::Done),
+        Some(GroupFoot::Loading)
+    );
     assert!(!is_loading(&harness));
     assert_eq!(sorted_row_keys(&harness), open_rows);
     assert!(toolbar_view(&harness).show_done.pending);
     held.release();
     harness.settle();
-    assert_eq!(banner(&harness), Some(copy::done_banner(&failure)));
-    harness.send(Intent::RetryIssues);
+    assert_eq!(
+        group_foot(&harness, GroupKind::Done),
+        Some(failed_group(&failure, GroupKind::Done))
+    );
+    retry_group(&harness, GroupKind::Done);
     harness.settle();
     assert_eq!(banner(&harness), None);
     assert!(toolbar_view(&harness).show_done.on);
-    assert!(group_names(&harness).contains(&"Done".to_string()));
+    assert_eq!(group_foot(&harness, GroupKind::Done), None);
+    assert_ne!(group_of(&harness, GroupKind::Done).rows, Vec::new());
     let calls: Vec<Call> = fake
         .requests()
         .into_iter()
         .map(|request| request.call)
         .collect();
     assert!(calls.iter().all(|call| *call == Call::Search));
+    assert_eq!(done_searches(&fake).len(), 2);
 }
 
 #[test]
@@ -186,7 +210,7 @@ fn the_count_follows_show_done_and_the_list_state() {
     let fake = FakeJira::mockup_world();
     scenarios::with_done_issue(&fake, "CASE");
     scenarios::with_wont_do(&fake, "CASE");
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     let harness = signed_in_to(&fake);
     assert_eq!(toolbar_view(&harness).count, None);
     held.release();
@@ -198,7 +222,7 @@ fn the_count_follows_show_done_and_the_list_state() {
 }
 
 #[test]
-fn a_blocked_status_the_read_hides_groups_between_to_do_and_done() {
+fn a_status_the_read_hides_gets_no_group_of_its_own_and_done_stays_last() {
     let fake = FakeJira::mockup_world();
     scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
     scenarios::with_done_issue(&fake, "CASE");
@@ -206,18 +230,18 @@ fn a_blocked_status_the_read_hides_groups_between_to_do_and_done() {
     toggle(&harness);
     harness.settle();
     let groups = group_views(&harness);
-    let categories: Vec<Category> = groups.iter().map(|group| group.head.category).collect();
-    let mut sorted = categories.clone();
-    sorted.sort();
-    assert_eq!(categories, sorted);
-    let blocked = groups
+    let names: Vec<&str> = groups
         .iter()
-        .find(|group| group.head.name == "Blocked")
-        .unwrap();
-    assert_eq!(blocked.head.category, Category::Unknown);
+        .map(|group| group.head.name.as_str())
+        .collect();
     assert_eq!(
-        groups.last().map(|group| group.head.name.as_str()),
-        Some("Done")
+        names,
+        [copy::IN_PROGRESS_GROUP, copy::TODO_GROUP, copy::DONE_GROUP]
+    );
+    let categories: Vec<Category> = groups.iter().map(|group| group.head.category).collect();
+    assert_eq!(
+        categories,
+        [Category::InProgress, Category::ToDo, Category::Done]
     );
 }
 
@@ -253,37 +277,9 @@ fn the_age_moves_only_when_a_refresh_answers() {
 }
 
 #[test]
-fn the_cap_spans_open_and_done_rows() {
-    let fake = jira_with_open_issues("CASE", 950);
-    with_done_issues(&fake, "CASE", 120);
-    let harness = signed_in_to(&fake);
-    await_rows(&harness, 950);
-    toggle(&harness);
-    await_rows(&harness, 1000);
-    harness.settle();
-    assert_eq!(row_keys(&harness).len(), 1000);
-    match issues_view(&harness).state {
-        IssuesState::Groups { cap_notice, .. } => assert!(cap_notice),
-        other => panic!("expected groups, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_full_open_list_sends_no_done_search() {
-    let fake = jira_with_open_issues("CASE", 1000);
-    with_done_issues(&fake, "CASE", 3);
-    let harness = signed_in_to(&fake);
-    await_rows(&harness, 1000);
-    toggle(&harness);
-    harness.settle();
-    assert_eq!(done_searches(&fake).len(), 0);
-    assert_eq!(row_keys(&harness).len(), 1000);
-}
-
-#[test]
-fn each_of_the_three_required_open_reads_failing_replaces_the_list() {
+fn each_required_open_read_failing_replaces_the_list() {
     let line = copy::issues_failure_line(&JiraError::status(503, Vec::new()));
-    for call in [Call::ProjectStatuses, Call::SearchEpics, Call::Search] {
+    for call in [Call::ProjectStatuses, Call::SearchEpics] {
         let fake = FakeJira::mockup_world();
         fake.refuse_next_on(call, "CASE", 503);
         let harness = signed_in_to(&fake);
@@ -328,11 +324,13 @@ fn a_revisit_shows_the_cache_at_once_and_the_refresh_reflects_jira() {
     select_project(&harness, "CASE1");
     harness.settle();
     let held = fake.hold_on(Call::Search, "CASE");
+    let held_to_do = fake.hold_on(Call::SearchToDo, "CASE");
     select_project(&harness, "CASE");
     assert_eq!(other_row_keys(&harness), cached);
     assert_eq!(sorted_row_keys(&harness), first);
     assert_eq!(toolbar_view(&harness).indicator, Indicator::Refreshing);
     held.release();
+    held_to_do.release();
     harness.settle();
     assert_eq!(sorted_row_keys(&harness).len(), first.len() + 1);
 }
@@ -396,7 +394,7 @@ fn a_failed_refresh_keeps_the_cached_rows_and_try_again_never_shows_the_skeleton
 fn a_switch_never_shows_another_projects_rows() {
     let fake = FakeJira::mockup_world();
     let harness = signed_in_to(&fake);
-    let held = fake.hold_on(Call::Search, "OPS");
+    let held = fake.hold_on(Call::ProjectStatuses, "OPS");
     select_project(&harness, "OPS");
     assert!(is_loading(&harness));
     held.release();
@@ -409,7 +407,7 @@ fn a_switch_never_shows_another_projects_rows() {
 }
 
 #[test]
-fn switching_while_the_done_read_is_pending_drops_it() {
+fn switching_while_the_done_read_is_pending_drops_its_answer_and_a_return_searches_done_again() {
     let fake = FakeJira::mockup_world();
     scenarios::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
@@ -419,10 +417,15 @@ fn switching_while_the_done_read_is_pending_drops_it() {
     harness.settle();
     held.release();
     harness.settle();
+    assert_eq!(issues_view(&harness).project_key, "OPS");
+    assert!(!toolbar_view(&harness).show_done.on);
+    assert!(!group_names(&harness).contains(&copy::DONE_GROUP.to_string()));
+    assert!(row_keys(&harness).iter().all(|key| key.starts_with("OPS-")));
     select_project(&harness, "CASE");
     harness.settle();
-    assert!(!toolbar_view(&harness).show_done.on);
-    assert!(!group_names(&harness).contains(&"Done".to_string()));
+    assert!(toolbar_view(&harness).show_done.on);
+    assert_ne!(group_of(&harness, GroupKind::Done).rows, Vec::new());
+    assert_eq!(done_searches(&fake).len(), 2);
 }
 
 #[test]
@@ -431,30 +434,35 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
     with_done_issues(&fake, "CASE", 150);
     let harness = signed_in_to(&fake);
     let done_rows = |harness: &CoreHarness| {
-        group_views(harness)
-            .into_iter()
-            .filter(|group| group.head.category == Category::Done)
-            .map(|group| group.rows.len())
-            .sum::<usize>()
+        shown_group(harness, GroupKind::Done).map_or(0, |group| group.rows.len())
     };
     let held = fake.hold_where(Call::Search, DONE_JQL);
     toggle(&harness);
     harness.settle_until(|_| !done_searches(&fake).is_empty());
     fake.refuse_next_on(Call::Search, "CASE", 500);
     held.release();
-    await_banner(&harness);
+    harness.settle_until(|_| {
+        matches!(
+            group_foot(&harness, GroupKind::Done),
+            Some(GroupFoot::PageFailed { .. })
+        )
+    });
+    harness.settle();
     assert!(toolbar_view(&harness).show_done.on);
     assert_eq!(done_rows(&harness), 100);
+    assert_eq!(banner(&harness), None);
     assert_eq!(
-        banner(&harness),
-        Some(copy::incomplete_banner(&copy::issues_failure_line(
-            &JiraError::status(500, Vec::new())
-        )))
+        group_foot(&harness, GroupKind::Done),
+        Some(GroupFoot::PageFailed {
+            line: copy::page_not_loaded(100, Some(151)),
+            enabled: true,
+            retry_name: copy::try_again_name(copy::DONE_GROUP),
+        })
     );
-    harness.send(Intent::RetryIssues);
+    retry_group_page(&harness, GroupKind::Done);
     harness.settle_until(|_| done_rows(&harness) == 151);
     harness.settle();
-    assert_eq!(banner(&harness), None);
+    assert_eq!(group_foot(&harness, GroupKind::Done), None);
     assert_eq!(done_rows(&harness), 151);
     let searches = done_searches(&fake);
     assert_eq!(searches.len(), 3);
@@ -471,19 +479,20 @@ fn try_again_on_a_failed_open_page_does_not_strand_a_running_done_read() {
     harness.settle_until(|_| !requests_to(&fake, Call::Search).is_empty());
     fake.refuse_next(Call::Search, 503);
     first.release();
-    await_banner(&harness);
+    await_page_failed(&harness, GroupKind::InProgress);
     assert_eq!(row_keys(&harness).len(), 100);
     let held = fake.hold_where(Call::Search, DONE_JQL);
     toggle(&harness);
     harness.settle_until(|_| !done_searches(&fake).is_empty());
-    harness.send(Intent::RetryIssues);
+    retry_group_page(&harness, GroupKind::InProgress);
     held.release();
     await_rows(&harness, 255);
     harness.settle();
     assert_eq!(row_keys(&harness).len(), 255);
     assert!(toolbar_view(&harness).show_done.on);
     assert!(!toolbar_view(&harness).show_done.pending);
-    assert!(group_names(&harness).contains(&"Done".to_string()));
+    assert!(group_names(&harness).contains(&copy::DONE_GROUP.to_string()));
+    assert_eq!(group_foot(&harness, GroupKind::InProgress), None);
     assert_eq!(banner(&harness), None);
     assert_eq!(toolbar_view(&harness).indicator, Indicator::Updated);
 }
@@ -632,14 +641,14 @@ fn the_switch_label_reads_show_done_off_and_showing_done_issues_on() {
 #[test]
 fn the_error_that_replaces_the_list_has_no_count_and_try_again_reads_refreshing() {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next_on(Call::Search, "CASE", 503);
+    fake.refuse_next_on(Call::ProjectStatuses, "CASE", 503);
     let harness = signed_in_to(&fake);
     harness.settle();
     let failed = toolbar_view(&harness);
     assert_eq!(failed.count, None);
     assert_eq!(failed.indicator, Indicator::RefreshFailed);
     assert!(!failed.show_done.enabled);
-    let held = fake.hold_on(Call::Search, "CASE");
+    let held = fake.hold_on(Call::ProjectStatuses, "CASE");
     harness.send(Intent::RetryIssues);
     assert!(is_loading(&harness));
     assert_eq!(toolbar_view(&harness).indicator, Indicator::Refreshing);
@@ -651,34 +660,40 @@ fn the_error_that_replaces_the_list_has_no_count_and_try_again_reads_refreshing(
 }
 
 #[test]
-fn a_later_page_failing_again_on_try_again_shows_a_fresh_banner_over_the_same_rows() {
+fn a_later_page_failing_again_on_try_again_fails_that_page_again_over_the_same_rows() {
     let fake = jira_with_open_issues("CASE", 250);
     let held = fake.hold(Call::Search);
     let harness = signed_in_to(&fake);
     harness.settle_until(|_| !requests_to(&fake, Call::Search).is_empty());
     fake.refuse_next(Call::Search, 503);
     held.release();
-    await_banner(&harness);
+    await_page_failed(&harness, GroupKind::InProgress);
     assert_eq!(row_keys(&harness).len(), 100);
     fake.refuse_next(Call::Search, 500);
     let again = fake.hold(Call::Search);
-    harness.send(Intent::RetryIssues);
-    assert_eq!(banner(&harness), None);
+    retry_group_page(&harness, GroupKind::InProgress);
+    assert_eq!(
+        group_foot(&harness, GroupKind::InProgress),
+        Some(GroupFoot::Loading)
+    );
     assert!(!is_loading(&harness));
     again.release();
-    await_banner(&harness);
+    await_page_failed(&harness, GroupKind::InProgress);
     assert_eq!(
-        banner(&harness),
-        Some(copy::incomplete_banner(&copy::issues_failure_line(
-            &JiraError::status(500, Vec::new())
-        )))
+        group_foot(&harness, GroupKind::InProgress),
+        Some(GroupFoot::PageFailed {
+            line: copy::page_not_loaded(100, Some(250)),
+            enabled: true,
+            retry_name: copy::try_again_name(copy::IN_PROGRESS_GROUP),
+        })
     );
+    assert_eq!(banner(&harness), None);
     assert_eq!(row_keys(&harness).len(), 100);
     assert!(!is_loading(&harness));
-    harness.send(Intent::RetryIssues);
+    retry_group_page(&harness, GroupKind::InProgress);
     await_rows(&harness, 250);
     harness.settle();
-    assert_eq!(banner(&harness), None);
+    assert_eq!(group_foot(&harness, GroupKind::InProgress), None);
 }
 
 #[test]

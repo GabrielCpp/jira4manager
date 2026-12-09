@@ -5,7 +5,7 @@ use super::create::{
 };
 use super::create_epic::{epics_view, level_one, listing, load_of, rows, typed_epics, types_read};
 use super::{detail, kind, listed, main, select, send, server_error, settled};
-use crate::app_model::{AppModel, Cmd, Gathered, IssuesPage, Msg, NewRow};
+use crate::app_model::{AppModel, Cmd, Gathered, Msg, NewRow};
 use crate::snapshot::{
     ChildrenView, EpicParts, Intent, Opens, ProgressView, Screen, Submit, ViewKind,
 };
@@ -33,7 +33,7 @@ pub(super) fn children_of(count: usize) -> Vec<IssueRow> {
 
 pub(super) fn gathered(rows: Vec<IssueRow>, capped: bool) -> Gathered {
     let mut list = IssueList::default();
-    list.append(IssuesPage { rows, next: None }, 0);
+    list.append_rows::<String>(rows, None, 0);
     Gathered { list, capped }
 }
 

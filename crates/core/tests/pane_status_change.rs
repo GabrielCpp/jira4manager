@@ -13,8 +13,8 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
 use support::{
-    issues_view, main_view, message_text, option_names, pane_view, pick_status, picker,
-    picker_disabled, ready_with, requests_of, row_keys, select, signed_in,
+    group_views, issues_view, main_view, message_text, option_names, pane_view, pick_status,
+    picker, picker_disabled, ready_with, requests_of, select, signed_in,
 };
 
 const IN_PROGRESS: &str = "20001";
@@ -524,15 +524,21 @@ fn a_confirmed_change_is_read_back_and_shown_in_the_row_and_the_pane() {
 }
 
 #[test]
-fn a_done_status_keeps_the_issue_on_screen() {
+fn a_done_status_keeps_the_issue_on_screen_in_the_done_group_while_show_done_is_on() {
     let harness = ready();
+    harness.send(Intent::ToggleShowDone);
+    harness.settle();
     select(&harness, "CASE-3");
     pick_status(&harness, "CASE-3", DONE);
     let row_now = row(&harness, "CASE-3");
     assert_eq!(row_now.status, "Done");
     assert!(!row_now.saving);
     assert_eq!(pane_view(&harness).status, "Done");
-    assert!(row_keys(&harness).contains(&"CASE-3".to_string()));
+    let done = group_views(&harness)
+        .into_iter()
+        .find(|group| group.head.name == copy::DONE_GROUP)
+        .unwrap();
+    assert!(done.rows.iter().any(|row| row.key == "CASE-3"));
 }
 
 #[test]

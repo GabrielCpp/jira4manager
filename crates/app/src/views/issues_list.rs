@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, v_flex};
-use j4m_core::snapshot::{Category, GroupFoot, IssuesState, IssuesView};
+use j4m_core::snapshot::{GroupFoot, IssuesState, IssuesView, ListId};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::theme::DIMMED;
@@ -31,38 +31,38 @@ pub fn row_index(issues: &IssuesView, key: &str) -> Option<usize> {
     })
 }
 
+#[must_use]
+pub fn head_index(issues: &IssuesView, id: &str) -> Option<usize> {
+    entries(&issues.state).iter().position(|entry| {
+        matches!(entry, Entry::Group { entry, .. } if matches!(entry.as_ref(), GroupEntry::Header { head, .. } if head.id == id))
+    })
+}
+
+#[must_use]
+pub fn foot_index(issues: &IssuesView, id: &str) -> Option<usize> {
+    entries(&issues.state).iter().position(|entry| {
+        matches!(entry, Entry::Foot(list, ..) if group_foot::load_more_id(*list) == id || group_foot::page_retry_id(*list) == id)
+    })
+}
+
 pub const ROW_HINT: gpui::Pixels = px(32.);
 pub const OVERDRAW: gpui::Pixels = px(200.);
 
 #[derive(Clone)]
 enum Entry {
-    Cap,
     Banner(String),
     Group {
         entry: Box<GroupEntry>,
         dimmed: bool,
     },
-    Foot(Box<GroupFoot>, bool),
-    More,
+    Foot(ListId, Box<GroupFoot>, bool),
 }
 
 fn entries(state: &IssuesState) -> Vec<Entry> {
-    let IssuesState::Groups {
-        groups,
-        cap_notice,
-        loading_more,
-        banner,
-    } = state
-    else {
+    let IssuesState::Groups { groups, banner } = state else {
         return Vec::new();
     };
     let mut out: Vec<Entry> = banner.clone().map(Entry::Banner).into_iter().collect();
-    let cap_under = groups
-        .iter()
-        .rposition(|group| group.head.category != Category::ToDo);
-    if *cap_notice && cap_under.is_none() {
-        out.push(Entry::Cap);
-    }
     for (at, group) in groups.iter().enumerate() {
         out.push(Entry::Group {
             entry: Box::new(GroupEntry::Header {
@@ -76,14 +76,12 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
             dimmed: group.dimmed,
         }));
         if let Some(foot) = &group.foot {
-            out.push(Entry::Foot(Box::new(foot.clone()), group.dimmed));
+            out.push(Entry::Foot(
+                group.list,
+                Box::new(foot.clone()),
+                group.dimmed,
+            ));
         }
-        if *cap_notice && cap_under == Some(at) {
-            out.push(Entry::Cap);
-        }
-    }
-    if *loading_more {
-        out.push(Entry::More);
     }
     out
 }
@@ -116,9 +114,6 @@ fn render_entry(entry: &Entry, controls: &EntryControls, cx: &App) -> AnyElement
         fit,
     } = controls;
     match entry {
-        Entry::Cap => note("issues-cap", Role::Status, copy::CAP_NOTICE)
-            .py_1()
-            .into_any_element(),
         Entry::Banner(message) => div()
             .pb_1()
             .child(banner_line(message, handle, cx))
@@ -127,11 +122,10 @@ fn render_entry(entry: &Entry, controls: &EntryControls, cx: &App) -> AnyElement
             issue_groups::render(entry, handle, press, *fit, cx),
             *dimmed,
         ),
-        Entry::Foot(foot, dimmed) => dim(group_foot::render(foot, handle, pending, cx), *dimmed),
-        Entry::More => note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
-            .pt_1()
-            .text_color(cx.theme().muted_foreground)
-            .into_any_element(),
+        Entry::Foot(list, foot, dimmed) => dim(
+            group_foot::render(*list, foot, handle, pending, cx),
+            *dimmed,
+        ),
     }
 }
 
@@ -210,26 +204,11 @@ pub fn render(
             }
             list = list.child(empty(&issues.project_name, handle, cx));
         }
-        IssuesState::NoMatch {
-            line,
-            cap_notice,
-            loading_more,
-            banner,
-        } => {
-            if *cap_notice {
-                list = list.child(note("issues-cap", Role::Status, copy::CAP_NOTICE).pb_1());
-            }
+        IssuesState::NoMatch { line, banner } => {
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx).mb_1());
             }
             list = list.child(no_match("issues", line, controls.pills.pending, handle, cx));
-            if *loading_more {
-                list = list.child(
-                    note("issues-more", Role::Status, copy::LOADING_MORE_ISSUES)
-                        .pt_1()
-                        .text_color(cx.theme().muted_foreground),
-                );
-            }
         }
         IssuesState::Failed(message) => {
             let failed = Failure {
@@ -237,6 +216,7 @@ pub fn render(
                 heading: copy::ISSUES_FAILED,
                 line: message,
                 retry: Intent::RetryIssues,
+                retry_name: strings::TRY_AGAIN,
             };
             list = list_states::failure(list, failed, handle, cx);
         }
@@ -265,7 +245,7 @@ pub fn render(
 }
 
 fn banner_line(message: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
-    let retry = retry_button("issues", Intent::RetryIssues, handle);
+    let retry = retry_button("issues", strings::TRY_AGAIN, Intent::RetryIssues, handle);
     list_states::banner("issues-banner", message, retry, cx)
 }
 

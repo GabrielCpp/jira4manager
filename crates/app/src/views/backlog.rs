@@ -15,6 +15,7 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::strings;
 use crate::views::backlog_menu::{self, MenuControls};
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
@@ -460,6 +461,7 @@ fn content(
                 heading: copy::BACKLOG_FAILED,
                 line,
                 retry: retry(),
+                retry_name: strings::TRY_AGAIN,
             };
             let area = div().id("backlog-failure").flex().flex_col().items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()

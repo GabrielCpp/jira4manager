@@ -60,6 +60,7 @@ fn status_change_saving_survives_pane_and_row_moves(cx: &mut TestAppContext) {
 #[gpui::test]
 fn status_change_done_keeps_the_issue_on_screen(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
+    ui.click("issues-show-done");
     ui.open_issue("CASE-3");
     assert!(ui.pick("Done"));
     ui.settle();

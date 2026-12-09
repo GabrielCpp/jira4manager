@@ -562,7 +562,7 @@ fn hiding_empty_fields_cancels_an_open_empty_input(cx: &mut TestAppContext) {
 fn group_of_in_progress(ui: &mut Ui<'_>) -> String {
     ui.groups()
         .into_iter()
-        .find(|id| ui.label(id).starts_with("In Progress, "))
+        .find(|id| ui.label(id).starts_with("In progress, "))
         .unwrap()
 }
 

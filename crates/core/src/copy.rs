@@ -45,7 +45,6 @@ pub const SHOW_DONE: &str = "Show done issues";
 pub const SHOWING_DONE: &str = "Showing done issues";
 pub const SHOW_DONE_EPICS: &str = "Show done epics";
 pub const SHOWING_DONE_EPICS: &str = "Showing done epics";
-pub const CAP_NOTICE: &str = "Showing the first 1,000 issues. Counts cover only these issues.";
 pub const REFRESHING: &str = "Refreshing";
 pub const REFRESH_FAILED: &str = "Refresh failed";
 pub const UPDATED_JUST_NOW: &str = "Updated just now";
@@ -56,7 +55,6 @@ pub const CLEAR_FILTERS: &str = "Clear filters";
 pub const NO_MATCH: &str = "No issue matches these filters.";
 pub const NO_MATCH_YET: &str = "No loaded issue matches these filters yet.";
 pub const NO_MATCH_INCOMPLETE: &str = "No loaded issue matches these filters.";
-pub const NO_MATCH_CAPPED: &str = "None of the first 1,000 issues matches these filters.";
 pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
 pub const NEW_ISSUE: &str = "New issue";
 pub const NEW_EPIC: &str = "New epic";
@@ -581,18 +579,8 @@ pub fn browser_failed(url: &str) -> String {
 }
 
 #[must_use]
-pub fn incomplete_banner(line: &str) -> String {
-    format!("The list is incomplete. {line}.")
-}
-
-#[must_use]
 pub fn refresh_banner(line: &str) -> String {
     format!("The list could not be refreshed. {line}.")
-}
-
-#[must_use]
-pub fn done_banner(line: &str) -> String {
-    format!("Done issues could not be loaded. {line}.")
 }
 
 #[must_use]
@@ -641,7 +629,10 @@ pub fn progress_label(done: usize, in_progress: usize, total: usize) -> String {
     format!("{done} done, {in_progress} in progress, {waiting} to do")
 }
 
+pub const IN_PROGRESS_GROUP: &str = "In progress";
 pub const TODO_GROUP: &str = "To do";
+pub const DONE_GROUP: &str = "Done";
+pub const NO_TO_DO_ISSUES: &str = "No issue is to do.";
 pub const COUNTING: &str = "Counting…";
 pub const FILTERING: &str = "Filtering…";
 pub const LOAD_MORE: &str = "Load more";
@@ -688,8 +679,13 @@ pub fn page_not_loaded(rows: usize, total: Option<u64>) -> String {
 }
 
 #[must_use]
-pub fn load_more_name(rows: usize, total: Option<u64>) -> String {
-    format!("{LOAD_MORE}, {}", shown_of(rows, total))
+pub fn load_more_name(group: &str, rows: usize, total: Option<u64>) -> String {
+    format!("{LOAD_MORE} {group} issues, {}", shown_of(rows, total))
+}
+
+#[must_use]
+pub fn try_again_name(group: &str) -> String {
+    format!("Try again, {group} issues")
 }
 
 #[must_use]
@@ -1635,9 +1631,9 @@ mod tests {
 
     use super::{
         ISSUES_NOT_REACHED, Messages, NO_DESCRIPTION, age, and_list, browser_failed, cannot_fill,
-        done_banner, epic_age, epic_chip_text, epics_failure_line, http_line, incomplete_banner,
-        issue_count, issues_failure_line, left_failure_line, lock_note, not_saved, not_shown,
-        not_shown_label, refresh_banner, requires_fields,
+        epic_age, epic_chip_text, epics_failure_line, http_line, issue_count, issues_failure_line,
+        left_failure_line, lock_note, not_saved, not_shown, not_shown_label, refresh_banner,
+        requires_fields,
     };
     use super::{
         OtherFields, add_label, content_not_saved, content_required, edit_label, failure_reason,
@@ -1857,16 +1853,8 @@ mod tests {
     fn the_banners_wrap_the_failure_line() {
         let error = JiraError::status(500, Vec::new());
         assert_eq!(
-            incomplete_banner(&issues_failure_line(&error)),
-            "The list is incomplete. Jira answered with 500 Internal Server Error."
-        );
-        assert_eq!(
             refresh_banner(&issues_failure_line(&error)),
             "The list could not be refreshed. Jira answered with 500 Internal Server Error."
-        );
-        assert_eq!(
-            done_banner(&issues_failure_line(&JiraError::Unreachable)),
-            "Done issues could not be loaded. Jira could not be reached."
         );
     }
 
@@ -1939,9 +1927,7 @@ mod tests {
         for error in errors {
             assert!(!issues_failure_line(&error).contains(secret));
             let line = issues_failure_line(&error);
-            assert!(!incomplete_banner(&line).contains(secret));
             assert!(!refresh_banner(&line).contains(secret));
-            assert!(!done_banner(&line).contains(secret));
         }
     }
 

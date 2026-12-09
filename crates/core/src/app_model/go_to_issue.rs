@@ -23,14 +23,7 @@ impl AppModel {
         };
         let mut rows: Vec<&IssueRow> = Vec::new();
         if let Some(memory) = self.memories.get(project) {
-            rows.extend(
-                memory
-                    .open
-                    .rows()
-                    .iter()
-                    .chain(memory.todo_rows())
-                    .chain(memory.done.rows()),
-            );
+            rows.extend(memory.groups.rows());
         }
         if let Some(memory) = self.epic_memories.get(project) {
             rows.extend(memory.open.rows().iter().chain(memory.done.rows()));

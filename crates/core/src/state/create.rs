@@ -15,6 +15,7 @@ use crate::state::field_kind::{
 };
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
 use crate::state::filters::{EPIC_LEVEL, is_standard};
+use crate::state::issues::PRIORITY_ID;
 use crate::state::option_list::{
     Clearing, ListField, ListRow, NONE_TOKEN, OptionList, ReadScope, clearing_label,
 };
@@ -677,12 +678,12 @@ impl CreateDialog {
 
     #[must_use]
     pub fn sent_priority(&self, sent: &NewIssue) -> Option<Priority> {
-        let (_, value) = sent.values.iter().find(|(id, _)| id == "priority")?;
+        let (_, value) = sent.values.iter().find(|(id, _)| id == PRIORITY_ID)?;
         let id = value.get("id")?.as_str()?;
         let field = self
             .screen()
             .iter()
-            .find(|field| field.field_id == "priority")?;
+            .find(|field| field.field_id == PRIORITY_ID)?;
         let allowed = field
             .allowed_values
             .iter()

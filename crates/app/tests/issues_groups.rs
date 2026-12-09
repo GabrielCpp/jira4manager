@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, TodoFault, scenarios};
+use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ListId};
+use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
 use support::Ui;
 
 mod support;
@@ -19,7 +20,7 @@ fn total() -> Option<u64> {
 
 fn large() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::large_project(&fake, LARGE, OPEN, OPEN);
+    scenarios::large_project(&fake, LARGE, scenarios::LargeShape::new(OPEN, OPEN));
     fake
 }
 
@@ -30,9 +31,9 @@ fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     ui
 }
 
-fn faulted(fault: TodoFault) -> FakeJira {
+fn faulted(fault: ListFault) -> FakeJira {
     let fake = large();
-    fake.todo_fault(fault);
+    fake.list_fault(fault);
     fake
 }
 
@@ -67,7 +68,7 @@ fn load_more_carries_its_counts_in_its_name_and_enter_loads_the_next_run(cx: &mu
         &mut ui,
         "todo-load-more",
         Role::Button,
-        &copy::load_more_name(1_000, total()),
+        &copy::load_more_name(copy::TODO_GROUP, 1_000, total()),
     );
     ui.tab_to("todo-load-more");
     ui.activate("enter");
@@ -78,7 +79,8 @@ fn load_more_carries_its_counts_in_its_name_and_enter_loads_the_next_run(cx: &mu
 
 #[gpui::test]
 fn a_failed_page_keeps_the_rows_and_space_on_try_again_finishes_the_run(cx: &mut TestAppContext) {
-    let fake = faulted(TodoFault::PageFails {
+    let fake = faulted(ListFault::PageFails {
+        group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
         page: 2,
     });
@@ -92,7 +94,7 @@ fn a_failed_page_keeps_the_rows_and_space_on_try_again_finishes_the_run(cx: &mut
         &copy::page_not_loaded(100, total()),
     );
     assert!(!ui.has("issues-banner"));
-    fake.clear_todo_faults();
+    fake.clear_list_faults();
     ui.tab_to("todo-page-retry");
     ui.activate("space");
     ui.scroll_to_end();
@@ -109,7 +111,8 @@ fn a_failed_page_keeps_the_rows_and_space_on_try_again_finishes_the_run(cx: &mut
 fn a_failed_first_page_shows_the_failure_in_the_group_and_enter_tries_again(
     cx: &mut TestAppContext,
 ) {
-    let fake = faulted(TodoFault::PageFails {
+    let fake = faulted(ListFault::PageFails {
+        group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
         page: 1,
     });
@@ -126,7 +129,7 @@ fn a_failed_first_page_shows_the_failure_in_the_group_and_enter_tries_again(
     );
     assert!(open > 0);
     assert!(!ui.has("issues-error"));
-    fake.clear_todo_faults();
+    fake.clear_list_faults();
     ui.tab_to("todo-retry");
     ui.activate("enter");
 
@@ -136,7 +139,8 @@ fn a_failed_first_page_shows_the_failure_in_the_group_and_enter_tries_again(
 
 #[gpui::test]
 fn the_throttle_line_is_announced_once_takes_no_focus_and_stop_clears_it(cx: &mut TestAppContext) {
-    let fake = faulted(TodoFault::Limited {
+    let fake = faulted(ListFault::Limited {
+        group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
         seconds: 20,
         text_only: true,
@@ -172,7 +176,8 @@ fn assert_countdown_beside_status(ui: &mut Ui<'_>, label: &str) -> String {
 
 #[gpui::test]
 fn the_throttle_countdown_is_read_beside_its_steady_status_region(cx: &mut TestAppContext) {
-    let fake = faulted(TodoFault::Limited {
+    let fake = faulted(ListFault::Limited {
+        group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
         seconds: 20,
         text_only: true,
@@ -233,7 +238,8 @@ fn the_count_reads_filtering_while_a_filter_search_is_out(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_failed_count_reads_count_unavailable(cx: &mut TestAppContext) {
-    let fake = faulted(TodoFault::CountFails {
+    let fake = faulted(ListFault::CountFails {
+        group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
     });
     let mut ui = opened(cx, &fake);
@@ -280,4 +286,199 @@ fn a_text_no_to_do_issue_holds_shows_no_match_in_the_group_and_clear_restores_it
 
     assert!(!ui.has("todo-no-match"));
     assert_eq!(ui.filter_text_in_snapshot(), "");
+}
+
+const WIDE: &str = "WIDE";
+const WIDE_PROGRESS: usize = 1_100;
+const WIDE_TODO: usize = 200;
+const PROGRESS_HEADER: &str = "group-in-progress-in-progress";
+
+fn wide() -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    let open = WIDE_PROGRESS + WIDE_TODO;
+    scenarios::large_project(
+        &fake,
+        WIDE,
+        scenarios::LargeShape {
+            progress: WIDE_PROGRESS,
+            ..scenarios::LargeShape::new(open, open)
+        },
+    );
+    fake
+}
+
+const PROGRESS_FOOT_AT: usize = 1_001;
+
+fn opened_wide<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
+    let mut ui = Ui::signed_in_with(cx, fake);
+    ui.click(&format!("project-{WIDE}"));
+    ui.settle();
+    ui
+}
+
+fn at_progress_foot(ui: &mut Ui<'_>) {
+    ui.scroll_rows_to(PROGRESS_FOOT_AT - 10);
+}
+
+fn progress_total() -> Option<u64> {
+    u64::try_from(WIDE_PROGRESS).ok()
+}
+
+#[gpui::test]
+fn each_load_more_and_try_again_names_its_group(cx: &mut TestAppContext) {
+    let fake = wide();
+    fake.list_fault(ListFault::PageFails {
+        group: FakeGroup::ToDo,
+        project: WIDE.to_owned(),
+        page: 2,
+    });
+    let mut ui = opened_wide(cx, &fake);
+    at_progress_foot(&mut ui);
+
+    assert_region(
+        &mut ui,
+        "progress-load-more",
+        Role::Button,
+        &copy::load_more_name(copy::IN_PROGRESS_GROUP, 1_000, progress_total()),
+    );
+    ui.scroll_to_end();
+    assert_region(
+        &mut ui,
+        "todo-page-retry",
+        Role::Button,
+        &copy::try_again_name(copy::TODO_GROUP),
+    );
+    assert!(!ui.has("issues-cap"));
+}
+
+#[gpui::test]
+fn focus_stays_on_loading_and_moves_to_the_header_after_the_last_press(cx: &mut TestAppContext) {
+    let fake = wide();
+    let mut ui = opened_wide(cx, &fake);
+    let held = fake.hold_group_page(FakeGroup::InProgress, WIDE, 11);
+    at_progress_foot(&mut ui);
+    ui.tab_to("progress-load-more");
+
+    ui.activate("enter");
+
+    assert_eq!(ui.focused_id().as_deref(), Some("progress-load-more"));
+    assert_eq!(
+        ui.node("progress-load-more").label,
+        copy::load_more_name(copy::IN_PROGRESS_GROUP, 1_000, progress_total(),)
+    );
+    held.release();
+    ui.settle();
+    ui.settle();
+
+    assert!(!ui.has("progress-load-more"));
+    assert_eq!(ui.focused_id().as_deref(), Some(PROGRESS_HEADER));
+}
+
+#[gpui::test]
+fn tab_reaches_each_groups_try_again_in_group_order_and_space_presses_it(cx: &mut TestAppContext) {
+    let fake = wide();
+    for group in [FakeGroup::InProgress, FakeGroup::ToDo] {
+        fake.list_fault(ListFault::PageFails {
+            group,
+            project: WIDE.to_owned(),
+            page: 1,
+        });
+    }
+    let mut ui = opened_wide(cx, &fake);
+    assert_region(
+        &mut ui,
+        "progress-retry",
+        Role::Button,
+        &copy::try_again_name(copy::IN_PROGRESS_GROUP),
+    );
+    ui.tab_to(FILTER);
+    let mut reached = Vec::new();
+    for _ in 0..200 {
+        ui.press("tab");
+        let Some(id) = ui.focused_id() else {
+            continue;
+        };
+        if (id == "progress-retry" || id == "todo-retry") && !reached.contains(&id) {
+            reached.push(id);
+        }
+        if reached.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(reached, ["progress-retry", "todo-retry"]);
+
+    fake.clear_list_faults();
+    ui.activate("space");
+
+    assert!(!ui.has("todo-error"));
+    assert!(ui.has("progress-error"));
+    assert_eq!(ui.loaded_rows().len(), WIDE_TODO);
+}
+
+fn progress_foot(ui: &Ui<'_>) -> Option<GroupFoot> {
+    let IssuesState::Groups { groups, .. } = ui.issues_view().state else {
+        return None;
+    };
+    groups
+        .into_iter()
+        .find(|group| group.list == ListId::Issues(GroupKind::InProgress))
+        .and_then(|group| group.foot)
+}
+
+fn progress_page_fails(fake: &FakeJira, page: u32) {
+    fake.list_fault(ListFault::PageFails {
+        group: FakeGroup::InProgress,
+        project: WIDE.to_owned(),
+        page,
+    });
+}
+
+#[gpui::test]
+fn try_again_on_a_failed_load_more_page_keeps_focus_on_the_loading_button(cx: &mut TestAppContext) {
+    let fake = wide();
+    progress_page_fails(&fake, 11);
+    let mut ui = opened_wide(cx, &fake);
+    at_progress_foot(&mut ui);
+    ui.tab_to("progress-load-more");
+    ui.activate("enter");
+    ui.settle();
+    assert_eq!(ui.focused_id().as_deref(), Some("progress-page-retry"));
+    fake.clear_list_faults();
+    let held = fake.hold_group_page(FakeGroup::InProgress, WIDE, 11);
+
+    ui.activate("enter");
+
+    assert_eq!(ui.focused_id().as_deref(), Some("progress-load-more"));
+    let Some(GroupFoot::More { button, .. }) = progress_foot(&ui) else {
+        panic!("the In progress foot is not Load more");
+    };
+    assert_eq!(button.label, copy::LOADING);
+    assert!(ui.node("progress-load-more").disabled);
+    held.release();
+    ui.settle();
+    ui.settle();
+
+    assert!(!ui.has("progress-load-more"));
+    assert_eq!(ui.focused_id().as_deref(), Some(PROGRESS_HEADER));
+}
+
+#[gpui::test]
+fn try_again_on_a_failed_first_run_page_moves_focus_to_the_group_header(cx: &mut TestAppContext) {
+    let fake = wide();
+    progress_page_fails(&fake, 2);
+    let mut ui = opened_wide(cx, &fake);
+    ui.scroll_rows_to(95);
+    assert!(ui.has("progress-page-retry"));
+    ui.focus_node("progress-page-retry");
+    fake.clear_list_faults();
+    let held = fake.hold_group_page(FakeGroup::InProgress, WIDE, 2);
+
+    ui.activate("enter");
+
+    assert_eq!(ui.focused_id().as_deref(), Some(PROGRESS_HEADER));
+    assert_eq!(progress_foot(&ui), Some(GroupFoot::Loading));
+    ui.scroll_rows_to(95);
+    assert!(ui.has("progress-loading"));
+    held.release();
+    ui.settle();
 }

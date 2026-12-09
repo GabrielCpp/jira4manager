@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use jira_api::fake::FakeJira;
-use jira_api::{Credentials, JiraApi, LoopbackHttp, Site};
+use jira_api::{Credentials, JiraApi, LoopbackHttp, Queued, Site};
 
 use super::{
     FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold, StoreOp, TEST_EMAIL,
@@ -20,6 +20,7 @@ pub struct FakeConnector {
     jira: FakeJira,
     sites: Vec<(String, FakeJira)>,
     seen: Mutex<Vec<(String, String, String)>>,
+    queued: bool,
 }
 
 impl FakeConnector {
@@ -29,7 +30,14 @@ impl FakeConnector {
             jira,
             sites: Vec::new(),
             seen: Mutex::new(Vec::new()),
+            queued: false,
         }
+    }
+
+    #[must_use]
+    pub fn queued(mut self) -> Self {
+        self.queued = true;
+        self
     }
 
     #[must_use]
@@ -72,7 +80,12 @@ impl JiraConnector for FakeConnector {
             .iter()
             .find(|(known, _)| known == site)
             .map_or(&self.jira, |(_, jira)| jira);
-        Arc::new(jira.clone())
+        let api: Arc<dyn JiraApi> = Arc::new(jira.clone());
+        if self.queued {
+            Arc::new(Queued::new(api))
+        } else {
+            api
+        }
     }
 }
 
@@ -92,9 +105,16 @@ pub struct HarnessBuilder {
     other_sites: Vec<(String, FakeJira)>,
     holds: Vec<StoreOp>,
     debug: Option<DebugSession>,
+    queued: bool,
 }
 
 impl HarnessBuilder {
+    #[must_use]
+    pub fn queued(mut self) -> Self {
+        self.queued = true;
+        self
+    }
+
     #[must_use]
     pub fn jira(mut self, jira: FakeJira) -> Self {
         self.jira = jira;
@@ -168,7 +188,10 @@ impl HarnessBuilder {
             self.config_unwritable,
             &self.holds,
         );
-        let connector = FakeConnector::with_sites(self.jira.clone(), self.other_sites);
+        let mut connector = FakeConnector::with_sites(self.jira.clone(), self.other_sites);
+        if self.queued {
+            connector = connector.queued();
+        }
         let mut harness = launch(
             self.jira,
             keychain,
@@ -253,6 +276,7 @@ impl CoreHarness {
             other_sites: Vec::new(),
             holds: Vec::new(),
             debug: None,
+            queued: false,
         }
     }
 

@@ -11,9 +11,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use j4m_core::snapshot::{
-    BacklogContent, BoardContent, BoardIntent, BoardTab, FilterBarView, GroupView, Indicator,
-    IssuesState, IssuesView, MainView, PaneBody, PaneView, PickerView, Pill, PillList,
-    ProjectsView, PropertiesView, RowView, Screen, SignInView, ToolbarView,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, FilterBarView, GroupFoot, GroupKind,
+    GroupView, Indicator, IssuesState, IssuesView, ListId, MainView, MoreButton, PaneBody,
+    PaneView, PickerView, Pill, PillList, ProjectsView, PropertiesView, RowView, Screen,
+    SignInView, ToolbarView,
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_view,
@@ -158,6 +159,82 @@ pub fn todo_group(harness: &CoreHarness) -> GroupView {
         .into_iter()
         .find(|group| group.head.name == copy::TODO_GROUP)
         .unwrap_or_else(|| panic!("expected the {} group", copy::TODO_GROUP))
+}
+
+pub fn shown_group(harness: &CoreHarness, kind: GroupKind) -> Option<GroupView> {
+    match main_view(harness).issues.map(|issues| issues.state) {
+        Some(IssuesState::Groups { groups, .. }) => groups
+            .into_iter()
+            .find(|group| group.list == ListId::Issues(kind)),
+        _ => None,
+    }
+}
+
+pub fn group_of(harness: &CoreHarness, kind: GroupKind) -> GroupView {
+    shown_group(harness, kind).unwrap_or_else(|| panic!("expected the {kind:?} group"))
+}
+
+pub fn group_name(kind: GroupKind) -> &'static str {
+    match kind {
+        GroupKind::InProgress => copy::IN_PROGRESS_GROUP,
+        GroupKind::ToDo => copy::TODO_GROUP,
+        GroupKind::Done => copy::DONE_GROUP,
+    }
+}
+
+pub fn more_foot(
+    kind: GroupKind,
+    rows: usize,
+    total: usize,
+    label: &str,
+    enabled: bool,
+) -> GroupFoot {
+    let total = Some(total as u64);
+    GroupFoot::More {
+        line: copy::shown_of(rows, total),
+        button: MoreButton {
+            label: label.to_owned(),
+            name: copy::load_more_name(group_name(kind), rows, total),
+            enabled,
+        },
+    }
+}
+
+pub fn page_failed_foot(kind: GroupKind, rows: usize, total: usize) -> GroupFoot {
+    GroupFoot::PageFailed {
+        line: copy::page_not_loaded(rows, Some(total as u64)),
+        enabled: true,
+        retry_name: copy::try_again_name(group_name(kind)),
+    }
+}
+
+pub fn group_foot(harness: &CoreHarness, kind: GroupKind) -> Option<GroupFoot> {
+    shown_group(harness, kind).and_then(|group| group.foot)
+}
+
+pub fn retry_group(harness: &CoreHarness, kind: GroupKind) {
+    harness.send(Intent::RetryList {
+        list: ListId::Issues(kind),
+    });
+}
+
+pub fn retry_group_page(harness: &CoreHarness, kind: GroupKind) {
+    harness.send(Intent::RetryListPage {
+        list: ListId::Issues(kind),
+    });
+}
+
+pub fn load_more_of(harness: &CoreHarness, kind: GroupKind) {
+    harness.send(Intent::LoadMore {
+        list: ListId::Issues(kind),
+    });
+}
+
+pub fn failed_group(line: &str, kind: GroupKind) -> GroupFoot {
+    GroupFoot::Failed {
+        line: line.to_owned(),
+        retry_name: copy::try_again_name(kind.name()),
+    }
 }
 
 pub fn other_row_keys(harness: &CoreHarness) -> Vec<String> {
@@ -347,14 +424,14 @@ pub fn state_kinds(states: &[IssuesState]) -> Vec<&'static str> {
 }
 
 pub fn showed_loading_more(states: &[IssuesState]) -> bool {
-    states.iter().any(|state| {
-        matches!(
-            state,
-            IssuesState::Groups {
-                loading_more: true,
-                ..
-            }
-        )
+    states.iter().any(|state| match state {
+        IssuesState::Groups { groups, .. } => groups.iter().any(|group| {
+            matches!(
+                &group.foot,
+                Some(GroupFoot::More { button, .. }) if !button.enabled
+            )
+        }),
+        _ => false,
     })
 }
 

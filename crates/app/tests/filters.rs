@@ -260,16 +260,17 @@ fn filters_a_collapsed_group_stays_collapsed_through_the_filters(cx: &mut TestAp
 fn filters_show_done_keeps_the_filters_and_narrows_the_done_issues(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     choose(&mut ui, "Task");
-    ui.filter_typing("e");
+    ui.filter_typing("the");
     let before = ui.rows();
+    assert_eq!(sorted(before.clone()), ["CASE-1", "CASE-8"]);
     ui.click("issues-show-done");
-    assert!(ui.rows().contains(&"CASE-6".to_string()), "{:?}", ui.rows());
+    assert_eq!(ui.rows_in("group-done-done"), ["CASE-6"]);
     let task = ui.chip("Task");
     assert!(ui.node(&task).selected);
-    assert_eq!(ui.filter_value(), "e");
+    assert_eq!(ui.filter_value(), "the");
     ui.click("issues-show-done");
     assert_eq!(ui.rows(), before);
-    assert_eq!(ui.filter_value(), "e");
+    assert_eq!(ui.filter_value(), "the");
 }
 
 #[gpui::test]
@@ -352,7 +353,7 @@ fn filters_a_project_switch_clears_them_and_nothing_is_saved(cx: &mut TestAppCon
 #[gpui::test]
 fn filters_are_disabled_under_the_skeleton_and_slash_does_nothing(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::ProjectStatuses);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(ui.node("issues-type-all").disabled);
     assert!(ui.node("issues-filter-text").disabled);
@@ -511,7 +512,10 @@ fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut T
     ui.click("issues-show-done");
     assert_eq!(
         ui.node("issues-count-jql").label,
-        "project = CASE AND issuetype = \"Bug\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
+        format!(
+            "project = CASE AND statusCategory = Done AND updated >= -30d AND issuetype in (10100) ORDER BY priority DESC, updated DESC {}",
+            copy::JIRA_COUNT_APPROXIMATE
+        )
     );
     let after = counts(&ui);
     let search = Call::ALL
@@ -520,7 +524,7 @@ fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut T
         .unwrap();
     for (at, (was, now)) in before.iter().zip(&after).enumerate() {
         if at == search {
-            assert!(now > was, "the Show done read went missing");
+            assert_eq!(*now, was + 1, "the Show done read went missing");
         } else {
             assert_eq!(now, was, "{:?}", Call::ALL[at]);
         }

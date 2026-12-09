@@ -12,6 +12,7 @@ use j4m_core::snapshot::{BoardContent, BoardIntent, BoardView, CardView, ColumnV
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::strings;
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
@@ -271,6 +272,7 @@ fn content(
                 heading: copy::BOARD_FAILED,
                 line,
                 retry: retry(),
+                retry_name: strings::TRY_AGAIN,
             };
             let area = div().id("board-failure").flex().flex_col().items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()

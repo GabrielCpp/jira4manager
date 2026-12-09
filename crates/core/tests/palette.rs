@@ -150,6 +150,12 @@ fn view(harness: &CoreHarness) -> ViewKind {
     main_view(harness).view
 }
 
+fn calls_in_any_order(fake: &FakeJira) -> Vec<Call> {
+    let mut calls = sent_calls(fake);
+    calls.sort_by_key(|call| format!("{call:?}"));
+    calls
+}
+
 fn requests(fake: &FakeJira) -> usize {
     fake.requests().len()
 }
@@ -671,14 +677,14 @@ fn go_to_project_lists_the_sidebar_projects_narrows_them_and_switches_as_a_click
     fake.clear_requests();
     enter(&harness);
     harness.settle();
-    let by_palette = sent_calls(&fake);
+    let by_palette = calls_in_any_order(&fake);
 
     assert!(closed(&harness));
     let (other, click) = issues("CASE");
     other.clear_requests();
     select_project(&click, "OPS");
     click.settle();
-    assert_eq!(by_palette, sent_calls(&other));
+    assert_eq!(by_palette, calls_in_any_order(&other));
     assert_eq!(
         support::current_projects(&harness),
         support::current_projects(&click)

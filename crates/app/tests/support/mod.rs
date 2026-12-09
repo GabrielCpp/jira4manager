@@ -588,6 +588,16 @@ impl Ui<'_> {
             .read_entity(&self.shell, |shell, _| shell.rows().viewport_bounds())
     }
 
+    pub fn scroll_rows_to(&mut self, item: usize) {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.rows().scroll_to(gpui::ListOffset {
+                item_ix: item,
+                offset_in_item: gpui::px(0.),
+            });
+        });
+        self.redraw();
+    }
+
     pub fn scroll_epics_to(&mut self, item: usize) {
         self.cx.read_entity(&self.shell, |shell, _| {
             shell.epic_rows().scroll_to(gpui::ListOffset {
@@ -1299,7 +1309,7 @@ impl Ui<'_> {
 
     pub fn signed_in_to_a_failed_list(cx: &mut TestAppContext) -> Ui<'_> {
         let fake = FakeJira::mockup_world();
-        fake.refuse_next(Call::Search, 503);
+        fake.refuse_next(Call::ProjectStatuses, 503);
         let mut ui = Ui::signed_in_with(cx, &fake);
         assert!(ui.has("issues-error"));
         ui

@@ -4,7 +4,7 @@ use jira_api::{
 
 use super::create_epic::{listing, load_answered, load_of, rows, typed_epics};
 use super::{listed, main, pane, screen_holding, send};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg};
+use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, Msg};
 use crate::copy;
 use crate::snapshot::{Category, EpicRowView, Intent};
 use crate::state::issues::IssueList;
@@ -320,7 +320,7 @@ fn answer_done(model: &mut AppModel, cmds: &[Cmd], rows: Vec<IssueRow>) {
         })
         .unwrap();
     let mut list = IssueList::default();
-    list.append(IssuesPage { rows, next: None }, 0);
+    list.append_rows::<String>(rows, None, 0);
     model.update(Msg::DoneEpicsLoaded {
         epoch: model.epoch,
         project: "A".to_owned(),

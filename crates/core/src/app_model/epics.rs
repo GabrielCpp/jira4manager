@@ -239,7 +239,7 @@ impl AppModel {
         } else {
             Vec::new()
         };
-        self.insert_created(project, row);
+        self.insert_created(project, &row);
         cmds.extend(self.recount_epic(project, epic, placed || reread));
         cmds
     }

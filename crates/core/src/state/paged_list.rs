@@ -1,8 +1,10 @@
-use jira_api::{IssueRow, JiraError};
+use jira_api::{IssueRow, JiraError, Status, parse_jira_time};
 
 use crate::copy;
 use crate::jql::ListQuery;
-use crate::state::issues::IssueList;
+use std::collections::{HashMap, HashSet};
+
+use crate::state::issues::{IssueList, PriorityOrder};
 
 pub const RUN_PAGES: u32 = 10;
 
@@ -60,6 +62,30 @@ pub enum Ask {
 
 pub type PageAnswer = Result<(Vec<IssueRow>, Option<String>), JiraError>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Departure {
+    status_id: String,
+    at: Option<i64>,
+}
+
+impl Departure {
+    #[must_use]
+    pub fn new(status: &Status, at: Option<i64>) -> Self {
+        Self {
+            status_id: status.id.clone(),
+            at,
+        }
+    }
+
+    fn current(&self, row: &IssueRow) -> bool {
+        row.fields.status.id == self.status_id
+            || self
+                .at
+                .zip(parse_jira_time(&row.fields.updated))
+                .is_some_and(|(moved, changed)| changed > moved)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PagedList {
     pub query: ListQuery,
@@ -67,6 +93,9 @@ pub struct PagedList {
     pub rows: IssueList,
     pub phase: Phase,
     pub count: CountState,
+    local: HashSet<String>,
+    departed: HashMap<String, Departure>,
+    stamps: HashMap<String, i64>,
 }
 
 impl PagedList {
@@ -82,6 +111,9 @@ impl PagedList {
                 left: RUN_PAGES,
             },
             count: CountState::None,
+            local: HashSet::new(),
+            departed: HashMap::new(),
+            stamps: HashMap::new(),
         };
         let asks = vec![list.page(None)];
         (list, asks)
@@ -95,6 +127,9 @@ impl PagedList {
             rows: IssueList::default(),
             phase: Phase::Whole,
             count: CountState::None,
+            local: HashSet::new(),
+            departed: HashMap::new(),
+            stamps: HashMap::new(),
         }
     }
 
@@ -131,7 +166,24 @@ impl PagedList {
             }
         };
         for row in rows {
-            self.rows.keep(row);
+            if let Some(departure) = self.departed.get(&row.key) {
+                if !departure.current(&row) {
+                    continue;
+                }
+                self.departed.remove(&row.key);
+            }
+            if self.local.remove(&row.key) {
+                self.rows.remove(&row.key);
+                self.stamps.remove(&row.key);
+            }
+            let key = row.key.clone();
+            let stamp = parse_jira_time(&row.fields.updated);
+            if self.rows.keep(row) {
+                match stamp {
+                    Some(stamp) => self.stamps.insert(key, stamp),
+                    None => self.stamps.remove(&key),
+                };
+            }
         }
         let mut asks = Vec::new();
         if token.is_none()
@@ -158,6 +210,74 @@ impl PagedList {
             }
         };
         asks
+    }
+
+    pub fn take_local(&mut self, row: IssueRow, stamp: Option<i64>, order: &PriorityOrder) -> bool {
+        if matches!(self.phase, Phase::FailedEmpty { .. }) {
+            return false;
+        }
+        let key = row.key.clone();
+        self.returned(&key);
+        if !self.rows.place(row, order) {
+            return false;
+        }
+        match stamp {
+            Some(stamp) => self.stamps.insert(key.clone(), stamp),
+            None => self.stamps.remove(&key),
+        };
+        self.local.insert(key);
+        if let CountState::About(count) = self.count {
+            self.count = CountState::About(count + 1);
+        }
+        true
+    }
+
+    pub fn returned(&mut self, key: &str) {
+        self.departed.remove(key);
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &IssueRow> {
+        self.rows
+            .rows()
+            .iter()
+            .filter(|row| !self.local.contains(&row.key))
+    }
+
+    pub fn settle_local(&mut self, order: &PriorityOrder) {
+        let placed: Vec<String> = self
+            .rows
+            .rows()
+            .iter()
+            .filter(|row| self.local.contains(&row.key))
+            .map(|row| row.key.clone())
+            .collect();
+        let lifted: Vec<IssueRow> = placed
+            .iter()
+            .filter_map(|key| self.rows.remove(key))
+            .collect();
+        for row in lifted.into_iter().rev() {
+            self.rows.place(row, order);
+        }
+    }
+
+    pub fn drop_local(
+        &mut self,
+        key: &str,
+        departure: &Departure,
+    ) -> Option<(IssueRow, Option<i64>)> {
+        self.departed.insert(key.to_owned(), departure.clone());
+        self.local.remove(key);
+        let stamp = self.stamps.remove(key);
+        let row = self.rows.remove(key)?;
+        if let CountState::About(count) = self.count {
+            self.count = CountState::About(count.saturating_sub(1));
+        }
+        Some((row, stamp))
+    }
+
+    pub fn listed_stamped(&self) -> impl Iterator<Item = (&IssueRow, Option<i64>)> {
+        self.listed()
+            .map(|row| (row, self.stamps.get(&row.key).copied()))
     }
 
     pub fn on_count(&mut self, answer: Result<u64, JiraError>) {
@@ -315,7 +435,13 @@ mod tests {
     use crate::test_rows::{to_do_rows as rows, token_of};
 
     fn query() -> ListQuery {
-        ListQuery::todo("ACME", &["1".to_owned()], None, "")
+        ListQuery::of(
+            crate::state::groups::GroupKind::ToDo,
+            "ACME",
+            &["1".to_owned()],
+            None,
+            "",
+        )
     }
 
     fn page(from: usize, to: usize, next: Option<&str>) -> PageAnswer {
@@ -376,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_list_of_unknown_types_reads_its_shown_rows_and_never_asks_a_count() {
-        let unknown = ListQuery::todo("ACME", &[], None, "");
+        let unknown = ListQuery::of(crate::state::groups::GroupKind::ToDo, "ACME", &[], None, "");
         let (mut list, _) = PagedList::start(unknown, 7);
 
         let first = list.on_page(None, page(0, 100, Some("t1")));

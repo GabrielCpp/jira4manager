@@ -89,7 +89,7 @@ fn an_optional_or_defaulted_screen_sends_the_transition_and_shows_no_message() {
         pick_status(&harness, "CASE-3", DONE);
         harness.settle();
         assert_eq!(requests_of(&harness, Call::RunTransition).len(), 1);
-        assert_eq!(row_status(&harness, "CASE-3").0, "Done");
+        assert_eq!(pane_view(&harness).status, "Done");
         assert_eq!(message(&harness), None);
     }
 }

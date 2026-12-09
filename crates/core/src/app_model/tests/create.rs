@@ -1,11 +1,12 @@
 use jira_api::{Board, CreateField, Created, FieldError, IssueType, JiraError, TypeStatuses};
 use serde_json::json;
 
+use super::IssuesPage;
 use super::{
     Shown, answer, answered, detail, flow, groups, keys, kind, listed, main, model, page, pane_key,
-    request, retried_refresh, row, send, settled, shown,
+    retried_refresh, row, send, settled, shown,
 };
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
+use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{CreateView, FieldRow, Intent, Opens, Screen};
 use crate::test_rows::create_field;
@@ -755,10 +756,10 @@ fn the_key_closes_the_dialog_adds_the_row_once_without_a_search_and_toasts() {
 
     assert!(matches!(cmds.as_slice(), [Cmd::StartTimer { .. }]));
     assert!(main(&model).create.is_none());
-    assert_eq!(keys(&model), ["A-1", "A-2", "A-9"]);
+    assert_eq!(keys(&model), ["A-9", "A-1", "A-2"]);
     let group = &groups(&model)[0];
     assert_eq!(super::head_count(&group.head), 3);
-    let added = group.rows.last().unwrap();
+    let added = group.rows.first().unwrap();
     assert_eq!(added.summary, "Fix login");
     assert_eq!(added.issue_type.as_deref(), Some("Task"));
     assert_eq!(added.priority, None);
@@ -789,7 +790,7 @@ fn the_new_row_shows_the_summary_that_was_sent_not_the_text_edited_in_flight() {
     created(&mut model, generation, "A-9");
 
     let shown = groups(&model);
-    let added = shown[0].rows.last().unwrap();
+    let added = shown[0].rows.first().unwrap();
     assert_eq!(added.key, "A-9");
     assert_eq!(added.summary, "Fix login");
 }
@@ -837,7 +838,6 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
         1,
         IssuesPage {
             rows: vec![row("A-1", "In Progress")],
-            next: None,
         },
     );
     let generation = ready(&mut model);
@@ -866,7 +866,7 @@ fn a_collapsed_group_expands_and_a_missing_group_appears() {
     created(&mut model, generation, "A-9");
 
     assert!(groups(&model)[0].head.expanded);
-    assert_eq!(keys(&model), ["A-1", "A-9"]);
+    assert_eq!(keys(&model), ["A-9", "A-1"]);
 }
 
 #[test]
@@ -1227,12 +1227,5 @@ fn the_dialog_is_gone_after_a_sign_out() {
     send(&mut model, Intent::SignOut);
 
     assert!(!matches!(model.snapshot().screen, Screen::Main(_)));
-    let _ = (
-        request("t"),
-        row("A-1", "To Do"),
-        IssuesPage {
-            rows: Vec::new(),
-            next: None,
-        },
-    );
+    let _ = (row("A-1", "To Do"), IssuesPage { rows: Vec::new() });
 }

@@ -149,6 +149,7 @@ impl AppModel {
     ) -> u64 {
         let generation = self.next_generation();
         self.pane = Some(Pane {
+            read_asked: generation,
             editor: None,
             ended_content: std::collections::HashMap::new(),
             reread_content: std::collections::HashSet::new(),

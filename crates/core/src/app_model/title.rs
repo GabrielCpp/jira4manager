@@ -253,9 +253,6 @@ impl AppModel {
         for memory in self.memories.values_mut() {
             memory.set_saved(key, patch);
         }
-        if let Some(load) = self.issues.as_mut() {
-            load.state.set_saved(key, patch);
-        }
         if let Some(Pane {
             read: ReadState::Done(loaded),
             ..

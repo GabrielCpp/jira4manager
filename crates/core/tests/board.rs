@@ -22,7 +22,7 @@ use j4m_core::test_support::{
 use jira_api::JiraError;
 use jira_api::fake::scenarios::{add_issue, rich_card, set_boards};
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
-use support::create::{dialog, submit, type_summary};
+use support::create::{choose_create_type, dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
 use support::property::{choose, done, list_labels, open_field, search};
 use support::{
@@ -1447,12 +1447,7 @@ fn an_issue_created_from_board_adds_no_card_and_its_toast_opens_it_in_issues() {
     harness.send(Intent::OpenCreate);
     harness.settle_until(|_| dialog(&harness).can_create());
     assert_eq!(dialog(&harness).project_key, "OPS");
-    let task = dialog(&harness)
-        .types
-        .into_iter()
-        .find(|kind| kind.name == "Task")
-        .unwrap();
-    harness.send(Intent::ChooseCreateType { id: task.id });
+    choose_create_type(&harness, "Task");
     harness.settle_until(|_| dialog(&harness).can_create());
     type_summary(&harness, "Made from the board");
     fake.clear_requests();

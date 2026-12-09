@@ -504,10 +504,9 @@ fn an_epic_issue_has_no_epic_control_and_e_opens_nothing(cx: &mut TestAppContext
     let fake = FakeJira::mockup_world();
     let epic = created(&fake, "CASE", "Epic", "Checkout revamp", &json!({}));
     move_to_review(&fake, std::slice::from_ref(&epic));
-    fake.answer_next_search(&[&epic], Some(true), None);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.open_issue(&epic);
-    assert_eq!(ui.pane_key(), Some(epic));
+    let mut ui = Ui::signed_in_to_epics(cx, &fake);
+    ui.click(&format!("epic-{epic}"));
+    assert!(ui.label("epic-pane").ends_with(&epic));
     reveal_empty_fields(&mut ui);
     assert!(ui.has(&value_button("priority")));
     assert!(!ui.has("prop-parent"));

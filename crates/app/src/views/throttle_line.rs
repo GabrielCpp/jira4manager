@@ -2,16 +2,14 @@ use std::rc::Rc;
 
 use gpui::{App, IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{ListId, ThrottleView};
+use j4m_core::snapshot::ThrottleView;
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::send;
 use crate::widgets::{button, region};
 
 pub fn render(throttle: &ThrottleView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
-    let stop = Intent::StopThrottle {
-        list: ListId::IssuesToDo,
-    };
+    let stop = Intent::StopThrottle;
     h_flex()
         .gap_2()
         .items_center()

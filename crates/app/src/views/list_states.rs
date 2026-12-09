@@ -19,6 +19,7 @@ pub struct Failure<'a> {
     pub heading: &'a str,
     pub line: &'a str,
     pub retry: Intent,
+    pub retry_name: &'a str,
 }
 
 pub struct Area<'a> {
@@ -52,7 +53,7 @@ pub fn area(
         banner(
             &format!("{}-error", area.id),
             &format!("{}. {line}", area.heading),
-            retry_button(area.id, area.retry, handle),
+            retry_button(area.id, strings::TRY_AGAIN, area.retry, handle),
             cx,
         )
     });
@@ -77,6 +78,7 @@ pub fn failure(
         heading,
         line,
         retry,
+        retry_name,
     } = failure;
     let alert = region(
         &format!("{prefix}-error"),
@@ -97,11 +99,19 @@ pub fn failure(
         note(&format!("{prefix}-error-line"), Role::Paragraph, line)
             .text_color(cx.theme().muted_foreground),
     );
-    list.child(alert).child(retry_button(prefix, retry, handle))
+    list.child(alert)
+        .child(retry_button(prefix, retry_name, retry, handle))
 }
 
-pub fn retry_button(prefix: &str, retry: Intent, handle: &Rc<CoreHandle>) -> impl IntoElement {
-    button(&format!("{prefix}-retry"), strings::TRY_AGAIN).on_click(send(handle, retry))
+pub fn retry_button(
+    prefix: &str,
+    name: &str,
+    retry: Intent,
+    handle: &Rc<CoreHandle>,
+) -> impl IntoElement {
+    button(&format!("{prefix}-retry"), name)
+        .text(strings::TRY_AGAIN)
+        .on_click(send(handle, retry))
 }
 
 pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Stateful<Div> {

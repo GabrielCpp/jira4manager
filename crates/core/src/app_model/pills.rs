@@ -11,7 +11,7 @@ use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
 use crate::state::filters::{Filters, contains_needle, needle_of};
 use crate::state::highlight;
 use crate::state::issues::ProjectMemory;
-use crate::state::todo::TodoGroup;
+use crate::state::issues_group::IssuesGroup;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 
 type PillSource<'a> = (Vec<Cow<'a, IssueRow>>, Cow<'a, HashMap<String, String>>);
@@ -334,7 +334,7 @@ impl AppModel {
     pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
         let rows = self.pill_rows(memory);
         let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        let counted = memory.todo.as_ref().is_none_or(TodoGroup::on_screen);
+        let counted = memory.groups.iter().all(IssuesGroup::on_screen);
         pills_over(&rows, &memory.epics, &self.filters, counted)
     }
 
@@ -437,17 +437,9 @@ impl AppModel {
                 let Some((_, memory)) = self.shown_memory() else {
                     return Vec::new();
                 };
-                let placed = |row| self.with_shown_parent(row);
-                let held: Vec<Cow<'_, IssueRow>> = memory
-                    .open
-                    .rows()
-                    .iter()
-                    .chain(memory.done.rows())
-                    .map(placed)
-                    .collect();
-                let mut found = read(&mut held.iter().map(Cow::as_ref));
-                found.extend(read(&mut self.pill_rows(memory).iter().map(Cow::as_ref)));
-                found.into_iter().collect()
+                read(&mut self.pill_rows(memory).iter().map(Cow::as_ref))
+                    .into_iter()
+                    .collect()
             }
             FilterScope::Board => self.loaded_rows().map_or_else(Vec::new, |rows| {
                 read(&mut rows.iter().map(Cow::as_ref))

@@ -2,8 +2,8 @@ use jira_api::{IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::json;
 
 use super::{
-    answered, detail, done_cmd, done_rows, later, page, paged, pane, request, screen_holding,
-    select_issue, send, server_error, settled, toggle,
+    answered_cut, detail, done_rows, later_page, page, pane, screen_holding, select_issue, send,
+    server_error, settled, toggle_done,
 };
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
@@ -361,10 +361,16 @@ fn refresh(model: &mut AppModel, title: &str, ask_after: impl FnOnce(&mut AppMod
         },
     );
     let generation = model.issues.as_ref().unwrap().generation;
+    let cmds = model.update(Msg::IssuesOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation,
+        result: Ok(super::opened()),
+    });
     ask_after(model);
     let mut rows = page(&["A-1", "A-2"]);
     rows.rows[0].fields.summary = title.to_owned();
-    super::answer(model, "A", generation, rows);
+    super::echo_groups(model, cmds, &rows.rows);
 }
 
 #[test]
@@ -393,12 +399,12 @@ fn a_later_page_asked_before_the_end_keeps_the_confirmed_title_and_time() {
         },
     );
     let generation = model.issues.as_ref().unwrap().generation;
-    answered(&mut model, "A", generation, paged(&["A-2"], "t2"));
+    let pending = answered_cut(&mut model, "A", generation, page(&["A-2"]), "t2");
     confirm(&mut model, "A-1", "Kept");
 
     let mut second = page(&["A-1"]);
     second.rows[0].fields.summary = "Older".to_owned();
-    later(&mut model, "A", generation, &request("t2"), second);
+    later_page(&mut model, &pending, second);
 
     assert_eq!(row(&model, "A-1").summary, "Kept");
     assert_eq!(row(&model, "A-1").age, "now");
@@ -407,8 +413,7 @@ fn a_later_page_asked_before_the_end_keeps_the_confirmed_title_and_time() {
 #[test]
 fn a_confirmed_save_of_a_done_issue_retitles_its_done_row() {
     let mut model = ready();
-    let (generation, done_page) = done_cmd(&toggle(&mut model));
-    later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
+    toggle_done(&mut model, done_rows(&["A-9"]));
     open(&mut model, "A-9", "Summary of A-9");
     save(&mut model, "A-9", NEW);
 

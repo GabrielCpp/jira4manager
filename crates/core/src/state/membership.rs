@@ -117,7 +117,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app_model::IssuesPage;
     use crate::test_rows::{parent_ref, row_under};
 
     fn moving(to: Option<&str>, former: &str, key: &str) -> HashMap<String, ParentMove> {
@@ -136,7 +135,7 @@ mod tests {
 
     fn listed(rows: Vec<IssueRow>) -> IssueList {
         let mut list = IssueList::default();
-        let _ = list.append(IssuesPage { rows, next: None }, 0);
+        let _ = list.append_rows::<String>(rows, None, 0);
         list
     }
 

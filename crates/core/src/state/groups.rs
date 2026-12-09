@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Status, TypeStatuses};
 
+use crate::copy;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     InProgress,
@@ -43,6 +45,73 @@ impl Category {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GroupKind {
+    InProgress,
+    ToDo,
+    Done,
+}
+
+impl GroupKind {
+    pub const ALL: [Self; 3] = [Self::InProgress, Self::ToDo, Self::Done];
+
+    #[must_use]
+    pub fn category(self) -> Category {
+        match self {
+            Self::InProgress => Category::InProgress,
+            Self::ToDo => Category::ToDo,
+            Self::Done => Category::Done,
+        }
+    }
+
+    #[must_use]
+    pub fn of(category: Category) -> Option<Self> {
+        match category {
+            Category::InProgress => Some(Self::InProgress),
+            Category::ToDo => Some(Self::ToDo),
+            Category::Done => Some(Self::Done),
+            Category::Unknown => None,
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InProgress => copy::IN_PROGRESS_GROUP,
+            Self::ToDo => copy::TODO_GROUP,
+            Self::Done => copy::DONE_GROUP,
+        }
+    }
+
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::InProgress => "progress",
+            Self::ToDo => "todo",
+            Self::Done => "done",
+        }
+    }
+
+    #[must_use]
+    pub fn id(self) -> String {
+        group_id(self.category(), self.name())
+    }
+
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Self::InProgress => 0,
+            Self::ToDo => 1,
+            Self::Done => 2,
+        }
+    }
+}
+
+#[must_use]
+pub fn id_rank(id: &str) -> u64 {
+    id.parse().unwrap_or(u64::MAX)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusBook {
     by_type: HashMap<(String, String), Category>,
@@ -72,6 +141,14 @@ impl StatusBook {
     #[must_use]
     pub fn name_of(&self, status_id: &str) -> Option<&str> {
         self.names.get(status_id).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn category_of_status(&self, type_id: &str, status: &Status) -> Category {
+        match Category::of(status) {
+            Category::Unknown => self.category(type_id, &status.name),
+            known => known,
+        }
     }
 
     #[must_use]
@@ -180,39 +257,11 @@ pub fn group_id(category: Category, name: &str) -> String {
     format!("group-{}-{slug}", category.slug())
 }
 
-pub fn group<'a>(
-    open: impl IntoIterator<Item = &'a IssueRow>,
-    done: impl IntoIterator<Item = &'a IssueRow>,
-    book: &StatusBook,
-    unranked: impl Fn(&str) -> bool,
-) -> Vec<Group<'a>> {
-    let rows = open_then_done(open, done).map(|(row, from_done)| {
-        let category = if from_done {
-            Category::Done
-        } else {
-            let type_id = row
-                .fields
-                .issuetype
-                .as_ref()
-                .map_or("", |issue_type| issue_type.id.as_str());
-            book.category(type_id, &row.fields.status.name)
-        };
-        (row, category)
-    });
-    let mut groups = group_rows(rows);
-    for group in &mut groups {
-        group.rows.sort_by_key(|row| unranked(&row.key));
-    }
-    groups
-}
-
 #[cfg(test)]
 mod tests {
-    use jira_api::{IssueType, Priority, Status, StatusCategory};
+    use jira_api::{Status, StatusCategory};
 
     use super::*;
-    use crate::app_model::IssuesPage;
-    use crate::state::issues::IssueList;
     use crate::test_rows::row_with;
 
     fn listed(name: &str, category: Option<&str>) -> Status {
@@ -234,101 +283,8 @@ mod tests {
         }
     }
 
-    fn typed(mut row: IssueRow, type_id: &str) -> IssueRow {
-        row.fields.issuetype = Some(IssueType {
-            id: type_id.to_string(),
-            name: format!("type {type_id}"),
-            hierarchy_level: None,
-            subtask: false,
-        });
-        row
-    }
-
-    fn prioritised(mut row: IssueRow, name: Option<&str>) -> IssueRow {
-        row.fields.priority = name.map(|name| Priority {
-            id: name.to_string(),
-            name: name.to_string(),
-        });
-        row
-    }
-
     fn names(groups: &[Group<'_>]) -> Vec<String> {
         groups.iter().map(|group| group.name.clone()).collect()
-    }
-
-    #[test]
-    fn one_status_name_across_types_forms_one_group() {
-        let book = StatusBook::new(&[
-            flow(
-                "1",
-                vec![
-                    listed("In Progress", Some("indeterminate")),
-                    listed("Waiting", Some("indeterminate")),
-                ],
-            ),
-            flow("2", vec![listed("In Progress", Some("indeterminate"))]),
-        ]);
-        let rows = vec![
-            typed(row_with("A-1", "bug", "In Progress"), "1"),
-            typed(row_with("A-2", "task", "In Progress"), "2"),
-        ];
-        let groups = group(&rows, &[], &book, |_| false);
-        assert_eq!(names(&groups), vec!["In Progress"]);
-        assert_eq!(groups[0].rows.len(), 2);
-        assert_eq!(groups[0].id, "group-in-progress-in-progress");
-    }
-
-    #[test]
-    fn the_icon_follows_the_category_and_not_the_name() {
-        let book = StatusBook::new(&[flow("1", vec![listed("Done", Some("indeterminate"))])]);
-        let rows = vec![
-            typed(row_with("A-1", "one", "Done"), "1"),
-            typed(row_with("A-2", "two", "To Do"), "1"),
-        ];
-        let groups = group(&rows, &[], &book, |_| false);
-        assert_eq!(groups[0].name, "Done");
-        assert_eq!(groups[0].category, Category::InProgress);
-        assert_eq!(groups[0].id, "group-in-progress-done");
-        assert_eq!(groups[1].category, Category::Unknown);
-    }
-
-    #[test]
-    fn groups_order_by_category_then_name_ignoring_case() {
-        let book = StatusBook::new(&[flow(
-            "1",
-            vec![
-                listed("review", Some("indeterminate")),
-                listed("In Progress", Some("indeterminate")),
-                listed("To Do", Some("new")),
-                listed("backlog", Some("new")),
-                listed("Done", Some("done")),
-            ],
-        )]);
-        let rows: Vec<IssueRow> = [
-            "Done",
-            "Blocked",
-            "To Do",
-            "backlog",
-            "review",
-            "In Progress",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(at, status)| typed(row_with(&format!("A-{at}"), "s", status), "1"))
-        .collect();
-        let groups = group(&rows, &[], &book, |_| false);
-        assert_eq!(
-            names(&groups),
-            vec![
-                "In Progress",
-                "review",
-                "backlog",
-                "To Do",
-                "Blocked",
-                "Done"
-            ]
-        );
-        assert_eq!(groups[4].category, Category::Unknown);
     }
 
     #[test]
@@ -359,51 +315,57 @@ mod tests {
     }
 
     #[test]
+    fn a_status_reads_its_own_category_first_then_the_book_of_its_type() {
+        let book = StatusBook::new(&[flow("1", vec![listed("Review", Some("indeterminate"))])]);
+
+        assert_eq!(
+            book.category_of_status("1", &listed("Review", Some("done"))),
+            Category::Done
+        );
+        assert_eq!(
+            book.category_of_status("1", &listed("Review", None)),
+            Category::InProgress
+        );
+        assert_eq!(
+            book.category_of_status("1", &listed("Nowhere", None)),
+            Category::Unknown
+        );
+    }
+
+    #[test]
     fn a_status_with_no_category_is_unknown() {
         let book = StatusBook::new(&[flow("1", vec![listed("Open", None)])]);
         assert_eq!(book.category("1", "Open"), Category::Unknown);
     }
 
     #[test]
-    fn jiras_order_is_kept_and_a_row_with_no_priority_goes_last() {
-        let book = StatusBook::default();
-        let rows = vec![
-            prioritised(row_with("A-1", "high", "To Do"), Some("High")),
-            prioritised(row_with("A-2", "low", "To Do"), Some("Low")),
-            prioritised(row_with("A-3", "none", "To Do"), None),
-            prioritised(row_with("A-4", "low again", "To Do"), Some("Low")),
-        ];
-        let mut list = IssueList::default();
-        list.append(IssuesPage { rows, next: None }, 0);
-        let groups = group(list.rows(), &[], &book, |key| list.listed_unranked(key));
-        let keys: Vec<&str> = groups[0].rows.iter().map(|row| row.key.as_str()).collect();
-        assert_eq!(keys, vec!["A-1", "A-2", "A-4", "A-3"]);
+    fn each_kind_names_its_category_slug_and_header_id_in_screen_order() {
+        let read: Vec<_> = GroupKind::ALL
+            .iter()
+            .map(|kind| (kind.category(), kind.slug(), kind.id(), kind.index()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    Category::InProgress,
+                    "progress",
+                    "group-in-progress-in-progress".to_string(),
+                    0
+                ),
+                (Category::ToDo, "todo", "group-to-do-to-do".to_string(), 1),
+                (Category::Done, "done", "group-done-done".to_string(), 2),
+            ]
+        );
+        assert_eq!(GroupKind::of(Category::Unknown), None);
+        assert_eq!(GroupKind::of(Category::Done), Some(GroupKind::Done));
     }
 
     #[test]
-    fn done_rows_form_their_own_groups_after_the_open_ones() {
-        let book = StatusBook::new(&[flow(
-            "1",
-            vec![listed("To Do", Some("new")), listed("Done", Some("done"))],
-        )]);
-        let open = vec![typed(row_with("A-1", "open", "To Do"), "1")];
-        let done = vec![
-            typed(row_with("A-2", "finished", "Done"), "1"),
-            typed(row_with("A-3", "dropped", "Won't do"), "1"),
-        ];
-        let groups = group(&open, &done, &book, |_| false);
-        assert_eq!(names(&groups), vec!["To Do", "Done", "Won't do"]);
-        assert_eq!(groups[2].category, Category::Done);
-        assert_eq!(groups[2].id, "group-done-won-t-do");
-    }
-
-    #[test]
-    fn an_open_row_wins_over_a_done_row_with_the_same_key() {
-        let book = StatusBook::default();
-        let open = vec![row_with("A-1", "open", "To Do")];
-        let done = vec![row_with("A-1", "open", "Done")];
-        let groups = group(&open, &done, &book, |_| false);
-        assert_eq!(names(&groups), vec!["To Do"]);
+    fn an_id_ranks_by_its_number_and_a_word_ranks_last() {
+        assert!(id_rank("1") < id_rank("3"));
+        assert!(id_rank("3") < id_rank("10"));
+        assert_eq!(id_rank("High"), u64::MAX);
     }
 
     #[test]

@@ -1,18 +1,20 @@
-use jira_api::{IssueQuery, IssueRow, ListScope};
+use jira_api::IssueRow;
 
 use crate::state::filters::{is_standard, matches_text, needle_of};
+use crate::state::groups::GroupKind;
 use crate::state::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const BOARD_ORDER: &str = "ORDER BY Rank ASC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
+const IN_PROGRESS: &str = "statusCategory = \"In Progress\"";
 const TODO: &str = "statusCategory = \"To Do\"";
-const NOT_TODO: &str = "statusCategory != \"To Do\"";
 const DONE_RECENT: &str = "statusCategory = Done AND updated >= -30d";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListQuery {
+    pub kind: GroupKind,
     pub project: String,
     pub type_ids: Vec<String>,
     pub text: Option<String>,
@@ -20,7 +22,8 @@ pub struct ListQuery {
 
 impl ListQuery {
     #[must_use]
-    pub fn todo(
+    pub fn of(
+        kind: GroupKind,
         project: &str,
         scope_type_ids: &[String],
         chosen_type: Option<&str>,
@@ -32,6 +35,7 @@ impl ListQuery {
         };
         let trimmed = text.trim();
         Self {
+            kind,
             project: project.to_owned(),
             type_ids,
             text: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
@@ -45,7 +49,12 @@ impl ListQuery {
 
     #[must_use]
     pub fn count_jql(&self) -> String {
-        let mut clauses = vec![format!("project = {}", self.project), TODO.to_owned()];
+        let category = match self.kind {
+            GroupKind::InProgress => IN_PROGRESS,
+            GroupKind::ToDo => TODO,
+            GroupKind::Done => DONE_RECENT,
+        };
+        let mut clauses = vec![format!("project = {}", self.project), category.to_owned()];
         if !self.type_ids.is_empty() {
             clauses.push(format!("issuetype in ({})", self.type_ids.join(", ")));
         }
@@ -81,22 +90,6 @@ impl ListQuery {
                 needle_of(self.text.as_deref().unwrap_or_default()).as_deref(),
             )
     }
-}
-
-#[must_use]
-pub fn issues_search(project: &str, type_ids: &[String], scope: ListScope) -> IssueQuery {
-    let mut clauses = vec![format!("project = {project}")];
-    if !type_ids.is_empty() {
-        clauses.push(format!("issuetype in ({})", type_ids.join(", ")));
-    }
-    if scope == ListScope::DoneRecent {
-        clauses.push(DONE_RECENT.to_owned());
-    } else {
-        clauses.push(DONE_OFF.to_owned());
-        clauses.push(NOT_TODO.to_owned());
-    }
-    let jql = format!("{} {ORDER}", clauses.join(" AND "));
-    IssueQuery::rendered(project, type_ids, scope, jql)
 }
 
 #[must_use]
@@ -477,7 +470,13 @@ mod tests {
 
     #[test]
     fn a_todo_list_query_takes_the_chosen_type_and_the_trimmed_text() {
-        let query = ListQuery::todo("CASE", &scope(), Some("10001"), "  export timeout ");
+        let query = ListQuery::of(
+            GroupKind::ToDo,
+            "CASE",
+            &scope(),
+            Some("10001"),
+            "  export timeout ",
+        );
 
         assert_eq!(
             query.jql(),
@@ -487,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_todo_list_query_without_a_chosen_type_lists_every_scope_type() {
-        let query = ListQuery::todo("CASE", &scope(), None, "");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "");
 
         assert_eq!(query.type_ids, scope());
         assert_eq!(
@@ -498,7 +497,7 @@ mod tests {
 
     #[test]
     fn blank_text_writes_no_text_clause() {
-        let query = ListQuery::todo("CASE", &scope(), None, "  \t ");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "  \t ");
 
         assert_eq!(query.text, None);
         assert!(!query.jql().contains("text ~"));
@@ -506,46 +505,44 @@ mod tests {
 
     #[test]
     fn a_list_query_with_no_type_ids_leaves_the_type_clause_out_and_counts_nothing() {
-        let query = ListQuery::todo("CASE", &[], None, "");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &[], None, "");
 
         assert_eq!(
             query.jql(),
             "project = CASE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC"
         );
         assert!(!query.counts());
-        assert!(ListQuery::todo("CASE", &scope(), None, "").counts());
+        assert!(ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "").counts());
     }
 
     #[test]
-    fn the_open_search_asks_for_the_standard_issues_neither_done_nor_to_do_by_priority_then_change()
-    {
-        assert_eq!(
-            issues_search("CASE", &scope(), ListScope::Open).jql(),
-            "project = CASE AND issuetype in (10001, 10002) AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC"
-        );
-        assert_eq!(
-            issues_search("CASE", &[], ListScope::Open).jql(),
-            "project = CASE AND statusCategory != Done AND statusCategory != \"To Do\" ORDER BY priority DESC, updated DESC"
-        );
-    }
-
-    #[test]
-    fn the_done_search_is_the_open_one_over_the_last_thirty_days_of_done() {
-        let done = issues_search("CASE", &scope(), ListScope::DoneRecent);
+    fn each_group_searches_its_category_the_done_one_over_the_last_thirty_days() {
+        let jql = |kind| ListQuery::of(kind, "CASE", &scope(), None, "export").jql();
+        let count = |kind| ListQuery::of(kind, "CASE", &[], None, "").count_jql();
 
         assert_eq!(
-            done.jql(),
-            "project = CASE AND issuetype in (10001, 10002) AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC"
+            jql(GroupKind::InProgress),
+            "project = CASE AND statusCategory = \"In Progress\" AND issuetype in (10001, 10002) AND text ~ \"export\" ORDER BY priority DESC, updated DESC"
         );
-        assert_eq!(done.scope, jira_api::Scope::DoneRecent);
-        assert_eq!(done.type_ids, scope());
+        assert_eq!(
+            jql(GroupKind::Done),
+            "project = CASE AND statusCategory = Done AND updated >= -30d AND issuetype in (10001, 10002) AND text ~ \"export\" ORDER BY priority DESC, updated DESC"
+        );
+        assert_eq!(
+            count(GroupKind::InProgress),
+            "project = CASE AND statusCategory = \"In Progress\""
+        );
+        assert_eq!(
+            count(GroupKind::Done),
+            "project = CASE AND statusCategory = Done AND updated >= -30d"
+        );
     }
 
     #[test]
     fn a_list_query_admits_a_row_of_its_types_whose_key_or_summary_holds_its_text() {
-        let typed = ListQuery::todo("CASE", &["1".to_owned()], None, "Export");
-        let other_type = ListQuery::todo("CASE", &["2".to_owned()], None, "");
-        let standard = ListQuery::todo("CASE", &[], None, "");
+        let typed = ListQuery::of(GroupKind::ToDo, "CASE", &["1".to_owned()], None, "Export");
+        let other_type = ListQuery::of(GroupKind::ToDo, "CASE", &["2".to_owned()], None, "");
+        let standard = ListQuery::of(GroupKind::ToDo, "CASE", &[], None, "");
         let row = crate::test_rows::row_with("CASE-7", "export timeout", "To Do");
         let mut sub_task = row.clone();
         if let Some(kind) = sub_task.fields.issuetype.as_mut() {
@@ -553,7 +550,10 @@ mod tests {
         }
 
         assert!(typed.admits(&row));
-        assert!(!ListQuery::todo("CASE", &["1".to_owned()], None, "gateway").admits(&row));
+        assert!(
+            !ListQuery::of(GroupKind::ToDo, "CASE", &["1".to_owned()], None, "gateway")
+                .admits(&row)
+        );
         assert!(!other_type.admits(&row));
         assert!(standard.admits(&row));
         assert!(!standard.admits(&sub_task));
@@ -561,7 +561,13 @@ mod tests {
 
     #[test]
     fn a_quote_in_the_list_text_is_escaped() {
-        let query = ListQuery::todo("CASE", &scope(), None, "export \"timeout\"");
+        let query = ListQuery::of(
+            GroupKind::ToDo,
+            "CASE",
+            &scope(),
+            None,
+            "export \"timeout\"",
+        );
 
         assert!(
             query.jql().contains("text ~ \"export \\\"timeout\\\"\""),
@@ -572,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_backslash_in_the_list_text_is_written_twice_before_quotes_are_escaped() {
-        let query = ListQuery::todo("CASE", &scope(), None, "a\\\"b");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "a\\\"b");
 
         assert!(
             query.jql().contains("text ~ \"a\\\\\\\"b\""),
@@ -583,7 +589,7 @@ mod tests {
 
     #[test]
     fn a_key_looking_text_goes_as_a_text_clause_alone() {
-        let query = ListQuery::todo("CASE", &scope(), None, "CASE-812");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "CASE-812");
 
         assert_eq!(
             query.count_jql(),
@@ -593,7 +599,7 @@ mod tests {
 
     #[test]
     fn the_count_query_is_the_list_query_without_its_order() {
-        let query = ListQuery::todo("CASE", &scope(), Some("10002"), "x");
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), Some("10002"), "x");
 
         assert!(!query.count_jql().contains("ORDER BY"));
         assert_eq!(
@@ -604,8 +610,15 @@ mod tests {
 
     #[test]
     fn a_list_query_is_unfiltered_only_with_no_text_and_every_scope_type() {
-        assert!(ListQuery::todo("CASE", &scope(), None, " ").is_unfiltered(&scope()));
-        assert!(!ListQuery::todo("CASE", &scope(), None, "x").is_unfiltered(&scope()));
-        assert!(!ListQuery::todo("CASE", &scope(), Some("10001"), "").is_unfiltered(&scope()));
+        assert!(
+            ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, " ").is_unfiltered(&scope())
+        );
+        assert!(
+            !ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "x").is_unfiltered(&scope())
+        );
+        assert!(
+            !ListQuery::of(GroupKind::ToDo, "CASE", &scope(), Some("10001"), "")
+                .is_unfiltered(&scope())
+        );
     }
 }

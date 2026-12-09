@@ -1,19 +1,20 @@
 use std::collections::HashMap;
 
 use jira_api::{
-    FieldError, IssueDetail, IssueRow, IssueStatus, IssueType, JiraError, ListScope, LoopbackHttp,
-    ParentRef, Project, Scope, ScreenField, Site, Status, StatusCategory, StatusFields, Token,
-    Transition, TypeStatuses,
+    FieldError, IssueDetail, IssueRow, IssueStatus, IssueType, JiraError, LoopbackHttp, ParentRef,
+    Project, ScreenField, Site, Status, StatusCategory, StatusFields, Token, Transition,
+    TypeStatuses,
 };
 
-use super::{AppModel, Cmd, DeleteReason, IssuesPage, Msg, Opened, PageRequest};
+use super::{AppModel, Cmd, DeleteReason, Msg, Opened};
 use crate::copy;
 use crate::jql::ListQuery;
-use crate::snapshot::ViewKind;
 use crate::snapshot::{
     GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, PaneView,
     ProjectsView, Screen, ToolbarView,
 };
+use crate::snapshot::{ListId, ViewKind};
+use crate::state::groups::{Category, GroupKind};
 use crate::test_rows::{row_with, status};
 
 fn head_count(head: &crate::snapshot::GroupHead) -> usize {
@@ -37,6 +38,7 @@ mod create_values;
 mod epic_edit;
 mod filters;
 mod go_to_issue;
+mod issues_groups;
 mod kanban_backlog;
 mod members;
 mod pills;
@@ -47,44 +49,24 @@ mod scrum_board;
 mod sprint_move;
 mod switch_board;
 mod title;
-mod todo;
 
 fn row(key: &str, status_name: &str) -> IssueRow {
     row_with(key, &format!("Summary of {key}"), status_name)
 }
 
+pub(super) struct IssuesPage {
+    pub rows: Vec<IssueRow>,
+}
+
 fn page(keys: &[&str]) -> IssuesPage {
     IssuesPage {
         rows: keys.iter().map(|key| row(key, "In Progress")).collect(),
-        next: None,
     }
 }
 
 fn done_rows(keys: &[&str]) -> IssuesPage {
     IssuesPage {
         rows: keys.iter().map(|key| row(key, "Done")).collect(),
-        next: None,
-    }
-}
-
-fn request(token: &str) -> PageRequest {
-    PageRequest {
-        query: crate::jql::issues_search("A", &["1".to_string()], ListScope::Open),
-        token: Some(token.to_string()),
-    }
-}
-
-fn done_request(token: Option<&str>) -> PageRequest {
-    PageRequest {
-        query: crate::jql::issues_search("A", &["1".to_string()], ListScope::DoneRecent),
-        token: token.map(str::to_string),
-    }
-}
-
-fn paged(keys: &[&str], next: &str) -> IssuesPage {
-    IssuesPage {
-        next: Some(request(next)),
-        ..page(keys)
     }
 }
 
@@ -130,19 +112,38 @@ fn server_error() -> JiraError {
     JiraError::status(503, vec!["Down for maintenance.".to_owned()])
 }
 
-fn opened(page: IssuesPage) -> Opened {
+fn opened() -> Opened {
     Opened {
         statuses: flow(),
         types: Some(vec![kind("1", "Task")]),
         epics: HashMap::new(),
         epic_types: Some(Vec::new()),
-        page,
     }
 }
 
 fn answered(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) -> Vec<Cmd> {
-    let rows = page.rows.clone();
-    answered_listing(model, project, generation, page, &rows)
+    answered_listing(model, project, generation, page, &[])
+}
+
+fn issues_opened(model: &mut AppModel, project: &str, generation: u64) -> Vec<Cmd> {
+    model.update(Msg::IssuesOpened {
+        epoch: model.epoch,
+        project: project.to_string(),
+        generation,
+        result: Ok(opened()),
+    })
+}
+
+pub(super) fn done_page(cmds: &[Cmd]) -> Option<(&ListQuery, Option<&str>)> {
+    cmds.iter().find_map(|cmd| match cmd {
+        Cmd::ListPage {
+            list: ListId::Issues(GroupKind::Done),
+            query,
+            token,
+            ..
+        } => Some((query, token.as_deref())),
+        _ => None,
+    })
 }
 
 fn answered_listing(
@@ -150,30 +151,37 @@ fn answered_listing(
     project: &str,
     generation: u64,
     page: IssuesPage,
-    to_do: &[IssueRow],
+    more: &[IssueRow],
 ) -> Vec<Cmd> {
-    let cmds = model.update(Msg::IssuesOpened {
-        epoch: model.epoch,
-        project: project.to_string(),
-        generation,
-        result: Ok(opened(page)),
-    });
-    echo_todo(model, cmds, to_do)
+    let cmds = issues_opened(model, project, generation);
+    let mut rows = page.rows;
+    rows.extend(more.iter().cloned());
+    echo_groups(model, cmds, &rows)
 }
 
 fn to_do_page(keys: &[&str]) -> IssuesPage {
     IssuesPage {
         rows: keys.iter().map(|key| row(key, "To Do")).collect(),
-        next: None,
+    }
+}
+
+fn jira_category(model: &AppModel, project: &str, row: &IssueRow) -> Category {
+    match Category::of(&row.fields.status) {
+        Category::Unknown => model
+            .memories
+            .get(project)
+            .map_or(Category::Unknown, |memory| memory.category_of(row)),
+        known => known,
     }
 }
 
 fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow) -> bool {
-    let memory = model.memories.get(project);
-    let to_do = memory.is_some_and(|memory| super::todo::todo_category(memory, row));
-    let scoped = memory
-        .and_then(|memory| memory.todo.as_ref())
-        .is_some_and(|todo| todo.scope == query.type_ids);
+    let in_kind = jira_category(model, project, row) == query.kind.category();
+    let scoped = model
+        .memories
+        .get(project)
+        .and_then(|memory| memory.groups.get(query.kind))
+        .is_some_and(|group| group.scope == query.type_ids);
     let type_id = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
     let typed = scoped
         || query.type_ids.is_empty()
@@ -184,10 +192,10 @@ fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow
             .split_whitespace()
             .all(|word| summary.contains(word))
     });
-    to_do && typed && worded
+    in_kind && typed && worded
 }
 
-fn echo_todo(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<Cmd> {
+fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<Cmd> {
     let mut rest = Vec::new();
     for cmd in cmds {
         let Cmd::ListPage {
@@ -218,7 +226,7 @@ fn echo_todo(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<Cmd
             token,
             result: Ok((found, None)),
         });
-        rest.extend(echo_todo(model, more, rows));
+        rest.extend(echo_groups(model, more, rows));
     }
     rest
 }
@@ -227,36 +235,63 @@ fn answer(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage
     answered(model, project, generation, page);
 }
 
-fn later(
+fn land_page(
     model: &mut AppModel,
-    project: &str,
-    generation: u64,
-    request: &PageRequest,
-    page: IssuesPage,
+    cmds: &[Cmd],
+    kind: GroupKind,
+    result: Result<(Vec<IssueRow>, Option<String>), JiraError>,
 ) -> Vec<Cmd> {
-    model.update(Msg::PageLoaded {
-        epoch: model.epoch,
-        project: project.to_string(),
+    let Some(Cmd::ListPage {
+        epoch,
+        project,
+        list,
         generation,
-        request: request.clone(),
-        result: Ok(page),
+        asked,
+        token,
+        ..
+    }) = cmds
+        .iter()
+        .find(|cmd| matches!(cmd, Cmd::ListPage { list, .. } if *list == ListId::Issues(kind)))
+    else {
+        panic!("expected a page read of {kind:?}");
+    };
+    model.update(Msg::ListPage {
+        epoch: *epoch,
+        project: project.clone(),
+        list: *list,
+        generation: *generation,
+        asked: *asked,
+        token: token.clone(),
+        result,
     })
 }
 
-fn later_refused(
+fn group_page_failed(model: &mut AppModel, cmds: &[Cmd], kind: GroupKind, code: u16) -> Vec<Cmd> {
+    land_page(model, cmds, kind, Err(JiraError::status(code, Vec::new())))
+}
+
+fn answered_cut(
     model: &mut AppModel,
     project: &str,
     generation: u64,
-    request: &PageRequest,
-    code: u16,
+    page: IssuesPage,
+    next: &str,
 ) -> Vec<Cmd> {
-    model.update(Msg::PageLoaded {
-        epoch: model.epoch,
-        project: project.to_string(),
-        generation,
-        request: request.clone(),
-        result: Err(JiraError::status(code, Vec::new())),
-    })
+    let cmds = issues_opened(model, project, generation);
+    let is_progress = |cmd: &Cmd| matches!(cmd, Cmd::ListPage { list, .. } if *list == ListId::Issues(GroupKind::InProgress));
+    let (progress, others): (Vec<Cmd>, Vec<Cmd>) = cmds.into_iter().partition(is_progress);
+    let mut pending = land_page(
+        model,
+        &progress,
+        GroupKind::InProgress,
+        Ok((page.rows, Some(next.to_owned()))),
+    );
+    pending.extend(echo_groups(model, others, &[]));
+    pending
+}
+
+fn later_page(model: &mut AppModel, pending: &[Cmd], page: IssuesPage) -> Vec<Cmd> {
+    land_page(model, pending, GroupKind::InProgress, Ok((page.rows, None)))
 }
 
 fn project(key: &str, name: &str) -> Project {
@@ -388,15 +423,10 @@ fn toggle(model: &mut AppModel) -> Vec<Cmd> {
     model.update(Msg::Intent(Intent::ToggleShowDone))
 }
 
-fn done_cmd(cmds: &[Cmd]) -> (u64, PageRequest) {
-    match cmds {
-        [
-            Cmd::LoadPage {
-                generation, page, ..
-            },
-        ] if page.query.scope == Scope::DoneRecent => (*generation, page.clone()),
-        other => panic!("expected one Done page read, got {} commands", other.len()),
-    }
+fn toggle_done(model: &mut AppModel, rows: IssuesPage) -> Vec<Cmd> {
+    let cmds = toggle(model);
+    let rows = rows.rows;
+    echo_groups(model, cmds, &rows)
 }
 
 #[test]
@@ -604,7 +634,8 @@ fn a_status_read_back_for_another_project_updates_only_its_cached_row() {
     assert_eq!(statuses(&model), ["In Progress"]);
     assert_eq!(keys(&model), ["B-1"]);
     select(&mut model, "A");
-    assert_eq!(statuses(&model), ["In Progress", "Done"]);
+    assert_eq!(statuses(&model), ["In Progress"]);
+    assert_eq!(keys(&model), ["A-2"]);
 }
 
 #[test]
@@ -625,62 +656,6 @@ fn selecting_the_current_project_sends_no_read() {
 }
 
 #[test]
-fn the_first_page_with_a_token_asks_for_the_next_page_with_that_token() {
-    let mut model = model();
-
-    let cmds = answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
-
-    let [
-        Cmd::LoadPage {
-            project,
-            generation,
-            page,
-            ..
-        },
-    ] = cmds.as_slice()
-    else {
-        panic!("expected one LoadPage, got {} commands", cmds.len());
-    };
-    assert_eq!((project.as_str(), *generation), ("A", 1));
-    assert_eq!(page, &request("t2"));
-    assert_eq!(keys(&model), ["A-1"]);
-}
-
-#[test]
-fn a_page_of_an_older_generation_changes_nothing_and_asks_for_nothing() {
-    let mut model = model();
-    select(&mut model, "B");
-    select(&mut model, "A");
-    answered(&mut model, "A", 3, paged(&["A-1"], "t2"));
-    let before = main(&model);
-
-    let stale_open = answered(&mut model, "A", 1, paged(&["A-9"], "old"));
-    let stale_page = later(&mut model, "A", 1, &request("t2"), paged(&["A-8"], "t3"));
-
-    assert_eq!(stale_open.len() + stale_page.len(), 0);
-    assert_eq!(main(&model), before);
-}
-
-#[test]
-fn a_page_after_sign_out_changes_nothing_and_asks_for_nothing() {
-    let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
-    let epoch = model.epoch;
-    model.update(Msg::Intent(Intent::SignOut));
-
-    let cmds = model.update(Msg::PageLoaded {
-        epoch,
-        project: "A".to_string(),
-        generation: 1,
-        request: request("t2"),
-        result: Ok(paged(&["A-2"], "t3")),
-    });
-
-    assert_eq!(cmds.len(), 0);
-    assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
-}
-
-#[test]
 fn an_error_before_the_first_page_is_a_failed_list() {
     let mut model = model();
 
@@ -690,60 +665,6 @@ fn an_error_before_the_first_page_is_a_failed_list() {
         shown(&model),
         ("A".to_string(), Shown::Failed(failure_line(500)))
     );
-}
-
-#[test]
-fn an_error_after_the_first_page_keeps_the_rows_and_shows_the_banner() {
-    let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1", "A-2"], "t2"));
-
-    later_refused(&mut model, "A", 1, &request("t2"), 500);
-
-    match shown(&model).1 {
-        Shown::Groups {
-            groups,
-            cap_notice,
-            loading_more,
-            banner,
-        } => {
-            assert_eq!(
-                groups
-                    .iter()
-                    .map(|group| head_count(&group.head))
-                    .sum::<usize>(),
-                2
-            );
-            assert!(!cap_notice);
-            assert!(!loading_more);
-            assert_eq!(banner, Some(copy::incomplete_banner(&failure_line(500))));
-        }
-        other => panic!("expected groups, got {other:?}"),
-    }
-    assert_eq!(toolbar(&model).indicator, Indicator::RefreshFailed);
-}
-
-#[test]
-fn trying_again_after_a_later_error_resumes_that_page_and_keeps_rows_and_pane() {
-    let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1", "A-2"], "t2"));
-    model.update(Msg::Intent(Intent::SelectIssue {
-        key: "A-1".to_string(),
-    }));
-    later_refused(&mut model, "A", 1, &request("t2"), 500);
-
-    let cmds = model.update(Msg::Intent(Intent::RetryIssues));
-
-    assert!(matches!(
-        cmds.as_slice(),
-        [Cmd::LoadPage { project, page, .. }] if project == "A" && page == &request("t2")
-    ));
-    assert_eq!(keys(&model), ["A-1", "A-2"]);
-    assert_eq!(banner(&model), None);
-    assert!(main(&model).pane.is_some());
-    match shown(&model).1 {
-        Shown::Groups { loading_more, .. } => assert!(loading_more),
-        other => panic!("expected groups, got {other:?}"),
-    }
 }
 
 #[test]
@@ -764,7 +685,7 @@ fn trying_again_after_a_failed_first_read_clears_the_pane_and_loads_from_page_on
 #[test]
 fn an_update_that_leaves_main_stops_the_paging() {
     let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+    answered(&mut model, "A", 1, page(&["A-1"]));
 
     let cmds = model.update(Msg::Intent(Intent::SignOut));
 
@@ -775,112 +696,9 @@ fn an_update_that_leaves_main_stops_the_paging() {
 fn an_update_that_stays_in_main_does_not_stop_the_paging() {
     let mut model = model();
 
-    let cmds = answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
+    let cmds = answered(&mut model, "A", 1, page(&["A-1"]));
 
     assert!(!cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues)));
-}
-
-#[test]
-fn a_capped_list_shows_the_notice_and_keeps_it_on_the_next_visit() {
-    let mut model = model();
-    let many: Vec<String> = (1..=1000).map(|n| format!("A-{n}")).collect();
-    let names: Vec<&str> = many.iter().map(String::as_str).collect();
-
-    let cmds = answered(&mut model, "A", 1, paged(&names, "t2"));
-    assert_eq!(cmds.len(), 0);
-    assert!(matches!(
-        shown(&model).1,
-        Shown::Groups {
-            cap_notice: true,
-            loading_more: false,
-            ..
-        }
-    ));
-
-    select(&mut model, "B");
-    select(&mut model, "A");
-    assert!(matches!(
-        shown(&model).1,
-        Shown::Groups {
-            cap_notice: true,
-            loading_more: false,
-            ..
-        }
-    ));
-}
-
-#[test]
-fn an_empty_first_page_with_a_token_stays_loading_and_asks_for_the_next_page() {
-    let mut model = model();
-
-    let cmds = answered(&mut model, "A", 1, paged(&[], "t2"));
-
-    assert!(matches!(cmds.as_slice(), [Cmd::LoadPage { .. }]));
-    assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
-}
-
-#[test]
-fn the_page_after_an_empty_first_page_decides_the_state() {
-    let mut rows = model();
-    answered(&mut rows, "A", 1, paged(&[], "t2"));
-    later(
-        &mut rows,
-        "A",
-        1,
-        &request("t2"),
-        paged(&["A-1", "A-2"], "t3"),
-    );
-    match shown(&rows).1 {
-        Shown::Groups {
-            groups,
-            loading_more,
-            ..
-        } => {
-            assert_eq!(
-                groups
-                    .iter()
-                    .map(|group| head_count(&group.head))
-                    .sum::<usize>(),
-                2
-            );
-            assert!(loading_more);
-        }
-        other => panic!("expected groups, got {other:?}"),
-    }
-
-    let mut empty = model();
-    answered(&mut empty, "A", 1, paged(&[], "t2"));
-    later(&mut empty, "A", 1, &request("t2"), page(&[]));
-    assert_eq!(
-        shown(&empty),
-        ("A".to_string(), Shown::Empty { banner: None })
-    );
-
-    let mut failed = model();
-    answered(&mut failed, "A", 1, paged(&[], "t2"));
-    later_refused(&mut failed, "A", 1, &request("t2"), 503);
-    assert_eq!(
-        shown(&failed),
-        ("A".to_string(), Shown::Failed(failure_line(503)))
-    );
-}
-
-#[test]
-fn a_refresh_with_an_empty_first_page_and_a_token_keeps_the_earlier_rows() {
-    let mut model = settled(&["A-1", "A-2", "A-3"]);
-    select(&mut model, "B");
-    select(&mut model, "A");
-
-    let cmds = answered(&mut model, "A", 3, paged(&[], "t2"));
-
-    assert!(matches!(cmds.as_slice(), [Cmd::LoadPage { .. }]));
-    assert_eq!(keys(&model), ["A-1", "A-2", "A-3"]);
-    match shown(&model).1 {
-        Shown::Groups { loading_more, .. } => assert!(!loading_more),
-        other => panic!("expected groups, got {other:?}"),
-    }
-    later(&mut model, "A", 3, &request("t2"), page(&["A-9"]));
-    assert_eq!(keys(&model), ["A-9"]);
 }
 
 #[test]
@@ -897,7 +715,7 @@ fn trying_again_twice_starts_only_one_load() {
 }
 
 #[test]
-fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
+fn a_401_on_the_reads_or_on_a_groups_page_ends_the_session() {
     let mut first = model();
     let cmds = first.update(Msg::IssuesOpened {
         epoch: first.epoch,
@@ -908,19 +726,24 @@ fn a_401_on_the_first_page_and_on_a_later_page_ends_the_session() {
     assert!(matches!(first.snapshot().screen, Screen::SignIn(_)));
     assert!(matches!(cmds.first(), Some(Cmd::EndSession)));
 
-    let mut later_one = model();
-    answered(&mut later_one, "A", 1, paged(&["A-1"], "t2"));
-    later_refused(&mut later_one, "A", 1, &request("t2"), 401);
-    assert!(matches!(later_one.snapshot().screen, Screen::SignIn(_)));
+    let mut group = model();
+    let cmds = group.update(Msg::IssuesOpened {
+        epoch: group.epoch,
+        project: "A".to_string(),
+        generation: 1,
+        result: Ok(opened()),
+    });
+    group_page_failed(&mut group, &cmds, GroupKind::InProgress, 401);
+    assert!(matches!(group.snapshot().screen, Screen::SignIn(_)));
 
     let mut done = settled(&["A-1"]);
-    let (generation, done_page) = done_cmd(&toggle(&mut done));
-    later_refused(&mut done, "A", generation, &done_page, 401);
+    let cmds = toggle(&mut done);
+    group_page_failed(&mut done, &cmds, GroupKind::Done, 401);
     assert!(matches!(done.snapshot().screen, Screen::SignIn(_)));
 }
 
 #[test]
-fn rows_group_by_status_in_the_category_order() {
+fn rows_land_in_the_in_progress_and_to_do_groups_and_done_waits_for_show_done() {
     let mut model = model();
     answer(
         &mut model,
@@ -931,128 +754,105 @@ fn rows_group_by_status_in_the_category_order() {
                 row("A-1", "Done"),
                 row("A-2", "In Progress"),
                 row("A-3", "To Do"),
-                row("A-4", "Blocked"),
             ],
-            next: None,
         },
     );
 
-    assert_eq!(
-        group_names(&model),
-        ["In Progress", "To do", "Blocked", "Done"]
-    );
+    assert_eq!(group_names(&model), ["In progress", "To do"]);
+    assert_eq!(keys(&model), ["A-2", "A-3"]);
     assert!(
         groups(&model)
             .iter()
             .all(|group| head_count(&group.head) == 1 && group.head.expanded)
     );
-    assert_eq!(toolbar(&model).count, Some(copy::issue_count(4)));
-}
-
-#[test]
-fn turning_show_done_on_reads_the_first_done_page_and_shows_it_when_it_lands() {
-    let mut model = settled(&["A-1"]);
-
-    let (generation, done_page) = done_cmd(&toggle(&mut model));
-
-    assert_eq!(done_page, done_request(None));
-    assert!(toolbar(&model).show_done.pending);
-    assert!(!toolbar(&model).show_done.on);
-    assert_eq!(group_names(&model), ["In Progress"]);
-
-    later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
-
-    assert!(toolbar(&model).show_done.on);
-    assert!(!toolbar(&model).show_done.pending);
-    assert_eq!(group_names(&model), ["In Progress", "Done"]);
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
 }
 
 #[test]
-fn turning_show_done_off_hides_the_rows_and_on_again_shows_them_while_it_refreshes() {
+fn turning_show_done_on_starts_the_done_group_and_shows_it_when_its_page_lands() {
     let mut model = settled(&["A-1"]);
-    let (generation, done_page) = done_cmd(&toggle(&mut model));
-    later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
 
-    assert!(toggle(&mut model).is_empty());
-    assert_eq!(group_names(&model), ["In Progress"]);
-    assert!(!toolbar(&model).show_done.on);
+    let cmds = toggle(&mut model);
 
-    let (generation, refresh) = done_cmd(&toggle(&mut model));
-    assert_eq!(group_names(&model), ["In Progress", "Done"]);
+    let (query, token) = done_page(&cmds).unwrap();
+    assert_eq!(token, None);
+    assert!(query.jql().contains("statusCategory = Done"));
+    assert!(toolbar(&model).show_done.pending);
     assert!(toolbar(&model).show_done.on);
 
-    later(
-        &mut model,
-        "A",
-        generation,
-        &refresh,
-        done_rows(&["A-9", "A-10"]),
-    );
-    assert_eq!(keys(&model), ["A-1", "A-9", "A-10"]);
-}
+    echo_groups(&mut model, cmds, &done_rows(&["A-9"]).rows);
 
-#[test]
-fn show_done_waits_for_the_open_pages_and_then_reads_the_done_ones() {
-    let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
-
-    assert!(toggle(&mut model).is_empty());
-    assert!(toolbar(&model).show_done.pending);
-
-    let cmds = later(&mut model, "A", 1, &request("t2"), page(&["A-2"]));
-
-    let (_, done_page) = done_cmd(&cmds);
-    assert_eq!(done_page, done_request(None));
-}
-
-#[test]
-fn show_done_is_ignored_while_the_list_is_a_skeleton_or_failed() {
-    let mut model = model();
-    assert!(toggle(&mut model).is_empty());
-    assert!(!toolbar(&model).show_done.enabled);
+    assert!(toolbar(&model).show_done.on);
     assert!(!toolbar(&model).show_done.pending);
+    assert_eq!(group_names(&model), ["In progress", "To do", "Done"]);
+    assert_eq!(keys(&model), ["A-1", "A-9"]);
+    assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
+}
 
-    refuse(&mut model, "A", 1);
-    assert!(toggle(&mut model).is_empty());
-    assert!(!toolbar(&model).show_done.enabled);
+#[test]
+fn turning_show_done_off_drops_the_done_group_and_on_again_reads_it_afresh() {
+    let mut model = settled(&["A-1"]);
+    toggle_done(&mut model, done_rows(&["A-9"]));
+
+    let off = toggle(&mut model);
+    assert!(matches!(
+        off.as_slice(),
+        [Cmd::StopList {
+            list: ListId::Issues(GroupKind::Done),
+            counts: true,
+        }]
+    ));
+    assert_eq!(keys(&model), ["A-1"]);
+    assert!(!toolbar(&model).show_done.on);
+
+    let on = toggle(&mut model);
+    assert!(toolbar(&model).show_done.pending);
+    echo_groups(&mut model, on, &done_rows(&["A-9", "A-10"]).rows);
+    assert_eq!(keys(&model), ["A-1", "A-9", "A-10"]);
 }
 
 #[test]
 fn turning_show_done_off_drops_the_done_page_still_on_its_way() {
     let mut model = settled(&["A-1"]);
-    let (generation, done_page) = done_cmd(&toggle(&mut model));
+    let on = toggle(&mut model);
+    toggle(&mut model);
 
-    assert!(toggle(&mut model).is_empty());
-    let cmds = later(&mut model, "A", generation, &done_page, done_rows(&["A-9"]));
+    let cmds = echo_groups(&mut model, on, &done_rows(&["A-9"]).rows);
 
     assert!(cmds.is_empty());
-    assert_eq!(group_names(&model), ["In Progress"]);
+    assert_eq!(keys(&model), ["A-1"]);
     assert!(!toolbar(&model).show_done.on);
     assert!(!toolbar(&model).show_done.pending);
-
-    let (_, again) = done_cmd(&toggle(&mut model));
-    assert_eq!(again, done_request(None));
 }
 
 #[test]
-fn a_failed_done_read_turns_the_toggle_off_and_trying_again_reads_it_again() {
+fn a_failed_done_page_shows_in_the_done_group_and_trying_again_reads_it_again() {
     let mut model = settled(&["A-1"]);
-    let (generation, done_page) = done_cmd(&toggle(&mut model));
+    let cmds = toggle(&mut model);
 
-    later_refused(&mut model, "A", generation, &done_page, 503);
+    group_page_failed(&mut model, &cmds, GroupKind::Done, 503);
 
-    assert_eq!(banner(&model), Some(copy::done_banner(&failure_line(503))));
-    assert!(!toolbar(&model).show_done.on);
-    assert!(!toolbar(&model).show_done.pending);
-    assert_eq!(toolbar(&model).indicator, Indicator::RefreshFailed);
+    let done = groups(&model).into_iter().last().unwrap();
+    assert_eq!(done.list, ListId::Issues(GroupKind::Done));
+    assert!(matches!(
+        done.foot,
+        Some(crate::snapshot::GroupFoot::Failed { ref retry_name, .. })
+            if retry_name == "Try again, Done issues"
+    ));
+    assert!(toolbar(&model).show_done.on);
     assert_eq!(keys(&model), ["A-1"]);
 
-    let cmds = model.update(Msg::Intent(Intent::RetryIssues));
-    let (_, again) = done_cmd(&cmds);
-    assert_eq!(again, done_request(None));
-    assert_eq!(banner(&model), None);
-    assert!(toolbar(&model).show_done.pending);
+    let again = model.update(Msg::Intent(Intent::RetryList {
+        list: ListId::Issues(GroupKind::Done),
+    }));
+    assert!(again.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Issues(GroupKind::Done),
+            token: None,
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -1090,18 +890,16 @@ fn a_row_carries_its_epic_labels_and_age_and_the_epic_falls_back_to_its_key() {
         fields: None,
     });
     let mut model = model();
-    model.update(Msg::IssuesOpened {
+    let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_string(),
         generation: 1,
         result: Ok(Opened {
             epics: HashMap::from([("A-100".to_string(), "Onboarding".to_string())]),
-            ..opened(IssuesPage {
-                rows: vec![with_epic, without_name],
-                next: None,
-            })
+            ..opened()
         }),
     });
+    echo_groups(&mut model, cmds, &[with_epic, without_name]);
 
     let rows = groups(&model).remove(0).rows;
     let chip = rows[0].epic.clone().unwrap();
@@ -1189,21 +987,6 @@ fn a_401_while_the_removal_of_a_sign_out_is_out_sends_no_second_removal() {
     assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
 }
 
-#[test]
-fn the_loading_more_line_shows_only_while_a_later_page_is_out() {
-    let mut model = model();
-    answered(&mut model, "A", 1, paged(&["A-1"], "t2"));
-    match shown(&model).1 {
-        Shown::Groups { loading_more, .. } => assert!(loading_more),
-        other => panic!("expected groups, got {other:?}"),
-    }
-    later(&mut model, "A", 1, &request("t2"), page(&["A-2"]));
-    match shown(&model).1 {
-        Shown::Groups { loading_more, .. } => assert!(!loading_more),
-        other => panic!("expected groups, got {other:?}"),
-    }
-}
-
 fn persisted_model() -> AppModel {
     let mut model = AppModel::new(None);
     let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
@@ -1238,14 +1021,16 @@ fn answers_of_an_earlier_epoch_change_nothing_and_ask_for_nothing() {
             epoch: old,
             project: "A".to_string(),
             generation: 1,
-            result: Ok(opened(page(&["A-9"]))),
+            result: Ok(opened()),
         },
-        Msg::PageLoaded {
+        Msg::ListPage {
             epoch: old,
             project: "A".to_string(),
+            list: ListId::Issues(GroupKind::ToDo),
             generation: 1,
-            request: request("t2"),
-            result: Ok(page(&["A-8"])),
+            asked: 1,
+            token: None,
+            result: Ok((page(&["A-8"]).rows, None)),
         },
         Msg::TransitionRan {
             epoch: old,
@@ -1336,11 +1121,15 @@ fn only_commands_that_reach_jira_report_it() {
             project: "A".to_string(),
             generation: 1,
         },
-        Cmd::LoadPage {
+        Cmd::ListPage {
             epoch: 1,
             project: "A".to_string(),
+            list: ListId::Issues(GroupKind::ToDo),
             generation: 1,
-            page: request("t"),
+            asked: 1,
+            query: ListQuery::of(GroupKind::ToDo, "A", &[], None, ""),
+            token: None,
+            reports_throttle: false,
         },
         Cmd::ReadIssue {
             epoch: 1,
@@ -1562,7 +1351,6 @@ fn mixed() -> AppModel {
                 row("A-2", "In Progress"),
                 row("A-3", "To Do"),
             ],
-            next: None,
         },
     );
     model
@@ -1734,8 +1522,7 @@ fn collapsing_the_highlighted_rows_group_drops_the_highlight_and_keeps_the_pane(
 #[test]
 fn turning_done_rows_off_drops_a_highlight_on_a_done_row() {
     let mut model = settled(&["A-1"]);
-    let (generation, request) = done_cmd(&toggle(&mut model));
-    later(&mut model, "A", generation, &request, done_rows(&["A-9"]));
+    toggle_done(&mut model, done_rows(&["A-9"]));
     highlight_next(&mut model);
     highlight_next(&mut model);
     assert_eq!(highlighted(&model), ["A-9"]);

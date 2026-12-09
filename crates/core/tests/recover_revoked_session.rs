@@ -428,16 +428,16 @@ fn the_next_sign_in_carries_nothing_of_the_revoked_session() {
     assert_eq!(waiting.projects, ProjectsView::Loading);
     assert!(waiting.issues.is_none());
     assert!(waiting.pane.is_none());
-    let first_search = jira.hold(Call::Search);
-    let before = searches(&jira).len();
+    let first_reads = jira.hold(Call::ProjectStatuses);
+    let before = requests_of(&jira, Call::ProjectStatuses).len();
     projects.release();
-    harness.settle_until(|_| searches(&jira).len() > before);
+    harness.settle_until(|_| requests_of(&jira, Call::ProjectStatuses).len() > before);
     let loaded = main_view(&harness);
     assert!(loaded.pane.is_none());
     assert_eq!(current_projects(&harness), ["ALPHA"]);
     assert_eq!(issues_view(&harness).project_key, "ALPHA");
     assert_eq!(issues_view(&harness).state, IssuesState::Loading);
-    first_search.release();
+    first_reads.release();
     harness.settle();
     assert!(
         row_keys(&harness)
@@ -445,11 +445,11 @@ fn the_next_sign_in_carries_nothing_of_the_revoked_session() {
             .all(|row| row.starts_with("ALPHA"))
     );
 
-    let search = jira.hold(Call::Search);
+    let reads = jira.hold(Call::ProjectStatuses);
     select_project(&harness, "ZULU");
     assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     assert!(main_view(&harness).pane.is_none());
-    search.release();
+    reads.release();
     harness.settle();
     assert_eq!(row_keys(&harness), ["ZULU-2", "ZULU-1"]);
     let row = row_view(&harness, "ZULU-1");

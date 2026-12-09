@@ -583,7 +583,7 @@ timeout 20 "${xdo[@]}" type --delay 20 "Smoke created issue"
 sleep 1
 shot 08b-create-typed
 
-timeout 20 "${xdo[@]}" key Tab key Tab key Return
+timeout 20 "${xdo[@]}" key Tab key Tab key Tab key Return
 shows create-list-options create-list-option-3
 shot 08d-priority-list
 timeout 20 "${xdo[@]}" type --delay 20 "High"
@@ -808,7 +808,7 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
   fi
 fi
 
-large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1500 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2"
+large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3"
 cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
 pids+=("$!")
 for _ in $(seq 1 100); do
@@ -904,6 +904,62 @@ shot 20e-todo-throttled-stop
 shows --steady issues-throttle
 click_id issues-throttle-stop
 shows --gone issues-throttle
+
+filter_by ""
+timeout 20 "${xdo[@]}" key BackSpace
+timeout 20 "${xdo[@]}" key Escape
+sleep 3
+click_id issues-show-done
+sleep 3
+click_id group-in-progress-in-progress
+sleep 1
+click_id group-to-do-to-do
+shows group-done-done
+sleep 1
+shot 21e-done-shown
+
+click_id project-WIDE
+sleep 18
+click_id group-in-progress-in-progress
+shows progress-load-more
+sleep 1
+shot 21a-progress-cut-off-load-more
+
+click_id progress-load-more
+sleep 0.5
+shot 21b-progress-loading-more
+
+sleep 4
+shows progress-page-retry
+sleep 1
+shot 21c-progress-page-failed
+
+click_id project-LARGE3
+sleep 4
+progress_head="$(shows --name group-in-progress-in-progress)" || exit 1
+case "$progress_head" in
+  *navailable*) ;;
+  *)
+    echo "the LARGE3 In progress header reads: $progress_head" >&2
+    exit 1
+    ;;
+esac
+shot 21d-progress-count-unavailable
+
+click_id project-LARGE
+sleep 4
+click_id issues-show-done
+sleep 18
+scroll_until done-load-more
+sleep 1
+shot 21f-done-cut-off
+
+click_id project-CASE
+sleep 4
+click_id issues-show-done
+shows group-done-done
+sleep 1
+shot 21g-every-group-whole
 
 if grep -q "fake-jira does not serve" "$out/fake-large.err"; then
   echo "the large fake-jira reported an unserved route" >&2

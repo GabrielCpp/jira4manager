@@ -715,7 +715,7 @@ fn a_failing_status_changes_message_waits_behind_the_sign_out_refusal() {
 #[test]
 fn a_refused_sign_out_keeps_the_list_issue_and_transitions_reads() {
     let harness = refusing_session();
-    let list = harness.jira.hold_on(Call::Search, "CASE1");
+    let list = harness.jira.hold_on(Call::ProjectStatuses, "CASE1");
     harness.send(Intent::SelectProject {
         key: "CASE1".to_string(),
     });
@@ -930,7 +930,7 @@ fn a_later_sign_in_starts_clean() {
     open_first_issue(&harness);
     harness.send(Intent::SignOut);
     let projects = jira.hold(Call::Projects);
-    let search = jira.hold_on(Call::Search, "ALPHA");
+    let reads = jira.hold_on(Call::ProjectStatuses, "ALPHA");
     harness.sign_in();
     let view = main_view(&harness);
     assert_eq!(view.projects, ProjectsView::Loading);
@@ -942,7 +942,7 @@ fn a_later_sign_in_starts_clean() {
     let view = main_view(&harness);
     assert_eq!(view.pane, None);
     assert_eq!(view.issues.unwrap().state, IssuesState::Loading);
-    search.release();
+    reads.release();
     harness.settle();
     assert!(
         group_views(&harness)

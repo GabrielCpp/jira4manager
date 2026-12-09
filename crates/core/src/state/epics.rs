@@ -295,19 +295,13 @@ pub struct EpicPane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_model::IssuesPage;
     use crate::test_rows::{row_with, status};
     use jira_api::StatusCategory;
 
     fn listed(keys: &[&str]) -> IssueList {
         let mut list = IssueList::default();
-        let _ = list.append(
-            IssuesPage {
-                rows: keys.iter().map(|key| row_with(key, key, "To Do")).collect(),
-                next: None,
-            },
-            0,
-        );
+        let rows = keys.iter().map(|key| row_with(key, key, "To Do")).collect();
+        let _ = list.append_rows::<String>(rows, None, 0);
         list
     }
 

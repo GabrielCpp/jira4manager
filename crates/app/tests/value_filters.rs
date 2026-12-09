@@ -248,13 +248,15 @@ fn value_filters_a_row_shows_two_label_buttons_and_no_node_for_the_third(cx: &mu
     let fake = FakeJira::mockup_world();
     scenarios::with_value_mix(&fake, "CASE");
     let key = fake.with_world(|world| {
-        let key = world.add_issue("CASE", "Task", "Carries three labels", "Backlog", "Low");
+        let initial = world.initial_status("CASE");
+        let key = world.add_issue("CASE", "Task", "Carries three labels", initial, "Low");
         if let Some(issue) = world.issue_mut(&key) {
             issue.labels = ["aaa", "bbb", "ccc"].map(String::from).to_vec();
         }
         key
     });
     let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.scroll_to_end();
     assert_eq!(
         ui.label(&format!("issue-{key}-label-0")),
         "Filter by label aaa"

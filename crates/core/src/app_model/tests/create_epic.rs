@@ -4,7 +4,7 @@ use super::create::{
     answer_screen, created, level, read_of, refused, sent_create, submit, typed, view,
 };
 use super::{main, model, select, send, server_error, sign_in};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, IssuesPage, Msg, NewRow};
+use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow};
 use crate::copy;
 use crate::snapshot::{
     CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, NewEpic, Opens, ProgressView,
@@ -68,7 +68,7 @@ pub(super) fn load_answered(
 
 pub(super) fn listing(rows: Vec<IssueRow>, capped: bool) -> EpicsOpened {
     let mut list = IssueList::default();
-    list.append(IssuesPage { rows, next: None }, 0);
+    list.append_rows::<String>(rows, None, 0);
     EpicsOpened::Listed {
         type_ids: vec!["10".to_owned()],
         gathered: Gathered { list, capped },

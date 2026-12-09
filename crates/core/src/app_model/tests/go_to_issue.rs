@@ -1,7 +1,8 @@
 use jira_api::{IssueRow, IssueType, JiraError, Project};
 
+use super::IssuesPage;
 use super::{answer, main, model, send, settled};
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg};
+use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
     Intent, PaletteContext, PaletteIntent, PaletteMode, PaletteView, RowMark, ViewKind,
@@ -376,7 +377,7 @@ fn the_list_holds_fifty_rows_and_the_lookup_row_is_one_of_them() {
         .map(|key| row_with(key, "see A-1000 here", "To Do"))
         .collect();
     let mut model = model();
-    answer(&mut model, "A", 1, IssuesPage { rows, next: None });
+    answer(&mut model, "A", 1, IssuesPage { rows });
     open(&mut model);
     type_text(&mut model, "a-1000");
     let shown = tokens(&model);

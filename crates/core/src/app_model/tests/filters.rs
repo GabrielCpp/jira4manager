@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use jira_api::{IssueRow, IssueType};
 
+use super::IssuesPage;
 use super::{
-    Shown, banner, done_cmd, flow, groups, highlight_next, highlighted, keys, kind, later,
-    later_refused, model, paged, request, row, select, settled, shown, toggle, toolbar,
+    Shown, banner, flow, groups, highlight_next, highlighted, keys, kind, model, row, select,
+    settled, shown, toggle, toggle_done, toolbar,
 };
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, Opened};
+use crate::app_model::{AppModel, Cmd, Msg, Opened};
 use crate::copy;
-use crate::snapshot::{Indicator, Intent};
+use crate::snapshot::{GroupFoot, Intent};
 
 fn typed(key: &str, summary: &str, status: &str, type_id: &str, type_name: &str) -> IssueRow {
     let mut issue = row(key, status);
@@ -40,7 +41,7 @@ fn answered_with(
     types: Option<Vec<IssueType>>,
     page: IssuesPage,
 ) -> Vec<Cmd> {
-    let rows = page.rows.clone();
+    let rows = page.rows;
     let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_string(),
@@ -50,20 +51,14 @@ fn answered_with(
             types,
             epics: HashMap::new(),
             epic_types: Some(Vec::new()),
-            page,
         }),
     });
-    super::echo_todo(model, cmds, &rows)
+    super::echo_groups(model, cmds, &rows)
 }
 
 fn open(rows: Vec<IssueRow>) -> AppModel {
     let mut model = model();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage { rows, next: None },
-    );
+    answered_with(&mut model, 1, Some(offered()), IssuesPage { rows });
     model
 }
 
@@ -108,14 +103,9 @@ fn selected_chips(model: &AppModel) -> Vec<String> {
         .collect()
 }
 
-fn no_match(model: &AppModel) -> (String, bool, bool, Option<String>) {
+fn no_match(model: &AppModel) -> (String, Option<String>) {
     match shown(model).1 {
-        Shown::NoMatch {
-            line,
-            cap_notice,
-            loading_more,
-            banner,
-        } => (line, cap_notice, loading_more, banner),
+        Shown::NoMatch { line, banner } => (line, banner),
         other => panic!("expected the filtered-empty state, got {other:?}"),
     }
 }
@@ -153,10 +143,7 @@ fn the_chip_letters_are_the_first_character_of_each_type_name_upper_cased() {
             kind("2", "incident"),
             kind("3", "2nd line"),
         ]),
-        IssuesPage {
-            rows: Vec::new(),
-            next: None,
-        },
+        IssuesPage { rows: Vec::new() },
     );
 
     let chips = toolbar(&model).filters.types;
@@ -313,15 +300,10 @@ fn clear_filters_shows_only_while_a_filter_is_active() {
 #[test]
 fn clearing_restores_every_issue_empties_the_box_and_keeps_show_done() {
     let mut model = settled(&["A-1", "A-2"]);
-    let (generation, page) = done_cmd(&toggle(&mut model));
-    later(
+    toggle_done(
         &mut model,
-        "A",
-        generation,
-        &page,
         IssuesPage {
             rows: vec![task("A-9", "Old", "Done")],
-            next: None,
         },
     );
     choose(&mut model, Some("1"));
@@ -352,15 +334,10 @@ fn an_empty_project_shows_the_empty_message_whatever_the_filters() {
 #[test]
 fn done_issues_that_show_done_hides_are_not_in_scope() {
     let mut model = open(Vec::new());
-    let (generation, page) = done_cmd(&toggle(&mut model));
-    later(
+    toggle_done(
         &mut model,
-        "A",
-        generation,
-        &page,
         IssuesPage {
             rows: vec![bug("A-9", "Old crash", "Done")],
-            next: None,
         },
     );
     choose(&mut model, Some("2"));
@@ -378,183 +355,24 @@ fn a_filter_with_every_page_loaded_shows_the_final_line() {
 
     type_text(&mut model, "zzz");
 
-    let (line, cap_notice, loading_more, banner) = no_match(&model);
+    let (line, banner) = no_match(&model);
     assert_eq!(line, copy::NO_MATCH);
-    assert!(!cap_notice && !loading_more && banner.is_none());
+    assert!(banner.is_none());
     assert_eq!(toolbar(&model).count, Some("0 issues".to_string()));
 }
 
 #[test]
-fn a_filter_while_a_page_runs_shows_the_yet_line_and_the_last_page_can_end_it() {
-    let mut model = model();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage {
-            rows: vec![task("A-1", "Login fails", "In Progress")],
-            ..paged(&[], "t2")
-        },
-    );
-
-    choose(&mut model, Some("2"));
-
-    let (line, _, loading_more, _) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_YET);
-    assert!(loading_more);
-
-    later(
-        &mut model,
-        "A",
-        1,
-        &request("t2"),
-        IssuesPage {
-            rows: vec![bug("A-2", "Crash", "In Progress")],
-            next: None,
-        },
-    );
-    assert_eq!(keys(&model), ["A-2"]);
-}
-
-#[test]
-fn a_filter_while_the_show_done_read_runs_shows_the_yet_line() {
+fn a_filter_that_hides_every_row_while_the_done_page_runs_shows_only_the_done_loading_line() {
     let mut model = lineup();
-    done_cmd(&toggle(&mut model));
+    toggle(&mut model);
 
     type_text(&mut model, "zzz");
 
-    let (line, ..) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_YET);
-}
-
-#[test]
-fn a_filter_after_a_failed_page_shows_the_incomplete_line_until_try_again() {
-    let mut model = model();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage {
-            rows: vec![task("A-1", "Login fails", "To Do")],
-            ..paged(&[], "t2")
-        },
-    );
-    later_refused(&mut model, "A", 1, &request("t2"), 503);
-
-    choose(&mut model, Some("2"));
-
-    let (line, _, _, banner) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_INCOMPLETE);
-    assert!(banner.is_some());
-
-    model.update(Msg::Intent(Intent::RetryIssues));
-    let (line, ..) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_YET);
-}
-
-#[test]
-fn a_filter_after_a_failed_page_with_the_done_read_running_still_shows_the_incomplete_line() {
-    let mut model = model();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage {
-            rows: vec![task("A-1", "Login fails", "To Do")],
-            ..paged(&[], "t2")
-        },
-    );
-    later_refused(&mut model, "A", 1, &request("t2"), 503);
-    done_cmd(&toggle(&mut model));
-    assert_eq!(toolbar(&model).indicator, Indicator::Refreshing);
-
-    type_text(&mut model, "zzz");
-
-    let (line, _, _, banner) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_INCOMPLETE);
-    assert!(banner.is_some());
-}
-
-#[test]
-fn a_failed_show_done_read_shows_the_incomplete_line() {
-    let mut model = lineup();
-    let (generation, page) = done_cmd(&toggle(&mut model));
-    later_refused(&mut model, "A", generation, &page, 503);
-
-    type_text(&mut model, "zzz");
-
-    let (line, _, _, banner) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_INCOMPLETE);
-    assert!(banner.is_some());
-}
-
-#[test]
-fn a_capped_list_that_the_filters_hide_shows_the_cap_line_under_the_notice() {
-    let mut model = model();
-    let many: Vec<String> = (1..=1000).map(|n| format!("A-{n}")).collect();
-    let rows: Vec<IssueRow> = many
-        .iter()
-        .map(|key| task(key, "Summary", "To Do"))
-        .collect();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage {
-            rows,
-            ..paged(&[], "t2")
-        },
-    );
-
-    choose(&mut model, Some("2"));
-
-    let (line, cap_notice, ..) = no_match(&model);
-    assert_eq!(line, copy::NO_MATCH_CAPPED);
-    assert!(cap_notice);
-}
-
-#[test]
-fn a_cap_notice_and_the_order_survive_a_narrowing_filter() {
-    let mut model = model();
-    let many: Vec<IssueRow> = (1..=1000)
-        .map(|n| {
-            let mut issue = if n % 2 == 0 {
-                bug(&format!("A-{n}"), "even", "To Do")
-            } else {
-                task(&format!("A-{n}"), "odd", "To Do")
-            };
-            issue.fields.updated = String::new();
-            issue
-        })
-        .collect();
-    answered_with(
-        &mut model,
-        1,
-        Some(offered()),
-        IssuesPage {
-            rows: many,
-            ..paged(&[], "t2")
-        },
-    );
-    let order: Vec<String> = keys(&model)
-        .into_iter()
-        .filter(|key| {
-            key.trim_start_matches("A-")
-                .parse::<u32>()
-                .is_ok_and(|n| n % 2 == 0)
-        })
-        .collect();
-
-    choose(&mut model, Some("2"));
-
-    assert_eq!(keys(&model), order);
-    assert!(matches!(
-        shown(&model).1,
-        Shown::Groups {
-            cap_notice: true,
-            ..
-        }
-    ));
+    let shown_groups = groups(&model);
+    assert_eq!(shown_groups.len(), 1);
+    assert_eq!(shown_groups[0].head.name, copy::DONE_GROUP);
+    assert_eq!(shown_groups[0].foot, Some(GroupFoot::Loading));
+    assert_eq!(shown_groups[0].rows, Vec::new());
 }
 
 #[test]
@@ -623,7 +441,6 @@ fn a_refresh_that_drops_the_chosen_type_clears_it_and_keeps_the_text() {
         Some(vec![kind("1", "Task")]),
         IssuesPage {
             rows: vec![task("A-1", "Login fails", "To Do")],
-            next: None,
         },
     );
 
@@ -652,7 +469,6 @@ fn a_refresh_that_still_offers_the_chosen_type_keeps_both_filters() {
                 task("A-12", "Case study", "To Do"),
                 bug("A-3", "Login page crash", "To Do"),
             ],
-            next: None,
         },
     );
 
@@ -671,7 +487,6 @@ fn a_failed_types_read_offers_all_types_only_and_still_lists_the_issues() {
         None,
         IssuesPage {
             rows: vec![task("A-1", "Login fails", "To Do")],
-            next: None,
         },
     );
 
@@ -690,10 +505,7 @@ fn an_answer_with_no_standard_type_offers_all_types_only_and_shows_the_empty_pro
         &mut model,
         1,
         Some(Vec::new()),
-        IssuesPage {
-            rows: Vec::new(),
-            next: None,
-        },
+        IssuesPage { rows: Vec::new() },
     );
 
     assert_eq!(toolbar(&model).filters.types.len(), 1);
@@ -736,20 +548,18 @@ fn the_done_read_keeps_the_filters_and_narrows_the_done_issues() {
     let mut model = lineup();
     choose(&mut model, Some("2"));
 
-    let (generation, page) = done_cmd(&toggle(&mut model));
-    assert_eq!(page.query.scope, jira_api::Scope::DoneRecent);
-    later(
+    let cmds = toggle(&mut model);
+    assert_eq!(super::done_page(&cmds).unwrap().0.type_ids, ["2"]);
+    super::echo_groups(
         &mut model,
-        "A",
-        generation,
-        &page,
-        IssuesPage {
+        cmds,
+        &IssuesPage {
             rows: vec![
                 bug("A-8", "Old crash", "Done"),
                 task("A-9", "Old chore", "Done"),
             ],
-            next: None,
-        },
+        }
+        .rows,
     );
 
     assert_eq!(sorted(&model), ["A-2", "A-3", "A-8"]);

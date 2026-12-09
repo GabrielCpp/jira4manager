@@ -4,12 +4,13 @@ use jira_api::{
 };
 use serde_json::{Map, Value, json};
 
+use super::IssuesPage;
 use super::pills::tick;
 use super::{
-    Shown, answer, ask_the_list, detail, done_cmd, groups, later, main, opened, page, paged, pane,
-    request, row, select_issue, send, server_error, toggle,
+    Shown, answer, ask_the_list, detail, groups, later_page, main, opened, page, pane, row,
+    select_issue, send, server_error, toggle,
 };
-use crate::app_model::{AppModel, Cmd, IssuesPage, Msg, PageRequest, PickOwner};
+use crate::app_model::{AppModel, Cmd, Msg, PickOwner};
 use crate::copy;
 use crate::snapshot::{
     ContentControl, EpicChip, Intent, LineKind, ListView, MessageView, PaneBody, PickerView,
@@ -18,6 +19,7 @@ use crate::snapshot::{
 };
 use crate::state::content::SaveKey;
 use crate::state::field_value::Pick;
+use crate::state::groups::GroupKind;
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, people_picks};
 use crate::state::properties::Lead;
 use crate::state::value_filters::Pill;
@@ -169,7 +171,6 @@ fn listed_row(key: &str) -> IssueRow {
 fn listing() -> IssuesPage {
     IssuesPage {
         rows: vec![listed_row(KEY), listed_row(OTHER)],
-        next: None,
     }
 }
 
@@ -199,16 +200,16 @@ pub(super) fn open(model: &mut AppModel, key: &str) {
 pub(super) fn listed_model() -> AppModel {
     let mut model = super::model();
     model.set_now(NOW);
-    let mut first = opened(listing());
+    let mut first = opened();
     first.epic_types = Some(vec!["10000".to_owned()]);
-    let rows = first.page.rows.clone();
+    let rows = listing().rows;
     let cmds = model.update(Msg::IssuesOpened {
         epoch: model.epoch,
         project: "A".to_owned(),
         generation: 1,
         result: Ok(first),
     });
-    super::echo_todo(&mut model, cmds, &rows);
+    super::echo_groups(&mut model, cmds, &rows);
     model
 }
 
@@ -1949,17 +1950,15 @@ fn note(model: &AppModel) -> Option<String> {
 #[test]
 fn the_note_stays_through_other_edits_a_later_page_and_a_timer() {
     let mut model = listed_model();
-    let mut first = paged(&[KEY], "t2");
-    first.rows = listing().rows;
     let generation = ask_the_list(&mut model);
-    super::answered(&mut model, "A", generation, first);
+    let pending = super::answered_cut(&mut model, "A", generation, listing(), "t2");
     open(&mut model, KEY);
     enter(&mut model, POINTS, "8");
     unconfirmed(&mut model, POINTS);
 
     pick(&mut model, "priority", "2");
     unconfirmed(&mut model, "priority");
-    later(&mut model, "A", generation, &request("t2"), page(&["A-3"]));
+    later_page(&mut model, &pending, page(&["A-3"]));
     assert!(row_keys(&model).contains(&"A-3".to_owned()));
     model.update(Msg::Timer { generation: 1 });
     send(
@@ -2432,13 +2431,14 @@ fn a_confirmed_value_reaches_the_row_in_the_same_group_and_position() {
     let mut model = ready();
     pick(&mut model, "priority", "1");
     let order = row_keys(&model);
+    let shown_groups = groups(&model).len();
 
     confirm(&mut model, "priority", highest());
 
     assert_eq!(row_keys(&model), order);
     assert_eq!(row_of(&model, KEY).priority.as_deref(), Some("Highest"));
     assert_eq!(row_of(&model, KEY).age, "now");
-    assert_eq!(groups(&model).len(), 1);
+    assert_eq!(groups(&model).len(), shown_groups);
 }
 
 #[test]
@@ -2647,52 +2647,28 @@ fn a_row_listed_by_its_pending_title_stays_after_a_refusal() {
     assert_eq!(row_keys(&model), [KEY]);
 }
 
-fn edited_while_the_done_page_is_out() -> (AppModel, u64, PageRequest) {
+fn edited_while_the_done_page_is_out() -> (AppModel, Vec<Cmd>) {
     let mut model = filtered_on_ana();
-    let (generation, request) = done_cmd(&toggle(&mut model));
+    let cmds = toggle(&mut model);
     assign(&mut model, "acc-ben", "Ben");
     confirm(&mut model, "assignee", ben());
-    (model, generation, request)
+    (model, cmds)
 }
 
 #[test]
 fn an_edited_row_stays_when_the_done_issues_arrive_or_fail() {
-    for result in [
-        Ok(IssuesPage {
-            rows: Vec::new(),
-            next: None,
-        }),
-        Err(server_error()),
-    ] {
-        let (mut model, generation, request) = edited_while_the_done_page_is_out();
+    for result in [Ok((Vec::new(), None)), Err(server_error())] {
+        let (mut model, cmds) = edited_while_the_done_page_is_out();
 
-        model.update(Msg::PageLoaded {
-            epoch: model.epoch,
-            project: "A".to_owned(),
-            generation,
-            request,
-            result,
-        });
+        super::land_page(&mut model, &cmds, GroupKind::Done, result);
 
         assert_eq!(row_keys(&model), [KEY, OTHER]);
     }
 }
 
 #[test]
-fn turning_show_done_off_or_retrying_it_drops_a_row_that_no_longer_matches() {
-    let (mut model, generation, request) = edited_while_the_done_page_is_out();
+fn turning_show_done_off_drops_a_row_that_no_longer_matches() {
+    let (mut model, _) = edited_while_the_done_page_is_out();
     toggle(&mut model);
-    assert_eq!(row_keys(&model), [OTHER]);
-    drop((generation, request));
-
-    let (mut model, generation, request) = edited_while_the_done_page_is_out();
-    model.update(Msg::PageLoaded {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        generation,
-        request,
-        result: Err(server_error()),
-    });
-    send(&mut model, Intent::RetryIssues);
     assert_eq!(row_keys(&model), [OTHER]);
 }
