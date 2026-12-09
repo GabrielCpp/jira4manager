@@ -480,6 +480,7 @@ pub struct IssuesView {
     pub toolbar: ToolbarView,
     pub state: IssuesState,
     pub throttle: Option<ThrottleView>,
+    pub refused: Option<RefusedFilterView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -649,6 +650,13 @@ pub struct MoreButton {
 pub struct ThrottleView {
     pub text: String,
     pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedFilterView {
+    pub message: String,
+    pub retry_enabled: bool,
+    pub announcement: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1231,6 +1239,7 @@ pub enum Intent {
         list: ListId,
     },
     StopThrottle,
+    TryFilterAgain,
     ShowView {
         view: ViewKind,
     },

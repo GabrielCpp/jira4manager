@@ -2289,7 +2289,7 @@ impl World {
 
     #[must_use]
     pub fn group_search(&self, text: &str, token: Option<&str>) -> Option<GroupSearch> {
-        let query = jql::parse(text).ok()?;
+        let query = jql::parse_unterminated(text).ok()?;
         self.group_of(&query, token)
     }
 

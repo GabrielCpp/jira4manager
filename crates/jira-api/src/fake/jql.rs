@@ -159,6 +159,21 @@ fn is_word(token: &Token, expected: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Query, JqlError> {
+    let query = parse_unterminated(text)?;
+    let unterminated = query.filters.iter().any(|filter| {
+        filter.field == Field::Text
+            && filter
+                .values
+                .iter()
+                .any(|value| value.matches('"').count() % 2 == 1)
+    });
+    if unterminated {
+        return Err(invalid("The quoted string is not terminated."));
+    }
+    Ok(query)
+}
+
+pub fn parse_unterminated(text: &str) -> Result<Query, JqlError> {
     let tokens = tokenize(text)?;
     let split = tokens
         .windows(2)
@@ -473,6 +488,16 @@ mod tests {
             refusal("project = CASE AND colour = red"),
             "Error in the JQL Query: Field 'colour' does not exist or you do not have permission to view it."
         );
+    }
+
+    #[test]
+    fn a_text_with_one_double_quote_is_refused_as_an_unterminated_string() {
+        assert_eq!(
+            refusal("project = CASE AND text ~ \"export \\\"timeout\""),
+            "Error in the JQL Query: The quoted string is not terminated."
+        );
+        assert!(parse("project = CASE AND text ~ \"export timeout\"").is_ok());
+        assert!(parse("project = CASE AND text ~ \"export \\\"a\\\" timeout\"").is_ok());
     }
 
     #[test]

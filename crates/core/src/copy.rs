@@ -338,6 +338,27 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 }
 
 #[must_use]
+pub fn refused_filter_line(error: &JiraError) -> Option<String> {
+    match error {
+        JiraError::Status { code, messages, .. } if !matches!(code, 401 | 429) => Some(
+            messages
+                .first()
+                .filter(|message| !message.trim().is_empty())
+                .map_or_else(|| SEARCH_NOT_ANSWERED.to_owned(), Clone::clone),
+        ),
+        JiraError::Plain { code, .. } if !matches!(code, 401 | 429) => {
+            Some(SEARCH_NOT_ANSWERED.to_owned())
+        }
+        JiraError::Status { .. }
+        | JiraError::Plain { .. }
+        | JiraError::RateLimited { .. }
+        | JiraError::Unreachable
+        | JiraError::NoSuchHost
+        | JiraError::Decode(_) => None,
+    }
+}
+
+#[must_use]
 pub fn board_option(name: &str, scrum: bool) -> String {
     format!("{name}{}", board_kind(scrum))
 }
@@ -635,6 +656,7 @@ pub const DONE_GROUP: &str = "Done";
 pub const NO_TO_DO_ISSUES: &str = "No issue is to do.";
 pub const COUNTING: &str = "Counting…";
 pub const FILTERING: &str = "Filtering…";
+pub const SEARCH_NOT_ANSWERED: &str = "Jira could not answer this search.";
 pub const LOAD_MORE: &str = "Load more";
 pub const STOP: &str = "Stop";
 pub const JIRA_COUNT_APPROXIMATE: &str = "Jira's count is approximate.";
@@ -1512,6 +1534,64 @@ pub fn locked_label(name: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use jira_api::JiraError;
+
+    fn line_of(code: u16, messages: &[&str]) -> Option<String> {
+        super::refused_filter_line(&JiraError::status(
+            code,
+            messages
+                .iter()
+                .map(|message| (*message).to_owned())
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn a_refused_filter_reads_the_first_message_as_jira_wrote_it() {
+        let parser = "Error in the JQL Query: The quoted string is not terminated.";
+        for code in [400, 403, 404, 500] {
+            assert_eq!(line_of(code, &[parser]).as_deref(), Some(parser), "{code}");
+        }
+        assert_eq!(line_of(400, &["first", "second"]).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_refused_filter_without_a_message_reads_the_fallback() {
+        for messages in [&[][..], &[""][..], &["  "][..]] {
+            assert_eq!(
+                line_of(400, messages).as_deref(),
+                Some(super::SEARCH_NOT_ANSWERED)
+            );
+        }
+        assert_eq!(
+            line_of(503, &[]).as_deref(),
+            Some(super::SEARCH_NOT_ANSWERED)
+        );
+        let gateway = JiraError::Plain {
+            code: 502,
+            line: "Bad Gateway".to_owned(),
+        };
+        assert_eq!(
+            super::refused_filter_line(&gateway).as_deref(),
+            Some(super::SEARCH_NOT_ANSWERED)
+        );
+    }
+
+    #[test]
+    fn a_refused_filter_raises_no_line_for_a_401_a_429_or_no_status() {
+        assert_eq!(line_of(401, &["Unauthorized"]), None);
+        for error in [
+            JiraError::rate_limited(Some(20)),
+            JiraError::Unreachable,
+            JiraError::NoSuchHost,
+            JiraError::Decode("nope".to_owned()),
+            JiraError::Plain {
+                code: 401,
+                line: String::new(),
+            },
+        ] {
+            assert_eq!(super::refused_filter_line(&error), None, "{error:?}");
+        }
+    }
 
     #[test]
     fn a_backlog_age_reads_just_now_then_whole_minutes_hours_and_days() {

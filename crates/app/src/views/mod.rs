@@ -37,6 +37,7 @@ pub mod palette;
 pub mod pane_focus;
 pub mod progress_bar;
 pub mod property_controls;
+pub mod refused_filter;
 pub mod scroll_bar;
 pub mod selection_bar;
 pub mod shell;

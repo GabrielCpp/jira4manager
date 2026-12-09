@@ -13,9 +13,10 @@ use jira_api::JiraError;
 use jira_api::fake::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 use support::create::{choose_create_type, dialog, type_summary};
 use support::large::{
-    LARGE, advance_seconds, await_foot, cut_off_at, cut_off_large, first_load_held_at_page_three,
-    foot_now, large, limited, load_more, more, scope, searches_for, summaries, throttle,
-    throttled_as, to_do_jql, to_do_searches, todo_now, todo_rows, total, view_count,
+    LARGE, WIDE, WIDE_PROGRESS, advance_seconds, await_foot, cut_off_at, cut_off_large,
+    first_load_held_at_page_three, foot_now, large, limited, load_more, more, scope, searches_for,
+    shaped, summaries, throttle, throttled_as, to_do_jql, to_do_searches, todo_now, todo_rows,
+    total, view_count, wide,
 };
 use support::{
     filter_text, filter_type, group_foot, group_name, group_views, issues_view, more_foot,
@@ -1100,35 +1101,16 @@ fn a_count_held_across_a_trip_away_reads_counting_after_a_failed_reload_until_it
 }
 
 const FULL: &str = "FULL";
-const WIDE: &str = "WIDE";
 const FULL_PROGRESS: usize = 1_020;
 const FULL_TODO: usize = 3_980;
 const FULL_DONE: usize = 2_100;
-const WIDE_PROGRESS: usize = 4_500;
 const WIDE_TODO: usize = 2_500;
 const TEXT: &str = "export timeout";
-
-fn shaped(project: &str, shape: scenarios::LargeShape) -> (FakeJira, CoreHarness) {
-    let fake = FakeJira::mockup_world();
-    scenarios::large_project(&fake, project, shape);
-    let harness = signed_in_to(&fake);
-    (fake, harness)
-}
 
 fn full() -> (FakeJira, CoreHarness) {
     shaped(
         FULL,
         scenarios::LargeShape::new(scenarios::LARGE_OPEN, scenarios::LARGE_TOTAL),
-    )
-}
-
-fn wide() -> (FakeJira, CoreHarness) {
-    shaped(
-        WIDE,
-        scenarios::LargeShape {
-            progress: WIDE_PROGRESS,
-            ..scenarios::LargeShape::new(7_000, 7_000)
-        },
     )
 }
 

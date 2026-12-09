@@ -162,6 +162,20 @@ async fn an_in_process_count_is_logged_as_a_count_of_its_project() {
 }
 
 #[tokio::test]
+async fn an_unterminated_quote_in_a_text_is_refused_by_a_search_and_a_count_with_jiras_message() {
+    let fake = small_large();
+    let quoted = "project = LARGE AND statusCategory = \"To Do\" AND text ~ \"export \\\"timeout\" ORDER BY priority DESC, updated DESC";
+    let message = "Error in the JQL Query: The quoted string is not terminated.";
+
+    let searched = todo_page(&fake, quoted, None).await.unwrap_err();
+    let counted = fake.count_issues(quoted).await.unwrap_err();
+
+    assert_eq!(searched, failed(400, message));
+    assert_eq!(counted, failed(400, message));
+    assert!(todo_page(&fake, TODO_TEXT, None).await.is_ok());
+}
+
+#[tokio::test]
 async fn a_failing_page_fails_on_its_number_alone() {
     let fake = small_large();
     fake.list_fault(ListFault::PageFails {
@@ -269,6 +283,27 @@ async fn a_delay_slows_a_to_do_page_with_a_token_or_a_text_clause_alone() {
     assert_eq!(first, Duration::ZERO);
     assert!(paged >= wait, "{paged:?}");
     assert!(narrowed >= wait, "{narrowed:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delay_slows_a_refused_to_do_search_like_an_answered_one() {
+    let fake = small_large();
+    scenarios::apply(&fake, "todo-delay=LARGE:5000").unwrap();
+    let quoted = "project = LARGE AND statusCategory = \"To Do\" AND text ~ \"export \\\"timeout\" ORDER BY priority DESC, updated DESC";
+    let wait = Duration::from_secs(5);
+
+    let started = tokio::time::Instant::now();
+    let refused = todo_page(&fake, quoted, None).await.unwrap_err();
+    let waited = started.elapsed();
+
+    assert_eq!(
+        refused,
+        failed(
+            400,
+            "Error in the JQL Query: The quoted string is not terminated."
+        )
+    );
+    assert!(waited >= wait, "{waited:?}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1762,6 +1762,7 @@ impl AppModel {
             intent @ (Intent::LoadMore { .. }
             | Intent::RetryListPage { .. }
             | Intent::RetryList { .. }
+            | Intent::TryFilterAgain
             | Intent::StopThrottle) => self.list_intent(&intent),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),

@@ -11,6 +11,8 @@ use super::{
 };
 
 pub const LARGE: &str = "LARGE";
+pub const WIDE: &str = "WIDE";
+pub const WIDE_PROGRESS: usize = 4_500;
 const WHOLE_PROGRESS: usize = 20;
 
 pub fn total() -> usize {
@@ -155,4 +157,21 @@ pub fn first_load_held_at_page_three(fake: &FakeJira, harness: &CoreHarness) -> 
     select_project(harness, LARGE);
     harness.settle_until(|_| todo_rows(harness) == 200 && to_do_searches(fake).len() == 3);
     third
+}
+
+pub fn shaped(project: &str, shape: scenarios::LargeShape) -> (FakeJira, CoreHarness) {
+    let fake = FakeJira::mockup_world();
+    scenarios::large_project(&fake, project, shape);
+    let harness = signed_in_to(&fake);
+    (fake, harness)
+}
+
+pub fn wide() -> (FakeJira, CoreHarness) {
+    shaped(
+        WIDE,
+        scenarios::LargeShape {
+            progress: WIDE_PROGRESS,
+            ..scenarios::LargeShape::new(7_000, 7_000)
+        },
+    )
 }

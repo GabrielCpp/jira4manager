@@ -45,6 +45,7 @@ use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
+use crate::views::refused_filter;
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
@@ -97,6 +98,8 @@ pub struct Shell {
     pending_focus: Pending,
     focus_due: Cell<bool>,
     group_focus: DueFocus,
+    refused_focus: DueFocus,
+    last_filter_control: Option<String>,
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
@@ -200,6 +203,8 @@ impl Shell {
             pending_focus: Pending::default(),
             focus_due: Cell::default(),
             group_focus: DueFocus::default(),
+            refused_focus: DueFocus::default(),
+            last_filter_control: None,
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
@@ -676,7 +681,7 @@ impl Shell {
         }
     }
 
-    fn returns_after_frame(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 3] {
+    fn returns_after_frame(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 4] {
         let button = self.attach.button_focus.is_due().then(|| {
             after_prepaint(shell, |shell, window, cx| {
                 let due = &mut shell.attach.button_focus;
@@ -695,7 +700,13 @@ impl Shell {
                 due.pay(&shell.focus, &shell.list_focus, window, cx);
             })
         });
-        [button, value, group]
+        let refused = self.refused_focus.is_due().then(|| {
+            after_prepaint(shell, |shell, window, cx| {
+                let filter = shell.filter.read(cx).focus_handle(cx);
+                shell.refused_focus.pay(&shell.focus, &filter, window, cx);
+            })
+        });
+        [button, value, group, refused]
     }
 
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1372,6 +1383,19 @@ impl Shell {
             .and_then(|held| foot_focus(held, main_of(&self.snapshot)));
         if let Some(target) = &moved {
             self.group_focus.owe(target.clone(), window, cx);
+        }
+        if let Some(held) = held.as_deref() {
+            if let Some(control) = refused_filter::filter_control(held) {
+                self.last_filter_control = Some(control);
+            }
+            let shown = main_of(&self.snapshot)
+                .and_then(|main| main.issues.as_ref())
+                .is_some_and(|issues| issues.refused.is_some());
+            if let Some(target) =
+                refused_filter::returns_to(held, self.last_filter_control.as_deref(), shown)
+            {
+                self.refused_focus.owe(target, window, cx);
+            }
         }
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());

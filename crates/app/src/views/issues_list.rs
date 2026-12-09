@@ -15,7 +15,9 @@ use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
-use crate::views::{group_foot, issue_filters, issues_toolbar, send, throttle_line};
+use crate::views::{
+    group_foot, issue_filters, issues_toolbar, refused_filter, send, throttle_line,
+};
 use crate::widgets::{button, focus_ring, note, ring_color, select};
 use crate::{a11y, strings};
 
@@ -233,6 +235,12 @@ pub fn render(
                 .throttle
                 .as_ref()
                 .map(|throttle| throttle_line::render(throttle, handle, cx)),
+        )
+        .children(
+            issues
+                .refused
+                .as_ref()
+                .map(|line| refused_filter::render(line, handle, cx)),
         )
         .child(
             v_flex()

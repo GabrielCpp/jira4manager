@@ -9,7 +9,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::views::send;
-use crate::widgets::{button, focus_ring, note, region, ring_color};
+use crate::widgets::{Btn, button, focus_ring, note, region, ring_color};
 use crate::{a11y, strings};
 
 pub const AREA_PADDING: f32 = 12.;
@@ -103,20 +103,43 @@ pub fn failure(
         .child(retry_button(prefix, retry_name, retry, handle))
 }
 
-pub fn retry_button(
-    prefix: &str,
-    name: &str,
-    retry: Intent,
-    handle: &Rc<CoreHandle>,
-) -> impl IntoElement {
+pub fn retry_button(prefix: &str, name: &str, retry: Intent, handle: &Rc<CoreHandle>) -> Btn {
     button(&format!("{prefix}-retry"), name)
         .text(strings::TRY_AGAIN)
         .on_click(send(handle, retry))
 }
 
 pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Stateful<Div> {
+    banner_as(id, text, Role::Alert, retry, cx)
+}
+
+pub fn banner_as(
+    id: &str,
+    text: &str,
+    role: Role,
+    retry: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
+    banner_with(
+        id,
+        text,
+        role,
+        div().flex_1().min_w_0().child(text.to_owned()),
+        retry,
+        cx,
+    )
+}
+
+pub fn banner_with(
+    id: &str,
+    text: &str,
+    role: Role,
+    body: impl IntoElement,
+    retry: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
     let selector = id.to_owned();
-    region(id, text, Role::Alert)
+    region(id, text, role)
         .debug_selector(move || selector)
         .flex()
         .items_center()
@@ -127,7 +150,7 @@ pub fn banner(id: &str, text: &str, retry: impl IntoElement, cx: &App) -> Statef
         .border_color(cx.theme().danger)
         .rounded_md()
         .text_color(cx.theme().foreground)
-        .child(div().min_w_0().child(text.to_owned()))
+        .child(body)
         .child(div().flex_none().child(retry))
 }
 

@@ -5,7 +5,7 @@ use jira_api::{AllowedValue, IssueType, JiraError};
 use super::{AppModel, Cmd, Msg, Place, timer};
 use crate::copy;
 use crate::jql::ListQuery;
-use crate::snapshot::{GroupFoot, Intent, ListId, MoreButton, ThrottleView};
+use crate::snapshot::{GroupFoot, Intent, ListId, MoreButton, RefusedFilterView, ThrottleView};
 use crate::state::filters::QueryClauses;
 use crate::state::groups::GroupKind;
 use crate::state::issues::{IssuesState, ProjectMemory, ShowDone};
@@ -162,6 +162,17 @@ pub(super) fn throttle_view(groups: &IssuesGroups) -> Option<ThrottleView> {
     })
 }
 
+pub(super) fn refused_view(groups: &IssuesGroups) -> Option<RefusedFilterView> {
+    let message = groups.refused.message()?;
+    Some(RefusedFilterView {
+        message: message.to_owned(),
+        retry_enabled: groups
+            .get(GroupKind::ToDo)
+            .is_none_or(IssuesGroup::retry_ready),
+        announcement: groups.refused.announcement(),
+    })
+}
+
 fn scope_of(types: Option<&[IssueType]>) -> Vec<String> {
     types
         .unwrap_or_default()
@@ -248,6 +259,7 @@ impl AppModel {
                 list: ListId::Issues(kind),
             } => self.retry_list(*kind),
             Intent::StopThrottle => self.stop_throttle(),
+            Intent::TryFilterAgain => self.try_filter_again(),
             _ => Vec::new(),
         }
     }
@@ -418,6 +430,7 @@ impl AppModel {
                 (asks, asked)
             },
         );
+        self.settle_refused(&project);
         self.retain_highlight();
         cmds
     }
@@ -535,7 +548,35 @@ impl AppModel {
             memory.groups.settle_local();
         }
         self.replay_kept_on_issues(asked);
+        let cmds = self.routed_page(project, kind, asked, routed);
+        self.settle_refused(project);
+        cmds
+    }
+
+    fn routed_page(
+        &mut self,
+        project: &str,
+        kind: GroupKind,
+        asked: u64,
+        routed: Routed,
+    ) -> Vec<Cmd> {
         match routed {
+            Routed::Refused(asks, message, query) => {
+                if kind == GroupKind::ToDo
+                    && let Some(memory) = self.memories.get_mut(project)
+                {
+                    memory.groups.refused.raise(message, query);
+                }
+                self.routed_page(project, kind, asked, Routed::Asks(asks))
+            }
+            Routed::Unanswered(asks, query) => {
+                if kind == GroupKind::ToDo
+                    && let Some(memory) = self.memories.get_mut(project)
+                {
+                    memory.groups.refused.retire_unless_for(&query);
+                }
+                self.routed_page(project, kind, asked, Routed::Asks(asks))
+            }
             Routed::Asks(asks) => {
                 let cmds = self.list_cmds(project, kind, asks, asked);
                 self.retain_highlight();
@@ -557,6 +598,47 @@ impl AppModel {
                 Vec::new()
             }
         }
+    }
+
+    fn settle_refused(&mut self, project: &str) {
+        let answered = self
+            .issues_group(project, GroupKind::ToDo)
+            .is_some_and(|group| {
+                !group.filtering()
+                    && group.shown.query == self.group_query(GroupKind::ToDo, project, &group.scope)
+            });
+        if answered && let Some(memory) = self.memories.get_mut(project) {
+            memory.groups.refused.clear();
+        }
+    }
+
+    fn try_filter_again(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        let shown = self
+            .memories
+            .get(&project)
+            .is_some_and(|memory| memory.groups.refused.message().is_some());
+        let Some(scope) = self
+            .issues_group(&project, GroupKind::ToDo)
+            .map(|group| group.scope.clone())
+            .filter(|_| shown)
+        else {
+            return Vec::new();
+        };
+        let generation = self.next_generation();
+        let query = self.group_query(GroupKind::ToDo, &project, &scope);
+        let asks = self
+            .issues_group_mut(&project, GroupKind::ToDo)
+            .map(|group| group.try_filter_again(query, generation))
+            .unwrap_or_default();
+        if !asks.is_empty()
+            && let Some(load) = self.issues.as_mut()
+        {
+            load.filter_asked = Some(load.generation);
+        }
+        self.list_cmds(&project, GroupKind::ToDo, asks, generation)
     }
 
     fn list_count(
@@ -589,6 +671,11 @@ impl AppModel {
             return Vec::new();
         };
         if group.throttled(generation, seconds, tick) {
+            if kind == GroupKind::ToDo
+                && let Some(memory) = self.memories.get_mut(project)
+            {
+                memory.groups.refused.clear();
+            }
             vec![Cmd::StartTimer {
                 generation: tick,
                 duration: TICK,

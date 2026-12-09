@@ -2,7 +2,7 @@ use jira_api::{IssueRow, JiraError};
 
 use super::board_filters::FilterScope;
 use super::issues_groups::{
-    group_foot, group_header, head_text, holds_a_state, throttle_view, view_count,
+    group_foot, group_header, head_text, holds_a_state, refused_view, throttle_view, view_count,
 };
 use super::pills::{epic_summary, idle_pills};
 use super::{AppModel, Cmd, Opened, Place};
@@ -23,6 +23,9 @@ impl AppModel {
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
         let mut cmds = self.clear_detail();
         self.leave_project();
+        for memory in self.memories.values_mut() {
+            memory.groups.refused.clear();
+        }
         self.leave_epics();
         self.leave_board();
         self.current = Some(key.to_string());
@@ -477,12 +480,20 @@ impl AppModel {
                 .and_then(|memory| throttle_view(&memory.groups)),
             IssuesState::Skeleton | IssuesState::Failed(_) => None,
         };
+        let refused = match &load.state {
+            IssuesState::Listing(_) if throttle.is_none() => self
+                .memories
+                .get(&load.project)
+                .and_then(|memory| refused_view(&memory.groups)),
+            IssuesState::Listing(_) | IssuesState::Skeleton | IssuesState::Failed(_) => None,
+        };
         IssuesView {
             project_key: load.project.clone(),
             project_name: self.project_name(&load.project),
             toolbar,
             state,
             throttle,
+            refused,
         }
     }
 

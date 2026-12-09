@@ -888,6 +888,20 @@ filter_by ""
 timeout 20 "${xdo[@]}" key BackSpace
 timeout 20 "${xdo[@]}" key Escape
 
+filter_by 'export "timeout'
+sleep 4
+shows issues-refused issues-refused-retry
+shot 20h-todo-refused-filter
+click_id issues-refused-retry
+sleep 0.5
+shot 20i-todo-refused-retrying
+sleep 4
+shows issues-refused-text-2
+filter_by ""
+timeout 20 "${xdo[@]}" key BackSpace
+timeout 20 "${xdo[@]}" key Escape
+shows --gone issues-refused
+
 click_id project-LARGE2
 sleep 4
 count_text="$(shows --name issues-count)" || exit 1

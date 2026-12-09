@@ -7,29 +7,14 @@ use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ListId};
 use j4m_core::{PAUSE, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
 use support::Ui;
+use support::large::{FILTER, LARGE, OPEN, assert_region, filtered, large, opened};
 
 mod support;
 
-const LARGE: &str = "LARGE";
-const OPEN: usize = 1_500;
-const FILTER: &str = "issues-filter-text";
 const TODO_HEADER: &str = "group-to-do-to-do";
 
 fn total() -> Option<u64> {
     u64::try_from(scenarios::large_todo(OPEN)).ok()
-}
-
-fn large() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    scenarios::large_project(&fake, LARGE, scenarios::LargeShape::new(OPEN, OPEN));
-    fake
-}
-
-fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
-    let mut ui = Ui::signed_in_with(cx, fake);
-    ui.click(&format!("project-{LARGE}"));
-    ui.settle();
-    ui
 }
 
 fn far() -> FakeJira {
@@ -56,11 +41,6 @@ fn far_to_do_rows(ui: &mut Ui<'_>) -> Vec<String> {
         .collect()
 }
 
-fn filtered(ui: &mut Ui<'_>, text: &str) {
-    ui.type_into(FILTER, text);
-    ui.advance(PAUSE);
-}
-
 fn to_do_busy(ui: &mut Ui<'_>) -> bool {
     ui.node(TODO_HEADER).pending
 }
@@ -78,12 +58,6 @@ fn to_do_rows(ui: &mut Ui<'_>) -> usize {
         .filter_map(|key| key.strip_prefix("LARGE-")?.parse::<usize>().ok())
         .filter(|at| *at <= last)
         .count()
-}
-
-fn assert_region(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
-    let node = ui.node(id);
-    assert_eq!(node.role, role, "{id}");
-    assert_eq!(node.label, label, "{id}");
 }
 
 #[gpui::test]
