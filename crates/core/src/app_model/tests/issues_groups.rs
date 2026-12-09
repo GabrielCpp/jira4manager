@@ -81,6 +81,7 @@ fn answer(
         asked: at.asked,
         token: at.token.clone(),
         result,
+        tries_spent: false,
     })
 }
 

@@ -1,3 +1,5 @@
+pub const LONGEST_WAIT: u64 = 30;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JiraError {
     #[error("Jira answered {code}")]
@@ -41,7 +43,7 @@ impl JiraError {
     #[must_use]
     pub fn rate_limited(retry_after: Option<u64>) -> Self {
         Self::RateLimited {
-            retry_after,
+            retry_after: retry_after.filter(|seconds| *seconds <= LONGEST_WAIT),
             messages: Vec::new(),
             fields: Vec::new(),
         }
@@ -66,3 +68,27 @@ impl JiraError {
 #[derive(Debug, thiserror::Error)]
 #[error("no such host")]
 pub struct NoSuchHost;
+
+#[cfg(test)]
+mod tests {
+    use super::{JiraError, LONGEST_WAIT};
+
+    fn waited(seconds: u64) -> Option<u64> {
+        match JiraError::rate_limited(Some(seconds)) {
+            JiraError::RateLimited { retry_after, .. } => retry_after,
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_wait_from_zero_to_the_longest_is_kept() {
+        assert_eq!(waited(0), Some(0));
+        assert_eq!(waited(LONGEST_WAIT), Some(LONGEST_WAIT));
+    }
+
+    #[test]
+    fn a_wait_past_the_longest_is_not_waited_out() {
+        assert_eq!(waited(LONGEST_WAIT + 1), None);
+        assert_eq!(waited(45), None);
+    }
+}

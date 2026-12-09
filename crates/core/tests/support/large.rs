@@ -1,13 +1,16 @@
 use std::time::Duration;
 
 use j4m_core::jql::ListQuery;
-use j4m_core::snapshot::{GroupFoot, GroupKind, GroupView, IssuesState, ListId, ThrottleView};
+use j4m_core::snapshot::{
+    GroupFoot, GroupKind, GroupView, IssuesState, ListId, RefusedFilterView, ThrottleView,
+};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 
 use super::{
-    issues_view, main_view, more_foot, requests_to, select_project, signed_in_to, toolbar_view,
+    issues_view, main_view, more_foot, requests_to, select_project, signed_in_to, todo_group,
+    toolbar_view,
 };
 
 pub const LARGE: &str = "LARGE";
@@ -174,4 +177,25 @@ pub fn wide() -> (FakeJira, CoreHarness) {
             ..scenarios::LargeShape::new(7_000, 7_000)
         },
     )
+}
+
+pub fn refused(harness: &CoreHarness) -> Option<RefusedFilterView> {
+    issues_view(harness).refused
+}
+
+pub fn line(message: &str, enabled: bool, announcement: u64) -> RefusedFilterView {
+    RefusedFilterView {
+        message: message.to_owned(),
+        retry_enabled: enabled,
+        announcement,
+    }
+}
+
+pub fn undimmed(harness: &CoreHarness) {
+    harness.settle_until(|_| !todo_group(harness).dimmed);
+    harness.settle();
+}
+
+pub fn try_again(harness: &CoreHarness) {
+    harness.send(Intent::TryFilterAgain);
 }

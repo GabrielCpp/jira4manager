@@ -225,6 +225,7 @@ fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<C
             asked,
             token,
             result: Ok((found, None)),
+            tries_spent: false,
         });
         rest.extend(echo_groups(model, more, rows));
     }
@@ -267,6 +268,7 @@ fn land_page(
         asked: *asked,
         token: token.clone(),
         result,
+        tries_spent: false,
     })
 }
 
@@ -702,7 +704,7 @@ fn an_update_that_leaves_main_stops_the_paging() {
 
     let cmds = model.update(Msg::Intent(Intent::SignOut));
 
-    assert!(cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues)));
+    assert!(cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues { .. })));
 }
 
 #[test]
@@ -711,7 +713,7 @@ fn an_update_that_stays_in_main_does_not_stop_the_paging() {
 
     let cmds = answered(&mut model, "A", 1, page(&["A-1"]));
 
-    assert!(!cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues)));
+    assert!(!cmds.iter().any(|cmd| matches!(cmd, Cmd::StopIssues { .. })));
 }
 
 #[test]
@@ -946,7 +948,7 @@ fn a_401_in_a_persisted_session_removes_the_rejected_token_once() {
                 issued_for,
                 ..
             },
-            Cmd::StopIssues
+            Cmd::StopIssues { .. }
         ] if *issued_for == Token::new("secret")
     ));
     assert_eq!(rejected_projects(&mut model, epoch).len(), 0);
@@ -959,7 +961,7 @@ fn a_401_in_a_session_that_never_stored_its_token_removes_nothing() {
     let cmds = rejected_projects(&mut model, epoch);
     assert!(matches!(
         cmds.as_slice(),
-        [Cmd::EndSession, Cmd::StopIssues]
+        [Cmd::EndSession, Cmd::StopIssues { .. }]
     ));
 }
 
@@ -995,7 +997,7 @@ fn a_401_while_the_removal_of_a_sign_out_is_out_sends_no_second_removal() {
     let cmds = rejected_projects(&mut model, epoch);
     assert!(matches!(
         cmds.as_slice(),
-        [Cmd::EndSession, Cmd::StopIssues]
+        [Cmd::EndSession, Cmd::StopIssues { .. }]
     ));
     assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
 }
@@ -1044,6 +1046,7 @@ fn answers_of_an_earlier_epoch_change_nothing_and_ask_for_nothing() {
             asked: 1,
             token: None,
             result: Ok((page(&["A-8"]).rows, None)),
+            tries_spent: false,
         },
         Msg::TransitionRan {
             epoch: old,
@@ -1185,7 +1188,7 @@ fn only_commands_that_reach_jira_report_it() {
             reason: DeleteReason::SignOut,
             issued_for: Token::new("secret"),
         },
-        Cmd::StopIssues,
+        Cmd::StopIssues { keep: Vec::new() },
         Cmd::EndSession,
         Cmd::StartTimer {
             generation: 1,

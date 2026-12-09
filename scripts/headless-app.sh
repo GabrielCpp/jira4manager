@@ -808,7 +808,7 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
   fi
 fi
 
-large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3"
+large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1"
 cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
 pids+=("$!")
 for _ in $(seq 1 100); do
@@ -897,6 +897,17 @@ sleep 0.5
 shot 20i-todo-refused-retrying
 sleep 4
 shows issues-refused-text-2
+filter_by ""
+timeout 20 "${xdo[@]}" key BackSpace
+timeout 20 "${xdo[@]}" key Escape
+shows --gone issues-refused
+
+click_id project-LARGE4
+sleep 4
+filter_by "export"
+shows issues-refused issues-refused-retry
+sleep 1
+shot 20j-todo-four-tries
 filter_by ""
 timeout 20 "${xdo[@]}" key BackSpace
 timeout 20 "${xdo[@]}" key Escape

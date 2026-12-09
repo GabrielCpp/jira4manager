@@ -303,9 +303,9 @@ impl Executor {
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
         let commenting = matches!(cmd, Cmd::ReadComments { .. });
         match cmd {
-            Cmd::StopIssues => {
+            Cmd::StopIssues { keep } => {
                 self.stop_paging();
-                self.stop_lists();
+                self.stop_lists_except(&keep);
                 return;
             }
             Cmd::StopList { list, counts } => {
@@ -443,6 +443,17 @@ impl Executor {
         }
     }
 
+    fn stop_lists_except(&self, keep: &[ListId]) {
+        let mut held = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
+        held.retain(|list, task| {
+            let kept = keep.contains(list);
+            if !kept {
+                task.abort();
+            }
+            kept
+        });
+    }
+
     fn stop_counts(&self) {
         let counts = std::mem::take(
             &mut *self
@@ -529,7 +540,7 @@ impl Executor {
                 });
             }
             cmd @ (Cmd::ListPage { .. } | Cmd::ListCount { .. }) => self.execute_list(cmd).await,
-            Cmd::StopList { .. } | Cmd::StopIssues | Cmd::StopRead | Cmd::EndSession => {}
+            Cmd::StopList { .. } | Cmd::StopIssues { .. } | Cmd::StopRead | Cmd::EndSession => {}
             Cmd::StartTimer {
                 generation,
                 duration,
@@ -1963,7 +1974,7 @@ impl Executor {
                         seconds,
                     });
                 };
-                let result = self
+                let (result, tries_spent) = self
                     .list_page(
                         &query,
                         token.as_deref(),
@@ -1978,6 +1989,7 @@ impl Executor {
                     asked,
                     token,
                     result,
+                    tries_spent,
                 });
             }
             Cmd::ListCount {
@@ -2005,19 +2017,25 @@ impl Executor {
         query: &ListQuery,
         token: Option<&str>,
         on_wait: Option<impl Fn(u64)>,
-    ) -> PageAnswer {
-        let api = self.api()?;
+    ) -> (PageAnswer, bool) {
+        let api = match self.api() {
+            Ok(api) => api,
+            Err(error) => return (Err(error), false),
+        };
         let jql = query.jql();
-        let page = self
+        let Tried { result, spent } = self
             .with_wait_reporting(
                 Backoff::AsAsked,
                 || api.search_jql(&jql, &ROW_FIELDS, token),
                 on_wait,
             )
-            .await?;
-        let (mut rows, next) = token_page(page);
-        standard_only(&query.type_ids, &mut rows);
-        Ok((rows, next))
+            .await;
+        let answer = result.map(|page| {
+            let (mut rows, next) = token_page(page);
+            standard_only(&query.type_ids, &mut rows);
+            (rows, next)
+        });
+        (answer, spent)
     }
 
     async fn list_count(&self, query: &ListQuery) -> Result<u64, JiraError> {
@@ -2032,7 +2050,9 @@ impl Executor {
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, JiraError>> + Send,
     {
-        self.with_wait_reporting(backoff, op, None::<fn(u64)>).await
+        self.with_wait_reporting(backoff, op, None::<fn(u64)>)
+            .await
+            .result
     }
 
     async fn with_wait_reporting<T, F, Fut>(
@@ -2040,7 +2060,7 @@ impl Executor {
         backoff: Backoff,
         mut op: F,
         on_wait: Option<impl Fn(u64)>,
-    ) -> Result<T, JiraError>
+    ) -> Tried<T>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, JiraError>> + Send,
@@ -2053,14 +2073,16 @@ impl Executor {
                     ..
                 }) if attempt < WAIT_ATTEMPTS => {
                     match &on_wait {
-                        Some(report) if seconds > 0 => {
-                            self.wait_with_filters(seconds, report).await;
-                        }
-                        _ => self.ports.clock.sleep(backoff.wait(attempt, seconds)).await,
+                        Some(report) => self.wait_with_filters(seconds, report).await,
+                        None => self.ports.clock.sleep(backoff.wait(attempt, seconds)).await,
                     }
                     attempt += 1;
                 }
-                other => return other,
+                result => {
+                    let spent = attempt == WAIT_ATTEMPTS
+                        && matches!(result, Err(JiraError::RateLimited { .. }));
+                    return Tried { result, spent };
+                }
             }
         }
     }
@@ -2069,6 +2091,9 @@ impl Executor {
         let mut restarts = restart_wait(&self.filter_wait, seconds, report);
         let mut seconds = *restarts.borrow_and_update();
         loop {
+            if seconds == 0 {
+                return;
+            }
             let sleep = self.ports.clock.sleep(Duration::from_secs(seconds));
             let restarted = matches!(
                 select(sleep, Box::pin(restarts.changed())).await,
@@ -2093,6 +2118,11 @@ fn restart_wait(
         report(seconds);
     });
     restarts
+}
+
+struct Tried<T> {
+    result: Result<T, JiraError>,
+    spent: bool,
 }
 
 struct Listed {

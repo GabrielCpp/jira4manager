@@ -149,6 +149,26 @@ impl IssuesGroup {
         Some(self)
     }
 
+    #[must_use]
+    pub fn left_view(self) -> Option<Self> {
+        if self.waits_on_filter() {
+            return Some(self);
+        }
+        self.left()
+    }
+
+    #[must_use]
+    pub fn waits_on_filter(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.sent == Sent::Filter)
+    }
+
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn open_failed(&mut self) {
         if !self.busy() {
             self.put_back(copy::ISSUES_FAILED);
@@ -256,17 +276,31 @@ impl IssuesGroup {
         asks
     }
 
+    #[cfg(test)]
     pub fn on_page(&mut self, generation: u64, token: Option<&str>, answer: PageAnswer) -> Routed {
+        self.on_tried_page(generation, token, answer, false)
+    }
+
+    pub fn on_tried_page(
+        &mut self,
+        generation: u64,
+        token: Option<&str>,
+        answer: PageAnswer,
+        tries_spent: bool,
+    ) -> Routed {
         if let Some(pending) = self.pending.as_mut()
             && pending.list.generation == generation
         {
-            let refusal = answer.as_ref().err().and_then(copy::refused_filter_line);
+            let refusal = answer
+                .as_ref()
+                .err()
+                .and_then(|error| copy::refused_filter_line(error, tries_spent));
             let sent = pending.sent;
             let asks = pending.list.on_page(token, answer);
             if matches!(pending.list.phase, Phase::FailedEmpty { .. }) {
                 let query = pending.list.query.clone();
                 let settled = self.settle();
-                if refusal.is_some() && query.kind == GroupKind::ToDo {
+                if refusal.is_some() && sent == Sent::Filter && query.kind == GroupKind::ToDo {
                     self.refused = Some(query.clone());
                 }
                 return match (refusal, sent) {
@@ -337,7 +371,8 @@ impl IssuesGroup {
         } else {
             query
         };
-        if self.asking(&query) {
+        if self.asking(&query) || (self.pending.is_none() && self.refused.as_ref() == Some(&query))
+        {
             return Vec::new();
         }
         if self.shown.rows.is_empty() && !self.shown.is_whole() {
@@ -559,6 +594,32 @@ impl IssuesGroups {
 
     pub fn rows(&self) -> impl Iterator<Item = &IssueRow> {
         self.iter().flat_map(|group| group.shown.rows.rows())
+    }
+
+    #[must_use]
+    pub fn left_view(self) -> (Self, Vec<GroupKind>) {
+        let kept: Vec<GroupKind> = self
+            .iter()
+            .filter(|group| group.waits_on_filter())
+            .map(IssuesGroup::kind)
+            .collect();
+        let groups = Self {
+            held: self
+                .held
+                .map(|group| group.and_then(IssuesGroup::left_view)),
+            priorities: self.priorities,
+            parked: self.parked,
+            refused: self.refused,
+        };
+        (groups, kept)
+    }
+
+    #[must_use]
+    pub fn waiting_kinds(&self) -> Vec<GroupKind> {
+        self.iter()
+            .filter(|group| group.waits())
+            .map(IssuesGroup::kind)
+            .collect()
     }
 
     #[must_use]
@@ -1030,7 +1091,6 @@ mod tests {
             JiraError::NoSuchHost,
             JiraError::Decode("x".to_owned()),
             JiraError::status(401, Vec::new()),
-            JiraError::rate_limited(Some(20)),
         ] {
             let mut group = cut_off();
             group.filter(query("export"), 2);
@@ -1045,6 +1105,53 @@ mod tests {
             assert!(!group.filtering());
             assert_eq!(group.shown.rows.len(), 100);
         }
+    }
+
+    #[test]
+    fn a_429_ends_a_filter_search_in_the_four_tries_line_or_the_fallback() {
+        for (spent, message) in [
+            (true, copy::THROTTLE_TRIES_SPENT),
+            (false, copy::SEARCH_NOT_ANSWERED),
+        ] {
+            let mut group = cut_off();
+            group.filter(query("export"), 2);
+
+            let routed = group.on_tried_page(2, None, Err(JiraError::rate_limited(Some(1))), spent);
+
+            assert_eq!(
+                routed,
+                Routed::Refused(Vec::new(), message.to_owned(), query("export"))
+            );
+            assert!(!group.filtering());
+            assert_eq!(group.shown.rows.len(), 100);
+        }
+    }
+
+    #[test]
+    fn a_429_of_a_refresh_search_raises_no_line_and_leaves_no_guard() {
+        let mut group = cut_off();
+        group.refresh(query("export"), scope(), 2);
+        group.pending.as_mut().unwrap().sent = Sent::Refresh;
+
+        let routed = group.on_tried_page(2, None, Err(JiraError::rate_limited(Some(1))), true);
+
+        assert_eq!(routed, Routed::Asks(Vec::new()));
+        let asks = group.refresh(query("export"), scope(), 3);
+        assert_eq!(asks.len(), 1);
+    }
+
+    #[test]
+    fn a_filter_search_survives_a_visit_away_and_a_refresh_search_does_not() {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+        assert!(group.waits_on_filter());
+        let kept = group.left_view().unwrap();
+        assert!(kept.pending.is_some());
+
+        let mut group = cut_off();
+        group.refresh(query("export"), scope(), 2);
+        group.pending.as_mut().unwrap().sent = Sent::Refresh;
+        assert!(group.left_view().unwrap().pending.is_none());
     }
 
     #[test]

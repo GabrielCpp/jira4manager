@@ -22,7 +22,7 @@ use crate::state::paged_list::Header;
 impl AppModel {
     pub(super) fn start_project(&mut self, key: &str) -> Vec<Cmd> {
         let mut cmds = self.clear_detail();
-        self.leave_project();
+        cmds.extend(self.leave_project());
         for memory in self.memories.values_mut() {
             memory.groups.refused.clear();
         }
@@ -71,15 +71,45 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn leave_project(&mut self) {
+    pub(super) fn leave_project(&mut self) -> Vec<Cmd> {
+        self.pause.stop();
+        let Some(project) = self
+            .issues
+            .as_ref()
+            .map(|load| load.project.clone())
+            .or_else(|| self.current.clone())
+        else {
+            return Vec::new();
+        };
+        let away = self.issues.is_none();
+        let Some(memory) = self.memories.get_mut(&project) else {
+            return Vec::new();
+        };
+        let waiting = memory.groups.waiting_kinds();
+        if away && waiting.is_empty() {
+            return Vec::new();
+        }
+        memory.groups = std::mem::take(&mut memory.groups).left();
+        waiting
+            .into_iter()
+            .map(|kind| Cmd::StopList {
+                list: ListId::Issues(kind),
+                counts: true,
+            })
+            .collect()
+    }
+
+    pub(super) fn leave_issues_view(&mut self) -> Vec<ListId> {
         self.pause.stop();
         let Some(load) = self.issues.as_ref() else {
-            return;
+            return Vec::new();
         };
         let Some(memory) = self.memories.get_mut(&load.project) else {
-            return;
+            return Vec::new();
         };
-        memory.groups = std::mem::take(&mut memory.groups).left();
+        let (groups, kept) = std::mem::take(&mut memory.groups).left_view();
+        memory.groups = groups;
+        kept.into_iter().map(ListId::Issues).collect()
     }
 
     fn load_issues(&self, project: &str, generation: u64) -> Cmd {

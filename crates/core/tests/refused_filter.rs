@@ -2,39 +2,21 @@
 
 mod support;
 
-use j4m_core::snapshot::{GroupKind, RefusedFilterView, ViewKind};
+use j4m_core::snapshot::{GroupKind, ViewKind};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 use support::large::{
-    LARGE, cut_off_at, cut_off_large, limited, throttle, to_do_jql, todo_rows, total, view_count,
-    wide,
+    LARGE, cut_off_at, cut_off_large, limited, line, refused, throttle, to_do_jql, todo_rows,
+    total, try_again, undimmed, view_count, wide,
 };
 use support::{
-    choose_type, filter_text, filter_type, issues_view, select_project, shown_group, todo_group,
-    toolbar_view,
+    choose_type, filter_text, filter_type, select_project, shown_group, todo_group, toolbar_view,
 };
 
 const PARSER: &str = "Error in the JQL Query: The quoted string is not terminated.";
 const FAKE_REFUSAL: &str = "The fake refused this call with 400.";
 const QUOTED: &str = "export \"timeout";
-
-fn refused(harness: &CoreHarness) -> Option<RefusedFilterView> {
-    issues_view(harness).refused
-}
-
-fn line(message: &str, enabled: bool, announcement: u64) -> RefusedFilterView {
-    RefusedFilterView {
-        message: message.to_owned(),
-        retry_enabled: enabled,
-        announcement,
-    }
-}
-
-fn undimmed(harness: &CoreHarness) {
-    harness.settle_until(|_| !todo_group(harness).dimmed);
-    harness.settle();
-}
 
 fn refused_large() -> (FakeJira, CoreHarness) {
     let (fake, harness) = cut_off_large();
@@ -48,10 +30,6 @@ fn sent(fake: &FakeJira) -> Vec<Recorded> {
         .into_iter()
         .filter(|request| request.detail.starts_with(&format!("project = {LARGE} ")))
         .collect()
-}
-
-fn try_again(harness: &CoreHarness) {
-    harness.send(Intent::TryFilterAgain);
 }
 
 fn held_retry(fake: &FakeJira, harness: &CoreHarness) -> Held {

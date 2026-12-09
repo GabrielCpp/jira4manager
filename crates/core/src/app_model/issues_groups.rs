@@ -221,13 +221,14 @@ impl AppModel {
                 asked,
                 token,
                 result,
+                tries_spent,
             } => self.list_page(
                 epoch,
                 &project,
                 kind,
                 (generation, asked),
                 token.as_deref(),
-                result,
+                (result, tries_spent),
             ),
             Msg::ListCount {
                 list: ListId::Issues(kind),
@@ -513,13 +514,13 @@ impl AppModel {
             .collect()
     }
 
-    fn shown_group(
+    fn held_group(
         &mut self,
         epoch: u64,
         project: &str,
         kind: GroupKind,
     ) -> Option<&mut IssuesGroup> {
-        if !self.in_main(epoch) || self.issues.as_ref()?.project != project {
+        if !self.in_main(epoch) || self.current.as_deref() != Some(project) {
             return None;
         }
         self.issues_group_mut(project, kind)
@@ -538,12 +539,12 @@ impl AppModel {
         kind: GroupKind,
         (generation, asked): (u64, u64),
         token: Option<&str>,
-        result: PageAnswer,
+        (result, tries_spent): (PageAnswer, bool),
     ) -> Vec<Cmd> {
-        let Some(group) = self.shown_group(epoch, project, kind) else {
+        let Some(group) = self.held_group(epoch, project, kind) else {
             return Vec::new();
         };
-        let routed = group.on_page(generation, token, result);
+        let routed = group.on_tried_page(generation, token, result, tries_spent);
         if let Some(memory) = self.memories.get_mut(project) {
             memory.groups.settle_local();
         }
@@ -667,7 +668,7 @@ impl AppModel {
         seconds: u64,
     ) -> Vec<Cmd> {
         let tick = THROTTLE_TICKS | self.next_generation();
-        let Some(group) = self.shown_group(epoch, project, kind) else {
+        let Some(group) = self.held_group(epoch, project, kind) else {
             return Vec::new();
         };
         if group.throttled(generation, seconds, tick) {
@@ -686,7 +687,7 @@ impl AppModel {
     }
 
     fn throttle_tick(&mut self, tick: u64) -> Vec<Cmd> {
-        let Some(project) = self.main_issues_project() else {
+        let Some(project) = self.current.clone().filter(|_| self.place == Place::Main) else {
             return Vec::new();
         };
         let Some(memory) = self.memories.get_mut(&project) else {

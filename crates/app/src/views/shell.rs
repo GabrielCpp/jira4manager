@@ -45,7 +45,7 @@ use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_controls::{self, PropertyControls};
-use crate::views::refused_filter;
+use crate::views::refused_filter::{self, ShownLines};
 use crate::views::sidebar::Sidebar;
 use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
@@ -1388,9 +1388,11 @@ impl Shell {
             if let Some(control) = refused_filter::filter_control(held) {
                 self.last_filter_control = Some(control);
             }
-            let shown = main_of(&self.snapshot)
-                .and_then(|main| main.issues.as_ref())
-                .is_some_and(|issues| issues.refused.is_some());
+            let issues = main_of(&self.snapshot).and_then(|main| main.issues.as_ref());
+            let shown = ShownLines {
+                refused: issues.is_some_and(|issues| issues.refused.is_some()),
+                throttle: issues.is_some_and(|issues| issues.throttle.is_some()),
+            };
             if let Some(target) =
                 refused_filter::returns_to(held, self.last_filter_control.as_deref(), shown)
             {

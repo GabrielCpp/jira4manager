@@ -89,7 +89,7 @@ pub(super) fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
 pub(super) fn load_of(cmds: &[Cmd]) -> (String, u64) {
     match cmds
         .iter()
-        .filter(|cmd| !matches!(cmd, Cmd::StopIssues))
+        .filter(|cmd| !matches!(cmd, Cmd::StopIssues { .. }))
         .collect::<Vec<_>>()
         .as_slice()
     {

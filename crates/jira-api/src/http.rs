@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
-use crate::error::{FieldError, JiraError, NoSuchHost};
+use crate::error::{FieldError, JiraError, LONGEST_WAIT, NoSuchHost};
 use crate::model::{
     BoardConfiguration, BoardsPage, CommentPage, CountAnswer, CreateField, Created, IssueContent,
     IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself,
@@ -31,7 +31,6 @@ const TYPE_PAGES: u32 = 20;
 const FIELD_PAGE_SIZE: u32 = 200;
 const PEOPLE_PAGE_SIZE: u32 = 50;
 const LINE_LIMIT: usize = 200;
-const LONGEST_WAIT: u64 = 30;
 
 #[derive(Clone)]
 pub struct HttpJira {
@@ -666,5 +665,35 @@ impl JiraApi for HttpJira {
 
     async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
         self.read_fields(key, format!("{field_id},updated")).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_after_seconds;
+
+    #[test]
+    fn a_whole_number_of_seconds_up_to_the_longest_is_waited_out() {
+        for (value, seconds) in [("0", 0), ("1", 1), ("30", 30), ("05", 5), (" 5 ", 5)] {
+            assert_eq!(retry_after_seconds(value), Some(seconds), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn every_other_value_is_not_waited_out() {
+        for value in [
+            "31",
+            "45",
+            "",
+            "soon",
+            "Wed, 21 Oct 2026 07:28:00 GMT",
+            "1.5",
+            "-1",
+            "+5",
+            "5s",
+            "99999999999999999999999",
+        ] {
+            assert_eq!(retry_after_seconds(value), None, "{value:?}");
+        }
     }
 }

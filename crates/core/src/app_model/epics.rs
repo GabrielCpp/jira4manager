@@ -434,11 +434,11 @@ impl AppModel {
     pub(super) fn leave_view(&mut self) -> Option<Cmd> {
         match self.view {
             ViewKind::Issues => {
-                self.leave_project();
+                let keep = self.leave_issues_view();
                 self.filters.values.close_list();
                 self.highlight = None;
                 self.issues = None;
-                return Some(Cmd::StopIssues);
+                return Some(Cmd::StopIssues { keep });
             }
             ViewKind::Epics => self.leave_epics(),
             ViewKind::Board => self.leave_board(),

@@ -8,7 +8,9 @@ use j4m_core::snapshot::ViewKind;
 use j4m_core::{Intent, PAUSE, copy};
 use jira_api::fake::{Call, FakeJira};
 use support::Ui;
-use support::large::{FILTER, assert_region, filtered, large, opened};
+use support::large::{
+    FILTER, assert_refused_line_under_the_filter_bar, assert_region, filtered, large, opened,
+};
 
 mod support;
 
@@ -41,19 +43,7 @@ fn the_line_reads_jiras_message_under_the_filter_bar_and_takes_no_focus(cx: &mut
     let fake = large();
     let mut ui = refused(cx, &fake);
 
-    assert_region(&mut ui, LINE, Role::Status, PARSER);
-    assert_region(&mut ui, &text(1), Role::Label, PARSER);
-    assert_region(&mut ui, RETRY, Role::Button, strings::TRY_AGAIN);
-    assert!(!ui.node(RETRY).disabled);
-    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
-    let bar = ui.bounds("issues-filters");
-    let line = ui.bounds(LINE);
-    let list = ui.bounds("issue-list");
-    assert!(line.top() >= bar.bottom(), "{line:?} above {bar:?}");
-    assert!(
-        line.bottom() <= list.top() + px(1.),
-        "{line:?} over {list:?}"
-    );
+    assert_refused_line_under_the_filter_bar(&mut ui, &text(1), PARSER);
 }
 
 #[gpui::test]

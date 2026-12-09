@@ -8,6 +8,8 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::views::send;
 use crate::widgets::{button, region};
 
+pub const STOP_ID: &str = "issues-throttle-stop";
+
 pub fn render(throttle: &ThrottleView, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
     let stop = Intent::StopThrottle;
     h_flex()
@@ -16,6 +18,8 @@ pub fn render(throttle: &ThrottleView, handle: &Rc<CoreHandle>, cx: &App) -> imp
         .child(
             div()
                 .relative()
+                .flex_1()
+                .min_w_0()
                 .text_color(cx.theme().muted_foreground)
                 .child(
                     region("issues-throttle-countdown", &throttle.text, Role::Label)
@@ -27,5 +31,5 @@ pub fn render(throttle: &ThrottleView, handle: &Rc<CoreHandle>, cx: &App) -> imp
                         .inset_0(),
                 ),
         )
-        .child(button("issues-throttle-stop", copy::STOP).on_click(send(handle, stop)))
+        .child(button(STOP_ID, copy::STOP).on_click(send(handle, stop)))
 }

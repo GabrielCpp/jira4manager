@@ -145,6 +145,7 @@ pub enum Msg {
         asked: u64,
         token: Option<String>,
         result: PageAnswer,
+        tries_spent: bool,
     },
     ListCount {
         epoch: u64,
@@ -731,7 +732,9 @@ pub enum Cmd {
         list: ListId,
         counts: bool,
     },
-    StopIssues,
+    StopIssues {
+        keep: Vec<ListId>,
+    },
     StopRead,
     EndSession,
     ReadIssue {
@@ -981,7 +984,7 @@ impl Cmd {
             | Self::SaveConfig(_)
             | Self::DeleteToken { .. }
             | Self::StopList { .. }
-            | Self::StopIssues
+            | Self::StopIssues { .. }
             | Self::StopRead
             | Self::EndSession
             | Self::StartTimer { .. }
@@ -1182,7 +1185,7 @@ impl AppModel {
             self.recent.clear();
             self.kept_screens.clear();
             self.pending_pick = None;
-            cmds.push(Cmd::StopIssues);
+            cmds.push(Cmd::StopIssues { keep: Vec::new() });
         }
         cmds
     }
