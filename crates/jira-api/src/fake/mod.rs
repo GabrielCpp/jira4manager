@@ -135,12 +135,20 @@ impl Call {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    Open,
+    Answered,
+    Cancelled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
     pub call: Call,
     pub target: String,
     pub detail: String,
     pub token: Option<String>,
+    pub ending: Ending,
 }
 
 pub(crate) type ListedIssues = fn(&mut World, &str, &PageAsk) -> Outcome;
@@ -204,6 +212,8 @@ struct Failure {
 struct State {
     world: World,
     log: Vec<Recorded>,
+    serials: Vec<u64>,
+    next_serial: u64,
     refusals: Vec<Refuse>,
     failures: Vec<Failure>,
     lost: Vec<Call>,
@@ -218,8 +228,69 @@ struct State {
     peak_in_flight: usize,
 }
 
+impl State {
+    fn record(&mut self, recorded: Recorded) -> u64 {
+        self.log.push(recorded);
+        self.next_serial += 1;
+        self.serials.push(self.next_serial);
+        self.next_serial
+    }
+
+    fn delay_for(
+        &self,
+        call: Option<Call>,
+        target: &str,
+        searched: Option<&GroupSearch>,
+    ) -> Duration {
+        let todo_delay = searched
+            .and_then(|searched| self.world.group_delay(searched))
+            .map_or(Duration::ZERO, Duration::from_millis);
+        self.delay
+            .max(todo_delay)
+            .max(call.map_or(Duration::ZERO, |c| {
+                self.delays
+                    .iter()
+                    .filter(|(held, wanted, _)| {
+                        *held == c && matches_target(wanted.as_ref(), target)
+                    })
+                    .map(|(_, _, by)| *by)
+                    .max()
+                    .unwrap_or(Duration::ZERO)
+            }))
+    }
+}
+
 struct Flight {
     state: Arc<Mutex<State>>,
+}
+
+struct Logged {
+    state: Arc<Mutex<State>>,
+    serial: Option<u64>,
+    answered: bool,
+}
+
+impl Logged {
+    fn answered(mut self) {
+        self.answered = true;
+    }
+}
+
+impl Drop for Logged {
+    fn drop(&mut self) {
+        let Some(serial) = self.serial else {
+            return;
+        };
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(at) = state.serials.iter().position(|held| *held == serial) else {
+            return;
+        };
+        state.log[at].ending = if self.answered {
+            Ending::Answered
+        } else {
+            Ending::Cancelled
+        };
+    }
 }
 
 impl Drop for Flight {
@@ -279,6 +350,8 @@ impl FakeJira {
             state: Arc::new(Mutex::new(State {
                 world,
                 log: Vec::new(),
+                serials: Vec::new(),
+                next_serial: 0,
                 refusals: Vec::new(),
                 failures: Vec::new(),
                 lost: Vec::new(),
@@ -499,7 +572,9 @@ impl FakeJira {
     }
 
     pub fn clear_requests(&self) {
-        self.lock().log.clear();
+        let mut state = self.lock();
+        state.log.clear();
+        state.serials.clear();
     }
 
     fn enter(&self) -> Flight {
@@ -519,17 +594,18 @@ impl FakeJira {
         token: Option<&str>,
         write: bool,
         failures: bool,
-    ) -> Admission {
-        let (gates, delay, admission) = {
+    ) -> (Admission, Logged) {
+        let (gates, delay, admission, serial) = {
             let mut state = self.lock();
-            if let Some(call) = call {
-                state.log.push(Recorded {
+            let serial = call.map(|call| {
+                state.record(Recorded {
                     call,
                     target: target.to_owned(),
                     detail: detail.to_owned(),
                     token: token.map(str::to_owned),
-                });
-            }
+                    ending: Ending::Open,
+                })
+            });
             let failure = call
                 .filter(|_| failures)
                 .and_then(|c| {
@@ -586,25 +662,13 @@ impl FakeJira {
                 .filter(|h| h.meets(call, target, detail, searched.as_ref()))
                 .map(|h| h.gate.clone())
                 .collect();
-            let todo_delay = searched
-                .as_ref()
-                .and_then(|searched| state.world.group_delay(searched))
-                .map_or(Duration::ZERO, Duration::from_millis);
-            let delay = state
-                .delay
-                .max(todo_delay)
-                .max(call.map_or(Duration::ZERO, |c| {
-                    state
-                        .delays
-                        .iter()
-                        .filter(|(held, wanted, _)| {
-                            *held == c && matches_target(wanted.as_ref(), target)
-                        })
-                        .map(|(_, _, by)| *by)
-                        .max()
-                        .unwrap_or(Duration::ZERO)
-                }));
-            (gates, delay, admission)
+            let delay = state.delay_for(call, target, searched.as_ref());
+            (gates, delay, admission, serial)
+        };
+        let logged = Logged {
+            state: Arc::clone(&self.state),
+            serial,
+            answered: false,
         };
         for mut gate in gates {
             if gate.wait_for(|open| *open).await.is_err() {
@@ -616,7 +680,7 @@ impl FakeJira {
         } else if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        admission
+        (admission, logged)
     }
 
     pub async fn run<F>(
@@ -647,7 +711,9 @@ impl FakeJira {
         F: FnOnce(&mut World) -> Outcome,
     {
         let _flight = self.enter();
-        match self.admit(call, target, detail, token, write, false).await {
+        let (admission, logged) = self.admit(call, target, detail, token, write, false).await;
+        logged.answered();
+        match admission {
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Fail(_) | Admission::Go | Admission::Lose | Admission::Ignore => {
                 op(&mut self.lock().world)
@@ -714,10 +780,11 @@ impl FakeJira {
         op: impl FnOnce(&mut World) -> Outcome,
     ) -> Result<Answer, JiraError> {
         let _flight = self.enter();
-        match self
+        let (admission, logged) = self
             .admit(Some(call), target, detail, token, write, true)
-            .await
-        {
+            .await;
+        logged.answered();
+        match admission {
             Admission::Fail(error) => return Err(error),
             Admission::Refuse(status) => Err(refusal_for(status)),
             Admission::Go => op(&mut self.lock().world),

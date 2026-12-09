@@ -9,7 +9,6 @@ use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{Category, EpicChip, GroupHead, MoveControl, RowView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::strings;
 use crate::views::layout::RowFit;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
@@ -17,6 +16,7 @@ use crate::widgets::{
     self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
     saving_mark, tick_glyph, tip,
 };
+use crate::{a11y, strings};
 
 const EPIC_CHIP_MAX: f32 = 240.;
 const KEY_WIDTH: f32 = 90.;
@@ -138,40 +138,41 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
     } else {
         ("▸", strings::COLLAPSED)
     };
-    header(&head.id, &header_label(head), head.expanded)
-        .on_click(send(
-            handle,
-            Intent::ToggleGroup {
-                id: head.id.clone(),
-            },
-        ))
-        .px_2()
-        .py_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    region(&format!("{}-chevron", head.id), state, Role::Status)
-                        .w(px(14.))
-                        .child(glyph),
-                )
-                .child(category_icon(
-                    &format!("{}-icon", head.id),
-                    head.category,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(head.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(head.count_text.clone()),
-                ),
-        )
+    let row = header(&head.id, &header_label(head), head.expanded);
+    a11y::update(&head.id, |node| node.pending = head.busy);
+    row.on_click(send(
+        handle,
+        Intent::ToggleGroup {
+            id: head.id.clone(),
+        },
+    ))
+    .px_2()
+    .py_1()
+    .child(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                region(&format!("{}-chevron", head.id), state, Role::Status)
+                    .w(px(14.))
+                    .child(glyph),
+            )
+            .child(category_icon(
+                &format!("{}-icon", head.id),
+                head.category,
+                cx,
+            ))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(head.name.clone()),
+            )
+            .child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(head.count_text.clone()),
+            ),
+    )
 }
 
 #[must_use]

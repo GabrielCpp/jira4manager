@@ -26,6 +26,7 @@ pub mod navigation;
 pub mod option_list;
 pub mod paged_list;
 pub mod palette;
+pub mod pause;
 pub mod pick_list;
 pub mod picker;
 pub mod progress;

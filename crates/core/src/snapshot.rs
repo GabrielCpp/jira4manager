@@ -602,6 +602,7 @@ pub struct GroupHead {
     pub count_text: String,
     pub count_label: String,
     pub expanded: bool,
+    pub busy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

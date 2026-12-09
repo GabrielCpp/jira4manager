@@ -354,7 +354,9 @@ fn a_ticked_person_who_left_the_issues_stays_listed_after_a_refresh() {
     select(&mut model, "A");
     tick(&mut model, Pill::Assignee, "Omar Haddad");
 
-    answer_rows(&mut model, 3, vec![row("A-1", "To Do")]);
+    let generation = super::load_generation(&model);
+
+    answer_rows(&mut model, generation, vec![row("A-1", "To Do")]);
 
     assert_eq!(texts(&model, Pill::Assignee), ["Unassigned", "Omar Haddad"]);
     assert_eq!(ticked(&model, Pill::Assignee), ["Omar Haddad"]);
@@ -697,7 +699,9 @@ fn a_refresh_keeps_the_ticks_and_a_project_switch_clears_them_without_a_read() {
     tick(&mut model, Pill::Priority, "Medium");
     tick(&mut model, Pill::Label, "backend");
 
-    answer_rows(&mut model, 3, mix_rows());
+    let generation = super::load_generation(&model);
+
+    answer_rows(&mut model, generation, mix_rows());
 
     assert_eq!(keys(&model), ["A-2"]);
     assert!(pill(&model, Pill::Label).open);
@@ -1044,7 +1048,8 @@ fn the_query_runs_priorities_in_list_order_and_all_mode_writes_each_label_once()
 fn refuse_later(model: &mut AppModel) {
     select(model, "B");
     select(model, "A");
-    refuse(model, "A", 3);
+    let generation = super::load_generation(model);
+    refuse(model, "A", generation);
 }
 
 fn epic_of(mut row: IssueRow, key: &str, summary: &str, category: Option<&str>) -> IssueRow {
@@ -1572,7 +1577,9 @@ fn a_ticked_epic_no_issue_names_keeps_its_last_group_and_unticking_forgets_it() 
     select(&mut model, "A");
     tick(&mut model, Pill::Epic, "A-11 Zed");
 
-    answer_rows(&mut model, 3, vec![row("A-6", "To Do")]);
+    let generation = super::load_generation(&model);
+
+    answer_rows(&mut model, generation, vec![row("A-6", "To Do")]);
 
     open_list(&mut model, Pill::Epic);
     assert_eq!(
@@ -1583,7 +1590,8 @@ fn a_ticked_epic_no_issue_names_keeps_its_last_group_and_unticking_forgets_it() 
         ]
     );
     tick(&mut model, Pill::Epic, "A-11 Zed");
-    answer_rows(&mut model, 3, vec![row("A-6", "To Do")]);
+    let generation = super::load_generation(&model);
+    answer_rows(&mut model, generation, vec![row("A-6", "To Do")]);
     assert_eq!(texts(&model, Pill::Epic), ["No epic"]);
 }
 

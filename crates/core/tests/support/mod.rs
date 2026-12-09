@@ -3,6 +3,7 @@
 pub mod backlog;
 pub mod create;
 pub mod epics;
+pub mod large;
 pub mod property;
 
 use std::fs::File;
@@ -287,6 +288,21 @@ pub fn type_text(harness: &CoreHarness, text: &str) {
 pub fn choose_type(harness: &CoreHarness, name: &str) {
     let id = type_id(toolbar_view(harness).filters, name);
     harness.send(Intent::ChooseType { id });
+}
+
+pub fn after_pause(harness: &CoreHarness) {
+    harness.settle();
+    harness.advance(j4m_core::PAUSE);
+}
+
+pub fn filter_text(harness: &CoreHarness, text: &str) {
+    type_text(harness, text);
+    after_pause(harness);
+}
+
+pub fn filter_type(harness: &CoreHarness, name: &str) {
+    choose_type(harness, name);
+    after_pause(harness);
 }
 
 pub fn pick_value(harness: &CoreHarness, pill: Pill, text: &str) {

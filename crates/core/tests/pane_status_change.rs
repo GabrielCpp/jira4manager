@@ -10,7 +10,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Held, Recorded, scenarios};
+use jira_api::fake::{Call, Ending, FakeJira, Held, Recorded, scenarios};
 use serde_json::{Value, json};
 use support::{
     group_views, issues_view, main_view, message_text, option_names, pane_view, pick_status,
@@ -504,12 +504,14 @@ fn a_confirmed_change_is_read_back_and_shown_in_the_row_and_the_pane() {
             target: "CASE-3".to_string(),
             detail: "21".to_string(),
             token: None,
+            ending: Ending::Answered,
         },
         Recorded {
             call: Call::ReadStatus,
             target: "CASE-3".to_string(),
             detail: String::new(),
             token: None,
+            ending: Ending::Answered,
         },
     ];
     assert_eq!(writes, expected);

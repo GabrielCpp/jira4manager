@@ -6,10 +6,12 @@ use super::{AppModel, Cmd, Msg, Place, timer};
 use crate::copy;
 use crate::jql::ListQuery;
 use crate::snapshot::{GroupFoot, Intent, ListId, MoreButton, ThrottleView};
+use crate::state::filters::QueryClauses;
 use crate::state::groups::GroupKind;
 use crate::state::issues::{IssuesState, ProjectMemory, ShowDone};
 use crate::state::issues_group::{IssuesGroup, IssuesGroups, Routed};
 use crate::state::paged_list::{Ask, CountState, Header, PageAnswer, Phase, Run};
+use crate::state::pause;
 
 const THROTTLE_TICKS: u64 = 1 << 63;
 const TICK: Duration = Duration::from_secs(1);
@@ -118,6 +120,9 @@ pub(super) fn group_foot(group: &IssuesGroup, shown: usize, filtered: bool) -> O
         | Phase::Halted {
             run: Run::First, ..
         } => Some(GroupFoot::Loading),
+        Phase::Halted { token: Some(_), .. } if group.filtering() && shown > 0 => {
+            Some(more(copy::LOAD_MORE, false))
+        }
         Phase::Running { .. } => Some(more(copy::LOADING, false)),
         Phase::Halted { run: Run::More, .. } if shown > 0 => Some(more(copy::LOADING, false)),
         Phase::CutOff { .. } => Some(more(copy::LOAD_MORE, !group.busy())),
@@ -188,6 +193,8 @@ impl AppModel {
     pub(super) fn timer_fired(&mut self, generation: u64) -> Vec<Cmd> {
         if is_throttle_tick(generation) {
             self.throttle_tick(generation)
+        } else if pause::is_tick(generation) {
+            self.pause_ended(generation)
         } else {
             timer(self.messages.expire(generation))
         }
@@ -255,7 +262,12 @@ impl AppModel {
         )
     }
 
-    pub(super) fn open_groups(&mut self, project: &str, types: Option<&[IssueType]>) -> Vec<Cmd> {
+    pub(super) fn open_groups(
+        &mut self,
+        project: &str,
+        types: Option<&[IssueType]>,
+        asked: u64,
+    ) -> Vec<Cmd> {
         let Some(kinds) = self
             .memories
             .get(project)
@@ -265,7 +277,7 @@ impl AppModel {
         };
         let mut cmds = Vec::new();
         for kind in kinds {
-            cmds.extend(self.open_group(project, kind, types));
+            cmds.extend(self.open_group(project, kind, types, Some(asked)));
         }
         cmds
     }
@@ -275,8 +287,9 @@ impl AppModel {
         project: &str,
         kind: GroupKind,
         types: Option<&[IssueType]>,
+        asked: Option<u64>,
     ) -> Vec<Cmd> {
-        let generation = self.next_list_generation();
+        let generation = self.next_generation();
         let scope = scope_of(types);
         let query = self.group_query(kind, project, &scope);
         let Some(memory) = self.memories.get_mut(project) else {
@@ -296,7 +309,7 @@ impl AppModel {
                 asks
             }
         };
-        self.list_cmds(project, kind, asks)
+        self.list_cmds(project, kind, asks, asked.unwrap_or(generation))
     }
 
     pub(super) fn groups_need_filter_search(&self, project: &str) -> bool {
@@ -307,7 +320,7 @@ impl AppModel {
         })
     }
 
-    pub(super) fn refresh_groups(&mut self, project: &str) -> Vec<Cmd> {
+    pub(super) fn refresh_groups(&mut self, project: &str, asked: u64) -> Vec<Cmd> {
         let Some(types) = self
             .memories
             .get(project)
@@ -315,49 +328,146 @@ impl AppModel {
         else {
             return Vec::new();
         };
-        self.open_groups(project, types.as_deref())
+        self.open_groups(project, types.as_deref(), asked)
     }
 
-    pub(super) fn filter_changed(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+    pub(super) fn issues_project(&self) -> Option<String> {
+        self.issues.as_ref().map(|load| load.project.clone())
+    }
+
+    fn main_issues_project(&self) -> Option<String> {
+        self.issues_project().filter(|_| self.place == Place::Main)
+    }
+
+    fn issues_group(&self, project: &str, kind: GroupKind) -> Option<&IssuesGroup> {
+        self.memories
+            .get(project)
+            .and_then(|memory| memory.groups.get(kind))
+    }
+
+    fn issues_group_mut(&mut self, project: &str, kind: GroupKind) -> Option<&mut IssuesGroup> {
+        self.memories
+            .get_mut(project)
+            .and_then(|memory| memory.groups.get_mut(kind))
+    }
+
+    pub(super) fn query_edited(&mut self, before: &QueryClauses) -> Vec<Cmd> {
+        if self.filters.clauses() == *before {
+            return Vec::new();
+        }
+        let Some(project) = self.issues_project() else {
             return Vec::new();
         };
-        let mut cmds = Vec::new();
-        for kind in GroupKind::ALL {
-            let generation = self.next_list_generation();
-            let Some(scope) = self
-                .memories
-                .get(&project)
-                .and_then(|memory| memory.groups.get(kind))
-                .map(|group| group.scope.clone())
-            else {
-                continue;
-            };
-            let query = self.group_query(kind, &project, &scope);
-            let Some(group) = self
-                .memories
-                .get_mut(&project)
-                .and_then(|memory| memory.groups.get_mut(kind))
-            else {
-                continue;
-            };
-            let asks = group.filter(query, generation);
-            if !asks.is_empty()
-                && let Some(load) = self.issues.as_mut()
-            {
-                load.filter_asked = Some(load.generation);
-            }
-            cmds.extend(self.list_cmds(&project, kind, asks));
+        let mut cmds = self.retire_waiting(&project, &GroupKind::ALL);
+        let waits = GroupKind::ALL.into_iter().any(|kind| {
+            self.issues_group(&project, kind)
+                .is_some_and(|group| group.paused)
+        });
+        if waits {
+            let stamp = self.next_generation();
+            cmds.extend(timer(Some(self.pause.restart(stamp))));
         }
         cmds
     }
 
-    fn list_cmds(&self, project: &str, kind: GroupKind, asks: Vec<Ask>) -> Vec<Cmd> {
-        let Some(group) = self
-            .memories
-            .get(project)
-            .and_then(|memory| memory.groups.get(kind))
-        else {
+    fn retire_waiting(&mut self, project: &str, kinds: &[GroupKind]) -> Vec<Cmd> {
+        let mut cmds = Vec::new();
+        for &kind in kinds {
+            let generation = self.next_generation();
+            let Some(group) = self
+                .issues_group_mut(project, kind)
+                .filter(|group| !group.on_screen() && !group.paused)
+            else {
+                continue;
+            };
+            group.retire(generation);
+            cmds.push(Cmd::StopList {
+                list: ListId::Issues(kind),
+                counts: true,
+            });
+        }
+        cmds
+    }
+
+    fn refreshed_under_filters(&mut self, project: &str, kind: GroupKind) -> Vec<Cmd> {
+        if !self.pause.running() {
+            return self.filter_changed();
+        }
+        let differs = self.issues_group(project, kind).is_some_and(|group| {
+            group.shown.query != self.group_query(kind, project, &group.scope)
+        });
+        if differs {
+            return self.retire_waiting(project, &[kind]);
+        }
+        Vec::new()
+    }
+
+    fn pause_ended(&mut self, generation: u64) -> Vec<Cmd> {
+        if !self.pause.ends(generation) {
+            return Vec::new();
+        }
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        let cmds = self.requery(
+            &project,
+            |group| group.paused,
+            |group, query, generation| {
+                let asks = group.end_pause(query, generation);
+                let asked = group.pending.is_some();
+                (asks, asked)
+            },
+        );
+        self.retain_highlight();
+        cmds
+    }
+
+    pub(super) fn filter_changed(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.issues_project() else {
+            return Vec::new();
+        };
+        self.requery(
+            &project,
+            |group| !group.paused,
+            |group, query, generation| {
+                let asks = group.filter(query, generation);
+                let asked = !asks.is_empty();
+                (asks, asked)
+            },
+        )
+    }
+
+    fn requery(
+        &mut self,
+        project: &str,
+        held: impl Fn(&IssuesGroup) -> bool,
+        step: impl Fn(&mut IssuesGroup, ListQuery, u64) -> (Vec<Ask>, bool),
+    ) -> Vec<Cmd> {
+        let mut cmds = Vec::new();
+        for kind in GroupKind::ALL {
+            let generation = self.next_generation();
+            let Some(scope) = self
+                .issues_group(project, kind)
+                .filter(|group| held(group))
+                .map(|group| group.scope.clone())
+            else {
+                continue;
+            };
+            let query = self.group_query(kind, project, &scope);
+            let Some(group) = self.issues_group_mut(project, kind) else {
+                continue;
+            };
+            let (asks, asked) = step(group, query, generation);
+            if asked && let Some(load) = self.issues.as_mut() {
+                load.filter_asked = Some(load.generation);
+            }
+            cmds.extend(self.list_cmds(project, kind, asks, generation));
+        }
+        cmds
+    }
+
+    fn list_cmds(&self, project: &str, kind: GroupKind, asks: Vec<Ask>, asked: u64) -> Vec<Cmd> {
+        let Some(group) = self.issues_group(project, kind) else {
             return Vec::new();
         };
         let list = ListId::Issues(kind);
@@ -370,7 +480,7 @@ impl AppModel {
                         project: project.to_owned(),
                         list,
                         generation,
-                        asked: self.generation,
+                        asked,
                         query: query.clone(),
                         reports_throttle: pending && token.is_none(),
                         token,
@@ -399,15 +509,12 @@ impl AppModel {
         if !self.in_main(epoch) || self.issues.as_ref()?.project != project {
             return None;
         }
-        self.memories.get_mut(project)?.groups.get_mut(kind)
+        self.issues_group_mut(project, kind)
     }
 
     fn current_group(&mut self, kind: GroupKind) -> Option<(String, &mut IssuesGroup)> {
-        if self.place != Place::Main {
-            return None;
-        }
-        let project = self.issues.as_ref()?.project.clone();
-        let group = self.memories.get_mut(&project)?.groups.get_mut(kind)?;
+        let project = self.main_issues_project()?;
+        let group = self.issues_group_mut(&project, kind)?;
         Some((project, group))
     }
 
@@ -430,13 +537,13 @@ impl AppModel {
         self.replay_kept_on_issues(asked);
         match routed {
             Routed::Asks(asks) => {
-                let cmds = self.list_cmds(project, kind, asks);
+                let cmds = self.list_cmds(project, kind, asks, asked);
                 self.retain_highlight();
                 cmds
             }
             Routed::Refreshed(asks) => {
-                let mut cmds = self.list_cmds(project, kind, asks);
-                cmds.extend(self.filter_changed());
+                let mut cmds = self.list_cmds(project, kind, asks, asked);
+                cmds.extend(self.refreshed_under_filters(project, kind));
                 self.retain_highlight();
                 cmds
             }
@@ -463,11 +570,7 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        if let Some(group) = self
-            .memories
-            .get_mut(project)
-            .and_then(|memory| memory.groups.get_mut(kind))
-        {
+        if let Some(group) = self.issues_group_mut(project, kind) {
             group.on_count(generation, result);
         }
         Vec::new()
@@ -481,7 +584,7 @@ impl AppModel {
         generation: u64,
         seconds: u64,
     ) -> Vec<Cmd> {
-        let tick = THROTTLE_TICKS | self.next_list_generation();
+        let tick = THROTTLE_TICKS | self.next_generation();
         let Some(group) = self.shown_group(epoch, project, kind) else {
             return Vec::new();
         };
@@ -496,10 +599,7 @@ impl AppModel {
     }
 
     fn throttle_tick(&mut self, tick: u64) -> Vec<Cmd> {
-        if self.place != Place::Main {
-            return Vec::new();
-        }
-        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+        let Some(project) = self.main_issues_project() else {
             return Vec::new();
         };
         let Some(memory) = self.memories.get_mut(&project) else {
@@ -525,7 +625,8 @@ impl AppModel {
             return Vec::new();
         };
         let asks = group.load_more();
-        self.list_cmds(&project, kind, asks)
+        let asked = self.generation;
+        self.list_cmds(&project, kind, asks, asked)
     }
 
     fn retry_list_page(&mut self, kind: GroupKind) -> Vec<Cmd> {
@@ -533,14 +634,23 @@ impl AppModel {
             return Vec::new();
         };
         let asks = group.try_again_page();
-        self.list_cmds(&project, kind, asks)
+        let asked = self.generation;
+        self.list_cmds(&project, kind, asks, asked)
     }
 
     fn retry_list(&mut self, kind: GroupKind) -> Vec<Cmd> {
-        let generation = self.next_list_generation();
-        if let Some((project, group)) = self.current_group(kind) {
-            let asks = group.try_again(generation);
-            return self.list_cmds(&project, kind, asks);
+        let generation = self.next_generation();
+        if let Some(project) = self.main_issues_project()
+            && let Some(scope) = self
+                .issues_group(&project, kind)
+                .map(|group| group.scope.clone())
+        {
+            let query = self.group_query(kind, &project, &scope);
+            let asks = self
+                .issues_group_mut(&project, kind)
+                .map(|group| group.try_again(query, generation))
+                .unwrap_or_default();
+            return self.list_cmds(&project, kind, asks, generation);
         }
         let refresh_failed = matches!(
             self.issues.as_ref().map(|load| &load.state),
@@ -549,10 +659,10 @@ impl AppModel {
         if refresh_failed {
             return self.retry_issues();
         }
-        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+        let Some(project) = self.issues_project() else {
             return Vec::new();
         };
-        self.refresh_groups(&project)
+        self.refresh_groups(&project, generation)
     }
 
     fn stop_throttle(&mut self) -> Vec<Cmd> {
@@ -568,7 +678,8 @@ impl AppModel {
                 list: ListId::Issues(kind),
                 counts: false,
             });
-            cmds.extend(self.list_cmds(&project, kind, asks));
+            let asked = self.generation;
+            cmds.extend(self.list_cmds(&project, kind, asks, asked));
         }
         cmds
     }
@@ -580,7 +691,7 @@ impl AppModel {
         }) else {
             return Vec::new();
         };
-        self.open_group(project, GroupKind::Done, types.as_deref())
+        self.open_group(project, GroupKind::Done, types.as_deref(), None)
     }
 
     pub(super) fn show_done_off(&mut self, project: &str) -> Vec<Cmd> {

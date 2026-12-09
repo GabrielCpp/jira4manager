@@ -435,9 +435,11 @@ fn a_refresh_that_drops_the_chosen_type_clears_it_and_keeps_the_text() {
     choose(&mut model, Some("2"));
     type_text(&mut model, "login");
 
+    let generation = super::load_generation(&model);
+
     answered_with(
         &mut model,
-        3,
+        generation,
         Some(vec![kind("1", "Task")]),
         IssuesPage {
             rows: vec![task("A-1", "Login fails", "To Do")],
@@ -458,9 +460,11 @@ fn a_refresh_that_still_offers_the_chosen_type_keeps_both_filters() {
     type_text(&mut model, "login");
     assert_eq!(keys(&model), ["A-3"]);
 
+    let generation = super::load_generation(&model);
+
     answered_with(
         &mut model,
-        3,
+        generation,
         Some(offered()),
         IssuesPage {
             rows: vec![

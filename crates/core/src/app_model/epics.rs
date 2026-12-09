@@ -1304,6 +1304,7 @@ impl AppModel {
                 name: group.name,
                 category: group.category,
                 expanded,
+                busy: false,
             },
             rows,
         }

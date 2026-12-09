@@ -25,3 +25,4 @@ pub use ports::{
 };
 pub use runner::{Core, CoreHandle, Ports};
 pub use snapshot::{CoreEvent, Intent, Snapshot};
+pub use state::pause::PAUSE;

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
-use j4m_core::copy;
 use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ListId};
+use j4m_core::{PAUSE, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
 use support::Ui;
 
@@ -13,6 +13,7 @@ mod support;
 const LARGE: &str = "LARGE";
 const OPEN: usize = 1_500;
 const FILTER: &str = "issues-filter-text";
+const TODO_HEADER: &str = "group-to-do-to-do";
 
 fn total() -> Option<u64> {
     u64::try_from(scenarios::large_todo(OPEN)).ok()
@@ -29,6 +30,39 @@ fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     ui.click(&format!("project-{LARGE}"));
     ui.settle();
     ui
+}
+
+fn far() -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    let to_do = scenarios::large_todo(scenarios::LARGE_OPEN);
+    let progress = 20;
+    let shape = scenarios::LargeShape {
+        progress,
+        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
+    };
+    scenarios::large_project(&fake, LARGE, shape);
+    fake
+}
+
+fn far_to_do_rows(ui: &mut Ui<'_>) -> Vec<String> {
+    let last = scenarios::large_todo(scenarios::LARGE_OPEN);
+    ui.loaded_rows()
+        .into_iter()
+        .filter(|key| {
+            key.strip_prefix("LARGE-")
+                .and_then(|at| at.parse::<usize>().ok())
+                .is_some_and(|at| at <= last)
+        })
+        .collect()
+}
+
+fn filtered(ui: &mut Ui<'_>, text: &str) {
+    ui.type_into(FILTER, text);
+    ui.advance(PAUSE);
+}
+
+fn to_do_busy(ui: &mut Ui<'_>) -> bool {
+    ui.node(TODO_HEADER).pending
 }
 
 fn faulted(fault: ListFault) -> FakeJira {
@@ -147,7 +181,7 @@ fn the_throttle_line_is_announced_once_takes_no_focus_and_stop_clears_it(cx: &mu
         times: None,
     });
     let mut ui = opened(cx, &fake);
-    ui.type_into(FILTER, "export");
+    filtered(&mut ui, "export");
 
     let first = copy::throttle_line(20);
     assert_region(&mut ui, "issues-throttle", Role::Status, &first);
@@ -184,7 +218,7 @@ fn the_throttle_countdown_is_read_beside_its_steady_status_region(cx: &mut TestA
         times: None,
     });
     let mut ui = opened(cx, &fake);
-    ui.type_into(FILTER, "export");
+    filtered(&mut ui, "export");
     let label = copy::throttle_line(20);
 
     let before = assert_countdown_beside_status(&mut ui, &label);
@@ -223,17 +257,81 @@ fn counting_is_read_on_the_count_but_no_live_region_carries_it(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_count_reads_filtering_while_a_filter_search_is_out(cx: &mut TestAppContext) {
+fn filtering_is_read_once_from_the_first_letter_through_both_pauses_to_the_answer(
+    cx: &mut TestAppContext,
+) {
     let fake = large();
     let mut ui = opened(cx, &fake);
     let held = fake.hold(Call::SearchToDo);
+    let mut labels = Vec::new();
 
-    ui.type_into(FILTER, "export");
+    ui.type_into(FILTER, "exp");
+    labels.push(ui.label("issues-count"));
+    ui.advance(PAUSE);
+    labels.push(ui.label("issues-count"));
+    ui.type_text("o");
+    labels.push(ui.label("issues-count"));
+    ui.advance(PAUSE);
+    labels.push(ui.label("issues-count"));
 
-    assert_region(&mut ui, "issues-count", Role::Status, copy::FILTERING);
+    assert_eq!(labels, [copy::FILTERING; 4]);
+    assert_eq!(ui.node("issues-count").role, Role::Status);
     held.release();
     ui.settle();
     assert_ne!(ui.label("issues-count"), copy::FILTERING);
+}
+
+#[gpui::test]
+fn the_to_do_header_is_marked_busy_while_dimmed_and_clears_with_the_dimming(
+    cx: &mut TestAppContext,
+) {
+    let fake = far();
+    let mut ui = opened(cx, &fake);
+    assert!(!to_do_busy(&mut ui));
+
+    ui.type_into(FILTER, "e");
+    assert!(to_do_busy(&mut ui));
+    ui.advance(PAUSE);
+    assert!(!to_do_busy(&mut ui));
+
+    ui.type_text("x");
+    assert!(to_do_busy(&mut ui));
+    ui.press("backspace");
+    assert!(to_do_busy(&mut ui));
+    ui.advance(PAUSE);
+    assert!(!to_do_busy(&mut ui));
+    assert_eq!(ui.filter_text_in_snapshot(), "e");
+}
+
+#[gpui::test]
+fn the_journey_on_screen_shows_each_letter_lists_the_far_match_and_keeps_focus_in_the_box(
+    cx: &mut TestAppContext,
+) {
+    let fake = far();
+    let mut ui = opened(cx, &fake);
+    let far_match = format!("LARGE-{}", scenarios::LARGE_MATCH_AT);
+    let before = far_to_do_rows(&mut ui);
+    ui.press("/");
+    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
+
+    let mut typed = String::new();
+    for letter in "export timeout".chars() {
+        ui.type_text(&letter.to_string());
+        typed.push(letter);
+        assert_eq!(ui.filter_text_in_snapshot(), typed);
+    }
+    assert_eq!(far_to_do_rows(&mut ui), before);
+    assert!(to_do_busy(&mut ui));
+    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
+    ui.advance(PAUSE);
+
+    assert!(
+        ui.loaded_rows().contains(&far_match),
+        "{:?}",
+        ui.loaded_rows()
+    );
+    assert!(!to_do_busy(&mut ui));
+    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
 }
 
 #[gpui::test]
@@ -276,13 +374,14 @@ fn a_text_no_to_do_issue_holds_shows_no_match_in_the_group_and_clear_restores_it
     let fake = large();
     let mut ui = opened(cx, &fake);
 
-    ui.type_into(FILTER, "gateway");
+    filtered(&mut ui, "gateway");
 
     assert_region(&mut ui, "todo-no-match-line", Role::Heading, copy::NO_MATCH);
     assert_eq!(to_do_rows(&mut ui), 0);
     assert_eq!(ui.loaded_rows().len(), 2);
     ui.tab_to("todo-no-match-clear");
     ui.activate("enter");
+    ui.advance(PAUSE);
 
     assert!(!ui.has("todo-no-match"));
     assert_eq!(ui.filter_text_in_snapshot(), "");

@@ -231,6 +231,10 @@ fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<C
     rest
 }
 
+pub(super) fn load_generation(model: &AppModel) -> u64 {
+    model.issues.as_ref().map_or(0, |load| load.generation)
+}
+
 fn answer(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage) {
     answered(model, project, generation, page);
 }
@@ -495,7 +499,8 @@ fn a_switch_leaves_nothing_of_the_previous_projects_list_state() {
     select(&mut model, "B");
     assert_eq!(shown(&model), ("B".to_string(), Shown::Loading));
 
-    refuse(&mut model, "B", 2);
+    let generation = load_generation(&model);
+    refuse(&mut model, "B", generation);
     assert!(matches!(shown(&model), (_, Shown::Failed(_))));
     select(&mut model, "A");
     let (project, state) = shown(&model);
@@ -504,7 +509,8 @@ fn a_switch_leaves_nothing_of_the_previous_projects_list_state() {
     select(&mut model, "C");
     assert_eq!(shown(&model), ("C".to_string(), Shown::Loading));
 
-    answer(&mut model, "C", 4, page(&[]));
+    let generation = load_generation(&model);
+    answer(&mut model, "C", generation, page(&[]));
     assert_eq!(
         shown(&model),
         ("C".to_string(), Shown::Empty { banner: None })
@@ -523,7 +529,8 @@ fn a_visited_project_with_an_empty_earlier_result_shows_the_empty_state_at_once(
         ("A".to_string(), Shown::Empty { banner: None })
     );
 
-    answer(&mut model, "A", 3, page(&[]));
+    let generation = load_generation(&model);
+    answer(&mut model, "A", generation, page(&[]));
 
     assert_eq!(
         shown(&model),
@@ -539,7 +546,8 @@ fn a_visited_project_shows_its_earlier_rows_while_the_refresh_is_out_and_then_th
     select(&mut model, "A");
     assert_eq!(keys(&model), ["A-1"]);
     assert_eq!(toolbar(&model).indicator, Indicator::Refreshing);
-    answer_shows(&mut model, "A", 3, &["A-1", "A-2"]);
+    let generation = load_generation(&model);
+    answer_shows(&mut model, "A", generation, &["A-1", "A-2"]);
     assert_eq!(toolbar(&model).indicator, Indicator::Updated);
 }
 
@@ -548,7 +556,8 @@ fn a_failed_refresh_keeps_the_earlier_rows_and_offers_to_try_again() {
     let mut model = settled(&["A-1"]);
     select(&mut model, "B");
     select(&mut model, "A");
-    refuse(&mut model, "A", 3);
+    let generation = load_generation(&model);
+    refuse(&mut model, "A", generation);
     assert_eq!(keys(&model), ["A-1"]);
     assert_eq!(
         banner(&model),
@@ -590,7 +599,8 @@ fn going_back_to_a_project_drops_the_answer_of_its_earlier_visit() {
     select(&mut model, "A");
     answer(&mut model, "A", 1, page(&["A-1"]));
     assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
-    answer_shows(&mut model, "A", 3, &["A-1", "A-2"]);
+    let generation = load_generation(&model);
+    answer_shows(&mut model, "A", generation, &["A-1", "A-2"]);
 }
 
 #[test]
@@ -598,7 +608,8 @@ fn going_back_to_a_project_drops_the_earlier_answer_when_the_new_one_landed_firs
     let mut model = model();
     select(&mut model, "B");
     select(&mut model, "A");
-    answer(&mut model, "A", 3, page(&["A-1", "A-2"]));
+    let generation = load_generation(&model);
+    answer(&mut model, "A", generation, page(&["A-1", "A-2"]));
     answer(&mut model, "A", 1, page(&["A-1"]));
     assert_eq!(keys(&model), ["A-1", "A-2"]);
 }
@@ -610,7 +621,8 @@ fn a_failure_of_an_older_read_of_the_current_project_is_dropped() {
     select(&mut model, "A");
     refuse(&mut model, "A", 1);
     assert_eq!(shown(&model), ("A".to_string(), Shown::Loading));
-    answer(&mut model, "A", 3, page(&["A-1"]));
+    let generation = load_generation(&model);
+    answer(&mut model, "A", generation, page(&["A-1"]));
     refuse(&mut model, "A", 1);
     assert_eq!(keys(&model), ["A-1"]);
 }
@@ -619,7 +631,8 @@ fn a_failure_of_an_older_read_of_the_current_project_is_dropped() {
 fn a_status_read_back_for_another_project_updates_only_its_cached_row() {
     let mut model = settled(&["A-1", "A-2"]);
     select(&mut model, "B");
-    answer(&mut model, "B", 2, page(&["B-1"]));
+    let generation = load_generation(&model);
+    answer(&mut model, "B", generation, page(&["B-1"]));
     model.update(Msg::StatusRead {
         epoch: model.epoch,
         key: "A-1".to_string(),
@@ -1535,7 +1548,8 @@ fn turning_done_rows_off_drops_a_highlight_on_a_done_row() {
 fn retried_refresh(model: &mut AppModel) -> u64 {
     select(model, "B");
     select(model, "A");
-    refuse(model, "A", 3);
+    let generation = load_generation(model);
+    refuse(model, "A", generation);
     let cmds = model.update(Msg::Intent(Intent::RetryIssues));
     let [Cmd::LoadIssues { generation, .. }] = cmds.as_slice() else {
         panic!("expected one load");
@@ -1738,6 +1752,24 @@ fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_
 
 fn send(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
     model.update(Msg::Intent(intent))
+}
+
+pub(super) fn pause_timer(cmds: &[Cmd]) -> Option<u64> {
+    cmds.iter().find_map(|cmd| match cmd {
+        Cmd::StartTimer {
+            generation,
+            duration,
+        } if *duration == crate::PAUSE => Some(*generation),
+        _ => None,
+    })
+}
+
+pub(super) fn edit(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
+    let mut cmds = send(model, intent);
+    if let Some(generation) = pause_timer(&cmds) {
+        cmds.extend(model.update(Msg::Timer { generation }));
+    }
+    cmds
 }
 
 fn select_issue(model: &mut AppModel, key: &str) -> u64 {

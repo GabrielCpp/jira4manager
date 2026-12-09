@@ -10,66 +10,22 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
+use jira_api::fake::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 use support::create::{choose_create_type, dialog, type_summary};
+use support::large::{
+    LARGE, advance_seconds, await_foot, cut_off_at, cut_off_large, first_load_held_at_page_three,
+    foot_now, large, limited, load_more, more, scope, searches_for, summaries, throttle,
+    throttled_as, to_do_jql, to_do_searches, todo_now, todo_rows, total, view_count,
+};
 use support::{
-    choose_type, group_foot, group_name, group_views, issues_view, main_view, more_foot, option_id,
-    other_row_keys, page_failed_foot, pick_status, pick_value, requests_to, select, select_project,
-    shown_group, signed_in_to, todo_group, toolbar_view, type_text,
+    filter_text, filter_type, group_foot, group_name, group_views, issues_view, more_foot,
+    option_id, other_row_keys, page_failed_foot, pick_status, pick_value, requests_to, select,
+    select_project, shown_group, signed_in_to, todo_group, toolbar_view,
 };
 
 mod support;
 
-const LARGE: &str = "LARGE";
 const IN_PROGRESS: &str = "In progress";
-const WHOLE_PROGRESS: usize = 20;
-
-fn total() -> usize {
-    scenarios::large_todo(scenarios::LARGE_OPEN)
-}
-
-fn large(open: usize) -> (FakeJira, CoreHarness) {
-    let fake = FakeJira::mockup_world();
-    let to_do = scenarios::large_todo(open);
-    let progress = (open - to_do).min(WHOLE_PROGRESS);
-    let shape = scenarios::LargeShape {
-        progress,
-        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
-    };
-    scenarios::large_project(&fake, LARGE, shape);
-    let harness = signed_in_to(&fake);
-    (fake, harness)
-}
-
-fn todo_now(harness: &CoreHarness) -> Option<GroupView> {
-    match main_view(harness).issues.map(|issues| issues.state) {
-        Some(IssuesState::Groups { groups, .. }) => groups
-            .into_iter()
-            .find(|group| group.head.name == copy::TODO_GROUP),
-        _ => None,
-    }
-}
-
-fn todo_rows(harness: &CoreHarness) -> usize {
-    todo_now(harness).map_or(0, |todo| todo.rows.len())
-}
-
-fn foot_now(harness: &CoreHarness) -> Option<GroupFoot> {
-    todo_now(harness).and_then(|todo| todo.foot)
-}
-
-fn await_foot(harness: &CoreHarness, foot: &GroupFoot) {
-    harness.settle_until(|_| foot_now(harness).as_ref() == Some(foot));
-    harness.settle();
-}
-
-fn more(rows: usize, label: &str, enabled: bool) -> GroupFoot {
-    more_foot(GroupKind::ToDo, rows, total(), label, enabled)
-}
-
-fn cut_off_at(rows: usize) -> GroupFoot {
-    more(rows, copy::LOAD_MORE, true)
-}
 
 fn page_failed(rows: usize) -> GroupFoot {
     page_failed_with(rows, true)
@@ -85,28 +41,6 @@ fn page_failed_with(rows: usize, enabled: bool) -> GroupFoot {
 
 fn show_view(harness: &CoreHarness, view: ViewKind) {
     harness.send(Intent::ShowView { view });
-}
-
-fn cut_off_large() -> (FakeJira, CoreHarness) {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
-    select_project(&harness, LARGE);
-    await_foot(&harness, &cut_off_at(1_000));
-    harness.settle();
-    (fake, harness)
-}
-
-fn to_do_searches(fake: &FakeJira) -> Vec<Recorded> {
-    requests_to(fake, Call::SearchToDo)
-        .into_iter()
-        .filter(|request| request.target == LARGE)
-        .collect()
-}
-
-fn searches_for(fake: &FakeJira, jql: &str) -> usize {
-    to_do_searches(fake)
-        .into_iter()
-        .filter(|request| request.detail == jql)
-        .count()
 }
 
 fn pages_of(fake: &FakeJira, requests: &[Recorded]) -> Vec<u32> {
@@ -130,29 +64,8 @@ fn counts(fake: &FakeJira) -> usize {
         .count()
 }
 
-fn scope(harness: &CoreHarness) -> Vec<String> {
-    toolbar_view(harness)
-        .filters
-        .types
-        .into_iter()
-        .filter_map(|chip| chip.id)
-        .collect()
-}
-
-fn to_do_jql(harness: &CoreHarness, type_id: Option<&str>, text: &str) -> String {
-    ListQuery::of(GroupKind::ToDo, LARGE, &scope(harness), type_id, text).jql()
-}
-
-fn view_count(harness: &CoreHarness) -> Option<String> {
-    toolbar_view(harness).count
-}
-
 fn about_view_count(harness: &CoreHarness) -> String {
     copy::about_issues((total() + other_row_keys(harness).len()) as u64)
-}
-
-fn summaries(group: GroupView) -> Vec<String> {
-    group.rows.into_iter().map(|row| row.summary).collect()
 }
 
 fn group_summaries(harness: &CoreHarness, name: &str) -> Vec<String> {
@@ -170,26 +83,6 @@ fn banner(harness: &CoreHarness) -> Option<String> {
     }
 }
 
-fn throttle(harness: &CoreHarness) -> Option<ThrottleView> {
-    issues_view(harness).throttle
-}
-
-fn load_more(harness: &CoreHarness) {
-    harness.send(Intent::LoadMore {
-        list: ListId::Issues(GroupKind::ToDo),
-    });
-}
-
-fn limited(seconds: u64, text_only: bool, times: Option<u32>) -> ListFault {
-    ListFault::Limited {
-        group: FakeGroup::ToDo,
-        project: LARGE.to_owned(),
-        seconds,
-        text_only,
-        times,
-    }
-}
-
 fn page_fails(page: u32) -> ListFault {
     ListFault::PageFails {
         group: FakeGroup::ToDo,
@@ -198,27 +91,10 @@ fn page_fails(page: u32) -> ListFault {
     }
 }
 
-fn advance_seconds(harness: &CoreHarness, seconds: u64) {
-    for _ in 0..seconds {
-        harness.advance(Duration::from_secs(1));
-    }
-}
-
-fn throttled_as(harness: &CoreHarness, seconds: u64, first: u64) -> Option<ThrottleView> {
-    let expected = ThrottleView {
-        text: copy::throttle_line(seconds),
-        label: copy::throttle_line(first),
-    };
-    harness.settle_until(|_| throttle(harness).as_ref() == Some(&expected));
-    throttle(harness)
-}
-
 #[test]
 fn opening_a_large_project_draws_pages_of_a_hundred_then_offers_load_more_after_ten() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let held = fake.hold_todo_page(LARGE, 3);
-    select_project(&harness, LARGE);
-    harness.settle_until(|_| todo_rows(&harness) == 200 && to_do_searches(&fake).len() == 3);
+    let held = first_load_held_at_page_three(&fake, &harness);
     harness.settle();
 
     assert_eq!(todo_group(&harness).rows.len(), 200);
@@ -422,12 +298,12 @@ fn a_failed_fourth_page_keeps_three_hundred_rows_and_try_again_asks_pages_four_t
 }
 
 #[test]
-fn typing_on_a_cut_off_group_asks_jira_at_once_dims_the_group_then_lists_the_far_match() {
+fn typing_on_a_cut_off_group_asks_jira_after_the_pause_dims_the_group_then_lists_the_far_match() {
     let (fake, harness) = cut_off_large();
     let jql = to_do_jql(&harness, None, "export timeout");
     assert!(jql.contains("text ~ \"export timeout\""), "{jql}");
     let held = fake.hold_where(Call::SearchToDo, &jql);
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
 
     assert_eq!(searches_for(&fake, &jql), 1);
     let todo = todo_group(&harness);
@@ -450,7 +326,7 @@ fn choosing_bug_asks_jira_for_bugs_and_lists_bugs_past_the_first_thousand_rows()
     let (fake, harness) = cut_off_large();
     let before = to_do_searches(&fake).len();
     let bug = support::type_id(toolbar_view(&harness).filters, "Bug").unwrap();
-    choose_type(&harness, "Bug");
+    filter_type(&harness, "Bug");
     harness.settle_until(|_| {
         !todo_group(&harness).dimmed
             && summaries(todo_group(&harness)).contains(&scenarios::LARGE_MATCH.to_owned())
@@ -485,8 +361,8 @@ fn a_whole_to_do_group_filters_on_screen_without_asking_jira() {
     harness.settle_until(|_| todo_rows(&harness) == todo);
     harness.settle();
     let before = to_do_searches(&fake).len();
-    type_text(&harness, "Large issue 1");
-    choose_type(&harness, "Bug");
+    filter_text(&harness, "Large issue 1");
+    filter_type(&harness, "Bug");
     harness.settle();
 
     assert_eq!(to_do_searches(&fake).len(), before);
@@ -526,9 +402,9 @@ fn an_older_filter_answer_arriving_last_leaves_the_newer_rows_shown() {
     let (fake, harness) = cut_off_large();
     let older = to_do_jql(&harness, None, "export");
     let held = fake.hold_where(Call::SearchToDo, &older);
-    type_text(&harness, "export");
+    filter_text(&harness, "export");
     assert_eq!(searches_for(&fake, &older), 1);
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
     assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
@@ -544,7 +420,7 @@ fn an_older_filter_answer_arriving_last_leaves_the_newer_rows_shown() {
 fn a_failed_filter_search_brings_back_the_earlier_rows_and_keeps_the_text() {
     let (fake, harness) = cut_off_large();
     fake.list_fault(page_fails(1));
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
 
@@ -629,7 +505,7 @@ fn with_the_types_unknown_the_to_do_group_drops_epics_and_sub_tasks_and_asks_no_
 #[test]
 fn text_no_to_do_issue_holds_shows_no_match_in_the_group_while_in_progress_keeps_its_row() {
     let (_fake, harness) = cut_off_large();
-    type_text(&harness, "gateway");
+    filter_text(&harness, "gateway");
     harness.settle_until(|_| matches!(foot_now(&harness), Some(GroupFoot::NoMatch { .. })));
     harness.settle();
 
@@ -666,7 +542,7 @@ fn a_limited_filter_search_counts_down_restarts_on_the_next_limit_then_lists_the
     let (fake, harness) = cut_off_large();
     fake.list_fault(limited(20, true, Some(2)));
     let jql = to_do_jql(&harness, None, "export timeout");
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
 
     assert_eq!(
         throttled_as(&harness, 20, 20),
@@ -732,7 +608,7 @@ fn stop_ends_a_limited_filter_search_and_the_next_text_asks_afresh() {
     let (fake, harness) = cut_off_large();
     fake.list_fault(limited(20, true, None));
     let jql = to_do_jql(&harness, None, "export timeout");
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     throttled_as(&harness, 20, 20);
     harness.send(Intent::StopThrottle);
 
@@ -746,7 +622,7 @@ fn stop_ends_a_limited_filter_search_and_the_next_text_asks_afresh() {
     assert_eq!(searches_for(&fake, &jql), 1);
     fake.clear_list_faults();
     let fresh = to_do_jql(&harness, None, "export");
-    type_text(&harness, "export");
+    filter_text(&harness, "export");
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
 
@@ -761,7 +637,7 @@ fn a_filter_answer_during_a_load_more_drops_that_press_and_shows_its_own_end() {
     let held = fake.hold_todo_page(LARGE, 13);
     load_more(&harness);
     harness.settle_until(|_| todo_rows(&harness) == 1_200 && to_do_searches(&fake).len() == 13);
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
     held.release();
@@ -778,7 +654,7 @@ fn a_filter_search_limited_four_times_ends_as_stop_does() {
     let (fake, harness) = cut_off_large();
     fake.list_fault(limited(1, true, None));
     let jql = to_do_jql(&harness, None, "export timeout");
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     throttled_as(&harness, 1, 1);
     advance_seconds(&harness, 10);
     harness.settle_until(|_| throttle(&harness).is_none() && !todo_group(&harness).dimmed);
@@ -831,7 +707,7 @@ fn a_filter_search_cut_short_by_epics_is_asked_again_on_return_and_its_answer_la
     let (fake, harness) = cut_off_large();
     let jql = to_do_jql(&harness, None, "export timeout");
     let held = fake.hold_where(Call::SearchToDo, &jql);
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     assert!(todo_group(&harness).dimmed);
     show_view(&harness, ViewKind::Epics);
     harness.settle();
@@ -851,9 +727,7 @@ fn a_filter_search_cut_short_by_epics_is_asked_again_on_return_and_its_answer_la
 #[test]
 fn leaving_during_the_first_load_and_coming_back_keeps_the_landed_rows_under_the_loading_line() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let third = fake.hold_todo_page(LARGE, 3);
-    select_project(&harness, LARGE);
-    harness.settle_until(|_| todo_rows(&harness) == 200 && to_do_searches(&fake).len() == 3);
+    let third = first_load_held_at_page_three(&fake, &harness);
     show_view(&harness, ViewKind::Epics);
     harness.settle();
     let first = fake.hold_todo_page(LARGE, 1);
@@ -873,7 +747,7 @@ fn leaving_during_the_first_load_and_coming_back_keeps_the_landed_rows_under_the
 fn a_switch_back_to_a_filtered_group_dims_it_until_the_answer_for_the_cleared_filters_lands() {
     let (fake, harness) = cut_off_large();
     let unfiltered = to_do_jql(&harness, None, "");
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| todo_rows(&harness) == 1 && !todo_group(&harness).dimmed);
     harness.settle();
     select_project(&harness, "CASE");
@@ -924,7 +798,7 @@ fn a_whole_group_narrowed_on_screen_stays_narrowed_and_undimmed_across_a_trip_to
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == todo);
     harness.settle();
-    type_text(&harness, "Large issue 1");
+    filter_text(&harness, "Large issue 1");
     harness.settle();
     let narrowed = todo_rows(&harness);
     assert!(narrowed < todo);
@@ -956,7 +830,7 @@ fn a_whole_group_narrowed_on_screen_stays_narrowed_and_undimmed_across_a_trip_to
 
 fn filtered_then_switched_away(fake: &FakeJira, harness: &CoreHarness) -> String {
     let unfiltered = to_do_jql(harness, None, "");
-    type_text(harness, "export timeout");
+    filter_text(harness, "export timeout");
     harness.settle_until(|_| todo_rows(harness) == 1 && !todo_group(harness).dimmed);
     harness.settle();
     select_project(harness, "CASE");
@@ -1014,7 +888,7 @@ fn a_switch_back_during_a_filters_first_load_dims_the_group_until_the_cleared_fi
     let unfiltered = to_do_jql(&harness, None, "");
     let filtered = to_do_jql(&harness, None, "Large issue");
     let second = fake.hold_todo_page(LARGE, 2);
-    type_text(&harness, "Large issue");
+    filter_text(&harness, "Large issue");
     harness.settle_until(|_| searches_for(&fake, &filtered) == 2 && !todo_group(&harness).dimmed);
     assert_eq!(todo_rows(&harness), 100);
     select_project(&harness, "CASE");
@@ -1048,7 +922,7 @@ fn a_filter_typed_during_a_revisit_that_lands_first_is_searched_once() {
     let jql = to_do_jql(&harness, None, "export timeout");
     let open = revisited_with_the_open_search_held(&fake, &harness);
 
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| todo_rows(&harness) == 1 && !todo_group(&harness).dimmed);
     let asked = to_do_searches(&fake).len();
     open.release();
@@ -1067,7 +941,7 @@ fn a_filter_typed_during_a_revisit_that_fails_first_stays_undimmed_and_is_not_re
     let open = revisited_with_the_open_search_held(&fake, &harness);
     fake.list_fault(page_fails(1));
 
-    type_text(&harness, "export timeout");
+    filter_text(&harness, "export timeout");
     harness.settle_until(|_| searches_for(&fake, &jql) == 1 && !todo_group(&harness).dimmed);
     open.release();
     harness.settle();
@@ -1156,33 +1030,45 @@ fn first_load_under_a_limited_filter(fake: &FakeJira, harness: &CoreHarness, sec
     select_project(harness, LARGE);
     harness.settle_until(|_| todo_rows(harness) == 200 && to_do_searches(fake).len() == 3);
     fake.list_fault(limited(seconds, true, None));
-    type_text(harness, "export timeout");
+    filter_text(harness, "export timeout");
     throttled_as(harness, seconds, seconds);
     third
 }
 
-fn assert_the_first_load_goes_on(harness: &CoreHarness, third: Held) {
+fn assert_the_first_load_stops_at_its_kept_token(
+    fake: &FakeJira,
+    harness: &CoreHarness,
+    third: Held,
+) {
     assert_eq!(throttle(harness), None);
     assert!(!todo_group(harness).dimmed);
     assert_eq!(todo_rows(harness), 200);
-    assert_eq!(foot_now(harness), Some(GroupFoot::Loading));
+    assert_eq!(foot_now(harness), Some(cut_off_at(200)));
+    let stopped: Vec<Recorded> = to_do_searches(fake)
+        .into_iter()
+        .filter(|request| request.ending == Ending::Cancelled)
+        .collect();
+    assert_eq!(pages_of(fake, &stopped), [3]);
     third.release();
-    await_foot(harness, &cut_off_at(1_000));
+    harness.settle();
+    assert_eq!(todo_rows(harness), 200);
+    load_more(harness);
+    await_foot(harness, &cut_off_at(1_200));
 }
 
 #[test]
-fn stop_during_the_first_load_keeps_the_loading_line_and_finishes_to_the_thousandth_row() {
+fn stop_during_the_first_load_keeps_its_pages_and_offers_load_more_at_the_kept_token() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
     let third = first_load_under_a_limited_filter(&fake, &harness, 20);
 
     harness.send(Intent::StopThrottle);
     harness.settle();
 
-    assert_the_first_load_goes_on(&harness, third);
+    assert_the_first_load_stops_at_its_kept_token(&fake, &harness, third);
 }
 
 #[test]
-fn a_filter_search_limited_four_times_during_the_first_load_lets_the_first_load_finish() {
+fn a_filter_search_limited_four_times_during_the_first_load_offers_load_more_at_the_kept_token() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
     let third = first_load_under_a_limited_filter(&fake, &harness, 1);
 
@@ -1190,7 +1076,7 @@ fn a_filter_search_limited_four_times_during_the_first_load_lets_the_first_load_
     harness.settle_until(|_| throttle(&harness).is_none() && !todo_group(&harness).dimmed);
     harness.settle();
 
-    assert_the_first_load_goes_on(&harness, third);
+    assert_the_first_load_stops_at_its_kept_token(&fake, &harness, third);
 }
 
 #[test]
@@ -1568,8 +1454,8 @@ fn show_done_adds_the_done_group_below_to_do_with_its_own_loading_foot_then_a_th
 #[test]
 fn show_done_under_typed_text_and_a_chosen_type_sends_the_done_search_with_both_clauses() {
     let (fake, harness) = full_cut_off();
-    type_text(&harness, TEXT);
-    choose_type(&harness, "Bug");
+    filter_text(&harness, TEXT);
+    filter_type(&harness, "Bug");
     harness.settle();
     let bug = support::type_id(toolbar_view(&harness).filters, "Bug").unwrap();
     toggle_done(&harness);
@@ -2005,7 +1891,7 @@ fn a_created_high_issue_sits_above_loaded_rows_of_its_priority_and_moves_the_hea
 #[test]
 fn a_created_issue_its_jira_filtered_group_leaves_out_is_named_hidden_by_the_filters() {
     let (fake, harness) = full_cut_off();
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     harness.settle_until(|_| !group_view_of(&harness, GroupKind::ToDo).dimmed);
     harness.settle();
     let before = group_view_of(&harness, GroupKind::ToDo);
@@ -2042,12 +1928,12 @@ fn a_created_issue_its_failed_group_could_not_take_is_not_called_hidden_by_the_f
 #[test]
 fn a_created_issue_a_pending_search_matches_is_not_called_hidden_by_the_filters() {
     let (fake, harness) = full_cut_off();
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     harness.settle_until(|_| !group_view_of(&harness, GroupKind::ToDo).dimmed);
     harness.settle();
     let chore_jql = group_jql(&harness, GroupKind::ToDo, FULL, "chore");
     let held = fake.hold_where(Call::SearchToDo, &chore_jql);
-    type_text(&harness, "chore");
+    filter_text(&harness, "chore");
     harness.settle_until(|_| group_view_of(&harness, GroupKind::ToDo).dimmed);
 
     create_issue(&harness, "Unrelated chore", "High");
@@ -2113,7 +1999,7 @@ fn typing_on_a_cut_off_in_progress_group_asks_jira_for_it_alone_and_narrows_to_d
     harness.settle();
     let todo_sent = requests_to(&fake, Call::SearchToDo).len();
     let jql = group_jql(&harness, GroupKind::InProgress, FULL, TEXT);
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     harness.settle_until(|_| !group_view_of(&harness, GroupKind::InProgress).dimmed);
     harness.settle();
 
@@ -2136,12 +2022,12 @@ fn an_older_text_answer_for_both_groups_arriving_last_leaves_the_newer_rows() {
     let todo_older = group_jql(&harness, GroupKind::ToDo, FULL, "export");
     let progress_held = fake.hold_where(Call::Search, &progress_older);
     let todo_held = fake.hold_where(Call::SearchToDo, &todo_older);
-    type_text(&harness, "export");
+    filter_text(&harness, "export");
     harness.settle_until(|_| {
         group_searches(&fake, GroupKind::InProgress, &progress_older).len() == 1
             && group_searches(&fake, GroupKind::ToDo, &todo_older).len() == 1
     });
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     harness.settle_until(|_| {
         !group_view_of(&harness, GroupKind::InProgress).dimmed
             && !group_view_of(&harness, GroupKind::ToDo).dimmed
@@ -2183,7 +2069,7 @@ fn two_limited_text_searches_show_one_throttle_line_and_stop_keeps_each_groups_r
     fake.list_fault(limited_on(GroupKind::InProgress, 20));
     fake.list_fault(limited_on(GroupKind::ToDo, 12));
     let todo_held = fake.hold_where(Call::SearchToDo, &todo_jql);
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     throttled_as(&harness, 20, 20);
     todo_held.release();
     throttled_as(&harness, 12, 20);
@@ -2341,7 +2227,7 @@ fn two_groups_throttled_with_different_waits_ask_again_together_when_the_latest_
         });
     }
     let todo_held = fake.hold_where(Call::SearchToDo, &todo_jql);
-    type_text(&harness, TEXT);
+    filter_text(&harness, TEXT);
     throttled_as(&harness, 30, 30);
     advance_seconds(&harness, 1);
     todo_held.release();

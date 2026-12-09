@@ -325,12 +325,41 @@ impl PagedList {
         asks
     }
 
-    pub fn resume(&mut self) -> Vec<Ask> {
-        let Phase::Halted { run, token, left } = &self.phase else {
-            return Vec::new();
+    pub fn restamp(&mut self, generation: u64) {
+        self.generation = generation;
+        if self.count == CountState::Counting {
+            self.count = CountState::None;
+        }
+    }
+
+    pub fn settle_halted(&mut self) -> Vec<Ask> {
+        let mut asks = match &self.phase {
+            Phase::Halted {
+                token: Some(token), ..
+            } => {
+                self.phase = Phase::CutOff {
+                    token: token.clone(),
+                };
+                Vec::new()
+            }
+            Phase::Halted {
+                run,
+                token: None,
+                left,
+            } => {
+                let (run, left) = (*run, *left);
+                self.run_from(run, None, left)
+            }
+            _ => Vec::new(),
         };
-        let (run, token, left) = (*run, token.clone(), *left);
-        self.run_from(run, token, left)
+        let settled = matches!(self.phase, Phase::CutOff { .. } | Phase::PageFailed { .. });
+        if settled && self.count == CountState::None && self.query.counts() {
+            self.count = CountState::Counting;
+            asks.push(Ask::Count {
+                generation: self.generation,
+            });
+        }
+        asks
     }
 
     fn run_from(&mut self, run: Run, token: Option<String>, left: u32) -> Vec<Ask> {
@@ -466,6 +495,40 @@ mod tests {
             let asks = list.on_page(token.as_deref(), page(n * 100, n * 100 + 100, Some(&next)));
             token = token_of(&asks);
         }
+    }
+
+    #[test]
+    fn a_restamped_halted_list_with_an_answered_count_settles_without_asking() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.on_count(Ok(3_980));
+        list.halt();
+        list.restamp(9);
+
+        let asks = list.settle_halted();
+
+        assert_eq!(asks, Vec::new());
+        assert_eq!(list.generation, 9);
+        assert_eq!(
+            list.phase,
+            Phase::CutOff {
+                token: "t1".to_owned()
+            }
+        );
+        assert_eq!(list.header(), Header::About(3_980));
+    }
+
+    #[test]
+    fn a_count_the_restamp_retired_is_asked_again_under_the_new_generation() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.halt();
+        list.restamp(9);
+        assert_eq!(list.header(), Header::Counting);
+
+        let asks = list.settle_halted();
+
+        assert_eq!(asks, vec![Ask::Count { generation: 9 }]);
     }
 
     #[test]

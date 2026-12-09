@@ -28,6 +28,8 @@ pub struct IssuesGroup {
     pub scope: Vec<String>,
     pub pending: Option<Pending>,
     pub refresh: Option<PagedList>,
+    pub paused: bool,
+    stale: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +55,8 @@ impl IssuesGroup {
             scope,
             pending: None,
             refresh: None,
+            paused: false,
+            stale: false,
         };
         (group, asks)
     }
@@ -64,6 +68,8 @@ impl IssuesGroup {
             scope,
             pending: None,
             refresh: None,
+            paused: false,
+            stale: false,
         }
     }
 
@@ -97,12 +103,12 @@ impl IssuesGroup {
         self.shown.try_again_page()
     }
 
-    pub fn try_again(&mut self, generation: u64) -> Vec<Ask> {
+    pub fn try_again(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
         let failed = matches!(self.shown.phase, Phase::FailedEmpty { .. });
-        if !failed || self.pending.is_some() {
+        if !failed || self.filtering() {
             return Vec::new();
         }
-        self.restart(self.shown.query.clone(), generation)
+        self.restart(query, generation)
     }
 
     fn restart(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
@@ -110,11 +116,15 @@ impl IssuesGroup {
         self.shown = list;
         self.pending = None;
         self.refresh = None;
+        self.paused = false;
+        self.stale = false;
         asks
     }
 
     #[must_use]
     pub fn left(mut self) -> Option<Self> {
+        self.paused = false;
+        self.stale = true;
         self.pending = None;
         self.refresh = None;
         self.shown.halt();
@@ -139,9 +149,29 @@ impl IssuesGroup {
         }
     }
 
-    fn resume(&mut self) -> Vec<Ask> {
+    fn settle(&mut self) -> Vec<Ask> {
         self.pending = None;
-        self.shown.resume()
+        self.shown.settle_halted()
+    }
+
+    pub fn retire(&mut self, generation: u64) {
+        self.pending = None;
+        self.stale |= self.refresh.take().is_some();
+        self.shown.halt();
+        self.shown.restamp(generation);
+        self.paused = true;
+    }
+
+    pub fn end_pause(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
+        self.paused = false;
+        if query == self.shown.query {
+            if self.stale {
+                let scope = self.scope.clone();
+                return self.refresh(query, scope, generation);
+            }
+            return self.shown.settle_halted();
+        }
+        self.ask(query, generation)
     }
 
     #[must_use]
@@ -154,18 +184,19 @@ impl IssuesGroup {
     #[must_use]
     pub fn on_screen(&self) -> bool {
         self.pending.is_none()
+            && !self.paused
             && self.shown.is_whole()
             && self.shown.query.is_unfiltered(&self.scope)
     }
 
     #[must_use]
     pub fn filtering(&self) -> bool {
-        self.pending.is_some()
+        self.paused || self.pending.is_some()
     }
 
     #[must_use]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.refresh.is_some()
+        self.filtering() || self.refresh.is_some()
     }
 
     #[must_use]
@@ -183,8 +214,9 @@ impl IssuesGroup {
     }
 
     fn ask(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
+        self.paused = false;
         self.shown.halt();
-        self.refresh = None;
+        self.stale |= self.refresh.take().is_some();
         let (list, asks) = PagedList::start(query, generation);
         self.pending = Some(Pending {
             list,
@@ -199,10 +231,11 @@ impl IssuesGroup {
         {
             let asks = pending.list.on_page(token, answer);
             if matches!(pending.list.phase, Phase::FailedEmpty { .. }) {
-                return Routed::Asks(self.resume());
+                return Routed::Asks(self.settle());
             }
             if let Some(pending) = self.pending.take() {
                 self.shown = pending.list;
+                self.stale = false;
             }
             return Routed::Asks(asks);
         }
@@ -226,6 +259,7 @@ impl IssuesGroup {
                 Phase::Whole | Phase::CutOff { .. } | Phase::Halted { .. } => {
                     if let Some(refresh) = self.refresh.take() {
                         self.shown = refresh;
+                        self.stale = false;
                     }
                     Routed::Refreshed(asks)
                 }
@@ -254,6 +288,7 @@ impl IssuesGroup {
     }
 
     pub fn refresh(&mut self, query: ListQuery, scope: Vec<String>, generation: u64) -> Vec<Ask> {
+        self.paused = false;
         self.scope = scope;
         let query = if self.on_screen() {
             ListQuery::of(query.kind, &query.project, &self.scope, None, "")
@@ -326,7 +361,7 @@ impl IssuesGroup {
     }
 
     pub fn stop(&mut self) -> Option<Vec<Ask>> {
-        self.pending.is_some().then(|| self.resume())
+        self.pending.is_some().then(|| self.settle())
     }
 
     #[must_use]
@@ -660,6 +695,110 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_group_ignores_every_late_answer_of_its_older_query() {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+        group.throttled(2, 20, 7);
+
+        group.retire(3);
+        let late = group.on_page(2, None, Ok((rows(500, 510), None)));
+        group.on_count(1, Ok(3_980));
+        group.on_page(1, Some("t1"), Ok((rows(100, 200), Some("t2".to_owned()))));
+
+        assert_eq!(late, Routed::Asks(Vec::new()));
+        assert!(!group.throttled(2, 20, 8));
+        assert_eq!(group.throttle(), None);
+        assert_eq!(group.shown.rows.len(), 100);
+        assert_eq!(group.shown.count, CountState::None);
+        assert!(group.filtering());
+        assert!(group.busy());
+        assert!(!group.on_screen());
+    }
+
+    #[test]
+    fn a_pause_ending_on_other_filters_asks_them_under_the_new_generation() {
+        let mut group = cut_off();
+        group.retire(2);
+
+        let asks = group.end_pause(query("export"), 3);
+
+        assert_eq!(page_asked(&asks), Some(3));
+        assert!(!group.paused);
+        assert!(group.filtering());
+    }
+
+    #[test]
+    fn a_pause_ending_on_the_shown_filters_keeps_the_pages_and_asks_the_owed_count() {
+        let mut group = cut_off();
+        group.retire(2);
+
+        let asks = group.end_pause(query(""), 3);
+
+        assert_eq!(asks, vec![Ask::Count { generation: 2 }]);
+        assert!(!group.filtering());
+        assert!(matches!(&group.shown.phase, Phase::CutOff { token } if token == "t1"));
+        assert_eq!(group.shown.header(), Header::Counting);
+        group.on_count(2, Ok(3_980));
+        assert_eq!(group.shown.header(), Header::About(3_980));
+    }
+
+    #[test]
+    fn a_first_run_retired_before_any_page_asks_its_first_page_again_on_the_shown_filters() {
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        group.retire(2);
+
+        let asks = group.end_pause(query(""), 3);
+
+        assert_eq!(
+            asks,
+            vec![Ask::Page {
+                generation: 2,
+                token: None
+            }]
+        );
+        assert!(!group.filtering());
+    }
+
+    #[test]
+    fn a_pause_ending_on_the_shown_filters_refreshes_remembered_rows_a_pending_search_replaced() {
+        let mut group = cut_off_run().left().unwrap();
+        group.refresh(query("export"), scope(), 5);
+        assert!(group.pending.is_some());
+
+        group.retire(6);
+        let asks = group.end_pause(query(""), 7);
+
+        assert_eq!(page_asked(&asks), Some(7));
+        assert!(group.refresh.is_some());
+        assert!(!group.paused);
+    }
+
+    #[test]
+    fn a_pause_ending_on_the_shown_filters_asks_no_page_when_the_rows_were_read_this_visit() {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+
+        group.retire(3);
+        let asks = group.end_pause(query(""), 4);
+
+        assert_eq!(page_asked(&asks), None);
+        assert!(group.refresh.is_none());
+        assert!(!group.filtering());
+    }
+
+    #[test]
+    fn a_landed_refresh_ends_the_debt_of_remembered_rows() {
+        let mut group = cut_off_run().left().unwrap();
+        group.refresh(query(""), scope(), 5);
+        group.on_page(5, None, Ok((rows(0, 40), None)));
+
+        group.retire(6);
+        let asks = group.end_pause(query(""), 7);
+
+        assert_eq!(page_asked(&asks), None);
+    }
+
+    #[test]
     fn load_more_and_try_again_ask_nothing_while_a_refresh_runs() {
         let mut group = cut_off_run();
         assert!(matches!(group.shown.phase, Phase::CutOff { .. }));
@@ -793,32 +932,26 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_filter_search_during_the_first_run_resumes_the_first_run() {
+    fn a_failed_filter_search_during_the_first_run_offers_load_more_at_the_kept_token() {
         let mut group = cut_off();
         group.filter(query("export"), 2);
 
         let routed = first_page_fails(&mut group, 2);
 
-        assert_eq!(
-            routed,
-            Routed::Asks(vec![Ask::Page {
-                generation: 1,
-                token: Some("t1".to_owned())
-            }])
-        );
+        assert_eq!(routed, Routed::Asks(Vec::new()));
         assert!(!group.filtering());
         assert_eq!(group.shown.rows.len(), 100);
-        assert_resumed_first_run(&group);
+        assert_kept_first_run(&group);
     }
 
     fn first_page_fails(group: &mut IssuesGroup, generation: u64) -> Routed {
         group.on_page(generation, None, Err(JiraError::status(500, Vec::new())))
     }
 
-    fn assert_resumed_first_run(group: &IssuesGroup) {
+    fn assert_kept_first_run(group: &IssuesGroup) {
         assert!(matches!(
             &group.shown.phase,
-            Phase::Running { run: Run::First, token: Some(token), left: 9 } if token == "t1"
+            Phase::CutOff { token } if token == "t1"
         ));
         assert_eq!(group.shown.header(), Header::Counting);
     }
@@ -926,17 +1059,11 @@ mod tests {
 
         let asks = group.stop();
 
-        assert_eq!(
-            asks,
-            Some(vec![Ask::Page {
-                generation: 1,
-                token: Some("t1".to_owned())
-            }])
-        );
+        assert_eq!(asks, Some(Vec::new()));
         assert!(!group.filtering());
         assert_eq!(group.throttle(), None);
         assert_eq!(group.shown.rows.len(), 100);
-        assert_resumed_first_run(&group);
+        assert_kept_first_run(&group);
     }
 
     #[test]
@@ -1726,7 +1853,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_during_a_load_more_run_resumes_the_run() {
+    fn stop_during_a_load_more_run_keeps_its_pages_and_offers_load_more() {
         let mut group = cut_off_run();
         group.load_more();
         group.filter(query("export"), 2);
@@ -1734,33 +1861,30 @@ mod tests {
 
         let asks = group.stop();
 
-        assert_eq!(token_of(&asks.unwrap_or_default()), Some("t10".to_owned()));
+        assert_eq!(asks, Some(Vec::new()));
         assert!(matches!(
-            group.shown.phase,
-            Phase::Running {
-                run: Run::More,
-                left: 10,
-                ..
-            }
+            &group.shown.phase,
+            Phase::CutOff { token } if token == "t10"
         ));
+        assert_eq!(
+            group.load_more().first().and_then(|ask| match ask {
+                Ask::Page { token, .. } => token.clone(),
+                Ask::Count { .. } => None,
+            }),
+            Some("t10".to_owned())
+        );
     }
 
     #[test]
-    fn stop_over_a_kept_first_run_resumes_it_and_waits_on_its_count() {
+    fn stop_over_a_kept_first_run_offers_load_more_and_waits_on_its_count() {
         let mut group = left_during_the_first_run();
         group.refresh(query("export"), scope(), 2);
         group.throttled(2, 20, 7);
 
         let asks = group.stop().unwrap_or_default();
 
-        assert_eq!(
-            asks,
-            vec![Ask::Page {
-                generation: 1,
-                token: Some("t1".to_owned())
-            }]
-        );
-        assert_resumed_first_run(&group);
+        assert_eq!(asks, Vec::new());
+        assert_kept_first_run(&group);
         group.on_count(1, Ok(3_980));
         assert_eq!(group.shown.header(), Header::About(3_980));
     }
@@ -1838,10 +1962,39 @@ mod tests {
         let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
 
-        let asks = group.try_again(4);
+        let asks = group.try_again(query(""), 4);
 
         assert_eq!(page_asked(&asks), Some(4));
         assert!(matches!(group.shown.phase, Phase::Running { .. }));
+    }
+
+    #[test]
+    fn try_again_after_a_failed_search_restarts_on_the_given_filters_not_the_shown_ones() {
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
+        group.filter(query("export"), 2);
+        group.on_page(2, None, Err(JiraError::status(500, Vec::new())));
+
+        let asks = group.try_again(query("export"), 5);
+
+        assert_eq!(page_asked(&asks), Some(5));
+        assert_eq!(group.shown.query, query("export"));
+    }
+
+    #[test]
+    fn a_refresh_a_filter_search_dropped_is_owed_again_when_that_search_fails() {
+        let mut group = cut_off_run();
+        group.refresh(query(""), scope(), 2);
+        assert!(group.refresh.is_some());
+        group.filter(query("export"), 3);
+        group.on_page(3, None, Err(JiraError::status(500, Vec::new())));
+        assert!(!group.filtering());
+
+        group.retire(4);
+        let asks = group.end_pause(query(""), 5);
+
+        assert_eq!(page_asked(&asks), Some(5));
+        assert!(group.refresh.is_some());
     }
 
     #[test]

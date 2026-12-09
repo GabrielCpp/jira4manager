@@ -1,6 +1,6 @@
 use jira_api::{IssueRow, JiraError, Priority};
 
-use super::{model, opened, row, send, toolbar};
+use super::{edit, model, opened, row, send, toolbar};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::jql::ListQuery;
@@ -13,6 +13,7 @@ struct ListAsk {
     generation: u64,
     asked: u64,
     token: Option<String>,
+    text: Option<String>,
     reports_throttle: bool,
 }
 
@@ -22,6 +23,7 @@ fn asked(cmds: &[Cmd], kind: GroupKind) -> Option<ListAsk> {
             list: ListId::Issues(listed),
             generation,
             asked,
+            query,
             token,
             reports_throttle,
             ..
@@ -30,6 +32,7 @@ fn asked(cmds: &[Cmd], kind: GroupKind) -> Option<ListAsk> {
             generation: *generation,
             asked: *asked,
             token: token.clone(),
+            text: query.text.clone(),
             reports_throttle: *reports_throttle,
         }),
         _ => None,
@@ -209,7 +212,7 @@ fn timers(cmds: &[Cmd]) -> Vec<u64> {
 }
 
 fn typed_and_throttled(model: &mut AppModel, seconds: u64) -> (ListAsk, Vec<Cmd>) {
-    let cmds = send(
+    let cmds = edit(
         model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -258,7 +261,7 @@ fn summarised(key: &str, summary: &str) -> IssueRow {
 
 fn filtered_whole(text: &str, rows: Vec<IssueRow>) -> AppModel {
     let mut model = cut_off();
-    let cmds = send(
+    let cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: text.to_owned(),
@@ -288,7 +291,7 @@ fn read_back(model: &mut AppModel, key: &str, status_name: &str) {
 }
 
 fn fail_filter(model: &mut AppModel, text: &str) {
-    let cmds = send(
+    let cmds = edit(
         model,
         Intent::SetFilterText {
             text: text.to_owned(),
@@ -398,7 +401,7 @@ fn a_failed_count_reads_count_unavailable_in_its_header_and_the_view_count() {
 #[test]
 fn the_tooltip_lists_each_jira_filtered_groups_jql_in_group_order_with_the_note() {
     let (mut model, _, _) = both_cut_off();
-    send(
+    edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -430,7 +433,8 @@ fn the_tooltip_shows_the_to_do_jql_alone_while_only_to_do_asks_jira() {
 }
 
 #[test]
-fn every_cut_off_group_asks_jira_in_the_same_change_and_a_whole_group_narrows_on_screen() {
+fn every_cut_off_group_dims_at_the_change_asks_jira_after_the_pause_and_a_whole_group_narrows_on_screen()
+ {
     let mut model = opened_with(
         progress_rows(&["A-1"]),
         vec![
@@ -441,7 +445,7 @@ fn every_cut_off_group_asks_jira_in_the_same_change_and_a_whole_group_narrows_on
     );
     let mut model_cut = cut_off();
 
-    let whole_cmds = send(
+    let whole_cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -456,11 +460,18 @@ fn every_cut_off_group_asks_jira_in_the_same_change_and_a_whole_group_narrows_on
 
     assert!(asked(&whole_cmds, GroupKind::ToDo).is_none());
     assert!(asked(&whole_cmds, GroupKind::InProgress).is_none());
+    assert_eq!(super::pause_timer(&whole_cmds), None);
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
     assert_eq!(to_do_keys(&model), ["A-10"]);
-    assert!(asked(&cut_cmds, GroupKind::ToDo).is_some());
-    assert!(asked(&cut_cmds, GroupKind::InProgress).is_none());
+    assert!(asked(&cut_cmds, GroupKind::ToDo).is_none());
     assert!(group(&model_cut, GroupKind::ToDo).unwrap().dimmed);
+    assert!(group(&model_cut, GroupKind::ToDo).unwrap().head.busy);
     assert_eq!(view_count(&model_cut), copy::FILTERING);
+    let tick = super::pause_timer(&cut_cmds).unwrap();
+    let ended = model_cut.update(Msg::Timer { generation: tick });
+    assert!(asked(&ended, GroupKind::ToDo).is_some());
+    assert!(asked(&ended, GroupKind::InProgress).is_none());
+    assert!(group(&model_cut, GroupKind::ToDo).unwrap().dimmed);
 }
 
 #[test]
@@ -503,7 +514,7 @@ fn a_throttle_wait_counts_down_once_a_second_and_keeps_its_first_label() {
 #[test]
 fn one_throttle_line_serves_every_group_with_the_first_label_and_the_latest_wait() {
     let (mut model, _, _) = both_cut_off();
-    let cmds = send(
+    let cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -534,33 +545,39 @@ fn one_throttle_line_serves_every_group_with_the_first_label_and_the_latest_wait
 }
 
 #[test]
-fn stop_sends_the_list_stop_resumes_the_first_load_and_clears_the_line() {
+fn stop_sends_the_list_stop_offers_load_more_at_the_kept_token_and_clears_the_line() {
     let mut model = cut_off();
     typed_and_throttled(&mut model, 5);
 
     let cmds = send(&mut model, Intent::StopThrottle);
 
     assert!(matches!(
-        cmds.as_slice(),
-        [
-            Cmd::StopList {
-                list: ListId::Issues(GroupKind::ToDo),
-                counts: false,
-            },
-            Cmd::ListPage {
-                list: ListId::Issues(GroupKind::ToDo),
-                token: Some(token),
-                ..
-            }
-        ] if token == "t1"
+        cmds.first(),
+        Some(Cmd::StopList {
+            list: ListId::Issues(GroupKind::ToDo),
+            counts: false,
+        })
     ));
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
     assert_eq!(throttle_text(&model), None);
+    let Some(GroupFoot::More { button, .. }) = to_do_foot(&model) else {
+        panic!("expected Load more, got {:?}", to_do_foot(&model));
+    };
+    assert_eq!(button.label, copy::LOAD_MORE);
+    assert!(button.enabled);
+    let more = send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Issues(GroupKind::ToDo),
+        },
+    );
+    assert_eq!(asked_page(&more).token.as_deref(), Some("t1"));
 }
 
 #[test]
 fn stop_ends_every_pending_filter_search_and_keeps_each_groups_rows() {
     let (mut model, _, _) = both_cut_off();
-    let cmds = send(
+    let cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -667,6 +684,251 @@ fn a_failed_first_page_shows_its_failure_in_that_group_alone() {
     );
     let retried = asked(&again, GroupKind::InProgress).unwrap();
     assert_eq!(retried.token, None);
+}
+
+fn failed_in_progress() -> AppModel {
+    let mut model = model();
+    let cmds = opened_cmds(&mut model);
+    answer(
+        &mut model,
+        &asked(&cmds, GroupKind::InProgress).unwrap(),
+        Err(JiraError::status(500, Vec::new())),
+    );
+    land(
+        &mut model,
+        &asked_page(&cmds),
+        vec![row("A-10", "To Do")],
+        None,
+    );
+    model
+}
+
+fn typed(model: &mut AppModel, text: &str) -> Vec<Cmd> {
+    send(
+        model,
+        Intent::SetFilterText {
+            text: text.to_owned(),
+        },
+    )
+}
+
+fn retry_in_progress(model: &mut AppModel) -> Vec<Cmd> {
+    send(
+        model,
+        Intent::RetryList {
+            list: ListId::Issues(GroupKind::InProgress),
+        },
+    )
+}
+
+fn end_pause(model: &mut AppModel, cmds: &[Cmd]) -> Vec<Cmd> {
+    let generation = super::pause_timer(cmds).unwrap();
+    model.update(Msg::Timer { generation })
+}
+
+#[test]
+fn try_again_inside_a_pause_asks_nothing_and_the_pause_end_asks_only_the_new_filters() {
+    let mut model = failed_in_progress();
+
+    let typed_cmds = typed(&mut model, "export");
+    let again = retry_in_progress(&mut model);
+
+    assert!(asked(&again, GroupKind::InProgress).is_none());
+    assert!(group(&model, GroupKind::InProgress).unwrap().dimmed);
+    let ended = end_pause(&mut model, &typed_cmds);
+    let at = asked(&ended, GroupKind::InProgress).unwrap();
+    assert_eq!(at.text.as_deref(), Some("export"));
+    assert_eq!(at.token, None);
+    assert!(group(&model, GroupKind::InProgress).unwrap().dimmed);
+}
+
+#[test]
+fn try_again_after_a_pause_that_ends_on_the_shown_filters_restarts_the_failed_group() {
+    let mut model = failed_in_progress();
+
+    typed(&mut model, "x");
+    let last = typed(&mut model, "");
+    assert!(asked(&retry_in_progress(&mut model), GroupKind::InProgress).is_none());
+    let ended = end_pause(&mut model, &last);
+
+    assert!(asked(&ended, GroupKind::InProgress).is_none());
+    assert!(matches!(
+        group(&model, GroupKind::InProgress).unwrap().foot,
+        Some(GroupFoot::Failed { .. })
+    ));
+    let at = asked(&retry_in_progress(&mut model), GroupKind::InProgress).unwrap();
+    assert_eq!(at.text, None);
+    assert_eq!(at.token, None);
+}
+
+fn progress_cut_off_to_do_whole() -> AppModel {
+    let mut model = model();
+    let cmds = opened_cmds(&mut model);
+    run_to_cut_off(
+        &mut model,
+        asked(&cmds, GroupKind::InProgress).unwrap(),
+        "A-",
+    );
+    land(
+        &mut model,
+        &asked_page(&cmds),
+        vec![summarised("A-10", "Export timeout")],
+        None,
+    );
+    model
+}
+
+#[test]
+fn a_refresh_that_lands_cut_off_inside_a_pause_waits_for_the_pause_with_the_other_groups() {
+    let mut model = progress_cut_off_to_do_whole();
+    let stamp = model.next_generation();
+    let refreshed = model.refresh_groups("A", stamp);
+    let to_do_refresh = asked_page(&refreshed);
+
+    let typed_cmds = typed(&mut model, "export");
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
+    let landed = run_to_cut_off(&mut model, to_do_refresh, "A-3");
+
+    assert!(
+        landed
+            .iter()
+            .all(|cmd| !matches!(cmd, Cmd::ListPage { query, .. } if query.text.is_some()))
+    );
+    assert!(group(&model, GroupKind::ToDo).unwrap().dimmed);
+    let ended = end_pause(&mut model, &typed_cmds);
+    assert_eq!(
+        asked(&ended, GroupKind::ToDo).unwrap().text.as_deref(),
+        Some("export")
+    );
+    assert_eq!(
+        asked(&ended, GroupKind::InProgress)
+            .unwrap()
+            .text
+            .as_deref(),
+        Some("export")
+    );
+}
+
+#[test]
+fn a_refresh_that_lands_cut_off_inside_a_pause_leaves_a_group_loading_under_the_typed_filters() {
+    let mut model = progress_cut_off_to_do_whole();
+    let stamp = model.next_generation();
+    let refreshed = model.refresh_groups("A", stamp);
+    let to_do_refresh = asked_page(&refreshed);
+    let typed_cmds = typed(&mut model, "export");
+    let generation = model.next_generation();
+    let query = {
+        let group = model
+            .memories
+            .get("A")
+            .and_then(|memory| memory.groups.get(GroupKind::InProgress))
+            .unwrap();
+        ListQuery::of(GroupKind::InProgress, "A", &group.scope, None, "export")
+    };
+    model
+        .memories
+        .get_mut("A")
+        .and_then(|memory| memory.groups.get_mut(GroupKind::InProgress))
+        .unwrap()
+        .filter(query, generation);
+
+    let landed = run_to_cut_off(&mut model, to_do_refresh, "A-3");
+
+    assert!(!landed.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::StopList {
+            list: ListId::Issues(GroupKind::InProgress),
+            ..
+        }
+    )));
+    let ended = end_pause(&mut model, &typed_cmds);
+    assert_eq!(
+        asked(&ended, GroupKind::ToDo).unwrap().text.as_deref(),
+        Some("export")
+    );
+}
+
+#[test]
+fn a_pause_that_ends_on_the_shown_filters_restarts_the_refresh_it_stopped() {
+    let (mut model, _, _) = both_cut_off();
+    let stamp = model.next_generation();
+    let refreshed = model.refresh_groups("A", stamp);
+    assert!(asked(&refreshed, GroupKind::ToDo).is_some());
+
+    typed(&mut model, "x");
+    let last = typed(&mut model, "");
+    let ended = end_pause(&mut model, &last);
+
+    let again = asked(&ended, GroupKind::ToDo).unwrap();
+    assert_eq!(again.text, None);
+    assert_eq!(again.token, None);
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
+}
+
+fn load_more_is_pressable(model: &AppModel) -> bool {
+    matches!(
+        to_do_foot(model),
+        Some(GroupFoot::More { button, .. }) if button.enabled && button.label == copy::LOAD_MORE
+    )
+}
+
+#[test]
+fn load_more_waits_for_the_refresh_a_pause_restarted_and_returns_with_its_answer() {
+    let (mut model, _, _) = both_cut_off();
+    assert!(load_more_is_pressable(&model));
+    let stamp = model.next_generation();
+    model.refresh_groups("A", stamp);
+
+    typed(&mut model, "x");
+    let last = typed(&mut model, "");
+    assert!(!load_more_is_pressable(&model));
+    let ended = end_pause(&mut model, &last);
+
+    let again = asked(&ended, GroupKind::ToDo).unwrap();
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
+    assert!(!load_more_is_pressable(&model));
+    run_to_cut_off(&mut model, again, "A-3");
+    assert!(load_more_is_pressable(&model));
+}
+
+#[test]
+fn try_again_after_a_failed_filter_search_asks_the_typed_filters() {
+    let mut model = failed_in_progress();
+    let typed_cmds = typed(&mut model, "export");
+    let ended = end_pause(&mut model, &typed_cmds);
+    let search = asked(&ended, GroupKind::InProgress).unwrap();
+    answer(&mut model, &search, Err(JiraError::status(500, Vec::new())));
+    assert!(matches!(
+        group(&model, GroupKind::InProgress).unwrap().foot,
+        Some(GroupFoot::Failed { .. })
+    ));
+
+    let again = asked(&retry_in_progress(&mut model), GroupKind::InProgress).unwrap();
+
+    assert_eq!(again.text.as_deref(), Some("export"));
+    assert_eq!(again.token, None);
+}
+
+#[test]
+fn a_refresh_started_inside_the_pause_under_the_shown_filters_leaves_its_group_alone() {
+    let (mut model, _, _) = both_cut_off();
+    typed(&mut model, "x");
+    let last = typed(&mut model, "");
+    let stamp = model.next_generation();
+    let refreshed = model.refresh_groups("A", stamp);
+
+    let landed = run_to_cut_off(&mut model, asked_page(&refreshed), "A-3");
+
+    assert!(!landed.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::StopList {
+            list: ListId::Issues(GroupKind::ToDo),
+            ..
+        }
+    )));
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
+    let ended = end_pause(&mut model, &last);
+    assert!(asked(&ended, GroupKind::ToDo).is_none());
 }
 
 #[test]
@@ -938,8 +1200,8 @@ fn a_pane_read_leaves_the_newer_copy_a_later_page_brought_on_the_list_row() {
             ..Default::default()
         },
     );
-    model.next_generation();
-    let refreshed = asked_page(&model.refresh_groups("A"));
+    let asked = model.next_generation();
+    let refreshed = asked_page(&model.refresh_groups("A", asked));
     let mut newer = ranked(row("A-11", "To Do"), "5");
     newer.fields.summary = "Colleague's title".to_owned();
     land(
@@ -1103,7 +1365,7 @@ fn an_uncounted_to_do_header_counts_a_row_moved_in() {
 }
 
 #[test]
-fn a_filter_answered_over_a_load_more_press_keeps_the_button_loading() {
+fn a_filter_change_over_a_load_more_press_holds_the_button_on_load_more() {
     let mut model = past_the_first_run();
     let Some(GroupFoot::More { button, .. }) = to_do_foot(&model) else {
         panic!("expected Load more, got {:?}", to_do_foot(&model));
@@ -1116,7 +1378,7 @@ fn a_filter_answered_over_a_load_more_press_keeps_the_button_loading() {
         },
     );
 
-    send(
+    edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -1126,7 +1388,7 @@ fn a_filter_answered_over_a_load_more_press_keeps_the_button_loading() {
     let Some(GroupFoot::More { button, .. }) = to_do_foot(&model) else {
         panic!("expected the end line, got {:?}", to_do_foot(&model));
     };
-    assert_eq!(button.label, copy::LOADING);
+    assert_eq!(button.label, copy::LOAD_MORE);
     assert!(!button.enabled);
 }
 
@@ -1176,7 +1438,7 @@ fn a_whole_to_do_group_narrowed_to_no_row_shows_no_match_in_its_place() {
         None,
     );
 
-    send(
+    edit(
         &mut model,
         Intent::SetFilterText {
             text: "Summary".to_owned(),
@@ -1228,7 +1490,7 @@ fn a_filter_answered_in_one_group_and_failed_in_a_cut_off_one_reads_the_sum_of_h
     let (mut model, progress, to_do) = both_cut_off();
     count(&mut model, GroupKind::InProgress, progress, Ok(1_020));
     count(&mut model, GroupKind::ToDo, to_do, Ok(3_980));
-    let cmds = send(
+    let cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: "export".to_owned(),
@@ -1254,7 +1516,7 @@ fn a_filter_answered_in_one_group_and_failed_in_a_cut_off_one_reads_the_sum_of_h
 #[test]
 fn no_match_over_every_whole_jira_answer_reads_the_no_match_line() {
     let mut model = cut_off();
-    let cmds = send(
+    let cmds = edit(
         &mut model,
         Intent::SetFilterText {
             text: "zebra".to_owned(),

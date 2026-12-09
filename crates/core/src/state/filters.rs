@@ -20,6 +20,12 @@ pub struct Filters {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryClauses {
+    type_id: Option<String>,
+    text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     type_id: Option<String>,
     text: String,
@@ -172,6 +178,14 @@ impl Filters {
         self.type_id.as_ref().is_none_or(|id| {
             row.fields.issuetype.as_ref().map(|kind| kind.id.as_str()) == Some(id.as_str())
         })
+    }
+
+    #[must_use]
+    pub fn clauses(&self) -> QueryClauses {
+        QueryClauses {
+            type_id: self.type_id.clone(),
+            text: self.text.trim().to_owned(),
+        }
     }
 
     #[must_use]

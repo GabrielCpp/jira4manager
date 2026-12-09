@@ -42,6 +42,7 @@ use crate::state::messages::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
 use crate::state::paged_list::PageAnswer;
 use crate::state::palette::{Palette, PendingPick, Recent};
+use crate::state::pause::Pause;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::projects::ProjectsState;
@@ -1013,7 +1014,6 @@ struct Pending {
 }
 
 pub struct AppModel {
-    list_generation: u64,
     loopback: LoopbackHttp,
     debug: Option<DebugSession>,
     epoch: u64,
@@ -1071,6 +1071,7 @@ pub struct AppModel {
     child_focus: Option<(String, ChildFocusMove)>,
     palette: Option<Palette>,
     palette_serial: u64,
+    pause: Pause,
     recent: Recent,
     kept_screens: KeptScreens,
     pending_pick: Option<PendingPick>,
@@ -1090,7 +1091,6 @@ impl AppModel {
             debug,
             epoch: 0,
             generation: 0,
-            list_generation: 0,
             place: Place::Checking,
             form: Form::default(),
             saved: None,
@@ -1144,6 +1144,7 @@ impl AppModel {
             child_focus: None,
             palette: None,
             palette_serial: 0,
+            pause: Pause::default(),
             recent: Recent::default(),
             kept_screens: KeptScreens::default(),
             pending_pick: None,
@@ -1337,11 +1338,6 @@ impl AppModel {
             ),
             _ => Vec::new(),
         }
-    }
-
-    fn next_list_generation(&mut self) -> u64 {
-        self.list_generation += 1;
-        self.list_generation
     }
 
     fn next_generation(&mut self) -> u64 {

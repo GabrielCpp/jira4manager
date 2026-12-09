@@ -63,12 +63,13 @@ impl AppModel {
             .chain([self.load_issues(key, generation)])
             .collect();
         if let Some(types) = asks_now {
-            cmds.extend(self.open_groups(key, types.as_deref()));
+            cmds.extend(self.open_groups(key, types.as_deref(), generation));
         }
         cmds
     }
 
     pub(super) fn leave_project(&mut self) {
+        self.pause.stop();
         let Some(load) = self.issues.as_ref() else {
             return;
         };
@@ -210,7 +211,7 @@ impl AppModel {
             .is_some_and(|load| load.filter_asked == Some(generation));
         let mut cmds = Vec::new();
         if !asked {
-            cmds.extend(self.open_groups(project, group_types.as_deref()));
+            cmds.extend(self.open_groups(project, group_types.as_deref(), generation));
         }
         cmds.extend(self.persist_choice(project));
         cmds
@@ -269,25 +270,28 @@ impl AppModel {
         {
             return Vec::new();
         }
+        let before = self.filters.clauses();
         self.filters.type_id = id;
         self.retain_highlight();
-        self.filter_changed()
+        self.query_edited(&before)
     }
 
     pub(super) fn set_filter_text(&mut self, text: &str) -> Vec<Cmd> {
         let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
+        let before = self.filters.clauses();
         self.filters_mut(scope).text = text.replace(['\r', '\n'], " ");
         self.retain_highlight();
         if scope == FilterScope::Issues {
-            self.filter_changed()
+            self.query_edited(&before)
         } else {
             Vec::new()
         }
     }
 
     pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
+        let before = self.filters.clauses();
         let issues = match self.filter_scope() {
             Some(FilterScope::Issues) => {
                 self.filters.reset();
@@ -301,7 +305,7 @@ impl AppModel {
         };
         self.retain_highlight();
         if issues {
-            self.filter_changed()
+            self.query_edited(&before)
         } else {
             Vec::new()
         }
@@ -315,7 +319,7 @@ impl AppModel {
             return Vec::new();
         };
         let on = memory.show_done == ShowDone::On;
-        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+        let Some(project) = self.issues_project() else {
             return Vec::new();
         };
         self.filters.pinned.clear();
@@ -582,6 +586,7 @@ impl AppModel {
                 count_text: head.text,
                 count_label: head.label,
                 expanded,
+                busy: group.filtering(),
             },
             dimmed: group.filtering(),
             foot: group_foot(group, rows.len(), self.filters.active()),
