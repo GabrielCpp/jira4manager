@@ -12,15 +12,17 @@ for target in "$@"; do
         *) continue ;;
       esac
       path="$deps/$file"
-      [ -f "$path" ] && [ -x "$path" ] || continue
-      name="${file%-*}"
-      if printf '%s\n' "$seen" | grep -Fxq "$name"; then
+      [ -f "$path" ] && [ -x "$path" ] && [ -f "$path.d" ] || continue
+      source=$(head -n 1 "$path.d" | sed 's/^[^:]*: *//; s/ .*//')
+      [ -n "$source" ] || continue
+      key="${file%-*} $source"
+      if printf '%s\n' "$seen" | grep -Fxq "$key"; then
         if [ -n "$(find "$path" -mmin +60)" ]; then
           rm -f "$path" "$path.d"
         fi
       else
         seen="$seen
-$name"
+$key"
       fi
     done < <(ls -1t "$deps")
   done
