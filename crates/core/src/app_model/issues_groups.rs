@@ -646,7 +646,6 @@ impl AppModel {
         memory.groups.settle_local();
         self.replay_kept_on_issues(asked);
         let refreshed = matches!(routed, Routed::Refreshed(_));
-        let unanswered = matches!(routed, Routed::Refused(..) | Routed::Unanswered(..));
         let mut cmds = Vec::new();
         if counting
             && self
@@ -667,9 +666,7 @@ impl AppModel {
             cmds.extend(self.reach_filters(project, kind));
             self.retain_highlight();
         }
-        if unanswered {
-            cmds.extend(self.read_if_owed(project, kind));
-        }
+        cmds.extend(self.read_if_owed(project, kind));
         self.settle_refused(project);
         cmds
     }

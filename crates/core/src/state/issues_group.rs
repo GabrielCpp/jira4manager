@@ -61,6 +61,12 @@ pub enum Routed {
     Unanswered(Vec<Ask>, ListQuery),
 }
 
+fn rescope(query: &mut ListQuery, was: &[String], now: &[String]) {
+    if query.type_ids == was {
+        query.type_ids = now.to_vec();
+    }
+}
+
 fn list_in(scope: &[String], query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
     let narrowed = !query.is_unfiltered(scope);
     let (mut list, asks) = PagedList::start(query, generation);
@@ -180,6 +186,12 @@ impl IssuesGroup {
 
     fn sent_before_the_read(&self, generation: u64) -> bool {
         self.owed_read.is_some_and(|read| generation < read)
+    }
+
+    fn gave_up_read(&mut self, generation: u64) {
+        if self.owed_read.is_some_and(|read| generation > read) {
+            self.owed_read = None;
+        }
     }
 
     #[must_use]
@@ -408,8 +420,8 @@ impl IssuesGroup {
             if matches!(pending.list.phase, Phase::FailedEmpty { .. }) {
                 let query = pending.list.query.clone();
                 let settled = self.settle();
-                if sent == Sent::Refresh && self.owed_read.is_some_and(|read| generation > read) {
-                    self.owed_read = None;
+                if sent == Sent::Refresh {
+                    self.gave_up_read(generation);
                 }
                 if refusal.is_some() && sent == Sent::Filter && query.kind == GroupKind::ToDo {
                     self.refused = Some(query.clone());
@@ -423,7 +435,7 @@ impl IssuesGroup {
             if let Some(pending) = self.pending.take() {
                 self.counts_filter = pending.sent == Sent::Filter;
                 self.show(pending.list);
-                self.stale = self.sent_before_the_read(generation);
+                self.stale = pending.sent == Sent::Filter && self.sent_before_the_read(generation);
             }
             return Routed::Asks(asks);
         }
@@ -436,6 +448,7 @@ impl IssuesGroup {
                 Phase::FailedEmpty { line } | Phase::PageFailed { line, .. } => {
                     let line = line.clone();
                     self.refresh = None;
+                    self.gave_up_read(generation);
                     let first_run = self.shown.in_first_run();
                     let owed = self.put_back(&line);
                     if first_run {
@@ -449,7 +462,7 @@ impl IssuesGroup {
                         self.counts_filter =
                             self.owes_filter_count() && refresh.query == self.shown.query;
                         self.show(refresh);
-                        self.stale = self.sent_before_the_read(generation);
+                        self.stale = false;
                     }
                     Routed::Refreshed(asks)
                 }
@@ -489,7 +502,10 @@ impl IssuesGroup {
     ) -> Vec<Ask> {
         let takes = self.takes_filters(known_cut);
         self.paused = false;
-        self.scope = scope;
+        let was = std::mem::replace(&mut self.scope, scope);
+        for held in [&mut self.refused, &mut self.stopped].into_iter().flatten() {
+            rescope(held, &was, &self.scope);
+        }
         let mut query = if takes {
             query
         } else {
@@ -497,10 +513,10 @@ impl IssuesGroup {
         };
         let held_back = self.pending.is_none() && self.holds_back(&query);
         if held_back {
-            if self.shown.rows.is_empty() {
+            if self.shown.rows.is_empty() && !self.shown.is_whole() {
                 return Vec::new();
             }
-            query = self.shown_again();
+            query = self.shown_again(&was);
         }
         if self.asking(&query) {
             return Vec::new();
@@ -520,9 +536,11 @@ impl IssuesGroup {
         asks
     }
 
-    fn shown_again(&self) -> ListQuery {
+    fn shown_again(&self, was: &[String]) -> ListQuery {
         if self.lists_a_filter() {
-            self.shown.query.clone()
+            let mut query = self.shown.query.clone();
+            rescope(&mut query, was, &self.scope);
+            query
         } else {
             ListQuery::unfiltered(self.kind(), &self.shown.query.project, &self.scope)
         }

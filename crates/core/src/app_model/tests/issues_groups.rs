@@ -1870,3 +1870,83 @@ fn a_refresh_pressed_after_a_refused_filter_re_reads_the_shown_list() {
 
     assert_eq!(asked_page(&cmds).text, None);
 }
+
+#[test]
+fn a_search_sent_before_the_refresh_that_answers_after_the_read_is_followed_by_the_re_read() {
+    for pages in [1, 2] {
+        let mut model = cut_off();
+        let searched = edit(&mut model, export());
+        let read = refreshing(&mut model);
+        issues_opened(&mut model, "A", read);
+        let mut at = asked_page(&searched);
+        if pages == 2 {
+            let first = vec![summarised("A-12", "Export")];
+            let next = land(&mut model, &at, first, Some("more"));
+            at = asked_page(&next);
+        }
+
+        let cmds = land(&mut model, &at, vec![summarised("A-13", "Export")], None);
+
+        assert_eq!(asked_page(&cmds).text.as_deref(), Some("export"), "{pages}");
+        assert_eq!(asked_page(&cmds).token, None, "{pages}");
+    }
+}
+
+#[test]
+fn a_stop_over_an_empty_jira_answer_still_re_reads_it() {
+    let mut model = cut_off();
+    let searched = edit(
+        &mut model,
+        Intent::SetFilterText {
+            text: "zzz".to_owned(),
+        },
+    );
+    land(&mut model, &asked_page(&searched), Vec::new(), None);
+    let read = refreshing(&mut model);
+    typed_and_throttled(&mut model, 5);
+    send(&mut model, Intent::StopThrottle);
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert_eq!(asked_page(&cmds).text.as_deref(), Some("zzz"));
+}
+
+#[test]
+fn a_stopped_filter_stays_unsent_when_the_read_brings_back_other_types() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    typed_and_throttled(&mut model, 5);
+    send(&mut model, Intent::StopThrottle);
+
+    let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Story")]);
+
+    let at = asked_page(&cmds);
+    assert_eq!(at.text, None);
+    assert!(at.jql.contains("issuetype in (1, 2)"), "{}", at.jql);
+}
+
+#[test]
+fn a_held_jira_answer_is_re_read_under_the_types_the_read_brings_back() {
+    let mut model = cut_off();
+    let searched = edit(
+        &mut model,
+        Intent::SetFilterText {
+            text: "zzz".to_owned(),
+        },
+    );
+    land(
+        &mut model,
+        &asked_page(&searched),
+        vec![summarised("A-12", "zzz")],
+        None,
+    );
+    let read = refreshing(&mut model);
+    typed_and_throttled(&mut model, 5);
+    send(&mut model, Intent::StopThrottle);
+
+    let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Story")]);
+
+    let at = asked_page(&cmds);
+    assert_eq!(at.text.as_deref(), Some("zzz"));
+    assert!(at.jql.contains("issuetype in (1, 2)"), "{}", at.jql);
+}
