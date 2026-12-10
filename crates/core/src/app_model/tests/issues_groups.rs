@@ -2091,6 +2091,32 @@ fn a_held_filter_with_the_only_type_chosen_stays_unsent_when_a_type_is_added() {
 }
 
 #[test]
+fn dropping_the_added_type_with_text_typed_asks_jira_nothing() {
+    let mut model = whole();
+    let read = refreshing(&mut model);
+    let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Bug")]);
+    answer(&mut model, &asked_page(&cmds), Err(JiraError::Unreachable));
+    edit(
+        &mut model,
+        Intent::SetFilterText {
+            text: "A-11".to_owned(),
+        },
+    );
+    send(
+        &mut model,
+        Intent::ChooseType {
+            id: Some("2".to_owned()),
+        },
+    );
+
+    let cmds = edit(&mut model, Intent::ChooseType { id: None });
+
+    assert!(asked(&cmds, GroupKind::ToDo).is_none_or(|at| at.text.is_none()));
+    assert_eq!(to_do_keys(&model), ["A-11"]);
+    assert!(!group(&model, GroupKind::ToDo).unwrap().dimmed);
+}
+
+#[test]
 fn a_whole_group_filters_on_screen_again_once_the_added_type_is_dropped() {
     for searched in [false, true] {
         let mut model = whole();

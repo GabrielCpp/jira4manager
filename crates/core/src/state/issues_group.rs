@@ -286,9 +286,7 @@ impl IssuesGroup {
 
     pub fn end_pause(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
         self.paused = false;
-        let shows_it_all =
-            !self.lists_a_filter() && self.reads_chosen_type() && query.is_unfiltered(&self.scope);
-        if query == self.shown.query || shows_it_all {
+        if self.on_screen() || query == self.shown.query {
             if self.stale() {
                 let scope = self.scope.clone();
                 return self.refresh(query, scope, generation, false);
