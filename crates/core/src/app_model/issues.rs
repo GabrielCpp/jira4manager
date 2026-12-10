@@ -291,6 +291,7 @@ impl AppModel {
             .is_some_and(|types| types.iter().any(|kind| kind.id == id));
         if !offered {
             self.filters.type_id = None;
+            self.choose_type_in_groups(&project);
             self.forget_hidden_when_unfiltered(&project);
             self.retain_highlight();
         }

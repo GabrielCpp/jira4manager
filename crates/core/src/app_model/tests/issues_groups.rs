@@ -2027,6 +2027,27 @@ fn a_filtered_answer_halted_after_a_refresh_is_read_again() {
 }
 
 #[test]
+fn a_refused_in_progress_search_is_not_sent_again_by_the_refresh() {
+    for read_first in [false, true] {
+        let (mut model, ..) = both_cut_off();
+        let read = refreshing(&mut model);
+        let searched = edit(&mut model, export());
+        let progress = asked(&searched, GroupKind::InProgress).unwrap();
+        let mut cmds = Vec::new();
+        if read_first {
+            cmds.extend(issues_opened(&mut model, "A", read));
+        }
+        cmds.extend(answer(&mut model, &progress, Err(refused())));
+        if !read_first {
+            cmds.extend(issues_opened(&mut model, "A", read));
+        }
+
+        let again = asked(&cmds, GroupKind::InProgress).unwrap();
+        assert_eq!(again.text, None, "{read_first}");
+    }
+}
+
+#[test]
 fn stop_sends_nothing_for_a_stopped_group_that_owes_a_refresh() {
     for read_first in [false, true] {
         let mut model = cut_off();
@@ -2042,5 +2063,58 @@ fn stop_sends_nothing_for_a_stopped_group_that_owes_a_refresh() {
         }
 
         assert!(asked(&cmds, GroupKind::ToDo).is_none(), "{read_first}");
+    }
+}
+
+#[test]
+fn a_held_filter_with_the_only_type_chosen_stays_unsent_when_a_type_is_added() {
+    for stopped in [false, true] {
+        let mut model = cut_off();
+        edit(
+            &mut model,
+            Intent::ChooseType {
+                id: Some("1".to_owned()),
+            },
+        );
+        let read = refreshing(&mut model);
+        if stopped {
+            typed_and_throttled(&mut model, 5);
+            send(&mut model, Intent::StopThrottle);
+        } else {
+            refuse(&mut model, export());
+        }
+
+        let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Story")]);
+
+        assert_eq!(asked_page(&cmds).text, None, "{stopped}");
+    }
+}
+
+#[test]
+fn a_whole_group_filters_on_screen_again_once_the_added_type_is_dropped() {
+    for searched in [false, true] {
+        let mut model = whole();
+        let read = refreshing(&mut model);
+        let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Bug")]);
+        answer(&mut model, &asked_page(&cmds), Err(JiraError::Unreachable));
+        let bug = Intent::ChooseType {
+            id: Some("2".to_owned()),
+        };
+        if searched {
+            refuse(&mut model, bug);
+        } else {
+            send(&mut model, bug);
+        }
+        edit(&mut model, Intent::ChooseType { id: None });
+
+        let cmds = edit(
+            &mut model,
+            Intent::SetFilterText {
+                text: "A-11".to_owned(),
+            },
+        );
+
+        assert!(asked(&cmds, GroupKind::ToDo).is_none(), "{searched}");
+        assert_eq!(to_do_keys(&model), ["A-11"], "{searched}");
     }
 }

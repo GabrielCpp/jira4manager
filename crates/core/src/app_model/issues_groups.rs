@@ -312,6 +312,15 @@ impl AppModel {
                 group.owes_read(read);
             }
         }
+        self.choose_type_in_groups(project);
+    }
+
+    pub(super) fn choose_type_in_groups(&mut self, project: &str) {
+        if let Some(memory) = self.memories.get_mut(project) {
+            for group in memory.groups.iter_mut() {
+                group.set_chosen_type(self.filters.type_id.as_deref());
+            }
+        }
     }
 
     pub(super) fn groups_read(&self, project: &str, types: Option<&[IssueType]>) -> Vec<GroupKind> {
@@ -373,13 +382,17 @@ impl AppModel {
                     .set(kind, Some(IssuesGroup::settled(opening, scope, generation)));
                 Vec::new()
             }
-            Some(group) => group.refresh(query, scope, generation, known_cut),
+            Some(group) => {
+                group.set_chosen_type(self.filters.type_id.as_deref());
+                group.refresh(query, scope, generation, known_cut)
+            }
             None => {
                 let (group, asks) = IssuesGroup::start(opening, scope, generation);
                 memory.groups.set(kind, Some(group));
                 asks
             }
         };
+        self.choose_type_in_groups(project);
         self.list_cmds(project, kind, asks, asked.unwrap_or(generation))
     }
 
@@ -461,11 +474,7 @@ impl AppModel {
             return Vec::new();
         };
         self.forget_hidden_when_unfiltered(&project);
-        if let Some(memory) = self.memories.get_mut(&project) {
-            for group in memory.groups.iter_mut() {
-                group.note_chosen_type(self.filters.type_id.as_deref());
-            }
-        }
+        self.choose_type_in_groups(&project);
         let mut cmds = self.retire_waiting(&project, &GroupKind::ALL);
         let waits = GroupKind::ALL.into_iter().any(|kind| {
             self.issues_group(&project, kind)
