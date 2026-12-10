@@ -877,7 +877,6 @@ impl AppModel {
             });
             let asked = self.generation;
             cmds.extend(self.list_cmds(&project, kind, asks, asked));
-            cmds.extend(self.read_if_owed(&project, kind));
         }
         cmds
     }

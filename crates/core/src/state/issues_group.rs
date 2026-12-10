@@ -38,8 +38,8 @@ pub struct IssuesGroup {
     pub pending: Option<Pending>,
     pub refresh: Option<PagedList>,
     pub paused: bool,
-    stale: bool,
     owed_read: Option<u64>,
+    gave_up: bool,
     stopped: Option<ListQuery>,
     counts_filter: bool,
     refused: Option<ListQuery>,
@@ -84,8 +84,8 @@ impl IssuesGroup {
             pending: None,
             refresh: None,
             paused: false,
-            stale: false,
             owed_read: None,
+            gave_up: false,
             stopped: None,
             counts_filter: false,
             refused: None,
@@ -103,8 +103,8 @@ impl IssuesGroup {
             pending: None,
             refresh: None,
             paused: false,
-            stale: false,
             owed_read: None,
+            gave_up: false,
             stopped: None,
             counts_filter: false,
             refused: None,
@@ -160,7 +160,6 @@ impl IssuesGroup {
         self.pending = None;
         self.refresh = None;
         self.paused = false;
-        self.stale = false;
         self.stopped = None;
         self.counts_filter = false;
         self.refused = None;
@@ -174,29 +173,27 @@ impl IssuesGroup {
 
     pub fn owes_read(&mut self, read: u64) {
         self.owed_read = Some(read);
+        self.gave_up = false;
         self.stopped = None;
-        self.stale |= !matches!(
-            self.shown.phase,
-            Phase::Running {
-                run: Run::First,
-                ..
-            }
-        );
     }
 
-    fn sent_before_the_read(&self, generation: u64) -> bool {
-        self.owed_read.is_some_and(|read| generation < read)
+    fn stale(&self) -> bool {
+        self.owed_read.is_some_and(|read| self.shown.sent < read)
     }
 
-    fn gave_up_read(&mut self, generation: u64) {
-        if self.owed_read.is_some_and(|read| generation > read) {
-            self.owed_read = None;
-        }
+    fn gave_up_read(&mut self, sent: u64) {
+        self.gave_up |= self.owed_read.is_some_and(|read| read < sent);
     }
 
     #[must_use]
     pub fn needs_read(&self, scope: &[String]) -> bool {
-        (self.stale && self.owed_read.is_some()) || self.scope != scope
+        (self.stale() && !self.gave_up) || self.scope != scope
+    }
+
+    fn withdraw_re_read(&mut self) {
+        if let Some(refresh) = self.refresh.take() {
+            self.owed_read = self.owed_read.max(Some(refresh.sent));
+        }
     }
 
     pub fn note_chosen_type(&mut self, chosen: Option<&str>) {
@@ -213,7 +210,7 @@ impl IssuesGroup {
     pub fn left(mut self) -> Option<Self> {
         self.paused = false;
         self.counts_filter = false;
-        self.stale = true;
+        self.owed_read = self.owed_read.max(Some(self.shown.sent + 1));
         self.pending = None;
         self.refresh = None;
         self.shown.halt();
@@ -267,7 +264,7 @@ impl IssuesGroup {
 
     pub fn retire(&mut self, generation: u64) {
         self.pending = None;
-        self.stale |= self.refresh.take().is_some();
+        self.withdraw_re_read();
         self.shown.halt();
         self.shown.restamp(generation);
         self.paused = true;
@@ -276,7 +273,7 @@ impl IssuesGroup {
     pub fn end_pause(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
         self.paused = false;
         if query == self.shown.query {
-            if self.stale {
+            if self.stale() {
                 let scope = self.scope.clone();
                 return self.refresh(query, scope, generation, false);
             }
@@ -386,7 +383,7 @@ impl IssuesGroup {
         self.refused = None;
         self.stopped = None;
         self.shown.halt();
-        self.stale |= self.refresh.take().is_some();
+        self.withdraw_re_read();
         let (list, asks) = list_in(&self.scope, query, generation);
         self.pending = Some(Pending {
             list,
@@ -416,12 +413,13 @@ impl IssuesGroup {
                 .err()
                 .and_then(|error| copy::refused_filter_line(error, tries_spent));
             let sent = pending.sent;
+            let sent_at = pending.list.sent;
             let asks = pending.list.on_page(token, answer);
             if matches!(pending.list.phase, Phase::FailedEmpty { .. }) {
                 let query = pending.list.query.clone();
                 let settled = self.settle();
                 if sent == Sent::Refresh {
-                    self.gave_up_read(generation);
+                    self.gave_up_read(sent_at);
                 }
                 if refusal.is_some() && sent == Sent::Filter && query.kind == GroupKind::ToDo {
                     self.refused = Some(query.clone());
@@ -435,7 +433,6 @@ impl IssuesGroup {
             if let Some(pending) = self.pending.take() {
                 self.counts_filter = pending.sent == Sent::Filter;
                 self.show(pending.list);
-                self.stale = pending.sent == Sent::Filter && self.sent_before_the_read(generation);
             }
             return Routed::Asks(asks);
         }
@@ -447,8 +444,9 @@ impl IssuesGroup {
                 Phase::Running { .. } => Routed::Asks(asks),
                 Phase::FailedEmpty { line } | Phase::PageFailed { line, .. } => {
                     let line = line.clone();
+                    let sent_at = refresh.sent;
                     self.refresh = None;
-                    self.gave_up_read(generation);
+                    self.gave_up_read(sent_at);
                     let first_run = self.shown.in_first_run();
                     let owed = self.put_back(&line);
                     if first_run {
@@ -462,7 +460,6 @@ impl IssuesGroup {
                         self.counts_filter =
                             self.owes_filter_count() && refresh.query == self.shown.query;
                         self.show(refresh);
-                        self.stale = false;
                     }
                     Routed::Refreshed(asks)
                 }
@@ -519,6 +516,7 @@ impl IssuesGroup {
             query = self.shown_again(&was);
         }
         if self.asking(&query) {
+            self.share_re_read(generation);
             return Vec::new();
         }
         if self.shown.rows.is_empty() && !self.shown.is_whole() {
@@ -534,6 +532,16 @@ impl IssuesGroup {
         self.refresh = Some(list);
         asks.extend(page);
         asks
+    }
+
+    fn share_re_read(&mut self, generation: u64) {
+        let re_read = match &mut self.pending {
+            Some(pending) => (pending.sent == Sent::Refresh).then_some(&mut pending.list),
+            None => self.refresh.as_mut(),
+        };
+        if let Some(list) = re_read {
+            list.sent = generation;
+        }
     }
 
     fn shown_again(&self, was: &[String]) -> ListQuery {
@@ -598,6 +606,7 @@ impl IssuesGroup {
     pub fn stop(&mut self) -> Option<Vec<Ask>> {
         let stopped = self.pending.as_ref()?.list.query.clone();
         self.stopped = Some(stopped);
+        self.gave_up = true;
         Some(self.settle())
     }
 
