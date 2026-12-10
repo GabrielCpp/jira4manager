@@ -59,10 +59,6 @@ pub enum Routed {
     Unanswered(Vec<Ask>, ListQuery),
 }
 
-fn unfiltered(query: &ListQuery, scope: &[String]) -> ListQuery {
-    ListQuery::of(query.kind, &query.project, scope, None, "")
-}
-
 fn list_in(scope: &[String], query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
     let narrowed = !query.is_unfiltered(scope);
     let (mut list, asks) = PagedList::start(query, generation);
@@ -141,7 +137,7 @@ impl IssuesGroup {
         let query = if self.takes_filters(known_cut) {
             query
         } else {
-            unfiltered(&query, &self.scope)
+            ListQuery::unfiltered(query.kind, &query.project, &self.scope)
         };
         self.restart(query, generation)
     }
@@ -449,7 +445,7 @@ impl IssuesGroup {
         let query = if takes {
             query
         } else {
-            unfiltered(&query, &self.scope)
+            ListQuery::unfiltered(query.kind, &query.project, &self.scope)
         };
         if self.asking(&query) || (self.pending.is_none() && self.refused.as_ref() == Some(&query))
         {

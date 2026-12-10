@@ -82,6 +82,11 @@ impl ListQuery {
     }
 
     #[must_use]
+    pub fn unfiltered(kind: GroupKind, project: &str, scope_type_ids: &[String]) -> Self {
+        Self::of(kind, project, scope_type_ids, None, "")
+    }
+
+    #[must_use]
     pub fn is_unfiltered(&self, scope_type_ids: &[String]) -> bool {
         self.text.is_none() && self.type_ids == scope_type_ids && self.picks.is_empty()
     }
@@ -625,6 +630,7 @@ mod tests {
 
     #[test]
     fn a_list_query_is_unfiltered_only_with_no_text_and_every_scope_type() {
+        assert!(ListQuery::unfiltered(GroupKind::ToDo, "CASE", &scope()).is_unfiltered(&scope()));
         assert!(
             ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, " ").is_unfiltered(&scope())
         );

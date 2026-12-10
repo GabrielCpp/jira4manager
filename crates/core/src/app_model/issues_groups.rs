@@ -322,7 +322,7 @@ impl AppModel {
         let opening = if kind == GroupKind::Done && known_cut {
             query.clone()
         } else {
-            ListQuery::of(kind, project, &scope, None, "")
+            ListQuery::unfiltered(kind, project, &scope)
         };
         let asks = match memory.groups.get_mut(kind) {
             _ if types.is_some_and(<[IssueType]>::is_empty) => {
