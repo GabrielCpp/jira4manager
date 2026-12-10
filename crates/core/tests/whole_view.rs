@@ -925,6 +925,54 @@ fn a_whole_view_stays_narrowed_through_a_re_read_for_changed_or_unread_types() {
 }
 
 #[test]
+fn a_type_added_since_the_list_was_read_is_asked_of_jira() {
+    for failed in [false, true] {
+        let fake = world();
+        fake.offer_only(WHOLE, &["Task", "Story"]);
+        let harness = signed_in_to(&fake);
+        select_project(&harness, WHOLE);
+        harness
+            .settle_until(|_| count_now(&harness).is_some_and(|count| count.ends_with("issues")));
+        harness.settle();
+        fake.offer_only(WHOLE, &["Task", "Story", "Bug"]);
+        if failed {
+            fake.refuse_next_on(Call::SearchToDo, WHOLE, 503);
+        }
+        let held_page = page_of(&fake, GroupKind::ToDo, WHOLE, 1);
+        let before = searches(&fake, WHOLE, GroupKind::ToDo).len();
+        harness.send(Intent::Refresh);
+        harness.settle_until(|_| searches(&fake, WHOLE, GroupKind::ToDo).len() > before);
+        harness.settle();
+        let mut held_page = Some(held_page);
+        if failed {
+            if let Some(page) = held_page.take() {
+                page.release();
+            }
+            harness.settle_until(|_| toolbar_view(&harness).indicator == Indicator::RefreshFailed);
+            harness.settle();
+        }
+
+        choose_type(&harness, "Bug");
+        after_pause(&harness);
+        harness.settle();
+
+        if let Some(page) = held_page {
+            page.release();
+        }
+        harness.settle();
+        let sent = searches(&fake, WHOLE, GroupKind::ToDo);
+        let asked = sent.len() - before;
+        assert_eq!(asked, 2, "{failed} {sent:?}");
+        let bugs = held(&fake, WHOLE, GroupKind::ToDo, |issue| {
+            issue.issue_type == "Bug"
+        });
+        harness.settle_until(|_| listed(&harness, GroupKind::ToDo) == bugs);
+        assert_eq!(listed(&harness, GroupKind::ToDo), bugs, "{failed}");
+        assert_ne!(bugs, Vec::<String>::new());
+    }
+}
+
+#[test]
 fn every_change_of_every_control_leaves_the_request_log_alone() {
     let (fake, harness) = opened();
     harness.send(Intent::ToggleShowDone);

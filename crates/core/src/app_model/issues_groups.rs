@@ -420,6 +420,11 @@ impl AppModel {
             return Vec::new();
         };
         self.forget_hidden_when_unfiltered(&project);
+        if let Some(memory) = self.memories.get_mut(&project) {
+            for group in memory.groups.iter_mut() {
+                group.note_chosen_type(self.filters.type_id.as_deref());
+            }
+        }
         let mut cmds = self.retire_waiting(&project, &GroupKind::ALL);
         let waits = GroupKind::ALL.into_iter().any(|kind| {
             self.issues_group(&project, kind)

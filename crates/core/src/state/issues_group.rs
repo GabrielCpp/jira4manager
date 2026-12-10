@@ -159,6 +159,16 @@ impl IssuesGroup {
         self.counts_filter &= self.shown.header() == Header::Counting;
     }
 
+    pub fn note_chosen_type(&mut self, chosen: Option<&str>) {
+        let read = &self.shown.query.type_ids;
+        if let Some(chosen) = chosen
+            && !read.is_empty()
+            && !read.iter().any(|id| id == chosen)
+        {
+            self.shown.narrowed = true;
+        }
+    }
+
     #[must_use]
     pub fn left(mut self) -> Option<Self> {
         self.paused = false;
