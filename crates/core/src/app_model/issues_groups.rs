@@ -290,11 +290,11 @@ impl AppModel {
         project: &str,
         types: Option<&[IssueType]>,
         asked: u64,
-        searched: &[GroupKind],
+        read: &[GroupKind],
     ) -> Vec<Cmd> {
         let Some(kinds) = self.memories.get(project).map(|memory| {
             shown_kinds(memory)
-                .filter(|kind| !searched.contains(kind))
+                .filter(|kind| !read.contains(kind))
                 .collect::<Vec<_>>()
         }) else {
             return Vec::new();
@@ -304,6 +304,47 @@ impl AppModel {
             cmds.extend(self.open_group(project, kind, types, Some(asked)));
         }
         cmds
+    }
+
+    pub(super) fn owe_reads(&mut self, project: &str, read: u64) {
+        if let Some(memory) = self.memories.get_mut(project) {
+            for group in memory.groups.iter_mut() {
+                group.owes_read(read);
+            }
+        }
+    }
+
+    pub(super) fn groups_read(&self, project: &str, types: Option<&[IssueType]>) -> Vec<GroupKind> {
+        let scope = scope_of(types);
+        self.memories.get(project).map_or_else(Vec::new, |memory| {
+            memory
+                .groups
+                .iter()
+                .filter(|group| !group.needs_read(&scope))
+                .map(IssuesGroup::kind)
+                .collect()
+        })
+    }
+
+    fn read_if_owed(&mut self, project: &str, kind: GroupKind) -> Vec<Cmd> {
+        let landed = matches!(
+            self.issues.as_ref().map(|load| &load.state),
+            Some(IssuesState::Listing(listing)) if !listing.reading && listing.banner.is_none()
+        );
+        let Some(types) = self
+            .memories
+            .get(project)
+            .map(|memory| memory.types.clone())
+        else {
+            return Vec::new();
+        };
+        let owed = self
+            .issues_group(project, kind)
+            .is_some_and(|group| !group.busy() && group.needs_read(&scope_of(types.as_deref())));
+        if !landed || !owed {
+            return Vec::new();
+        }
+        self.open_group(project, kind, types.as_deref(), None)
     }
 
     pub(super) fn open_group(
@@ -463,11 +504,7 @@ impl AppModel {
             return self.requery(
                 project,
                 |group| group.kind() == kind && !group.paused,
-                |group, query, generation| {
-                    let asks = group.filter(query, generation, known_cut);
-                    let asked = !asks.is_empty();
-                    (asks, asked)
-                },
+                |group, query, generation| group.filter(query, generation, known_cut),
             );
         }
         let differs = self.issues_group(project, kind).is_some_and(|group| {
@@ -486,15 +523,7 @@ impl AppModel {
         let Some(project) = self.main_issues_project() else {
             return Vec::new();
         };
-        let cmds = self.requery(
-            &project,
-            |group| group.paused,
-            |group, query, generation| {
-                let asks = group.end_pause(query, generation);
-                let asked = group.pending.is_some();
-                (asks, asked)
-            },
-        );
+        let cmds = self.requery(&project, |group| group.paused, IssuesGroup::end_pause);
         self.settle_refused(&project);
         self.retain_highlight();
         cmds
@@ -504,18 +533,14 @@ impl AppModel {
         let Some(project) = self.main_issues_project() else {
             return Vec::new();
         };
-        self.requery(
-            &project,
-            |_| true,
-            |group, query, generation| (group.try_filter_again(query, generation), false),
-        )
+        self.requery(&project, |_| true, IssuesGroup::try_filter_again)
     }
 
     fn requery(
         &mut self,
         project: &str,
         held: impl Fn(&IssuesGroup) -> bool,
-        step: impl Fn(&mut IssuesGroup, ListQuery, u64) -> (Vec<Ask>, bool),
+        step: impl Fn(&mut IssuesGroup, ListQuery, u64) -> Vec<Ask>,
     ) -> Vec<Cmd> {
         let mut cmds = Vec::new();
         for kind in GroupKind::ALL {
@@ -531,10 +556,7 @@ impl AppModel {
             let Some(group) = self.issues_group_mut(project, kind) else {
                 continue;
             };
-            let (asks, asked) = step(group, query, generation);
-            if asked && let Some(load) = self.issues.as_mut() {
-                load.searched.push(kind);
-            }
+            let asks = step(group, query, generation);
             cmds.extend(self.list_cmds(project, kind, asks, generation));
         }
         cmds
@@ -624,6 +646,7 @@ impl AppModel {
         memory.groups.settle_local();
         self.replay_kept_on_issues(asked);
         let refreshed = matches!(routed, Routed::Refreshed(_));
+        let unanswered = matches!(routed, Routed::Refused(..) | Routed::Unanswered(..));
         let mut cmds = Vec::new();
         if counting
             && self
@@ -643,6 +666,9 @@ impl AppModel {
         if refreshed || cut {
             cmds.extend(self.reach_filters(project, kind));
             self.retain_highlight();
+        }
+        if unanswered {
+            cmds.extend(self.read_if_owed(project, kind));
         }
         self.settle_refused(project);
         cmds
@@ -724,11 +750,6 @@ impl AppModel {
             .issues_group_mut(&project, GroupKind::ToDo)
             .map(|group| group.try_filter_again(query, generation))
             .unwrap_or_default();
-        if !asks.is_empty()
-            && let Some(load) = self.issues.as_mut()
-        {
-            load.searched.push(GroupKind::ToDo);
-        }
         self.list_cmds(&project, GroupKind::ToDo, asks, generation)
     }
 
@@ -859,6 +880,7 @@ impl AppModel {
             });
             let asked = self.generation;
             cmds.extend(self.list_cmds(&project, kind, asks, asked));
+            cmds.extend(self.read_if_owed(&project, kind));
         }
         cmds
     }

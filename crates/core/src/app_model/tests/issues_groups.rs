@@ -1,7 +1,7 @@
 use jira_api::{IssueRow, JiraError, Priority};
 
-use super::{edit, issues_opened, load_generation, model, opened, row, send, toolbar};
-use crate::app_model::{AppModel, Cmd, Msg};
+use super::{edit, issues_opened, kind, load_generation, model, opened, row, send, toolbar};
+use crate::app_model::{AppModel, Cmd, Msg, Opened};
 use crate::copy;
 use crate::jql::ListQuery;
 use crate::snapshot::{GroupFoot, GroupView, Intent, ListId, Pill, Screen, ViewKind};
@@ -1645,23 +1645,16 @@ fn a_group_halted_in_its_first_run_resumes_though_a_filter_search_left_before_th
 }
 
 #[test]
-fn a_filter_search_answered_or_stopped_during_a_refresh_is_not_sent_again_by_the_read() {
-    for stopped in [false, true] {
-        let mut model = cut_off();
-        let read = refreshing(&mut model);
-        if stopped {
-            typed_and_throttled(&mut model, 5);
-            send(&mut model, Intent::StopThrottle);
-        } else {
-            let searched = edit(&mut model, export());
-            land(&mut model, &asked_page(&searched), Vec::new(), None);
-        }
+fn a_filter_search_answered_during_a_refresh_is_not_sent_again_by_the_read() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    let searched = edit(&mut model, export());
+    land(&mut model, &asked_page(&searched), Vec::new(), None);
 
-        let cmds = issues_opened(&mut model, "A", read);
+    let cmds = issues_opened(&mut model, "A", read);
 
-        assert!(asked(&cmds, GroupKind::ToDo).is_none(), "{stopped}");
-        assert!(asked(&cmds, GroupKind::InProgress).is_some(), "{stopped}");
-    }
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
+    assert!(asked(&cmds, GroupKind::InProgress).is_some());
 }
 
 #[test]
@@ -1681,4 +1674,199 @@ fn try_again_on_a_refused_filter_during_a_refresh_leaves_the_other_groups_their_
 
     assert!(asked(&cmds, GroupKind::InProgress).is_some());
     assert!(asked(&cmds, GroupKind::ToDo).is_none());
+}
+
+fn cleared() -> Intent {
+    Intent::SetFilterText {
+        text: String::new(),
+    }
+}
+
+fn read_with(model: &mut AppModel, read: u64, types: &[(&str, &str)]) -> Vec<Cmd> {
+    let types = types.iter().map(|(id, name)| kind(id, name)).collect();
+    model.update(Msg::IssuesOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: read,
+        result: Ok(Opened {
+            types: Some(types),
+            ..opened()
+        }),
+    })
+}
+
+#[test]
+fn a_filter_search_withdrawn_before_the_read_lands_leaves_the_group_its_re_read() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    edit(&mut model, export());
+    let withdrawn = send(&mut model, cleared());
+
+    let mut cmds = issues_opened(&mut model, "A", read);
+    cmds.extend(end_pause(&mut model, &withdrawn));
+
+    assert_eq!(asked_page(&cmds).text, None);
+}
+
+#[test]
+fn a_filter_search_withdrawn_after_the_read_landed_leaves_the_group_its_re_read() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    edit(&mut model, export());
+    issues_opened(&mut model, "A", read);
+
+    let cmds = edit(&mut model, cleared());
+
+    assert_eq!(asked_page(&cmds).text, None);
+}
+
+#[test]
+fn a_filter_search_that_failed_during_a_refresh_leaves_the_group_its_re_read() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    let searched = edit(&mut model, export());
+    answer(
+        &mut model,
+        &asked_page(&searched),
+        Err(JiraError::Unreachable),
+    );
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert_eq!(asked_page(&cmds).text.as_deref(), Some("export"));
+}
+
+#[test]
+fn a_filter_stopped_or_refused_during_a_refresh_re_reads_the_shown_list_and_is_not_sent_again() {
+    for refused in [false, true] {
+        let mut model = cut_off();
+        let read = refreshing(&mut model);
+        if refused {
+            let searched = edit(&mut model, export());
+            answer(
+                &mut model,
+                &asked_page(&searched),
+                Err(JiraError::status(400, vec!["Bad query.".to_owned()])),
+            );
+        } else {
+            typed_and_throttled(&mut model, 5);
+            send(&mut model, Intent::StopThrottle);
+        }
+
+        let cmds = issues_opened(&mut model, "A", read);
+        let re_read = asked_page(&cmds);
+        assert_eq!(re_read.text, None, "{refused}");
+        let landed = land(
+            &mut model,
+            &re_read,
+            vec![summarised("A-12", "Export")],
+            None,
+        );
+
+        assert!(asked(&landed, GroupKind::ToDo).is_none(), "{refused}");
+        assert_eq!(to_do_keys(&model), ["A-12"], "{refused}");
+    }
+}
+
+#[test]
+fn the_next_refresh_after_a_stop_sends_the_filters_again() {
+    let mut model = cut_off();
+    typed_and_throttled(&mut model, 5);
+    send(&mut model, Intent::StopThrottle);
+    let read = refreshing(&mut model);
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert_eq!(asked_page(&cmds).text.as_deref(), Some("export"));
+}
+
+#[test]
+fn a_search_sent_before_the_refresh_does_not_stand_for_its_re_read() {
+    let mut model = cut_off();
+    let searched = edit(&mut model, export());
+    let read = refreshing(&mut model);
+    land(&mut model, &asked_page(&searched), Vec::new(), None);
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert_eq!(asked_page(&cmds).text.as_deref(), Some("export"));
+}
+
+#[test]
+fn a_searched_group_takes_the_issue_types_the_read_brings_back() {
+    for answered in [false, true] {
+        let mut model = cut_off();
+        let read = refreshing(&mut model);
+        let searched = edit(&mut model, export());
+        if answered {
+            land(&mut model, &asked_page(&searched), Vec::new(), None);
+        }
+
+        let cmds = read_with(&mut model, read, &[("1", "Task"), ("2", "Story")]);
+
+        let at = asked_page(&cmds);
+        assert_eq!(at.text.as_deref(), Some("export"), "{answered}");
+        assert!(at.jql.contains("issuetype in (1, 2)"), "{}", at.jql);
+    }
+}
+
+#[test]
+fn a_searched_group_drops_a_chosen_type_the_read_no_longer_offers() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    edit(
+        &mut model,
+        Intent::ChooseType {
+            id: Some("1".to_owned()),
+        },
+    );
+    edit(&mut model, export());
+
+    let cmds = read_with(&mut model, read, &[("2", "Story")]);
+
+    let at = asked_page(&cmds);
+    assert!(at.jql.contains("issuetype in (2)"), "{}", at.jql);
+}
+
+#[test]
+fn a_filter_search_that_ends_unanswered_after_the_read_landed_leaves_the_group_its_re_read() {
+    for ending in ["unreachable", "refused", "stopped"] {
+        let mut model = cut_off();
+        let read = refreshing(&mut model);
+        let searched = if ending == "stopped" {
+            typed_and_throttled(&mut model, 5).0
+        } else {
+            asked_page(&edit(&mut model, export()))
+        };
+        issues_opened(&mut model, "A", read);
+
+        let cmds = match ending {
+            "unreachable" => answer(&mut model, &searched, Err(JiraError::Unreachable)),
+            "refused" => answer(
+                &mut model,
+                &searched,
+                Err(JiraError::status(400, vec!["Bad query.".to_owned()])),
+            ),
+            _ => send(&mut model, Intent::StopThrottle),
+        };
+
+        let expected = (ending == "unreachable").then(|| "export".to_owned());
+        assert_eq!(asked_page(&cmds).text, expected, "{ending}");
+    }
+}
+
+#[test]
+fn a_refresh_pressed_after_a_refused_filter_re_reads_the_shown_list() {
+    let mut model = cut_off();
+    let searched = edit(&mut model, export());
+    answer(
+        &mut model,
+        &asked_page(&searched),
+        Err(JiraError::status(400, vec!["Bad query.".to_owned()])),
+    );
+    let read = refreshing(&mut model);
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert_eq!(asked_page(&cmds).text, None);
 }
