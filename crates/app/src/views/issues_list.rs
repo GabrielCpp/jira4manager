@@ -43,7 +43,13 @@ pub fn head_index(issues: &IssuesView, id: &str) -> Option<usize> {
 #[must_use]
 pub fn foot_index(issues: &IssuesView, id: &str) -> Option<usize> {
     entries(&issues.state).iter().position(|entry| {
-        matches!(entry, Entry::Foot(list, ..) if group_foot::load_more_id(*list) == id || group_foot::page_retry_id(*list) == id)
+        matches!(entry, Entry::Foot(list, ..) if [
+            group_foot::load_more_id(*list),
+            group_foot::page_retry_id(*list),
+            group_foot::clear_filters_id(*list),
+        ]
+        .iter()
+        .any(|control| control == id))
     })
 }
 
@@ -66,13 +72,15 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
     };
     let mut out: Vec<Entry> = banner.clone().map(Entry::Banner).into_iter().collect();
     for (at, group) in groups.iter().enumerate() {
-        out.push(Entry::Group {
-            entry: Box::new(GroupEntry::Header {
-                head: group.head.clone(),
-                spaced: at > 0,
-            }),
-            dimmed: false,
-        });
+        if group.headed() {
+            out.push(Entry::Group {
+                entry: Box::new(GroupEntry::Header {
+                    head: group.head.clone(),
+                    spaced: at > 0,
+                }),
+                dimmed: false,
+            });
+        }
         out.extend(group.rows.iter().map(|row| Entry::Group {
             entry: Box::new(GroupEntry::Row(row.clone())),
             dimmed: group.dimmed,
@@ -125,7 +133,7 @@ fn render_entry(entry: &Entry, controls: &EntryControls, cx: &App) -> AnyElement
             *dimmed,
         ),
         Entry::Foot(list, foot, dimmed) => dim(
-            group_foot::render(*list, foot, handle, pending, cx),
+            group_foot::render(*list, foot, *dimmed, handle, pending, cx),
             *dimmed,
         ),
     }

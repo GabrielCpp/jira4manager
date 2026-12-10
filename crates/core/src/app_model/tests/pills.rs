@@ -162,7 +162,7 @@ fn open_list(model: &mut AppModel, which: Pill) {
     }
 }
 
-pub(super) fn tick(model: &mut AppModel, which: Pill, text: &str) {
+pub(super) fn tick(model: &mut AppModel, which: Pill, text: &str) -> Vec<Cmd> {
     open_list(model, which);
     let token = pill(model, which)
         .list
@@ -172,7 +172,7 @@ pub(super) fn tick(model: &mut AppModel, which: Pill, text: &str) {
         .find(|value| value.text == text)
         .unwrap_or_else(|| panic!("no value {text:?} in the {which:?} list"))
         .token;
-    send(model, Intent::ToggleValue { pill: which, token });
+    send(model, Intent::ToggleValue { pill: which, token })
 }
 
 pub(super) fn ticked(model: &AppModel, which: Pill) -> Vec<String> {

@@ -934,6 +934,7 @@ pub struct GroupSearch {
     pub project: String,
     pub page: u32,
     pub text: bool,
+    pub picks: bool,
     pub token: bool,
 }
 
@@ -2163,69 +2164,82 @@ impl World {
         let Some(def) = self.project(&issue.project) else {
             return false;
         };
-        query.filters.iter().all(|filter| {
-            let values = &filter.values;
-            let any = match filter.field {
-                Field::Updated => {
-                    let limit = now - filter.seconds.unwrap_or(0);
-                    return match filter.cmp {
-                        jql::Cmp::Ge => issue.updated >= limit,
-                        jql::Cmp::Gt => issue.updated > limit,
-                        jql::Cmp::Le => issue.updated <= limit,
-                        jql::Cmp::Lt => issue.updated < limit,
-                        _ => false,
-                    };
-                }
-                Field::Project => values.iter().any(|v| issue.project.eq_ignore_ascii_case(v)),
-                Field::IssueType => values.iter().any(|v| {
-                    def.type_id(&issue.issue_type).as_deref() == Some(v.as_str())
-                        || issue.issue_type.eq_ignore_ascii_case(v)
-                }),
-                Field::StatusCategory => {
-                    let category = def
-                        .flow()
-                        .iter()
-                        .find(|(name, _)| *name == issue.status)
-                        .map_or("", |(_, c)| *c);
-                    values.iter().any(|v| category_matches(v, category))
-                }
-                Field::Status => values.iter().any(|v| {
-                    issue.status.eq_ignore_ascii_case(v)
-                        || def.status_id(&issue.status).as_deref() == Some(v.as_str())
-                }),
-                Field::Parent => values.iter().any(|v| {
-                    issue
-                        .parent
-                        .as_deref()
-                        .is_some_and(|p| p.eq_ignore_ascii_case(v))
-                }),
-                Field::Labels if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
-                    issue.labels.is_empty()
-                }
-                Field::Labels => values.iter().any(|v| issue.labels.contains(v)),
-                Field::Assignee if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
-                    issue.assignee.is_none()
-                }
-                Field::Assignee => values
+        query
+            .filters
+            .iter()
+            .all(|filter| Self::holds(issue, def, filter, now))
+            && query.either.iter().all(|group| {
+                group
                     .iter()
-                    .any(|v| issue.assignee.as_deref() == Some(v.as_str())),
-                Field::Priority if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
-                    issue.priority.is_none()
-                }
-                Field::Priority => values.iter().any(|v| {
-                    PRIORITIES.iter().any(|(id, name)| {
-                        issue.priority.as_deref() == Some(*name)
-                            && (*id == v.as_str() || name.eq_ignore_ascii_case(v))
-                    })
-                }),
-                Field::Sprint => values
+                    .any(|filter| Self::holds(issue, def, filter, now))
+            })
+    }
+
+    fn holds(issue: &IssueRec, def: &ProjectDef, filter: &jql::Filter, now: i64) -> bool {
+        let values = &filter.values;
+        let any = match filter.field {
+            Field::Updated => {
+                let limit = now - filter.seconds.unwrap_or(0);
+                return match filter.cmp {
+                    jql::Cmp::Ge => issue.updated >= limit,
+                    jql::Cmp::Gt => issue.updated > limit,
+                    jql::Cmp::Le => issue.updated <= limit,
+                    jql::Cmp::Lt => issue.updated < limit,
+                    _ => false,
+                };
+            }
+            Field::Project => values.iter().any(|v| issue.project.eq_ignore_ascii_case(v)),
+            Field::IssueType => values.iter().any(|v| {
+                def.type_id(&issue.issue_type).as_deref() == Some(v.as_str())
+                    || issue.issue_type.eq_ignore_ascii_case(v)
+            }),
+            Field::StatusCategory => {
+                let category = def
+                    .flow()
                     .iter()
-                    .any(|v| v.parse().is_ok_and(|id| holds_sprint(issue, id))),
-                Field::Key => values.iter().any(|v| issue.key.eq_ignore_ascii_case(v)),
-                Field::Text => values.iter().all(|v| holds_words(&issue.summary, v)),
-            };
-            any != filter.cmp.is_negative()
-        })
+                    .find(|(name, _)| *name == issue.status)
+                    .map_or("", |(_, c)| *c);
+                values.iter().any(|v| category_matches(v, category))
+            }
+            Field::Status => values.iter().any(|v| {
+                issue.status.eq_ignore_ascii_case(v)
+                    || def.status_id(&issue.status).as_deref() == Some(v.as_str())
+            }),
+            Field::Parent if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                issue.parent.is_none()
+            }
+            Field::Parent => values.iter().any(|v| {
+                issue
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(v))
+            }),
+            Field::Labels if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                issue.labels.is_empty()
+            }
+            Field::Labels => values.iter().any(|v| issue.labels.contains(v)),
+            Field::Assignee if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                issue.assignee.is_none()
+            }
+            Field::Assignee => values
+                .iter()
+                .any(|v| issue.assignee.as_deref() == Some(v.as_str())),
+            Field::Priority if matches!(filter.cmp, jql::Cmp::Is | jql::Cmp::IsNot) => {
+                issue.priority.is_none()
+            }
+            Field::Priority => values.iter().any(|v| {
+                PRIORITIES.iter().any(|(id, name)| {
+                    issue.priority.as_deref() == Some(*name)
+                        && (*id == v.as_str() || name.eq_ignore_ascii_case(v))
+                })
+            }),
+            Field::Sprint => values
+                .iter()
+                .any(|v| v.parse().is_ok_and(|id| holds_sprint(issue, id))),
+            Field::Key => values.iter().any(|v| issue.key.eq_ignore_ascii_case(v)),
+            Field::Text => values.iter().all(|v| holds_words(&issue.summary, v)),
+        };
+        any != filter.cmp.is_negative()
     }
 
     fn compare(&self, ranked: usize, other: usize, order: Order) -> Ordering {
@@ -2251,6 +2265,17 @@ impl World {
         let query = parse_query(text)?;
         let hits = self.ordered(|issue| self.matches(issue, &query), &query.order);
         Ok((query, hits))
+    }
+
+    pub fn matching_keys(&mut self, jql: &str) -> Result<Vec<String>, Refusal> {
+        let answer = self.search(jql, Some(5_000), &[], None)?;
+        Ok(answer.body["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["key"].as_str())
+            .map(str::to_owned)
+            .collect())
     }
 
     pub fn search(
@@ -2295,7 +2320,7 @@ impl World {
 
     #[must_use]
     pub fn group_delay(&self, searched: &GroupSearch) -> Option<u64> {
-        if !searched.token && !searched.text {
+        if !searched.token && !searched.text && !searched.picks {
             return None;
         }
         self.list_faults
@@ -2338,6 +2363,17 @@ impl World {
             project,
             page,
             text: query.filters.iter().any(|f| f.field == Field::Text),
+            picks: !query.either.is_empty()
+                || query.filters.iter().any(|f| {
+                    matches!(
+                        f.field,
+                        Field::Parent
+                            | Field::Assignee
+                            | Field::Labels
+                            | Field::Priority
+                            | Field::Status
+                    )
+                }),
             token: token.is_some(),
         })
     }

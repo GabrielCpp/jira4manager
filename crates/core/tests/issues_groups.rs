@@ -386,7 +386,7 @@ fn a_whole_to_do_group_filters_on_screen_without_asking_jira() {
 }
 
 #[test]
-fn ticking_a_value_pill_on_a_cut_off_group_asks_nothing_and_keeps_the_to_do_rows() {
+fn ticking_a_value_pill_on_a_cut_off_group_dims_it_keeps_the_rows_then_asks_jira_after_the_pause() {
     let (fake, harness) = cut_off_large();
     let before = to_do_searches(&fake).len();
     pick_value(&harness, Pill::Priority, "High");
@@ -395,7 +395,17 @@ fn ticking_a_value_pill_on_a_cut_off_group_asks_nothing_and_keeps_the_to_do_rows
     assert_eq!(to_do_searches(&fake).len(), before);
     let todo = todo_group(&harness);
     assert_eq!(todo.rows.len(), 1_000);
-    assert!(!todo.dimmed);
+    assert!(todo.dimmed);
+    harness.advance(j4m_core::PAUSE);
+    harness.settle_until(|_| !todo_group(&harness).dimmed);
+
+    let asked: Vec<Recorded> = to_do_searches(&fake)
+        .into_iter()
+        .skip(before)
+        .filter(|request| request.token.is_none())
+        .collect();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].detail.contains("priority in (\"High\")"));
 }
 
 #[test]

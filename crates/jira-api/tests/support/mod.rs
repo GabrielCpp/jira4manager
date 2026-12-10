@@ -59,3 +59,11 @@ pub fn issues_query(project: &str, type_ids: &[String], scope: ListScope) -> Iss
         format!("project = {project}{types} AND {category} ORDER BY priority DESC, updated DESC"),
     )
 }
+
+pub fn keys(world: &mut World, jql: &str) -> Vec<String> {
+    world.matching_keys(jql).unwrap()
+}
+
+pub fn count(world: &World, jql: &str) -> u64 {
+    world.count(jql).unwrap().body["count"].as_u64().unwrap()
+}

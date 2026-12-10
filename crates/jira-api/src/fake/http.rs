@@ -210,6 +210,9 @@ pub(super) fn search_call(text: &str, fields: &[String]) -> Call {
     if text.ends_with("ORDER BY Rank ASC") {
         return Call::Search;
     }
+    if text.contains("statusCategory") && text.ends_with("ORDER BY priority DESC, updated DESC") {
+        return Call::Search;
+    }
     let by_parent =
         jql::parse(text).is_ok_and(|query| query.filters.iter().any(|f| f.field == Field::Parent));
     if by_parent {

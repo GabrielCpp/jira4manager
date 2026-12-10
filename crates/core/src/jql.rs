@@ -2,7 +2,8 @@ use jira_api::IssueRow;
 
 use crate::state::filters::{is_standard, matches_text, needle_of};
 use crate::state::groups::GroupKind;
-use crate::state::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
+use crate::state::value_filters::{LabelMode, Pill};
+pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const BOARD_ORDER: &str = "ORDER BY Rank ASC";
@@ -18,6 +19,7 @@ pub struct ListQuery {
     pub project: String,
     pub type_ids: Vec<String>,
     pub text: Option<String>,
+    pub picks: Picks,
 }
 
 impl ListQuery {
@@ -39,7 +41,14 @@ impl ListQuery {
             project: project.to_owned(),
             type_ids,
             text: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+            picks: Picks::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_picks(mut self, picks: Picks) -> Self {
+        self.picks = picks;
+        self
     }
 
     #[must_use]
@@ -58,6 +67,7 @@ impl ListQuery {
         if !self.type_ids.is_empty() {
             clauses.push(format!("issuetype in ({})", self.type_ids.join(", ")));
         }
+        clauses.extend(value_clauses(&self.picks));
         clauses.extend(
             self.text
                 .as_deref()
@@ -73,7 +83,7 @@ impl ListQuery {
 
     #[must_use]
     pub fn is_unfiltered(&self, scope_type_ids: &[String]) -> bool {
-        self.text.is_none() && self.type_ids == scope_type_ids
+        self.text.is_none() && self.type_ids == scope_type_ids && self.picks.is_empty()
     }
 
     #[must_use]
@@ -85,6 +95,7 @@ impl ListQuery {
             kind.is_some_and(|kind| self.type_ids.contains(&kind.id))
         };
         typed
+            && self.picks.passes(row)
             && matches_text(
                 row,
                 needle_of(self.text.as_deref().unwrap_or_default()).as_deref(),
@@ -101,7 +112,7 @@ pub fn issues_echo(
     show_done: bool,
 ) -> String {
     let mut clauses = vec![format!("project = {project}")];
-    clauses.extend(narrowing_clauses(type_name, values, text));
+    clauses.extend(narrowing_clauses(type_name, &values.picks(), text));
     clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
     format!("{} {ORDER}", clauses.join(" AND "))
 }
@@ -116,12 +127,12 @@ pub fn board_echo(
 ) -> String {
     let mut clauses = vec![format!("project = {project}")];
     clauses.extend(scope.map(str::to_owned));
-    clauses.extend(narrowing_clauses(type_name, values, text));
+    clauses.extend(narrowing_clauses(type_name, &values.picks(), text));
     format!("{} {BOARD_ORDER}", clauses.join(" AND "))
 }
 
 #[must_use]
-pub fn value_clauses(values: &ValueFilters) -> Vec<String> {
+pub fn value_clauses(values: &Picks) -> Vec<String> {
     let mut clauses = Vec::new();
     clauses.extend(epic_clause(values));
     clauses.extend(label_clauses(values));
@@ -141,7 +152,7 @@ fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn narrowing_clauses(type_name: Option<&str>, values: &ValueFilters, text: &str) -> Vec<String> {
+fn narrowing_clauses(type_name: Option<&str>, values: &Picks, text: &str) -> Vec<String> {
     let mut clauses = vec![match type_name {
         None => "issuetype in standardIssueTypes()".to_string(),
         Some(name) => format!("issuetype = {}", quote(name)),
@@ -162,15 +173,10 @@ fn either(listed: Option<String>, empty: Option<String>) -> Option<String> {
     }
 }
 
-fn sorted(values: &ValueFilters, pill: Pill) -> Vec<&ValueKey> {
-    let mut keys: Vec<&ValueKey> = values.ticked(pill).iter().collect();
-    keys.sort_by(|left, right| left.order(right));
-    keys
-}
-
-fn epic_clause(values: &ValueFilters) -> Option<String> {
-    let keys: Vec<&str> = sorted(values, Pill::Epic)
-        .into_iter()
+fn epic_clause(values: &Picks) -> Option<String> {
+    let keys: Vec<&str> = values
+        .ticked(Pill::Epic)
+        .iter()
         .filter_map(|key| match key {
             ValueKey::Epic { key, .. } => Some(key.as_str()),
             _ => None,
@@ -178,14 +184,16 @@ fn epic_clause(values: &ValueFilters) -> Option<String> {
         .collect();
     let listed = (!keys.is_empty()).then(|| format!("parent in ({})", keys.join(", ")));
     let none = values
-        .is_ticked(Pill::Epic, &ValueKey::None)
+        .ticked(Pill::Epic)
+        .contains(&ValueKey::None)
         .then(|| "parent is EMPTY".to_string());
     either(listed, none)
 }
 
-fn label_clauses(values: &ValueFilters) -> Vec<String> {
-    let labels: Vec<String> = sorted(values, Pill::Label)
-        .into_iter()
+fn label_clauses(values: &Picks) -> Vec<String> {
+    let labels: Vec<String> = values
+        .ticked(Pill::Label)
+        .iter()
         .filter_map(|key| match key {
             ValueKey::Label(text) => Some(quote(text)),
             _ => None,
@@ -199,16 +207,18 @@ fn label_clauses(values: &ValueFilters) -> Vec<String> {
         LabelMode::Any => {
             let listed = (!labels.is_empty()).then(|| format!("labels in ({})", labels.join(", ")));
             let none = values
-                .is_ticked(Pill::Label, &ValueKey::None)
+                .ticked(Pill::Label)
+                .contains(&ValueKey::None)
                 .then(|| "labels is EMPTY".to_string());
             either(listed, none).into_iter().collect()
         }
     }
 }
 
-fn assignee_clause(values: &ValueFilters) -> Option<String> {
-    let ids: Vec<String> = sorted(values, Pill::Assignee)
-        .into_iter()
+fn assignee_clause(values: &Picks) -> Option<String> {
+    let ids: Vec<String> = values
+        .ticked(Pill::Assignee)
+        .iter()
         .filter_map(|key| match key {
             ValueKey::Person { account_id, .. } => Some(quote(account_id)),
             _ => None,
@@ -216,14 +226,16 @@ fn assignee_clause(values: &ValueFilters) -> Option<String> {
         .collect();
     let listed = (!ids.is_empty()).then(|| format!("assignee in ({})", ids.join(", ")));
     let none = values
-        .is_ticked(Pill::Assignee, &ValueKey::None)
+        .ticked(Pill::Assignee)
+        .contains(&ValueKey::None)
         .then(|| "assignee is EMPTY".to_string());
     either(listed, none)
 }
 
-fn priority_clause(values: &ValueFilters) -> Option<String> {
-    let names: Vec<String> = sorted(values, Pill::Priority)
-        .into_iter()
+fn priority_clause(values: &Picks) -> Option<String> {
+    let names: Vec<String> = values
+        .ticked(Pill::Priority)
+        .iter()
         .filter_map(|key| match key {
             ValueKey::Priority { name, .. } => Some(quote(name)),
             _ => None,
@@ -232,9 +244,10 @@ fn priority_clause(values: &ValueFilters) -> Option<String> {
     (!names.is_empty()).then(|| format!("priority in ({})", names.join(", ")))
 }
 
-fn status_clause(values: &ValueFilters) -> Option<String> {
-    let names: Vec<&str> = sorted(values, Pill::Status)
-        .into_iter()
+fn status_clause(values: &Picks) -> Option<String> {
+    let names: Vec<&str> = values
+        .ticked(Pill::Status)
+        .iter()
         .filter_map(|key| match key {
             ValueKey::Status(name) => Some(name.as_str()),
             _ => None,
@@ -403,16 +416,7 @@ mod tests {
         assert_eq!(status_in(&[]), None);
     }
 
-    #[test]
-    fn no_tick_writes_no_clause() {
-        assert_eq!(
-            value_clauses(&ValueFilters::default()),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn every_pill_writes_its_clause_in_the_fixed_order_with_values_in_list_order() {
+    fn every_pick() -> ValueFilters {
         let mut values = ValueFilters::default();
         values.toggle(Pill::Status, ValueKey::Status("To Do".to_string()));
         values.toggle(Pill::Status, ValueKey::Status("In Progress".to_string()));
@@ -426,9 +430,20 @@ mod tests {
         values.toggle(Pill::Epic, ValueKey::None);
         values.toggle(Pill::Epic, epic("A-10", "Ten"));
         values.toggle(Pill::Epic, epic("A-9", "Nine"));
+        values
+    }
+
+    #[test]
+    fn no_tick_writes_no_clause() {
+        assert_eq!(value_clauses(&Picks::default()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_pill_writes_its_clause_in_the_fixed_order_with_values_in_list_order() {
+        let values = every_pick();
 
         assert_eq!(
-            value_clauses(&values),
+            value_clauses(&values.picks()),
             vec![
                 "(parent in (A-9, A-10) OR parent is EMPTY)",
                 "(labels in (\"a\\\"b\\\\c\") OR labels is EMPTY)",
@@ -447,7 +462,7 @@ mod tests {
         values.toggle(Pill::Assignee, ValueKey::None);
 
         assert_eq!(
-            value_clauses(&values),
+            value_clauses(&values.picks()),
             vec!["parent is EMPTY", "labels is EMPTY", "assignee is EMPTY"]
         );
     }
@@ -457,13 +472,13 @@ mod tests {
         let mut values = ValueFilters::default();
         values.set_mode(LabelMode::All);
 
-        assert_eq!(value_clauses(&values), Vec::<String>::new());
+        assert_eq!(value_clauses(&values.picks()), Vec::<String>::new());
 
         values.tick_label("urgent");
         values.tick_label("ui");
 
         assert_eq!(
-            value_clauses(&values),
+            value_clauses(&values.picks()),
             vec!["labels = \"ui\"", "labels = \"urgent\""]
         );
     }
@@ -620,5 +635,65 @@ mod tests {
             !ListQuery::of(GroupKind::ToDo, "CASE", &scope(), Some("10001"), "")
                 .is_unfiltered(&scope())
         );
+    }
+
+    #[test]
+    fn a_list_query_carries_every_picker_clause_between_the_type_and_the_text() {
+        let query = ListQuery::of(GroupKind::ToDo, "CASE", &scope(), Some("10001"), " x ")
+            .with_picks(every_pick().picks());
+
+        assert_eq!(
+            query.jql(),
+            "project = CASE AND statusCategory = \"To Do\" AND issuetype in (10001) AND (parent in (A-9, A-10) OR parent is EMPTY) AND (labels in (\"a\\\"b\\\\c\") OR labels is EMPTY) AND (assignee in (\"a\", \"b\") OR assignee is EMPTY) AND priority in (\"High\", \"Medium\") AND status in (\"In Progress\", \"To Do\") AND text ~ \"x\" ORDER BY priority DESC, updated DESC"
+        );
+        assert!(!query.count_jql().contains("ORDER BY"));
+    }
+
+    #[test]
+    fn the_done_query_keeps_its_window_before_the_picks() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Priority, priority("2", "High"));
+        let query =
+            ListQuery::of(GroupKind::Done, "CASE", &scope(), None, "").with_picks(values.picks());
+
+        assert_eq!(
+            query.count_jql(),
+            "project = CASE AND statusCategory = Done AND updated >= -30d AND issuetype in (10001, 10002) AND priority in (\"High\")"
+        );
+    }
+
+    #[test]
+    fn a_query_with_a_pick_is_not_unfiltered_and_admits_only_rows_that_pass_it() {
+        let mut values = ValueFilters::default();
+        values.tick_label("ui");
+        let query =
+            ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "").with_picks(values.picks());
+        let mut labelled = crate::test_rows::row_with("CASE-1", "s", "To Do");
+        labelled.fields.labels = vec!["ui".to_owned()];
+        labelled.fields.issuetype = Some(jira_api::IssueType {
+            id: "10001".to_owned(),
+            name: "Bug".to_owned(),
+            hierarchy_level: Some(0),
+            subtask: false,
+        });
+        let mut other = labelled.clone();
+        other.fields.labels = Vec::new();
+
+        assert!(!query.is_unfiltered(&scope()));
+        assert!(query.admits(&labelled));
+        assert!(!query.admits(&other));
+    }
+
+    #[test]
+    fn the_tooltip_echo_and_the_list_query_write_the_same_picker_clauses() {
+        let values = every_pick();
+        let echo = issues_echo("CASE", None, &values, "", false);
+        let query =
+            ListQuery::of(GroupKind::ToDo, "CASE", &scope(), None, "").with_picks(values.picks());
+
+        for clause in value_clauses(&values.picks()) {
+            assert!(echo.contains(&clause), "{clause}");
+            assert!(query.jql().contains(&clause), "{clause}");
+        }
     }
 }

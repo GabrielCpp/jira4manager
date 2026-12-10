@@ -2,15 +2,15 @@ use std::time::Duration;
 
 use j4m_core::jql::ListQuery;
 use j4m_core::snapshot::{
-    GroupFoot, GroupKind, GroupView, IssuesState, ListId, RefusedFilterView, ThrottleView,
+    GroupFoot, GroupKind, GroupView, IssuesState, ListId, Pill, RefusedFilterView, ThrottleView,
 };
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 
 use super::{
-    issues_view, main_view, more_foot, requests_to, select_project, signed_in_to, todo_group,
-    toolbar_view,
+    issues_view, main_view, more_foot, pill_list, requests_to, select_project, signed_in_to,
+    todo_group, toolbar_view,
 };
 
 pub const LARGE: &str = "LARGE";
@@ -198,4 +198,120 @@ pub fn undimmed(harness: &CoreHarness) {
 
 pub fn try_again(harness: &CoreHarness) {
     harness.send(Intent::TryFilterAgain);
+}
+
+pub fn picked_large() -> (FakeJira, CoreHarness) {
+    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    scenarios::large_picks(&fake, LARGE);
+    select_project(&harness, LARGE);
+    await_foot(&harness, &cut_off_at(1_000));
+    harness.settle();
+    (fake, harness)
+}
+
+pub fn picked_wide() -> (FakeJira, CoreHarness) {
+    let (fake, harness) = wide();
+    scenarios::large_picks(&fake, WIDE);
+    select_project(&harness, WIDE);
+    harness.settle_until(|_| {
+        super::group_views(&harness)
+            .iter()
+            .all(|group| matches!(group.foot, Some(GroupFoot::More { .. })))
+    });
+    harness.settle();
+    (fake, harness)
+}
+
+pub fn fake_keys(fake: &FakeJira, jql: &str) -> Vec<String> {
+    fake.with_world(|world| world.matching_keys(jql).unwrap())
+}
+
+pub fn fake_count(fake: &FakeJira, jql: &str) -> u64 {
+    fake.with_world(|world| world.count(jql).unwrap().body["count"].as_u64().unwrap())
+}
+
+pub fn first_pages_of(fake: &FakeJira, project: &str) -> Vec<Recorded> {
+    fake.requests()
+        .into_iter()
+        .filter(|request| {
+            matches!(request.call, Call::SearchToDo | Call::Search)
+                && request.target == project
+                && request.token.is_none()
+        })
+        .collect()
+}
+
+pub fn counts_of(fake: &FakeJira, project: &str) -> Vec<Recorded> {
+    requests_to(fake, Call::CountIssues)
+        .into_iter()
+        .filter(|request| request.target == project)
+        .collect()
+}
+
+pub fn tick(harness: &CoreHarness, pill: Pill, text: &str) {
+    tick_where(harness, pill, |value| {
+        value == text || (pill == Pill::Epic && value.ends_with(&format!(" {text}")))
+    });
+}
+
+fn tick_where(harness: &CoreHarness, pill: Pill, wanted: impl Fn(&str) -> bool) {
+    let open = toolbar_view(harness)
+        .filters
+        .pills
+        .iter()
+        .any(|view| view.pill == pill && view.list.is_some());
+    if !open {
+        harness.send(Intent::TogglePill { pill });
+    }
+    let list = pill_list(toolbar_view(harness).filters, pill);
+    let token = list
+        .values
+        .into_iter()
+        .find(|value| wanted(&value.text))
+        .unwrap_or_else(|| panic!("no wanted value in the {pill:?} list"))
+        .token;
+    harness.send(Intent::ToggleValue { pill, token });
+    harness.settle();
+}
+
+pub fn listed(harness: &CoreHarness, pill: Pill) -> Vec<String> {
+    let open = toolbar_view(harness)
+        .filters
+        .pills
+        .iter()
+        .any(|view| view.pill == pill && view.list.is_some());
+    if !open {
+        harness.send(Intent::TogglePill { pill });
+    }
+    pill_list(toolbar_view(harness).filters, pill)
+        .values
+        .into_iter()
+        .map(|value| value.text)
+        .collect()
+}
+
+pub fn close_pills(harness: &CoreHarness) {
+    let open: Vec<Pill> = toolbar_view(harness)
+        .filters
+        .pills
+        .iter()
+        .filter(|view| view.list.is_some())
+        .map(|view| view.pill)
+        .collect();
+    for pill in open {
+        harness.send(Intent::TogglePill { pill });
+    }
+    harness.settle();
+}
+
+pub fn answered(harness: &CoreHarness) {
+    harness.settle();
+    harness.advance(j4m_core::PAUSE);
+    harness.settle_until(|_| {
+        super::group_views(harness)
+            .iter()
+            .all(|group| !group.dimmed)
+            && view_count(harness).as_deref() != Some(copy::FILTERING)
+    });
+    harness.settle();
 }

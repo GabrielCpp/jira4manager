@@ -93,6 +93,7 @@ pub struct PagedList {
     pub rows: IssueList,
     pub phase: Phase,
     pub count: CountState,
+    pub narrowed: bool,
     local: HashSet<String>,
     departed: HashMap<String, Departure>,
     stamps: HashMap<String, i64>,
@@ -111,6 +112,7 @@ impl PagedList {
                 left: RUN_PAGES,
             },
             count: CountState::None,
+            narrowed: false,
             local: HashSet::new(),
             departed: HashMap::new(),
             stamps: HashMap::new(),
@@ -127,6 +129,7 @@ impl PagedList {
             rows: IssueList::default(),
             phase: Phase::Whole,
             count: CountState::None,
+            narrowed: false,
             local: HashSet::new(),
             departed: HashMap::new(),
             stamps: HashMap::new(),
@@ -352,14 +355,22 @@ impl PagedList {
             }
             _ => Vec::new(),
         };
-        let settled = matches!(self.phase, Phase::CutOff { .. } | Phase::PageFailed { .. });
-        if settled && self.count == CountState::None && self.query.counts() {
-            self.count = CountState::Counting;
-            asks.push(Ask::Count {
-                generation: self.generation,
-            });
-        }
+        asks.extend(self.count_stopped());
         asks
+    }
+
+    pub fn count_stopped(&mut self) -> Option<Ask> {
+        let more = matches!(
+            self.phase,
+            Phase::CutOff { .. } | Phase::PageFailed { .. } | Phase::Halted { token: Some(_), .. }
+        );
+        if !more || self.count != CountState::None || !self.query.counts() {
+            return None;
+        }
+        self.count = CountState::Counting;
+        Some(Ask::Count {
+            generation: self.generation,
+        })
     }
 
     fn run_from(&mut self, run: Run, token: Option<String>, left: u32) -> Vec<Ask> {

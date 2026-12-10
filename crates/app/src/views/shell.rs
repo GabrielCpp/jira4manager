@@ -16,7 +16,8 @@ use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
     CreateView, EditorView, FilterBarView, GroupFoot, IssuesState, Lead, ListView, MainView,
     MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody,
-    PaneView, PickerView, Pill, PillList, ProjectsView, Screen, Tab, TitleControl, ViewKind,
+    PaneView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab, TitleControl,
+    ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -697,7 +698,14 @@ impl Shell {
         let group = self.group_focus.is_due().then(|| {
             after_prepaint(shell, |shell, window, cx| {
                 let due = &mut shell.group_focus;
+                let target = due.target().map(str::to_owned);
                 due.pay(&shell.focus, &shell.list_focus, window, cx);
+                if let Some(target) = target
+                    && a11y::focused_id(window).as_deref() == Some(target.as_str())
+                {
+                    shell.reveal_focus(&target);
+                    cx.notify();
+                }
             })
         });
         let refused = self.refused_focus.is_due().then(|| {
@@ -1204,10 +1212,15 @@ impl Shell {
 
     fn resolve_pending_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_due.set(false);
-        let Some(target) = self.pending_focus.take() else {
+        let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
+        let Some(target) = self
+            .pending_focus
+            .get()
+            .filter(|&target| value_pills::drawn(target, pills))
+        else {
             return;
         };
-        let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
+        self.pending_focus.set(None);
         let id = value_pills::target_id(self.bar(), target, pills, self.picker());
         if !a11y::focus(&id, window, cx) {
             window.focus(&self.list_focus, cx);
@@ -1303,13 +1316,7 @@ impl Shell {
     }
 
     fn filter_bar(&self) -> Option<(Bar, &FilterBarView)> {
-        let main = main_of(&self.snapshot)?;
-        if let Some(issues) = &main.issues {
-            return Some((Bar::Issues, &issues.toolbar.filters));
-        }
-        let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
-        let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
-        board.or(backlog).map(|held| (Bar::Board, &held.filters))
+        filter_bar_of(&self.snapshot)
     }
 
     fn filters(&self) -> Option<&FilterBarView> {
@@ -1378,6 +1385,11 @@ impl Shell {
             .and_then(|main| main.palette.as_ref())
             .map(|view| PaletteOrigin(view.origin.clone()));
         let before = std::mem::replace(&mut self.snapshot, snapshot);
+        if self.pending_focus.get().is_some_and(|target| {
+            value_pills::abandoned(target, pills_of(&before), pills_of(&self.snapshot))
+        }) {
+            self.pending_focus.set(None);
+        }
         let moved = held
             .as_deref()
             .and_then(|held| foot_focus(held, main_of(&self.snapshot)));
@@ -1916,7 +1928,11 @@ fn foot_focus(held: &str, main: Option<&MainView>) -> Option<String> {
     let group = groups.iter().find(|group| {
         group_foot::load_more_id(group.list) == held
             || group_foot::page_retry_id(group.list) == held
+            || (!group.headed() && group.head.id == held)
     })?;
+    if !group.headed() {
+        return Some(group_foot::clear_filters_id(group.list));
+    }
     let more = group_foot::load_more_id(group.list);
     match (&group.foot, held == more) {
         (Some(GroupFoot::More { .. }), true) | (Some(GroupFoot::PageFailed { .. }), false) => None,
@@ -1924,6 +1940,20 @@ fn foot_focus(held: &str, main: Option<&MainView>) -> Option<String> {
         (Some(GroupFoot::PageFailed { .. }), true) => Some(group_foot::page_retry_id(group.list)),
         _ => Some(group.head.id.clone()),
     }
+}
+
+fn filter_bar_of(snapshot: &Snapshot) -> Option<(Bar, &FilterBarView)> {
+    let main = main_of(snapshot)?;
+    if let Some(issues) = &main.issues {
+        return Some((Bar::Issues, &issues.toolbar.filters));
+    }
+    let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
+    let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
+    board.or(backlog).map(|held| (Bar::Board, &held.filters))
+}
+
+fn pills_of(snapshot: &Snapshot) -> Option<(Bar, &[PillView])> {
+    filter_bar_of(snapshot).map(|(bar, filters)| (bar, &filters.pills[..]))
 }
 
 fn main_of(snapshot: &Snapshot) -> Option<&MainView> {

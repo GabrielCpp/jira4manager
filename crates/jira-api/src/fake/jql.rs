@@ -63,6 +63,7 @@ pub struct Order {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     pub filters: Vec<Filter>,
+    pub either: Vec<Vec<Filter>>,
     pub order: Vec<Order>,
 }
 
@@ -185,22 +186,33 @@ pub fn parse_unterminated(text: &str) -> Result<Query, JqlError> {
     if clauses.is_empty() {
         return Err(JqlError::Unbounded);
     }
-    let filters = parse_filters(clauses)?;
+    let (filters, either) = parse_filters(clauses)?;
     let order = if split.is_some() {
         parse_order(ordering)?
     } else {
         Vec::new()
     };
-    Ok(Query { filters, order })
+    Ok(Query {
+        filters,
+        either,
+        order,
+    })
 }
 
-fn parse_filters(tokens: &[Token]) -> Result<Vec<Filter>, JqlError> {
+const ONE_FIELD_OR: &str = "The fake Jira takes OR only between clauses of one field.";
+
+type Parsed = (Vec<Filter>, Vec<Vec<Filter>>);
+
+fn parse_filters(tokens: &[Token]) -> Result<Parsed, JqlError> {
     let mut filters = Vec::new();
+    let mut either = Vec::new();
     let mut at = 0;
     loop {
         if tokens.get(at) == Some(&Token::Op("(")) {
             let end = closing(tokens, at)?;
-            filters.extend(parse_filters(&tokens[at + 1..end])?);
+            let (inner, groups) = parse_group(&tokens[at + 1..end])?;
+            filters.extend(inner);
+            either.extend(groups);
             at = end + 1;
         } else {
             let (filter, used) = parse_filter(&tokens[at..])?;
@@ -208,11 +220,53 @@ fn parse_filters(tokens: &[Token]) -> Result<Vec<Filter>, JqlError> {
             at += used;
         }
         match tokens.get(at) {
-            None => return Ok(filters),
+            None => return Ok((filters, either)),
             Some(token) if is_word(token, "and") => at += 1,
+            Some(token) if is_word(token, "or") => return Err(invalid(ONE_FIELD_OR)),
             Some(_) => return Err(invalid("Expected 'AND' or 'ORDER BY'.")),
         }
     }
+}
+
+fn parse_group(tokens: &[Token]) -> Result<Parsed, JqlError> {
+    let parts = split_or(tokens);
+    if parts.len() == 1 {
+        return parse_filters(tokens);
+    }
+    let mut leaves = Vec::new();
+    for part in parts {
+        let (leaf, used) = match part.first() {
+            Some(Token::Word(_)) => parse_filter(part)?,
+            _ => return Err(invalid(ONE_FIELD_OR)),
+        };
+        if used != part.len() {
+            return Err(invalid(ONE_FIELD_OR));
+        }
+        leaves.push(leaf);
+    }
+    let field = leaves[0].field;
+    if leaves.iter().any(|leaf| leaf.field != field) {
+        return Err(invalid(ONE_FIELD_OR));
+    }
+    Ok((Vec::new(), vec![leaves]))
+}
+
+fn split_or(tokens: &[Token]) -> Vec<&[Token]> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0_usize, 0);
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Op("(") => depth += 1,
+            Token::Op(")") => depth = depth.saturating_sub(1),
+            _ if depth == 0 && is_word(token, "or") => {
+                parts.push(&tokens[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&tokens[start..]);
+    parts
 }
 
 fn closing(tokens: &[Token], open: usize) -> Result<usize, JqlError> {
@@ -362,11 +416,11 @@ fn takes(field: Field, cmp: Cmp) -> bool {
         Field::Assignee | Field::Priority | Field::Labels => {
             listed || matches!(cmp, Cmp::Is | Cmp::IsNot)
         }
+        Field::Parent => listed || matches!(cmp, Cmp::Is | Cmp::IsNot),
         Field::Project
         | Field::IssueType
         | Field::StatusCategory
         | Field::Status
-        | Field::Parent
         | Field::Sprint => listed,
     }
 }
@@ -571,6 +625,8 @@ mod tests {
         assert_eq!(only_filter("priority is not empty").cmp, Cmp::IsNot);
         assert_eq!(only_filter("labels IS null").cmp, Cmp::Is);
         assert!(refusal("sprint is EMPTY").contains("not supported by the field 'sprint'"));
+        assert_eq!(only_filter("parent is EMPTY").cmp, Cmp::Is);
+        assert_eq!(only_filter("parent is not EMPTY").cmp, Cmp::IsNot);
         assert!(refusal("assignee is ana").contains("takes only EMPTY"));
     }
 
@@ -609,5 +665,51 @@ mod tests {
             refusal("project = CASE ORDER BY summary ASC")
                 .contains("Field 'summary' does not exist")
         );
+    }
+
+    fn groups(text: &str) -> Vec<Vec<(Field, Cmp)>> {
+        parse(text)
+            .unwrap()
+            .either
+            .into_iter()
+            .map(|group| group.into_iter().map(|f| (f.field, f.cmp)).collect())
+            .collect()
+    }
+
+    #[test]
+    fn an_or_between_clauses_of_one_field_in_parentheses_is_one_group() {
+        assert_eq!(
+            groups("project = CASE AND (parent in (A-1) OR parent is EMPTY)"),
+            [[(Field::Parent, Cmp::In), (Field::Parent, Cmp::Is)]]
+        );
+        assert_eq!(
+            groups("(labels in (\"a\") OR labels is EMPTY) AND priority in (High)"),
+            [[(Field::Labels, Cmp::In), (Field::Labels, Cmp::Is)]]
+        );
+        let query = parse("project = CASE AND (assignee in (\"x\") OR assignee is EMPTY)").unwrap();
+        assert_eq!(query.filters.len(), 1);
+    }
+
+    #[test]
+    fn an_or_anywhere_else_is_refused_with_the_one_field_message() {
+        for text in [
+            "(parent in (A-1) OR labels is EMPTY)",
+            "parent is EMPTY OR labels is EMPTY",
+            "(parent = A-1 AND status = x OR parent is EMPTY)",
+            "(parent in (A-1) OR (parent is EMPTY))",
+        ] {
+            assert_eq!(
+                refusal(&format!("project = CASE AND {text}")),
+                "Error in the JQL Query: The fake Jira takes OR only between clauses of one field.",
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_joined_by_and_still_flattens() {
+        let query = parse("(project = CASE1) AND status in (1) ORDER BY Rank ASC").unwrap();
+        assert_eq!(query.filters.len(), 2);
+        assert_eq!(query.either.len(), 0);
     }
 }

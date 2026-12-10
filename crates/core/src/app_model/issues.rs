@@ -31,6 +31,7 @@ impl AppModel {
         self.current = Some(key.to_string());
         self.filters.reset();
         self.board_filters.reset();
+        self.forget_hidden_when_unfiltered(key);
         cmds.extend(self.open_view(key));
         cmds
     }
@@ -271,14 +272,17 @@ impl AppModel {
         let Some(id) = self.filters.type_id.clone() else {
             return;
         };
+        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+            return;
+        };
         let offered = self
-            .issues
-            .as_ref()
-            .and_then(|load| self.memories.get(&load.project))
+            .memories
+            .get(&project)
             .and_then(|memory| memory.types.as_ref())
             .is_some_and(|types| types.iter().any(|kind| kind.id == id));
         if !offered {
             self.filters.type_id = None;
+            self.forget_hidden_when_unfiltered(&project);
             self.retain_highlight();
         }
     }
@@ -337,10 +341,12 @@ impl AppModel {
             None => return Vec::new(),
         };
         self.retain_highlight();
-        if issues {
-            self.query_edited(&before)
-        } else {
+        if !issues {
             Vec::new()
+        } else if self.filters.clauses() == before {
+            self.ask_unanswered_filters()
+        } else {
+            self.query_edited(&before)
         }
     }
 
@@ -540,7 +546,7 @@ impl AppModel {
             .iter()
             .map(|(group, rows)| group_header(group, rows.len()))
             .collect();
-        let filtering = memory.groups.iter().any(IssuesGroup::filtering);
+        let filtering = memory.groups.iter().any(IssuesGroup::in_filter_spell);
         let in_flight = listing.reading
             || memory
                 .groups
@@ -580,7 +586,8 @@ impl AppModel {
         let answered = memory.groups.iter().any(|group| !group.on_screen());
         let empty_view = displayed == 0 && settled;
         let in_scope = memory.groups.rows().count();
-        if empty_view && (in_scope > 0 || (answered && self.filters.active())) {
+        let listed = memory.groups.iter().any(IssuesGroup::lists_a_filter);
+        if empty_view && (in_scope > 0 || listed || (answered && self.filters.active())) {
             let line = no_match_line(banner.is_some(), in_flight);
             return (
                 toolbar,
@@ -593,9 +600,14 @@ impl AppModel {
         if empty_view {
             return (toolbar, Shown::Empty { banner });
         }
+        let blank = !narrowed
+            .iter()
+            .any(|(group, rows)| drawn(group, rows.len(), displayed));
         let views = narrowed
             .iter()
-            .filter(|(group, rows)| drawn(group, rows.len(), displayed))
+            .filter(|(group, rows)| {
+                drawn(group, rows.len(), displayed) || (blank && group.kind() == GroupKind::ToDo)
+            })
             .map(|(group, rows)| self.group_view(group, rows, memory, selected))
             .collect();
         (
@@ -618,6 +630,7 @@ impl AppModel {
         let id = kind.id();
         let expanded = !memory.collapsed.contains(&id);
         let head = head_text(group_header(group, rows.len()));
+        let awaited = !group.filtering() && memory.groups.iter().any(IssuesGroup::filtering);
         GroupView {
             list: ListId::Issues(kind),
             head: GroupHead {
@@ -630,7 +643,7 @@ impl AppModel {
                 busy: group.filtering(),
             },
             dimmed: group.filtering(),
-            foot: group_foot(group, rows.len(), self.filters.active()),
+            foot: group_foot(group, rows.len(), self.filters.active(), awaited),
             rows: if expanded {
                 rows.iter()
                     .map(|row| self.row_view(row, memory, selected))
@@ -730,7 +743,6 @@ impl AppModel {
     ) -> Vec<(&'a IssuesGroup, Vec<&'a IssueRow>)> {
         let needle = self.filters.needle();
         let listed = |row: &&IssueRow| self.filters.lists(&self.shown_row(row), needle.as_deref());
-        let by_values = |row: &&IssueRow| self.filters.lists_by_values(&self.shown_row(row));
         memory
             .groups
             .iter()
@@ -738,8 +750,6 @@ impl AppModel {
                 let held = group.shown.rows.rows().iter();
                 let mut rows: Vec<&IssueRow> = if group.on_screen() {
                     held.filter(listed).collect()
-                } else if group.shown.is_whole() && !group.filtering() {
-                    held.filter(by_values).collect()
                 } else {
                     held.collect()
                 };

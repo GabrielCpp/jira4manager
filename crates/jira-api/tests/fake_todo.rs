@@ -3,6 +3,8 @@
 
 mod support;
 
+use support::{count, keys};
+
 use std::time::Duration;
 
 use jira_api::fake::scenarios::{
@@ -17,20 +19,6 @@ use serde_json::Value;
 const TODO: &str =
     "project = LARGE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
 const TODO_TEXT: &str = "project = LARGE AND statusCategory = \"To Do\" AND text ~ \"export\" ORDER BY priority DESC, updated DESC";
-
-fn keys(world: &mut World, jql: &str) -> Vec<String> {
-    let page = world.search(jql, Some(5_000), &[], None).unwrap().body;
-    page["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["key"].as_str().unwrap().to_owned())
-        .collect()
-}
-
-fn count(world: &World, jql: &str) -> u64 {
-    world.count(jql).unwrap().body["count"].as_u64().unwrap()
-}
 
 fn messages(refusal: &Refusal) -> (u16, Vec<String>) {
     (refusal.status, refusal.messages())

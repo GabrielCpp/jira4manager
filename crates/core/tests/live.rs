@@ -305,9 +305,14 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
     )
     .unwrap();
     let row_of = |key: &str| {
-        let jql =
-            j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, "")
-                .jql();
+        let jql = j4m_core::jql::ListQuery::of(
+            j4m_core::snapshot::GroupKind::ToDo,
+            &project,
+            std::slice::from_ref(&task.id),
+            None,
+            "",
+        )
+        .jql();
         for _ in 0..10 {
             let mut token: Option<String> = None;
             for _ in 0..10 {
@@ -317,7 +322,7 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
                 if let Some(row) = page.issues.iter().find(|row| row.key == key) {
                     return row.clone();
                 }
-                token = page.next_page_token.clone();
+                token.clone_from(&page.next_page_token);
                 if !page.continues() {
                     break;
                 }
@@ -834,9 +839,14 @@ fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
             values: Vec::new(),
         }))
         .unwrap();
-    let jql =
-        j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, &words)
-            .jql();
+    let jql = j4m_core::jql::ListQuery::of(
+        j4m_core::snapshot::GroupKind::ToDo,
+        &project,
+        std::slice::from_ref(&task.id),
+        None,
+        &words,
+    )
+    .jql();
 
     let mut found = Vec::new();
     for _ in 0..30 {
@@ -860,7 +870,13 @@ fn the_sandbox_counts_the_to_do_query() {
     let api = connect();
     let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
     let task = standard_task(&runtime, &api, &project);
-    let query = j4m_core::jql::ListQuery::todo(&project, std::slice::from_ref(&task.id), None, "");
+    let query = j4m_core::jql::ListQuery::of(
+        j4m_core::snapshot::GroupKind::ToDo,
+        &project,
+        std::slice::from_ref(&task.id),
+        None,
+        "",
+    );
 
     let counted = runtime.block_on(api.count_issues(&query.count_jql()));
     let page = runtime
@@ -873,4 +889,83 @@ fn the_sandbox_counts_the_to_do_query() {
         "{count} < {}",
         page.issues.len()
     );
+}
+
+fn every_key(
+    runtime: &Runtime,
+    api: &std::sync::Arc<dyn jira_api::JiraApi>,
+    jql: &str,
+) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut token: Option<String> = None;
+    loop {
+        let page = runtime
+            .block_on(api.search_jql(jql, &jira_api::ROW_FIELDS, token.as_deref()))
+            .unwrap();
+        keys.extend(page.issues.iter().map(|row| row.key.clone()));
+        if !page.continues() {
+            break;
+        }
+        token.clone_from(&page.next_page_token);
+    }
+    keys.sort();
+    keys
+}
+
+#[test]
+#[ignore = "reads the bugs of one person in the project named by JIRA_PROJECT and writes nothing"]
+fn the_sandbox_counts_one_persons_bugs_as_the_groups_add_up() {
+    use j4m_core::jql::{ListQuery, ValueFilters, ValueKey};
+    use j4m_core::snapshot::{GroupKind, Pill};
+
+    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
+    let api = connect();
+    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
+    let person = std::env::var("JIRA_ASSIGNEE")
+        .unwrap_or_else(|_| runtime.block_on(api.myself()).unwrap().account_id);
+    let bug = runtime
+        .block_on(api.creatable_types(&project))
+        .unwrap()
+        .into_iter()
+        .find(|kind| kind.hierarchy_level == Some(0) && !kind.subtask && kind.name == "Bug")
+        .unwrap();
+    let mut values = ValueFilters::default();
+    values.toggle(
+        Pill::Assignee,
+        ValueKey::Person {
+            account_id: person.clone(),
+            name: person.clone(),
+        },
+    );
+    let group = |kind| {
+        let query = ListQuery::of(kind, &project, std::slice::from_ref(&bug.id), None, "")
+            .with_picks(values.picks());
+        every_key(&runtime, &api, &query.jql())
+    };
+
+    let mut open: Vec<String> = group(GroupKind::ToDo)
+        .into_iter()
+        .chain(group(GroupKind::InProgress))
+        .collect();
+    open.sort();
+    let listed_open = every_key(
+        &runtime,
+        &api,
+        &format!(
+            "project = {project} AND issuetype = {} AND assignee in (\"{person}\") AND statusCategory != Done",
+            bug.id
+        ),
+    );
+    let done = group(GroupKind::Done);
+    let listed_done = every_key(
+        &runtime,
+        &api,
+        &format!(
+            "project = {project} AND issuetype = {} AND assignee in (\"{person}\") AND statusCategory = Done AND updated >= -30d",
+            bug.id
+        ),
+    );
+
+    assert_eq!(open, listed_open);
+    assert_eq!(done, listed_done);
 }

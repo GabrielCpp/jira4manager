@@ -171,38 +171,15 @@ fn number_order(left: &str, right: &str) -> Ordering {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ValueFilters {
+pub struct Picks {
     ticks: [Vec<ValueKey>; 5],
     label_mode: LabelMode,
-    pub open: Option<Pill>,
-    pub search: String,
-    pub search_revision: u64,
-    pub highlight: Option<String>,
-    pub epic_groups: HashMap<String, EpicGroup>,
 }
 
-impl ValueFilters {
-    #[must_use]
-    pub fn selection(&self) -> ([Vec<ValueKey>; 5], LabelMode) {
-        (self.ticks.clone(), self.label_mode)
-    }
-
+impl Picks {
     #[must_use]
     pub fn ticked(&self, pill: Pill) -> &[ValueKey] {
         &self.ticks[pill.index()]
-    }
-
-    #[must_use]
-    pub fn single_epic(&self) -> Option<(&str, &str)> {
-        match self.ticked(Pill::Epic) {
-            [ValueKey::Epic { key, summary }] => Some((key.as_str(), summary.as_str())),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub fn count(&self, pill: Pill) -> usize {
-        self.ticked(pill).len()
     }
 
     #[must_use]
@@ -211,88 +188,10 @@ impl ValueFilters {
     }
 
     #[must_use]
-    pub fn is_ticked(&self, pill: Pill, key: &ValueKey) -> bool {
-        let token = key.token();
-        self.ticked(pill).iter().any(|own| own.token() == token)
+    pub fn is_empty(&self) -> bool {
+        self.ticks.iter().all(Vec::is_empty)
     }
 
-    #[must_use]
-    pub fn active(&self) -> bool {
-        self.ticks.iter().any(|ticked| !ticked.is_empty())
-    }
-
-    pub fn reset(&mut self) {
-        let revision = self.search_revision + 1;
-        *self = ValueFilters {
-            search_revision: revision,
-            ..ValueFilters::default()
-        };
-    }
-
-    pub fn open_list(&mut self, pill: Pill) {
-        self.open = Some(pill);
-        self.end_search();
-    }
-
-    pub fn close_list(&mut self) {
-        if self.open.is_none() && self.search.is_empty() && self.highlight.is_none() {
-            return;
-        }
-        self.open = None;
-        self.end_search();
-    }
-
-    fn end_search(&mut self) {
-        self.search.clear();
-        self.search_revision += 1;
-        self.highlight = None;
-    }
-
-    pub fn set_search(&mut self, text: &str) {
-        self.search = text.replace(['\r', '\n'], " ");
-        self.highlight = None;
-    }
-
-    pub fn toggle(&mut self, pill: Pill, key: ValueKey) {
-        if pill == Pill::Label && self.label_mode == LabelMode::All && key == ValueKey::None {
-            return;
-        }
-        let token = key.token();
-        let ticked = &mut self.ticks[pill.index()];
-        match ticked.iter().position(|own| own.token() == token) {
-            Some(at) => {
-                if let ValueKey::Epic { key, .. } = ticked.remove(at) {
-                    self.epic_groups.remove(&key);
-                }
-            }
-            None => ticked.push(key),
-        }
-    }
-
-    pub fn tick_label(&mut self, text: &str) {
-        let key = ValueKey::Label(text.to_string());
-        if !self.is_ticked(Pill::Label, &key) {
-            self.ticks[Pill::Label.index()].push(key);
-        }
-    }
-
-    pub fn set_mode(&mut self, mode: LabelMode) {
-        self.label_mode = mode;
-        if mode == LabelMode::All {
-            self.ticks[Pill::Label.index()].retain(|key| *key != ValueKey::None);
-        }
-    }
-
-    pub fn clear_pill(&mut self, pill: Pill) {
-        self.ticks[pill.index()].clear();
-        match pill {
-            Pill::Label => self.label_mode = LabelMode::Any,
-            Pill::Epic => self.epic_groups.clear(),
-            _ => {}
-        }
-    }
-
-    #[cfg(test)]
     #[must_use]
     pub fn passes(&self, row: &IssueRow) -> bool {
         self.passes_except(row, None)
@@ -303,6 +202,21 @@ impl ValueFilters {
         Pill::ALL.iter().all(|&pill| {
             Some(pill) == except || self.ticked(pill).is_empty() || self.pill_passes(pill, row)
         })
+    }
+
+    fn canonical(&self) -> Picks {
+        let mut picks = self.clone();
+        for ticked in &mut picks.ticks {
+            ticked.sort_by(ValueKey::order);
+        }
+        let named = picks
+            .ticked(Pill::Label)
+            .iter()
+            .any(|key| *key != ValueKey::None);
+        if !named {
+            picks.label_mode = LabelMode::Any;
+        }
+        picks
     }
 
     fn pill_passes(&self, pill: Pill, row: &IssueRow) -> bool {
@@ -345,6 +259,144 @@ impl ValueFilters {
                 |key| matches!(key, ValueKey::Status(name) if *name == fields.status.name),
             ),
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ValueFilters {
+    picks: Picks,
+    pub open: Option<Pill>,
+    pub search: String,
+    pub search_revision: u64,
+    pub highlight: Option<String>,
+    pub epic_groups: HashMap<String, EpicGroup>,
+}
+
+impl ValueFilters {
+    #[must_use]
+    pub fn selection(&self) -> Picks {
+        self.picks.clone()
+    }
+
+    #[must_use]
+    pub fn picks(&self) -> Picks {
+        self.picks.canonical()
+    }
+
+    #[must_use]
+    pub fn ticked(&self, pill: Pill) -> &[ValueKey] {
+        self.picks.ticked(pill)
+    }
+
+    #[must_use]
+    pub fn single_epic(&self) -> Option<(&str, &str)> {
+        match self.ticked(Pill::Epic) {
+            [ValueKey::Epic { key, summary }] => Some((key.as_str(), summary.as_str())),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn count(&self, pill: Pill) -> usize {
+        self.ticked(pill).len()
+    }
+
+    #[must_use]
+    pub fn label_mode(&self) -> LabelMode {
+        self.picks.label_mode
+    }
+
+    #[must_use]
+    pub fn is_ticked(&self, pill: Pill, key: &ValueKey) -> bool {
+        let token = key.token();
+        self.ticked(pill).iter().any(|own| own.token() == token)
+    }
+
+    #[must_use]
+    pub fn active(&self) -> bool {
+        !self.picks.is_empty()
+    }
+
+    pub fn reset(&mut self) {
+        let revision = self.search_revision + 1;
+        *self = ValueFilters {
+            search_revision: revision,
+            ..ValueFilters::default()
+        };
+    }
+
+    pub fn open_list(&mut self, pill: Pill) {
+        self.open = Some(pill);
+        self.end_search();
+    }
+
+    pub fn close_list(&mut self) {
+        if self.open.is_none() && self.search.is_empty() && self.highlight.is_none() {
+            return;
+        }
+        self.open = None;
+        self.end_search();
+    }
+
+    fn end_search(&mut self) {
+        self.search.clear();
+        self.search_revision += 1;
+        self.highlight = None;
+    }
+
+    pub fn set_search(&mut self, text: &str) {
+        self.search = text.replace(['\r', '\n'], " ");
+        self.highlight = None;
+    }
+
+    pub fn toggle(&mut self, pill: Pill, key: ValueKey) {
+        if pill == Pill::Label && self.picks.label_mode == LabelMode::All && key == ValueKey::None {
+            return;
+        }
+        let token = key.token();
+        let ticked = &mut self.picks.ticks[pill.index()];
+        match ticked.iter().position(|own| own.token() == token) {
+            Some(at) => {
+                if let ValueKey::Epic { key, .. } = ticked.remove(at) {
+                    self.epic_groups.remove(&key);
+                }
+            }
+            None => ticked.push(key),
+        }
+    }
+
+    pub fn tick_label(&mut self, text: &str) {
+        let key = ValueKey::Label(text.to_string());
+        if !self.is_ticked(Pill::Label, &key) {
+            self.picks.ticks[Pill::Label.index()].push(key);
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: LabelMode) {
+        self.picks.label_mode = mode;
+        if mode == LabelMode::All {
+            self.picks.ticks[Pill::Label.index()].retain(|key| *key != ValueKey::None);
+        }
+    }
+
+    pub fn clear_pill(&mut self, pill: Pill) {
+        self.picks.ticks[pill.index()].clear();
+        match pill {
+            Pill::Label => self.picks.label_mode = LabelMode::Any,
+            Pill::Epic => self.epic_groups.clear(),
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn passes(&self, row: &IssueRow) -> bool {
+        self.picks.passes(row)
+    }
+
+    #[must_use]
+    pub fn passes_except(&self, row: &IssueRow, except: Option<Pill>) -> bool {
+        self.picks.passes_except(row, except)
     }
 }
 
@@ -783,5 +835,41 @@ mod tests {
         assert_eq!(values.epic_groups.len(), 1);
         values.clear_pill(Pill::Epic);
         assert!(values.epic_groups.is_empty());
+    }
+
+    #[test]
+    fn the_canonical_picks_ignore_tick_order_and_a_mode_with_no_named_label() {
+        let mut one = ValueFilters::default();
+        one.tick_label("ui");
+        one.tick_label("urgent");
+        one.toggle(Pill::Priority, priority("2", "High"));
+        one.toggle(Pill::Priority, priority("1", "Highest"));
+        let mut other = ValueFilters::default();
+        other.toggle(Pill::Priority, priority("1", "Highest"));
+        other.toggle(Pill::Priority, priority("2", "High"));
+        other.tick_label("urgent");
+        other.tick_label("ui");
+
+        assert_eq!(one.picks(), other.picks());
+
+        let mut empty = ValueFilters::default();
+        let before = empty.picks();
+        empty.set_mode(LabelMode::All);
+        assert_eq!(empty.picks(), before);
+        empty.tick_label("ui");
+        assert_ne!(empty.picks(), {
+            let mut any = empty.clone();
+            any.set_mode(LabelMode::Any);
+            any.picks()
+        });
+    }
+
+    #[test]
+    fn no_label_alone_keeps_its_mode_and_is_a_pick() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Label, ValueKey::None);
+
+        assert_eq!(values.picks().label_mode(), LabelMode::Any);
+        assert!(!values.picks().is_empty());
     }
 }

@@ -130,6 +130,33 @@ pub fn value_id(bar: Bar, pill: Pill, token: &str) -> String {
 }
 
 #[must_use]
+pub fn drawn(target: FocusTarget, pills: &[PillView]) -> bool {
+    match target {
+        FocusTarget::Search(pill) | FocusTarget::Highlighted(pill) => pills
+            .iter()
+            .any(|view| view.pill == pill && view.list.is_some()),
+        FocusTarget::Pill(_) | FocusTarget::BoardLine | FocusTarget::BoardFocused => true,
+    }
+}
+
+#[must_use]
+pub fn abandoned(
+    target: FocusTarget,
+    before: Option<(Bar, &[PillView])>,
+    now: Option<(Bar, &[PillView])>,
+) -> bool {
+    if !matches!(target, FocusTarget::Search(_) | FocusTarget::Highlighted(_)) {
+        return false;
+    }
+    let Some((bar, pills)) = now else {
+        return true;
+    };
+    before.is_some_and(|(held, listed)| {
+        held != bar || (drawn(target, listed) && !drawn(target, pills))
+    })
+}
+
+#[must_use]
 pub fn target_id(
     bar: Bar,
     target: FocusTarget,

@@ -25,6 +25,11 @@ impl DueFocus {
     }
 
     #[must_use]
+    pub fn target(&self) -> Option<&str> {
+        self.owed.as_ref().map(|owed| owed.target.as_str())
+    }
+
+    #[must_use]
     pub fn is_due(&self) -> bool {
         self.owed.is_some()
     }

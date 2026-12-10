@@ -615,6 +615,13 @@ pub struct GroupView {
     pub foot: Option<GroupFoot>,
 }
 
+impl GroupView {
+    #[must_use]
+    pub fn headed(&self) -> bool {
+        !matches!(self.foot, Some(GroupFoot::NoMatch { .. }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupFoot {
     Loading,

@@ -192,7 +192,7 @@ fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow
             .split_whitespace()
             .all(|word| summary.contains(word))
     });
-    in_kind && typed && worded
+    in_kind && typed && worded && query.picks.passes(row)
 }
 
 fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<Cmd> {

@@ -14,6 +14,7 @@ struct ListAsk {
     asked: u64,
     token: Option<String>,
     text: Option<String>,
+    jql: String,
     reports_throttle: bool,
 }
 
@@ -33,6 +34,7 @@ fn asked(cmds: &[Cmd], kind: GroupKind) -> Option<ListAsk> {
             asked: *asked,
             token: token.clone(),
             text: query.text.clone(),
+            jql: query.jql(),
             reports_throttle: *reports_throttle,
         }),
         _ => None,
@@ -933,12 +935,19 @@ fn a_refresh_started_inside_the_pause_under_the_shown_filters_leaves_its_group_a
 }
 
 #[test]
-fn a_value_pill_narrows_a_whole_jira_answer() {
+fn a_value_pill_on_a_whole_jira_answer_asks_jira_again_and_shows_its_answer() {
     let mut model = filtered_whole("ui", vec![labelled("A-10", "ui"), labelled("A-13", "api")]);
     assert_eq!(to_do_keys(&model), ["A-10", "A-13"]);
 
-    super::pills::tick(&mut model, Pill::Label, "ui");
+    let ticked = super::pills::tick(&mut model, Pill::Label, "ui");
 
+    assert!(group(&model, GroupKind::ToDo).unwrap().dimmed);
+    assert_eq!(to_do_keys(&model), ["A-10", "A-13"]);
+    let ended = end_pause(&mut model, &ticked);
+    let ask = asked_page(&ended);
+    assert!(ask.jql.contains("labels in (\"ui\")"), "{}", ask.jql);
+    assert!(ask.jql.contains("text ~ \"ui\""), "{}", ask.jql);
+    land(&mut model, &ask, vec![labelled("A-10", "ui")], None);
     assert_eq!(to_do_keys(&model), ["A-10"]);
 }
 

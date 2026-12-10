@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ListId};
-use j4m_core::{PAUSE, copy};
+use j4m_core::{Intent, PAUSE, copy};
 use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
 use support::Ui;
-use support::large::{FILTER, LARGE, OPEN, assert_region, filtered, large, opened};
+use support::large::{FILTER, LARGE, OPEN, assert_region, far, filtered, large, opened};
 
 mod support;
 
@@ -15,18 +15,6 @@ const TODO_HEADER: &str = "group-to-do-to-do";
 
 fn total() -> Option<u64> {
     u64::try_from(scenarios::large_todo(OPEN)).ok()
-}
-
-fn far() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    let to_do = scenarios::large_todo(scenarios::LARGE_OPEN);
-    let progress = 20;
-    let shape = scenarios::LargeShape {
-        progress,
-        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
-    };
-    scenarios::large_project(&fake, LARGE, shape);
-    fake
 }
 
 fn far_to_do_rows(ui: &mut Ui<'_>) -> Vec<String> {
@@ -263,7 +251,7 @@ fn the_to_do_header_is_marked_busy_while_dimmed_and_clears_with_the_dimming(
     let mut ui = opened(cx, &fake);
     assert!(!to_do_busy(&mut ui));
 
-    ui.type_into(FILTER, "e");
+    ui.type_into(FILTER, "issue");
     assert!(to_do_busy(&mut ui));
     ui.advance(PAUSE);
     assert!(!to_do_busy(&mut ui));
@@ -274,7 +262,7 @@ fn the_to_do_header_is_marked_busy_while_dimmed_and_clears_with_the_dimming(
     assert!(to_do_busy(&mut ui));
     ui.advance(PAUSE);
     assert!(!to_do_busy(&mut ui));
-    assert_eq!(ui.filter_text_in_snapshot(), "e");
+    assert_eq!(ui.filter_text_in_snapshot(), "issue");
 }
 
 #[gpui::test]
@@ -351,6 +339,7 @@ fn a_text_no_to_do_issue_holds_shows_no_match_in_the_group_and_clear_restores_it
     filtered(&mut ui, "gateway");
 
     assert_region(&mut ui, "todo-no-match-line", Role::Heading, copy::NO_MATCH);
+    assert!(!ui.has(TODO_HEADER));
     assert_eq!(to_do_rows(&mut ui), 0);
     assert_eq!(ui.loaded_rows().len(), 2);
     ui.tab_to("todo-no-match-clear");
@@ -358,7 +347,98 @@ fn a_text_no_to_do_issue_holds_shows_no_match_in_the_group_and_clear_restores_it
     ui.advance(PAUSE);
 
     assert!(!ui.has("todo-no-match"));
+    ui.click("group-in-progress-in-progress");
+    assert!(ui.has(TODO_HEADER));
     assert_eq!(ui.filter_text_in_snapshot(), "");
+}
+
+#[gpui::test]
+fn a_dimmed_no_match_to_do_group_is_marked_busy_until_jira_answers(cx: &mut TestAppContext) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+    filtered(&mut ui, "gateway");
+    assert!(!ui.node("todo-no-match").pending);
+    let held = fake.hold(Call::SearchToDo);
+
+    ui.rig.handle.send(Intent::SetFilterText {
+        text: "gatewa".to_owned(),
+    });
+    ui.settle();
+    ui.advance(PAUSE);
+
+    assert!(ui.node("todo-no-match").pending);
+    held.release();
+    ui.settle();
+    assert!(!ui.node("todo-no-match").pending);
+}
+
+#[gpui::test]
+fn focus_on_the_to_do_header_moves_to_clear_filters_when_the_header_leaves(
+    cx: &mut TestAppContext,
+) {
+    let fake = large();
+    let mut ui = opened(cx, &fake);
+    ui.click("group-in-progress-in-progress");
+    ui.focus_node(TODO_HEADER);
+
+    ui.rig.handle.send(Intent::SetFilterText {
+        text: "gateway".to_owned(),
+    });
+    ui.settle();
+    ui.advance(PAUSE);
+
+    assert!(!ui.has(TODO_HEADER));
+    assert_eq!(ui.focused_id().as_deref(), Some("todo-no-match-clear"));
+}
+
+#[gpui::test]
+fn clear_filters_taking_the_to_do_headers_focus_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let fake = large();
+    let progress_at = scenarios::large_todo(OPEN);
+    fake.with_world(|world| {
+        for issue in world
+            .issues
+            .iter_mut()
+            .filter(|issue| issue.project == LARGE)
+        {
+            let at = issue
+                .key
+                .rsplit('-')
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            if at > progress_at {
+                issue.summary = format!("Zebra {at}");
+            }
+        }
+    });
+    let mut ui = opened(cx, &fake);
+    let header_at = OPEN - progress_at + 1;
+    let mut back = 0;
+    loop {
+        ui.scroll_rows_to(header_at - back - 1);
+        if !ui.has(TODO_HEADER) || ui.bounds(TODO_HEADER).bottom() > ui.rows_viewport().bottom() {
+            break;
+        }
+        back += 1;
+    }
+    ui.scroll_rows_to(header_at - back);
+    ui.focus_node(TODO_HEADER);
+
+    ui.rig.handle.send(Intent::SetFilterText {
+        text: "zebra".to_owned(),
+    });
+    ui.settle();
+    ui.advance(PAUSE);
+
+    assert_eq!(ui.focused_id().as_deref(), Some("todo-no-match-clear"));
+    let viewport = ui.rows_viewport();
+    let clear = ui.bounds("todo-no-match-clear");
+    assert!(
+        clear.top() >= viewport.top() && clear.bottom() <= viewport.bottom(),
+        "{clear:?} outside {viewport:?}"
+    );
 }
 
 const WIDE: &str = "WIDE";

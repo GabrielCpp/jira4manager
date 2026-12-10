@@ -31,11 +31,20 @@ struct Collected {
 }
 
 impl Collected {
-    fn add(&mut self, key: ValueKey, group: Option<EpicGroup>) {
+    fn read(&mut self, key: ValueKey, group: Option<EpicGroup>) {
         let token = key.token();
         if let Some(group) = group {
             self.groups.insert(token.clone(), group);
         }
+        let blank = matches!(&key, ValueKey::Epic { summary, .. } if summary.is_empty());
+        match self.at.get(&token) {
+            Some(&at) if !blank => self.keys[at] = key,
+            _ => self.add(key),
+        }
+    }
+
+    fn add(&mut self, key: ValueKey) {
+        let token = key.token();
         if let Some(&at) = self.at.get(&token) {
             if let (
                 ValueKey::Epic { summary, .. },
@@ -112,7 +121,7 @@ pub(super) fn options<'a>(
         Pill::Priority | Pill::Status => false,
     };
     if with_none {
-        found.add(ValueKey::None, None);
+        found.add(ValueKey::None);
     }
     for row in rows {
         let group = row
@@ -125,11 +134,11 @@ pub(super) fn options<'a>(
             if key == ValueKey::None && !with_none {
                 continue;
             }
-            found.add(key, group);
+            found.read(key, group);
         }
     }
     for key in values.ticked(pill) {
-        found.add(key.clone(), None);
+        found.add(key.clone());
     }
     let mut names: HashMap<String, usize> = HashMap::new();
     for key in &found.keys {
@@ -339,7 +348,10 @@ impl AppModel {
     }
 
     fn pill_rows<'a>(&self, memory: &'a ProjectMemory) -> Vec<Cow<'a, IssueRow>> {
-        scoped_rows(memory)
+        memory
+            .groups
+            .unlisted_rows()
+            .chain(scoped_rows(memory))
             .map(|row| self.with_shown_parent(row))
             .collect()
     }
@@ -471,14 +483,29 @@ impl AppModel {
             .into_iter()
             .find(|option| option.key.token() == token)
             .map(|option| option.key);
-        if let Some(key) = found {
-            let values = &mut self.filters_mut(scope).values;
+        let Some(key) = found else {
+            return Vec::new();
+        };
+        self.edit_values(scope, |values| {
             values.toggle(pill, key);
             if values.open == Some(pill) {
                 values.highlight = Some(token.to_string());
             }
+        })
+    }
+
+    fn edit_values(
+        &mut self,
+        scope: FilterScope,
+        edit: impl FnOnce(&mut ValueFilters),
+    ) -> Vec<Cmd> {
+        let before = self.filters.clauses();
+        edit(&mut self.filters_mut(scope).values);
+        if scope == FilterScope::Issues {
+            self.query_edited(&before)
+        } else {
+            Vec::new()
         }
-        Vec::new()
     }
 
     pub(super) fn set_pill_search(&mut self, text: &str) -> Vec<Cmd> {
@@ -531,32 +558,33 @@ impl AppModel {
     }
 
     pub(super) fn set_label_mode(&mut self, mode: LabelMode) -> Vec<Cmd> {
-        if let Some(scope) = self.filter_scope() {
-            self.filters_mut(scope).values.set_mode(mode);
+        match self.filter_scope() {
+            Some(scope) => self.edit_values(scope, |values| values.set_mode(mode)),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     pub(super) fn clear_pill(&mut self, pill: Pill) -> Vec<Cmd> {
-        if let Some(scope) = self.filter_scope() {
-            self.filters_mut(scope).values.clear_pill(pill);
+        match self.filter_scope() {
+            Some(scope) => self.edit_values(scope, |values| values.clear_pill(pill)),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     pub(super) fn remove_pill(&mut self, pill: Pill) -> Vec<Cmd> {
-        if let Some(scope) = self.filter_scope() {
-            let values = &mut self.filters_mut(scope).values;
-            values.clear_pill(pill);
-            values.close_list();
+        match self.filter_scope() {
+            Some(scope) => self.edit_values(scope, |values| {
+                values.clear_pill(pill);
+                values.close_list();
+            }),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 
     pub(super) fn tick_label(&mut self, label: &str) -> Vec<Cmd> {
-        if let Some(scope) = self.filter_scope() {
-            self.filters_mut(scope).values.tick_label(label);
+        match self.filter_scope() {
+            Some(scope) => self.edit_values(scope, |values| values.tick_label(label)),
+            None => Vec::new(),
         }
-        Vec::new()
     }
 }

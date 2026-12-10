@@ -34,6 +34,7 @@ pub mod projects;
 pub mod properties;
 pub mod property_edit;
 pub mod refused_filter;
+pub mod seen_rows;
 pub mod selection;
 pub mod session;
 pub mod sprint_picker;

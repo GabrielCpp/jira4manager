@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueRow, IssueType, ParentType};
 
-use super::value_filters::{LabelMode, Pill, ValueFilters, ValueKey};
+use super::value_filters::{Picks, Pill, ValueFilters};
 use crate::copy;
 use crate::snapshot::TypeChip;
 
@@ -23,13 +23,14 @@ pub struct Filters {
 pub struct QueryClauses {
     type_id: Option<String>,
     text: String,
+    picks: Picks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     type_id: Option<String>,
     text: String,
-    values: ([Vec<ValueKey>; 5], LabelMode),
+    values: Picks,
 }
 
 #[must_use]
@@ -169,11 +170,6 @@ impl Filters {
         self.pinned.contains(&row.key) || self.matches_with(row, needle)
     }
 
-    #[must_use]
-    pub fn lists_by_values(&self, row: &IssueRow) -> bool {
-        self.pinned.contains(&row.key) || self.values.passes_except(row, None)
-    }
-
     fn matches_type(&self, row: &IssueRow) -> bool {
         self.type_id.as_ref().is_none_or(|id| {
             row.fields.issuetype.as_ref().map(|kind| kind.id.as_str()) == Some(id.as_str())
@@ -185,6 +181,7 @@ impl Filters {
         QueryClauses {
             type_id: self.type_id.clone(),
             text: self.text.trim().to_owned(),
+            picks: self.values.picks(),
         }
     }
 

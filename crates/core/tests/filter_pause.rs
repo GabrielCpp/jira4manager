@@ -261,25 +261,25 @@ fn clear_filters_alone_on_a_filtered_group_dims_it_and_asks_after_the_pause() {
 }
 
 #[test]
-fn clear_filters_with_only_an_epic_ticked_starts_no_pause_and_asks_nothing() {
+fn clear_filters_with_only_an_epic_ticked_asks_the_unfiltered_query_after_the_pause() {
     let (fake, harness) = cut_off_large();
     pick_value(&harness, Pill::Epic, copy::NO_EPIC);
     harness.settle();
-    let (searches, paused, count) = (
-        large_searches(&fake),
-        pauses(&harness),
-        view_count(&harness),
-    );
+    wait(&harness, PAUSE);
+    settled_undimmed(&harness);
+    let before = first_pages(&fake).len();
 
     harness.send(Intent::ClearFilters);
     harness.settle();
-    wait(&harness, PAUSE);
 
-    assert_eq!(large_searches(&fake), searches);
-    assert_eq!(pauses(&harness), paused);
-    assert!(!todo_group(&harness).dimmed);
-    assert_ne!(view_count(&harness).as_deref(), Some(copy::FILTERING));
-    assert_eq!(view_count(&harness), count);
+    assert!(todo_group(&harness).dimmed);
+    assert_eq!(view_count(&harness).as_deref(), Some(copy::FILTERING));
+    assert_eq!(first_pages(&fake).len(), before);
+    wait(&harness, PAUSE);
+    settled_undimmed(&harness);
+    let searches = first_pages(&fake);
+    assert_eq!(searches.len(), before + 1);
+    assert_eq!(searches[before].detail, text_jql(&harness, ""));
 }
 
 #[test]
@@ -422,9 +422,9 @@ fn a_small_project_narrows_on_screen_sends_nothing_and_runs_no_pause() {
 }
 
 #[test]
-fn ticking_the_other_pickers_starts_no_pause_dims_nothing_and_asks_nothing() {
+fn ticking_each_other_picker_on_a_cut_off_group_waits_the_pause_and_asks_once() {
     let (fake, harness) = cut_off_large();
-    let (searches, paused) = (large_searches(&fake), pauses(&harness));
+    let before = first_pages(&fake).len();
 
     for pill in [
         Pill::Epic,
@@ -439,19 +439,35 @@ fn ticking_the_other_pickers_starts_no_pause_dims_nothing_and_asks_nothing() {
             .values
             .first()
             .map(|value| value.token.clone());
-        if let Some(token) = first {
-            harness.send(Intent::ToggleValue { pill, token });
-            harness.settle();
-        }
+        let token = first.unwrap();
+        harness.send(Intent::ToggleValue { pill, token });
+        harness.settle();
         harness.send(Intent::TogglePill { pill });
         harness.settle();
-        assert!(!todo_group(&harness).dimmed, "{pill:?}");
-        assert_ne!(view_count(&harness).as_deref(), Some(copy::FILTERING));
+        assert!(todo_group(&harness).dimmed, "{pill:?}");
+        assert_eq!(
+            view_count(&harness).as_deref(),
+            Some(copy::FILTERING),
+            "{pill:?}"
+        );
+        wait(&harness, STEP);
     }
+    assert_eq!(first_pages(&fake).len(), before);
     wait(&harness, PAUSE);
+    settled_undimmed(&harness);
 
-    assert_eq!(large_searches(&fake), searches);
-    assert_eq!(pauses(&harness), paused);
+    let searches = first_pages(&fake);
+    assert_eq!(searches.len(), before + 1);
+    let jql = &searches[before].detail;
+    for clause in [
+        "parent is EMPTY",
+        "labels is EMPTY",
+        "assignee is EMPTY",
+        "priority in (",
+        "status in (",
+    ] {
+        assert!(jql.contains(clause), "{clause} in {jql}");
+    }
 }
 
 #[test]

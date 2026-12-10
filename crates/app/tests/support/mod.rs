@@ -398,6 +398,24 @@ impl Ui<'_> {
         applied
     }
 
+    pub fn click_then_draw_an_older_snapshot(&mut self, id: &str) {
+        let older = self.rig.handle.latest();
+        self.click_without_a_draw(id);
+        let shell = self.shell.clone();
+        self.cx.update(|window, app| {
+            shell.update(app, |shell, cx| shell.apply(older, window, cx));
+        });
+        self.redraw();
+        self.settle();
+    }
+
+    pub fn click_without_a_draw(&mut self, id: &str) {
+        assert!(
+            query::click(self.cx, id),
+            "{id} is missing, disabled or has no handler"
+        );
+    }
+
     pub fn redraw(&mut self) {
         self.cx.update(|window, app| window.draw(app).clear(app));
     }

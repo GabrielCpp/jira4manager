@@ -98,7 +98,12 @@ pub(super) fn view_count(headers: &[Header], filtering: bool) -> (String, bool) 
     }
 }
 
-pub(super) fn group_foot(group: &IssuesGroup, shown: usize, filtered: bool) -> Option<GroupFoot> {
+pub(super) fn group_foot(
+    group: &IssuesGroup,
+    shown: usize,
+    filtered: bool,
+    awaited: bool,
+) -> Option<GroupFoot> {
     let list = &group.shown;
     let name = group.kind().name();
     let total = match list.count {
@@ -135,15 +140,22 @@ pub(super) fn group_foot(group: &IssuesGroup, shown: usize, filtered: bool) -> O
             line: line.clone(),
             retry_name: copy::try_again_name(name),
         }),
-        Phase::Whole if shown == 0 && group.kind() == GroupKind::ToDo => Some(if filtered {
-            GroupFoot::NoMatch {
-                line: copy::NO_MATCH.to_owned(),
-            }
-        } else {
-            GroupFoot::Empty {
-                line: copy::NO_TO_DO_ISSUES.to_owned(),
-            }
-        }),
+        Phase::Whole if shown == 0 && group.kind() == GroupKind::ToDo => {
+            Some(if filtered || group.lists_a_filter() {
+                let line = if awaited {
+                    copy::NO_MATCH_YET
+                } else {
+                    copy::NO_MATCH
+                };
+                GroupFoot::NoMatch {
+                    line: line.to_owned(),
+                }
+            } else {
+                GroupFoot::Empty {
+                    line: copy::NO_TO_DO_ISSUES.to_owned(),
+                }
+            })
+        }
         Phase::Halted { .. } | Phase::Whole => None,
     }
 }
@@ -273,6 +285,7 @@ impl AppModel {
             self.filters.type_id.as_deref(),
             &self.filters.text,
         )
+        .with_picks(self.filters.values.picks())
     }
 
     pub(super) fn open_groups(
@@ -364,6 +377,14 @@ impl AppModel {
             .and_then(|memory| memory.groups.get_mut(kind))
     }
 
+    pub(super) fn forget_hidden_when_unfiltered(&mut self, project: &str) {
+        if !self.filters.active()
+            && let Some(memory) = self.memories.get_mut(project)
+        {
+            memory.groups.forget_hidden();
+        }
+    }
+
     pub(super) fn query_edited(&mut self, before: &QueryClauses) -> Vec<Cmd> {
         if self.filters.clauses() == *before {
             return Vec::new();
@@ -371,6 +392,7 @@ impl AppModel {
         let Some(project) = self.issues_project() else {
             return Vec::new();
         };
+        self.forget_hidden_when_unfiltered(&project);
         let mut cmds = self.retire_waiting(&project, &GroupKind::ALL);
         let waits = GroupKind::ALL.into_iter().any(|kind| {
             self.issues_group(&project, kind)
@@ -448,6 +470,17 @@ impl AppModel {
                 let asked = !asks.is_empty();
                 (asks, asked)
             },
+        )
+    }
+
+    pub(super) fn ask_unanswered_filters(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        self.requery(
+            &project,
+            |_| true,
+            |group, query, generation| (group.try_filter_again(query, generation), false),
         )
     }
 
@@ -541,13 +574,21 @@ impl AppModel {
         token: Option<&str>,
         (result, tries_spent): (PageAnswer, bool),
     ) -> Vec<Cmd> {
-        let Some(group) = self.held_group(epoch, project, kind) else {
+        if self.held_group(epoch, project, kind).is_none() {
+            return Vec::new();
+        }
+        let Some(memory) = self.memories.get_mut(project) else {
             return Vec::new();
         };
-        let routed = group.on_tried_page(generation, token, result, tries_spent);
-        if let Some(memory) = self.memories.get_mut(project) {
-            memory.groups.settle_local();
-        }
+        let page = (result, tries_spent);
+        let filtered = self.filters.active();
+        let Some(routed) = memory
+            .groups
+            .on_page(kind, (generation, token), page, filtered)
+        else {
+            return Vec::new();
+        };
+        memory.groups.settle_local();
         self.replay_kept_on_issues(asked);
         let cmds = self.routed_page(project, kind, asked, routed);
         self.settle_refused(project);

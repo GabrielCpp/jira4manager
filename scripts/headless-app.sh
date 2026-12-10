@@ -808,7 +808,7 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
   fi
 fi
 
-large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1"
+large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1 --scenario large-project=LARGE5 --scenario large-picks=LARGE5 --scenario todo-delay=LARGE5:1500 --scenario progress-delay=LARGE5:1500"
 cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
 pids+=("$!")
 for _ in $(seq 1 100); do
@@ -841,6 +841,22 @@ scroll_until() {
 refill() {
   timeout 20 "${xdo[@]}" key ctrl+a
   timeout 20 "${xdo[@]}" type --delay 20 "$1"
+}
+
+exact_count() {
+  local text=""
+  for _ in $(seq 1 60); do
+    text="$(shows --name issues-count)" || exit 1
+    case "$text" in
+      [0-9]*" issue" | [0-9]*" issues")
+        echo "$text"
+        return 0
+        ;;
+    esac
+    sleep 0.5
+  done
+  echo "the issues count never turned exact: $text" >&2
+  return 1
 }
 
 filter_by() {
@@ -883,6 +899,7 @@ sleep 3
 filter_by "gateway"
 sleep 3
 shows todo-no-match
+shows --gone group-to-do-to-do
 shot 20g-todo-no-match
 filter_by ""
 timeout 20 "${xdo[@]}" key BackSpace
@@ -912,6 +929,50 @@ filter_by ""
 timeout 20 "${xdo[@]}" key BackSpace
 timeout 20 "${xdo[@]}" key Escape
 shows --gone issues-refused
+
+click_id project-LARGE5
+sleep 8
+manager_hex="$(printf '%s' 5b10ac8d82e05b22cc7d4ef5 | xxd -p | tr -d '\n')"
+click_id issues-pill-assignee
+click_id "issues-pill-assignee-value-$manager_hex"
+timeout 20 "${xdo[@]}" key Escape
+shows --gone "issues-pill-assignee-value-$manager_hex"
+click_id issues-pill-priority
+click_id issues-pill-priority-value-31
+timeout 20 "${xdo[@]}" key Escape
+sleep 0.6
+count_text="$(shows --name issues-count)" || exit 1
+if [ "$count_text" != "Filtering…" ]; then
+  echo "the LARGE5 count reads: $count_text while the picks are asked" >&2
+  exit 1
+fi
+shot 20k-picks-filtering
+first_count="$(exact_count)" || exit 1
+echo "the LARGE5 picks settle on: $first_count"
+shot 20l-picks-settled
+click_id issues-pill-priority
+shows --unticked issues-pill-priority-value-32
+click_id issues-pill-priority-value-32
+sleep 0.6
+count_text="$(shows --name issues-count)" || exit 1
+if [ "$count_text" != "Filtering…" ]; then
+  echo "the LARGE5 count reads: $count_text while the second priority is asked" >&2
+  exit 1
+fi
+count_text="$(exact_count)" || exit 1
+shows --gone issues-refused
+if [ "$count_text" = "$first_count" ]; then
+  echo "the LARGE5 count stays at $count_text after the second priority" >&2
+  exit 1
+fi
+shows --ticked issues-pill-priority-value-31
+shows --ticked issues-pill-priority-value-32
+echo "the LARGE5 picks with a second priority settle on: $count_text"
+shot 20m-picks-second-value
+timeout 20 "${xdo[@]}" key Escape
+shows --gone issues-pill-priority-value-32
+click_id issues-clear-filters
+sleep 2
 
 click_id project-LARGE2
 sleep 4

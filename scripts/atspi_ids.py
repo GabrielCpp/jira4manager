@@ -102,6 +102,20 @@ def steady(wanted, gap=2.5, seconds=20):
     return reads
 
 
+def ticks_as(wanted, ticked, seconds=20):
+    deadline = time.monotonic() + seconds
+    while True:
+        node = find(Atspi.get_desktop(0), wanted)
+        if node is not None:
+            states = node.get_state_set()
+            held = states.contains(Atspi.StateType.CHECKED) or states.contains(Atspi.StateType.PRESSED)
+            if held == ticked:
+                return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.5)
+
+
 def gone(wanted, seconds=20):
     deadline = time.monotonic() + seconds
     while find(Atspi.get_desktop(0), wanted) is not None:
@@ -119,6 +133,8 @@ if __name__ == "__main__":
     parser.add_argument("--gone")
     parser.add_argument("--name")
     parser.add_argument("--steady")
+    parser.add_argument("--ticked")
+    parser.add_argument("--unticked")
     asked = parser.parse_args()
     if asked.steady:
         reads = steady(asked.steady)
@@ -129,6 +145,12 @@ if __name__ == "__main__":
         print("second read: " + repr(second))
         if first != second:
             sys.exit("AT-SPI changed what " + asked.steady + " says between two reads")
+        sys.exit(0)
+    if asked.ticked and not ticks_as(asked.ticked, True):
+        sys.exit("AT-SPI does not tick " + asked.ticked)
+    if asked.unticked and not ticks_as(asked.unticked, False):
+        sys.exit("AT-SPI ticks " + asked.unticked)
+    if asked.ticked or asked.unticked:
         sys.exit(0)
     if asked.gone:
         if not gone(asked.gone):
@@ -147,7 +169,7 @@ if __name__ == "__main__":
         print(*centre)
         sys.exit(0)
     if not asked.ids:
-        parser.error("name an accessible_id, --bounds, --gone, --name or --steady")
+        parser.error("name an accessible_id, --bounds, --gone, --name, --steady, --ticked or --unticked")
     absent, buttons = region_ids_reach_atspi(asked.ids)
     if absent:
         sys.exit("AT-SPI holds no accessible_id " + ", ".join(absent))

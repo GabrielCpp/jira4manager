@@ -155,6 +155,18 @@ impl IssueList {
         Some(self.rows.remove(at))
     }
 
+    pub fn retain(&mut self, mut stays: impl FnMut(&IssueRow) -> bool) {
+        let (keys, unranked) = (&mut self.keys, &mut self.unranked);
+        self.rows.retain(|row| {
+            let stays = stays(row);
+            if !stays {
+                keys.remove(&row.key);
+                unranked.remove(&row.key);
+            }
+            stays
+        });
+    }
+
     pub fn put_at(&mut self, at: usize, row: IssueRow) {
         let at = at.min(self.rows.len());
         if self.keep(row) {
@@ -401,10 +413,8 @@ impl ProjectMemory {
             let at = patch.updated.as_deref().and_then(parse_jira_time);
             self.set_status(issue_key, status, at);
         }
-        for group in self.groups.iter_mut() {
-            for list in group.lists_mut() {
-                list.set_saved(issue_key, patch);
-            }
+        for list in self.groups.lists_mut() {
+            list.set_saved(issue_key, patch);
         }
         self.patch_parked(issue_key, patch);
         rename_epic(&mut self.epics, issue_key, patch);
@@ -644,6 +654,191 @@ mod tests {
         assert_eq!(list.rows()[0].fields.summary, "first");
     }
 
+    fn moved(status: &str, category: &str) -> RowPatch {
+        RowPatch {
+            status: Some(Status {
+                id: status.to_owned(),
+                name: status.to_owned(),
+                status_category: Some(jira_api::StatusCategory {
+                    key: category.to_owned(),
+                }),
+            }),
+            ..RowPatch::default()
+        }
+    }
+
+    fn listed_as(kind: GroupKind, text: &str) -> crate::jql::ListQuery {
+        crate::jql::ListQuery::of(kind, "ACME", &[], None, text)
+    }
+
+    fn feed(
+        memory: &mut ProjectMemory,
+        kind: GroupKind,
+        generation: u64,
+        rows: Vec<IssueRow>,
+        next: Option<&str>,
+    ) {
+        let page = (Ok((rows, next.map(str::to_owned))), false);
+        memory.groups.on_page(kind, (generation, None), page, false);
+    }
+
+    fn open_cut_off(
+        memory: &mut ProjectMemory,
+        kind: GroupKind,
+        generation: u64,
+        rows: Vec<IssueRow>,
+    ) {
+        let (group, _) = crate::state::issues_group::IssuesGroup::start(
+            listed_as(kind, ""),
+            Vec::new(),
+            generation,
+        );
+        memory.groups.set(kind, Some(group));
+        feed(memory, kind, generation, rows, Some("t1"));
+    }
+
+    fn pick(memory: &mut ProjectMemory, kind: GroupKind, generation: u64, rows: Vec<IssueRow>) {
+        let mut ticked = crate::state::value_filters::ValueFilters::default();
+        ticked.tick_label("ui");
+        let query = listed_as(kind, "").with_picks(ticked.picks());
+        memory
+            .groups
+            .get_mut(kind)
+            .unwrap()
+            .filter(query, generation);
+        feed(memory, kind, generation, rows, None);
+    }
+
+    fn hidden(memory: &ProjectMemory) -> Vec<(String, Vec<String>)> {
+        memory
+            .groups
+            .unlisted_rows()
+            .map(|row| (row.key.clone(), row.fields.labels.clone()))
+            .collect()
+    }
+
+    fn labelled(key: &str, label: &str) -> IssueRow {
+        let mut row = row(key, key);
+        row.fields.labels = vec![label.to_owned()];
+        row
+    }
+
+    fn kept(key: &str, labels: &[&str]) -> (String, Vec<String>) {
+        let labels = labels.iter().map(|&label| label.to_owned()).collect();
+        (key.to_owned(), labels)
+    }
+
+    fn empty_memory() -> ProjectMemory {
+        ProjectMemory::new(StatusBook::default(), HashMap::new(), None)
+    }
+
+    #[test]
+    fn an_edit_in_the_app_reaches_a_row_the_picks_hide() {
+        let mut memory = empty_memory();
+        let listed = vec![row("ACME-1", "first"), row("ACME-2", "second")];
+        open_cut_off(&mut memory, GroupKind::ToDo, 1, listed);
+        pick(
+            &mut memory,
+            GroupKind::ToDo,
+            2,
+            vec![row("ACME-2", "second")],
+        );
+
+        memory.set_saved(
+            "ACME-1",
+            &RowPatch {
+                values: vec![RowValue::Labels(vec!["new".to_owned()])],
+                ..RowPatch::default()
+            },
+        );
+        assert_eq!(hidden(&memory), [kept("ACME-1", &["new"])]);
+        memory.set_saved("ACME-1", &moved("Done", "done"));
+
+        assert_eq!(hidden(&memory), []);
+    }
+
+    #[test]
+    fn a_hidden_row_moved_in_the_app_stays_offered_by_its_new_group() {
+        let mut memory = empty_memory();
+        let listed = vec![labelled("ACME-1", "only")];
+        open_cut_off(&mut memory, GroupKind::ToDo, 1, listed);
+        open_cut_off(&mut memory, GroupKind::InProgress, 2, Vec::new());
+        pick(
+            &mut memory,
+            GroupKind::ToDo,
+            3,
+            vec![row("ACME-2", "second")],
+        );
+        pick(&mut memory, GroupKind::InProgress, 4, Vec::new());
+
+        memory.set_saved("ACME-1", &moved("In Progress", "indeterminate"));
+
+        assert_eq!(hidden(&memory), [kept("ACME-1", &["only"])]);
+    }
+
+    #[test]
+    fn two_hidden_reads_of_one_epic_come_oldest_first() {
+        let mut memory = empty_memory();
+        let child = |key: &str, title: &str| {
+            let mut row = row(key, key);
+            row.fields.parent = Some(jira_api::ParentRef {
+                key: "ACME-9".to_owned(),
+                fields: Some(jira_api::ParentFields {
+                    summary: title.to_owned(),
+                    ..jira_api::ParentFields::default()
+                }),
+            });
+            row
+        };
+        open_cut_off(
+            &mut memory,
+            GroupKind::ToDo,
+            1,
+            vec![child("ACME-1", "Old")],
+        );
+        let search = listed_as(GroupKind::ToDo, "x");
+        memory
+            .groups
+            .get_mut(GroupKind::ToDo)
+            .unwrap()
+            .filter(search, 2);
+        let found = vec![child("ACME-2", "New")];
+        feed(&mut memory, GroupKind::ToDo, 2, found, None);
+        pick(
+            &mut memory,
+            GroupKind::ToDo,
+            3,
+            vec![row("ACME-3", "third")],
+        );
+
+        let titles: Vec<String> = memory
+            .groups
+            .unlisted_rows()
+            .filter_map(|row| row.fields.parent.as_ref()?.fields.as_ref())
+            .map(|fields| fields.summary.clone())
+            .collect();
+        assert_eq!(titles, ["Old", "New"]);
+    }
+
+    #[test]
+    fn a_key_read_by_two_groups_is_held_once_as_last_read() {
+        let mut memory = empty_memory();
+        let before = vec![labelled("ACME-1", "before")];
+        open_cut_off(&mut memory, GroupKind::InProgress, 1, before);
+        let after = vec![labelled("ACME-1", "after")];
+        open_cut_off(&mut memory, GroupKind::ToDo, 2, after);
+
+        pick(
+            &mut memory,
+            GroupKind::InProgress,
+            3,
+            vec![row("ACME-2", "second")],
+        );
+        pick(&mut memory, GroupKind::ToDo, 4, Vec::new());
+
+        assert_eq!(hidden(&memory), [kept("ACME-1", &["after"])]);
+    }
+
     #[test]
     fn a_row_edited_while_in_hidden_done_returns_with_the_edit() {
         let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
@@ -651,16 +846,6 @@ mod tests {
         let (mut group, _) = crate::state::issues_group::IssuesGroup::start(query, Vec::new(), 1);
         group.on_page(1, None, Ok((vec![row("ACME-1", "first")], None)));
         memory.groups.set(GroupKind::ToDo, Some(group));
-        let moved = |key: &str, category: &str| RowPatch {
-            status: Some(Status {
-                id: key.to_owned(),
-                name: key.to_owned(),
-                status_category: Some(jira_api::StatusCategory {
-                    key: category.to_owned(),
-                }),
-            }),
-            ..RowPatch::default()
-        };
 
         memory.set_saved("ACME-1", &moved("Done", "done"));
         memory.set_saved(

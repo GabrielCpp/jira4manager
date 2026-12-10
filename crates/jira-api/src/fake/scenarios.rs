@@ -21,7 +21,7 @@ backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-c
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
-large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], \
+large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, \
 <group>-page-fail=<project>:<page>, <group>-count-fail=<project>, <group>-limited=<project>:<seconds>, \
 <group>-text-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, where <group> is todo, progress or done";
 
@@ -151,6 +151,35 @@ pub fn large_project(fake: &FakeJira, key: &str, shape: LargeShape) {
                 step - 31 * RECENT_DAY
             };
             world.put_issue(key, kind, &summary, status, priority, updated);
+        }
+    });
+}
+
+pub fn large_picks(fake: &FakeJira, key: &str) {
+    fake.with_world(|world| {
+        let intake = world.put_issue(key, "Epic", "Intake form v3", "To Do", "Medium", -60);
+        let audit = world.put_issue(key, "Epic", "Audit trail", "To Do", "Medium", -120);
+        let issues = world
+            .issues
+            .iter_mut()
+            .filter(|issue| issue.project == key && issue.issue_type != "Epic");
+        for (at, issue) in issues.enumerate() {
+            issue.parent = match at % 7 {
+                0 => Some(intake.clone()),
+                1 => Some(audit.clone()),
+                _ => None,
+            };
+            issue.assignee = match at % 4 {
+                0 => Some(MANAGER_ID.to_owned()),
+                1 => Some(RILEY_ID.to_owned()),
+                _ => None,
+            };
+            issue.labels = match at % 5 {
+                0 => vec!["ui".to_owned()],
+                1 => vec!["ui".to_owned(), "urgent".to_owned()],
+                2 => vec!["urgent".to_owned()],
+                _ => Vec::new(),
+            };
         }
     });
 }
@@ -2512,6 +2541,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
+        "large-picks" => large_picks(fake, required(name, arg)?),
         "todo-page-fail"
         | "todo-count-fail"
         | "todo-limited"

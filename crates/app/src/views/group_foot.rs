@@ -8,12 +8,12 @@ use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{GroupFoot, ListId};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::strings;
 use crate::views::issues_list::no_match;
 use crate::views::list_states::{self, Failure};
 use crate::views::send;
 use crate::views::value_pills::Pending;
 use crate::widgets::{button, note};
+use crate::{a11y, strings};
 
 #[must_use]
 pub fn slug(list: ListId) -> &'static str {
@@ -32,9 +32,15 @@ pub fn page_retry_id(list: ListId) -> String {
     format!("{}-page-retry", slug(list))
 }
 
+#[must_use]
+pub fn clear_filters_id(list: ListId) -> String {
+    format!("{}-no-match-clear", slug(list))
+}
+
 pub fn render(
     list: ListId,
     foot: &GroupFoot,
+    busy: bool,
     handle: &Rc<CoreHandle>,
     pending: &Pending,
     cx: &App,
@@ -85,9 +91,11 @@ pub fn render(
                 .items_center();
             list_states::failure(held, failed, handle, cx).into_any_element()
         }
-        GroupFoot::NoMatch { line } => no_match(prefix, line, pending, handle, cx)
-            .w_full()
-            .into_any_element(),
+        GroupFoot::NoMatch { line } => {
+            let held = no_match(prefix, line, pending, handle, cx).w_full();
+            a11y::update(&id("no-match"), |node| node.pending = busy);
+            held.into_any_element()
+        }
         GroupFoot::Empty { line } => note(&id("empty"), Role::Status, line)
             .pt_1()
             .text_color(muted)

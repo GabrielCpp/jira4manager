@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, JiraError, Status};
 
@@ -6,8 +6,9 @@ use crate::copy;
 use crate::jql::ListQuery;
 use crate::state::groups::{Category, GroupKind};
 use crate::state::issues::{IssueList, PriorityOrder, RowPatch};
-use crate::state::paged_list::{Ask, Departure, PageAnswer, PagedList, Phase, Run};
+use crate::state::paged_list::{Ask, Departure, Header, PageAnswer, PagedList, Phase, Run};
 use crate::state::refused_filter::RefusedLine;
+use crate::state::seen_rows::SeenRows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Throttle {
@@ -38,6 +39,7 @@ pub struct IssuesGroup {
     pub refresh: Option<PagedList>,
     pub paused: bool,
     stale: bool,
+    counts_filter: bool,
     refused: Option<ListQuery>,
 }
 
@@ -57,10 +59,17 @@ pub enum Routed {
     Unanswered(Vec<Ask>, ListQuery),
 }
 
+fn list_in(scope: &[String], query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
+    let narrowed = !query.is_unfiltered(scope);
+    let (mut list, asks) = PagedList::start(query, generation);
+    list.narrowed = narrowed;
+    (list, asks)
+}
+
 impl IssuesGroup {
     #[must_use]
     pub fn start(query: ListQuery, scope: Vec<String>, generation: u64) -> (Self, Vec<Ask>) {
-        let (shown, asks) = PagedList::start(query, generation);
+        let (shown, asks) = list_in(&scope, query, generation);
         let group = Self {
             shown,
             scope,
@@ -68,6 +77,7 @@ impl IssuesGroup {
             refresh: None,
             paused: false,
             stale: false,
+            counts_filter: false,
             refused: None,
         };
         (group, asks)
@@ -75,13 +85,16 @@ impl IssuesGroup {
 
     #[must_use]
     pub fn settled(query: ListQuery, scope: Vec<String>, generation: u64) -> Self {
+        let mut shown = PagedList::empty(query, generation);
+        shown.narrowed = !shown.query.is_unfiltered(&scope);
         Self {
-            shown: PagedList::empty(query, generation),
+            shown,
             scope,
             pending: None,
             refresh: None,
             paused: false,
             stale: false,
+            counts_filter: false,
             refused: None,
         }
     }
@@ -125,19 +138,26 @@ impl IssuesGroup {
     }
 
     fn restart(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
-        let (list, asks) = PagedList::start(query, generation);
-        self.shown = list;
+        let (list, asks) = list_in(&self.scope, query, generation);
+        self.show(list);
         self.pending = None;
         self.refresh = None;
         self.paused = false;
         self.stale = false;
+        self.counts_filter = false;
         self.refused = None;
         asks
+    }
+
+    fn show(&mut self, list: PagedList) {
+        self.shown = list;
+        self.counts_filter &= self.shown.header() == Header::Counting;
     }
 
     #[must_use]
     pub fn left(mut self) -> Option<Self> {
         self.paused = false;
+        self.counts_filter = false;
         self.stale = true;
         self.pending = None;
         self.refresh = None;
@@ -224,8 +244,22 @@ impl IssuesGroup {
     }
 
     #[must_use]
+    pub fn lists_a_filter(&self) -> bool {
+        self.shown.narrowed && !self.shown.query.is_unfiltered(&self.scope)
+    }
+
+    #[must_use]
     pub fn filtering(&self) -> bool {
         self.paused || self.pending.is_some()
+    }
+
+    #[must_use]
+    pub fn in_filter_spell(&self) -> bool {
+        self.filtering() || self.owes_filter_count()
+    }
+
+    fn owes_filter_count(&self) -> bool {
+        self.counts_filter && self.shown.header() == Header::Counting
     }
 
     #[must_use]
@@ -264,10 +298,11 @@ impl IssuesGroup {
 
     fn ask(&mut self, query: ListQuery, generation: u64, sent: Sent) -> Vec<Ask> {
         self.paused = false;
+        self.counts_filter = false;
         self.refused = None;
         self.shown.halt();
         self.stale |= self.refresh.take().is_some();
-        let (list, asks) = PagedList::start(query, generation);
+        let (list, asks) = list_in(&self.scope, query, generation);
         self.pending = Some(Pending {
             list,
             throttle: None,
@@ -310,7 +345,8 @@ impl IssuesGroup {
                 };
             }
             if let Some(pending) = self.pending.take() {
-                self.shown = pending.list;
+                self.counts_filter = pending.sent == Sent::Filter;
+                self.show(pending.list);
                 self.stale = false;
             }
             return Routed::Asks(asks);
@@ -334,7 +370,9 @@ impl IssuesGroup {
                 }
                 Phase::Whole | Phase::CutOff { .. } | Phase::Halted { .. } => {
                     if let Some(refresh) = self.refresh.take() {
-                        self.shown = refresh;
+                        self.counts_filter =
+                            self.owes_filter_count() && refresh.query == self.shown.query;
+                        self.show(refresh);
                         self.stale = false;
                     }
                     Routed::Refreshed(asks)
@@ -348,6 +386,9 @@ impl IssuesGroup {
     }
 
     pub fn on_count(&mut self, generation: u64, answer: Result<u64, JiraError>) {
+        if self.shown.generation == generation {
+            self.counts_filter = false;
+        }
         for list in [
             Some(&mut self.shown),
             self.pending.as_mut().map(|pending| &mut pending.list),
@@ -383,8 +424,10 @@ impl IssuesGroup {
         }
         self.pending = None;
         self.shown.halt();
-        let (list, asks) = PagedList::start(query, generation);
+        let mut asks: Vec<Ask> = self.shown.count_stopped().into_iter().collect();
+        let (list, page) = list_in(&self.scope, query, generation);
         self.refresh = Some(list);
+        asks.extend(page);
         asks
     }
 
@@ -535,6 +578,7 @@ impl IssuesGroup {
 #[derive(Debug, Clone, Default)]
 pub struct IssuesGroups {
     held: [Option<IssuesGroup>; 3],
+    seen: SeenRows,
     priorities: Vec<String>,
     parked: HashMap<String, Parked>,
     pub refused: RefusedLine,
@@ -584,6 +628,44 @@ impl IssuesGroups {
         self.held[kind.index()].take()
     }
 
+    pub fn on_page(
+        &mut self,
+        kind: GroupKind,
+        (generation, token): (u64, Option<&str>),
+        (answer, tries_spent): (PageAnswer, bool),
+        view_filtered: bool,
+    ) -> Option<Routed> {
+        let answered = answer.is_ok();
+        let read: HashSet<String> = answer
+            .iter()
+            .flat_map(|(rows, _)| rows)
+            .map(|row| row.key.clone())
+            .collect();
+        let group = self.held[kind.index()].as_mut()?;
+        let was = group.shown.generation;
+        let routed = group.on_tried_page(generation, token, answer, tries_spent);
+        let group = self.held[kind.index()].as_ref()?;
+        let landed = answered
+            && group.shown.generation == generation
+            && (was != generation || token.is_none());
+        if landed && group.shown.query.is_unfiltered(&group.scope) {
+            let held = &self.held;
+            self.seen
+                .forget(|seen| seen == kind || (!view_filtered && held[seen.index()].is_none()));
+            self.seen.read(kind, group.shown.rows.rows());
+        } else if let Some(list) = group.lists().find(|list| list.generation == generation) {
+            let rows = list.rows.rows().iter();
+            self.seen
+                .read(kind, rows.filter(|row| read.contains(&row.key)));
+        }
+        Some(routed)
+    }
+
+    pub fn forget_hidden(&mut self) {
+        let held = &self.held;
+        self.seen.forget(|seen| held[seen.index()].is_none());
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &IssuesGroup> {
         self.held.iter().flatten()
     }
@@ -594,6 +676,25 @@ impl IssuesGroups {
 
     pub fn rows(&self) -> impl Iterator<Item = &IssueRow> {
         self.iter().flat_map(|group| group.shown.rows.rows())
+    }
+
+    pub fn unlisted_rows(&self) -> impl Iterator<Item = &IssueRow> {
+        let picked = self.iter().any(|group| !group.shown.query.picks.is_empty());
+        let listed: HashSet<&str> = self.rows().map(|row| row.key.as_str()).collect();
+        self.seen
+            .oldest_first()
+            .filter(move |&(kind, row)| {
+                picked && self.get(kind).is_some() && !listed.contains(row.key.as_str())
+            })
+            .map(|(_, row)| row)
+    }
+
+    pub fn lists_mut(&mut self) -> impl Iterator<Item = &mut IssueList> {
+        self.held
+            .iter_mut()
+            .flatten()
+            .flat_map(IssuesGroup::lists_mut)
+            .chain(std::iter::once(self.seen.list_mut()))
     }
 
     #[must_use]
@@ -607,6 +708,7 @@ impl IssuesGroups {
             held: self
                 .held
                 .map(|group| group.and_then(IssuesGroup::left_view)),
+            seen: self.seen,
             priorities: self.priorities,
             parked: self.parked,
             refused: self.refused,
@@ -626,6 +728,7 @@ impl IssuesGroups {
     pub fn left(self) -> Self {
         Self {
             held: self.held.map(|group| group.and_then(IssuesGroup::left)),
+            seen: self.seen,
             priorities: self.priorities,
             parked: self.parked,
             refused: self.refused,
@@ -640,9 +743,10 @@ impl IssuesGroups {
 
     pub fn place(&mut self, row: &IssueRow, category: Category) -> Option<Taken> {
         let order = self.priority_order();
-        GroupKind::of(category)
-            .and_then(|kind| self.get_mut(kind))
-            .map(|group| group.take_local(row, None, &order))
+        let kind = GroupKind::of(category)?;
+        let taken = self.get_mut(kind)?.take_local(row, None, &order);
+        self.seen.read(kind, [row]);
+        Some(taken)
     }
 
     #[must_use]
@@ -684,10 +788,8 @@ impl IssuesGroups {
 
     pub fn move_row(&mut self, key: &str, status: &Status, category: Category, at: Option<i64>) {
         let order = self.priority_order();
-        for group in self.iter_mut() {
-            for list in group.lists_mut() {
-                list.set_status(key, status);
-            }
+        for list in self.lists_mut() {
+            list.set_status(key, status);
         }
         if let Some(parked) = self.parked.get_mut(key) {
             parked.row.fields.status = status.clone();
@@ -695,6 +797,7 @@ impl IssuesGroups {
         let Some(target) = GroupKind::of(category) else {
             return;
         };
+        self.seen.moved(key, target);
         if let Some(group) = self.get_mut(target) {
             group.returned(key);
         }
@@ -1003,6 +1106,158 @@ mod tests {
         assert!(!group.filtering());
         assert_eq!(group.shown.rows.len(), 3);
         assert_eq!(group.shown.query, query("export"));
+    }
+
+    #[test]
+    fn a_filter_answer_with_a_token_keeps_the_spell_until_its_count_lands() {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+
+        group.on_page(2, None, Ok((rows(500, 600), Some("t9".to_owned()))));
+
+        assert!(!group.filtering());
+        assert!(group.in_filter_spell());
+        group.on_count(2, Ok(40));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_whole_filter_answer_and_a_failed_count_end_the_spell_at_once() {
+        let mut whole = cut_off();
+        whole.filter(query("export"), 2);
+        whole.on_page(2, None, Ok((rows(500, 503), None)));
+        let mut failed = cut_off();
+        failed.filter(query("export"), 2);
+        failed.on_page(2, None, Ok((rows(500, 600), Some("t9".to_owned()))));
+
+        failed.on_count(2, Err(JiraError::status(500, Vec::new())));
+
+        assert!(!whole.in_filter_spell());
+        assert!(!failed.in_filter_spell());
+    }
+
+    fn run_to_the_cut_off(group: &mut IssuesGroup, generation: u64) {
+        let mut token = None::<String>;
+        for n in 0..10 {
+            let next = format!("t{}", n + 1);
+            group.on_page(
+                generation,
+                token.as_deref(),
+                Ok((rows(n * 100, n * 100 + 100), Some(next.clone()))),
+            );
+            token = Some(next);
+        }
+    }
+
+    fn counting_filter_answer() -> IssuesGroup {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+        run_to_the_cut_off(&mut group, 2);
+        group.refresh(query("export"), scope(), 3);
+        assert!(group.refresh.is_some());
+        group
+    }
+
+    #[test]
+    fn a_refreshs_count_leaves_the_spell_open_until_the_filter_count_lands() {
+        let mut group = counting_filter_answer();
+
+        group.on_count(3, Ok(4_000));
+
+        assert!(group.in_filter_spell());
+        group.on_count(2, Ok(4_000));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_refresh_landing_before_any_count_keeps_the_spell_until_its_own_count() {
+        let mut group = counting_filter_answer();
+
+        run_to_the_cut_off(&mut group, 3);
+
+        assert!(group.refresh.is_none());
+        assert!(group.in_filter_spell());
+        group.on_count(3, Ok(4_000));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_refresh_whose_count_failed_leaves_no_spell_for_a_later_load_more() {
+        let mut group = counting_filter_answer();
+        group.on_count(3, Err(JiraError::Unreachable));
+        run_to_the_cut_off(&mut group, 3);
+
+        let asks = group.load_more();
+
+        assert!(asks.contains(&Ask::Count { generation: 3 }));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_reverted_edit_asks_the_stopped_count_again_and_the_spell_ends_with_it() {
+        let mut group = counting_filter_answer();
+        group.retire(4);
+
+        let asks = group.end_pause(query("export"), 5);
+        group.on_count(5, Ok(4_000));
+        group.on_page(5, None, Err(JiraError::Unreachable));
+
+        assert!(asks.contains(&Ask::Count { generation: 4 }));
+        assert!(group.in_filter_spell());
+        group.on_count(4, Ok(4_000));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_reverted_edit_during_load_more_asks_the_stopped_count_again() {
+        let mut group = cut_off();
+        group.filter(query("export"), 2);
+        run_to_the_cut_off(&mut group, 2);
+        assert_ne!(group.load_more(), Vec::new());
+        group.refresh(query("export"), scope(), 3);
+        group.retire(4);
+
+        let asks = group.end_pause(query("export"), 5);
+        group.on_page(5, None, Err(JiraError::Unreachable));
+
+        assert!(asks.contains(&Ask::Count { generation: 4 }));
+        group.on_count(4, Ok(4_000));
+        assert!(!group.in_filter_spell());
+    }
+
+    #[test]
+    fn a_refresh_during_a_pause_asks_the_count_the_pause_stopped() {
+        for first_run_over in [false, true] {
+            let mut group = cut_off();
+            group.filter(query("export"), 2);
+            if first_run_over {
+                run_to_the_cut_off(&mut group, 2);
+            } else {
+                group.on_page(2, None, Ok((rows(0, 100), Some("t1".to_owned()))));
+            }
+            group.retire(4);
+
+            let asks = group.refresh(query("export"), scope(), 5);
+            group.on_page(5, None, Err(JiraError::Unreachable));
+
+            assert!(
+                asks.contains(&Ask::Count { generation: 4 }),
+                "{first_run_over}"
+            );
+            group.on_count(4, Ok(4_000));
+            assert!(!group.in_filter_spell(), "{first_run_over}");
+            assert_eq!(group.shown.header(), Header::About(4_000));
+        }
+    }
+
+    #[test]
+    fn a_refresh_answer_never_opens_the_spell() {
+        let mut group = cut_off();
+        group.refresh(query(""), scope(), 3);
+
+        group.on_page(3, None, Ok((rows(0, 100), Some("t1".to_owned()))));
+
+        assert!(!group.in_filter_spell());
     }
 
     #[test]
