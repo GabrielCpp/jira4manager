@@ -860,6 +860,71 @@ fn a_failed_refresh_shows_the_banner_over_the_narrowed_rows() {
 }
 
 #[test]
+fn a_whole_view_stays_narrowed_through_a_re_read_for_changed_or_unread_types() {
+    let changed: [fn(&FakeJira); 2] = [
+        |fake| fake.offer_only(WHOLE, &["Task", "Story"]),
+        |fake| fake.refuse_next_on(Call::CreatableTypes, WHOLE, 503),
+    ];
+    let again: [fn(&CoreHarness); 2] = [
+        |harness| harness.send(Intent::Refresh),
+        |harness| {
+            for view in [ViewKind::Epics, ViewKind::Issues] {
+                harness.send(Intent::ShowView { view });
+            }
+        },
+    ];
+    for (case, (change, read_again)) in changed
+        .into_iter()
+        .flat_map(|change| again.map(|read_again| (change, read_again)))
+        .enumerate()
+    {
+        let (fake, harness) = opened();
+        type_text(&harness, "issue 1");
+        let rows = listed(&harness, GroupKind::ToDo);
+        let to_do = |text: &str| held(&fake, WHOLE, GroupKind::ToDo, |issue| text_in(issue, text));
+        change(&fake);
+        fake.refuse_next_on(Call::SearchToDo, WHOLE, 503);
+        let held_page = page_of(&fake, GroupKind::ToDo, WHOLE, 1);
+        let before = searches(&fake, WHOLE, GroupKind::ToDo).len();
+
+        read_again(&harness);
+        harness.settle_until(|_| searches(&fake, WHOLE, GroupKind::ToDo).len() > before);
+        harness.settle();
+
+        assert_eq!(listed(&harness, GroupKind::ToDo), rows, "{case}");
+        assert_quiet(&harness);
+        type_text(&harness, "issue 2");
+        after_pause(&harness);
+        assert_eq!(
+            listed(&harness, GroupKind::ToDo),
+            to_do("issue 2"),
+            "{case}"
+        );
+        assert_eq!(
+            group_of(&harness, GroupKind::ToDo).head.count_text,
+            copy::grouped(to_do("issue 2").len()),
+            "{case}"
+        );
+        assert_quiet(&harness);
+
+        held_page.release();
+        harness.settle_until(|_| toolbar_view(&harness).indicator == Indicator::RefreshFailed);
+        harness.settle();
+
+        assert_eq!(toolbar_view(&harness).indicator, Indicator::RefreshFailed);
+        assert_eq!(
+            listed(&harness, GroupKind::ToDo),
+            to_do("issue 2"),
+            "{case}"
+        );
+        clear(&harness);
+        assert_eq!(listed(&harness, GroupKind::ToDo).len(), 260, "{case}");
+        let sent_since = searches(&fake, WHOLE, GroupKind::ToDo).len() - before;
+        assert_eq!(sent_since, 1, "{case}");
+    }
+}
+
+#[test]
 fn every_change_of_every_control_leaves_the_request_log_alone() {
     let (fake, harness) = opened();
     harness.send(Intent::ToggleShowDone);

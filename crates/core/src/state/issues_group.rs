@@ -248,7 +248,7 @@ impl IssuesGroup {
     }
 
     fn idle_unfiltered(&self) -> bool {
-        self.pending.is_none() && !self.paused && self.shown.query.is_unfiltered(&self.scope)
+        self.pending.is_none() && !self.paused && !self.lists_a_filter()
     }
 
     #[must_use]
@@ -273,7 +273,7 @@ impl IssuesGroup {
 
     #[must_use]
     pub fn lists_a_filter(&self) -> bool {
-        self.shown.narrowed && !self.shown.query.is_unfiltered(&self.scope)
+        self.shown.narrowed
     }
 
     #[must_use]
@@ -690,7 +690,7 @@ impl IssuesGroups {
         let landed = answered
             && group.shown.generation == generation
             && (was != generation || token.is_none());
-        if landed && group.shown.query.is_unfiltered(&group.scope) {
+        if landed && !group.lists_a_filter() {
             let held = &self.held;
             self.seen
                 .forget(|seen| seen == kind || (!view_filtered && held[seen.index()].is_none()));
@@ -1197,6 +1197,33 @@ mod tests {
 
         assert_eq!(asks, Vec::<Ask>::new());
         assert!(group.on_screen());
+    }
+
+    #[test]
+    fn a_whole_group_stays_on_screen_while_a_re_read_for_other_types_is_out_or_fails() {
+        for added in [vec!["1".to_owned(), "9".to_owned()], Vec::new()] {
+            let mut group = whole(30);
+            let read = ListQuery::of(GroupKind::ToDo, "ACME", &added, None, "");
+
+            group.refresh(read, added.clone(), 2, false);
+
+            assert!(group.whole(), "{added:?}");
+            assert_eq!(group.filter(query("export"), 3, false), Vec::<Ask>::new());
+            group.on_page(2, None, Err(JiraError::status(500, Vec::new())));
+            assert!(group.whole(), "{added:?}");
+        }
+    }
+
+    #[test]
+    fn an_arriving_group_stays_on_screen_while_a_re_read_for_other_types_is_out() {
+        let mut group = arriving();
+        let types = vec!["1".to_owned(), "9".to_owned()];
+        let read = ListQuery::of(GroupKind::ToDo, "ACME", &types, None, "");
+
+        group.refresh(read, types, 2, false);
+
+        assert!(group.on_screen());
+        assert!(!group.asks_jira());
     }
 
     fn page_asked(asks: &[Ask]) -> Option<u64> {
