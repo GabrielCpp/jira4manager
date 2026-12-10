@@ -261,23 +261,24 @@ pub fn render(
             )
             .child(div().flex_1());
         if let Some(sync) = header.sync {
-            bar = bar
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(12.))
-                        .child(issues_toolbar::refresh_status(sync, cx)),
-                )
-                .child(
-                    button("refresh", copy::REFRESH)
-                        .ghost()
-                        .icon_only(REFRESH_ICON)
-                        .height(26.)
-                        .tooltip(copy::REFRESH)
-                        .on_click(send(handle, Intent::Refresh)),
-                );
+            bar = bar.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(12.))
+                    .child(issues_toolbar::refresh_status(sync, cx)),
+            );
+        }
+        if header.refresh {
+            bar = bar.child(
+                button("refresh", copy::REFRESH)
+                    .ghost()
+                    .icon_only(REFRESH_ICON)
+                    .height(26.)
+                    .tooltip(copy::REFRESH)
+                    .on_click(send(handle, Intent::Refresh)),
+            );
         }
     }
     bar.children(

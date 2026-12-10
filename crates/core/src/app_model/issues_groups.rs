@@ -26,9 +26,6 @@ pub(super) struct GroupHeadText {
 }
 
 pub(super) fn group_header(group: &IssuesGroup, shown: usize) -> Header {
-    if group.on_screen() {
-        return Header::Exact(shown);
-    }
     match group.shown.header() {
         Header::Exact(_) => Header::Exact(shown),
         Header::Shown(_) => Header::Shown(shown),
@@ -318,24 +315,53 @@ impl AppModel {
         let generation = self.next_generation();
         let scope = scope_of(types);
         let query = self.group_query(kind, project, &scope);
+        let known_cut = self.known_cut(project);
         let Some(memory) = self.memories.get_mut(project) else {
             return Vec::new();
+        };
+        let opening = if kind == GroupKind::Done && known_cut {
+            query.clone()
+        } else {
+            ListQuery::of(kind, project, &scope, None, "")
         };
         let asks = match memory.groups.get_mut(kind) {
             _ if types.is_some_and(<[IssueType]>::is_empty) => {
                 memory
                     .groups
-                    .set(kind, Some(IssuesGroup::settled(query, scope, generation)));
+                    .set(kind, Some(IssuesGroup::settled(opening, scope, generation)));
                 Vec::new()
             }
-            Some(group) => group.refresh(query, scope, generation),
+            Some(group) => group.refresh(query, scope, generation, known_cut),
             None => {
-                let (group, asks) = IssuesGroup::start(query, scope, generation);
+                let (group, asks) = IssuesGroup::start(opening, scope, generation);
                 memory.groups.set(kind, Some(group));
                 asks
             }
         };
         self.list_cmds(project, kind, asks, asked.unwrap_or(generation))
+    }
+
+    fn known_cut(&self, project: &str) -> bool {
+        self.memories
+            .get(project)
+            .is_some_and(|memory| memory.groups.known_cut())
+    }
+
+    pub(super) fn open_failed_groups(&mut self, project: &str, asked: u64) -> Vec<Cmd> {
+        let mut cmds = Vec::new();
+        for kind in GroupKind::ALL {
+            let Some(group) = self.issues_group_mut(project, kind) else {
+                continue;
+            };
+            let held = group.on_screen();
+            let asks = group.open_failed();
+            let cut = held && group.asks_jira();
+            cmds.extend(self.list_cmds(project, kind, asks, asked));
+            if cut {
+                cmds.extend(self.reach_filters(project, kind));
+            }
+        }
+        cmds
     }
 
     pub(super) fn groups_need_filter_search(&self, project: &str) -> bool {
@@ -407,11 +433,12 @@ impl AppModel {
 
     fn retire_waiting(&mut self, project: &str, kinds: &[GroupKind]) -> Vec<Cmd> {
         let mut cmds = Vec::new();
+        let known_cut = self.known_cut(project);
         for &kind in kinds {
             let generation = self.next_generation();
             let Some(group) = self
                 .issues_group_mut(project, kind)
-                .filter(|group| !group.on_screen() && !group.paused)
+                .filter(|group| group.takes_filters(known_cut) && !group.paused)
             else {
                 continue;
             };
@@ -424,9 +451,18 @@ impl AppModel {
         cmds
     }
 
-    fn refreshed_under_filters(&mut self, project: &str, kind: GroupKind) -> Vec<Cmd> {
+    fn reach_filters(&mut self, project: &str, kind: GroupKind) -> Vec<Cmd> {
         if !self.pause.running() {
-            return self.filter_changed();
+            let known_cut = self.known_cut(project);
+            return self.requery(
+                project,
+                |group| group.kind() == kind && !group.paused,
+                |group, query, generation| {
+                    let asks = group.filter(query, generation, known_cut);
+                    let asked = !asks.is_empty();
+                    (asks, asked)
+                },
+            );
         }
         let differs = self.issues_group(project, kind).is_some_and(|group| {
             group.shown.query != self.group_query(kind, project, &group.scope)
@@ -456,21 +492,6 @@ impl AppModel {
         self.settle_refused(&project);
         self.retain_highlight();
         cmds
-    }
-
-    pub(super) fn filter_changed(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.issues_project() else {
-            return Vec::new();
-        };
-        self.requery(
-            &project,
-            |group| !group.paused,
-            |group, query, generation| {
-                let asks = group.filter(query, generation);
-                let asked = !asks.is_empty();
-                (asks, asked)
-            },
-        )
     }
 
     pub(super) fn ask_unanswered_filters(&mut self) -> Vec<Cmd> {
@@ -574,9 +595,15 @@ impl AppModel {
         token: Option<&str>,
         (result, tries_spent): (PageAnswer, bool),
     ) -> Vec<Cmd> {
-        if self.held_group(epoch, project, kind).is_none() {
+        let Some(group) = self.held_group(epoch, project, kind) else {
             return Vec::new();
-        }
+        };
+        let held = group.on_screen();
+        let counting = group.shown.count == CountState::Counting
+            && group
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.list.generation == generation);
         let Some(memory) = self.memories.get_mut(project) else {
             return Vec::new();
         };
@@ -590,7 +617,27 @@ impl AppModel {
         };
         memory.groups.settle_local();
         self.replay_kept_on_issues(asked);
-        let cmds = self.routed_page(project, kind, asked, routed);
+        let refreshed = matches!(routed, Routed::Refreshed(_));
+        let mut cmds = Vec::new();
+        if counting
+            && self
+                .issues_group(project, kind)
+                .is_some_and(|group| group.shown.generation == generation)
+        {
+            cmds.push(Cmd::StopList {
+                list: ListId::Issues(kind),
+                counts: true,
+            });
+        }
+        cmds.extend(self.routed_page(project, kind, asked, routed));
+        let cut = held
+            && self
+                .issues_group(project, kind)
+                .is_some_and(IssuesGroup::asks_jira);
+        if refreshed || cut {
+            cmds.extend(self.reach_filters(project, kind));
+            self.retain_highlight();
+        }
         self.settle_refused(project);
         cmds
     }
@@ -619,14 +666,8 @@ impl AppModel {
                 }
                 self.routed_page(project, kind, asked, Routed::Asks(asks))
             }
-            Routed::Asks(asks) => {
+            Routed::Asks(asks) | Routed::Refreshed(asks) => {
                 let cmds = self.list_cmds(project, kind, asks, asked);
-                self.retain_highlight();
-                cmds
-            }
-            Routed::Refreshed(asks) => {
-                let mut cmds = self.list_cmds(project, kind, asks, asked);
-                cmds.extend(self.refreshed_under_filters(project, kind));
                 self.retain_highlight();
                 cmds
             }
@@ -646,8 +687,10 @@ impl AppModel {
         let answered = self
             .issues_group(project, GroupKind::ToDo)
             .is_some_and(|group| {
-                !group.filtering()
-                    && group.shown.query == self.group_query(GroupKind::ToDo, project, &group.scope)
+                group.whole()
+                    || (!group.filtering()
+                        && group.shown.query
+                            == self.group_query(GroupKind::ToDo, project, &group.scope))
             });
         if answered && let Some(memory) = self.memories.get_mut(project) {
             memory.groups.refused.clear();
@@ -775,9 +818,10 @@ impl AppModel {
                 .map(|group| group.scope.clone())
         {
             let query = self.group_query(kind, &project, &scope);
+            let known_cut = self.known_cut(&project);
             let asks = self
                 .issues_group_mut(&project, kind)
-                .map(|group| group.try_again(query, generation))
+                .map(|group| group.try_again(query, generation, known_cut))
                 .unwrap_or_default();
             return self.list_cmds(&project, kind, asks, generation);
         }

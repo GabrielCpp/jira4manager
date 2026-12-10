@@ -343,7 +343,7 @@ impl AppModel {
     pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
         let rows = self.pill_rows(memory);
         let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        let counted = memory.groups.iter().all(IssuesGroup::on_screen);
+        let counted = memory.groups.iter().all(IssuesGroup::whole);
         pills_over(&rows, &memory.epics, &self.filters, counted)
     }
 

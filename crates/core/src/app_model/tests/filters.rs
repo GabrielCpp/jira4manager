@@ -105,7 +105,7 @@ fn selected_chips(model: &AppModel) -> Vec<String> {
 
 fn no_match(model: &AppModel) -> (String, Option<String>) {
     match shown(model).1 {
-        Shown::NoMatch { line, banner } => (line, banner),
+        Shown::NoMatch { line, banner, .. } => (line, banner),
         other => panic!("expected the filtered-empty state, got {other:?}"),
     }
 }
@@ -548,12 +548,12 @@ fn a_highlighted_row_a_filter_hides_gives_up_the_highlight() {
 }
 
 #[test]
-fn the_done_read_keeps_the_filters_and_narrows_the_done_issues() {
+fn the_done_read_goes_without_the_filters_and_narrows_the_done_issues() {
     let mut model = lineup();
     choose(&mut model, Some("2"));
 
     let cmds = toggle(&mut model);
-    assert_eq!(super::done_page(&cmds).unwrap().0.type_ids, ["2"]);
+    assert_eq!(super::done_page(&cmds).unwrap().0.type_ids, ["1", "2", "3"]);
     super::echo_groups(
         &mut model,
         cmds,

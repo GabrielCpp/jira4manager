@@ -512,10 +512,7 @@ fn filters_the_tooltip_changes_live_and_sends_only_the_show_done_read(cx: &mut T
     ui.click("issues-show-done");
     assert_eq!(
         ui.node("issues-count-jql").label,
-        format!(
-            "project = CASE AND statusCategory = Done AND updated >= -30d AND issuetype in (10100) ORDER BY priority DESC, updated DESC {}",
-            copy::JIRA_COUNT_APPROXIMATE
-        )
+        "project = CASE AND issuetype = \"Bug\" AND (statusCategory != Done OR (statusCategory = Done AND updated >= -30d)) ORDER BY priority DESC, updated DESC"
     );
     let after = counts(&ui);
     let search = Call::ALL

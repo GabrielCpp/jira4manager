@@ -507,8 +507,8 @@ fn a_retry_after_of_thirty_waits_thirty_seconds_before_the_retry() {
     fake.fail_next(Call::Search, rate_limited(Some(30)));
     let attempts = registered(&harness, 30);
     first.release();
-    await_requests(&harness, &fake, Call::CountIssues, 1);
-    await_registered(&harness, 30, attempts + 3);
+    await_searches(&harness, &fake, 2);
+    await_registered(&harness, 30, attempts + 2);
     harness.advance(Duration::from_secs(29));
     assert_eq!(searches(&fake).len(), 2);
     harness.advance(Duration::from_secs(1));

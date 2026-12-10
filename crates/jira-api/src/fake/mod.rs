@@ -29,7 +29,7 @@ pub use world::{
     Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
     SprintDef, World,
 };
-pub use world::{CommentRec, FakeGroup, GroupSearch, ListFault, RILEY_ID};
+pub use world::{CommentRec, FakeGroup, GroupSearch, ListFault, RILEY_ID, SAM_ID};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {

@@ -92,7 +92,7 @@ pub fn render(
             list_states::failure(held, failed, handle, cx).into_any_element()
         }
         GroupFoot::NoMatch { line } => {
-            let held = no_match(prefix, line, pending, handle, cx).w_full();
+            let held = no_match(prefix, line, false, pending, handle, cx).w_full();
             a11y::update(&id("no-match"), |node| node.pending = busy);
             held.into_any_element()
         }

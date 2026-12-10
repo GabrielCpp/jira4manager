@@ -159,6 +159,7 @@ fn mockup_headers() -> Vec<(String, String)> {
             "Case Portal CASE1".to_string(),
         ),
         ("header-view".to_string(), strings::ISSUES.to_string()),
+        ("refresh".to_string(), copy::REFRESH.to_string()),
     ]
 }
 
@@ -184,6 +185,7 @@ fn projects_rows_show_name_and_key_with_the_first_current(cx: &mut TestAppContex
                 "Case Platform CASE".to_string()
             ),
             ("header-view".to_string(), strings::ISSUES.to_string()),
+            ("refresh".to_string(), copy::REFRESH.to_string()),
         ]
     );
 }
@@ -419,7 +421,7 @@ fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_proje
 }
 
 #[gpui::test]
-fn projects_the_header_names_the_project_and_the_view_and_nothing_else(cx: &mut TestAppContext) {
+fn projects_the_header_names_the_project_and_the_view_and_offers_refresh(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.click("project-CASE1");
     assert_eq!(ui.header(), mockup_headers());

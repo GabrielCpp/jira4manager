@@ -695,6 +695,14 @@ mod tests {
         );
         memory.groups.set(kind, Some(group));
         feed(memory, kind, generation, rows, Some("t1"));
+        for n in 1..10 {
+            let next = format!("t{}", n + 1);
+            let page = (Ok((Vec::new(), Some(next))), false);
+            let asked = format!("t{n}");
+            memory
+                .groups
+                .on_page(kind, (generation, Some(&asked)), page, false);
+        }
     }
 
     fn pick(memory: &mut ProjectMemory, kind: GroupKind, generation: u64, rows: Vec<IssueRow>) {
@@ -705,7 +713,7 @@ mod tests {
             .groups
             .get_mut(kind)
             .unwrap()
-            .filter(query, generation);
+            .filter(query, generation, false);
         feed(memory, kind, generation, rows, None);
     }
 
@@ -801,7 +809,7 @@ mod tests {
             .groups
             .get_mut(GroupKind::ToDo)
             .unwrap()
-            .filter(search, 2);
+            .filter(search, 2, false);
         let found = vec![child("ACME-2", "New")];
         feed(&mut memory, GroupKind::ToDo, 2, found, None);
         pick(

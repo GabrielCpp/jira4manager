@@ -978,11 +978,11 @@ fn left_during_the_first_load_with_the_count_held(
     count
 }
 
-fn return_to_a_failed_reload(fake: &FakeJira, harness: &CoreHarness, total: Option<u64>) {
+fn return_to_a_failed_reload(fake: &FakeJira, harness: &CoreHarness) {
     fake.list_fault(page_fails(1));
     show_view(harness, ViewKind::Issues);
     let failed = GroupFoot::PageFailed {
-        line: copy::page_not_loaded(200, total),
+        line: copy::page_not_loaded(200, None),
         enabled: true,
         retry_name: copy::try_again_name(copy::TODO_GROUP),
     };
@@ -1001,21 +1001,28 @@ fn try_again_sends_no_count(fake: &FakeJira, harness: &CoreHarness) {
 #[test]
 fn a_count_answered_while_on_board_reads_about_n_on_return() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let count = left_during_the_first_load_with_the_count_held(&fake, &harness, ViewKind::Board);
+    let count = fake.hold(Call::CountIssues);
+    select_project(&harness, LARGE);
+    harness.settle_until(|_| todo_rows(&harness) == 1_000 && counts(&fake) == 1);
+    show_view(&harness, ViewKind::Board);
+    harness.settle();
     count.release();
     harness.settle();
+    let first = fake.hold_todo_page(LARGE, 1);
 
-    return_to_a_failed_reload(&fake, &harness, Some(total() as u64));
+    show_view(&harness, ViewKind::Issues);
+    harness.settle();
 
     assert_eq!(
         todo_group(&harness).head.count_text,
         copy::about(total() as u64)
     );
-    try_again_sends_no_count(&fake, &harness);
+    assert_eq!(counts(&fake), 1);
+    first.release();
 }
 
 #[test]
-fn a_revisit_after_leaving_with_the_count_out_reads_counting_while_the_group_reloads() {
+fn a_revisit_during_the_first_run_reads_counting_and_asks_no_count_until_the_run_ends() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
     let count = left_during_the_first_load_with_the_count_held(&fake, &harness, ViewKind::Epics);
     let first = fake.hold_todo_page(LARGE, 1);
@@ -1027,6 +1034,7 @@ fn a_revisit_after_leaving_with_the_count_out_reads_counting_while_the_group_rel
     assert_eq!(todo_rows(&harness), 200);
     assert_eq!(todo_group(&harness).head.count_text, copy::COUNTING);
     assert_eq!(view_count(&harness).as_deref(), Some(copy::COUNTING));
+    assert_eq!(counts(&fake), 0);
     first.release();
     count.release();
     await_foot(&harness, &cut_off_at(1_000));
@@ -1034,68 +1042,69 @@ fn a_revisit_after_leaving_with_the_count_out_reads_counting_while_the_group_rel
         todo_group(&harness).head.count_text,
         copy::about(total() as u64)
     );
+    assert_eq!(counts(&fake), 1);
 }
 
-fn first_load_under_a_limited_filter(fake: &FakeJira, harness: &CoreHarness, seconds: u64) -> Held {
-    let third = fake.hold_todo_page(LARGE, 3);
-    select_project(harness, LARGE);
-    harness.settle_until(|_| todo_rows(harness) == 200 && to_do_searches(fake).len() == 3);
+fn load_more_under_a_limited_filter(fake: &FakeJira, harness: &CoreHarness, seconds: u64) -> Held {
+    let thirteenth = fake.hold_todo_page(LARGE, 13);
+    load_more(harness);
+    harness.settle_until(|_| todo_rows(harness) == 1_200 && to_do_searches(fake).len() == 13);
     fake.list_fault(limited(seconds, true, None));
     filter_text(harness, "export timeout");
     throttled_as(harness, seconds, seconds);
-    third
+    thirteenth
 }
 
-fn assert_the_first_load_stops_at_its_kept_token(
+fn assert_the_run_stops_at_its_kept_token(
     fake: &FakeJira,
     harness: &CoreHarness,
-    third: Held,
+    thirteenth: Held,
 ) {
     assert_eq!(throttle(harness), None);
     assert!(!todo_group(harness).dimmed);
-    assert_eq!(todo_rows(harness), 200);
-    assert_eq!(foot_now(harness), Some(cut_off_at(200)));
+    assert_eq!(todo_rows(harness), 1_200);
+    assert_eq!(foot_now(harness), Some(cut_off_at(1_200)));
     let stopped: Vec<Recorded> = to_do_searches(fake)
         .into_iter()
         .filter(|request| request.ending == Ending::Cancelled)
         .collect();
-    assert_eq!(pages_of(fake, &stopped), [3]);
-    third.release();
+    assert_eq!(pages_of(fake, &stopped), [13]);
+    thirteenth.release();
     harness.settle();
-    assert_eq!(todo_rows(harness), 200);
+    assert_eq!(todo_rows(harness), 1_200);
     load_more(harness);
-    await_foot(harness, &cut_off_at(1_200));
+    await_foot(harness, &cut_off_at(2_200));
 }
 
 #[test]
-fn stop_during_the_first_load_keeps_its_pages_and_offers_load_more_at_the_kept_token() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let third = first_load_under_a_limited_filter(&fake, &harness, 20);
+fn stop_during_a_load_more_keeps_its_pages_and_offers_load_more_at_the_kept_token() {
+    let (fake, harness) = cut_off_large();
+    let thirteenth = load_more_under_a_limited_filter(&fake, &harness, 20);
 
     harness.send(Intent::StopThrottle);
     harness.settle();
 
-    assert_the_first_load_stops_at_its_kept_token(&fake, &harness, third);
+    assert_the_run_stops_at_its_kept_token(&fake, &harness, thirteenth);
 }
 
 #[test]
-fn a_filter_search_limited_four_times_during_the_first_load_offers_load_more_at_the_kept_token() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let third = first_load_under_a_limited_filter(&fake, &harness, 1);
+fn a_filter_search_limited_four_times_during_a_load_more_offers_load_more_at_the_kept_token() {
+    let (fake, harness) = cut_off_large();
+    let thirteenth = load_more_under_a_limited_filter(&fake, &harness, 1);
 
     advance_seconds(&harness, 10);
     harness.settle_until(|_| throttle(&harness).is_none() && !todo_group(&harness).dimmed);
     harness.settle();
 
-    assert_the_first_load_stops_at_its_kept_token(&fake, &harness, third);
+    assert_the_run_stops_at_its_kept_token(&fake, &harness, thirteenth);
 }
 
 #[test]
-fn a_count_held_across_a_trip_away_reads_counting_after_a_failed_reload_until_it_answers() {
+fn a_failed_reload_of_a_kept_first_run_reads_counting_until_its_count_answers() {
     let (fake, harness) = large(scenarios::LARGE_OPEN);
     let count = left_during_the_first_load_with_the_count_held(&fake, &harness, ViewKind::Epics);
 
-    return_to_a_failed_reload(&fake, &harness, None);
+    return_to_a_failed_reload(&fake, &harness);
 
     assert_eq!(todo_group(&harness).head.count_text, copy::COUNTING);
     assert_eq!(view_count(&harness).as_deref(), Some(copy::COUNTING));
@@ -1471,12 +1480,13 @@ fn show_done_under_typed_text_and_a_chosen_type_sends_the_done_search_with_both_
 #[test]
 fn show_done_off_with_the_done_page_and_count_held_drops_the_group_and_their_late_answers() {
     let (fake, harness) = full_cut_off();
-    let second = fake.hold_group_page(FakeGroup::Done, FULL, 2);
     let count = fake.hold(Call::CountIssues);
+    let eleventh = fake.hold_group_page(FakeGroup::Done, FULL, 11);
     toggle_done(&harness);
     harness.settle_until(|_| {
-        group_rows(&harness, GroupKind::Done) == 100 && count_requests(&fake) == 3
+        group_rows(&harness, GroupKind::Done) == 1_000 && count_requests(&fake) == 3
     });
+    load_more_foot(&harness, GroupKind::Done);
     harness.settle();
     let before = fake.requests().len();
     let shown = group_views(&harness);
@@ -1491,7 +1501,7 @@ fn show_done_off_with_the_done_page_and_count_held_drops_the_group_and_their_lat
         .collect();
     assert_eq!(group_views(&harness), kept);
     assert_eq!(fake.requests().len(), before);
-    second.release();
+    eleventh.release();
     count.release();
     harness.settle();
 
@@ -2117,6 +2127,10 @@ fn the_production_queue_keeps_at_most_four_requests_in_flight_while_issues_opens
             .all(|kind| group_rows(&harness, kind) == 1_000)
             && count_requests(&fake) == 3
     });
+    harness.settle();
+    for kind in [GroupKind::InProgress, GroupKind::ToDo, GroupKind::Done] {
+        load_more_foot(&harness, kind);
+    }
     harness.settle();
 
     assert!(toolbar_view(&harness).show_done.on);

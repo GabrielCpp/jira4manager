@@ -178,6 +178,7 @@ fn assert_zulu_open(ui: &mut Ui<'_>) {
         [
             ("header-project".to_string(), "Zulu Unit ZULU".to_string()),
             ("header-view".to_string(), strings::ISSUES.to_string()),
+            ("refresh".to_string(), copy::REFRESH.to_string()),
         ]
     );
     let mut rows = ui.rows();

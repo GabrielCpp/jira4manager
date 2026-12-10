@@ -542,3 +542,35 @@ fn the_to_do_settings_name_what_they_need() {
     }
     assert!(fake.with_world(|world| world.project("LARGE").is_none()));
 }
+
+#[test]
+fn the_whole_project_gives_sam_rivera_twelve_open_tasks_and_one_summary_nobody_shares() {
+    let fake = FakeJira::mockup_world();
+    scenarios::apply(&fake, "whole-project=WHOLE").unwrap();
+
+    fake.with_world(|world| {
+        let of = |clauses: &str| {
+            count(
+                world,
+                &format!("project = WHOLE AND issuetype in (Bug, Story, Task) AND {clauses}"),
+            )
+        };
+        let sam = format!("assignee in (\"{}\")", jira_api::fake::SAM_ID);
+        let progress = "statusCategory = \"In Progress\"";
+        let todo = "statusCategory = \"To Do\"";
+
+        assert_eq!(of(progress) + of(todo), 300);
+        assert_eq!(of(progress), 40);
+        assert_eq!(of(&format!("{progress} AND issuetype = Task AND {sam}")), 3);
+        assert_eq!(of(&format!("{todo} AND issuetype = Task AND {sam}")), 9);
+        assert!(of(&format!("{todo} AND issuetype = Story AND {sam}")) > 0);
+        assert_eq!(of("statusCategory != Done AND text ~ \"claims\""), 1);
+        assert_eq!(
+            of(&format!(
+                "statusCategory != Done AND text ~ \"claims\" AND issuetype = Task AND {sam}"
+            )),
+            0
+        );
+        assert!(of("statusCategory = Done AND updated >= -30d") > 0);
+    });
+}

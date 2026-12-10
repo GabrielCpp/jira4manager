@@ -10,6 +10,7 @@ use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
 pub const RILEY_ID: &str = "fake-riley-0001";
+pub const SAM_ID: &str = "fake-sam-0001";
 pub const BLANK_NAMED_ID: &str = "fake-blank-0001";
 pub const MANAGER_NAME: &str = "Ana Ruiz";
 pub const MANAGER_EMAIL: &str = "ana.ruiz@acme-labs.test";
@@ -1263,6 +1264,7 @@ fn user_value(account_id: &str) -> Value {
     let name = match account_id {
         MANAGER_ID => MANAGER_NAME,
         RILEY_ID => "Riley Quinn",
+        SAM_ID => "Sam Rivera",
         BLANK_NAMED_ID => "",
         other => other,
     };

@@ -639,7 +639,7 @@ fn the_sidebar_entries_move_between_the_views_and_keep_the_filters(cx: &mut Test
     assert_eq!(ui.rows(), filtered);
     assert_eq!(ui.filter_value(), "Safari");
     none(ui.find("epic-list"));
-    none(ui.find("refresh"));
+    assert!(ui.has("refresh"));
     none(ui.find("sidebar-menu"));
 }
 

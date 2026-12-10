@@ -94,6 +94,7 @@ pub struct PagedList {
     pub phase: Phase,
     pub count: CountState,
     pub narrowed: bool,
+    ended_cut: bool,
     local: HashSet<String>,
     departed: HashMap<String, Departure>,
     stamps: HashMap<String, i64>,
@@ -113,6 +114,7 @@ impl PagedList {
             },
             count: CountState::None,
             narrowed: false,
+            ended_cut: false,
             local: HashSet::new(),
             departed: HashMap::new(),
             stamps: HashMap::new(),
@@ -130,6 +132,7 @@ impl PagedList {
             phase: Phase::Whole,
             count: CountState::None,
             narrowed: false,
+            ended_cut: false,
             local: HashSet::new(),
             departed: HashMap::new(),
             stamps: HashMap::new(),
@@ -155,17 +158,17 @@ impl PagedList {
             Ok(page) => page,
             Err(error) => {
                 let line = copy::issues_failure_line(&error);
-                self.phase = if self.rows.is_empty() {
-                    Phase::FailedEmpty { line }
-                } else {
-                    Phase::PageFailed {
-                        run,
-                        token,
-                        left,
-                        line,
-                    }
+                if self.rows.is_empty() {
+                    self.phase = Phase::FailedEmpty { line };
+                    return Vec::new();
+                }
+                self.phase = Phase::PageFailed {
+                    run,
+                    token,
+                    left,
+                    line,
                 };
-                return Vec::new();
+                return self.cut().into_iter().collect();
             }
         };
         for row in rows {
@@ -188,31 +191,25 @@ impl PagedList {
                 };
             }
         }
-        let mut asks = Vec::new();
-        if token.is_none()
-            && next.is_some()
-            && self.count == CountState::None
-            && self.query.counts()
-        {
-            self.count = CountState::Counting;
-            asks.push(Ask::Count {
-                generation: self.generation,
-            });
-        }
         let left = left.saturating_sub(1);
-        self.phase = match next {
-            None => Phase::Whole,
-            Some(next) if left == 0 => Phase::CutOff { token: next },
-            Some(next) => {
-                asks.insert(0, self.page(Some(next.clone())));
-                Phase::Running {
-                    run,
-                    token: Some(next),
-                    left,
-                }
+        match next {
+            None => {
+                self.phase = Phase::Whole;
+                Vec::new()
             }
-        };
-        asks
+            Some(next) if left == 0 => {
+                self.phase = Phase::CutOff { token: next };
+                self.cut().into_iter().collect()
+            }
+            Some(next) => {
+                self.phase = Phase::Running {
+                    run,
+                    token: Some(next.clone()),
+                    left,
+                };
+                vec![self.page(Some(next))]
+            }
+        }
     }
 
     pub fn take_local(&mut self, row: IssueRow, stamp: Option<i64>, order: &PriorityOrder) -> bool {
@@ -335,6 +332,11 @@ impl PagedList {
         }
     }
 
+    fn cut(&mut self) -> Option<Ask> {
+        self.ended_cut = true;
+        self.count_owed()
+    }
+
     pub fn settle_halted(&mut self) -> Vec<Ask> {
         let mut asks = match &self.phase {
             Phase::Halted {
@@ -343,6 +345,7 @@ impl PagedList {
                 self.phase = Phase::CutOff {
                     token: token.clone(),
                 };
+                self.ended_cut = true;
                 Vec::new()
             }
             Phase::Halted {
@@ -355,16 +358,16 @@ impl PagedList {
             }
             _ => Vec::new(),
         };
-        asks.extend(self.count_stopped());
+        asks.extend(self.count_owed());
         asks
     }
 
-    pub fn count_stopped(&mut self) -> Option<Ask> {
+    pub fn count_owed(&mut self) -> Option<Ask> {
         let more = matches!(
             self.phase,
             Phase::CutOff { .. } | Phase::PageFailed { .. } | Phase::Halted { token: Some(_), .. }
         );
-        if !more || self.count != CountState::None || !self.query.counts() {
+        if !more || self.arriving() || self.count != CountState::None || !self.query.counts() {
             return None;
         }
         self.count = CountState::Counting;
@@ -396,18 +399,19 @@ impl PagedList {
         let Phase::Halted { run, token, left } = &self.phase else {
             return;
         };
-        self.phase = if self.rows.is_empty() {
-            Phase::FailedEmpty {
+        if self.rows.is_empty() {
+            self.phase = Phase::FailedEmpty {
                 line: line.to_owned(),
-            }
-        } else {
-            Phase::PageFailed {
-                run: *run,
-                token: token.clone(),
-                left: *left,
-                line: line.to_owned(),
-            }
+            };
+            return;
+        }
+        self.phase = Phase::PageFailed {
+            run: *run,
+            token: token.clone(),
+            left: *left,
+            line: line.to_owned(),
         };
+        self.ended_cut = true;
     }
 
     pub fn resume_halted(&mut self, line: &str) {
@@ -421,6 +425,7 @@ impl PagedList {
             },
             _ => Phase::Whole,
         };
+        self.ended_cut |= matches!(self.phase, Phase::CutOff { .. });
     }
 
     #[must_use]
@@ -435,6 +440,11 @@ impl PagedList {
                 ..
             }
         )
+    }
+
+    #[must_use]
+    pub fn arriving(&self) -> bool {
+        self.in_first_run() && !self.ended_cut && !self.narrowed
     }
 
     #[must_use]
@@ -556,22 +566,92 @@ mod tests {
     }
 
     #[test]
-    fn a_first_page_with_a_token_asks_the_next_page_and_one_count() {
+    fn a_first_page_with_a_token_asks_the_next_page_and_no_count() {
         let mut list = started();
 
         let asks = list.on_page(None, page(0, 100, Some("t1")));
 
         assert_eq!(
             asks,
-            [
-                Ask::Page {
-                    generation: 7,
-                    token: Some("t1".to_owned())
-                },
-                Ask::Count { generation: 7 }
-            ]
+            [Ask::Page {
+                generation: 7,
+                token: Some("t1".to_owned())
+            }]
         );
         assert_eq!(list.header(), Header::Counting);
+        assert!(list.arriving());
+    }
+
+    #[test]
+    fn a_run_that_leaves_a_token_after_its_tenth_page_asks_one_count() {
+        let mut list = started();
+        let mut token = None::<String>;
+        let mut counts = Vec::new();
+
+        for n in 0..10 {
+            let next = format!("t{}", n + 1);
+            let asks = list.on_page(token.as_deref(), page(n * 100, n * 100 + 100, Some(&next)));
+            counts.extend(
+                asks.iter()
+                    .filter(|ask| matches!(ask, Ask::Count { .. }))
+                    .map(|_| n),
+            );
+            token = Some(next);
+        }
+
+        assert_eq!(counts, [9]);
+        assert!(!list.arriving());
+    }
+
+    #[test]
+    fn a_run_that_ends_with_no_token_asks_no_count() {
+        let mut list = started();
+        let first = list.on_page(None, page(0, 100, Some("t1")));
+
+        let second = list.on_page(Some("t1"), page(100, 150, None));
+
+        assert!(
+            !first
+                .iter()
+                .chain(&second)
+                .any(|ask| matches!(ask, Ask::Count { .. }))
+        );
+        assert!(!list.arriving());
+        assert_eq!(list.header(), Header::Exact(150));
+    }
+
+    #[test]
+    fn a_failed_later_page_ends_the_run_with_a_token_and_asks_its_count() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+
+        let asks = list.on_page(Some("t1"), Err(JiraError::status(500, Vec::new())));
+
+        assert_eq!(asks, [Ask::Count { generation: 7 }]);
+        assert!(!list.arriving());
+        list.try_again_page();
+        assert!(!list.arriving());
+    }
+
+    #[test]
+    fn an_arriving_list_that_is_halted_owes_no_count() {
+        let mut list = started();
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.halt();
+
+        assert!(list.arriving());
+        assert_eq!(list.count_owed(), None);
+    }
+
+    #[test]
+    fn a_filter_answers_run_is_never_arriving_and_owes_its_count_when_halted() {
+        let mut list = started();
+        list.narrowed = true;
+        list.on_page(None, page(0, 100, Some("t1")));
+        list.halt();
+
+        assert!(!list.arriving());
+        assert_eq!(list.count_owed(), Some(Ask::Count { generation: 7 }));
     }
 
     #[test]

@@ -1762,6 +1762,7 @@ impl AppModel {
             Intent::ChooseType { id } => self.choose_type(id),
             Intent::SetFilterText { text } => self.set_filter_text(&text),
             Intent::ClearFilters => self.clear_filters(),
+            Intent::SearchWholeProject => self.search_whole_project(),
             intent @ (Intent::LoadMore { .. }
             | Intent::RetryListPage { .. }
             | Intent::RetryList { .. }
@@ -2515,6 +2516,8 @@ impl AppModel {
                     name: project.name.clone(),
                     view: self.view,
                     sync: self.view_indicator(),
+                    refresh: self.view_indicator().is_some()
+                        || (self.view == ViewKind::Issues && self.issues.is_some()),
                     board_line: board.and_then(|load| self.header_board_line(load)),
                     tabs: board.and_then(|load| self.tabs_view(load)),
                 }),

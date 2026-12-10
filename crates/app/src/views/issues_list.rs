@@ -214,11 +214,16 @@ pub fn render(
             }
             list = list.child(empty(&issues.project_name, handle, cx));
         }
-        IssuesState::NoMatch { line, banner } => {
+        IssuesState::NoMatch {
+            line,
+            banner,
+            search_whole,
+        } => {
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx).mb_1());
             }
-            list = list.child(no_match("issues", line, controls.pills.pending, handle, cx));
+            let pending = controls.pills.pending;
+            list = list.child(no_match("issues", line, *search_whole, pending, handle, cx));
         }
         IssuesState::Failed(message) => {
             let failed = Failure {
@@ -278,10 +283,18 @@ fn empty(name: &str, handle: &Rc<CoreHandle>, cx: &App) -> Stateful<Div> {
 pub(crate) fn no_match(
     prefix: &str,
     line: &str,
+    search_whole: bool,
     pending: &Pending,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
+    let search = search_whole.then(|| {
+        button(
+            &format!("{prefix}-no-match-search"),
+            copy::SEARCH_WHOLE_PROJECT,
+        )
+        .on_click(issue_filters::search_whole_and_focus(handle, pending))
+    });
     centered(&format!("{prefix}-no-match"), line)
         .child(glyph("∅", cx.theme().muted_foreground))
         .child(
@@ -296,6 +309,7 @@ pub(crate) fn no_match(
             )
             .text_color(cx.theme().muted_foreground),
         )
+        .children(search)
         .child(
             button(&format!("{prefix}-no-match-clear"), copy::CLEAR_FILTERS)
                 .on_click(issue_filters::clear_and_focus(handle, pending)),

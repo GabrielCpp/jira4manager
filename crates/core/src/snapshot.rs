@@ -406,6 +406,7 @@ pub struct HeaderView {
     pub name: String,
     pub view: ViewKind,
     pub sync: Option<Indicator>,
+    pub refresh: bool,
     pub board_line: Option<BoardLineView>,
     pub tabs: Option<TabsView>,
 }
@@ -591,6 +592,7 @@ pub enum IssuesState {
     NoMatch {
         line: String,
         banner: Option<String>,
+        search_whole: bool,
     },
     Failed(String),
 }
@@ -1267,6 +1269,7 @@ pub enum Intent {
         text: String,
     },
     ClearFilters,
+    SearchWholeProject,
     TogglePill {
         pill: Pill,
     },

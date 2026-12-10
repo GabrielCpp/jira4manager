@@ -56,6 +56,7 @@ pub const NO_MATCH: &str = "No issue matches these filters.";
 pub const NO_MATCH_YET: &str = "No loaded issue matches these filters yet.";
 pub const NO_MATCH_INCOMPLETE: &str = "No loaded issue matches these filters.";
 pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
+pub const SEARCH_WHOLE_PROJECT: &str = "Search the whole project";
 pub const NEW_ISSUE: &str = "New issue";
 pub const NEW_EPIC: &str = "New epic";
 pub const NEW_CHILD_ISSUE: &str = "New child issue";

@@ -177,7 +177,7 @@ fn grouped_later_pages_merge_into_the_groups_with_a_loading_line(cx: &mut TestAp
     let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(100);
-    assert_eq!(ui.label("issues-count"), copy::about_issues(250));
+    assert_eq!(ui.label("issues-count-text"), copy::COUNTING);
     ui.scroll_to_end();
     assert_eq!(ui.label("progress-loading"), copy::LOADING_MORE_ISSUES);
     second.release();

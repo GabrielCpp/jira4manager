@@ -27,6 +27,7 @@ pub enum FocusTarget {
     Highlighted(Pill),
     BoardLine,
     BoardFocused,
+    FilterText,
 }
 
 pub type Pending = Rc<Cell<Option<FocusTarget>>>;
@@ -135,7 +136,10 @@ pub fn drawn(target: FocusTarget, pills: &[PillView]) -> bool {
         FocusTarget::Search(pill) | FocusTarget::Highlighted(pill) => pills
             .iter()
             .any(|view| view.pill == pill && view.list.is_some()),
-        FocusTarget::Pill(_) | FocusTarget::BoardLine | FocusTarget::BoardFocused => true,
+        FocusTarget::Pill(_)
+        | FocusTarget::BoardLine
+        | FocusTarget::BoardFocused
+        | FocusTarget::FilterText => true,
     }
 }
 
@@ -168,6 +172,7 @@ pub fn target_id(
         FocusTarget::BoardFocused => picker
             .and_then(board_picker::focused_row)
             .map_or_else(|| board_picker::PICKER_ID.to_owned(), |(id, _)| id),
+        FocusTarget::FilterText => format!("{}-filter-text", bar.prefix()),
         FocusTarget::Pill(pill) => pill_id(bar, pill),
         FocusTarget::Search(pill) => search_id(bar, pill),
         FocusTarget::Highlighted(pill) => pills

@@ -59,6 +59,10 @@ pub enum Routed {
     Unanswered(Vec<Ask>, ListQuery),
 }
 
+fn unfiltered(query: &ListQuery, scope: &[String]) -> ListQuery {
+    ListQuery::of(query.kind, &query.project, scope, None, "")
+}
+
 fn list_in(scope: &[String], query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
     let narrowed = !query.is_unfiltered(scope);
     let (mut list, asks) = PagedList::start(query, generation);
@@ -129,11 +133,16 @@ impl IssuesGroup {
         self.shown.try_again_page()
     }
 
-    pub fn try_again(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
+    pub fn try_again(&mut self, query: ListQuery, generation: u64, known_cut: bool) -> Vec<Ask> {
         let failed = matches!(self.shown.phase, Phase::FailedEmpty { .. });
         if !failed || self.filtering() {
             return Vec::new();
         }
+        let query = if self.takes_filters(known_cut) {
+            query
+        } else {
+            unfiltered(&query, &self.scope)
+        };
         self.restart(query, generation)
     }
 
@@ -189,18 +198,20 @@ impl IssuesGroup {
         self.pending.is_some()
     }
 
-    pub fn open_failed(&mut self) {
-        if !self.busy() {
-            self.put_back(copy::ISSUES_FAILED);
+    pub fn open_failed(&mut self) -> Vec<Ask> {
+        if self.busy() {
+            return Vec::new();
         }
+        self.put_back(copy::ISSUES_FAILED)
     }
 
-    fn put_back(&mut self, line: &str) {
+    fn put_back(&mut self, line: &str) -> Vec<Ask> {
         if self.shown.in_first_run() {
             self.shown.fail_halted(line);
         } else {
             self.shown.resume_halted(line);
         }
+        self.shown.count_owed().into_iter().collect()
     }
 
     fn settle(&mut self) -> Vec<Ask> {
@@ -221,7 +232,7 @@ impl IssuesGroup {
         if query == self.shown.query {
             if self.stale {
                 let scope = self.scope.clone();
-                return self.refresh(query, scope, generation);
+                return self.refresh(query, scope, generation, false);
             }
             return self.shown.settle_halted();
         }
@@ -237,10 +248,31 @@ impl IssuesGroup {
 
     #[must_use]
     pub fn on_screen(&self) -> bool {
-        self.pending.is_none()
-            && !self.paused
-            && self.shown.is_whole()
-            && self.shown.query.is_unfiltered(&self.scope)
+        self.idle_unfiltered() && (self.shown.is_whole() || self.shown.arriving())
+    }
+
+    fn idle_unfiltered(&self) -> bool {
+        self.pending.is_none() && !self.paused && self.shown.query.is_unfiltered(&self.scope)
+    }
+
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.on_screen() && self.shown.is_whole()
+    }
+
+    #[must_use]
+    pub fn fails_unfiltered(&self) -> bool {
+        self.idle_unfiltered() && matches!(self.shown.phase, Phase::FailedEmpty { .. })
+    }
+
+    #[must_use]
+    pub fn asks_jira(&self) -> bool {
+        !self.on_screen() && !self.fails_unfiltered()
+    }
+
+    #[must_use]
+    pub fn takes_filters(&self, known_cut: bool) -> bool {
+        self.asks_jira() || (known_cut && self.fails_unfiltered())
     }
 
     #[must_use]
@@ -274,8 +306,8 @@ impl IssuesGroup {
             .map_or(&self.shown.query, |pending| &pending.list.query)
     }
 
-    pub fn filter(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
-        if self.on_screen()
+    pub fn filter(&mut self, query: ListQuery, generation: u64, known_cut: bool) -> Vec<Ask> {
+        if !self.takes_filters(known_cut)
             || query == *self.current_query()
             || self.refused.as_ref() == Some(&query)
         {
@@ -361,9 +393,9 @@ impl IssuesGroup {
                     let line = line.clone();
                     self.refresh = None;
                     let first_run = self.shown.in_first_run();
-                    self.put_back(&line);
+                    let owed = self.put_back(&line);
                     if first_run {
-                        Routed::Asks(Vec::new())
+                        Routed::Asks(owed)
                     } else {
                         Routed::RefreshFailed(line)
                     }
@@ -404,13 +436,20 @@ impl IssuesGroup {
         }
     }
 
-    pub fn refresh(&mut self, query: ListQuery, scope: Vec<String>, generation: u64) -> Vec<Ask> {
+    pub fn refresh(
+        &mut self,
+        query: ListQuery,
+        scope: Vec<String>,
+        generation: u64,
+        known_cut: bool,
+    ) -> Vec<Ask> {
+        let takes = self.takes_filters(known_cut);
         self.paused = false;
         self.scope = scope;
-        let query = if self.on_screen() {
-            ListQuery::of(query.kind, &query.project, &self.scope, None, "")
-        } else {
+        let query = if takes {
             query
+        } else {
+            unfiltered(&query, &self.scope)
         };
         if self.asking(&query) || (self.pending.is_none() && self.refused.as_ref() == Some(&query))
         {
@@ -419,12 +458,12 @@ impl IssuesGroup {
         if self.shown.rows.is_empty() && !self.shown.is_whole() {
             return self.restart(query, generation);
         }
-        if self.asks_filter_for(&query) {
+        if takes && self.asks_filter_for(&query) {
             return self.ask(query, generation, Sent::Refresh);
         }
         self.pending = None;
         self.shown.halt();
-        let mut asks: Vec<Ask> = self.shown.count_stopped().into_iter().collect();
+        let mut asks: Vec<Ask> = self.shown.count_owed().into_iter().collect();
         let (list, page) = list_in(&self.scope, query, generation);
         self.refresh = Some(list);
         asks.extend(page);
@@ -614,6 +653,13 @@ impl IssuesGroups {
     #[must_use]
     pub fn get(&self, kind: GroupKind) -> Option<&IssuesGroup> {
         self.held[kind.index()].as_ref()
+    }
+
+    #[must_use]
+    pub fn known_cut(&self) -> bool {
+        [GroupKind::InProgress, GroupKind::ToDo]
+            .into_iter()
+            .any(|kind| self.get(kind).is_some_and(IssuesGroup::asks_jira))
     }
 
     pub fn get_mut(&mut self, kind: GroupKind) -> Option<&mut IssuesGroup> {
@@ -882,14 +928,29 @@ mod tests {
         group
     }
 
+    fn cut_off_of(kind: GroupKind) -> IssuesGroup {
+        let first = ListQuery::of(kind, "ACME", &scope(), None, "");
+        let (mut group, _) = IssuesGroup::start(first, scope(), 1);
+        group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
+        for n in 1..10 {
+            let next = format!("t{}", n + 1);
+            group.on_page(1, Some(&format!("t{n}")), Ok((Vec::new(), Some(next))));
+        }
+        group
+    }
+
     fn cut_off() -> IssuesGroup {
+        cut_off_of(GroupKind::ToDo)
+    }
+
+    fn arriving() -> IssuesGroup {
         let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
         group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
         group
     }
 
     fn cut_off_run() -> IssuesGroup {
-        let mut group = cut_off();
+        let mut group = arriving();
         for n in 1..10 {
             let token = format!("t{n}");
             let next = format!("t{}", n + 1);
@@ -905,7 +966,7 @@ mod tests {
     #[test]
     fn a_retired_group_ignores_every_late_answer_of_its_older_query() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.throttled(2, 20, 7);
 
         group.retire(3);
@@ -944,7 +1005,7 @@ mod tests {
 
         assert_eq!(asks, vec![Ask::Count { generation: 2 }]);
         assert!(!group.filtering());
-        assert!(matches!(&group.shown.phase, Phase::CutOff { token } if token == "t1"));
+        assert!(matches!(&group.shown.phase, Phase::CutOff { token } if token == "t10"));
         assert_eq!(group.shown.header(), Header::Counting);
         group.on_count(2, Ok(3_980));
         assert_eq!(group.shown.header(), Header::About(3_980));
@@ -970,7 +1031,7 @@ mod tests {
     #[test]
     fn a_pause_ending_on_the_shown_filters_refreshes_remembered_rows_a_pending_search_replaced() {
         let mut group = cut_off_run().left().unwrap();
-        group.refresh(query("export"), scope(), 5);
+        group.refresh(query("export"), scope(), 5, false);
         assert!(group.pending.is_some());
 
         group.retire(6);
@@ -984,7 +1045,7 @@ mod tests {
     #[test]
     fn a_pause_ending_on_the_shown_filters_asks_no_page_when_the_rows_were_read_this_visit() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         group.retire(3);
         let asks = group.end_pause(query(""), 4);
@@ -997,7 +1058,7 @@ mod tests {
     #[test]
     fn a_landed_refresh_ends_the_debt_of_remembered_rows() {
         let mut group = cut_off_run().left().unwrap();
-        group.refresh(query(""), scope(), 5);
+        group.refresh(query(""), scope(), 5, false);
         group.on_page(5, None, Ok((rows(0, 40), None)));
 
         group.retire(6);
@@ -1010,7 +1071,7 @@ mod tests {
     fn load_more_and_try_again_ask_nothing_while_a_refresh_runs() {
         let mut group = cut_off_run();
         assert!(matches!(group.shown.phase, Phase::CutOff { .. }));
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
 
         assert_eq!(group.load_more(), Vec::<Ask>::new());
         assert_eq!(group.try_again_page(), Vec::<Ask>::new());
@@ -1029,9 +1090,9 @@ mod tests {
     #[test]
     fn a_refresh_for_other_filters_drops_the_pending_search_and_asks_the_new_query() {
         let mut group = cut_off_run();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
-        let asks = group.refresh(query(""), scope(), 3);
+        let asks = group.refresh(query(""), scope(), 3, false);
 
         assert!(!group.filtering());
         assert_eq!(page_asked(&asks), Some(3));
@@ -1045,13 +1106,101 @@ mod tests {
     #[test]
     fn a_refresh_for_the_pending_query_keeps_waiting_on_it() {
         let mut group = cut_off_run();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
-        let asks = group.refresh(query("export"), scope(), 3);
+        let asks = group.refresh(query("export"), scope(), 3, false);
 
         assert_eq!(asks, Vec::<Ask>::new());
         assert!(group.filtering());
         assert!(group.refresh.is_none());
+    }
+
+    #[test]
+    fn an_arriving_group_filters_on_screen_and_lets_its_run_go_on() {
+        let mut group = arriving();
+
+        filter_on_screen(&mut group);
+
+        assert!(!group.whole());
+        assert!(!group.asks_jira());
+        assert!(matches!(group.shown.phase, Phase::Running { .. }));
+    }
+
+    #[test]
+    fn a_cut_off_group_asks_jira_and_a_whole_one_does_not() {
+        assert!(cut_off().asks_jira());
+        assert!(!cut_off().on_screen());
+        assert!(whole(30).whole());
+        assert!(!whole(30).asks_jira());
+    }
+
+    fn failed_first_page() -> IssuesGroup {
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        first_page_fails(&mut group, 1);
+        group
+    }
+
+    #[test]
+    fn a_group_whose_first_page_failed_takes_the_filters_only_beside_a_cut_off_group() {
+        let mut group = failed_first_page();
+
+        assert!(group.fails_unfiltered());
+        assert!(!group.asks_jira());
+        assert_eq!(group.filter(query("export"), 2, false), Vec::<Ask>::new());
+        assert_eq!(page_asked(&group.filter(query("export"), 2, true)), Some(2));
+    }
+
+    #[test]
+    fn try_again_after_a_failed_first_page_reads_without_the_filters_in_a_view_not_known_cut() {
+        let mut group = failed_first_page();
+
+        let asks = group.try_again(query("export"), 3, false);
+
+        assert_eq!(page_asked(&asks), Some(3));
+        assert_eq!(group.shown.query, query(""));
+    }
+
+    #[test]
+    fn a_refresh_of_a_failed_first_page_reads_with_the_filters_only_beside_a_cut_off_group() {
+        for (known_cut, read) in [(false, query("")), (true, query("export"))] {
+            let mut group = failed_first_page();
+
+            group.refresh(query("export"), scope(), 3, known_cut);
+
+            assert_eq!(group.shown.query, read, "{known_cut}");
+        }
+    }
+
+    #[test]
+    fn the_view_is_known_cut_by_an_open_group_alone() {
+        let mut groups = to_do_whole();
+        groups.set(GroupKind::Done, Some(cut_off_of(GroupKind::Done)));
+        assert!(!groups.known_cut());
+
+        groups.set(
+            GroupKind::InProgress,
+            Some(cut_off_of(GroupKind::InProgress)),
+        );
+
+        assert!(groups.known_cut());
+    }
+
+    #[test]
+    fn a_refresh_of_an_arriving_group_asks_nothing_and_lets_the_run_go_on() {
+        let mut group = arriving();
+
+        assert_eq!(
+            group.refresh(query("export"), scope(), 2, false),
+            Vec::<Ask>::new()
+        );
+        assert!(group.refresh.is_none());
+    }
+
+    fn filter_on_screen(group: &mut IssuesGroup) {
+        let asks = group.filter(query("export"), 2, false);
+
+        assert_eq!(asks, Vec::<Ask>::new());
+        assert!(group.on_screen());
     }
 
     fn page_asked(asks: &[Ask]) -> Option<u64> {
@@ -1068,10 +1217,8 @@ mod tests {
     fn a_whole_unfiltered_group_filters_on_screen_and_asks_nothing() {
         let mut group = whole(30);
 
-        let asks = group.filter(query("export"), 2);
+        filter_on_screen(&mut group);
 
-        assert_eq!(asks, Vec::<Ask>::new());
-        assert!(group.on_screen());
         assert!(!group.filtering());
     }
 
@@ -1079,7 +1226,7 @@ mod tests {
     fn a_group_that_is_not_whole_asks_page_one_of_the_new_query() {
         let mut group = cut_off();
 
-        let asks = group.filter(query("export"), 2);
+        let asks = group.filter(query("export"), 2, false);
 
         assert_eq!(page_asked(&asks), Some(2));
         assert!(group.filtering());
@@ -1089,9 +1236,9 @@ mod tests {
     #[test]
     fn the_same_query_asked_twice_sends_one_search() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
-        let asks = group.filter(query("export"), 3);
+        let asks = group.filter(query("export"), 3, false);
 
         assert_eq!(asks, Vec::<Ask>::new());
     }
@@ -1099,7 +1246,7 @@ mod tests {
     #[test]
     fn the_filter_answer_replaces_the_rows_and_clears_the_dimming() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         group.on_page(2, None, Ok((rows(500, 503), None)));
 
@@ -1111,7 +1258,7 @@ mod tests {
     #[test]
     fn a_filter_answer_with_a_token_keeps_the_spell_until_its_count_lands() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         group.on_page(2, None, Ok((rows(500, 600), Some("t9".to_owned()))));
 
@@ -1124,10 +1271,10 @@ mod tests {
     #[test]
     fn a_whole_filter_answer_and_a_failed_count_end_the_spell_at_once() {
         let mut whole = cut_off();
-        whole.filter(query("export"), 2);
+        whole.filter(query("export"), 2, false);
         whole.on_page(2, None, Ok((rows(500, 503), None)));
         let mut failed = cut_off();
-        failed.filter(query("export"), 2);
+        failed.filter(query("export"), 2, false);
         failed.on_page(2, None, Ok((rows(500, 600), Some("t9".to_owned()))));
 
         failed.on_count(2, Err(JiraError::status(500, Vec::new())));
@@ -1151,9 +1298,9 @@ mod tests {
 
     fn counting_filter_answer() -> IssuesGroup {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         run_to_the_cut_off(&mut group, 2);
-        group.refresh(query("export"), scope(), 3);
+        group.refresh(query("export"), scope(), 3, false);
         assert!(group.refresh.is_some());
         group
     }
@@ -1211,10 +1358,10 @@ mod tests {
     #[test]
     fn a_reverted_edit_during_load_more_asks_the_stopped_count_again() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         run_to_the_cut_off(&mut group, 2);
         assert_ne!(group.load_more(), Vec::new());
-        group.refresh(query("export"), scope(), 3);
+        group.refresh(query("export"), scope(), 3, false);
         group.retire(4);
 
         let asks = group.end_pause(query("export"), 5);
@@ -1229,7 +1376,7 @@ mod tests {
     fn a_refresh_during_a_pause_asks_the_count_the_pause_stopped() {
         for first_run_over in [false, true] {
             let mut group = cut_off();
-            group.filter(query("export"), 2);
+            group.filter(query("export"), 2, false);
             if first_run_over {
                 run_to_the_cut_off(&mut group, 2);
             } else {
@@ -1237,7 +1384,7 @@ mod tests {
             }
             group.retire(4);
 
-            let asks = group.refresh(query("export"), scope(), 5);
+            let asks = group.refresh(query("export"), scope(), 5, false);
             group.on_page(5, None, Err(JiraError::Unreachable));
 
             assert!(
@@ -1253,7 +1400,7 @@ mod tests {
     #[test]
     fn a_refresh_answer_never_opens_the_spell() {
         let mut group = cut_off();
-        group.refresh(query(""), scope(), 3);
+        group.refresh(query(""), scope(), 3, false);
 
         group.on_page(3, None, Ok((rows(0, 100), Some("t1".to_owned()))));
 
@@ -1263,8 +1410,8 @@ mod tests {
     #[test]
     fn an_older_filter_answer_landing_last_changes_nothing() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
-        group.filter(query("export timeout"), 3);
+        group.filter(query("export"), 2, false);
+        group.filter(query("export timeout"), 3, false);
         group.on_page(3, None, Ok((rows(500, 501), None)));
 
         group.on_page(2, None, Ok((rows(600, 640), None)));
@@ -1276,7 +1423,7 @@ mod tests {
     #[test]
     fn a_failed_filter_search_puts_back_the_cut_off_rows() {
         let mut group = cut_off_run();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         let routed = first_page_fails(&mut group, 2);
 
@@ -1292,16 +1439,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_filter_search_during_the_first_run_offers_load_more_at_the_kept_token() {
+    fn a_failed_filter_search_over_a_cut_off_group_offers_load_more_at_the_kept_token() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         let routed = first_page_fails(&mut group, 2);
 
         assert_eq!(routed, unanswered());
         assert!(!group.filtering());
         assert_eq!(group.shown.rows.len(), 100);
-        assert_kept_first_run(&group);
+        assert_kept_cut_off(&group);
     }
 
     fn first_page_fails(group: &mut IssuesGroup, generation: u64) -> Routed {
@@ -1323,7 +1470,7 @@ mod tests {
     #[test]
     fn a_refused_filter_search_routes_jiras_first_message_and_keeps_the_rows() {
         let mut group = cut_off();
-        group.filter(query("export \"timeout"), 2);
+        group.filter(query("export \"timeout"), 2, false);
 
         let routed = answers(
             &mut group,
@@ -1348,7 +1495,7 @@ mod tests {
             JiraError::status(401, Vec::new()),
         ] {
             let mut group = cut_off();
-            group.filter(query("export"), 2);
+            group.filter(query("export"), 2, false);
 
             let routed = answers(&mut group, 2, error.clone());
 
@@ -1369,7 +1516,7 @@ mod tests {
             (false, copy::SEARCH_NOT_ANSWERED),
         ] {
             let mut group = cut_off();
-            group.filter(query("export"), 2);
+            group.filter(query("export"), 2, false);
 
             let routed = group.on_tried_page(2, None, Err(JiraError::rate_limited(Some(1))), spent);
 
@@ -1385,26 +1532,26 @@ mod tests {
     #[test]
     fn a_429_of_a_refresh_search_raises_no_line_and_leaves_no_guard() {
         let mut group = cut_off();
-        group.refresh(query("export"), scope(), 2);
+        group.refresh(query("export"), scope(), 2, false);
         group.pending.as_mut().unwrap().sent = Sent::Refresh;
 
         let routed = group.on_tried_page(2, None, Err(JiraError::rate_limited(Some(1))), true);
 
         assert_eq!(routed, Routed::Asks(Vec::new()));
-        let asks = group.refresh(query("export"), scope(), 3);
+        let asks = group.refresh(query("export"), scope(), 3, false);
         assert_eq!(asks.len(), 1);
     }
 
     #[test]
     fn a_filter_search_survives_a_visit_away_and_a_refresh_search_does_not() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         assert!(group.waits_on_filter());
         let kept = group.left_view().unwrap();
         assert!(kept.pending.is_some());
 
         let mut group = cut_off();
-        group.refresh(query("export"), scope(), 2);
+        group.refresh(query("export"), scope(), 2, false);
         group.pending.as_mut().unwrap().sent = Sent::Refresh;
         assert!(group.left_view().unwrap().pending.is_none());
     }
@@ -1413,12 +1560,11 @@ mod tests {
     fn a_refused_search_of_another_group_keeps_its_re_ask() {
         let progress =
             |text: &str| ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, text);
-        let (mut group, _) = IssuesGroup::start(progress(""), scope(), 1);
-        group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
-        group.filter(progress("export \"timeout"), 2);
+        let mut group = cut_off_of(GroupKind::InProgress);
+        group.filter(progress("export \"timeout"), 2, false);
         answers(&mut group, 2, JiraError::status(400, vec!["no".to_owned()]));
 
-        let asks = group.filter(progress("export \"timeout"), 3);
+        let asks = group.filter(progress("export \"timeout"), 3, false);
 
         assert_eq!(page_asked(&asks), Some(3));
     }
@@ -1426,12 +1572,15 @@ mod tests {
     #[test]
     fn a_refused_to_do_search_blocks_its_own_re_ask_of_the_same_query() {
         let mut group = cut_off();
-        group.filter(query("export \"timeout"), 2);
+        group.filter(query("export \"timeout"), 2, false);
         answers(&mut group, 2, JiraError::status(400, vec!["no".to_owned()]));
 
-        assert_eq!(group.filter(query("export \"timeout"), 3), Vec::new());
         assert_eq!(
-            page_asked(&group.filter(query("export timeout"), 3)),
+            group.filter(query("export \"timeout"), 3, false),
+            Vec::new()
+        );
+        assert_eq!(
+            page_asked(&group.filter(query("export timeout"), 3, false)),
             Some(3)
         );
     }
@@ -1439,10 +1588,10 @@ mod tests {
     #[test]
     fn a_refused_refresh_search_raises_no_refusal() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.on_page(2, None, Ok((rows(0, 3), None)));
 
-        let asks = group.refresh(query("gateway"), scope(), 3);
+        let asks = group.refresh(query("gateway"), scope(), 3, false);
         assert_eq!(page_asked(&asks), Some(3));
         let routed = answers(&mut group, 3, JiraError::status(400, vec!["no".to_owned()]));
 
@@ -1452,8 +1601,8 @@ mod tests {
     #[test]
     fn a_refusal_of_a_retired_filter_changes_nothing() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
-        group.filter(query("export timeout"), 3);
+        group.filter(query("export"), 2, false);
+        group.filter(query("export timeout"), 3, false);
 
         let late = answers(
             &mut group,
@@ -1469,7 +1618,7 @@ mod tests {
     #[test]
     fn try_again_asks_the_current_filters_once_and_waits_for_its_answer() {
         let mut group = cut_off();
-        group.filter(query("export \"timeout"), 2);
+        group.filter(query("export \"timeout"), 2, false);
         answers(&mut group, 2, JiraError::status(400, Vec::new()));
         assert!(group.retry_ready());
 
@@ -1497,10 +1646,10 @@ mod tests {
         );
     }
 
-    fn assert_kept_first_run(group: &IssuesGroup) {
+    fn assert_kept_cut_off(group: &IssuesGroup) {
         assert!(matches!(
             &group.shown.phase,
-            Phase::CutOff { token } if token == "t1"
+            Phase::CutOff { token } if token == "t10"
         ));
         assert_eq!(group.shown.header(), Header::Counting);
     }
@@ -1508,8 +1657,8 @@ mod tests {
     #[test]
     fn a_kept_list_with_its_count_out_keeps_counting_and_try_again_sends_no_second_count() {
         let mut group = left_during_the_first_run();
-        assert_eq!(group.shown.count, CountState::Counting);
-        group.open_failed();
+        assert_eq!(group.shown.count, CountState::None);
+        assert_eq!(group.open_failed(), vec![Ask::Count { generation: 1 }]);
         assert_eq!(group.shown.header(), Header::Counting);
 
         let asks = group.try_again_page();
@@ -1527,8 +1676,8 @@ mod tests {
     #[test]
     fn try_again_after_a_count_jira_failed_counts_again() {
         let mut group = left_during_the_first_run();
-        group.on_count(1, Err(JiraError::status(500, Vec::new())));
         group.open_failed();
+        group.on_count(1, Err(JiraError::status(500, Vec::new())));
         assert_eq!(group.shown.header(), Header::Unavailable);
 
         let asks = group.try_again_page();
@@ -1555,21 +1704,25 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_first_run_of_another_query_asks_a_filter_search() {
+    fn a_kept_first_run_is_read_again_without_the_filters() {
         let mut group = left_during_the_first_run();
 
-        assert!(group.asks_filter_for(&query("export")));
-        let asks = group.refresh(query("export"), scope(), 2);
+        assert!(!group.asks_filter_for(&query("export")));
+        let asks = group.refresh(query("export"), scope(), 2, false);
 
         assert_eq!(page_asked(&asks), Some(2));
-        assert!(group.filtering());
-        assert!(!group.asks_filter_for(&query("")));
+        assert!(!group.filtering());
+        assert!(group.on_screen());
+        assert_eq!(
+            group.refresh.as_ref().map(|list| &list.query),
+            Some(&query(""))
+        );
     }
 
     #[test]
     fn the_throttle_label_stays_the_first_text_while_the_seconds_restart() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         assert!(group.throttled(2, 20, 7));
 
         group.throttled(2, 12, 8);
@@ -1583,7 +1736,7 @@ mod tests {
     #[test]
     fn a_tick_of_the_wait_counts_down_and_an_older_tick_is_ignored() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.throttled(2, 2, 7);
 
         assert_eq!(group.tick(6), None);
@@ -1603,7 +1756,7 @@ mod tests {
     #[test]
     fn stop_drops_the_throttled_search_and_keeps_what_was_shown() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.throttled(2, 20, 7);
 
         let asks = group.stop();
@@ -1612,13 +1765,13 @@ mod tests {
         assert!(!group.filtering());
         assert_eq!(group.throttle(), None);
         assert_eq!(group.shown.rows.len(), 100);
-        assert_kept_first_run(&group);
+        assert_kept_cut_off(&group);
     }
 
     #[test]
     fn stop_ends_a_pending_search_that_is_not_throttled_too() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         assert!(group.stop().is_some());
         assert!(!group.filtering());
@@ -1743,7 +1896,7 @@ mod tests {
     #[test]
     fn a_jira_answer_takes_only_a_row_that_matches_its_text() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.on_page(2, None, Ok((Vec::new(), None)));
 
         let mut row = priority_row("ACME-NEW", "1");
@@ -2245,7 +2398,7 @@ mod tests {
         let typed = |text| ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, text);
         let (mut progress, _) = IssuesGroup::start(typed("zzz"), scope(), 1);
         progress.on_page(1, None, Ok((Vec::new(), None)));
-        progress.filter(typed(""), 2);
+        progress.filter(typed(""), 2, false);
         groups.set(GroupKind::InProgress, Some(progress));
         let started = in_progress("In Progress");
         groups.move_row("ACME-30", &started, Category::InProgress, None);
@@ -2287,7 +2440,7 @@ mod tests {
         let mut groups = to_do_whole();
         let query = ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, "");
         let mut progress = of_kind(GroupKind::InProgress, Vec::new());
-        progress.refresh(query, scope(), 2);
+        progress.refresh(query, scope(), 2, false);
         let mut listed = priority_row("ACME-30", "3");
         listed.fields.status = in_progress("In Progress");
         progress.on_page(2, None, Ok((vec![listed], Some("t1".to_owned()))));
@@ -2380,10 +2533,8 @@ mod tests {
     fn the_throttle_reads_the_first_label_and_the_latest_seconds() {
         let mut groups = IssuesGroups::default();
         for kind in [GroupKind::InProgress, GroupKind::ToDo] {
-            let query = ListQuery::of(kind, "ACME", &scope(), None, "");
-            let (mut group, _) = IssuesGroup::start(query, scope(), 1);
-            group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
-            group.filter(ListQuery::of(kind, "ACME", &scope(), None, "x"), 2);
+            let mut group = cut_off_of(kind);
+            group.filter(ListQuery::of(kind, "ACME", &scope(), None, "x"), 2, false);
             groups.set(kind, Some(group));
         }
         groups
@@ -2405,7 +2556,7 @@ mod tests {
     fn stop_during_a_load_more_run_keeps_its_pages_and_offers_load_more() {
         let mut group = cut_off_run();
         group.load_more();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.throttled(2, 20, 7);
 
         let asks = group.stop();
@@ -2425,15 +2576,16 @@ mod tests {
     }
 
     #[test]
-    fn stop_over_a_kept_first_run_offers_load_more_and_waits_on_its_count() {
-        let mut group = left_during_the_first_run();
-        group.refresh(query("export"), scope(), 2);
+    fn stop_over_a_kept_cut_off_list_offers_load_more_and_waits_on_its_count() {
+        let mut group = cut_off_run().left().unwrap();
+        group.refresh(query("export"), scope(), 2, false);
         group.throttled(2, 20, 7);
 
         let asks = group.stop().unwrap_or_default();
 
         assert_eq!(asks, Vec::new());
-        assert_kept_first_run(&group);
+        assert_kept_cut_off(&group);
+        assert_eq!(group.shown.header(), Header::Counting);
         group.on_count(1, Ok(3_980));
         assert_eq!(group.shown.header(), Header::About(3_980));
     }
@@ -2441,7 +2593,7 @@ mod tests {
     #[test]
     fn a_count_left_out_on_leave_that_answers_during_the_reload_survives_a_failed_reload() {
         let mut group = cut_off_run().left().unwrap();
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
 
         group.on_count(1, Ok(3_980));
         first_page_fails(&mut group, 2);
@@ -2452,7 +2604,7 @@ mod tests {
     #[test]
     fn a_count_left_out_on_leave_reads_counting_after_a_failed_reload_until_it_answers() {
         let mut group = cut_off_run().left().unwrap();
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
         first_page_fails(&mut group, 2);
         assert_eq!(group.shown.header(), Header::Counting);
         assert!(!group.load_more().contains(&Ask::Count { generation: 1 }));
@@ -2466,7 +2618,7 @@ mod tests {
     fn a_failed_filter_search_over_a_kept_cut_off_list_keeps_waiting_on_its_count() {
         let mut group = cut_off_run().left().unwrap();
         assert_eq!(group.shown.header(), Header::Counting);
-        group.refresh(query("export"), scope(), 2);
+        group.refresh(query("export"), scope(), 2, false);
 
         let routed = first_page_fails(&mut group, 2);
 
@@ -2478,7 +2630,7 @@ mod tests {
     #[test]
     fn a_refresh_swaps_in_at_the_end_of_its_run() {
         let mut group = whole(3);
-        group.refresh(group.shown.query.clone(), group.scope.clone(), 2);
+        group.refresh(group.shown.query.clone(), group.scope.clone(), 2, false);
 
         group.on_page(2, None, Ok((rows(10, 15), None)));
 
@@ -2489,7 +2641,7 @@ mod tests {
     #[test]
     fn a_failed_refresh_keeps_the_rows_and_reports_its_line() {
         let mut group = whole(3);
-        group.refresh(group.shown.query.clone(), group.scope.clone(), 2);
+        group.refresh(group.shown.query.clone(), group.scope.clone(), 2, false);
 
         let routed = first_page_fails(&mut group, 2);
 
@@ -2501,7 +2653,7 @@ mod tests {
     #[test]
     fn load_more_waits_while_a_filter_is_pending() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
 
         assert_eq!(group.load_more(), Vec::<Ask>::new());
     }
@@ -2511,7 +2663,7 @@ mod tests {
         let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
 
-        let asks = group.try_again(query(""), 4);
+        let asks = group.try_again(query(""), 4, false);
 
         assert_eq!(page_asked(&asks), Some(4));
         assert!(matches!(group.shown.phase, Phase::Running { .. }));
@@ -2521,10 +2673,10 @@ mod tests {
     fn try_again_after_a_failed_search_restarts_on_the_given_filters_not_the_shown_ones() {
         let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, true);
         group.on_page(2, None, Err(JiraError::status(500, Vec::new())));
 
-        let asks = group.try_again(query("export"), 5);
+        let asks = group.try_again(query("export"), 5, true);
 
         assert_eq!(page_asked(&asks), Some(5));
         assert_eq!(group.shown.query, query("export"));
@@ -2533,9 +2685,9 @@ mod tests {
     #[test]
     fn a_refresh_a_filter_search_dropped_is_owed_again_when_that_search_fails() {
         let mut group = cut_off_run();
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
         assert!(group.refresh.is_some());
-        group.filter(query("export"), 3);
+        group.filter(query("export"), 3, false);
         group.on_page(3, None, Err(JiraError::status(500, Vec::new())));
         assert!(!group.filtering());
 
@@ -2548,10 +2700,10 @@ mod tests {
 
     #[test]
     fn a_refresh_dropping_a_pending_search_over_no_rows_runs_as_the_shown_list() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
-        group.filter(query("export"), 2);
+        let (mut group, _) = IssuesGroup::start(query("gateway"), scope(), 1);
+        group.filter(query("export"), 2, false);
 
-        let asks = group.refresh(query(""), scope(), 3);
+        let asks = group.refresh(query(""), scope(), 3, false);
 
         assert_eq!(page_asked(&asks), Some(3));
         assert!(!group.filtering());
@@ -2568,10 +2720,10 @@ mod tests {
     #[test]
     fn a_refresh_for_other_filters_than_the_shown_answer_is_a_filter_search() {
         let mut group = cut_off();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.on_page(2, None, Ok((rows(500, 503), None)));
 
-        let asks = group.refresh(query(""), scope(), 3);
+        let asks = group.refresh(query(""), scope(), 3, false);
 
         assert_eq!(page_asked(&asks), Some(3));
         assert!(group.filtering());
@@ -2588,7 +2740,7 @@ mod tests {
     fn leaving_drops_the_pending_search_and_puts_the_cut_off_rows_back() {
         let mut group = cut_off_run();
         group.load_more();
-        group.filter(query("export"), 2);
+        group.filter(query("export"), 2, false);
         group.throttled(2, 20, 7);
 
         let group = group.left().unwrap();
@@ -2603,7 +2755,7 @@ mod tests {
     #[test]
     fn leaving_drops_a_refresh_and_keeps_the_whole_rows() {
         let mut group = whole(3);
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
 
         let group = group.left().unwrap();
 
@@ -2637,7 +2789,7 @@ mod tests {
     fn a_new_first_run_runs_beside_the_kept_rows_and_swaps_in_when_it_lands() {
         let mut group = left_during_the_first_run();
 
-        let asks = group.refresh(query(""), scope(), 2);
+        let asks = group.refresh(query(""), scope(), 2, false);
 
         assert_eq!(page_asked(&asks), Some(2));
         assert_eq!(group.shown.rows.len(), 100);
@@ -2647,12 +2799,12 @@ mod tests {
     #[test]
     fn a_new_first_run_failing_a_later_page_keeps_the_rows_with_try_again() {
         let mut group = left_during_the_first_run();
-        group.refresh(query(""), scope(), 2);
+        group.refresh(query(""), scope(), 2, false);
         group.on_page(2, None, Ok((rows(0, 100), Some("n1".to_owned()))));
 
         let routed = group.on_page(2, Some("n1"), Err(JiraError::status(500, Vec::new())));
 
-        assert_eq!(routed, Routed::Asks(Vec::new()));
+        assert_eq!(routed, Routed::Asks(vec![Ask::Count { generation: 1 }]));
         assert!(group.refresh.is_none());
         assert_eq!(group.shown.rows.len(), 100);
         assert!(matches!(
@@ -2667,7 +2819,7 @@ mod tests {
     fn a_refresh_of_a_whole_unfiltered_group_under_a_text_filter_stays_unfiltered() {
         let mut group = whole(30);
 
-        let asks = group.refresh(query("export"), scope(), 2);
+        let asks = group.refresh(query("export"), scope(), 2, false);
 
         assert_eq!(page_asked(&asks), Some(2));
         assert!(!group.filtering());

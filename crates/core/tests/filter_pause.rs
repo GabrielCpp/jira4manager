@@ -11,13 +11,12 @@ use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use j4m_core::{Intent, PAUSE, copy};
 use jira_api::fake::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
 use support::large::{
-    LARGE, cut_off_at, cut_off_large, first_load_held_at_page_three, large, large_queued, limited,
-    load_more, more, searches_for, summaries, throttle, throttled_as, to_do_jql, to_do_searches,
-    todo_rows, view_count,
+    LARGE, cut_off_at, cut_off_large, large, large_queued, limited, load_more, more, searches_for,
+    shaped, summaries, throttle, throttled_as, to_do_jql, to_do_searches, todo_rows, view_count,
 };
 use support::{
-    captured_log, choose_type, group_views, pick_value, requests_to, select_project, signed_in_to,
-    todo_group, toolbar_view, type_id, type_text,
+    captured_log, choose_type, group_of, group_views, pick_value, requests_to, select_project,
+    signed_in_to, todo_group, toolbar_view, type_id, type_text,
 };
 
 const STEP: Duration = Duration::from_millis(50);
@@ -601,22 +600,23 @@ fn a_stopped_press_offers_load_more_again_when_the_pause_ends_on_the_shown_filte
 }
 
 #[test]
-fn a_first_run_stopped_by_a_change_keeps_its_pages_when_the_pause_ends_on_the_shown_filters() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
-    let third = first_load_held_at_page_three(&fake, &harness);
-    harness.settle();
+fn a_load_more_stopped_by_a_change_keeps_its_pages_when_the_pause_ends_on_the_shown_filters() {
+    let (fake, harness) = cut_off_large();
+    let thirteenth = fake.hold_todo_page(LARGE, 13);
+    load_more(&harness);
+    harness.settle_until(|_| todo_rows(&harness) == 1_200 && to_do_searches(&fake).len() == 13);
 
     typed(&harness, "x");
     typed(&harness, "");
     wait(&harness, PAUSE);
-    third.release();
+    thirteenth.release();
     harness.settle();
 
     let searches = to_do_searches(&fake);
-    assert_eq!(searches.len(), 3);
-    assert_eq!(searches[2].ending, Ending::Cancelled);
-    assert_eq!(todo_rows(&harness), 200);
-    assert_eq!(todo_group(&harness).foot, Some(cut_off_at(200)));
+    assert_eq!(searches.len(), 13);
+    assert_eq!(searches[12].ending, Ending::Cancelled);
+    assert_eq!(todo_rows(&harness), 1_200);
+    assert_eq!(todo_group(&harness).foot, Some(cut_off_at(1_200)));
 }
 
 #[test]
@@ -823,10 +823,20 @@ fn retry_to_do(harness: &CoreHarness) {
 
 #[test]
 fn try_again_inside_a_pause_sends_nothing_and_only_the_new_filters_are_asked_after_it() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let shape = scenarios::LargeShape {
+        progress: 1_001,
+        ..scenarios::LargeShape::new(1_100, 1_100)
+    };
+    let (fake, harness) = shaped(LARGE, shape);
     fake.list_fault(first_page_fails());
     select_project(&harness, LARGE);
-    harness.settle_until(|_| matches!(todo_group(&harness).foot, Some(GroupFoot::Failed { .. })));
+    harness.settle_until(|_| {
+        matches!(todo_group(&harness).foot, Some(GroupFoot::Failed { .. }))
+            && matches!(
+                group_of(&harness, j4m_core::snapshot::GroupKind::InProgress).foot,
+                Some(GroupFoot::More { .. })
+            )
+    });
     fake.clear_list_faults();
     let jql = text_jql(&harness, "export");
     let sent = first_pages(&fake).len();

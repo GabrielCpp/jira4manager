@@ -124,11 +124,25 @@ fn progress_rows(keys: &[&str]) -> Vec<IssueRow> {
 }
 
 fn cut_off() -> AppModel {
-    opened_with(
-        progress_rows(&["A-1"]),
+    let mut model = model();
+    let cmds = opened_cmds(&mut model);
+    let progress_at = asked(&cmds, GroupKind::InProgress).unwrap();
+    land(&mut model, &progress_at, progress_rows(&["A-1"]), None);
+    end_with_a_token(
+        &mut model,
+        asked_page(&cmds),
         vec![labelled("A-10", "ui"), labelled("A-11", "api")],
-        Some("t1"),
-    )
+    );
+    model
+}
+
+fn end_with_a_token(model: &mut AppModel, first: ListAsk, mut rows: Vec<IssueRow>) {
+    let mut at = first;
+    for _ in 0..9 {
+        let next = land(model, &at, std::mem::take(&mut rows), Some("t1"));
+        at = asked_page(&next);
+    }
+    land(model, &at, Vec::new(), Some("t1"));
 }
 
 fn whole() -> AppModel {
@@ -678,6 +692,7 @@ fn a_failed_first_page_shows_its_failure_in_that_group_alone() {
     assert_eq!(progress.head.count_text, copy::COUNT_UNAVAILABLE);
     assert_eq!(to_do_keys(&model), ["A-10"]);
     assert_eq!(super::banner(&model), None);
+    assert_eq!(view_count(&model), copy::exact_issues(1));
 
     let again = send(
         &mut model,
@@ -697,12 +712,7 @@ fn failed_in_progress() -> AppModel {
         &asked(&cmds, GroupKind::InProgress).unwrap(),
         Err(JiraError::status(500, Vec::new())),
     );
-    land(
-        &mut model,
-        &asked_page(&cmds),
-        vec![row("A-10", "To Do")],
-        None,
-    );
+    end_with_a_token(&mut model, asked_page(&cmds), vec![row("A-10", "To Do")]);
     model
 }
 
@@ -833,7 +843,7 @@ fn a_refresh_that_lands_cut_off_inside_a_pause_leaves_a_group_loading_under_the_
         .get_mut("A")
         .and_then(|memory| memory.groups.get_mut(GroupKind::InProgress))
         .unwrap()
-        .filter(query, generation);
+        .filter(query, generation, false);
 
     let landed = run_to_cut_off(&mut model, to_do_refresh, "A-3");
 
@@ -1539,4 +1549,42 @@ fn no_match_over_every_whole_jira_answer_reads_the_no_match_line() {
         crate::snapshot::IssuesState::NoMatch { line, .. } => assert_eq!(line, copy::NO_MATCH),
         other => panic!("expected no match, got {other:?}"),
     }
+}
+
+#[test]
+fn a_count_still_out_is_stopped_when_the_filter_answer_replaces_the_rows() {
+    let mut model = model();
+    let cmds = opened_cmds(&mut model);
+    let progress = asked(&cmds, GroupKind::InProgress).unwrap();
+    land(&mut model, &progress, vec![], None);
+    typed(&mut model, "export");
+    let mut at = asked_page(&cmds);
+    let mut last = Vec::new();
+    for _ in 0..10 {
+        last = land(&mut model, &at, vec![], Some("t1"));
+        at = asked(&last, GroupKind::ToDo).unwrap_or(at);
+    }
+    assert!(counted(&last, GroupKind::ToDo).is_some());
+    assert_eq!(at.text.as_deref(), Some("export"));
+
+    let answered = land(&mut model, &at, vec![row("A-10", "To Do")], None);
+
+    assert!(matches!(
+        answered.first(),
+        Some(Cmd::StopList {
+            list: ListId::Issues(GroupKind::ToDo),
+            counts: true,
+        })
+    ));
+}
+
+#[test]
+fn show_done_beside_a_cut_off_group_opens_with_the_filters() {
+    let mut model = cut_off();
+    typed(&mut model, "export");
+
+    let cmds = model.update(Msg::Intent(Intent::ToggleShowDone));
+
+    let done = asked(&cmds, GroupKind::Done).unwrap();
+    assert_eq!(done.text.as_deref(), Some("export"));
 }

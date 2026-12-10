@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use super::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, World,
-    field_id, generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, SAM_ID,
+    World, field_id, generated_project, plain_document,
 };
 use super::{
     BacklogFault, BoardDef, Call, FakeGroup, FakeJira, ListFault, ScreenKind, descriptions,
@@ -21,7 +21,7 @@ backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-c
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
-large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, \
+large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-count-fail=<project>, <group>-limited=<project>:<seconds>, \
 <group>-text-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, where <group> is todo, progress or done";
 
@@ -180,6 +180,32 @@ pub fn large_picks(fake: &FakeJira, key: &str) {
                 2 => vec!["urgent".to_owned()],
                 _ => Vec::new(),
             };
+        }
+    });
+}
+
+const WHOLE_OPEN: usize = 300;
+const WHOLE_TOTAL: usize = 330;
+const WHOLE_PROGRESS: usize = 40;
+
+pub fn whole_project(fake: &FakeJira, key: &str) {
+    let mut shape = LargeShape::new(WHOLE_OPEN, WHOLE_TOTAL);
+    shape.progress = WHOLE_PROGRESS;
+    large_project(fake, key, shape);
+    large_picks(fake, key);
+    fake.with_world(|world| {
+        let mut wanted = [3_usize, 9, 4];
+        for issue in world.issues.iter_mut().filter(|issue| issue.project == key) {
+            let slot = match (issue.status.as_str(), issue.issue_type.as_str()) {
+                ("In Progress" | "In Review", "Task") => 0,
+                ("To Do", "Task") => 1,
+                ("To Do", "Story") => 2,
+                _ => continue,
+            };
+            if wanted[slot] > 0 {
+                wanted[slot] -= 1;
+                issue.assignee = Some(SAM_ID.to_owned());
+            }
         }
     });
 }
@@ -2542,6 +2568,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
+        "whole-project" => whole_project(fake, required(name, arg)?),
         "todo-page-fail"
         | "todo-count-fail"
         | "todo-limited"

@@ -142,10 +142,14 @@ impl Filters {
     }
 
     pub fn reset(&mut self) {
-        self.type_id = None;
+        self.clear_except_text();
         self.text.clear();
-        self.values.reset();
         self.revision += 1;
+    }
+
+    pub fn clear_except_text(&mut self) {
+        self.type_id = None;
+        self.values.reset();
         self.pinned.clear();
     }
 

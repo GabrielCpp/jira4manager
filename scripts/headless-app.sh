@@ -808,7 +808,7 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
   fi
 fi
 
-large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1 --scenario large-project=LARGE5 --scenario large-picks=LARGE5 --scenario todo-delay=LARGE5:1500 --scenario progress-delay=LARGE5:1500"
+large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1 --scenario large-project=LARGE5 --scenario large-picks=LARGE5 --scenario todo-delay=LARGE5:1500 --scenario progress-delay=LARGE5:1500 --scenario whole-project=WHOLE"
 cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
 pids+=("$!")
 for _ in $(seq 1 100); do
@@ -856,6 +856,19 @@ exact_count() {
     sleep 0.5
   done
   echo "the issues count never turned exact: $text" >&2
+  return 1
+}
+
+count_reads() {
+  local text=""
+  for _ in $(seq 1 60); do
+    text="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --name issues-count 2>/dev/null)"
+    case "$text" in
+      $1) return 0 ;;
+    esac
+    sleep 0.5
+  done
+  echo "the issues count never read $1: $text" >&2
   return 1
 }
 
@@ -931,7 +944,7 @@ timeout 20 "${xdo[@]}" key Escape
 shows --gone issues-refused
 
 click_id project-LARGE5
-sleep 8
+count_reads "about *" || exit 1
 manager_hex="$(printf '%s' 5b10ac8d82e05b22cc7d4ef5 | xxd -p | tr -d '\n')"
 click_id issues-pill-assignee
 click_id "issues-pill-assignee-value-$manager_hex"
@@ -1046,6 +1059,37 @@ click_id issues-show-done
 shows group-done-done
 sleep 1
 shot 21g-every-group-whole
+
+click_id project-WHOLE
+count_reads "300 issues" || exit 1
+click_id group-in-progress-in-progress
+sleep 1
+shot 22a-whole-unfiltered
+click_id group-in-progress-in-progress
+
+task_id="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token http://127.0.0.1:18789/rest/api/3/issue/createmeta/WHOLE/issuetypes |
+  python3 -I -c 'import json, sys; print(next(kind["id"] for kind in json.load(sys.stdin)["issueTypes"] if kind["name"] == "Task"))')" || exit 1
+sam_hex="$(printf '%s' fake-sam-0001 | xxd -p | tr -d '\n')"
+click_id "issues-type-$task_id"
+click_id issues-pill-assignee
+click_id "issues-pill-assignee-value-$sam_hex"
+timeout 20 "${xdo[@]}" key Escape
+shows --gone "issues-pill-assignee-value-$sam_hex"
+whole_count="$(exact_count)" || exit 1
+if [ "$whole_count" != "12 issues" ]; then
+  echo "the WHOLE count reads: $whole_count for Task and Sam Rivera" >&2
+  exit 1
+fi
+shows --gone todo-load-more
+shows --gone progress-load-more
+shows --gone issues-throttle
+sleep 1
+shot 22b-whole-task-sam
+
+filter_by "claims"
+shows issues-no-match-search issues-no-match-clear
+sleep 1
+shot 22c-whole-no-match
 
 if grep -q "fake-jira does not serve" "$out/fake-large.err"; then
   echo "the large fake-jira reported an unserved route" >&2

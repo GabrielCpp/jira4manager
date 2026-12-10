@@ -478,6 +478,7 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
             name: "Alpha".to_string(),
             view: ViewKind::Issues,
             sync: None,
+            refresh: true,
             board_line: None,
             tabs: None,
         })

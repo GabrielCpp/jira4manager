@@ -406,7 +406,8 @@ impl AppModel {
 
     fn refresh_view(&mut self) -> Vec<Cmd> {
         match self.view {
-            ViewKind::Issues | ViewKind::Epics => self.refresh_epics(),
+            ViewKind::Issues => self.refresh_issues(),
+            ViewKind::Epics => self.refresh_epics(),
             ViewKind::Board => self.refresh_board(),
         }
     }
