@@ -60,14 +60,16 @@ impl AppModel {
             project: key.to_string(),
             generation,
             state,
-            filter_asked: asks_now.as_ref().map(|_| generation),
+            searched: asks_now
+                .as_ref()
+                .map_or_else(Vec::new, |_| GroupKind::ALL.to_vec()),
         });
         let mut cmds: Vec<Cmd> = stop
             .into_iter()
             .chain([self.load_issues(key, generation)])
             .collect();
         if let Some(types) = asks_now {
-            cmds.extend(self.open_groups(key, types.as_deref(), generation));
+            cmds.extend(self.open_groups(key, types.as_deref(), generation, &[]));
         }
         cmds
     }
@@ -125,6 +127,7 @@ impl AppModel {
         let generation = self.next_generation();
         if let Some(load) = self.issues.as_mut() {
             load.generation = generation;
+            load.searched.clear();
         }
         generation
     }
@@ -253,14 +256,12 @@ impl AppModel {
             self.filters.pinned.clear();
             self.drop_unoffered_type();
         }
-        let asked = self
+        let searched = self
             .issues
             .as_ref()
-            .is_some_and(|load| load.filter_asked == Some(generation));
-        let mut cmds = Vec::new();
-        if !asked {
-            cmds.extend(self.open_groups(project, group_types.as_deref(), generation));
-        }
+            .map(|load| load.searched.clone())
+            .unwrap_or_default();
+        let mut cmds = self.open_groups(project, group_types.as_deref(), generation, &searched);
         cmds.extend(self.persist_choice(project));
         cmds
     }

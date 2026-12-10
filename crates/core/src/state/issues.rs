@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::state::groups::Category;
-use crate::state::groups::{StatusBook, id_rank};
+use crate::state::groups::{GroupKind, StatusBook, id_rank};
 use crate::state::issues_group::IssuesGroups;
 
 pub const ISSUE_CAP: usize = 1000;
@@ -454,13 +454,12 @@ pub struct IssuesLoad {
     pub project: String,
     pub generation: u64,
     pub state: IssuesState,
-    pub filter_asked: Option<u64>,
+    pub searched: Vec<GroupKind>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::groups::GroupKind;
     use crate::test_rows::row_with;
 
     fn row(key: &str, summary: &str) -> IssueRow {

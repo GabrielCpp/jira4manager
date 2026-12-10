@@ -290,12 +290,13 @@ impl AppModel {
         project: &str,
         types: Option<&[IssueType]>,
         asked: u64,
+        searched: &[GroupKind],
     ) -> Vec<Cmd> {
-        let Some(kinds) = self
-            .memories
-            .get(project)
-            .map(|memory| shown_kinds(memory).collect::<Vec<_>>())
-        else {
+        let Some(kinds) = self.memories.get(project).map(|memory| {
+            shown_kinds(memory)
+                .filter(|kind| !searched.contains(kind))
+                .collect::<Vec<_>>()
+        }) else {
             return Vec::new();
         };
         let mut cmds = Vec::new();
@@ -380,7 +381,7 @@ impl AppModel {
         else {
             return Vec::new();
         };
-        self.open_groups(project, types.as_deref(), asked)
+        self.open_groups(project, types.as_deref(), asked, &[])
     }
 
     pub(super) fn issues_project(&self) -> Option<String> {
@@ -527,7 +528,7 @@ impl AppModel {
             };
             let (asks, asked) = step(group, query, generation);
             if asked && let Some(load) = self.issues.as_mut() {
-                load.filter_asked = Some(load.generation);
+                load.searched.push(kind);
             }
             cmds.extend(self.list_cmds(project, kind, asks, generation));
         }
@@ -721,7 +722,7 @@ impl AppModel {
         if !asks.is_empty()
             && let Some(load) = self.issues.as_mut()
         {
-            load.filter_asked = Some(load.generation);
+            load.searched.push(GroupKind::ToDo);
         }
         self.list_cmds(&project, GroupKind::ToDo, asks, generation)
     }

@@ -1,10 +1,10 @@
 use jira_api::{IssueRow, JiraError, Priority};
 
-use super::{edit, model, opened, row, send, toolbar};
+use super::{edit, issues_opened, load_generation, model, opened, row, send, toolbar};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::jql::ListQuery;
-use crate::snapshot::{GroupFoot, GroupView, Intent, ListId, Pill, Screen};
+use crate::snapshot::{GroupFoot, GroupView, Intent, ListId, Pill, Screen, ViewKind};
 use crate::state::groups::GroupKind;
 use crate::state::issues_group::Taken;
 
@@ -1587,4 +1587,98 @@ fn show_done_beside_a_cut_off_group_opens_with_the_filters() {
 
     let done = asked(&cmds, GroupKind::Done).unwrap();
     assert_eq!(done.text.as_deref(), Some("export"));
+}
+
+fn export() -> Intent {
+    Intent::SetFilterText {
+        text: "export".to_owned(),
+    }
+}
+
+fn refreshing(model: &mut AppModel) -> u64 {
+    send(model, Intent::Refresh);
+    load_generation(model)
+}
+
+#[test]
+fn a_filter_search_sent_during_a_refresh_leaves_the_other_groups_their_re_read() {
+    let mut model = cut_off();
+    let read = refreshing(&mut model);
+    let searched = edit(&mut model, export());
+    assert!(asked(&searched, GroupKind::ToDo).is_some());
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    let progress = asked(&cmds, GroupKind::InProgress).unwrap();
+    assert_eq!(progress.text, None);
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
+}
+
+#[test]
+fn a_group_halted_in_its_first_run_resumes_though_a_filter_search_left_before_the_read() {
+    let mut model = model();
+    let cmds = opened_cmds(&mut model);
+    let progress = asked(&cmds, GroupKind::InProgress).unwrap();
+    land(&mut model, &progress, progress_rows(&["A-1"]), Some("p1"));
+    end_with_a_token(&mut model, asked_page(&cmds), vec![row("A-10", "To Do")]);
+    send(
+        &mut model,
+        Intent::ShowView {
+            view: ViewKind::Epics,
+        },
+    );
+    send(
+        &mut model,
+        Intent::ShowView {
+            view: ViewKind::Issues,
+        },
+    );
+    let read = load_generation(&model);
+    let searched = edit(&mut model, export());
+    assert!(asked(&searched, GroupKind::ToDo).is_some());
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    let resumed = asked(&cmds, GroupKind::InProgress).unwrap();
+    assert_eq!(resumed.text, None);
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
+}
+
+#[test]
+fn a_filter_search_answered_or_stopped_during_a_refresh_is_not_sent_again_by_the_read() {
+    for stopped in [false, true] {
+        let mut model = cut_off();
+        let read = refreshing(&mut model);
+        if stopped {
+            typed_and_throttled(&mut model, 5);
+            send(&mut model, Intent::StopThrottle);
+        } else {
+            let searched = edit(&mut model, export());
+            land(&mut model, &asked_page(&searched), Vec::new(), None);
+        }
+
+        let cmds = issues_opened(&mut model, "A", read);
+
+        assert!(asked(&cmds, GroupKind::ToDo).is_none(), "{stopped}");
+        assert!(asked(&cmds, GroupKind::InProgress).is_some(), "{stopped}");
+    }
+}
+
+#[test]
+fn try_again_on_a_refused_filter_during_a_refresh_leaves_the_other_groups_their_re_read() {
+    let mut model = cut_off();
+    let searched = edit(&mut model, export());
+    answer(
+        &mut model,
+        &asked_page(&searched),
+        Err(JiraError::status(400, vec!["Bad query.".to_owned()])),
+    );
+    let read = refreshing(&mut model);
+    let again = send(&mut model, Intent::TryFilterAgain);
+    assert!(asked(&again, GroupKind::ToDo).is_some());
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert!(asked(&cmds, GroupKind::InProgress).is_some());
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
 }
