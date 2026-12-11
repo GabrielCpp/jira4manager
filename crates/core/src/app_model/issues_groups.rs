@@ -387,7 +387,8 @@ impl AppModel {
                 group.refresh(query, scope, generation, known_cut)
             }
             None => {
-                let (group, asks) = IssuesGroup::start(opening, scope, generation);
+                let chosen = self.filters.type_id.as_deref();
+                let (group, asks) = IssuesGroup::start(opening, scope, generation, chosen);
                 memory.groups.set(kind, Some(group));
                 asks
             }

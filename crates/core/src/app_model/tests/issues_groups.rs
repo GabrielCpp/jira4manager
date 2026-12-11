@@ -126,11 +126,15 @@ fn progress_rows(keys: &[&str]) -> Vec<IssueRow> {
 fn cut_off() -> AppModel {
     let mut model = model();
     let cmds = opened_cmds(&mut model);
-    let progress_at = asked(&cmds, GroupKind::InProgress).unwrap();
+    cut_off_from(model, &cmds)
+}
+
+fn cut_off_from(mut model: AppModel, cmds: &[Cmd]) -> AppModel {
+    let progress_at = asked(cmds, GroupKind::InProgress).unwrap();
     land(&mut model, &progress_at, progress_rows(&["A-1"]), None);
     end_with_a_token(
         &mut model,
-        asked_page(&cmds),
+        asked_page(cmds),
         vec![labelled("A-10", "ui"), labelled("A-11", "api")],
     );
     model
@@ -2142,5 +2146,50 @@ fn a_whole_group_filters_on_screen_again_once_the_added_type_is_dropped() {
 
         assert!(asked(&cmds, GroupKind::ToDo).is_none(), "{searched}");
         assert_eq!(to_do_keys(&model), ["A-11"], "{searched}");
+    }
+}
+
+const TWO_TYPES: [(&str, &str); 2] = [("1", "Task"), ("2", "Story")];
+
+fn throttle(model: &mut AppModel, at: &ListAsk) {
+    model.update(Msg::ListThrottled {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        list: ListId::Issues(at.kind),
+        generation: at.generation,
+        seconds: 5,
+    });
+}
+
+#[test]
+fn a_done_group_first_opened_with_a_type_chosen_keeps_it_in_the_re_read() {
+    for stopped in [false, true] {
+        let mut model = model();
+        let cmds = read_with(&mut model, 1, &TWO_TYPES);
+        let mut model = cut_off_from(model, &cmds);
+        let chosen = Intent::ChooseType {
+            id: Some("1".to_owned()),
+        };
+        edit(&mut model, chosen);
+        let shown = send(&mut model, Intent::ToggleShowDone);
+        let first = asked(&shown, GroupKind::Done).unwrap();
+        land(&mut model, &first, vec![row("A-30", "Done")], None);
+        let read = refreshing(&mut model);
+        let searched = edit(&mut model, export());
+        let done = asked(&searched, GroupKind::Done).unwrap();
+        let mut types = TWO_TYPES.to_vec();
+        if stopped {
+            throttle(&mut model, &done);
+            send(&mut model, Intent::StopThrottle);
+            types.push(("3", "Bug"));
+        } else {
+            answer(&mut model, &done, Err(refused()));
+        }
+
+        let cmds = read_with(&mut model, read, &types);
+
+        let again = asked(&cmds, GroupKind::Done).unwrap();
+        assert_eq!(again.text, None, "{stopped}");
+        assert!(again.jql.contains("issuetype in (1) "), "{}", again.jql);
     }
 }

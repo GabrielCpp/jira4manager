@@ -69,17 +69,28 @@ pub enum Routed {
     Unanswered(Vec<Ask>, ListQuery),
 }
 
-fn list_in(scope: &[String], query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
+fn list_in(
+    scope: &[String],
+    query: ListQuery,
+    generation: u64,
+    chosen: Option<&str>,
+) -> (PagedList, Vec<Ask>) {
     let narrowed = !query.is_unfiltered(scope);
     let (mut list, asks) = PagedList::start(query, generation);
     list.narrowed = narrowed;
+    list.by_chip = chosen.is_some();
     (list, asks)
 }
 
 impl IssuesGroup {
     #[must_use]
-    pub fn start(query: ListQuery, scope: Vec<String>, generation: u64) -> (Self, Vec<Ask>) {
-        let (shown, asks) = list_in(&scope, query, generation);
+    pub fn start(
+        query: ListQuery,
+        scope: Vec<String>,
+        generation: u64,
+        chosen: Option<&str>,
+    ) -> (Self, Vec<Ask>) {
+        let (shown, asks) = list_in(&scope, query, generation, chosen);
         let group = Self {
             shown,
             scope,
@@ -88,7 +99,7 @@ impl IssuesGroup {
             paused: false,
             owed_read: None,
             gave_up: false,
-            chosen: None,
+            chosen: chosen.map(str::to_owned),
             held: None,
             counts_filter: false,
             refused: None,
@@ -159,9 +170,7 @@ impl IssuesGroup {
     }
 
     fn list(&self, query: ListQuery, generation: u64) -> (PagedList, Vec<Ask>) {
-        let (mut list, asks) = list_in(&self.scope, query, generation);
-        list.by_chip = self.chosen.is_some();
-        (list, asks)
+        list_in(&self.scope, query, generation, self.chosen.as_deref())
     }
 
     fn restart(&mut self, query: ListQuery, generation: u64) -> Vec<Ask> {
@@ -1035,14 +1044,14 @@ mod tests {
     }
 
     fn whole(count: usize) -> IssuesGroup {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Ok((rows(0, count), None)));
         group
     }
 
     fn cut_off_of(kind: GroupKind) -> IssuesGroup {
         let first = ListQuery::of(kind, "ACME", &scope(), None, "");
-        let (mut group, _) = IssuesGroup::start(first, scope(), 1);
+        let (mut group, _) = IssuesGroup::start(first, scope(), 1, None);
         group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
         for n in 1..10 {
             let next = format!("t{}", n + 1);
@@ -1056,7 +1065,7 @@ mod tests {
     }
 
     fn arriving() -> IssuesGroup {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
         group
     }
@@ -1125,7 +1134,7 @@ mod tests {
 
     #[test]
     fn a_first_run_retired_before_any_page_asks_its_first_page_again_on_the_shown_filters() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.retire(2);
 
         let asks = group.end_pause(query(""), 3);
@@ -1247,7 +1256,7 @@ mod tests {
     }
 
     fn failed_first_page() -> IssuesGroup {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         first_page_fails(&mut group, 1);
         group
     }
@@ -1935,7 +1944,7 @@ mod tests {
 
     #[test]
     fn a_local_row_sits_above_the_loaded_rows_of_its_priority_and_moves_about_n_by_one() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         let mut page = ranked(2, "2");
         page.extend(ranked(2, "3"));
         group.on_page(1, None, Ok((page, Some("t1".to_owned()))));
@@ -1972,7 +1981,7 @@ mod tests {
 
     #[test]
     fn a_local_row_outranked_by_every_loaded_row_goes_last_and_a_later_page_shows_it_once() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Ok((ranked(2, "1"), Some("t1".to_owned()))));
 
         group.take_local(
@@ -2018,7 +2027,7 @@ mod tests {
 
     #[test]
     fn a_failed_empty_group_takes_no_local_row() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
 
         assert_ne!(
@@ -2061,7 +2070,7 @@ mod tests {
 
     fn of_kind(kind: GroupKind, rows: Vec<IssueRow>) -> IssuesGroup {
         let query = ListQuery::of(kind, "ACME", &scope(), None, "");
-        let (mut group, _) = IssuesGroup::start(query, scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query, scope(), 1, None);
         group.on_page(1, None, Ok((rows, None)));
         group
     }
@@ -2136,7 +2145,7 @@ mod tests {
         let mut page = ranked(2, "10001");
         page.extend(ranked(2, "1"));
         page.extend(ranked(1, "3"));
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Ok((page, Some("t1".to_owned()))));
         let mut groups = IssuesGroups::default();
         groups.set(GroupKind::ToDo, Some(group));
@@ -2212,7 +2221,7 @@ mod tests {
 
     #[test]
     fn a_local_row_placed_before_the_first_page_takes_its_place_when_pages_land() {
-        let (group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         let mut groups = IssuesGroups::default();
         groups.set(GroupKind::ToDo, Some(group));
         groups.place(&priority_row("ACME-NEW", "3"), Category::ToDo);
@@ -2246,7 +2255,7 @@ mod tests {
 
     #[test]
     fn two_local_rows_of_one_priority_keep_the_later_one_above_as_pages_land() {
-        let (group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         let mut groups = IssuesGroups::default();
         groups.set(GroupKind::ToDo, Some(group));
         groups.place(&priority_row("ACME-FIRST", "3"), Category::ToDo);
@@ -2274,6 +2283,7 @@ mod tests {
             ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, ""),
             scope(),
             1,
+            None,
         );
         progress.on_page(1, None, Ok((ranked(2, "1"), Some("t1".to_owned()))));
         progress
@@ -2343,7 +2353,7 @@ mod tests {
 
     #[test]
     fn a_row_moved_back_from_hidden_done_shows_on_the_next_page_of_its_group() {
-        let (mut to_do, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut to_do, _) = IssuesGroup::start(query(""), scope(), 1, None);
         to_do.on_page(1, None, Ok((ranked(2, "3"), Some("t1".to_owned()))));
         to_do.on_page(1, Some("t1"), Ok((Vec::new(), Some("t2".to_owned()))));
         let mut groups = IssuesGroups::default();
@@ -2373,7 +2383,7 @@ mod tests {
 
     #[test]
     fn a_row_moved_back_while_a_page_is_out_shows_when_that_page_lands() {
-        let (mut to_do, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut to_do, _) = IssuesGroup::start(query(""), scope(), 1, None);
         to_do.on_page(1, None, Ok((ranked(1, "3"), Some("t1".to_owned()))));
         let mut groups = IssuesGroups::default();
         groups.set(GroupKind::ToDo, Some(to_do));
@@ -2447,7 +2457,7 @@ mod tests {
 
     fn done_started() -> IssuesGroup {
         let query = ListQuery::of(GroupKind::Done, "ACME", &scope(), None, "");
-        IssuesGroup::start(query, scope(), 1).0
+        IssuesGroup::start(query, scope(), 1, None).0
     }
 
     fn to_do_whole() -> IssuesGroups {
@@ -2487,6 +2497,7 @@ mod tests {
             ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, ""),
             scope(),
             1,
+            None,
         );
         first_page_fails(&mut failed, 1);
         assert!(matches!(failed.shown.phase, Phase::FailedEmpty { .. }));
@@ -2535,7 +2546,7 @@ mod tests {
     fn moved_into_a_pending_search() -> IssuesGroups {
         let mut groups = to_do_whole();
         let typed = |text| ListQuery::of(GroupKind::InProgress, "ACME", &scope(), None, text);
-        let (mut progress, _) = IssuesGroup::start(typed("zzz"), scope(), 1);
+        let (mut progress, _) = IssuesGroup::start(typed("zzz"), scope(), 1, None);
         progress.on_page(1, None, Ok((Vec::new(), None)));
         progress.filter(typed(""), 2, false);
         groups.set(GroupKind::InProgress, Some(progress));
@@ -2799,7 +2810,7 @@ mod tests {
 
     #[test]
     fn try_again_after_a_failed_first_load_starts_a_new_first_run() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
 
         let asks = group.try_again(query(""), 4, false);
@@ -2810,7 +2821,7 @@ mod tests {
 
     #[test]
     fn try_again_after_a_failed_search_restarts_on_the_given_filters_not_the_shown_ones() {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Err(JiraError::status(500, Vec::new())));
         group.filter(query("export"), 2, true);
         group.on_page(2, None, Err(JiraError::status(500, Vec::new())));
@@ -2839,7 +2850,7 @@ mod tests {
 
     #[test]
     fn a_refresh_dropping_a_pending_search_over_no_rows_runs_as_the_shown_list() {
-        let (mut group, _) = IssuesGroup::start(query("gateway"), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query("gateway"), scope(), 1, None);
         group.filter(query("export"), 2, false);
 
         let asks = group.refresh(query(""), scope(), 3, false);
@@ -2904,7 +2915,7 @@ mod tests {
     }
 
     fn left_during_the_first_run() -> IssuesGroup {
-        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (mut group, _) = IssuesGroup::start(query(""), scope(), 1, None);
         group.on_page(1, None, Ok((rows(0, 100), Some("t1".to_owned()))));
         group.left().unwrap()
     }
@@ -2919,7 +2930,7 @@ mod tests {
 
     #[test]
     fn leaving_before_the_first_page_lands_drops_the_group() {
-        let (group, _) = IssuesGroup::start(query(""), scope(), 1);
+        let (group, _) = IssuesGroup::start(query(""), scope(), 1, None);
 
         assert!(group.left().is_none());
     }

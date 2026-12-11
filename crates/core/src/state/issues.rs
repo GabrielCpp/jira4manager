@@ -691,6 +691,7 @@ mod tests {
             listed_as(kind, ""),
             Vec::new(),
             generation,
+            None,
         );
         memory.groups.set(kind, Some(group));
         feed(memory, kind, generation, rows, Some("t1"));
@@ -850,7 +851,8 @@ mod tests {
     fn a_row_edited_while_in_hidden_done_returns_with_the_edit() {
         let mut memory = ProjectMemory::new(StatusBook::default(), HashMap::new(), None);
         let query = crate::jql::ListQuery::of(GroupKind::ToDo, "ACME", &[], None, "");
-        let (mut group, _) = crate::state::issues_group::IssuesGroup::start(query, Vec::new(), 1);
+        let (mut group, _) =
+            crate::state::issues_group::IssuesGroup::start(query, Vec::new(), 1, None);
         group.on_page(1, None, Ok((vec![row("ACME-1", "first")], None)));
         memory.groups.set(GroupKind::ToDo, Some(group));
 
