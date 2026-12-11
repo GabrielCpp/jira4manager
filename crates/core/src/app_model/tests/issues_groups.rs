@@ -2193,3 +2193,56 @@ fn a_done_group_first_opened_with_a_type_chosen_keeps_it_in_the_re_read() {
         assert!(again.jql.contains("issuetype in (1) "), "{}", again.jql);
     }
 }
+
+fn back_to_issues(model: &mut AppModel) -> u64 {
+    for view in [ViewKind::Epics, ViewKind::Issues] {
+        send(model, Intent::ShowView { view });
+    }
+    load_generation(model)
+}
+
+#[test]
+fn stop_keeps_a_return_visits_re_read_for_when_the_project_read_lands() {
+    for order in ["typed", "left waiting", "read retried"] {
+        let mut model = cut_off();
+        if order == "left waiting" {
+            typed_and_throttled(&mut model, 5);
+        }
+        let mut read = back_to_issues(&mut model);
+        if order == "read retried" {
+            model.update(Msg::IssuesOpened {
+                epoch: model.epoch,
+                project: "A".to_owned(),
+                generation: read,
+                result: Err(JiraError::Unreachable),
+            });
+            read = refreshing(&mut model);
+        }
+        if order != "left waiting" {
+            typed_and_throttled(&mut model, 5);
+        }
+
+        let stopped = send(&mut model, Intent::StopThrottle);
+        let cmds = issues_opened(&mut model, "A", read);
+
+        assert!(asked(&stopped, GroupKind::ToDo).is_none(), "{order}");
+        let again = asked_page(&cmds);
+        assert_eq!((again.text, again.token), (None, None), "{order}");
+    }
+}
+
+#[test]
+fn stop_ends_a_refreshs_re_read_once_the_return_visit_was_read() {
+    let mut model = cut_off();
+    let visit = back_to_issues(&mut model);
+    let re_read = issues_opened(&mut model, "A", visit);
+    let rows = vec![row("A-10", "To Do")];
+    end_with_a_token(&mut model, asked_page(&re_read), rows);
+    let read = refreshing(&mut model);
+    typed_and_throttled(&mut model, 5);
+    send(&mut model, Intent::StopThrottle);
+
+    let cmds = issues_opened(&mut model, "A", read);
+
+    assert!(asked(&cmds, GroupKind::ToDo).is_none());
+}

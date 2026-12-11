@@ -24,6 +24,12 @@ pub enum Sent {
     Refresh,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwedBy {
+    Visit,
+    Refresh,
+}
+
 #[derive(Debug, Clone)]
 pub struct Pending {
     pub list: PagedList,
@@ -46,6 +52,7 @@ pub struct IssuesGroup {
     pub refresh: Option<PagedList>,
     pub paused: bool,
     owed_read: Option<u64>,
+    visit: u64,
     gave_up: bool,
     chosen: Option<String>,
     held: Option<Asked>,
@@ -98,6 +105,7 @@ impl IssuesGroup {
             refresh: None,
             paused: false,
             owed_read: None,
+            visit: 0,
             gave_up: false,
             chosen: chosen.map(str::to_owned),
             held: None,
@@ -118,6 +126,7 @@ impl IssuesGroup {
             refresh: None,
             paused: false,
             owed_read: None,
+            visit: 0,
             gave_up: false,
             chosen: None,
             held: None,
@@ -190,7 +199,10 @@ impl IssuesGroup {
         self.counts_filter &= self.shown.header() == Header::Counting;
     }
 
-    pub fn owes_read(&mut self, read: u64) {
+    pub fn owes_read(&mut self, read: u64, by: OwedBy) {
+        if by == OwedBy::Visit {
+            self.visit = read;
+        }
         self.owed_read = Some(read);
         self.gave_up = false;
         self.held = None;
@@ -640,7 +652,7 @@ impl IssuesGroup {
     pub fn stop(&mut self) -> Option<Vec<Ask>> {
         let stopped = self.asked(&self.pending.as_ref()?.list.query);
         self.held = Some(stopped);
-        self.gave_up = true;
+        self.gave_up |= self.shown.sent >= self.visit;
         Some(self.settle())
     }
 

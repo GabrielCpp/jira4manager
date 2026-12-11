@@ -15,7 +15,7 @@ use crate::snapshot::{
 use crate::state::filters::type_chips;
 use crate::state::groups::{Group, GroupKind, StatusBook, shown_keys};
 use crate::state::issues::{IssuesLoad, IssuesState, Listing, ProjectMemory, ShowDone};
-use crate::state::issues_group::IssuesGroup;
+use crate::state::issues_group::{IssuesGroup, OwedBy};
 use crate::state::navigation::Start;
 use crate::state::paged_list::{Header, Phase};
 
@@ -55,7 +55,7 @@ impl AppModel {
             ),
             None => (IssuesState::Skeleton, None),
         };
-        self.owe_reads(key, generation);
+        self.owe_reads(key, generation, OwedBy::Visit);
         let asks_now = kept_types.filter(|_| self.groups_need_filter_search(key));
         self.issues = Some(IssuesLoad {
             project: key.to_string(),
@@ -183,7 +183,7 @@ impl AppModel {
             listing.reading = true;
         }
         let generation = self.restamp();
-        self.owe_reads(&project, generation);
+        self.owe_reads(&project, generation, OwedBy::Refresh);
         vec![self.load_issues(&project, generation)]
     }
 

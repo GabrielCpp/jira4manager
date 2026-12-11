@@ -9,7 +9,7 @@ use crate::snapshot::{GroupFoot, Intent, ListId, MoreButton, RefusedFilterView, 
 use crate::state::filters::QueryClauses;
 use crate::state::groups::GroupKind;
 use crate::state::issues::{IssuesState, ProjectMemory, ShowDone};
-use crate::state::issues_group::{IssuesGroup, IssuesGroups, Routed};
+use crate::state::issues_group::{IssuesGroup, IssuesGroups, OwedBy, Routed};
 use crate::state::paged_list::{Ask, CountState, Header, PageAnswer, Phase, Run};
 use crate::state::pause;
 
@@ -306,10 +306,10 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn owe_reads(&mut self, project: &str, read: u64) {
+    pub(super) fn owe_reads(&mut self, project: &str, read: u64, by: OwedBy) {
         if let Some(memory) = self.memories.get_mut(project) {
             for group in memory.groups.iter_mut() {
-                group.owes_read(read);
+                group.owes_read(read, by);
             }
         }
         self.choose_type_in_groups(project);
