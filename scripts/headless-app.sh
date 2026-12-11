@@ -1035,7 +1035,13 @@ shot 21c-progress-page-failed
 
 click_id project-LARGE3
 sleep 4
-progress_head="$(shows --name group-in-progress-in-progress)" || exit 1
+for _ in $(seq 1 60); do
+  progress_head="$(shows --name group-in-progress-in-progress)" || exit 1
+  case "$progress_head" in
+    *navailable*) break ;;
+  esac
+  sleep 0.5
+done
 case "$progress_head" in
   *navailable*) ;;
   *)
