@@ -7,7 +7,8 @@ use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::test_support::jira_with_open_issues;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeGroup, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira};
+use jira_api::scenario;
 use support::{Ui, none, some};
 
 mod support;
@@ -266,7 +267,7 @@ fn issues_per_project_states_survive_switches(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let empty = ui.node("issues-empty");
     assert_eq!(empty.role, Role::Status);
@@ -310,7 +311,7 @@ fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppCon
 #[gpui::test]
 fn issues_empty_state_gives_way_to_progress_on_a_refresh(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     fake.refuse_next(Call::ProjectStatuses, 500);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(ui.has("issues-error"));
@@ -535,7 +536,7 @@ fn issues_selection_pane_and_saving_mark_survive_the_loading_line(cx: &mut TestA
 #[gpui::test]
 fn issues_journey_walks_every_state(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_open_issues_in(&fake, "CASE1");
+    scenario::with_no_open_issues_in(&fake, "CASE1");
     fake.refuse_next_on(Call::ProjectStatuses, "OPS", 503);
     let slow = fake.hold_on(Call::ProjectStatuses, "CASE");
     let mut ui = Ui::signed_in_with(cx, &fake);

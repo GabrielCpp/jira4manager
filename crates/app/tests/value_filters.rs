@@ -2,7 +2,8 @@
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{
     Ui, epic_value, open_pill as open, pill_id as pill, tick_value as tick, value_id, value_nodes,
 };
@@ -19,7 +20,7 @@ const PILLS: [(&str, &str); 5] = [
 
 fn mixed(cx: &mut TestAppContext) -> Ui<'_> {
     let fake = FakeJira::mockup_world();
-    scenarios::with_value_mix(&fake, "CASE");
+    scenario::with_value_mix(&fake, "CASE");
     Ui::signed_in_with(cx, &fake)
 }
 
@@ -246,7 +247,7 @@ fn value_filters_clicking_a_ticked_row_label_never_unticks_it(cx: &mut TestAppCo
 #[gpui::test]
 fn value_filters_a_row_shows_two_label_buttons_and_no_node_for_the_third(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_value_mix(&fake, "CASE");
+    scenario::with_value_mix(&fake, "CASE");
     let key = fake.with_world(|world| {
         let initial = world.initial_status("CASE");
         let key = world.add_issue("CASE", "Task", "Carries three labels", initial, "Low");
@@ -1122,7 +1123,7 @@ fn value_filters_a_list_with_no_values_shows_its_note_under_the_box_and_no_foote
     cx: &mut TestAppContext,
 ) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 0);
+    scenario::with_open_issues(&fake, "CASE", 0);
     let mut ui = Ui::signed_in_with(cx, &fake);
     for slug in ["status", "priority", "label"] {
         open(&mut ui, slug);
@@ -1147,7 +1148,7 @@ fn value_filters_a_list_with_no_values_shows_its_note_under_the_box_and_no_foote
 
 fn crowded(cx: &mut TestAppContext) -> Ui<'_> {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 0);
+    scenario::with_open_issues(&fake, "CASE", 0);
     fake.with_world(|world| {
         let initial = world.initial_status("CASE");
         let epics: Vec<String> = (1..=12)

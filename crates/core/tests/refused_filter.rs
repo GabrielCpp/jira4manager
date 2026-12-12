@@ -5,7 +5,8 @@ mod support;
 use j4m_core::snapshot::{GroupKind, ViewKind};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded};
+use jira_api::scenario;
 use support::large::{
     LARGE, cut_off_at, cut_off_large, limited, line, refused, throttle, to_do_jql, todo_rows,
     total, try_again, undimmed, view_count, wide,
@@ -69,7 +70,7 @@ fn the_corrected_text_lists_the_far_match_and_the_line_is_gone() {
 
     assert_eq!(
         support::large::summaries(todo_group(&harness)),
-        [scenarios::LARGE_MATCH]
+        [scenario::LARGE_MATCH]
     );
     assert_eq!(refused(&harness), None);
 }

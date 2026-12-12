@@ -11,8 +11,8 @@ use j4m_core::test_support::{
     show_backlog, show_board,
 };
 use j4m_core::{CoreEvent, Intent, copy};
-use jira_api::fake::scenarios::{self, BacklogMix, add_issue};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, BacklogMix, add_issue};
 use support::backlog::{mix_world, row};
 use support::issues_open as issues;
 use support::{main_view, select_project};
@@ -1211,7 +1211,7 @@ fn a_pane_that_failed_to_read_offers_none_but_still_names_its_issue() {
 #[test]
 fn set_epic_is_not_listed_for_an_epic_and_the_other_four_are() {
     let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
+    let epics = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
     let key = epics.with_children;

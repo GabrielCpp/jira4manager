@@ -6,8 +6,9 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, navigation_open};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{NavigationKeys, NavigationProject};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
+use jira_api::scenario::{NavigationKeys, NavigationProject};
 use support::epics::{
     child_rows, children, choose_epic, epic_pane, opened_epic, progress, selected_epic, show,
     sorted_child_keys,
@@ -488,7 +489,7 @@ fn a_navigated_load_shows_nothing_of_the_issue_before_it() {
 fn a_refused_or_forgotten_epic_shows_jiras_line_until_a_retry() {
     let walk = walk();
     let harness = &walk.harness;
-    scenarios::refuse_epic_read(&walk.fake, &walk.epic(), 403, 3);
+    scenario::refuse_epic_read(&walk.fake, &walk.epic(), 403, 3);
     let line = "HTTP 403: The fake refused this call with 403.".to_owned();
 
     walk.chip();
@@ -506,7 +507,7 @@ fn a_refused_or_forgotten_epic_shows_jiras_line_until_a_retry() {
 
     let done = walk.case().done_epic.clone();
     let listed = issues_view(harness);
-    scenarios::forget_issue(&walk.fake, &done);
+    scenario::forget_issue(&walk.fake, &done);
     row_chip(harness, &walk.case().done_epic_child, &done);
     for _ in 0..2 {
         assert_eq!(
@@ -524,7 +525,7 @@ fn a_child_read_recovers_after_as_many_retries_as_jira_refused() {
         let walk = walk();
         let harness = &walk.harness;
         walk.chip();
-        scenarios::refuse_child_read(&walk.fake, &walk.child(), refusals);
+        scenario::refuse_child_read(&walk.fake, &walk.child(), refusals);
 
         open_child(harness, &walk.child());
 
@@ -907,7 +908,7 @@ fn a_walk_through_navigation_sends_reads_of_the_selected_project_alone() {
         };
         let harness = &walk.harness;
         walk.fake.clear_requests();
-        scenarios::refuse_epic_read(&walk.fake, &keys.with_children, 500, 1);
+        scenario::refuse_epic_read(&walk.fake, &keys.with_children, 500, 1);
 
         row_chip(harness, &keys.children[0], &keys.with_children);
         harness.send(Intent::RetryIssue);

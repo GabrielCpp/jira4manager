@@ -7,7 +7,7 @@ use j4m_core::snapshot::{MessageKind, MessageView, Screen};
 use j4m_core::test_support::{CoreHarness, KeychainMode, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{CoreEvent, Intent, View, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use session_support::{
     assert_failed_check, assert_idle_unmarked_and_silent, filled_sign_in, message, relaunched,
     requested_calls as calls, saved_config, saved_sign_in, sign_in_intent, status_error,

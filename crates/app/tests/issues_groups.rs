@@ -5,7 +5,8 @@ use std::time::Duration;
 use gpui::{Role, TestAppContext};
 use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ListId};
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, ListFault};
+use jira_api::scenario;
 use support::Ui;
 use support::large::{FILTER, LARGE, OPEN, assert_region, far, filtered, large, opened};
 
@@ -14,11 +15,11 @@ mod support;
 const TODO_HEADER: &str = "group-to-do-to-do";
 
 fn total() -> Option<u64> {
-    u64::try_from(scenarios::large_todo(OPEN)).ok()
+    u64::try_from(scenario::large_todo(OPEN)).ok()
 }
 
 fn far_to_do_rows(ui: &mut Ui<'_>) -> Vec<String> {
-    let last = scenarios::large_todo(scenarios::LARGE_OPEN);
+    let last = scenario::large_todo(scenario::LARGE_OPEN);
     ui.loaded_rows()
         .into_iter()
         .filter(|key| {
@@ -40,7 +41,7 @@ fn faulted(fault: ListFault) -> FakeJira {
 }
 
 fn to_do_rows(ui: &mut Ui<'_>) -> usize {
-    let last = scenarios::large_todo(OPEN);
+    let last = scenario::large_todo(OPEN);
     ui.loaded_rows()
         .iter()
         .filter_map(|key| key.strip_prefix("LARGE-")?.parse::<usize>().ok())
@@ -271,7 +272,7 @@ fn the_journey_on_screen_shows_each_letter_lists_the_far_match_and_keeps_focus_i
 ) {
     let fake = far();
     let mut ui = opened(cx, &fake);
-    let far_match = format!("LARGE-{}", scenarios::LARGE_MATCH_AT);
+    let far_match = format!("LARGE-{}", scenario::LARGE_MATCH_AT);
     let before = far_to_do_rows(&mut ui);
     ui.press("/");
     assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
@@ -394,7 +395,7 @@ fn focus_on_the_to_do_header_moves_to_clear_filters_when_the_header_leaves(
 #[gpui::test]
 fn clear_filters_taking_the_to_do_headers_focus_is_scrolled_into_view(cx: &mut TestAppContext) {
     let fake = large();
-    let progress_at = scenarios::large_todo(OPEN);
+    let progress_at = scenario::large_todo(OPEN);
     fake.with_world(|world| {
         for issue in world
             .issues
@@ -449,12 +450,12 @@ const PROGRESS_HEADER: &str = "group-in-progress-in-progress";
 fn wide() -> FakeJira {
     let fake = FakeJira::mockup_world();
     let open = WIDE_PROGRESS + WIDE_TODO;
-    scenarios::large_project(
+    scenario::large_project(
         &fake,
         WIDE,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: WIDE_PROGRESS,
-            ..scenarios::LargeShape::new(open, open)
+            ..scenario::LargeShape::new(open, open)
         },
     );
     fake

@@ -7,7 +7,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui::TestAppContext;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use jira_api::{FieldError, JiraError};
 use serde_json::{Value, json};
 use support::content::{
@@ -27,7 +28,7 @@ const REFUSED: &str = "Operation value must be an Atlassian Document";
 
 fn worded(words: &str) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(&fake, STORY, from_markdown(words).unwrap());
+    scenario::with_rich_description(&fake, STORY, from_markdown(words).unwrap());
     fake
 }
 
@@ -197,7 +198,7 @@ fn the_window_keeps_answering_and_a_result_never_touches_another_issue(cx: &mut 
 #[gpui::test]
 fn markdown_outside_the_subset_is_saved_as_the_typed_text(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_description(&fake, STORY);
+    scenario::with_no_description(&fake, STORY);
     let mut ui = opened(cx, &fake);
     ui.save_content(
         DESCRIPTION,
@@ -229,8 +230,8 @@ fn markdown_outside_the_subset_is_saved_as_the_typed_text(cx: &mut TestAppContex
 fn a_new_description_of_every_construct_shows_as_itself(cx: &mut TestAppContext) {
     let anew = description_case("written_anew");
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_description(&fake, STORY);
-    scenarios::with_rich_description(&fake, OTHER, anew.clone());
+    scenario::with_no_description(&fake, STORY);
+    scenario::with_rich_description(&fake, OTHER, anew.clone());
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(OTHER);
     let expected = ui.shown_within(DESCRIPTION);
@@ -433,7 +434,7 @@ fn only_a_refused_or_failed_save_shows_a_toast(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_description_journey_survives_a_relaunch(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_description(&fake, STORY);
+    scenario::with_no_description(&fake, STORY);
     let mut ui = opened(cx, &fake);
     ui.open_editor(DESCRIPTION);
     ui.type_markdown("## Goal\n\n- one\n- two\n\n**bold**");

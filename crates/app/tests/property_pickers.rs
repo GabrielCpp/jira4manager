@@ -4,8 +4,8 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use j4m_core::test_support::labelled_world;
 use jira_api::JiraError;
-use jira_api::fake::scenarios::with_epic;
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario::with_epic;
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen};
 use support::{

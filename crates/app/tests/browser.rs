@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::{TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds};
 use tracing_subscriber::fmt::MakeWriter;
 

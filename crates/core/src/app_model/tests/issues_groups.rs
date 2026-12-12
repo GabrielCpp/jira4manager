@@ -1145,10 +1145,12 @@ fn saves_that_end_while_the_read_is_out_outlast_the_older_read_of_a_row_in_hidde
         let save = crate::state::issue_list::RowPatch {
             summary: Some("Saved title".to_owned()),
             updated: Some(jira_api::format_jira_time(local_stamp)),
-            values: vec![crate::state::issue_list::RowValue::Priority(Some(Priority {
-                id: "1".to_owned(),
-                name: "Highest".to_owned(),
-            }))],
+            values: vec![crate::state::issue_list::RowValue::Priority(Some(
+                Priority {
+                    id: "1".to_owned(),
+                    name: "Highest".to_owned(),
+                },
+            ))],
             ..Default::default()
         };
         let read = stamped_read("Title before the save", ("5", "Lowest"), 2_000);

@@ -6,7 +6,8 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::a11y::Node;
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
+use jira_api::local_jira::{Call, FakeJira, descriptions};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::screen_fields::with_paragraph;
 use support::{
@@ -29,7 +30,7 @@ fn case(name: &str) -> Value {
 
 fn seeded(name: &str) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(&fake, KEY, case(name));
+    scenario::with_rich_description(&fake, KEY, case(name));
     fake
 }
 
@@ -100,7 +101,7 @@ fn link_labelled(ui: &mut Ui<'_>, label: &str) -> Node {
 fn opened_with<'c>(cx: &'c mut TestAppContext, blocks: &Value) -> Ui<'c> {
     let fake = FakeJira::mockup_world();
     let document = json!({"type": "doc", "version": 1, "content": blocks});
-    scenarios::with_rich_description(&fake, KEY, document);
+    scenario::with_rich_description(&fake, KEY, document);
     opened(cx, &fake)
 }
 
@@ -327,7 +328,7 @@ fn runs_of_one_address_form_one_link_that_opens_once(cx: &mut TestAppContext) {
         json!({"type": "text", "text": text, "marks": marks})
     };
     let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(
+    scenario::with_rich_description(
         &fake,
         KEY,
         json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [
@@ -371,9 +372,9 @@ fn a_supported_description_has_edit_and_no_lock_or_placeholder(cx: &mut TestAppC
 #[gpui::test]
 fn a_missing_empty_or_contentless_description_reads_no_description(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_description(&fake, KEY);
-    scenarios::with_rich_description(&fake, OTHER, case("empty_document"));
-    scenarios::with_rich_description(&fake, "CASE-5", case("contentless_document"));
+    scenario::with_no_description(&fake, KEY);
+    scenario::with_rich_description(&fake, OTHER, case("empty_document"));
+    scenario::with_rich_description(&fake, "CASE-5", case("contentless_document"));
     let mut ui = Ui::signed_in_with(cx, &fake);
     for key in [KEY, OTHER, "CASE-5"] {
         ui.open_issue(key);
@@ -448,7 +449,7 @@ fn moving_on_or_closing_clears_the_block_at_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_late_read_never_shows_the_previous_description(cx: &mut TestAppContext) {
     let fake = seeded("panel_table_image");
-    scenarios::with_rich_description(&fake, OTHER, case("supported_only"));
+    scenario::with_rich_description(&fake, OTHER, case("supported_only"));
     let held = fake.hold_on(Call::ReadIssue, KEY);
     let mut ui = opened(cx, &fake);
     ui.open_issue(OTHER);
@@ -700,7 +701,7 @@ fn each_locked_case_shows_one_note_in_the_heading_line(cx: &mut TestAppContext) 
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     for (name, held) in cases {
-        scenarios::with_rich_description(&fake, KEY, case(name));
+        scenario::with_rich_description(&fake, KEY, case(name));
         ui.open_issue(OTHER);
         ui.open_issue(KEY);
         assert_eq!(drawn(&mut ui)[..3], lock(held), "{name}");
@@ -789,7 +790,7 @@ fn the_manager_walks_from_the_list_to_jiras_page(cx: &mut TestAppContext) {
 #[gpui::test]
 fn no_request_of_any_pane_action_carries_a_description(cx: &mut TestAppContext) {
     let fake = seeded("panel_table_image");
-    scenarios::with_rich_description(&fake, OTHER, case("supported_only"));
+    scenario::with_rich_description(&fake, OTHER, case("supported_only"));
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.advance(Duration::from_secs(3));
     ui.rig.jira.clear_requests();
@@ -977,7 +978,7 @@ fn long_content_stays_inside_the_narrowest_pane(cx: &mut TestAppContext) {
         json!({"type": "aVeryLongUnlistedBlockNameThatKeepsOnGoingOn"}),
     );
     let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(&fake, KEY, doc);
+    scenario::with_rich_description(&fake, KEY, doc);
     let mut ui = opened(cx, &fake);
     ui.resize(1040., 720.);
     let pane = ui.bounds("issue-pane");

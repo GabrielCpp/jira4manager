@@ -5,8 +5,8 @@ use std::time::Duration;
 use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, project_open};
-use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, AttachProject, AttachRecords, parent_of};
 use jira_api::{IssueType, JiraError};
 use support::epics::{
     child_keys, child_rows, children, chip_of, choose_epic, counted, epic_parts, issues_loaded,
@@ -21,7 +21,7 @@ mod support;
 
 fn attach_world() -> (FakeJira, AttachRecords) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::attach_records(&fake);
+    let records = scenario::attach_records(&fake);
     (fake, records)
 }
 
@@ -134,7 +134,7 @@ fn the_picker_lists_the_open_standard_issues_of_the_project_outside_the_epic() {
 #[test]
 fn an_issue_no_loaded_issues_row_holds_is_still_offered() {
     let (fake, records) = attach_world();
-    scenarios::with_loose_tasks(&fake, "CASE", 1200);
+    scenario::with_loose_tasks(&fake, "CASE", 1200);
     let harness = project_open(&fake, "CASE");
     harness.settle();
     let loaded: Vec<String> = group_views(&harness)
@@ -391,7 +391,7 @@ fn jiras_words_for_a_deleted_epic_reach_the_toast() {
     let (fake, records, harness) = first_of_case();
     let key = records.loose[0].clone();
     add_existing(&harness);
-    scenarios::forget_issue(&fake, &records.first);
+    scenario::forget_issue(&fake, &records.first);
 
     choose(&harness, &key);
     harness.settle();
@@ -555,7 +555,7 @@ fn the_only_child_leaves_its_epic_empty_there_too() {
 #[test]
 fn a_later_page_that_fails_leaves_no_partial_list_and_try_again_reads_it() {
     let (fake, records) = attach_world();
-    scenarios::with_loose_tasks(&fake, "CASE", 150);
+    scenario::with_loose_tasks(&fake, "CASE", 150);
     let harness = open_epic(&fake, "CASE", &records.case.first);
     let held = fake.hold(Call::SearchCandidates);
     harness.send(Intent::OpenAttachPicker);
@@ -602,7 +602,7 @@ fn a_429_candidate_page_repeats_as_the_search_rule_says() {
 #[test]
 fn the_first_thousand_by_key_are_offered_with_the_note() {
     let (fake, records) = attach_world();
-    scenarios::with_loose_tasks(&fake, "CASE", 1200);
+    scenario::with_loose_tasks(&fake, "CASE", 1200);
     let harness = open_epic(&fake, "CASE", &records.case.first);
 
     add_existing(&harness);

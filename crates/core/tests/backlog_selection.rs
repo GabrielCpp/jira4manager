@@ -15,10 +15,10 @@ use j4m_core::test_support::{
     backlog_view, board_content, board_loaded, choose_board, column_keys, drawn_section,
     empty_line, sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label, toggle_of,
 };
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BoardDef, Call, FakeJira, Held, move_target};
+use jira_api::scenario::{
     BacklogMix, capped_destination, forget_issue, set_boards, set_status, unplanned_cap,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira, Held, move_target};
 use jira_api::{JiraError, MOVE_LIMIT};
 use serde_json::{Value, json};
 use support::backlog::{

@@ -5,19 +5,19 @@ mod support;
 
 use std::time::Duration;
 
-use jira_api::fake::scenarios::parent_of;
-use jira_api::fake::world::{SprintDef, World, plain_document};
-use jira_api::fake::{
-    BacklogFault, BoardDef, Call, FakeJira, PageAsk, ScreenKind, descriptions, scenarios,
-    status_400,
+use jira_api::local_jira::{
+    BacklogFault, BoardDef, Call, FakeJira, PageAsk, ScreenKind, descriptions, status_400,
 };
+use jira_api::scenario;
+use jira_api::scenario::parent_of;
+use jira_api::world::{SprintDef, World, plain_document};
 use jira_api::{
     BacklogSearch, BoardIssueQuery, CardList, EPIC_ROW_FIELDS, IssueEdit, IssueQuery, JiraApi,
     JiraError, ListScope, PortScope, ROW_FIELDS, SectionList, SectionQuery, SprintStates,
 };
 use serde_json::{Value, json};
 
-fn body(outcome: Result<jira_api::fake::Answer, jira_api::fake::Refusal>) -> Value {
+fn body(outcome: Result<jira_api::local_jira::Answer, jira_api::local_jira::Refusal>) -> Value {
     outcome.unwrap().body
 }
 
@@ -56,7 +56,7 @@ fn projects_come_sorted_by_name_without_case() {
 #[test]
 fn projects_page_by_start_at() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_projects(&fake, 150);
+    scenario::with_projects(&fake, 150);
     let (first, second) = fake.with_world(|w| {
         (
             body(w.search_projects(Some(0), Some(100), Some("name"))),
@@ -316,7 +316,7 @@ fn the_missing_pair_is_not_valid() {
 #[test]
 fn a_transition_screen_refuses_with_resolution() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_transition_screen(&fake);
+    scenario::with_transition_screen(&fake);
     fake.with_world(|w| {
         let list = body(w.transitions("CASE-1"));
         assert_eq!(list["transitions"][2]["hasScreen"], json!(true));
@@ -666,7 +666,7 @@ fn a_null_parent_field_clears_the_parent_and_writes_the_issue() {
 fn the_removal_records_hold_an_epic_per_shape_in_both_styles() {
     let fake = FakeJira::mockup_world();
 
-    let records = scenarios::removal_records(&fake);
+    let records = scenario::removal_records(&fake);
 
     for (project, kept) in [("CASE", &records.case), ("CASE1", &records.case1)] {
         let children = [
@@ -712,7 +712,7 @@ fn the_removal_records_hold_an_epic_per_shape_in_both_styles() {
 #[tokio::test]
 async fn an_ignored_edit_is_answered_and_keeps_the_parent_once() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::removal_records(&fake);
+    let records = scenario::removal_records(&fake);
     let child = records.case.single_child.clone();
     let other = records.case.pair_children[0].clone();
     fake.ignore_next_on(Call::EditIssue, &child);
@@ -777,7 +777,7 @@ fn boards_and_sprints_follow_the_book() {
 #[test]
 fn scenarios_reshape_the_world() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 101);
+    scenario::with_open_issues(&fake, "CASE", 101);
     let first = fake.with_world(|w| {
         body(w.search(
             "project = CASE AND statusCategory != Done",
@@ -789,18 +789,18 @@ fn scenarios_reshape_the_world() {
     assert_eq!(keys(&first).len(), 100);
     assert_eq!(first["isLast"], json!(false));
 
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let none = fake.with_world(|w| {
         body(w.search("project = CASE AND statusCategory != Done", None, &[], None))
     });
     assert_eq!(keys(&none), Vec::<String>::new());
 
-    scenarios::with_duplicate_transitions(&fake, "CASE-7");
-    scenarios::with_no_transitions(&fake, "CASE-8");
+    scenario::with_duplicate_transitions(&fake, "CASE-7");
+    scenario::with_no_transitions(&fake, "CASE-8");
     fake.with_world(|w| {
         w.add_issue("CASE", "Task", "a", "To Do", "Low");
     });
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let page = fake.with_world(|w| body(w.search_projects(None, None, None)));
     assert_eq!(
         page["values"].as_array().unwrap().as_slice(),
@@ -827,7 +827,7 @@ fn first_key_of_type(fake: &FakeJira, type_name: &str) -> String {
 #[test]
 fn a_subtask_type_is_offered_at_level_minus_one() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_subtask(&fake, "CASE");
+    scenario::with_subtask(&fake, "CASE");
     let types = creatable(&fake, "CASE");
     let sub = types.iter().find(|t| t["name"] == "Sub-task").unwrap();
     assert_eq!(sub["hierarchyLevel"], json!(-1));
@@ -859,7 +859,7 @@ fn the_mockup_world_offers_no_subtask_type() {
 #[test]
 fn a_subtask_never_matches_the_standard_type_search() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_subtask(&fake, "CASE");
+    scenario::with_subtask(&fake, "CASE");
     let standard: Vec<String> = creatable(&fake, "CASE")
         .iter()
         .filter(|t| t["hierarchyLevel"] == json!(0))
@@ -883,7 +883,7 @@ fn a_subtask_never_matches_the_standard_type_search() {
 #[test]
 fn the_subtask_screen_is_listed_like_the_other_types() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_subtask(&fake, "CASE");
+    scenario::with_subtask(&fake, "CASE");
     let types = creatable(&fake, "CASE");
     let id = types.iter().find(|t| t["name"] == "Sub-task").unwrap()["id"]
         .as_str()
@@ -915,7 +915,7 @@ fn a_scenario_spec_reshapes_the_world() {
         "project-without-open-issues=OPS",
         "transition-screen",
     ] {
-        scenarios::apply(&fake, spec).unwrap();
+        scenario::apply(&fake, spec).unwrap();
     }
     let (open, ops, standard, epic, done) = fake.with_world(|w| {
         let fields = ["summary".to_owned()];
@@ -957,7 +957,7 @@ fn a_scenario_spec_reshapes_the_world() {
             w.transition_screen.clone().map(|screen| screen.target),
         )
     });
-    assert_eq!(rich["fields"]["description"], scenarios::rich_document());
+    assert_eq!(rich["fields"]["description"], scenario::rich_document());
     assert!(none["fields"]["description"].is_null());
     assert_eq!(dupes["transitions"].as_array().unwrap().len(), 3);
     assert_eq!(
@@ -970,17 +970,17 @@ fn a_scenario_spec_reshapes_the_world() {
 #[test]
 fn project_and_account_scenarios_apply_by_name() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "projects=120").unwrap();
+    scenario::apply(&fake, "projects=120").unwrap();
     let page = fake.with_world(|w| body(w.search_projects(Some(0), Some(100), None)));
     assert_eq!(page["isLast"], json!(false));
-    scenarios::apply(&fake, "browses-nothing").unwrap();
+    scenario::apply(&fake, "browses-nothing").unwrap();
     let page = fake.with_world(|w| body(w.search_projects(None, None, None)));
     assert_eq!(
         page["values"].as_array().unwrap().as_slice(),
         Vec::<Value>::new()
     );
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "transition-screen=Review").unwrap();
+    scenario::apply(&fake, "transition-screen=Review").unwrap();
     assert_eq!(
         fake.with_world(|w| w.transition_screen.clone().map(|screen| screen.target))
             .as_deref(),
@@ -991,7 +991,7 @@ fn project_and_account_scenarios_apply_by_name() {
 #[test]
 fn a_description_scenario_serves_the_book_document_it_names() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "description-panel-table-image=CASE-3").unwrap();
+    scenario::apply(&fake, "description-panel-table-image=CASE-3").unwrap();
     let read = fake.with_world(|w| body(w.read_issue("CASE-3", Some("description"), None)));
     let expected: Value = serde_json::from_str(include_str!(
         "../fixtures/jira/descriptions/panel_table_image.json"
@@ -1007,7 +1007,7 @@ fn every_named_description_parses_and_has_a_scenario() {
         assert_eq!(document["type"], json!("doc"), "{name}");
         let fake = FakeJira::mockup_world();
         let spec = format!("description-{}=CASE-3", name.replace('_', "-"));
-        scenarios::apply(&fake, &spec).unwrap();
+        scenario::apply(&fake, &spec).unwrap();
         let read = fake.with_world(|w| body(w.read_issue("CASE-3", Some("description"), None)));
         assert_eq!(read["fields"]["description"], document, "{name}");
     }
@@ -1032,7 +1032,7 @@ fn a_bad_scenario_spec_is_rejected_with_a_reason() {
         ("move-fail=Sprint 99", "sprint or backlog"),
     ];
     for (spec, needle) in cases {
-        let error = scenarios::apply(&fake, spec).unwrap_err();
+        let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
         assert!(
             error.contains(spec.split('=').next().unwrap()),
@@ -1056,7 +1056,7 @@ fn the_rich_document_holds_every_named_node() {
         }
     }
     let mut types = Vec::new();
-    collect(&scenarios::rich_document(), &mut types);
+    collect(&scenario::rich_document(), &mut types);
     for node in [
         "paragraph",
         "heading",
@@ -1084,7 +1084,7 @@ fn the_rich_document_holds_every_named_node() {
     ] {
         assert!(types.iter().any(|t| t == node), "missing {node}");
     }
-    let levels: Vec<i64> = scenarios::rich_document()["content"]
+    let levels: Vec<i64> = scenario::rich_document()["content"]
         .as_array()
         .unwrap()
         .iter()
@@ -1097,8 +1097,8 @@ fn the_rich_document_holds_every_named_node() {
 #[test]
 fn duplicate_and_empty_transition_lists() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_duplicate_transitions(&fake, "CASE-1");
-    scenarios::with_no_transitions(&fake, "CASE-3");
+    scenario::with_duplicate_transitions(&fake, "CASE-1");
+    scenario::with_no_transitions(&fake, "CASE-3");
     let (dupes, empty) =
         fake.with_world(|w| (body(w.transitions("CASE-1")), body(w.transitions("CASE-3"))));
     let ids: Vec<&str> = dupes["transitions"]
@@ -1118,8 +1118,8 @@ fn duplicate_and_empty_transition_lists() {
 fn descriptions_can_be_set_and_cleared() {
     let fake = FakeJira::mockup_world();
     let doc = json!({"type": "doc", "version": 1, "content": []});
-    scenarios::with_rich_description(&fake, "CASE-2", doc.clone());
-    scenarios::with_no_description(&fake, "CASE-1");
+    scenario::with_rich_description(&fake, "CASE-2", doc.clone());
+    scenario::with_no_description(&fake, "CASE-1");
     let (rich, none) = fake.with_world(|w| {
         (
             body(w.read_issue("CASE-2", Some("description"), None)),
@@ -1295,7 +1295,7 @@ fn reviewing(fake: &FakeJira, project: &str) {
 }
 
 fn open_query(fake: &FakeJira) -> IssueQuery {
-    scenarios::with_open_issues(fake, "CASE", 250);
+    scenario::with_open_issues(fake, "CASE", 250);
     reviewing(fake, "CASE");
     let ids: Vec<String> = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
@@ -1416,8 +1416,8 @@ fn the_statuses_read_of_an_unknown_project_is_a_404() {
 #[test]
 fn an_added_status_is_listed_and_a_hidden_one_is_not_but_both_keep_their_issues() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_wont_do(&fake, "CASE");
-    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
+    scenario::with_wont_do(&fake, "CASE");
+    scenario::with_unlisted_status(&fake, "CASE", "Blocked");
 
     fake.with_world(|world| {
         let listed = support::status_names(world, "CASE", 0);
@@ -1432,9 +1432,9 @@ fn an_added_status_is_listed_and_a_hidden_one_is_not_but_both_keep_their_issues(
 #[tokio::test]
 async fn a_hidden_status_still_counts_as_open_and_a_wont_do_as_done() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 1);
-    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
-    scenarios::with_wont_do(&fake, "CASE");
+    scenario::with_open_issues(&fake, "CASE", 1);
+    scenario::with_unlisted_status(&fake, "CASE", "Blocked");
+    scenario::with_wont_do(&fake, "CASE");
     let ids = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
             .as_array()
@@ -1468,8 +1468,8 @@ async fn a_hidden_status_still_counts_as_open_and_a_wont_do_as_done() {
 #[tokio::test]
 async fn a_priorityless_issue_sorts_after_every_prioritised_one() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 3);
-    scenarios::with_priorityless_issue(&fake, "CASE");
+    scenario::with_open_issues(&fake, "CASE", 3);
+    scenario::with_priorityless_issue(&fake, "CASE");
     reviewing(&fake, "CASE");
     let ids = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
@@ -1495,7 +1495,7 @@ async fn a_priorityless_issue_sorts_after_every_prioritised_one() {
 #[tokio::test]
 async fn an_epic_search_returns_only_the_summary_and_status_fields() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_epic(&fake, "CASE");
+    scenario::with_epic(&fake, "CASE");
     let epic_id = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
             .as_array()
@@ -1519,7 +1519,7 @@ async fn an_epic_search_returns_only_the_summary_and_status_fields() {
 #[tokio::test]
 async fn the_value_mix_seeds_two_people_with_one_name_epics_and_a_priorityless_issue() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    scenario::apply(&fake, "value-mix=CASE").unwrap();
     reviewing(&fake, "CASE");
     let ids = fake.with_world(|world| {
         body(world.creatable_types("CASE", None, None))["issueTypes"]
@@ -1710,7 +1710,7 @@ fn create(
     type_name: &str,
     summary: &str,
     fields: &[(&str, Value)],
-) -> Result<Value, jira_api::fake::Refusal> {
+) -> Result<Value, jira_api::local_jira::Refusal> {
     let mut sent = json!({
         "project": {"key": project},
         "issuetype": {"id": type_id(world, project, type_name)},
@@ -2621,7 +2621,7 @@ fn the_people_and_reference_fields_sit_where_the_book_puts_them() {
 fn a_create_keeps_every_person_label_reference_and_sprint_it_was_sent() {
     let mut world = World::mockup();
     let epic = created_key(&mut world, "CASE", "Epic", &[]);
-    let manager = jira_api::fake::world::MANAGER_ID;
+    let manager = jira_api::world::MANAGER_ID;
 
     let key = created_key(
         &mut world,
@@ -2643,7 +2643,7 @@ fn a_create_keeps_every_person_label_reference_and_sprint_it_was_sent() {
     assert_eq!(fields["assignee"]["accountId"], json!(manager));
     assert_eq!(
         fields["assignee"]["emailAddress"],
-        json!(jira_api::fake::world::MANAGER_EMAIL)
+        json!(jira_api::world::MANAGER_EMAIL)
     );
     let reviewer = &fields[id_of(&world, "CASE", "Story", "Reviewer")];
     assert_eq!(reviewer["displayName"], json!("Ana Ruiz"));
@@ -2760,10 +2760,10 @@ fn the_label_read_lists_a_label_once_a_create_carries_it_and_pages_by_start_and_
 fn the_people_reads_narrow_by_text_and_the_site_read_needs_text() {
     let world = World::mockup();
     let everyone = body(world.assignable_people("CASE", None));
-    assert_eq!(ids_of(&everyone), [jira_api::fake::world::MANAGER_ID]);
+    assert_eq!(ids_of(&everyone), [jira_api::world::MANAGER_ID]);
     assert_eq!(
         ids_of(&body(world.assignable_people("CASE", Some("ruiz")))),
-        [jira_api::fake::world::MANAGER_ID]
+        [jira_api::world::MANAGER_ID]
     );
     assert_eq!(
         ids_of(&body(
@@ -2783,14 +2783,14 @@ fn the_people_reads_narrow_by_text_and_the_site_read_needs_text() {
     );
     assert_eq!(
         ids_of(&body(world.find_people(Some("ana")))),
-        [jira_api::fake::world::MANAGER_ID]
+        [jira_api::world::MANAGER_ID]
     );
 }
 
 #[tokio::test]
 async fn the_create_people_scenario_lists_two_people_of_one_name_apart() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
 
     let found = fake.find_people("dana").await.unwrap();
 
@@ -2803,8 +2803,8 @@ async fn the_create_people_scenario_lists_two_people_of_one_name_apart() {
 #[tokio::test]
 async fn the_port_reads_labels_sprints_and_open_epics() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_epic(&fake, "CASE");
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_epic(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
 
     let sprints = fake
         .board_sprints(1, SprintStates::ActiveAndFuture, 0)
@@ -2855,8 +2855,8 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
 #[tokio::test]
 async fn open_epics_come_by_project_then_number_not_by_text() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_epic(&fake, "CASE");
-    scenarios::with_epic(&fake, "CASE");
+    scenario::with_epic(&fake, "CASE");
+    scenario::with_epic(&fake, "CASE");
     let types = fake.creatable_types("CASE").await.unwrap();
     let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
     let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), PortScope::OpenEpics);
@@ -3187,7 +3187,7 @@ async fn the_content_read_answers_the_field_and_updated_and_is_recorded_with_its
     let fake = FakeJira::mockup_world();
     let criteria = fake.with_world(|w| id_of(w, "CASE", "Story", "Acceptance criteria"));
     let document = descriptions::document("criteria").unwrap();
-    scenarios::with_rich_field(&fake, "CASE-2", &criteria, &document);
+    scenario::with_rich_field(&fake, "CASE-2", &criteria, &document);
 
     let read = fake.read_content("CASE-2", &criteria).await.unwrap();
 
@@ -3524,7 +3524,7 @@ async fn the_port_moves_are_recorded_and_can_be_refused() {
 #[tokio::test]
 async fn a_renamed_level_one_type_shows_its_name_and_keeps_its_id() {
     let fake = FakeJira::mockup_world();
-    let epic = scenarios::saga_project(&fake);
+    let epic = scenario::saga_project(&fake);
 
     let types = fake.creatable_types("CASE1").await.unwrap();
     let saga = types.iter().find(|t| t.hierarchy_level == Some(1)).unwrap();
@@ -3551,7 +3551,7 @@ async fn a_renamed_level_one_type_shows_its_name_and_keeps_its_id() {
 #[tokio::test]
 async fn unlevelled_creatable_types_keep_their_levels_in_the_project_types() {
     let fake = FakeJira::mockup_world();
-    scenarios::unlevelled_types(&fake, "CASE");
+    scenario::unlevelled_types(&fake, "CASE");
 
     let creatable = fake.creatable_types("CASE").await.unwrap();
     let levels = fake.project_issue_types("10000").await.unwrap();
@@ -3569,7 +3569,7 @@ async fn unlevelled_creatable_types_keep_their_levels_in_the_project_types() {
 #[tokio::test]
 async fn a_withheld_level_one_type_is_still_a_type_of_the_project() {
     let fake = FakeJira::mockup_world();
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
 
     let creatable = fake.creatable_types("CASE").await.unwrap();
     let all = fake.project_issue_types("10000").await.unwrap();
@@ -3581,7 +3581,7 @@ async fn a_withheld_level_one_type_is_still_a_type_of_the_project() {
 #[tokio::test]
 async fn the_epic_scenario_counts_a_foreign_child_out_of_its_project() {
     let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
+    let epics = scenario::epics_in_case(&fake);
     let query = IssueQuery::under(
         "CASE",
         std::slice::from_ref(&epics.with_children),
@@ -3603,16 +3603,16 @@ async fn the_epic_scenario_counts_a_foreign_child_out_of_its_project() {
 #[tokio::test]
 async fn a_forgotten_issue_answers_the_missing_issue_and_leaves_every_search() {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::navigation_records(&fake).case;
+    let keys = scenario::navigation_records(&fake).case;
     let (epic, gone, kept) = (&keys.with_children, &keys.children[0], &keys.children[1]);
 
-    scenarios::forget_issue(&fake, gone);
+    scenario::forget_issue(&fake, gone);
     let under = IssueQuery::under("CASE", std::slice::from_ref(epic), PortScope::Children);
     let listed = fake.search_page(&under, None).await.unwrap();
     assert!(listed.issues.iter().all(|row| &row.key != gone));
     assert!(listed.issues.iter().any(|row| &row.key == kept));
 
-    scenarios::forget_issue(&fake, epic);
+    scenario::forget_issue(&fake, epic);
     let refusal = fake.with_world(|world| world.read_issue(epic, None, None).unwrap_err());
     assert_eq!(refusal.status, 404);
     assert_eq!(
@@ -3635,7 +3635,7 @@ fn required_ids(world: &World, project: &str, type_name: &str) -> Vec<String> {
 #[test]
 fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_story() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_create_records(&fake);
+    let records = scenario::epic_create_records(&fake);
     let name = records.epic_name_field.as_str();
 
     let required = fake.with_world(|w| screen_fields(w, "EPN", "Epic"));
@@ -3682,7 +3682,7 @@ fn the_epic_create_records_serve_epic_name_by_its_schema_and_each_screen_of_the_
 #[tokio::test]
 async fn the_attach_records_hold_every_kind_of_candidate_and_the_rest_in_both_styles() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::attach_records(&fake);
+    let records = scenario::attach_records(&fake);
 
     for (project, held) in [("CASE", &records.case), ("CASE1", &records.case1)] {
         let types = fake.creatable_types(project).await.unwrap();
@@ -3743,17 +3743,17 @@ fn the_loose_tasks_scenario_adds_open_tasks_and_removes_nothing() {
     let fake = FakeJira::mockup_world();
     let before = fake.with_world(|w| w.issues.len());
 
-    scenarios::apply(&fake, "loose-tasks=CASE:1200").unwrap();
+    scenario::apply(&fake, "loose-tasks=CASE:1200").unwrap();
 
     assert_eq!(fake.with_world(|w| w.issues.len()), before + 1200);
-    assert!(scenarios::apply(&fake, "loose-tasks=CASE").is_err());
-    assert!(scenarios::apply(&fake, "attach").is_ok());
+    assert!(scenario::apply(&fake, "loose-tasks=CASE").is_err());
+    assert!(scenario::apply(&fake, "attach").is_ok());
 }
 
 #[test]
 fn the_child_create_records_drop_parent_from_some_screens_and_require_it_on_another() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::child_create_records(&fake);
+    let records = scenario::child_create_records(&fake);
     let holds = |project: &str, type_name: &str| {
         fake.with_world(|w| screen(w, project, type_name))
             .contains(&"parent".to_owned())
@@ -3841,7 +3841,7 @@ fn an_issues_own_edit_screen_lists_its_fields_and_refuses_the_others() {
 #[test]
 fn an_issues_own_flow_offers_only_the_moves_from_its_status() {
     let mut world = World::mockup();
-    world.set_issue_flow("CASE-1", &scenarios::CHAIN);
+    world.set_issue_flow("CASE-1", &scenario::CHAIN);
     let ids: Vec<(String, String)> = body(world.transitions("CASE-2"))["transitions"]
         .as_array()
         .unwrap()
@@ -3894,7 +3894,7 @@ fn the_pair_screen_asks_resolution_then_fix_versions() {
 #[test]
 fn the_epic_edit_records_hold_the_storys_screens_and_values_in_both_projects() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_edit_records(&fake);
+    let records = scenario::epic_edit_records(&fake);
     fake.with_world(|world| {
         for project in [&records.case, &records.case1] {
             let ids = |key: &str| edit_screen_ids(world, key);
@@ -3978,7 +3978,7 @@ fn the_epic_edit_records_hold_the_storys_screens_and_values_in_both_projects() {
 fn the_served_ops_epic_screen_stays_without_the_added_record() {
     let served = FakeJira::mockup_world();
     let recorded = FakeJira::mockup_world();
-    let records = scenarios::epic_create_records(&recorded);
+    let records = scenario::epic_create_records(&recorded);
 
     let plain = served.with_world(|w| screen(w, "OPS", "Epic"));
     let added = recorded.with_world(|w| screen(w, "OPS", "Epic"));
@@ -3990,7 +3990,7 @@ fn the_served_ops_epic_screen_stays_without_the_added_record() {
 #[test]
 fn an_epic_without_a_required_epic_name_is_refused_under_its_id() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_create_records(&fake);
+    let records = scenario::epic_create_records(&fake);
     let make = |extra: Option<(&str, &str)>| {
         let mut fields =
             json!({"project": {"key": "EPN"}, "issuetype": {"name": "Epic"}, "summary": "Named"});
@@ -4015,7 +4015,7 @@ fn an_epic_without_a_required_epic_name_is_refused_under_its_id() {
 #[test]
 fn a_saga_named_project_lists_a_level_one_saga_with_the_portal_epic_fields() {
     let fake = FakeJira::mockup_world();
-    scenarios::saga_named(&fake);
+    scenario::saga_named(&fake);
 
     let types = fake.with_world(|w| body(w.creatable_types("CASE1", None, None)));
     let level_one: Vec<&str> = types["issueTypes"]
@@ -4035,7 +4035,7 @@ fn a_saga_named_project_lists_a_level_one_saga_with_the_portal_epic_fields() {
 #[test]
 fn the_epic_create_scenario_applies_by_name() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "epic-create").unwrap();
+    scenario::apply(&fake, "epic-create").unwrap();
 
     assert_eq!(fake.with_world(|w| screen(w, "EPR", "Epic")).len(), 8);
 }
@@ -4114,7 +4114,7 @@ fn statuses_clause(world: &World, board: &str, names: &[&str]) -> String {
 #[test]
 fn a_board_lists_its_statuses_in_rank_order_whatever_the_priority_or_key() {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
+    scenario::board_rank(&fake);
     fake.with_world(|world| {
         let jql = statuses_clause(world, "2", &["To Do"]);
         assert_eq!(
@@ -4314,7 +4314,7 @@ fn the_board_list_ignores_the_sub_filter_as_jira_does_unless_the_jql_asks_it() {
 #[test]
 fn the_cap_scenario_ranks_ops_1250_issues_in_key_order() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "board-cap").unwrap();
+    scenario::apply(&fake, "board-cap").unwrap();
     fake.with_world(|world| {
         let jql = statuses_clause(world, "3", &["To Do"]);
         let listed = keys(&board_list(world, "3", &jql, 5_000, None));
@@ -4328,7 +4328,7 @@ fn the_cap_scenario_ranks_ops_1250_issues_in_key_order() {
 #[tokio::test]
 async fn the_port_reads_a_board_configuration_and_its_list() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "board-rank").unwrap();
+    scenario::apply(&fake, "board-rank").unwrap();
 
     let configuration = fake.board_configuration(2).await.unwrap();
     let query = BoardIssueQuery {
@@ -4379,7 +4379,7 @@ fn case_clause(world: &World) -> String {
 #[test]
 fn a_sprint_list_keeps_rank_order_against_creation_order() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::sprint_mix(&fake, None);
+    let mix = scenario::sprint_mix(&fake, None);
     fake.with_world(|world| {
         let jql = case_clause(world);
         assert_eq!(keys(&sprint_list(world, &jql, 100, None)), mix.keys[..5]);
@@ -4400,9 +4400,9 @@ fn a_sprint_list_keeps_rank_order_against_creation_order() {
 #[test]
 fn a_sprint_list_narrows_by_project_and_status_and_leaves_out_other_sprints() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::sprint_mix(&fake, None);
-    let foreign = scenarios::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
-    scenarios::in_sprint(&fake, &foreign, 14);
+    let mix = scenario::sprint_mix(&fake, None);
+    let foreign = scenario::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
+    scenario::in_sprint(&fake, &foreign, 14);
     fake.with_world(|world| {
         let jql = case_clause(world);
         let to_do = format!(
@@ -4418,7 +4418,7 @@ fn a_sprint_list_narrows_by_project_and_status_and_leaves_out_other_sprints() {
 #[test]
 fn a_sprint_list_pages_by_token_and_refuses_a_token_it_never_gave() {
     let fake = FakeJira::mockup_world();
-    let made = scenarios::sprint_cap(&fake, 3);
+    let made = scenario::sprint_cap(&fake, 3);
     fake.with_world(|world| {
         let jql = case_clause(world);
         let first = sprint_list(world, &jql, 2, None);
@@ -4446,7 +4446,7 @@ fn a_sprint_list_pages_by_token_and_refuses_a_token_it_never_gave() {
 #[test]
 fn two_active_sprints_list_in_the_order_the_sprints_stand_in() {
     let fake = FakeJira::mockup_world();
-    scenarios::set_sprint(&fake, 15, "active", Some("2027-01-01T12:00:00.000Z"));
+    scenario::set_sprint(&fake, 15, "active", Some("2027-01-01T12:00:00.000Z"));
     fake.with_world(|world| {
         let listed = body(world.board_sprints("1", Some("active"), Some(0), None));
         let ids: Vec<u64> = listed["values"]
@@ -4467,7 +4467,7 @@ fn two_active_sprints_list_in_the_order_the_sprints_stand_in() {
 #[tokio::test]
 async fn the_port_reads_a_sprint_list_under_its_own_call() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::sprint_mix(&fake, None);
+    let mix = scenario::sprint_mix(&fake, None);
     let configuration = fake.board_configuration(1).await.unwrap();
     let query = BoardIssueQuery {
         list: CardList::Sprint {
@@ -4644,7 +4644,7 @@ fn only_the_scrum_board_of_multi_has_a_dated_active_sprint() {
 #[test]
 fn each_squad_board_draws_its_own_cards_over_one_set_of_tasks() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::multi_mix(&fake);
+    let mix = scenario::multi_mix(&fake);
     let summaries = ["summary".to_owned()];
     let listed = |board: &str| {
         keys(&fake.with_world(|w| {
@@ -4710,9 +4710,9 @@ async fn multi_offers_a_task_and_an_epic_and_starts_a_task_in_to_do() {
 #[test]
 fn the_squad_settings_close_the_sprint_break_a_board_and_break_the_list() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "multi-no-sprint").unwrap();
-    scenarios::apply(&fake, "board-unreadable=MULTI lite").unwrap();
-    scenarios::apply(&fake, "board-list-fails=MULTI").unwrap();
+    scenario::apply(&fake, "multi-no-sprint").unwrap();
+    scenario::apply(&fake, "board-unreadable=MULTI lite").unwrap();
+    scenario::apply(&fake, "board-list-fails=MULTI").unwrap();
 
     fake.with_world(|w| {
         let active = body(w.board_sprints("4", Some("active"), Some(0), None));
@@ -4723,8 +4723,8 @@ fn the_squad_settings_close_the_sprint_break_a_board_and_break_the_list() {
         assert!(w.boards(Some("CASE"), None, None).is_ok());
     });
 
-    scenarios::board_unreadable(&fake, "MULTI lite", false).unwrap();
-    scenarios::board_list_fails(&fake, "MULTI", false);
+    scenario::board_unreadable(&fake, "MULTI lite", false).unwrap();
+    scenario::board_list_fails(&fake, "MULTI", false);
     fake.with_world(|w| {
         assert!(w.board_configuration("6").is_ok());
         assert!(w.boards(Some("MULTI"), None, None).is_ok());
@@ -4740,7 +4740,7 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         ("board-list-fails=NOPE", "project"),
         ("multi-no-sprint=1", "takes no"),
     ] {
-        let error = scenarios::apply(&fake, spec).unwrap_err();
+        let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
 }
@@ -4760,11 +4760,11 @@ fn listed(world: &mut World, board: &str, jql: &str, size: u32, token: Option<&s
 #[test]
 fn a_backlog_list_holds_the_unplanned_open_issues_of_the_boards_project_in_rank_order() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
+    let mix = scenario::backlog_mix(&fake);
     fake.with_world(|world| world.add_sprint(SprintDef::new(CLOSED, "Sprint 13", "closed")));
-    let closed_only = scenarios::add_issue(&fake, "CASE", "Task", "Left behind", "To Do");
-    scenarios::in_sprint(&fake, &closed_only, CLOSED);
-    let foreign = scenarios::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
+    let closed_only = scenario::add_issue(&fake, "CASE", "Task", "Left behind", "To Do");
+    scenario::in_sprint(&fake, &closed_only, CLOSED);
+    let foreign = scenario::add_issue(&fake, "OPS", "Task", "Borrowed", "To Do");
     fake.with_world(|world| {
         let all = listed(world, "1", "project = CASE", 100, None);
 
@@ -4793,7 +4793,7 @@ fn a_backlog_list_holds_the_unplanned_open_issues_of_the_boards_project_in_rank_
 #[test]
 fn a_backlog_list_pages_by_token_and_refuses_a_foreign_token_and_board() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
+    let mix = scenario::backlog_mix(&fake);
     fake.with_world(|world| {
         let first = listed(world, "1", "project = CASE", 2, None);
         let token = first["nextPageToken"].as_str().unwrap().to_owned();
@@ -4827,8 +4827,8 @@ fn a_backlog_list_pages_by_token_and_refuses_a_foreign_token_and_board() {
 #[test]
 fn a_kanban_backlog_list_holds_the_backlog_columns_statuses() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "board-rank").unwrap();
-    let waiting = scenarios::add_issue(&fake, "CASE1", "Task", "Not yet planned", "Backlog");
+    scenario::apply(&fake, "board-rank").unwrap();
+    let waiting = scenario::add_issue(&fake, "CASE1", "Task", "Not yet planned", "Backlog");
     fake.with_world(|world| {
         let listed = keys(&listed(world, "2", "project = CASE1", 100, None));
 
@@ -4855,7 +4855,7 @@ fn a_sprint_list_pages_by_the_max_results_the_call_asks() {
 #[tokio::test]
 async fn the_port_reads_each_section_list_under_its_own_call() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
+    let mix = scenario::backlog_mix(&fake);
     let section = |list| SectionQuery {
         list,
         project_key: "CASE".to_owned(),
@@ -4904,8 +4904,8 @@ async fn the_port_reads_each_section_list_under_its_own_call() {
 #[test]
 fn the_backlog_mix_seeds_the_story_fixtures() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
-    let year = scenarios::fake_year();
+    let mix = scenario::backlog_mix(&fake);
+    let year = scenario::fake_year();
     fake.with_world(|world| {
         let sprints = body(world.board_sprints("1", Some("active,future"), None, None));
         let dated: Vec<(Value, Value, Value, Value)> = sprints["values"]
@@ -4921,7 +4921,7 @@ fn the_backlog_mix_seeds_the_story_fixtures() {
                 )
             })
             .collect();
-        let noon = |month, day| json!(scenarios::utc_noon(year, month, day));
+        let noon = |month, day| json!(scenario::utc_noon(year, month, day));
         assert_eq!(
             dated,
             [
@@ -5022,7 +5022,7 @@ fn each_boards_filter_reads_back_with_its_projects_rank_query_and_no_other_id_do
 #[test]
 fn a_rank_change_moves_the_issue_in_the_backlog_list_and_in_a_ranked_search() {
     let fake = FakeJira::mockup_world();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
     fake.with_world(|world| {
         let waiting = status_id(world, "2", "Backlog").join(", ");
         let jql = format!("project = CASE1 AND status in ({waiting}) ORDER BY Rank ASC");
@@ -5052,7 +5052,7 @@ fn a_rank_change_moves_the_issue_in_the_backlog_list_and_in_a_ranked_search() {
 #[test]
 fn a_rank_change_without_issues_or_a_target_is_refused_and_moves_nothing() {
     let fake = FakeJira::mockup_world();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
     fake.with_world(|world| {
         let many = vec![rank.medium.clone(); 51];
         for (status, payload) in [
@@ -5090,7 +5090,7 @@ fn a_rank_change_without_issues_or_a_target_is_refused_and_moves_nothing() {
 #[test]
 fn an_issue_ranked_before_itself_keeps_its_place() {
     let fake = FakeJira::mockup_world();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
     fake.with_world(|world| {
         let payload = json!({"issues": [rank.highest], "rankBeforeIssue": rank.highest});
         assert_eq!(world.rank_issues(&payload).unwrap().status, 204);
@@ -5105,7 +5105,7 @@ fn an_issue_ranked_before_itself_keeps_its_place() {
 fn a_backlog_fault_answers_every_list_request_after_the_ones_it_lets_through() {
     for (status, message) in [(400, NO_BACKLOG), (500, NO_READ)] {
         let fake = FakeJira::mockup_world();
-        scenarios::fault_backlog(
+        scenario::fault_backlog(
             &fake,
             "CASE1 board",
             Some(BacklogFault { status, after: 1 }),
@@ -5133,7 +5133,7 @@ fn a_backlog_fault_answers_every_list_request_after_the_ones_it_lets_through() {
             assert!(world.board_backlog("1", &PageAsk::default()).is_ok());
         });
 
-        scenarios::fault_backlog(&fake, "CASE1 board", None).unwrap();
+        scenario::fault_backlog(&fake, "CASE1 board", None).unwrap();
 
         fake.with_world(|world| {
             assert!(world.board_backlog("2", &PageAsk::default()).is_ok());
@@ -5144,8 +5144,8 @@ fn a_backlog_fault_answers_every_list_request_after_the_ones_it_lets_through() {
 #[test]
 fn the_backlog_settings_refuse_and_fail_the_named_boards_list() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "backlog-400=CASE1 board").unwrap();
-    scenarios::apply(&fake, "backlog-fail=MULTI flow").unwrap();
+    scenario::apply(&fake, "backlog-400=CASE1 board").unwrap();
+    scenario::apply(&fake, "backlog-fail=MULTI flow").unwrap();
 
     fake.with_world(|world| {
         let ask = PageAsk::default();
@@ -5166,7 +5166,7 @@ fn the_backlog_settings_refuse_and_fail_the_named_boards_list() {
         ("backlog-400", "needs"),
         ("backlog-fail", "needs"),
     ] {
-        let error = scenarios::apply(&fake, spec).unwrap_err();
+        let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
 }
@@ -5174,7 +5174,7 @@ fn the_backlog_settings_refuse_and_fail_the_named_boards_list() {
 #[tokio::test]
 async fn the_port_reads_the_filter_and_the_fallback_search_under_their_calls() {
     let fake = FakeJira::mockup_world();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
     let statuses = fake.with_world(|world| status_id(world, "2", "Backlog"));
 
     let listed = fake
@@ -5217,7 +5217,7 @@ async fn the_port_reads_the_filter_and_the_fallback_search_under_their_calls() {
 fn the_kanban_rank_seed_ranks_three_waiting_issues_and_starts_a_fourth() {
     let fake = FakeJira::mockup_world();
 
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
 
     assert_eq!(
         [&rank.low, &rank.highest, &rank.medium, &rank.started],
@@ -5252,11 +5252,11 @@ fn the_kanban_rank_seed_ranks_three_waiting_issues_and_starts_a_fourth() {
 #[test]
 fn the_empty_and_cap_seeds_leave_none_and_1250_waiting_in_key_order() {
     let empty = FakeJira::mockup_world();
-    scenarios::kanban_empty(&empty);
+    scenario::kanban_empty(&empty);
     empty.with_world(|world| assert_eq!(backlog_keys(world, "2"), Vec::<String>::new()));
 
     let capped = FakeJira::mockup_world();
-    scenarios::kanban_cap(&capped);
+    scenario::kanban_cap(&capped);
 
     capped.with_world(|world| {
         let waiting: Vec<&str> = world
@@ -5274,7 +5274,7 @@ fn the_empty_and_cap_seeds_leave_none_and_1250_waiting_in_key_order() {
 fn the_kanban_shapes_seed_holds_each_backlog_column_and_age() {
     let fake = FakeJira::mockup_world();
 
-    let shapes = scenarios::kanban_shapes(&fake);
+    let shapes = scenario::kanban_shapes(&fake);
 
     fake.with_world(|world| {
         let kind = |board: u32| body(world.board_configuration(&board.to_string()))["type"].clone();
@@ -5335,7 +5335,7 @@ fn filter_rows<'a>(world: &'a World, project: &str, wanted: &[&str]) -> Vec<Row<
 fn the_filter_mix_labels_the_working_bug_and_adds_a_childless_epic() {
     let fake = FakeJira::mockup_world();
 
-    let mix = scenarios::filter_mix(&fake);
+    let mix = scenario::filter_mix(&fake);
 
     fake.with_world(|world| {
         let labelled: Vec<(&str, Vec<&str>)> = world
@@ -5371,7 +5371,7 @@ fn the_filter_mix_labels_the_working_bug_and_adds_a_childless_epic() {
 fn the_kanban_filter_mix_types_two_bugs_and_labels_two_intake_tasks() {
     let fake = FakeJira::mockup_world();
 
-    let mix = scenarios::kanban_filter_mix(&fake);
+    let mix = scenario::kanban_filter_mix(&fake);
 
     assert_eq!(mix.board, ["CASE1-1", "CASE1-2", "CASE1-3", "CASE1-54"]);
     assert_eq!(mix.backlog, ["CASE1-51", "CASE1-52", "CASE1-53"]);
@@ -5410,7 +5410,7 @@ fn the_kanban_filter_mix_types_two_bugs_and_labels_two_intake_tasks() {
 fn the_filter_cap_makes_the_first_hundred_keys_of_each_run_bugs() {
     let fake = FakeJira::mockup_world();
 
-    assert_eq!(scenarios::apply(&fake, "filter-cap"), Ok(()));
+    assert_eq!(scenario::apply(&fake, "filter-cap"), Ok(()));
 
     fake.with_world(|world| {
         let bugs = |project: &str, status: &str| -> Vec<&str> {
@@ -5439,8 +5439,8 @@ fn the_filter_cap_makes_the_first_hundred_keys_of_each_run_bugs() {
 fn the_filter_scenarios_are_reachable_by_name() {
     for name in ["board-filter", "kanban-filter", "filter-cap"] {
         let fake = FakeJira::mockup_world();
-        assert_eq!(scenarios::apply(&fake, name), Ok(()), "{name}");
-        assert!(scenarios::apply(&fake, &format!("{name}=CASE")).is_err());
+        assert_eq!(scenario::apply(&fake, name), Ok(()), "{name}");
+        assert!(scenario::apply(&fake, &format!("{name}=CASE")).is_err());
     }
 }
 
@@ -5454,8 +5454,8 @@ fn offered(world: &World, key: &str) -> Vec<Value> {
 #[test]
 fn a_closed_route_is_not_offered_and_its_write_is_refused() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "closed-route=OPS:Done:To Do").unwrap();
-    scenarios::apply(&fake, "done-issue=OPS").unwrap();
+    scenario::apply(&fake, "closed-route=OPS:Done:To Do").unwrap();
+    scenario::apply(&fake, "done-issue=OPS").unwrap();
     fake.with_world(|w| {
         let done = w
             .issues
@@ -5489,14 +5489,14 @@ fn a_closed_route_setting_needs_a_project_a_from_and_a_to() {
         "required-pair-screen=NONE",
         "blocked-column=NONE",
     ] {
-        assert!(scenarios::apply(&fake, spec).is_err(), "{spec}");
+        assert!(scenario::apply(&fake, spec).is_err(), "{spec}");
     }
 }
 
 #[test]
 fn a_pair_screen_guards_every_move_into_done_of_its_project_alone() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "required-pair-screen=OPS").unwrap();
+    scenario::apply(&fake, "required-pair-screen=OPS").unwrap();
     fake.with_world(|w| {
         let offers = offered(w, "OPS-1");
         let done = offers
@@ -5543,7 +5543,7 @@ fn a_pair_screen_guards_every_move_into_done_of_its_project_alone() {
 #[test]
 fn a_blocked_column_maps_blocked_first_and_offers_no_move_into_it() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "blocked-column=OPS").unwrap();
+    scenario::apply(&fake, "blocked-column=OPS").unwrap();
     fake.with_world(|w| {
         let board = w.board_id_named("OPS board").unwrap().to_string();
         let configuration = body(w.board_configuration(&board));
@@ -5584,7 +5584,7 @@ fn a_blocked_column_maps_blocked_first_and_offers_no_move_into_it() {
 #[test]
 fn the_card_move_rank_seed_ranks_three_cards_with_the_second_in_progress() {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::card_move_rank(&fake);
+    let keys = scenario::card_move_rank(&fake);
 
     assert_eq!(keys, ["CASE1-1", "CASE1-2", "CASE1-3"]);
     fake.with_world(|w| {
@@ -5658,7 +5658,7 @@ fn a_create_names_its_reporter_else_the_creator_and_never_clears_it() {
         &[("Reporter", json!({"accountId": "acc-second"}))],
     );
 
-    let creator = jira_api::fake::world::MANAGER_ID;
+    let creator = jira_api::world::MANAGER_ID;
     assert_eq!(
         read_fields(&world, &unnamed)["reporter"]["accountId"],
         json!(creator)
@@ -5761,7 +5761,7 @@ fn the_detail_read_answers_the_sandbox_values_of_the_new_screen_fields() {
     assert!(fields[&rank].as_str().unwrap().starts_with("0|i"));
     assert_eq!(
         fields["reporter"]["accountId"],
-        json!(jira_api::fake::world::MANAGER_ID)
+        json!(jira_api::world::MANAGER_ID)
     );
 }
 
@@ -5811,7 +5811,7 @@ fn comment_texts(page: &Value) -> Vec<String> {
 
 fn commented(count: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_comments(&fake, "CASE-2", count);
+    scenario::with_comments(&fake, "CASE-2", count);
     fake
 }
 
@@ -6003,7 +6003,7 @@ async fn the_port_reads_a_comment_page_and_can_hold_or_fail_one_page_by_its_offs
 #[test]
 fn the_comment_mix_holds_every_class_of_row_and_the_seeds_name_only_fictional_people() {
     let fake = FakeJira::mockup_world();
-    let ids = scenarios::comment_mix(&fake, "CASE-3");
+    let ids = scenario::comment_mix(&fake, "CASE-3");
     assert_eq!(ids.len(), 8);
     let page = fake.with_world(|w| body(w.issue_comments("CASE-3", None, None, Some("created"))));
     let comments = page["comments"].as_array().unwrap();

@@ -1,4 +1,4 @@
-use jira_api::fake::{World, status_400};
+use jira_api::local_jira::{World, status_400};
 use jira_api::{CreateField, IssueType, JiraError};
 use serde_json::{Value, json};
 

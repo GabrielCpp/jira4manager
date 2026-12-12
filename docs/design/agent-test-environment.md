@@ -74,7 +74,7 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 
 `cargo xtask fake-jira --port 8787` serves `FakeJira::mockup_world()` over HTTP on `127.0.0.1`. It answers exactly the requests in [jira-api-per-view.md](jira-api-per-view.md). Any other request gets a 404 with `fake-jira does not serve <method> <path>` and a line on stderr, so a request missing from the note shows at once. Flags match the knobs of layer 3: `--refuse-writes <status>`, `--refuse-field <field id>`, `--delay-ms <n>` and `--transition-screen`.
 
-`--scenario <name>[=<arg>]` repeats and applies the builders of `fake::scenarios` in the order given, before the server starts. An unknown name, a missing or malformed argument, or a project or issue the world lacks stops the command with a message and a non-zero exit. A scenario that rebuilds a project's issues wipes the issues an earlier one added, so list `open-issues` first.
+`--scenario <name>[=<arg>]` repeats and applies the builders of `scenario` in the order given, before the server starts. An unknown name, a missing or malformed argument, or a project or issue the world lacks stops the command with a message and a non-zero exit. A scenario that rebuilds a project's issues wipes the issues an earlier one added, so list `open-issues` first.
 
 | Scenario | Effect |
 |---|---|

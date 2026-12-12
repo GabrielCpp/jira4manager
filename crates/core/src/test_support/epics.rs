@@ -1,4 +1,4 @@
-use jira_api::fake::FakeJira;
+use jira_api::local_jira::FakeJira;
 
 use super::CoreHarness;
 use crate::Intent;

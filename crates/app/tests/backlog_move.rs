@@ -6,10 +6,10 @@ use j4m_app::strings;
 use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
 use j4m_core::{Intent, copy};
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeJira, Held, SprintDef};
+use jira_api::scenario::{
     BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, in_sprint,
 };
-use jira_api::fake::{Call, FakeJira, Held, SprintDef};
 use support::board::{
     FILTER, SIGN_IN_TOAST, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_backlog, await_loaded,
     await_that, calls_sent, hold_section_reads, marked_sections, marks_nothing, menu_open,

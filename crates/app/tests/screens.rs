@@ -39,10 +39,10 @@ use j4m_core::snapshot::{
 };
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, AttachProject, NavigationKeys};
-use jira_api::fake::scenarios::{add_issue, set_boards, set_status};
-use jira_api::fake::world::{MANAGER_ID, ScreenKind};
-use jira_api::fake::{Call, FakeJira, Held, descriptions, status_400};
+use jira_api::local_jira::{Call, FakeJira, Held, descriptions, status_400};
+use jira_api::scenario::{self, AttachProject, NavigationKeys};
+use jira_api::scenario::{add_issue, set_boards, set_status};
+use jira_api::world::{MANAGER_ID, ScreenKind};
 use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
@@ -638,36 +638,36 @@ fn leave_one_loose_issue(fake: &FakeJira, case: &AttachProject) {
 fn epic_world(fake: &FakeJira, state: &str) {
     match state {
         "epic-screen-stop" => {
-            scenarios::epic_edit_records(fake);
+            scenario::epic_edit_records(fake);
             fake.screen("In Progress", ScreenKind::RequiredPair);
         }
         removal if removes(removal) => {
-            scenarios::removal_records(fake);
+            scenario::removal_records(fake);
         }
         attach if attaches(attach) => {
-            let records = scenarios::attach_records(fake);
+            let records = scenario::attach_records(fake);
             if attach == "attach-picker-groups" {
                 leave_one_loose_issue(fake, &records.case);
             }
             if attach == "attach-picker-capped" {
-                scenarios::with_loose_tasks(fake, "CASE", 1200);
+                scenario::with_loose_tasks(fake, "CASE", 1200);
             }
         }
         edit if edited_epic(edit).is_some() => {
-            scenarios::epic_edit_records(fake);
+            scenario::epic_edit_records(fake);
         }
         "epics-empty-open" | "epics-empty-all" | "epics-empty-new-epic" => {
             fake.with_world(|world| world.remove_project_issues("CASE"));
         }
-        "epics-no-type" => scenarios::no_epic_type(fake, "CASE"),
+        "epics-no-type" => scenario::no_epic_type(fake, "CASE"),
         "epic-dialog-browser" => {
-            scenarios::epic_create_records(fake);
+            scenario::epic_create_records(fake);
         }
         "child-dialog-no-type" => {
-            scenarios::child_create_records(fake);
+            scenario::child_create_records(fake);
         }
         _ => {
-            let _ = scenarios::epics_in_case(fake);
+            let _ = scenario::epics_in_case(fake);
         }
     }
     match state {
@@ -675,7 +675,7 @@ fn epic_world(fake: &FakeJira, state: &str) {
         "epics-progress-failed" => fake.refuse_next(Call::SearchProgress, 503),
         "epic-children-failed" => fake.refuse_next(Call::SearchChildren, 503),
         "epic-children-capped" => {
-            let _ = scenarios::epic_with_children(fake, "CASE", 1200);
+            let _ = scenario::epic_with_children(fake, "CASE", 1200);
         }
         _ => {}
     }
@@ -877,7 +877,7 @@ fn remove_child(rig: &support::Rig, state: &str) -> Option<Held> {
 
 fn hovered_line_centre() -> Point<Pixels> {
     let state = "epic-child-remove-hovered";
-    let child = scenarios::removal_records(&FakeJira::mockup_world())
+    let child = scenario::removal_records(&FakeJira::mockup_world())
         .case
         .full_children[0]
         .clone();
@@ -929,7 +929,7 @@ fn drag_for(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, state: &
             window,
             state,
             |fake| {
-                let _ = scenarios::backlog_mix(fake);
+                let _ = scenario::backlog_mix(fake);
             },
             [&row_of(MOVED_ROW), &row_of(SPRINT_ROW)],
         ),
@@ -1126,7 +1126,7 @@ fn navigate(rig: &support::Rig, state: &str, keys: &NavigationKeys) -> Option<He
     }
     let held = (state == "pane-navigating").then(|| rig.hold(Call::ReadIssue));
     if state == "pane-navigation-error" {
-        scenarios::refuse_child_read(&rig.jira, child, 1);
+        scenario::refuse_child_read(&rig.jira, child, 1);
     }
     rig.handle.send(Intent::OpenChild { key: child.clone() });
     rig.quiet();
@@ -1198,30 +1198,30 @@ fn move_a_card(rig: &support::Rig, state: &str) -> Option<Held> {
 
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
-        "board-capped" => scenarios::board_cap(fake),
+        "board-capped" => scenario::board_cap(fake),
         "board-filtered" | "board-no-match" | "board-bar-disabled" | "board-count-tip" => {
-            let _ = scenarios::filter_mix(fake);
+            let _ = scenario::filter_mix(fake);
         }
         "board-empty" | "board-sprint-empty" => {}
         moved if CARD_MOVE_STATES.contains(&moved) => {
-            let [first, ..] = scenarios::card_move_rank(fake);
+            let [first, ..] = scenario::card_move_rank(fake);
             match moved {
-                "board-move-toast" => scenarios::closed_route(fake, "CASE1", "To Do", "Done"),
-                "board-move-screen-toast" => scenarios::required_pair_screen(fake, "CASE1"),
+                "board-move-toast" => scenario::closed_route(fake, "CASE1", "To Do", "Done"),
+                "board-move-screen-toast" => scenario::required_pair_screen(fake, "CASE1"),
                 _ => assert_eq!(first, MOVED_CARD),
             }
         }
         "board-sprint" => {
-            scenarios::sprint_mix(
+            scenario::sprint_mix(
                 fake,
-                Some(&scenarios::utc_noon(scenarios::fake_year(), 11, 28)),
+                Some(&scenario::utc_noon(scenario::fake_year(), 11, 28)),
             );
         }
-        "board-no-sprint" => scenarios::set_sprint(fake, 14, "closed", None),
+        "board-no-sprint" => scenario::set_sprint(fake, 14, "closed", None),
         narrow if fits_the_window(narrow) => {
-            scenarios::sprint_mix(
+            scenario::sprint_mix(
                 fake,
-                Some(&scenarios::utc_noon(scenarios::fake_year(), 11, 28)),
+                Some(&scenario::utc_noon(scenario::fake_year(), 11, 28)),
             );
             if narrow == "board-long-line-720" {
                 long_board_line(fake);
@@ -1229,9 +1229,9 @@ fn board_world(fake: &FakeJira, state: &str) {
         }
         "board-no-board" => set_boards(fake, "CASE1", Vec::new()),
         picker if picker.starts_with("board-picker-") => {
-            let _ = scenarios::multi_mix(fake);
+            let _ = scenario::multi_mix(fake);
         }
-        _ => scenarios::board_rank(fake),
+        _ => scenario::board_rank(fake),
     }
     if !matches!(state, "board-cards" | "board-card-focused") {
         return;
@@ -1261,7 +1261,7 @@ fn fits_the_window(state: &str) -> bool {
 }
 
 fn long_board_line(fake: &FakeJira) {
-    let mut boards = scenarios::listed_boards(fake, &[1]);
+    let mut boards = scenario::listed_boards(fake, &[1]);
     "N".repeat(LONG_NAME_LENGTH).clone_into(&mut boards[0].name);
     set_boards(fake, "CASE", boards);
     fake.with_world(|world| {
@@ -1367,13 +1367,13 @@ fn show_board(rig: &support::Rig, state: &str) -> Option<Held> {
 
 fn kanban_backlog_world(fake: &FakeJira, state: &str) {
     match state {
-        "kanban-backlog-empty" => scenarios::kanban_empty(fake),
-        "kanban-backlog-capped" => scenarios::kanban_cap(fake),
+        "kanban-backlog-empty" => scenario::kanban_empty(fake),
+        "kanban-backlog-capped" => scenario::kanban_cap(fake),
         "kanban-backlog-no-match" => {
-            let _ = scenarios::kanban_filter_mix(fake);
+            let _ = scenario::kanban_filter_mix(fake);
         }
         _ => {
-            let rank = scenarios::kanban_rank(fake);
+            let rank = scenario::kanban_rank(fake);
             let epic = add_issue(fake, "CASE1", "Epic", "Client portal sign in", "To Do");
             adopt(fake, &rank.highest, &epic);
             fake.with_world(|world| {
@@ -1620,8 +1620,8 @@ fn open_palette(rig: &support::Rig, state: &str) {
 
 fn goto_world(fake: &FakeJira, state: &str) {
     match state {
-        "goto-empty" => scenarios::with_project_without_open_issues(fake),
-        "goto-fifty" => scenarios::with_open_issues(fake, "CASE", 60),
+        "goto-empty" => scenario::with_project_without_open_issues(fake),
+        "goto-fifty" => scenario::with_open_issues(fake, "CASE", 60),
         "goto-found-elsewhere" => {
             let key = add_issue(fake, "CASE1", "Task", "Portal claim page", "To Do");
             assert_eq!(key, GOTO_ELSEWHERE_KEY);
@@ -1777,11 +1777,11 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state == "locked-description" {
         let document = descriptions::document("panel_table_image").unwrap();
-        scenarios::with_rich_description(&rig.jira, &key, document);
+        scenario::with_rich_description(&rig.jira, &key, document);
     }
     if state.starts_with("editor-") {
         let document = descriptions::document("supported_only").unwrap();
-        scenarios::with_rich_description(&rig.jira, &key, document);
+        scenario::with_rich_description(&rig.jira, &key, document);
     }
     rig.handle.send(Intent::SelectIssue { key: key.clone() });
     rig.quiet();
@@ -1913,20 +1913,20 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
 
 fn world_for(fake: &FakeJira, state: &str) {
     match state {
-        "issues-empty" => scenarios::with_project_without_open_issues(fake),
+        "issues-empty" => scenario::with_project_without_open_issues(fake),
         "issues-failed" => fake.refuse_next(Call::Search, 503),
         goto if goto.starts_with("goto-") => goto_world(fake, goto),
         "properties-revealed" => bug_with_root_cause(fake),
         epics if shows_epics(epics) => epic_world(fake, epics),
         board if board.starts_with("board-") => board_world(fake, board),
         "backlog-filtered" | "backlog-section-no-match" => {
-            let _ = scenarios::filter_mix(fake);
+            let _ = scenario::filter_mix(fake);
         }
         "backlog-selected-720" => {
-            let _ = scenarios::backlog_cap(fake, 1_000);
+            let _ = scenario::backlog_cap(fake, 1_000);
         }
         backlog if backlog.starts_with("backlog-") => {
-            let _ = scenarios::backlog_mix(fake);
+            let _ = scenario::backlog_mix(fake);
         }
         kanban if kanban.starts_with("kanban-backlog-") => kanban_backlog_world(fake, kanban),
         _ => {}
@@ -1942,7 +1942,7 @@ fn capture_then<T>(
     let fake = FakeJira::mockup_world();
     let keys = NAV_STATES
         .contains(&state)
-        .then(|| scenarios::navigation_records(&fake));
+        .then(|| scenario::navigation_records(&fake));
     world_for(&fake, state);
     let rig = Setup::new().jira(&fake).start();
     let text_system = text_system();
@@ -2831,7 +2831,7 @@ fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
         let [area] = places(
             state,
             |fake| {
-                let _ = scenarios::backlog_mix(fake);
+                let _ = scenario::backlog_mix(fake);
             },
             [id],
         );

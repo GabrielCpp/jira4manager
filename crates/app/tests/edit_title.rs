@@ -6,7 +6,7 @@ use gpui::{ClipboardItem, Modifiers, MouseButton, Pixels, Point, Role, TestAppCo
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Held};
+use jira_api::local_jira::{Call, FakeJira, Held};
 use support::{Ui, assert_no_token, assert_toast_clears_at_four_seconds, retype_title, save_title};
 
 mod support;

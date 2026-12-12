@@ -6,8 +6,9 @@ use gpui::{Role, TestAppContext};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::world::{MANAGER_ID, MANAGER_NAME};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
+use jira_api::world::{MANAGER_ID, MANAGER_NAME};
 use support::{Ui, choose, create_by_keyboard, creates, retry_by_keyboard, screen_reads, type_id};
 
 mod support;
@@ -65,7 +66,7 @@ fn the_toolbar_button_opens_the_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_empty_state_button_opens_the_dialog(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(!ui.node("issues-new").disabled);
     ui.click("issues-new");

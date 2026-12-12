@@ -6,8 +6,8 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios;
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario;
 use support::{
     Ui, assert_create_nodes_named, assert_no_token, assert_nothing_marked, create_screen_address,
     created_key, creates, field_id, field_input, field_names, none, screen_reads, some,
@@ -172,7 +172,7 @@ fn c_stays_a_letter_in_an_editor_and_does_nothing_elsewhere(cx: &mut TestAppCont
 #[gpui::test]
 fn a_project_with_no_level_one_type_offers_no_new_epic(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
     let mut ui = epics_of(cx, &fake);
 
     ui.press("c");
@@ -234,8 +234,8 @@ fn a_failed_types_read_keeps_new_epic_disabled_until_try_again(cx: &mut TestAppC
 #[gpui::test]
 fn each_screen_lists_its_fields_in_order_with_required_marks(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
-    scenarios::saga_named(&fake);
+    scenario::epic_create_records(&fake);
+    scenario::saga_named(&fake);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let expected: [(&str, &[&str]); 3] = [
         (
@@ -332,7 +332,7 @@ fn the_screen_read_shows_loading_then_failure_then_the_fields(cx: &mut TestAppCo
 #[gpui::test]
 fn missing_required_fields_are_named_and_nothing_is_sent(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     open_dialog(&mut ui, NEW_EPIC);
@@ -359,7 +359,7 @@ fn missing_required_fields_are_named_and_nothing_is_sent(cx: &mut TestAppContext
 #[gpui::test]
 fn a_required_field_the_app_cannot_fill_goes_to_the_browser(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "OPS");
     open_dialog(&mut ui, NEW_EPIC);
@@ -395,7 +395,7 @@ fn a_required_field_the_app_cannot_fill_goes_to_the_browser(cx: &mut TestAppCont
 #[gpui::test]
 fn a_resubmit_clears_every_mark_and_line_first(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "EPR");
     open_dialog(&mut ui, NEW_EPIC);
@@ -666,7 +666,7 @@ fn a_field_refusal_stays_with_the_dialog_and_focuses_the_field(cx: &mut TestAppC
 #[gpui::test]
 fn a_refusal_for_a_field_not_shown_goes_to_the_error_line(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_create_records(&fake);
+    let records = scenario::epic_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "EPN");
     open_dialog(&mut ui, NEW_EPIC);
@@ -790,7 +790,7 @@ fn every_failure_line_is_shown_above_the_footer_without_scrolling(cx: &mut TestA
 #[gpui::test]
 fn the_browser_failure_line_is_shown_above_the_footer(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     go_epics(&mut ui, "OPS");
     ui.resize(1280., 440.);

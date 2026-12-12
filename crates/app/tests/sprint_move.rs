@@ -6,7 +6,7 @@ use gpui::{Role, TestAppContext};
 use gpui_component::theme::ThemeMode;
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
 use jira_api::{JiraError, days_from_civil};
 use serde_json::{Value, json};
 use support::epics::assert_role;

@@ -9,9 +9,9 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{CoreHarness, TEST_SITE, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{CoreEvent, Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, EpicEditProject};
-use jira_api::fake::world::{MANAGER_ID, MANAGER_NAME};
-use jira_api::fake::{Call, FakeJira, ScreenKind, status_400};
+use jira_api::local_jira::{Call, FakeJira, ScreenKind, status_400};
+use jira_api::scenario::{self, EpicEditProject};
+use jira_api::world::{MANAGER_ID, MANAGER_NAME};
 use serde_json::{Value, json};
 use support::epics::{
     child_rows, children, choose_epic, count_text, epic_keys, epic_parts, epic_row, epics_view,
@@ -30,7 +30,7 @@ mod support;
 const DUE: &str = "duedate";
 
 fn project(fake: &FakeJira, key: &str) -> EpicEditProject {
-    let records = scenarios::epic_edit_records(fake);
+    let records = scenario::epic_edit_records(fake);
     if key == "CASE" {
         records.case
     } else {

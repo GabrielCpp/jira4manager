@@ -6,8 +6,8 @@ use j4m_core::copy;
 use j4m_core::snapshot::{ChildrenView, Intent, Pill, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, RemovalProject, RemovalRecords, parent_of};
-use jira_api::fake::{Call, FakeJira, Held, status_400};
+use jira_api::local_jira::{Call, FakeJira, Held, status_400};
+use jira_api::scenario::{self, RemovalProject, RemovalRecords, parent_of};
 use serde_json::Value;
 use support::epics::{
     child_keys, child_rows, children, chip_of, choose_epic, counted, epic_parts, epic_rows,
@@ -26,7 +26,7 @@ const PROJECTS: [&str; 2] = ["CASE", "CASE1"];
 
 fn removal_world() -> (FakeJira, RemovalRecords) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::removal_records(&fake);
+    let records = scenario::removal_records(&fake);
     (fake, records)
 }
 
@@ -359,7 +359,7 @@ fn jiras_own_words_make_the_refusal_toast() {
 fn a_deleted_issue_reads_jiras_404_message() {
     let (fake, records, harness) = full_epic("CASE");
     let key = records.full_children[0].clone();
-    scenarios::forget_issue(&fake, &key);
+    scenario::forget_issue(&fake, &key);
 
     remove(&harness, &key);
     await_removals(&harness);
@@ -619,7 +619,7 @@ fn the_only_child_empties_its_epic_and_a_refusal_brings_it_back() {
 #[test]
 fn an_over_cap_epic_loses_and_regains_a_row_without_ever_showing_a_count() {
     let fake = FakeJira::mockup_world();
-    let epic = scenarios::epic_with_children(&fake, "CASE", 1200);
+    let epic = scenario::epic_with_children(&fake, "CASE", 1200);
     let harness = open_epic(&fake, "CASE", &epic);
     harness.settle_until(|_| matches!(children(&harness), ChildrenView::Listed { .. }));
     harness.settle();

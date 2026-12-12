@@ -4,7 +4,8 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{Setup, Ui, http_error};
 
 mod support;
@@ -26,7 +27,7 @@ fn start_refused_projects(cx: &mut TestAppContext) -> Ui<'_> {
 #[gpui::test]
 fn projects_listed_in_jiras_order(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_projects(&fake, 150);
+    scenario::with_projects(&fake, 150);
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     let expected: Vec<String> = (1..=150).map(|at| format!("P{at:03}")).collect();
@@ -87,7 +88,7 @@ fn projects_frame_shows_after_a_failure(cx: &mut TestAppContext) {
 #[gpui::test]
 fn projects_frame_shows_when_there_is_none(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     assert_frame(&mut ui);
@@ -97,7 +98,7 @@ fn projects_frame_shows_when_there_is_none(cx: &mut TestAppContext) {
 #[gpui::test]
 fn projects_none_to_browse_sends_no_search(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     assert_eq!(ui.label("no-project"), copy::NO_PROJECT);
@@ -258,7 +259,7 @@ fn projects_progress_ends_when_nobody_answers_in_30_seconds(cx: &mut TestAppCont
 #[gpui::test]
 fn projects_progress_ends_when_there_is_no_project(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let held = fake.hold(Call::Projects);
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
@@ -299,7 +300,7 @@ fn start_refused_projects_with(cx: &mut TestAppContext, status: u16) -> Ui<'_> {
 
 #[gpui::test]
 fn projects_a_failure_on_a_later_page_shows_no_partial_list(cx: &mut TestAppContext) {
-    let fake = scenarios::alpha_to_zulu_world();
+    let fake = scenario::alpha_to_zulu_world();
     let mut ui = Setup::new().jira(&fake).open(cx);
     let first_page = ui.rig.hold(Call::Projects);
     ui.sign_in();
@@ -335,7 +336,7 @@ fn projects_an_unreadable_answer_is_named_by_its_status(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn projects_try_again_restarts_at_the_first_page_and_fails_again_cleanly(cx: &mut TestAppContext) {
-    let fake = scenarios::alpha_to_zulu_world();
+    let fake = scenario::alpha_to_zulu_world();
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.rig.jira.refuse_next(Call::Projects, 500);
     ui.sign_in();
@@ -361,7 +362,7 @@ fn projects_try_again_restarts_at_the_first_page_and_fails_again_cleanly(cx: &mu
 #[gpui::test]
 fn projects_none_shows_the_sidebar_state_and_the_main_message(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     assert_eq!(ui.label("projects-none"), copy::NO_PROJECT);
@@ -573,7 +574,7 @@ fn projects_selecting_the_current_project_sends_nothing(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn projects_two_hundred_and_one_are_listed_and_the_last_one_is_selectable(cx: &mut TestAppContext) {
-    let fake = scenarios::alpha_to_zulu_world();
+    let fake = scenario::alpha_to_zulu_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     let keys = ui.projects();
     assert_eq!(keys.len(), 201);

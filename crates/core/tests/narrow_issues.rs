@@ -10,7 +10,8 @@ use j4m_core::test_support::{MachineTime, budget_guard};
 use j4m_core::Intent;
 use j4m_core::snapshot::{IssuesState, LabelMode, Pill};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
-use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Recorded};
+use jira_api::scenario;
 use session_support::assert_revoked_screen;
 use support::{
     choose_type, core_budget, issues_view, pick_value, pill_list, row_keys, signed_in,
@@ -102,8 +103,8 @@ fn every_type_choice_and_every_text_change_leaves_the_request_log_alone() {
 #[test]
 fn a_failed_types_read_offers_all_types_only_and_lists_the_standard_issues() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_epic(&fake, "CASE");
-    scenarios::with_subtask(&fake, "CASE");
+    scenario::with_epic(&fake, "CASE");
+    scenario::with_subtask(&fake, "CASE");
     fake.refuse_next(Call::CreatableTypes, 500);
     let harness = signed_in_to(&fake);
 
@@ -179,7 +180,7 @@ fn pill_count(harness: &CoreHarness) -> usize {
 
 fn mixed() -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    scenario::apply(&fake, "value-mix=CASE").unwrap();
     let harness = signed_in_to(&fake);
     (fake, harness)
 }
@@ -332,7 +333,7 @@ fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() 
     );
 
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "value-mix=CASE").unwrap();
+    scenario::apply(&fake, "value-mix=CASE").unwrap();
     let harness = signed_in_to_case1_with_a_triage_task(&fake);
     assert_each_count_is_the_rows_it_shows(
         &harness,

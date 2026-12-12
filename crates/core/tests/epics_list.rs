@@ -7,8 +7,9 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::world::MANAGER_ID;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
+use jira_api::world::MANAGER_ID;
 use support::epics::{
     await_listed, await_progress_queries, content, count_text, counted, done_line, epic_keys,
     epic_pane, epic_parts, epic_row, groups, opened_epic, progress, progress_failure, refresh,
@@ -20,9 +21,9 @@ use support::{
 
 mod support;
 
-fn case_epics() -> (FakeJira, scenarios::CaseEpics) {
+fn case_epics() -> (FakeJira, scenario::CaseEpics) {
     let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
+    let epics = scenario::epics_in_case(&fake);
     (fake, epics)
 }
 
@@ -32,7 +33,7 @@ fn sorted(keys: &[&String]) -> Vec<String> {
     keys
 }
 
-fn open_keys(epics: &scenarios::CaseEpics) -> Vec<String> {
+fn open_keys(epics: &scenario::CaseEpics) -> Vec<String> {
     sorted(&[
         &epics.to_do,
         &epics.in_progress,
@@ -42,7 +43,7 @@ fn open_keys(epics: &scenarios::CaseEpics) -> Vec<String> {
     ])
 }
 
-fn all_keys(epics: &scenarios::CaseEpics) -> Vec<String> {
+fn all_keys(epics: &scenario::CaseEpics) -> Vec<String> {
     let mut keys = open_keys(epics);
     keys.extend(epics.done.clone());
     keys.sort();
@@ -117,7 +118,7 @@ fn every_epic_search_names_the_selected_project() {
 #[test]
 fn a_level_one_type_with_another_name_is_listed_by_its_id() {
     let fake = FakeJira::mockup_world();
-    let sagas = scenarios::saga_project(&fake);
+    let sagas = scenario::saga_project(&fake);
 
     let harness = epics_open(&fake, "CASE1");
 
@@ -133,7 +134,7 @@ fn a_level_one_type_with_another_name_is_listed_by_its_id() {
 #[test]
 fn no_level_one_type_says_so_and_searches_nothing() {
     let (fake, _) = case_epics();
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
 
     let harness = epics_open(&fake, "CASE");
 
@@ -153,7 +154,7 @@ fn a_type_withheld_before_a_refresh_clears_the_rows_and_the_pane() {
     harness.send(Intent::SelectEpic {
         key: epics.to_do.clone(),
     });
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
 
     refresh(&harness);
 
@@ -193,7 +194,7 @@ fn a_failed_type_read_is_the_epics_error_and_try_again_loads_the_list() {
 #[test]
 fn types_without_a_level_are_levelled_by_the_projects_type_read() {
     let (fake, epics) = case_epics();
-    scenarios::unlevelled_types(&fake, "CASE");
+    scenario::unlevelled_types(&fake, "CASE");
 
     let harness = epics_open(&fake, "CASE");
 
@@ -215,7 +216,7 @@ fn types_that_carry_their_level_need_no_second_type_read() {
 #[test]
 fn a_failed_level_read_is_the_epics_error_with_no_search() {
     let (fake, _) = case_epics();
-    scenarios::unlevelled_types(&fake, "CASE");
+    scenario::unlevelled_types(&fake, "CASE");
     fake.fail_next(
         Call::ListProjectIssueTypes,
         JiraError::status(500, Vec::new()),
@@ -465,7 +466,7 @@ fn a_failed_first_read_shows_the_error_and_try_again_loads() {
 #[test]
 fn more_than_a_thousand_epics_stop_at_the_cap() {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 1100);
+    let _ = scenario::open_epics(&fake, "CASE", 1100);
 
     let harness = epics_open(&fake, "CASE");
     await_listed(&harness, 1000);
@@ -486,7 +487,7 @@ fn more_than_a_thousand_epics_stop_at_the_cap() {
 #[test]
 fn exactly_a_thousand_epics_are_not_capped() {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 1000);
+    let _ = scenario::open_epics(&fake, "CASE", 1000);
 
     let harness = epics_open(&fake, "CASE");
     await_listed(&harness, 1000);
@@ -504,7 +505,7 @@ fn exactly_a_thousand_epics_are_not_capped() {
 #[test]
 fn open_and_done_epics_share_the_cap_with_open_first() {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 999);
+    let _ = scenario::open_epics(&fake, "CASE", 999);
     fake.with_world(|world| {
         for at in 1..=3 {
             world.add_issue("CASE", "Epic", &format!("Old {at}"), "Done", "Medium");
@@ -692,7 +693,7 @@ fn every_epics_error_shows_jiras_status_and_message_without_the_token() {
         Call::SearchEpicRows,
     ] {
         let (fake, _) = case_epics();
-        scenarios::unlevelled_types(&fake, "CASE");
+        scenario::unlevelled_types(&fake, "CASE");
         let harness = CoreHarness::builder().jira(fake.clone()).start();
         harness.sign_in();
         fake.fail_next(call, refused());
@@ -822,7 +823,7 @@ fn main_view_shown(harness: &CoreHarness) -> bool {
 #[test]
 fn a_status_keeps_the_name_jira_gives_it() {
     let fake = FakeJira::mockup_world();
-    let sagas = scenarios::saga_project(&fake);
+    let sagas = scenario::saga_project(&fake);
     fake.with_world(|world| {
         world.issue_mut(&sagas.open).unwrap().status = "Backlog".to_string();
     });
@@ -892,7 +893,7 @@ fn show_done_turned_off_and_on_waits_for_the_second_read_only() {
 fn a_refresh_that_finds_no_epic_type_stops_waiting_for_the_done_epics() {
     let (fake, _) = case_epics();
     let harness = epics_open(&fake, "CASE");
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
     let held = fake.hold(Call::CreatableTypes);
     refresh(&harness);
     toggle_done(&harness);

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use jira_api::fake::world::World;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::world::World;
 use jira_api::{IssueQuery, ListScope};
 use serde_json::Value;
 

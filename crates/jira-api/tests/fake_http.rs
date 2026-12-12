@@ -9,8 +9,9 @@ use axum::http::{Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use http_body_util::BodyExt;
-use jira_api::fake::http::router;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::http::router;
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -112,7 +113,7 @@ async fn an_unserved_route_answers_404_naming_it() {
 #[tokio::test]
 async fn projects_page_with_start_at() {
     let (fake, app) = app();
-    scenarios::with_projects(&fake, 150);
+    scenario::with_projects(&fake, 150);
     let (_, first) = send(
         &app,
         "GET",
@@ -529,7 +530,7 @@ async fn agile_routes_describe_the_boards() {
 #[tokio::test]
 async fn project_search_answers_400_unless_it_has_the_contract_shape() {
     let (fake, app) = app();
-    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    scenario::apply(&fake, "alpha-to-zulu").unwrap();
     let base = "/rest/api/3/project/search";
     for query in [
         "startAt=0&maxResults=100",
@@ -559,7 +560,7 @@ async fn project_search_answers_400_unless_it_has_the_contract_shape() {
 #[tokio::test]
 async fn alpha_to_zulu_lists_alpha_first_and_zulu_alone_on_page_three() {
     let (fake, app) = app();
-    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    scenario::apply(&fake, "alpha-to-zulu").unwrap();
     let page = |start: u32| {
         format!("/rest/api/3/project/search?startAt={start}&maxResults=100&orderBy=name")
     };
@@ -575,7 +576,7 @@ async fn alpha_to_zulu_lists_alpha_first_and_zulu_alone_on_page_three() {
 #[tokio::test]
 async fn the_epic_edit_scenario_serves_the_chains_one_offer() {
     let (fake, app) = app();
-    scenarios::apply(&fake, "epic-edit").unwrap();
+    scenario::apply(&fake, "epic-edit").unwrap();
     let chain = fake.with_world(|world| {
         world
             .issues
@@ -820,7 +821,7 @@ async fn the_faulted_and_workflow_move_settings_refuse_over_http_without_a_retry
     for (settings, answers) in sites {
         let (fake, app) = app();
         for setting in &settings {
-            scenarios::apply(&fake, setting).unwrap();
+            scenario::apply(&fake, setting).unwrap();
         }
         for (sprint, expected) in answers {
             let path = sprint.map_or_else(
@@ -1043,7 +1044,7 @@ async fn the_epic_and_issue_row_reads_over_http_are_recorded_apart_from_the_othe
 #[tokio::test]
 async fn the_board_configuration_and_board_list_routes_answer_over_http() {
     let (fake, app) = app();
-    scenarios::apply(&fake, "board-rank").unwrap();
+    scenario::apply(&fake, "board-rank").unwrap();
     let (status, config) = send(&app, "GET", "/rest/agile/1.0/board/2/configuration", None).await;
     assert_eq!(status, StatusCode::OK);
     let to_do = config["columnConfig"]["columns"][1]["statuses"][0]["id"]
@@ -1082,7 +1083,7 @@ async fn the_board_configuration_and_board_list_routes_answer_over_http() {
 #[tokio::test]
 async fn the_sprint_route_narrows_by_the_scrum_jql_and_keeps_rank_order() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::sprint_mix(&fake, None);
+    let mix = scenario::sprint_mix(&fake, None);
     let app = router(fake.clone());
     let (_, configuration) = send(&app, "GET", "/rest/agile/1.0/board/1/configuration", None).await;
     let to_do = configuration["columnConfig"]["columns"][0]["statuses"][0]["id"]
@@ -1126,7 +1127,7 @@ async fn the_board_list_route_pages_by_start_at_and_max_results() {
 #[tokio::test]
 async fn the_backlog_route_answers_rank_order_pages_and_refusals() {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
+    let mix = scenario::backlog_mix(&fake);
     let app = router(fake.clone());
     let uri =
         "/rest/software/1.0/board/1/backlog?jql=project%20%3D%20CASE&fields=summary&maxResults=2";
@@ -1175,7 +1176,7 @@ async fn the_sprint_list_route_pages_by_start_at_and_max_results() {
 #[tokio::test]
 async fn the_filter_and_rank_routes_serve_the_boards_filter_and_move_the_rank() {
     let (fake, app) = app();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
 
     let (status, configuration) =
         send(&app, "GET", "/rest/agile/1.0/board/2/configuration", None).await;
@@ -1228,7 +1229,7 @@ async fn a_ranked_fallback_search_is_logged_as_a_search() {
 #[tokio::test]
 async fn a_deleted_issue_answers_404_everywhere_and_leaves_the_board() {
     let (fake, app) = app();
-    scenarios::card_move_rank(&fake);
+    scenario::card_move_rank(&fake);
     let board = fake
         .with_world(|world| world.board_id_named("CASE1 board"))
         .unwrap();
@@ -1344,7 +1345,7 @@ async fn a_route_the_per_view_note_does_not_list_is_still_refused() {
 #[tokio::test]
 async fn the_comment_read_pages_over_http_and_the_book_arrangement_routes_serve() {
     let (fake, app) = app();
-    scenarios::with_comments(&fake, "CASE-2", 3);
+    scenario::with_comments(&fake, "CASE-2", 3);
     let (status, page) = send(
         &app,
         "GET",
@@ -1492,7 +1493,7 @@ async fn the_key_lookup_of_an_unknown_issue_answers_404() {
 #[tokio::test]
 async fn the_lookup_delay_scenario_holds_the_lookup_of_its_issue_and_no_other() {
     let (fake, app) = app();
-    scenarios::apply(&fake, "lookup-delay=CASE-1:300").unwrap();
+    scenario::apply(&fake, "lookup-delay=CASE-1:300").unwrap();
     let (slow_uri, quick_uri) = (lookup_uri("CASE-1"), lookup_uri("CASE-2"));
     let slow = send(&app, "GET", &slow_uri, None);
     let quick = send(&app, "GET", &quick_uri, None);
@@ -1521,7 +1522,7 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("lookup-delay=CASE-1:soon", "needs a number"),
         ("lookup-delay=CASE-9999:10", "no issue CASE-9999"),
     ] {
-        let error = scenarios::apply(&fake, spec).unwrap_err();
+        let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
 }
@@ -1531,9 +1532,9 @@ const LARGE_TODO: &str =
 
 fn large_app(settings: &[&str]) -> (FakeJira, Router) {
     let (fake, app) = app();
-    scenarios::apply(&fake, "large-project=LARGE:250:300").unwrap();
+    scenario::apply(&fake, "large-project=LARGE:250:300").unwrap();
     for setting in settings {
-        scenarios::apply(&fake, setting).unwrap();
+        scenario::apply(&fake, setting).unwrap();
     }
     (fake, app)
 }

@@ -1,13 +1,13 @@
 use serde_json::{Value, json};
 
-use super::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, SAM_ID,
-    World, field_id, generated_project, plain_document,
-};
-use super::{
+use crate::local_jira::{
     BacklogFault, BoardDef, Call, FakeGroup, FakeJira, ListFault, ScreenKind, descriptions,
 };
 use crate::time::civil_from_days;
+use crate::world::{
+    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, SAM_ID,
+    World, field_id, generated_project, plain_document,
+};
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \

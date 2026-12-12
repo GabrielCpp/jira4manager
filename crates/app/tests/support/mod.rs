@@ -32,7 +32,8 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Held, Recorded, descriptions, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Held, Recorded, descriptions};
+use jira_api::scenario;
 use serde_json::{Value, json};
 
 pub const REDRAW_BUDGET: Duration = if cfg!(debug_assertions) {
@@ -1552,7 +1553,7 @@ pub fn description_case(name: &str) -> Value {
 }
 
 pub fn seed_field(fake: &FakeJira, key: &str, field: &str, case: &str) {
-    scenarios::with_rich_field(fake, key, field, &description_case(case));
+    scenario::with_rich_field(fake, key, field, &description_case(case));
 }
 
 pub fn stored_field(fake: &FakeJira, key: &str, field: &str) -> Value {
@@ -1612,7 +1613,7 @@ pub fn ids_in(ui: &mut Ui<'_>, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn requests_of_call(fake: &FakeJira, call: Call) -> Vec<jira_api::fake::Recorded> {
+pub fn requests_of_call(fake: &FakeJira, call: Call) -> Vec<jira_api::local_jira::Recorded> {
     fake.requests()
         .into_iter()
         .filter(|request| request.call == call)

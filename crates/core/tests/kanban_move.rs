@@ -11,9 +11,9 @@ use j4m_core::test_support::{
     CoreHarness, backlog_open, backlog_view, board_content, board_loaded, column_keys,
     kanban_backlog, kanban_keys, sent_calls, sent_details, show_tab, tab_strip,
 };
-use jira_api::fake::scenarios::{self, KanbanRank, forget_issue, kanban_rank, set_boards};
-use jira_api::fake::world::ScreenKind;
-use jira_api::fake::{BoardDef, Call, FakeJira, Held};
+use jira_api::local_jira::{BoardDef, Call, FakeJira, Held};
+use jira_api::scenario::{self, KanbanRank, forget_issue, kanban_rank, set_boards};
+use jira_api::world::ScreenKind;
 use support::backlog::{range, toggle};
 use support::{
     count, message_text, offered_id, pane_view, rate_limited, signed_out_quietly, type_text,
@@ -319,7 +319,7 @@ fn the_move_to_the_last_row_leaves_the_empty_state_and_no_bar() {
 
 #[test]
 fn no_status_of_the_first_column_reachable_writes_nothing_and_names_the_status_and_column() {
-    let held = opened_with(|fake| scenarios::closed_route(fake, "CASE1", "Backlog", "To Do"));
+    let held = opened_with(|fake| scenario::closed_route(fake, "CASE1", "Backlog", "To Do"));
     let [first, ..] = held.keys.clone();
 
     move_row(&held.harness, &first);
@@ -679,7 +679,7 @@ fn a_read_back_that_leaves_the_status_in_the_backlog_column_keeps_the_row_and_na
     let gate = held.fake.hold_on(Call::ReadStatus, &first);
     move_row(&held.harness, &first);
     held.harness.settle();
-    scenarios::set_status(&held.fake, &first, "Backlog");
+    scenario::set_status(&held.fake, &first, "Backlog");
     gate.release();
     settled(&held.harness);
 

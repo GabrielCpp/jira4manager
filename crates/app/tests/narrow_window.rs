@@ -3,9 +3,9 @@
 use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::{self, NavigationKeys};
-use jira_api::fake::world::MANAGER_ID;
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::{self, NavigationKeys};
+use jira_api::world::MANAGER_ID;
 use support::epics::focus_is;
 use support::{ROW_LINE, Ui, assert_identities_kept, none, open_pill, some};
 
@@ -15,7 +15,7 @@ const SIDEBAR: f32 = 240.;
 
 fn world() -> (FakeJira, NavigationKeys) {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::navigation_records(&fake);
+    let keys = scenario::navigation_records(&fake);
     let child = keys.case.children[0].clone();
     fake.with_world(|world| {
         let issue = world.issue_mut(&child).unwrap();
@@ -642,7 +642,7 @@ fn a_failed_progress_keeps_the_epic_row_inside_the_list(cx: &mut TestAppContext)
     fake.with_world(|world| {
         world.issue_mut(&epics.with_children).unwrap().assignee = Some(MANAGER_ID.to_owned());
     });
-    fake.refuse_next(jira_api::fake::Call::SearchProgress, 503);
+    fake.refuse_next(jira_api::local_jira::Call::SearchProgress, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let id = support::epics::row(&epics.with_children);
     assert!(ui.shown(&format!("{id}-progress-text")));

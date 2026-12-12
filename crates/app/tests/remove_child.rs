@@ -5,8 +5,8 @@ use j4m_app::strings;
 use j4m_app::views::SUMMARY_MIN_WIDTH;
 use j4m_core::copy;
 use j4m_core::test_support::move_to_review;
-use jira_api::fake::scenarios::{self, RemovalProject, parent_of};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, RemovalProject, parent_of};
 use support::epics::{
     assert_role, await_gone, child_keys, counted, focus_is, open_epic, progress, row, row_mark,
 };
@@ -18,7 +18,7 @@ const HEADING: &str = "epic-children-heading";
 
 fn removal_world() -> (FakeJira, RemovalProject) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::removal_records(&fake);
+    let records = scenario::removal_records(&fake);
     (fake, records.case)
 }
 
@@ -338,7 +338,7 @@ fn a_refusal_brings_the_row_back_with_jiras_words_and_the_next_removal_goes_thro
     let (fake, records, mut ui) = open_full(cx);
     let [to_do, _, shipped, ..] = records.full_children.clone();
     let before = (child_keys(&mut ui), progress(&mut ui, "epic-children"));
-    scenarios::forget_issue(&fake, &shipped);
+    scenario::forget_issue(&fake, &shipped);
 
     ui.click(&action(&shipped));
 

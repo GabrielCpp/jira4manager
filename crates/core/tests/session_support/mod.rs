@@ -7,7 +7,7 @@ use j4m_core::snapshot::{MessageView, PaneBody, PickerView, Screen, SignInView};
 use j4m_core::test_support::{CoreHarness, HarnessBuilder, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 
 use crate::support::{pane_view, sign_in_view};
 

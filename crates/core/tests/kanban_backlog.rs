@@ -15,11 +15,11 @@ use j4m_core::test_support::{
     show_tab, tab_label, tab_strip,
 };
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BacklogFault, BoardDef, Call, FakeJira};
+use jira_api::scenario::{
     KANBAN_CAP_ISSUES, KanbanRank, add_issue, board_unreadable, fault_backlog, kanban_cap,
     kanban_empty, kanban_rank, kanban_shapes, set_boards,
 };
-use jira_api::fake::{BacklogFault, BoardDef, Call, FakeJira};
 use serde_json::json;
 use support::{
     assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, open_row,
@@ -361,7 +361,7 @@ fn a_kanban_row_shows_its_first_label_alone_its_age_and_an_absent_part_as_nothin
     edit_issue_record(&fake, &rank.low, |issue| {
         issue.parent = Some(epic.clone());
         issue.labels = vec!["a11y".to_owned(), "audit".to_owned(), "ui".to_owned()];
-        issue.assignee = Some(jira_api::fake::world::MANAGER_ID.to_owned());
+        issue.assignee = Some(jira_api::world::MANAGER_ID.to_owned());
         issue.updated = -3 * 86_400;
     });
 

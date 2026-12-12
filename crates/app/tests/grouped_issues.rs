@@ -4,8 +4,9 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use j4m_core::snapshot::Category;
 use j4m_core::test_support::jira_with_open_issues;
-use jira_api::fake::world::MANAGER_ID;
-use jira_api::fake::{Call, FakeGroup, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira};
+use jira_api::scenario;
+use jira_api::world::MANAGER_ID;
 use support::{Ui, none};
 
 mod support;
@@ -32,7 +33,7 @@ fn grouped_header_shows_the_name_count_icon_and_expanded_state(cx: &mut TestAppC
 #[gpui::test]
 fn grouped_unlisted_status_sits_in_the_group_of_its_category(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
+    scenario::with_unlisted_status(&fake, "CASE", "Blocked");
     let blocked = fake.with_world(|world| {
         world
             .issues
@@ -155,8 +156,8 @@ fn grouped_show_done_stays_disabled_on_the_error_until_try_again_succeeds(cx: &m
 #[gpui::test]
 fn grouped_count_follows_show_done_and_the_project(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
-    scenarios::with_no_open_issues_in(&fake, "OPS");
+    scenario::with_done_issue(&fake, "CASE");
+    scenario::with_no_open_issues_in(&fake, "OPS");
     let held = fake.hold(Call::ProjectStatuses);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert!(!ui.has("issues-count"));
@@ -193,8 +194,8 @@ fn grouped_empty_open_list_gives_way_to_the_to_do_empty_line_and_a_done_group_wh
     cx: &mut TestAppContext,
 ) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_open_issues_in(&fake, "CASE1");
-    scenarios::with_done_issue(&fake, "CASE1");
+    scenario::with_no_open_issues_in(&fake, "CASE1");
+    scenario::with_done_issue(&fake, "CASE1");
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     assert_eq!(
@@ -286,7 +287,7 @@ fn grouped_chevron_names_the_header_state_and_follows_a_toggle(cx: &mut TestAppC
 #[gpui::test]
 fn grouped_row_shows_its_priority_and_issue_type_when_it_has_them(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_priorityless_issue(&fake, "CASE");
+    scenario::with_priorityless_issue(&fake, "CASE");
     let mut ui = Ui::signed_in_with(cx, &fake);
     let (priority, kind) = fake.with_world(|world| {
         let issue = world.issue("CASE-4").unwrap();

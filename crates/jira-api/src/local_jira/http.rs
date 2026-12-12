@@ -8,11 +8,11 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use super::jql::{self, Field};
-use super::world::{MANAGER_EMAIL, Outcome, Refusal, World};
 use super::{Call, FakeJira, ListedIssues, PageAsk};
 use crate::port::{
     CANDIDATE_FIELDS, EPIC_ROW_FIELDS, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS,
 };
+use crate::world::{MANAGER_EMAIL, Outcome, Refusal, World};
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;

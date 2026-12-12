@@ -6,7 +6,8 @@ use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
 use j4m_core::snapshot::BoardIntent;
 use j4m_core::{Intent, Snapshot, copy};
-use jira_api::fake::{Call, FakeJira, Held, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Held};
+use jira_api::scenario;
 
 use super::epics::assert_role;
 use super::{Ui, none};
@@ -211,7 +212,7 @@ pub fn signed_in_to_board<'c>(
 
 pub fn rank_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
+    scenario::board_rank(&fake);
     fake
 }
 
@@ -543,9 +544,9 @@ pub fn row_of(key: &str) -> String {
     format!("backlog-row-{key}")
 }
 
-pub fn mix_world() -> (FakeJira, scenarios::BacklogMix) {
+pub fn mix_world() -> (FakeJira, scenario::BacklogMix) {
     let fake = FakeJira::mockup_world();
-    let mix = scenarios::backlog_mix(&fake);
+    let mix = scenario::backlog_mix(&fake);
     (fake, mix)
 }
 
@@ -553,9 +554,9 @@ pub fn hold_section_reads(fake: &FakeJira) -> [Held; 2] {
     [Call::SprintIssues, Call::BoardBacklog].map(|call| fake.hold(call))
 }
 
-pub fn kanban_world() -> (FakeJira, scenarios::KanbanRank) {
+pub fn kanban_world() -> (FakeJira, scenario::KanbanRank) {
     let fake = FakeJira::mockup_world();
-    let rank = scenarios::kanban_rank(&fake);
+    let rank = scenario::kanban_rank(&fake);
     (fake, rank)
 }
 

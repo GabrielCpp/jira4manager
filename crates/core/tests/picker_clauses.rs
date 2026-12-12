@@ -5,8 +5,8 @@ mod support;
 use j4m_core::snapshot::{EpicGroup, GroupFoot, GroupKind, IssuesState, Pill, ViewKind};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::fake::world::{MANAGER_NAME, Profile};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::world::{MANAGER_NAME, Profile};
 use support::large::{
     LARGE, WIDE, answered, close_pills, fake_count, fake_keys, first_pages_of, listed, load_more,
     picked_large, picked_wide, tick, todo_rows, view_count,
@@ -319,7 +319,7 @@ fn every_request_of_a_pick_search_is_in_the_closed_grammar() {
                 request.call,
                 Call::SearchToDo | Call::Search | Call::CountIssues
             ))
-            .all(|request| jira_api::fake::jql::parse(&request.detail).is_ok()),
+            .all(|request| jira_api::local_jira::jql::parse(&request.detail).is_ok()),
         "a request left the closed grammar"
     );
 }

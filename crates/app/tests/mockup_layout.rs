@@ -9,8 +9,8 @@ use j4m_app::views::create::WARNING_ICON;
 use j4m_app::views::epic_list::EMPTY_ICON;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios;
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario;
 use support::epics::{
     EMPTY_NEW_EPIC, NEW_EPIC, case_world, empty_world, epics_of, focus_is, go_epics, open_dialog,
 };
@@ -246,7 +246,7 @@ fn a_failed_create_sits_in_a_box_between_the_fields_and_the_footer(cx: &mut Test
 #[gpui::test]
 fn the_unfillable_field_is_explained_across_both_columns(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = epics_of(cx, &fake);
     ui.resize(1280., 800.);
     go_epics(&mut ui, "OPS");
@@ -271,7 +271,7 @@ fn the_unfillable_field_is_explained_across_both_columns(cx: &mut TestAppContext
 #[gpui::test]
 fn the_explanation_of_an_unfillable_field_offers_the_browser(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let mut ui = epics_of(cx, &fake);
     ui.resize(1280., 800.);
     go_epics(&mut ui, "OPS");
@@ -341,7 +341,7 @@ fn the_empty_view_offers_new_epic_with_its_icon_under_the_explanation(cx: &mut T
 #[gpui::test]
 fn the_no_epic_type_view_keeps_its_mark_and_place(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
     let mut ui = epics_of(cx, &fake);
     ui.resize(1280., 800.);
 

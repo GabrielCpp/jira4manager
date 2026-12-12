@@ -3,7 +3,8 @@
 use adf::from_markdown;
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, scenarios};
+use jira_api::local_jira::Call;
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::content::{REQUIRED_PREFIX, STORY, open_with_a_required_paragraph, opened};
 use support::{Story, description_case, stored_field, story};
@@ -19,7 +20,7 @@ fn with_criteria() -> Story {
 
 fn without_criteria() -> Story {
     let story = with_criteria();
-    scenarios::with_rich_field(&story.fake, STORY, &story.criteria, &Value::Null);
+    scenario::with_rich_field(&story.fake, STORY, &story.criteria, &Value::Null);
     story
 }
 

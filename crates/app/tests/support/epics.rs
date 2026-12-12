@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::{self, CaseEpics, EpicEditProject};
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::{self, CaseEpics, EpicEditProject};
 
 use super::Ui;
 
@@ -13,7 +13,7 @@ pub const EMPTY_NEW_EPIC: &str = "epics-empty-new-epic";
 
 pub fn case_world() -> (FakeJira, CaseEpics) {
     let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
+    let epics = scenario::epics_in_case(&fake);
     (fake, epics)
 }
 
@@ -27,7 +27,7 @@ pub fn focus_is(ui: &mut Ui<'_>, id: &str) {
 
 pub fn empty_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 0);
+    let _ = scenario::open_epics(&fake, "CASE", 0);
     fake
 }
 
@@ -98,7 +98,7 @@ pub fn open_dialog(ui: &mut Ui<'_>, opener: &str) {
 
 pub fn edit_world() -> (FakeJira, EpicEditProject) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_edit_records(&fake);
+    let records = scenario::epic_edit_records(&fake);
     (fake, records.case)
 }
 

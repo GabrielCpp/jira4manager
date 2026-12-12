@@ -16,11 +16,11 @@ use j4m_core::test_support::{
     sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label,
 };
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BoardDef, Call, FakeJira, Held};
+use jira_api::scenario::{
     BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, date_sprint, done_future,
     empty_backlog, fake_year, in_sprint, section_cap, set_boards, set_status, utc_noon,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira, Held};
 use serde_json::{Value, json};
 use support::backlog::{
     assert_backlog_emptied, drawn, intent, items, menu, mix_sections, mix_world, move_to, moves,

@@ -11,7 +11,8 @@ use j4m_core::test_support::{
     searches,
 };
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use session_support::{
     FRESH_TOKEN, SAVED_FORM, assert_failed_check, assert_revoked_screen, assert_token_removed_once,
     message, relaunched, sign_in_intent, stored_token,
@@ -404,7 +405,7 @@ fn a_401_while_a_change_is_out_drops_its_answer_and_reads_nothing_back() {
 #[test]
 fn the_next_sign_in_carries_nothing_of_the_revoked_session() {
     let jira = FakeJira::mockup_world();
-    scenarios::apply(&jira, "alpha-to-zulu").unwrap();
+    scenario::apply(&jira, "alpha-to-zulu").unwrap();
     let harness = CoreHarness::builder().jira(jira.clone()).start();
     harness.sign_in();
     select_project(&harness, "ALPHA");
@@ -515,7 +516,7 @@ fn a_401_on_the_relaunch_first_issue_page_uses_the_same_wording_and_removal() {
 #[test]
 fn a_401_on_the_first_project_page_asks_for_no_later_page() {
     let jira = FakeJira::mockup_world();
-    scenarios::apply(&jira, "alpha-to-zulu").unwrap();
+    scenario::apply(&jira, "alpha-to-zulu").unwrap();
     jira.refuse_next(Call::Projects, 401);
     let harness = started(&jira);
     harness.sign_in();

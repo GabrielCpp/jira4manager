@@ -3,9 +3,9 @@
 use gpui::{AssetSource as _, Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::assets::{AppAssets, lock_icon};
 use j4m_core::copy;
-use jira_api::fake::world::MANAGER_ID;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use jira_api::parse_jira_time;
+use jira_api::world::MANAGER_ID;
 use serde_json::{Value, json};
 use support::screen_fields::{with_app_people, with_date_times, with_texts};
 use support::{

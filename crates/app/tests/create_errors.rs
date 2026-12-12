@@ -4,7 +4,7 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
 use support::{
     THEMES, Ui, assert_no_token, choose, click_option, create_screen_address, created_key, creates,
     field_id, open_as, open_list, theme,

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use jira_api::fake::world::IssueRec;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::world::IssueRec;
 
 use super::{CoreHarness, project_open, requests_of};
 use crate::Intent;

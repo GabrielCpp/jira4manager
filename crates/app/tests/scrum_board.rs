@@ -3,11 +3,11 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{
     add_issue, close_first_sprint, fake_year, in_sprint, set_sprint, sprint_cap,
     sprint_mix_world as mix_world, start_second_sprint, utc_noon,
 };
-use jira_api::fake::{Call, FakeJira};
 use support::board::{
     CASE_URL, LINE, PLAIN_LINE, SERVER_ERROR, adopt, assert_browser_button_opens,
     assert_cards_and_chips_are_stops, assert_epic_pane, assert_failed, assert_issue_pane,

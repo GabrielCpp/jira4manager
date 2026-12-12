@@ -4,9 +4,9 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios;
-use jira_api::fake::world::MANAGER_ID;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
+use jira_api::world::MANAGER_ID;
 use support::{Setup, Ui, assert_named, none, some};
 
 use support::epics::{case_world, child_keys, focus_is, row};
@@ -157,7 +157,7 @@ fn the_toolbar_holds_the_toggle_and_the_count_under_the_top_bar(cx: &mut TestApp
 #[gpui::test]
 fn one_epic_is_counted_in_the_singular(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 1);
+    let _ = scenario::open_epics(&fake, "CASE", 1);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     assert_eq!(ui.label("epics-count"), "1 epic");
@@ -425,7 +425,7 @@ fn the_empty_view_explains_epics_with_the_toggle_off_and_on(cx: &mut TestAppCont
 #[gpui::test]
 fn no_epic_type_is_said_and_no_empty_state_shows(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::no_epic_type(&fake, "CASE");
+    scenario::no_epic_type(&fake, "CASE");
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     assert_eq!(ui.label("epics-no-type"), copy::NO_EPIC_TYPE);
@@ -680,7 +680,7 @@ fn every_list_and_pane_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestA
 #[gpui::test]
 fn a_long_list_scrolls_the_selection_into_view_and_back_to_it(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 60);
+    let _ = scenario::open_epics(&fake, "CASE", 60);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     ui.resize(1000., 400.);
     for _ in 0..40 {
@@ -941,7 +941,7 @@ fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str) {
 #[gpui::test]
 fn the_words_in_place_of_a_count_stay_inside_their_column(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
-    let capped = scenarios::epic_with_children(&fake, "CASE", 1200);
+    let capped = scenario::epic_with_children(&fake, "CASE", 1200);
     fake.refuse_next(Call::SearchProgress, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     ui.await_has(&format!("{}-progress-text", row(&epics.childless)));
@@ -1050,7 +1050,7 @@ fn assert_the_keys_scroll_the_pane(ui: &mut Ui<'_>, epic: &str, first: &str, las
 #[gpui::test]
 fn the_keyboard_scrolls_the_epic_pane_wide_and_narrow(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    let long = scenarios::epic_with_children(&fake, "CASE", 40);
+    let long = scenario::epic_with_children(&fake, "CASE", 40);
     let number: usize = long.strip_prefix("CASE-").unwrap().parse().unwrap();
     let [first, last] = [1, 40].map(|at| format!("epic-child-CASE-{}", number + at));
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
@@ -1160,7 +1160,7 @@ fn assert_no_bar(ui: &mut Ui<'_>, progress: &str) {
 #[gpui::test]
 fn more_than_a_thousand_epics_are_said_to_be_cut_off(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::open_epics(&fake, "CASE", 1100);
+    let _ = scenario::open_epics(&fake, "CASE", 1100);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     ui.await_has("epics-count");
@@ -1176,7 +1176,7 @@ fn more_than_a_thousand_epics_are_said_to_be_cut_off(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    let capped = scenarios::epic_with_children(&fake, "CASE", 1200);
+    let capped = scenario::epic_with_children(&fake, "CASE", 1200);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let progress = format!("{}-progress", row(&capped));
     ui.await_has(&format!("{progress}-text"));

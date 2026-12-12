@@ -3,7 +3,7 @@
 use gpui::TestAppContext;
 use j4m_core::copy;
 use j4m_core::test_support::StoreOp;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::{EMAIL, Field, Setup, TOKEN, Ui};
 
 mod support;

@@ -5,12 +5,12 @@ use std::time::Duration;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::{Ui, http_error};
 
 mod support;
 
-fn pending_pick(cx: &mut TestAppContext) -> (Ui<'_>, jira_api::fake::Held) {
+fn pending_pick(cx: &mut TestAppContext) -> (Ui<'_>, jira_api::local_jira::Held) {
     let fake = FakeJira::mockup_world();
     let held = fake.hold(Call::RunTransition);
     let mut ui = Ui::signed_in_with(cx, &fake);

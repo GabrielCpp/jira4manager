@@ -5,7 +5,8 @@ use j4m_core::snapshot::{Category, GroupFoot, GroupKind, Indicator, IssuesState}
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Recorded};
+use jira_api::scenario;
 use support::{
     failed_group, group_foot, group_names, group_of, group_views, issues_view, other_row_keys,
     requests_to, retry_group, retry_group_page, row_keys, select_project, shown_group, shown_rows,
@@ -90,8 +91,8 @@ fn with_done_issues(fake: &FakeJira, project: &str, count: usize) {
 #[test]
 fn show_done_adds_the_done_group_after_the_open_ones_in_one_extra_search() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
-    scenarios::with_wont_do(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
+    scenario::with_wont_do(&fake, "CASE");
     let harness = signed_in_to(&fake);
     let open_groups = group_names(&harness);
     assert!(!open_groups.contains(&copy::DONE_GROUP.to_string()));
@@ -132,7 +133,7 @@ fn show_done_adds_the_done_group_after_the_open_ones_in_one_extra_search() {
 #[test]
 fn turning_show_done_off_sends_nothing_and_on_again_searches_done_afresh() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
@@ -158,7 +159,7 @@ fn turning_show_done_off_sends_nothing_and_on_again_searches_done_afresh() {
 #[test]
 fn a_failed_done_read_fails_the_done_group_alone_and_try_again_sends_only_a_done_search() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     let open_rows = sorted_row_keys(&harness);
     let failure = copy::issues_failure_line(&JiraError::status(503, Vec::new()));
@@ -208,8 +209,8 @@ fn a_failed_done_read_fails_the_done_group_alone_and_try_again_sends_only_a_done
 #[test]
 fn the_count_follows_show_done_and_the_list_state() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
-    scenarios::with_wont_do(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
+    scenario::with_wont_do(&fake, "CASE");
     let held = fake.hold(Call::ProjectStatuses);
     let harness = signed_in_to(&fake);
     assert_eq!(toolbar_view(&harness).count, None);
@@ -224,8 +225,8 @@ fn the_count_follows_show_done_and_the_list_state() {
 #[test]
 fn a_status_the_read_hides_gets_no_group_of_its_own_and_done_stays_last() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_unlisted_status(&fake, "CASE", "Blocked");
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_unlisted_status(&fake, "CASE", "Blocked");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
@@ -338,7 +339,7 @@ fn a_revisit_shows_the_cache_at_once_and_the_refresh_reflects_jira() {
 #[test]
 fn collapsed_groups_and_show_done_are_kept_per_project() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
@@ -409,7 +410,7 @@ fn a_switch_never_shows_another_projects_rows() {
 #[test]
 fn switching_while_the_done_read_is_pending_drops_its_answer_and_a_return_searches_done_again() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     let held = fake.hold_where(Call::Search, DONE_JQL);
     toggle(&harness);
@@ -500,7 +501,7 @@ fn try_again_on_a_failed_open_page_does_not_strand_a_running_done_read() {
 #[test]
 fn a_refresh_failing_on_its_first_page_still_starts_the_done_read_show_done_waits_for() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     select_project(&harness, "CASE1");
     harness.settle();
@@ -523,7 +524,7 @@ fn a_refresh_failing_on_its_first_page_still_starts_the_done_read_show_done_wait
 #[test]
 fn every_request_is_a_read_for_the_selected_project() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle();
@@ -575,7 +576,7 @@ fn done_keys(harness: &CoreHarness) -> Vec<String> {
 #[test]
 fn a_revisit_refresh_with_show_done_on_rereads_done_issues_and_drops_what_left() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     toggle(&harness);
     harness.settle_until(|_| toolbar_view(&harness).show_done.on);
@@ -611,7 +612,7 @@ fn a_row_carries_its_priority_and_issue_type() {
     let key = fake.with_world(|world| {
         world.add_issue("CASE", "Task", "Probe the row fields", "To Do", "High")
     });
-    scenarios::with_priorityless_issue(&fake, "CASE");
+    scenario::with_priorityless_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     let row = support::row_view(&harness, &key);
     assert_eq!(row.priority.as_deref(), Some("High"));
@@ -628,7 +629,7 @@ fn a_row_carries_its_priority_and_issue_type() {
 #[test]
 fn the_switch_label_reads_show_done_off_and_showing_done_issues_on() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_done_issue(&fake, "CASE");
+    scenario::with_done_issue(&fake, "CASE");
     let harness = signed_in_to(&fake);
     assert_eq!(toolbar_view(&harness).show_done.label, copy::SHOW_DONE);
     toggle(&harness);

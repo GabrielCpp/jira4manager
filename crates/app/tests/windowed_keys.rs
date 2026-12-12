@@ -5,8 +5,8 @@ mod support;
 use std::time::Duration;
 
 use gpui::{Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::add_issue;
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::add_issue;
 use support::Ui;
 use support::board::{card, refresh, row_of, signed_in_to_backlog, signed_in_to_board};
 

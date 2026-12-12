@@ -393,11 +393,11 @@ fn a_refusal_restores_the_former_membership_and_reads_nothing() {
             "Try later.",
         ),
         (
-            jira_api::fake::status_400(&[], &[("parent", "Issue does not exist")]),
+            jira_api::local_jira::status_400(&[], &[("parent", "Issue does not exist")]),
             "parent: Issue does not exist.",
         ),
         (
-            jira_api::fake::status_400(&["First."], &[("parent", "Second.")]),
+            jira_api::local_jira::status_400(&["First."], &[("parent", "Second.")]),
             "First.",
         ),
         (JiraError::status(400, Vec::new()), "Jira answered 400."),

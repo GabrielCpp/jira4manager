@@ -10,7 +10,8 @@ use j4m_core::copy;
 use j4m_core::snapshot::{PickerView, PropertyControl, Reading, Screen};
 use j4m_core::test_support::{CoreHarness, labelled_world};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, descriptions, scenarios, status_400};
+use jira_api::local_jira::{Call, FakeJira, descriptions, status_400};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::property::{
     assert_no_token, choose, details, done, id_of, list, list_labels, named, open_field, pairs,
@@ -27,7 +28,7 @@ const OTHER: &str = "CASE-4";
 
 fn world() -> FakeJira {
     let jira = labelled_world((KEY, "triaged"), (OTHER, "bug"));
-    scenarios::with_rich_description(&jira, KEY, from_markdown("Untouched words").unwrap());
+    scenario::with_rich_description(&jira, KEY, from_markdown("Untouched words").unwrap());
     jira
 }
 
@@ -1097,7 +1098,7 @@ fn a_refresh_with_a_failed_types_read_keeps_the_known_epic_types() {
 #[test]
 fn an_unsupported_description_is_neither_sent_nor_altered_by_a_property_edit() {
     let jira = world();
-    scenarios::with_rich_description(
+    scenario::with_rich_description(
         &jira,
         KEY,
         descriptions::document("panel_table_image").unwrap(),

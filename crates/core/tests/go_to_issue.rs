@@ -15,8 +15,8 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Intent, copy};
 use jira_api::LOOKUP_FIELDS;
-use jira_api::fake::scenarios::{self, add_issue};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, add_issue};
 use support::backlog::{mix_world, toggle};
 use support::issues_open as issues;
 use support::{core_budget, main_view, row_keys};
@@ -134,7 +134,7 @@ fn the_exact_key_is_first_in_any_case_and_sends_no_read() {
 #[test]
 fn issues_loaded_on_the_epics_board_and_backlog_views_are_searchable_with_no_request() {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::epics_in_case(&fake);
+    let _ = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
     let epic = support::epics::epic_keys(&harness);
@@ -218,7 +218,7 @@ fn enter_on_a_looked_up_epic_opens_the_epic_pane_with_its_children_read() {
 #[test]
 fn enter_on_a_loaded_epic_of_the_epics_view_opens_the_epic_pane() {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::epics_in_case(&fake);
+    let _ = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
     let epic = support::epics::epic_keys(&harness).remove(0);

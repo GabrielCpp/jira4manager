@@ -6,8 +6,8 @@ use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use j4m_core::test_support::{MachineTime, budget_guard};
 use jira_api::LOOKUP_FIELDS;
-use jira_api::fake::scenarios::{self, add_issue};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, add_issue};
 use support::board::{rank_world, signed_in_to_board};
 use support::{Ui, none};
 
@@ -26,7 +26,7 @@ fn results(ui: &mut Ui<'_>) -> Vec<String> {
     ui.ids_of(DIALOG, Role::ListBoxOption)
 }
 
-fn read_requests(fake: &FakeJira) -> Vec<jira_api::fake::Recorded> {
+fn read_requests(fake: &FakeJira) -> Vec<jira_api::local_jira::Recorded> {
     fake.requests()
         .into_iter()
         .filter(|request| request.call == Call::ReadRow)
@@ -440,7 +440,7 @@ fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_board_card(cx: &mu
 #[gpui::test]
 fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_epics_row(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::epics_in_case(&fake);
+    let _ = scenario::epics_in_case(&fake);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let rows = ui.epic_rows();
     let (origin, other) = (format!("epic-{}", rows[0]), rows[1].clone());

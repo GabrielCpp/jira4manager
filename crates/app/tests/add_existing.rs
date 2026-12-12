@@ -5,8 +5,8 @@ use j4m_app::strings;
 use j4m_app::views::SUMMARY_MIN_WIDTH;
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, AttachProject, AttachRecords, parent_of};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, AttachProject, AttachRecords, parent_of};
 use support::epics::{
     assert_role, await_gone, child_keys, counted, epics_of, focus_is, open_epic, open_project_epic,
     progress, row, row_mark,
@@ -27,7 +27,7 @@ const OPTION: &str = "epic-add-existing-option-";
 
 fn attach_world() -> (FakeJira, AttachRecords) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::attach_records(&fake);
+    let records = scenario::attach_records(&fake);
     (fake, records)
 }
 
@@ -896,7 +896,7 @@ fn a_failure_never_shows_the_token(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_cap_note_and_the_saving_mark_stay_inside_the_pane(cx: &mut TestAppContext) {
     let (fake, records) = attach_world();
-    scenarios::with_loose_tasks(&fake, "CASE", 1001);
+    scenario::with_loose_tasks(&fake, "CASE", 1001);
     let mut ui = open_epic(cx, &fake, &records.case.first);
     ui.resize(1100., 720.);
     open_picker(&mut ui);

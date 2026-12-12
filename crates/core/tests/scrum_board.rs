@@ -14,12 +14,12 @@ use j4m_core::test_support::{
     status_clause,
 };
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario::{
     SprintMix, add_issue, board_rank, close_first_sprint, fake_year, in_sprint, set_boards,
     set_sprint, sprint_cap, sprint_mix, sprint_mix_world as mix_world, sprint_unmapped,
     start_second_sprint, utc_noon,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::property::{done, pick};
 use support::{
     MILLI, assert_board_read_tried_four_times_at_most, assert_revoked_session_keeps_no_board,

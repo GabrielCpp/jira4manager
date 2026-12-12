@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext, px};
 use j4m_core::copy;
-use jira_api::fake::{FakeGroup, FakeJira, ListFault};
+use jira_api::local_jira::{FakeGroup, FakeJira, ListFault};
 use support::Ui;
 use support::large::{
     FILTER, LARGE, assert_refused_line_under_the_filter_bar, assert_region, filtered, large, opened,

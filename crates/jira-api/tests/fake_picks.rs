@@ -3,7 +3,7 @@
 
 mod support;
 
-use jira_api::fake::world::{MANAGER_ID, RILEY_ID, World};
+use jira_api::world::{MANAGER_ID, RILEY_ID, World};
 use support::{count, keys};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";

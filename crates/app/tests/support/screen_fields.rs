@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use gpui::TestAppContext;
 use j4m_core::{Core, DebugOverrides, JiraConnector, Ports};
-use jira_api::fake::FakeJira;
+use jira_api::local_jira::FakeJira;
 use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardConfiguration, BoardIssueQuery, BoardsPage,
     CommentPage, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent,

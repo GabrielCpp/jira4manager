@@ -3,11 +3,11 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::a11y::Node;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario::{
     add_namesake_flow_board, board_unreadable, listed_boards, multi_no_sprint, set_boards,
     squad_world,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira};
 use support::board::{
     SERVER_ERROR, assert_browser_button_opens, assert_failed, assert_loading, assert_no_pane,
     await_loaded, await_that, board_content, card, card_keys, cards_in, column_headers,

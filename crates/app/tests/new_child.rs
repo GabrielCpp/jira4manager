@@ -7,8 +7,8 @@ use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::snapshot::{ChildRowView, ChildrenView, Screen};
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, CaseEpics};
-use jira_api::fake::{Call, FakeJira, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario::{self, CaseEpics};
 use support::{
     Ui, assert_create_nodes_named, assert_nothing_marked, choose, click_option,
     create_screen_address, created_key, creates, field_id, field_input, field_names, none,
@@ -114,7 +114,7 @@ fn new_child_issue_is_offered_beside_rows_the_empty_text_and_the_cap_line_only(
     cx: &mut TestAppContext,
 ) {
     let (fake, epics) = case_world();
-    let capped = scenarios::epic_with_children(&fake, "CASE", 1001);
+    let capped = scenario::epic_with_children(&fake, "CASE", 1001);
     let mut ui = epics_of(cx, &fake);
     let held = fake.hold(Call::SearchChildren);
 
@@ -311,7 +311,7 @@ fn the_section_and_the_row_do_not_move_while_the_create_is_in_flight(cx: &mut Te
 #[gpui::test]
 fn a_type_whose_screen_lacks_parent_is_never_offered(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::child_create_records(&fake);
+    let records = scenario::child_create_records(&fake);
     let mut ui = open_project_epic(cx, &fake, "CHP", &records.partly_epic);
     let held = fake.hold(Call::CreateFields);
 
@@ -453,7 +453,7 @@ fn assert_both_ways_out_return_to_the_action(ui: &mut Ui<'_>, project: &str) {
 #[gpui::test]
 fn a_project_where_no_screen_holds_parent_says_so_and_closes_both_ways(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::child_create_records(&fake);
+    let records = scenario::child_create_records(&fake);
     let mut ui = open_project_epic(cx, &fake, "CHN", &records.nowhere_epic);
 
     assert_both_ways_out_return_to_the_action(&mut ui, "CHN");
@@ -697,7 +697,7 @@ fn the_first_child_replaces_the_empty_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_capped_section_adds_no_row_and_keeps_no_count(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    let capped = scenarios::epic_with_children(&fake, "CASE", 1001);
+    let capped = scenario::epic_with_children(&fake, "CASE", 1001);
     let mut ui = open_epic(cx, &fake, &capped);
     ui.await_has("epic-children-list");
     let prefix = row(&capped);
@@ -1053,7 +1053,7 @@ fn marks_refusals_and_a_hidden_epic_name_work_as_in_the_delivered_dialog(cx: &mu
 #[gpui::test]
 fn the_issues_dialog_keeps_its_types_and_its_editable_parent(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    let _ = scenarios::child_create_records(&fake);
+    let _ = scenario::child_create_records(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CHP");
     ui.press("c");
@@ -1095,7 +1095,7 @@ fn the_issues_dialog_keeps_its_types_and_its_editable_parent(cx: &mut TestAppCon
 #[gpui::test]
 fn a_child_is_created_by_keyboard_alone_with_every_control_named(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::child_create_records(&fake);
+    let records = scenario::child_create_records(&fake);
     let mut ui = epics_of(cx, &fake);
     go_epics(&mut ui, "CHP");
     ui.press("j");

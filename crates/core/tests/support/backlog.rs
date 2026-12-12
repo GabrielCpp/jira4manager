@@ -5,8 +5,8 @@ use j4m_core::test_support::{
     CoreHarness, backlog_loaded, backlog_open, backlog_sections, backlog_view, board_loaded,
     drawn_section, project_open, section_keys, show_backlog, show_board, tab_label,
 };
-use jira_api::fake::scenarios::{BacklogMix, backlog_mix, set_boards, single_active};
-use jira_api::fake::{BoardDef, Call, FakeJira};
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario::{BacklogMix, backlog_mix, set_boards, single_active};
 
 use super::count;
 

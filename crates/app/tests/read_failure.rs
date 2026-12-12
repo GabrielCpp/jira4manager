@@ -3,7 +3,7 @@
 use gpui::TestAppContext;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::{Ui, http_error};
 
 mod support;

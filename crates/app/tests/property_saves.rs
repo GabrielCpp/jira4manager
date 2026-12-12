@@ -9,7 +9,8 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::{
     EMAIL, LIST_SEARCH, TOKEN, Ui, assert_marked, assert_no_token, assert_saving, assert_settled,
@@ -29,7 +30,7 @@ type NodeText = (String, String, Option<String>);
 
 fn world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
     fake.with_world(|world| {
         world.add_person("acc-ana", "Ana");
         world.add_person("acc-ben", "Ben");
@@ -983,7 +984,7 @@ fn every_edit_request_carries_the_changed_property_alone(cx: &mut TestAppContext
             "parent": {"key": epic},
         }}),
     );
-    scenarios::with_rich_description(&fake, KEY, from_markdown("Untouched words").unwrap());
+    scenario::with_rich_description(&fake, KEY, from_markdown("Untouched words").unwrap());
     let description = stored_field(&fake, KEY, "description");
     let mut ui = opened_issue(cx, &fake, KEY);
 

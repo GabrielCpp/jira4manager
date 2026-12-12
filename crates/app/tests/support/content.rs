@@ -1,5 +1,5 @@
 use gpui::TestAppContext;
-use jira_api::fake::FakeJira;
+use jira_api::local_jira::FakeJira;
 
 use super::screen_fields::with_required_paragraph;
 use super::{Setup, Ui, seed_field};

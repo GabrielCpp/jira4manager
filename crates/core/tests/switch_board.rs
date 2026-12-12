@@ -15,11 +15,11 @@ use j4m_core::test_support::{
     sent_details, show_board,
 };
 use j4m_core::{Config, Intent};
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeJira, Recorded};
+use jira_api::scenario::{
     add_namesake_flow_board, board_list_fails, board_unreadable, listed_boards, set_boards,
     squad_world,
 };
-use jira_api::fake::{Call, FakeJira, Recorded};
 use session_support::{config_builder, saved_config};
 use support::{
     captured_log, choose_type, count, message_text, pick_value, rate_limited, row_keys,

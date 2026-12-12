@@ -3,8 +3,8 @@
 use gpui::{Modifiers, Role, TestAppContext};
 use j4m_app::views::sidebar::view_id;
 use j4m_core::snapshot::{BoardIntent, SectionKey, ViewKind};
-use jira_api::fake::scenarios::{BacklogMix, unplanned_cap};
-use jira_api::fake::{Call, FakeJira, Held, move_target};
+use jira_api::local_jira::{Call, FakeJira, Held, move_target};
+use jira_api::scenario::{BacklogMix, unplanned_cap};
 use support::Ui;
 use support::board::{
     FILTER, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, await_that, bar, calls_sent, held_click,

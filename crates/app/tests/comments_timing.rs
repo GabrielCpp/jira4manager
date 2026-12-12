@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui::TestAppContext;
 use j4m_core::test_support::{MachineTime, budget_guard};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{Ui, by_build, ids_in, pane_limits, tab_answers_within};
 
 mod support;
@@ -42,7 +43,7 @@ fn a_thousand_comments_list_in_order_and_take_a_key_quickly(cx: &mut TestAppCont
     let show_limit = by_build(Duration::from_secs(20), Duration::from_secs(4));
     let key_limit = by_build(Duration::from_secs(2), Duration::from_millis(400));
     let fake = FakeJira::mockup_world();
-    scenarios::with_comments(&fake, "CASE-2", 1000);
+    scenario::with_comments(&fake, "CASE-2", 1000);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let opened = MachineTime::now();
     ui.open_issue("CASE-2");

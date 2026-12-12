@@ -6,7 +6,7 @@ use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::test_support::KeychainMode;
 use jira_api::JiraError;
-use jira_api::fake::Call;
+use jira_api::local_jira::Call;
 use support::{EMAIL, Field, SITE, Setup, TOKEN, Ui};
 
 mod support;

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::messages::Timer;
+use super::message::Timer;
 
 pub const PAUSE: Duration = Duration::from_millis(300);
 

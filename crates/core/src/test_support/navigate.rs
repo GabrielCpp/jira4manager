@@ -1,5 +1,5 @@
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::{NavigationKeys, navigation_records};
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::{NavigationKeys, navigation_records};
 
 use super::{CoreHarness, project_open};
 

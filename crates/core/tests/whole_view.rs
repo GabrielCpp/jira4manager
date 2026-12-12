@@ -10,8 +10,9 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::world::{IssueRec, MANAGER_ID, RILEY_ID, SAM_ID};
-use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, ListFault};
+use jira_api::scenario;
+use jira_api::world::{IssueRec, MANAGER_ID, RILEY_ID, SAM_ID};
 use support::create::{choose_create_type, submit, type_summary};
 use support::large::{close_pills, counts_of, scope, shaped, tick, view_count};
 use support::{
@@ -26,7 +27,7 @@ const OPEN: [GroupKind; 2] = [GroupKind::InProgress, GroupKind::ToDo];
 
 fn world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "whole-project=WHOLE").unwrap();
+    scenario::apply(&fake, "whole-project=WHOLE").unwrap();
     fake
 }
 
@@ -182,7 +183,12 @@ fn searches(fake: &FakeJira, project: &str, kind: GroupKind) -> Vec<String> {
         .collect()
 }
 
-fn page_of(fake: &FakeJira, kind: GroupKind, project: &str, page: u32) -> jira_api::fake::Held {
+fn page_of(
+    fake: &FakeJira,
+    kind: GroupKind,
+    project: &str,
+    page: u32,
+) -> jira_api::local_jira::Held {
     let group = match kind {
         GroupKind::InProgress => FakeGroup::InProgress,
         GroupKind::ToDo => FakeGroup::ToDo,
@@ -368,9 +374,9 @@ fn a_change_while_pages_arrive_narrows_on_screen_and_the_run_goes_on() {
 }
 
 fn long_run(to_do: usize, progress: usize) -> (FakeJira, CoreHarness) {
-    let shape = scenarios::LargeShape {
+    let shape = scenario::LargeShape {
         progress,
-        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
+        ..scenario::LargeShape::new(to_do + progress, to_do + progress)
     };
     shaped(BIG, shape)
 }
@@ -644,10 +650,10 @@ fn show_done_reads_done_unfiltered_and_applies_the_filters_when_it_lands() {
 
 #[test]
 fn a_done_run_that_ends_with_a_token_counts_and_asks_jira_for_done_alone() {
-    let shape = scenarios::LargeShape {
+    let shape = scenario::LargeShape {
         progress: 10,
         recent: 1_001,
-        ..scenarios::LargeShape::new(30, 1_031)
+        ..scenario::LargeShape::new(30, 1_031)
     };
     let (fake, harness) = shaped(BIG, shape);
     select_project(&harness, BIG);

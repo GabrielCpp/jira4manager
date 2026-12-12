@@ -7,8 +7,8 @@ mod support;
 use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{self, NavigationKeys};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, NavigationKeys};
 use support::{LIST_SEARCH, Ui, none, open_property, save_title, some, value_button};
 
 const TITLE: &str = "Look up a claimant";
@@ -65,7 +65,7 @@ fn open_with(
     arrange: impl FnOnce(&FakeJira, &NavigationKeys),
 ) -> Open<'_> {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::navigation_records(&fake);
+    let keys = scenario::navigation_records(&fake);
     arrange(&fake, &keys);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(1280., 800.);
@@ -532,8 +532,8 @@ fn focus_moves_to_the_header_and_stays_through_the_load(cx: &mut TestAppContext)
 fn a_failed_read_moves_focus_to_try_again_and_back_to_the_header(cx: &mut TestAppContext) {
     let mut open = open(cx);
     let (epic, row, child) = (open.epic(), open.child_row(), open.child());
-    scenarios::refuse_epic_read(&open.fake, &epic, 403, 1);
-    scenarios::refuse_child_read(&open.fake, &child, 1);
+    scenario::refuse_epic_read(&open.fake, &epic, 403, 1);
+    scenario::refuse_child_read(&open.fake, &child, 1);
 
     open.open_epic();
     assert_eq!(

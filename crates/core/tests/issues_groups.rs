@@ -10,7 +10,8 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
+use jira_api::local_jira::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded};
+use jira_api::scenario;
 use support::create::{choose_create_type, dialog, type_summary};
 use support::large::{
     LARGE, WIDE, WIDE_PROGRESS, advance_seconds, await_foot, cut_off_at, cut_off_large,
@@ -94,7 +95,7 @@ fn page_fails(page: u32) -> ListFault {
 
 #[test]
 fn opening_a_large_project_draws_pages_of_a_hundred_then_offers_load_more_after_ten() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let held = first_load_held_at_page_three(&fake, &harness);
     harness.settle();
 
@@ -119,7 +120,7 @@ fn opening_a_large_project_draws_pages_of_a_hundred_then_offers_load_more_after_
 
 #[test]
 fn the_header_reads_counting_until_jira_counts_then_about_the_count() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let held = fake.hold(Call::CountIssues);
     drop(harness.published());
     select_project(&harness, LARGE);
@@ -201,7 +202,7 @@ fn load_more_asks_ten_more_pages_from_the_kept_token_and_the_line_grows_per_page
 #[test]
 fn the_last_load_more_shows_every_to_do_issue_with_an_exact_header() {
     let (fake, harness) = large(1_500);
-    let todo = scenarios::large_todo(1_500);
+    let todo = scenario::large_todo(1_500);
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == 1_000);
     harness.settle();
@@ -247,7 +248,7 @@ fn a_failed_later_page_keeps_the_rows_and_try_again_asks_that_page_with_its_toke
 
 #[test]
 fn a_failed_first_page_shows_the_failure_in_the_group_and_try_again_loads_the_first_run() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     fake.list_fault(page_fails(1));
     select_project(&harness, LARGE);
     harness.settle_until(|_| matches!(foot_now(&harness), Some(GroupFoot::Failed { .. })));
@@ -275,7 +276,7 @@ fn a_failed_first_page_shows_the_failure_in_the_group_and_try_again_loads_the_fi
 
 #[test]
 fn a_failed_fourth_page_keeps_three_hundred_rows_and_try_again_asks_pages_four_to_ten() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     fake.list_fault(page_fails(4));
     select_project(&harness, LARGE);
     await_foot(&harness, &page_failed(300));
@@ -315,10 +316,10 @@ fn typing_on_a_cut_off_group_asks_jira_after_the_pause_dims_the_group_then_lists
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
 
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     assert_eq!(
         group_summaries(&harness, IN_PROGRESS),
-        [scenarios::LARGE_RETRY]
+        [scenario::LARGE_RETRY]
     );
 }
 
@@ -330,7 +331,7 @@ fn choosing_bug_asks_jira_for_bugs_and_lists_bugs_past_the_first_thousand_rows()
     filter_type(&harness, "Bug");
     harness.settle_until(|_| {
         !todo_group(&harness).dimmed
-            && summaries(todo_group(&harness)).contains(&scenarios::LARGE_MATCH.to_owned())
+            && summaries(todo_group(&harness)).contains(&scenario::LARGE_MATCH.to_owned())
     });
     harness.settle();
 
@@ -350,14 +351,14 @@ fn choosing_bug_asks_jira_for_bugs_and_lists_bugs_past_the_first_thousand_rows()
     assert!(
         todo.rows
             .iter()
-            .any(|row| row.summary == scenarios::LARGE_MATCH)
+            .any(|row| row.summary == scenario::LARGE_MATCH)
     );
 }
 
 #[test]
 fn a_whole_to_do_group_filters_on_screen_without_asking_jira() {
     let (fake, harness) = large(377);
-    let todo = scenarios::large_todo(377);
+    let todo = scenario::large_todo(377);
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == todo);
     harness.settle();
@@ -418,11 +419,11 @@ fn an_older_filter_answer_arriving_last_leaves_the_newer_rows_shown() {
     filter_text(&harness, "export timeout");
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     held.release();
     harness.settle();
 
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     assert!(!todo_group(&harness).dimmed);
     assert_eq!(toolbar_view(&harness).filters.text, "export timeout");
 }
@@ -446,7 +447,7 @@ fn a_failed_filter_search_brings_back_the_earlier_rows_and_keeps_the_text() {
 
 #[test]
 fn a_failed_count_reads_unavailable_and_the_next_load_more_counts_again() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     fake.list_fault(ListFault::CountFails {
         group: FakeGroup::ToDo,
         project: LARGE.to_owned(),
@@ -478,7 +479,7 @@ fn a_failed_count_reads_unavailable_and_the_next_load_more_counts_again() {
 
 #[test]
 fn with_the_types_unknown_the_to_do_group_drops_epics_and_sub_tasks_and_asks_no_count() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let (epic, sub_task) = fake.with_world(|world| {
         (
             world.add_issue(LARGE, "Epic", "To-do epic", "To Do", "Highest"),
@@ -528,7 +529,7 @@ fn text_no_to_do_issue_holds_shows_no_match_in_the_group_while_in_progress_keeps
             line: copy::NO_MATCH.to_owned()
         })
     );
-    assert!(group_summaries(&harness, IN_PROGRESS).contains(&scenarios::LARGE_STALL.to_owned()));
+    assert!(group_summaries(&harness, IN_PROGRESS).contains(&scenario::LARGE_STALL.to_owned()));
 }
 
 #[test]
@@ -543,7 +544,7 @@ fn the_query_tooltip_shows_the_to_do_jql_and_the_approximate_note_only_for_a_jir
 
     let (_fake, harness) = large(377);
     select_project(&harness, LARGE);
-    harness.settle_until(|_| todo_rows(&harness) == scenarios::large_todo(377));
+    harness.settle_until(|_| todo_rows(&harness) == scenario::large_todo(377));
     harness.settle();
     assert_eq!(toolbar_view(&harness).filters.jql_note, None);
 }
@@ -585,12 +586,12 @@ fn a_limited_filter_search_counts_down_restarts_on_the_next_limit_then_lists_the
 
     assert_eq!(searches_for(&fake, &jql), 3);
     assert_eq!(throttle(&harness), None);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
 }
 
 #[test]
 fn a_limited_first_load_page_raises_no_throttle_line_and_still_loads() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     fake.list_fault(limited(20, false, Some(1)));
     drop(harness.published());
     select_project(&harness, LARGE);
@@ -638,7 +639,7 @@ fn stop_ends_a_limited_filter_search_and_the_next_text_asks_afresh() {
     harness.settle();
 
     assert_eq!(searches_for(&fake, &fresh), 1);
-    assert!(summaries(todo_group(&harness)).contains(&scenarios::LARGE_MATCH.to_owned()));
+    assert!(summaries(todo_group(&harness)).contains(&scenario::LARGE_MATCH.to_owned()));
 }
 
 #[test]
@@ -655,7 +656,7 @@ fn a_filter_answer_during_a_load_more_drops_that_press_and_shows_its_own_end() {
     harness.settle();
 
     let todo = todo_group(&harness);
-    assert_eq!(summaries(todo.clone()), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo.clone()), [scenario::LARGE_MATCH]);
     assert_eq!(todo.foot, None);
     assert_eq!(searches_for(&fake, &unfiltered), 13);
 }
@@ -731,13 +732,13 @@ fn a_filter_search_cut_short_by_epics_is_asked_again_on_return_and_its_answer_la
     held.release();
     harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     assert_eq!(view_count(&harness), Some(copy::exact_issues(2)));
 }
 
 #[test]
 fn leaving_during_the_first_load_and_coming_back_keeps_the_landed_rows_under_the_loading_line() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let third = first_load_held_at_page_three(&fake, &harness);
     show_view(&harness, ViewKind::Epics);
     harness.settle();
@@ -805,7 +806,7 @@ fn try_again_on_a_failed_page_is_disabled_while_a_revisit_refresh_runs() {
 #[test]
 fn a_whole_group_narrowed_on_screen_stays_narrowed_and_undimmed_across_a_trip_to_board() {
     let (fake, harness) = large(377);
-    let todo = scenarios::large_todo(377);
+    let todo = scenario::large_todo(377);
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == todo);
     harness.settle();
@@ -942,7 +943,7 @@ fn a_filter_typed_during_a_revisit_that_lands_first_is_searched_once() {
     assert_eq!(searches_for(&fake, &jql), 1);
     assert_eq!(to_do_searches(&fake).len(), asked);
     assert!(!todo_group(&harness).dimmed);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
 }
 
 #[test]
@@ -1000,7 +1001,7 @@ fn try_again_sends_no_count(fake: &FakeJira, harness: &CoreHarness) {
 
 #[test]
 fn a_count_answered_while_on_board_reads_about_n_on_return() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let count = fake.hold(Call::CountIssues);
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == 1_000 && counts(&fake) == 1);
@@ -1023,7 +1024,7 @@ fn a_count_answered_while_on_board_reads_about_n_on_return() {
 
 #[test]
 fn a_revisit_during_the_first_run_reads_counting_and_asks_no_count_until_the_run_ends() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let count = left_during_the_first_load_with_the_count_held(&fake, &harness, ViewKind::Epics);
     let first = fake.hold_todo_page(LARGE, 1);
 
@@ -1101,7 +1102,7 @@ fn a_filter_search_limited_four_times_during_a_load_more_offers_load_more_at_the
 
 #[test]
 fn a_failed_reload_of_a_kept_first_run_reads_counting_until_its_count_answers() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let count = left_during_the_first_load_with_the_count_held(&fake, &harness, ViewKind::Epics);
 
     return_to_a_failed_reload(&fake, &harness);
@@ -1129,7 +1130,7 @@ const TEXT: &str = "export timeout";
 fn full() -> (FakeJira, CoreHarness) {
     shaped(
         FULL,
-        scenarios::LargeShape::new(scenarios::LARGE_OPEN, scenarios::LARGE_TOTAL),
+        scenario::LargeShape::new(scenario::LARGE_OPEN, scenario::LARGE_TOTAL),
     )
 }
 
@@ -1340,9 +1341,9 @@ fn with_every_count_held_both_headers_and_the_view_read_counting_then_about_thei
 fn an_in_progress_group_of_three_issues_shows_them_whole_with_an_exact_header_and_no_count() {
     let (fake, harness) = shaped(
         FULL,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: 3,
-            ..scenarios::LargeShape::new(1_200, 1_200)
+            ..scenario::LargeShape::new(1_200, 1_200)
         },
     );
     select_project(&harness, FULL);
@@ -1372,9 +1373,9 @@ fn an_in_progress_group_of_three_issues_shows_them_whole_with_an_exact_header_an
 fn in_progress_and_in_review_rows_share_the_one_in_progress_group_in_jiras_order() {
     let (fake, harness) = shaped(
         FULL,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: 40,
-            ..scenarios::LargeShape::new(100, 100)
+            ..scenario::LargeShape::new(100, 100)
         },
     );
     select_project(&harness, FULL);
@@ -1512,23 +1513,23 @@ fn show_done_off_with_the_done_page_and_count_held_drops_the_group_and_their_lat
 #[test]
 fn an_empty_group_is_left_out_but_an_empty_to_do_says_so_and_no_open_issue_is_the_empty_view() {
     let fake = FakeJira::mockup_world();
-    scenarios::large_project(
+    scenario::large_project(
         &fake,
         "TODOS",
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: 0,
-            ..scenarios::LargeShape::new(30, 30)
+            ..scenario::LargeShape::new(30, 30)
         },
     );
-    scenarios::large_project(
+    scenario::large_project(
         &fake,
         "DOING",
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: 30,
-            ..scenarios::LargeShape::new(30, 30)
+            ..scenario::LargeShape::new(30, 30)
         },
     );
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let harness = signed_in_to(&fake);
     harness.settle();
     assert_eq!(
@@ -1986,9 +1987,9 @@ fn a_status_change_moves_the_row_between_groups_at_once_and_into_hidden_done_out
 fn typing_on_a_cut_off_in_progress_group_asks_jira_for_it_alone_and_narrows_to_do_on_screen() {
     let (fake, harness) = shaped(
         FULL,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: 1_250,
-            ..scenarios::LargeShape::new(1_300, 1_300)
+            ..scenario::LargeShape::new(1_300, 1_300)
         },
     );
     select_project(&harness, FULL);
@@ -2010,11 +2011,11 @@ fn typing_on_a_cut_off_in_progress_group_asks_jira_for_it_alone_and_narrows_to_d
     assert_eq!(requests_to(&fake, Call::SearchToDo).len(), todo_sent);
     assert_eq!(
         summaries(group_view_of(&harness, GroupKind::InProgress)),
-        [scenarios::LARGE_RETRY]
+        [scenario::LARGE_RETRY]
     );
     let todo = group_view_of(&harness, GroupKind::ToDo);
     assert!(!todo.dimmed);
-    assert_eq!(summaries(todo), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo), [scenario::LARGE_MATCH]);
 }
 
 #[test]
@@ -2041,11 +2042,11 @@ fn an_older_text_answer_for_both_groups_arriving_last_leaves_the_newer_rows() {
 
     assert_eq!(
         summaries(group_view_of(&harness, GroupKind::InProgress)),
-        [scenarios::LARGE_RETRY]
+        [scenario::LARGE_RETRY]
     );
     assert_eq!(
         summaries(group_view_of(&harness, GroupKind::ToDo)),
-        [scenarios::LARGE_MATCH]
+        [scenario::LARGE_MATCH]
     );
     assert!(!group_view_of(&harness, GroupKind::InProgress).dimmed);
     assert!(!group_view_of(&harness, GroupKind::ToDo).dimmed);
@@ -2106,10 +2107,10 @@ fn two_limited_text_searches_show_one_throttle_line_and_stop_keeps_each_groups_r
 #[test]
 fn the_production_queue_keeps_at_most_four_requests_in_flight_while_issues_opens() {
     let fake = FakeJira::mockup_world();
-    scenarios::large_project(
+    scenario::large_project(
         &fake,
         FULL,
-        scenarios::LargeShape::new(scenarios::LARGE_OPEN, scenarios::LARGE_TOTAL),
+        scenario::LargeShape::new(scenario::LARGE_OPEN, scenario::LARGE_TOTAL),
     );
     let harness = CoreHarness::builder().jira(fake.clone()).queued().start();
     harness.sign_in();
@@ -2143,9 +2144,9 @@ fn the_production_queue_keeps_at_most_four_requests_in_flight_while_issues_opens
 fn a_return_shows_the_kept_rows_at_once_then_one_refresh_runs_per_shown_group() {
     let (fake, harness) = shaped(
         WIDE,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: WIDE_PROGRESS,
-            ..scenarios::LargeShape::new(7_000, 10_000)
+            ..scenario::LargeShape::new(7_000, 10_000)
         },
     );
     opened_cut_off(WIDE, &harness, (WIDE_PROGRESS, WIDE_TODO));
@@ -2249,10 +2250,10 @@ fn two_groups_throttled_with_different_waits_ask_again_together_when_the_latest_
     assert_eq!(throttle(&harness), None);
     assert_eq!(
         summaries(group_view_of(&harness, GroupKind::InProgress)),
-        [scenarios::LARGE_RETRY]
+        [scenario::LARGE_RETRY]
     );
     assert_eq!(
         summaries(group_view_of(&harness, GroupKind::ToDo)),
-        [scenarios::LARGE_MATCH]
+        [scenario::LARGE_MATCH]
     );
 }

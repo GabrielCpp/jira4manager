@@ -6,9 +6,9 @@ use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{self, EpicEditProject, set_status};
-use jira_api::fake::world::MANAGER_NAME;
-use jira_api::fake::{Call, FakeJira, ScreenKind, status_400};
+use jira_api::local_jira::{Call, FakeJira, ScreenKind, status_400};
+use jira_api::scenario::{self, EpicEditProject, set_status};
+use jira_api::world::MANAGER_NAME;
 use serde_json::{Value, json};
 use support::epics::{
     assert_epic_marked, assert_epic_unmarked, await_gone, edit_world, editing, empty_world,
@@ -585,7 +585,7 @@ fn a_refused_transition_puts_the_row_back_in_its_place(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_move_into_done_leaves_the_list_and_a_move_back_returns_it(cx: &mut TestAppContext) {
     let fake = empty_world();
-    let keys = scenarios::open_epics(&fake, "CASE", 2);
+    let keys = scenario::open_epics(&fake, "CASE", 2);
     let key = keys[0].clone();
     set_status(&fake, &keys[1], "In Progress");
     let mut ui = editing(cx, &fake, &key);

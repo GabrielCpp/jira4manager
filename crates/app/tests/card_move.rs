@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{self, add_issue, set_status};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, add_issue, set_status};
 use support::board::{
     await_that, calls_sent, card, card_keys, column_body, column_headers, headers,
     signed_in_to_board,
@@ -23,7 +23,7 @@ const DONE: usize = 2;
 
 fn ranked() -> (FakeJira, [String; 3]) {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::card_move_rank(&fake);
+    let keys = scenario::card_move_rank(&fake);
     (fake, keys)
 }
 
@@ -36,7 +36,7 @@ fn open<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, project: &str) -> Ui<'c
 
 fn ops_board(cx: &mut TestAppContext, arrange: impl FnOnce(&FakeJira)) -> (FakeJira, Ui<'_>) {
     let fake = FakeJira::mockup_world();
-    scenarios::ops_tasks(&fake, 4);
+    scenario::ops_tasks(&fake, 4);
     arrange(&fake);
     let ui = open(cx, &fake, "OPS");
     (fake, ui)
@@ -239,7 +239,7 @@ fn an_empty_column_draws_the_drop_line_as_soon_as_its_last_card_leaves(cx: &mut 
 
 #[gpui::test]
 fn a_scrum_board_has_no_selection_keys_no_drag_and_no_drop_line(cx: &mut TestAppContext) {
-    let (fake, mix) = scenarios::sprint_mix_world();
+    let (fake, mix) = scenario::sprint_mix_world();
     let mut ui = open(cx, &fake, "CASE");
     let first = mix.keys[0].clone();
     let drawn = columns(&mut ui);
@@ -494,7 +494,7 @@ fn a_saving_card_opens_with_its_held_status_and_other_cards_stay_operable(cx: &m
 fn a_move_with_no_route_returns_in_one_frame_with_the_toast(cx: &mut TestAppContext) {
     let (fake, mut ui) = ops_board(cx, |fake| {
         set_status(fake, "OPS-1", "Done");
-        scenarios::closed_route(fake, "OPS", "Done", "To Do");
+        scenario::closed_route(fake, "OPS", "Done", "To Do");
     });
     let before = (columns(&mut ui), counts(&mut ui));
     let offer = fake.hold_on(Call::Transitions, "OPS-1");
@@ -522,7 +522,7 @@ fn a_failed_read_and_a_refused_write_return_the_card_and_a_new_move_reads_again(
     let (fake, keys) = ranked();
     let mut ui = open(cx, &fake, "CASE1");
     let [first, second, _] = keys.clone();
-    scenarios::forget_issue(&fake, &first);
+    scenario::forget_issue(&fake, &first);
 
     ui.drag_card(&first, DONE);
     settled(&mut ui, &first);
@@ -569,7 +569,7 @@ fn a_failed_read_and_a_refused_write_return_the_card_and_a_new_move_reads_again(
 fn the_screen_toast_opens_the_issue_page_and_keeps_its_time(cx: &mut TestAppContext) {
     let (_fake, mut ui) = ops_board(cx, |fake| {
         set_status(fake, "OPS-2", "In Progress");
-        scenarios::required_pair_screen(fake, "OPS");
+        scenario::required_pair_screen(fake, "OPS");
     });
     select_card(&mut ui, "OPS-2");
 

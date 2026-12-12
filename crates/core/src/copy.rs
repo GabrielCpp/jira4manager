@@ -2173,7 +2173,7 @@ mod tests {
     }
 
     fn note_of(case: &str) -> Option<String> {
-        let document = jira_api::fake::descriptions::document(case).unwrap();
+        let document = jira_api::local_jira::descriptions::document(case).unwrap();
         match adf::to_view(Some(&document)) {
             adf::DescriptionView::Empty => None,
             adf::DescriptionView::Shown(shown) => lock_note(&shown.held),

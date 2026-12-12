@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use jira_api::fake::{FakeJira, http, scenarios};
+use jira_api::local_jira::{FakeJira, http};
+use jira_api::scenario;
 
 #[derive(Parser)]
 #[command(name = "xtask")]
@@ -42,7 +43,7 @@ async fn main() -> Result<()> {
 async fn fake_jira(args: FakeJiraArgs) -> Result<()> {
     let fake = FakeJira::mockup_world();
     for spec in &args.scenarios {
-        scenarios::apply(&fake, spec).map_err(anyhow::Error::msg)?;
+        scenario::apply(&fake, spec).map_err(anyhow::Error::msg)?;
     }
     if let Some(status) = args.refuse_writes {
         fake.refuse_writes(status);

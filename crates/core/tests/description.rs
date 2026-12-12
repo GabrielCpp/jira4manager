@@ -5,7 +5,8 @@ mod support;
 use adf::DescriptionView;
 use j4m_core::snapshot::PaneBody;
 use j4m_core::test_support::CoreHarness;
-use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
+use jira_api::local_jira::{Call, FakeJira, descriptions};
+use jira_api::scenario;
 use support::{assert_only_pane_reads, pane_view, ready_with, requests_of, select};
 
 const SEEDED: [(&str, &str); 4] = [
@@ -18,7 +19,7 @@ const SEEDED: [(&str, &str); 4] = [
 fn seeded() -> CoreHarness {
     let jira = FakeJira::mockup_world();
     for (key, case) in SEEDED {
-        scenarios::with_rich_description(&jira, key, descriptions::document(case).unwrap());
+        scenario::with_rich_description(&jira, key, descriptions::document(case).unwrap());
     }
     ready_with(jira)
 }

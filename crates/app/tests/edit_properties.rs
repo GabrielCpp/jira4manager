@@ -6,7 +6,8 @@ use j4m_app::strings;
 use j4m_core::test_support::move_to_review;
 use j4m_core::{Intent, copy};
 use jira_api::AllowedValue;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::screen_fields::{ScreenChanges, signed_in_with_screen, without_edit_field};
 use support::{
@@ -33,7 +34,7 @@ fn set_stored(fake: &FakeJira, key: &str, field: &str, value: &Value) {
 
 fn world_with_choices() -> (FakeJira, String) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
     set_stored(&fake, "CASE-4", "labels", &json!(["bug", "triaged"]));
     let epic = created(&fake, "CASE", "Epic", "Checkout revamp", &json!({}));
     (fake, epic)
@@ -1602,7 +1603,7 @@ fn the_keyboard_alone_edits_every_property_in_dark(cx: &mut TestAppContext) {
 
 fn assert_keyboard_alone_retries_cancels_and_clears(cx: &mut TestAppContext, mode: ThemeMode) {
     let (fake, points) = story_with_points(5);
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
     set_stored(
         &fake,
         "CASE-2",

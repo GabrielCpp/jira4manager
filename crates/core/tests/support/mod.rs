@@ -24,7 +24,7 @@ use j4m_core::test_support::{
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, Held, Recorded};
+use jira_api::local_jira::{Call, FakeJira, Held, Recorded};
 
 pub const MILLI: Duration = Duration::from_millis(1);
 

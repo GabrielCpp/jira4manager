@@ -15,11 +15,11 @@ use j4m_core::test_support::{
     drawn_section, picker_of, section_keys, sections_of, sent_calls, sent_details, show_backlog,
     show_board, show_tab, tab_label, tabs_of, toggle_of,
 };
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario::{
     BacklogShape, add_issue, backlog_cap, backlog_shape, cap_issues, empty_backlog, label_issue,
     set_boards, swap_sprints,
 };
-use jira_api::fake::{BoardDef, Call, FakeJira};
 use serde_json::json;
 use support::backlog::{counts, drawn, mix_sections, mix_world};
 use support::property::{done, pick};

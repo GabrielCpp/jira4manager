@@ -3,7 +3,8 @@
 use gpui::{Role, TestAppContext};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::board::{
     await_backlog, await_loaded, card, column_body, menu_open, mix_world, opened_backlog, row_of,
     signed_in_to_board, ticked,
@@ -387,7 +388,7 @@ fn palette_is_inert_over_an_open_pill_list(cx: &mut TestAppContext) {
 #[gpui::test]
 fn palette_is_inert_during_a_card_drag(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let first = scenarios::card_move_rank(&fake)[0].clone();
+    let first = scenario::card_move_rank(&fake)[0].clone();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.drag_start(&card(&first));
     ui.drag_over(&column_body(2));
@@ -469,7 +470,7 @@ fn issue_offers(ui: &mut Ui<'_>) -> Vec<String> {
 
 fn issue_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
     fake
 }
 
@@ -675,7 +676,7 @@ fn palette_several_ticked_backlog_rows_leave_the_highlighted_row_the_one_target(
     cx: &mut TestAppContext,
 ) {
     let (fake, mix) = mix_world();
-    scenarios::with_create_people(&fake);
+    scenario::with_create_people(&fake);
     let mut ui = opened_backlog(cx, &fake);
     for key in &mix.keys[..3] {
         ui.pointer_click_id(&row_of(key));

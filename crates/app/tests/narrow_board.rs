@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui::{Bounds, Modifiers, Pixels, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_core::copy;
 use j4m_core::snapshot::BoardIntent;
-use jira_api::fake::scenarios::{self, add_issue, backlog_cap, listed_boards, set_boards};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, add_issue, backlog_cap, listed_boards, set_boards};
 use support::board::{
     LINE, SPRINT_14, SPRINT_15, await_backlog, await_loaded, await_that, calls_sent, card,
     card_keys, column_body, mix_world, row_of, send, signed_in_to_backlog, signed_in_to_board,
@@ -38,7 +38,7 @@ fn near(seen: f32, wanted: f32, what: &str) {
 
 fn ops_world() -> (FakeJira, [String; 3]) {
     let fake = FakeJira::mockup_world();
-    scenarios::ops_tasks(&fake, 3);
+    scenario::ops_tasks(&fake, 3);
     let progress = add_issue(&fake, "OPS", "Task", "Under way", "In Progress");
     let done = add_issue(&fake, "OPS", "Task", "Finished", "Done");
     (fake, ["OPS-1".to_owned(), progress, done])
@@ -504,7 +504,7 @@ fn a_long_name_gives_way_before_the_sprint_and_the_end_day_never_does(cx: &mut T
 
 #[gpui::test]
 fn the_board_picker_stays_reachable_on_one_line_at_640(cx: &mut TestAppContext) {
-    let (fake, _) = scenarios::squad_world();
+    let (fake, _) = scenario::squad_world();
     let mut ui = signed_in_to_board(cx, &fake, "MULTI");
     ui.resize(640., 800.);
 

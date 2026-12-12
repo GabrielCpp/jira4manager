@@ -6,7 +6,8 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded};
+use jira_api::scenario;
 
 use super::{
     issues_view, main_view, more_foot, pill_list, requests_to, select_project, signed_in_to,
@@ -19,18 +20,18 @@ pub const WIDE_PROGRESS: usize = 4_500;
 const WHOLE_PROGRESS: usize = 20;
 
 pub fn total() -> usize {
-    scenarios::large_todo(scenarios::LARGE_OPEN)
+    scenario::large_todo(scenario::LARGE_OPEN)
 }
 
 fn large_world(open: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    let to_do = scenarios::large_todo(open);
+    let to_do = scenario::large_todo(open);
     let progress = (open - to_do).min(WHOLE_PROGRESS);
-    let shape = scenarios::LargeShape {
+    let shape = scenario::LargeShape {
         progress,
-        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
+        ..scenario::LargeShape::new(to_do + progress, to_do + progress)
     };
-    scenarios::large_project(&fake, LARGE, shape);
+    scenario::large_project(&fake, LARGE, shape);
     fake
 }
 
@@ -78,7 +79,7 @@ pub fn cut_off_at(rows: usize) -> GroupFoot {
 }
 
 pub fn cut_off_large() -> (FakeJira, CoreHarness) {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     select_project(&harness, LARGE);
     await_foot(&harness, &cut_off_at(1_000));
     harness.settle();
@@ -162,9 +163,9 @@ pub fn first_load_held_at_page_three(fake: &FakeJira, harness: &CoreHarness) -> 
     third
 }
 
-pub fn shaped(project: &str, shape: scenarios::LargeShape) -> (FakeJira, CoreHarness) {
+pub fn shaped(project: &str, shape: scenario::LargeShape) -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
-    scenarios::large_project(&fake, project, shape);
+    scenario::large_project(&fake, project, shape);
     let harness = signed_in_to(&fake);
     (fake, harness)
 }
@@ -172,9 +173,9 @@ pub fn shaped(project: &str, shape: scenarios::LargeShape) -> (FakeJira, CoreHar
 pub fn wide() -> (FakeJira, CoreHarness) {
     shaped(
         WIDE,
-        scenarios::LargeShape {
+        scenario::LargeShape {
             progress: WIDE_PROGRESS,
-            ..scenarios::LargeShape::new(7_000, 7_000)
+            ..scenario::LargeShape::new(7_000, 7_000)
         },
     )
 }
@@ -201,8 +202,8 @@ pub fn try_again(harness: &CoreHarness) {
 }
 
 pub fn picked_large() -> (FakeJira, CoreHarness) {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
-    scenarios::large_picks(&fake, LARGE);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
+    scenario::large_picks(&fake, LARGE);
     select_project(&harness, LARGE);
     await_foot(&harness, &cut_off_at(1_000));
     harness.settle();
@@ -211,7 +212,7 @@ pub fn picked_large() -> (FakeJira, CoreHarness) {
 
 pub fn picked_wide() -> (FakeJira, CoreHarness) {
     let (fake, harness) = wide();
-    scenarios::large_picks(&fake, WIDE);
+    scenario::large_picks(&fake, WIDE);
     select_project(&harness, WIDE);
     harness.settle_until(|_| {
         super::group_views(&harness)

@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::TestAppContext;
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::team_managed_sprint;
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::team_managed_sprint;
 use support::board::{four_columns, signed_in_to_board, sprint_columns};
 use support::none;
 

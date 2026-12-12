@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use j4m_core::snapshot::{CommentsView, PaneBody, Screen};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{
     assert_only_pane_reads, count, pane_view, rate_limited, ready_with, requests_of, select,
     signed_in, token_echoes,
@@ -35,7 +36,7 @@ fn details(harness: &j4m_core::test_support::CoreHarness) -> Vec<String> {
 
 fn with(count: usize) -> j4m_core::test_support::CoreHarness {
     let fake = FakeJira::mockup_world();
-    scenarios::with_comments(&fake, "CASE-2", count);
+    scenario::with_comments(&fake, "CASE-2", count);
     ready_with(fake)
 }
 
@@ -185,7 +186,7 @@ fn opening_a_pane_sends_only_reads_the_issue_the_transitions_and_the_comments() 
 #[test]
 fn switching_issues_with_the_first_read_held_shows_only_the_last_issues_comments() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_comments(&fake, "CASE-2", 2);
+    scenario::with_comments(&fake, "CASE-2", 2);
     let harness = ready_with(fake);
     let held = harness.jira.hold_on(Call::IssueComments, "CASE-2");
     select(&harness, "CASE-2");

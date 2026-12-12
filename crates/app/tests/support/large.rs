@@ -1,7 +1,8 @@
 use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::PAUSE;
-use jira_api::fake::{FakeJira, scenarios};
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario;
 
 use super::Ui;
 
@@ -11,19 +12,19 @@ pub const FILTER: &str = "issues-filter-text";
 
 pub fn large() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::large_project(&fake, LARGE, scenarios::LargeShape::new(OPEN, OPEN));
+    scenario::large_project(&fake, LARGE, scenario::LargeShape::new(OPEN, OPEN));
     fake
 }
 
 pub fn far() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    let to_do = scenarios::large_todo(scenarios::LARGE_OPEN);
+    let to_do = scenario::large_todo(scenario::LARGE_OPEN);
     let progress = 20;
-    let shape = scenarios::LargeShape {
+    let shape = scenario::LargeShape {
         progress,
-        ..scenarios::LargeShape::new(to_do + progress, to_do + progress)
+        ..scenario::LargeShape::new(to_do + progress, to_do + progress)
     };
-    scenarios::large_project(&fake, LARGE, shape);
+    scenario::large_project(&fake, LARGE, shape);
     fake
 }
 

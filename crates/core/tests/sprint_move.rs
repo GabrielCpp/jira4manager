@@ -8,7 +8,7 @@ use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::PropertyControl;
 use j4m_core::test_support::CoreHarness;
-use jira_api::fake::{Call, FakeJira, SprintDef, status_400};
+use jira_api::local_jira::{Call, FakeJira, SprintDef, status_400};
 use jira_api::{JiraError, days_from_civil};
 use serde_json::{Value, json};
 use support::property::{

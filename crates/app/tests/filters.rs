@@ -3,7 +3,8 @@
 use gpui::{ClipboardItem, Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::IssueType;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{Ui, none};
 
 mod support;
@@ -322,7 +323,7 @@ fn filters_the_filtered_empty_button_clears_and_focuses_the_epic_pill(cx: &mut T
 #[gpui::test]
 fn filters_an_empty_project_shows_the_empty_message_never_filtered_empty(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
     choose(&mut ui, "Bug");
     assert!(ui.has("issues-empty"));

@@ -10,7 +10,8 @@ use j4m_core::copy;
 use j4m_core::snapshot::{IssuesState, MessageKind, PaneBody, PickerView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::{Call, Ending, FakeJira, Held, Recorded, scenarios};
+use jira_api::local_jira::{Call, Ending, FakeJira, Held, Recorded};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::{
     group_views, issues_view, main_view, message_text, option_names, pane_view, pick_status,
@@ -242,7 +243,7 @@ fn rich_descriptions_reach_the_snapshot_as_the_converter_reads_them() {
             json!({"type": "emoji", "attrs": {"shortName": ":smile:", "text": ":smile:"}}),
         ]),
     ]);
-    scenarios::with_rich_description(&jira, "CASE-3", doc);
+    scenario::with_rich_description(&jira, "CASE-3", doc);
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
     let expected = DescriptionView::Shown(Description {
@@ -303,9 +304,9 @@ fn unsupported_nodes_hold_their_place_and_empty_descriptions_are_empty() {
             json!({"type": "mention", "attrs": {"id": "u1"}}),
         ]),
     ]);
-    scenarios::with_rich_description(&jira, "CASE-3", doc);
-    scenarios::with_rich_description(&jira, "CASE-5", document(&[]));
-    scenarios::with_no_description(&jira, "CASE-1");
+    scenario::with_rich_description(&jira, "CASE-3", doc);
+    scenario::with_rich_description(&jira, "CASE-5", document(&[]));
+    scenario::with_no_description(&jira, "CASE-1");
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
     let hidden = |name: &str| Block::Placeholder(name.to_string());
@@ -335,12 +336,12 @@ fn unsupported_nodes_hold_their_place_and_empty_descriptions_are_empty() {
 #[test]
 fn the_pane_is_read_only_and_sends_only_reads() {
     let jira = FakeJira::mockup_world();
-    scenarios::with_rich_description(
+    scenario::with_rich_description(
         &jira,
         "CASE-3",
         document(&[json!({"type": "table", "content": []})]),
     );
-    scenarios::with_no_description(&jira, "CASE-4");
+    scenario::with_no_description(&jira, "CASE-4");
     let harness = ready_with(jira);
     harness.jira.clear_requests();
     select(&harness, "CASE-3");
@@ -363,7 +364,7 @@ fn the_pane_is_read_only_and_sends_only_reads() {
 #[test]
 fn the_picker_lists_each_status_once_in_jiras_order_without_the_current_one() {
     let jira = FakeJira::mockup_world();
-    scenarios::with_duplicate_transitions(&jira, "CASE-3");
+    scenario::with_duplicate_transitions(&jira, "CASE-3");
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
     assert_eq!(option_names(&harness), vec!["In Progress", "Done"]);
@@ -411,7 +412,7 @@ fn a_refused_transition_list_names_the_status_and_retry_loads_it_again() {
 #[test]
 fn an_issue_with_no_other_status_says_so() {
     let jira = FakeJira::mockup_world();
-    scenarios::with_no_transitions(&jira, "CASE-3");
+    scenario::with_no_transitions(&jira, "CASE-3");
     let harness = ready_with(jira);
     select(&harness, "CASE-3");
     assert_eq!(

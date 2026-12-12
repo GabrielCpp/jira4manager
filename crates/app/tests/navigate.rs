@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::TestAppContext;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{Field, Setup, Ui, none};
 
 mod support;
@@ -138,7 +139,7 @@ fn collapsing_the_highlighted_rows_group_clears_the_highlight_and_another_group_
 #[gpui::test]
 fn keys_do_nothing_on_an_empty_list_and_work_once_it_has_rows(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_open_issues_in(&fake, "CASE");
+    scenario::with_no_open_issues_in(&fake, "CASE");
     let mut ui = Ui::signed_in_with(cx, &fake);
     none(ui.rows());
     clear_log(&ui);
@@ -339,7 +340,7 @@ fn a_project_switch_and_sign_out_clear_the_highlight_and_the_pane(cx: &mut TestA
 #[gpui::test]
 fn the_list_scrolls_the_highlighted_row_into_view(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 102);
+    scenario::with_open_issues(&fake, "CASE", 102);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(1440., 800.);
     ui.press("j");
@@ -436,7 +437,7 @@ fn a_long_summary_stays_on_the_rows_one_line(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_highlighted_row_stays_in_view_when_the_pane_opens(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "CASE", 40);
+    scenario::with_open_issues(&fake, "CASE", 40);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(1280., 800.);
     for _ in 0..30 {

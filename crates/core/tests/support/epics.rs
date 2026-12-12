@@ -4,7 +4,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, epics_open, project_open};
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 
 use super::{main_view, requests_to, row_view, select_project};
 

@@ -5,9 +5,9 @@ use std::time::Duration;
 use gpui::{Modifiers, Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::snapshot::BoardIntent;
-use jira_api::fake::scenarios::KanbanRank;
-use jira_api::fake::world::ScreenKind;
-use jira_api::fake::{Call, FakeJira, Held};
+use jira_api::local_jira::{Call, FakeJira, Held};
+use jira_api::scenario::KanbanRank;
+use jira_api::world::ScreenKind;
 use support::board::{
     SIGN_IN_TOAST, await_that, bar, calls_sent, held_click, kanban_world, row_of, send,
     signed_in_to_backlog, ticked,
@@ -325,7 +325,7 @@ fn a_screen_bound_failure_offers_open_in_browser_and_dismiss_by_keyboard(cx: &mu
 #[gpui::test]
 fn no_status_reachable_names_the_status_and_column_with_dismiss_only(cx: &mut TestAppContext) {
     let (fake, keys) = world();
-    jira_api::fake::scenarios::closed_route(&fake, "CASE1", "Backlog", "To Do");
+    jira_api::scenario::closed_route(&fake, "CASE1", "Backlog", "To Do");
     let mut ui = opened(cx, &fake);
 
     ui.pointer_click_id(&move_id(&keys[0]));

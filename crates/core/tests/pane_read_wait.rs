@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use j4m_core::snapshot::PaneBody;
 use j4m_core::test_support::CoreHarness;
-use jira_api::fake::Call;
+use jira_api::local_jira::Call;
 use support::{pane_view, rate_limited, requests_of, select, signed_in};
 
 fn ready() -> CoreHarness {

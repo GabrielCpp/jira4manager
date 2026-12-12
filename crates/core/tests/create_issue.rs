@@ -9,7 +9,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::{CreateView, Opens, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::Call;
+use jira_api::local_jira::Call;
 use support::create::{
     dialog, echo_with_the_token_hidden, submit_to_an_echoing_refusal, type_summary,
 };
@@ -275,7 +275,7 @@ fn a_429_on_the_board_read_behind_the_dialog_is_retried() {
 
 #[test]
 fn the_dialog_reads_one_screen_per_chosen_type_the_boards_once_and_sends_one_create() {
-    let harness = ready_with(jira_api::fake::FakeJira::mockup_world());
+    let harness = ready_with(jira_api::local_jira::FakeJira::mockup_world());
     open_on_task(&harness);
     type_summary(&harness, "Fields");
 

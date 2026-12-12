@@ -13,7 +13,7 @@ use j4m_core::test_support::{
     TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
 use j4m_core::{Core, CoreHandle, DebugOverrides, Intent, Ports};
-use jira_api::fake::FakeJira;
+use jira_api::local_jira::FakeJira;
 use jira_api::{Credentials, JiraApi};
 
 fn wait_until(what: &str, reached: impl Fn() -> bool) {

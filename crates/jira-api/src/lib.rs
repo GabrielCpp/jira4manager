@@ -9,7 +9,11 @@ mod queue;
 mod time;
 
 #[cfg(feature = "fake")]
-pub mod fake;
+pub mod local_jira;
+#[cfg(feature = "fake")]
+pub mod scenario;
+#[cfg(feature = "fake")]
+pub mod world;
 
 pub use credentials::{Credentials, LoopbackHttp, Site, SiteError, Token, shows_atlassian_suffix};
 pub use dns::SystemLookup;

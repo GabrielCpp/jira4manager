@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
-use jira_api::fake::FAKE_EPOCH;
+use jira_api::local_jira::FAKE_EPOCH;
 
 use crate::clock::Clock;
 

@@ -2,7 +2,8 @@
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::large::FILTER;
 use support::{Ui, open_pill_in, value_id};
 
@@ -13,7 +14,7 @@ const CLEAR: &str = "issues-no-match-clear";
 
 fn world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "whole-project=WHOLE").unwrap();
+    scenario::apply(&fake, "whole-project=WHOLE").unwrap();
     fake
 }
 

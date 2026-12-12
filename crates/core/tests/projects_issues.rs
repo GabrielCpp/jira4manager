@@ -6,7 +6,8 @@ use j4m_core::snapshot::{GroupFoot, GroupKind, IssuesState, ProjectsView, RowVie
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
 use j4m_core::{Config, Intent, View, copy};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{
     current_projects, failed_group, group_foot, group_of, issue_states, issues_view, main_view,
     open_first_issue, other_row_keys, pane_view, project_keys, requests_to, retry_group, row_keys,
@@ -61,7 +62,7 @@ fn saved_project(harness: &CoreHarness) -> Option<String> {
 #[test]
 fn the_sidebar_lists_every_project_in_the_order_jira_returned() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_projects(&fake, 150);
+    scenario::with_projects(&fake, 150);
     let harness = signed_in_to(&fake);
     let details: Vec<String> = requests_to(&fake, Call::Projects)
         .into_iter()
@@ -129,7 +130,7 @@ fn a_project_switch_shows_no_toast() {
 #[test]
 fn no_project_to_browse_sends_no_search() {
     let fake = FakeJira::mockup_world();
-    scenarios::browses_nothing(&fake);
+    scenario::browses_nothing(&fake);
     let harness = signed_in_to(&fake);
     let main = main_view(&harness);
     assert_eq!(main.projects, ProjectsView::NoProject);
@@ -279,7 +280,7 @@ fn a_late_answer_for_a_project_the_user_left_is_dropped() {
 #[test]
 fn a_project_without_open_issues_shows_the_empty_state() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let harness = signed_in_to(&fake);
     assert_eq!(issues_state(&harness), IssuesState::Empty { banner: None });
 }
@@ -287,7 +288,7 @@ fn a_project_without_open_issues_shows_the_empty_state() {
 #[test]
 fn the_empty_state_is_hidden_while_the_project_loads() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let reads = fake.hold_on(Call::ProjectStatuses, "CASE");
     let held = fake.hold_on(Call::Search, "CASE");
     let harness = signed_in_to(&fake);
@@ -306,7 +307,7 @@ fn the_empty_state_is_hidden_while_the_project_loads() {
 #[test]
 fn the_empty_state_is_hidden_while_an_error_shows() {
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     fake.refuse_next(Call::Search, 500);
     let harness = signed_in_to(&fake);
     let IssuesState::Groups { groups, .. } = issues_state(&harness) else {
@@ -417,7 +418,7 @@ fn an_unreadable_projects_answer_is_named_by_its_200_status() {
 #[test]
 fn the_alpha_to_zulu_world_lists_201_projects_over_three_pages() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "alpha-to-zulu").unwrap();
+    scenario::apply(&fake, "alpha-to-zulu").unwrap();
     let harness = signed_in_to(&fake);
     let keys = project_keys(&harness);
     assert_eq!(keys.len(), 201);
@@ -617,7 +618,7 @@ fn the_progress_state_gives_way_to_loading_groups_and_after_their_wait_to_the_em
     assert_eq!(state_kinds(&issue_states(&harness)), ["Loading", "Rows"]);
 
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let held = fake.hold_on(Call::Search, "CASE");
     let harness = signed_in_to(&fake);
     held.release();
@@ -678,7 +679,7 @@ fn no_state_shows_the_loading_more_line_where_no_later_page_loads() {
     assert!(!showed_loading_more(&issue_states(&harness)));
 
     let fake = FakeJira::mockup_world();
-    scenarios::with_project_without_open_issues(&fake);
+    scenario::with_project_without_open_issues(&fake);
     let harness = signed_in_to(&fake);
     harness.settle();
     assert!(!showed_loading_more(&issue_states(&harness)));
@@ -721,7 +722,7 @@ fn late_answer_leaves_the_second_project_loading(prepare: impl Fn(&FakeJira)) {
 fn a_late_answer_with_rows_with_none_or_refused_shows_nothing_under_the_second_project() {
     late_answer_leaves_the_second_project_loading(|_| {});
     late_answer_leaves_the_second_project_loading(|fake| {
-        scenarios::with_project_without_open_issues(fake);
+        scenario::with_project_without_open_issues(fake);
     });
     late_answer_leaves_the_second_project_loading(|fake| {
         fake.refuse_next_on(Call::Search, "CASE", 503);

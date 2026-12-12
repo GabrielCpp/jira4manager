@@ -20,12 +20,12 @@ use j4m_core::test_support::{
     retry_board, section_keys, sent_calls, show_backlog, show_board, show_tab, tab_label,
     toggle_of,
 };
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{
     BacklogShape, backlog_cap, backlog_shape, bug_run, cap_issues, close_first_sprint, filter_cap,
     filter_world, kanban_empty, kanban_filter_world, listed_boards, section_cap, set_boards,
     sprint_unmapped, squad_world,
 };
-use jira_api::fake::{Call, FakeJira};
 use session_support::{assert_revoked_screen, config_builder, saved_config};
 use support::property::{self, done};
 use support::{

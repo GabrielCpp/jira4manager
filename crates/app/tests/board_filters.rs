@@ -3,11 +3,11 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{
     BacklogShape, FilterMix, add_issue, backlog_shape, close_first_sprint, filter_world,
     kanban_empty, kanban_filter_mix, kanban_filter_world, set_boards,
 };
-use jira_api::fake::{Call, FakeJira};
 use support::board::{
     SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, assert_issue_pane, assert_no_pane, await_backlog,
     await_loaded, await_that, card, chip_of, column_headers, drawn_cards, four_columns,

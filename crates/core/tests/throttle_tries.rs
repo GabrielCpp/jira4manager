@@ -5,7 +5,8 @@ mod support;
 use j4m_core::snapshot::{Screen, ViewKind};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, scenarios};
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, ListFault};
+use jira_api::scenario;
 use support::large::{
     advance_seconds, cut_off_large, limited, line, refused, searches_for, summaries, throttle,
     throttled_as, to_do_jql, todo_rows, total, try_again, undimmed, view_count, wide,
@@ -122,7 +123,7 @@ fn try_again_after_four_tries_finds_the_far_match_and_clears_the_line() {
     );
     held.release();
     undimmed(&harness);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     assert_eq!(refused(&harness), None);
 }
 
@@ -256,7 +257,7 @@ fn a_200_on_any_try_replaces_the_lists_and_clears_the_throttle_line() {
 
         assert_eq!(
             summaries(todo_group(&harness)),
-            [scenarios::LARGE_MATCH],
+            [scenario::LARGE_MATCH],
             "{throttled_tries}"
         );
         assert_eq!(throttle(&harness), None);
@@ -604,5 +605,5 @@ fn nothing_but_statuses_reaches_the_log() {
     let text = std::fs::read_to_string(log.path()).unwrap();
     assert!(!text.contains(TEXT));
     assert!(!text.contains(copy::THROTTLE_TRIES_SPENT));
-    assert!(!text.contains(scenarios::LARGE_MATCH));
+    assert!(!text.contains(scenario::LARGE_MATCH));
 }

@@ -3,7 +3,8 @@
 use j4m_core::snapshot::{Category, ChildrenView, Indicator, PaneBody, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, epics_open};
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use jira_api::{IssueQuery, JiraError, PortScope};
 use support::epics::{
     await_progress, child_keys, child_rows, children, choose_epic, counted, description_shown,
@@ -13,9 +14,9 @@ use support::{main_view, requests_to, select_project};
 
 mod support;
 
-fn open_case() -> (FakeJira, scenarios::CaseEpics, CoreHarness) {
+fn open_case() -> (FakeJira, scenario::CaseEpics, CoreHarness) {
     let fake = FakeJira::mockup_world();
-    let epics = scenarios::epics_in_case(&fake);
+    let epics = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     (fake, epics, harness)
 }
@@ -219,7 +220,7 @@ fn children_run_by_category_then_key_number_and_stay_in_the_project() {
 #[test]
 fn more_than_a_thousand_children_are_capped_with_no_bar() {
     let fake = FakeJira::mockup_world();
-    let big = scenarios::epic_with_children(&fake, "CASE", 1200);
+    let big = scenario::epic_with_children(&fake, "CASE", 1200);
     let harness = epics_open(&fake, "CASE");
     await_progress(&harness, &big, |view| *view != ProgressView::Loading);
 

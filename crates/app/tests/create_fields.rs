@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::{
     THEMES, Ui, choose, create_by_keyboard, created_key, creates, field_id, field_input, open_as,
     picker, theme,

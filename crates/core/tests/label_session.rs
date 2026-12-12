@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::test_support::CoreHarness;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::create::dialog;
 use support::property::{details, list_labels, open_field, pairs};
 use support::{ready_with, select, signed_in_to};

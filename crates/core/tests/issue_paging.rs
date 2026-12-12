@@ -7,7 +7,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira, Held};
+use jira_api::local_jira::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
     issue_states, issues_view, main_view, more_foot, page_failed_foot, pane_view, pick,

@@ -1,9 +1,10 @@
-use jira_api::fake::{Call, FakeJira, Recorded, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Recorded};
+use jira_api::scenario;
 
 #[must_use]
 pub fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
     let jira = FakeJira::mockup_world();
-    scenarios::with_open_issues(&jira, project, count);
+    scenario::with_open_issues(&jira, project, count);
     let keys: Vec<String> = (1..=count).map(|at| format!("{project}-{at}")).collect();
     move_to_review(&jira, &keys);
     jira
@@ -58,7 +59,7 @@ pub fn open_issue_order(jira: &FakeJira) -> Vec<String> {
 #[must_use]
 pub fn labelled_world(first: (&str, &str), second: (&str, &str)) -> FakeJira {
     let jira = FakeJira::mockup_world();
-    scenarios::with_create_people(&jira);
+    scenario::with_create_people(&jira);
     jira.with_world(|world| {
         for (key, label) in [first, second] {
             if let Some(issue) = world.issue_mut(key) {

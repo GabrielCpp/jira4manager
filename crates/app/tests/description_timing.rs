@@ -5,7 +5,8 @@ use std::time::Duration;
 use gpui::TestAppContext;
 use j4m_core::copy;
 use j4m_core::test_support::{MachineTime, budget_guard};
-use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
+use jira_api::local_jira::{Call, FakeJira, descriptions};
+use jira_api::scenario;
 use support::content::{DESCRIPTION, FIELD, PREVIEW, PREVIEW_TAB, WRITE, opened, seeded};
 use support::{Ui, block_placeholders, ids, pane_limits, tab_answers_within};
 
@@ -18,7 +19,7 @@ fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAp
     let _budget = budget_guard();
     let (show_limit, key_limit) = pane_limits();
     let fake = FakeJira::mockup_world();
-    scenarios::with_rich_description(&fake, KEY, descriptions::document("large").unwrap());
+    scenario::with_rich_description(&fake, KEY, descriptions::document("large").unwrap());
     let held = fake.hold_on(Call::ReadIssue, KEY);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(KEY);

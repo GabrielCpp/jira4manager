@@ -20,8 +20,9 @@ use j4m_core::test_support::{
     sent_calls as calls, sent_details, status_clause,
 };
 use jira_api::JiraError;
-use jira_api::fake::scenarios::{add_issue, rich_card, set_boards};
-use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario;
+use jira_api::scenario::{add_issue, rich_card, set_boards};
 use support::create::{choose_create_type, dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
 use support::property::{choose, done, list_labels, open_field, search};
@@ -58,7 +59,7 @@ fn rank_before(fake: &FakeJira, key: &str, other: &str) {
 
 fn ops_world(total: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::ops_tasks(&fake, total);
+    scenario::ops_tasks(&fake, total);
     fake
 }
 
@@ -202,7 +203,7 @@ fn an_empty_sub_query_adds_nothing_to_the_board_request() {
 #[test]
 fn each_column_lists_its_cards_in_rank_order_against_key_and_priority() {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
+    scenario::board_rank(&fake);
     add_issue(&fake, "CASE1", "Task", "Earlier", "In Progress");
     add_issue(&fake, "CASE1", "Task", "Later", "In Progress");
     rank_before(&fake, "CASE1-5", "CASE1-1");
@@ -335,7 +336,7 @@ fn a_repeated_key_counts_once_toward_the_thousand_cards() {
 #[test]
 fn a_board_over_the_cap_draws_the_first_thousand_after_exactly_ten_page_reads() {
     let fake = FakeJira::mockup_world();
-    scenarios::board_cap(&fake);
+    scenario::board_cap(&fake);
 
     let harness = open_board(&fake, "OPS");
     harness.advance(Duration::from_secs(60));
@@ -633,7 +634,7 @@ fn a_401_on_any_board_read_returns_to_sign_in_and_keeps_no_board() {
 #[test]
 fn opening_refreshing_and_retrying_the_board_sends_only_board_reads() {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
+    scenario::board_rank(&fake);
     let harness = open_board(&fake, "CASE1");
     harness.send(Intent::Refresh);
     loaded(&harness);
@@ -682,7 +683,7 @@ fn a_failed_refresh_keeps_the_board_under_its_message() {
 #[test]
 fn switching_project_never_publishes_the_prior_board_and_its_late_answer_changes_nothing() {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
+    scenario::board_rank(&fake);
     let harness = open_board(&fake, "CASE1");
     let kept = content(&harness);
     edit(&fake, "CASE1-2", |issue| {
@@ -1013,8 +1014,8 @@ const CARD: &str = "CASE1-1";
 
 fn write_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::board_rank(&fake);
-    scenarios::with_create_people(&fake);
+    scenario::board_rank(&fake);
+    scenario::with_create_people(&fake);
     let before = add_issue(&fake, "CASE1", "Task", "Ranked before", "In Progress");
     add_issue(&fake, "CASE1", "Task", "Ranked after", "In Progress");
     rank_before(&fake, &before, CARD);

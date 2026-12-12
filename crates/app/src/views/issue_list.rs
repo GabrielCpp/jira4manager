@@ -15,9 +15,7 @@ use crate::views::issue_groups::{self, Entry as GroupEntry};
 use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
-use crate::views::{
-    group_foot, filter, issues_toolbar, refused_filter, send, throttle_line,
-};
+use crate::views::{filter, group_foot, issues_toolbar, refused_filter, send, throttle_line};
 use crate::widget::{button, focus_ring, note, ring_color, select};
 use crate::{a11y, strings};
 

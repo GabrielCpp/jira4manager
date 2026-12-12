@@ -3,7 +3,8 @@
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::board::signed_in_to_board;
 use support::epics::{case_world, open_epic};
 use support::{Ui, ids_in, requests_of_call};
@@ -85,7 +86,7 @@ fn a_table_in_a_comment_is_the_descriptions_placeholder_between_its_paragraphs(
 #[gpui::test]
 fn every_class_of_row_draws_its_author_mark_and_placeholders(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::comment_mix(&fake, OTHER);
+    scenario::comment_mix(&fake, OTHER);
     let mut ui = opened(cx, &fake, OTHER);
 
     assert_eq!(rows(&mut ui).len(), 8);
@@ -294,7 +295,7 @@ fn opening_a_pane_and_using_the_section_sends_no_write(cx: &mut TestAppContext) 
 fn an_epics_pane_shows_the_section_after_its_child_issues(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     let epic = epics.with_children.clone();
-    scenarios::with_comments(&fake, &epic, 2);
+    scenario::with_comments(&fake, &epic, 2);
     let mut ui = open_epic(cx, &fake, &epic);
 
     assert_eq!(ui.label("comments-header"), "Comments \u{b7} 2");
@@ -305,8 +306,8 @@ fn an_epics_pane_shows_the_section_after_its_child_issues(cx: &mut TestAppContex
 #[gpui::test]
 fn a_boards_pane_shows_the_section(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::set_status(&fake, "CASE1-1", "To Do");
-    scenarios::with_comments(&fake, "CASE1-1", 3);
+    scenario::set_status(&fake, "CASE1-1", "To Do");
+    scenario::with_comments(&fake, "CASE1-1", 3);
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
     ui.pointer_click_id("card-CASE1-1");
@@ -319,7 +320,7 @@ fn a_pane_opened_from_the_epics_children_shows_its_own_comments(cx: &mut TestApp
     let (fake, epics) = case_world();
     let epic = epics.with_children.clone();
     let child = epics.children[0].clone();
-    scenarios::with_comments(&fake, &child, 1);
+    scenario::with_comments(&fake, &child, 1);
     let mut ui = open_epic(cx, &fake, &epic);
 
     ui.click(&format!("epic-child-{child}"));

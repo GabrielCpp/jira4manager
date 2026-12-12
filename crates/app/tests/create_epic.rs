@@ -2,7 +2,8 @@
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios, status_400};
+use jira_api::local_jira::{Call, FakeJira, status_400};
+use jira_api::scenario;
 use support::{
     THEMES, Ui, choose, click_option, created_key, creates, open_as, open_list, picker, pill_id,
     stored_issue, theme, tick_epic, tick_value,
@@ -15,7 +16,7 @@ const RETIRED: &str = "Retired rollout";
 
 fn world() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_value_mix(&fake, "CASE");
+    scenario::with_value_mix(&fake, "CASE");
     fake
 }
 

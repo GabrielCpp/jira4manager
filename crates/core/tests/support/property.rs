@@ -1,7 +1,7 @@
 use j4m_core::Intent;
 use j4m_core::snapshot::{ListView, PropertyControl, PropertyRow, Reading};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
-use jira_api::fake::Call;
+use jira_api::local_jira::Call;
 use serde_json::Value;
 
 use super::{pane_view, properties, requests_of, select};

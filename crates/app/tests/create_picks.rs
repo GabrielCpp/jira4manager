@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use jira_api::fake::scenarios::{with_create_people, with_epic};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{with_create_people, with_epic};
 use serde_json::json;
 use support::{
     THEMES, TOKEN, Ui, click_option, created_key, creates, edit_stored, open_as, open_list, picker,

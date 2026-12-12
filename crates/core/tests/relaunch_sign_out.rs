@@ -10,7 +10,8 @@ use j4m_core::test_support::{
     searches,
 };
 use j4m_core::{Config, CredentialStore, Intent, View, copy};
-use jira_api::fake::{Call, FakeJira, Held, scenarios};
+use jira_api::local_jira::{Call, FakeJira, Held};
+use jira_api::scenario;
 use jira_api::{JiraError, Token};
 use session_support::{
     assert_failed_check, assert_idle_unmarked_and_silent, filled_sign_in, message,
@@ -424,7 +425,7 @@ fn a_sign_in_outcome_replaces_checking_at_once() {
 
 #[test]
 fn the_saved_project_is_found_on_the_third_page() {
-    let harness = relaunched(&scenarios::alpha_to_zulu_world(), Some("ZULU"));
+    let harness = relaunched(&scenario::alpha_to_zulu_world(), Some("ZULU"));
     assert_eq!(
         project_pages(&harness),
         ["startAt=0", "startAt=100", "startAt=200"]
@@ -437,7 +438,7 @@ fn the_saved_project_is_found_on_the_third_page() {
 
 #[test]
 fn nothing_of_the_first_project_shows_while_pages_load() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     let held = jira.hold_where(Call::Projects, "startAt=200");
     let harness = relaunched(&jira, Some("ZULU"));
     let view = main_view(&harness);
@@ -453,7 +454,7 @@ fn nothing_of_the_first_project_shows_while_pages_load() {
 
 #[test]
 fn a_failed_later_page_is_a_failed_load_and_keeps_the_saved_project() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     jira.fail_where(Call::Projects, "startAt=100", status_error(503));
     let harness = relaunched(&jira, Some("ZULU"));
     assert_eq!(
@@ -503,7 +504,7 @@ fn an_unreadable_config_shows_the_settings_message_and_nothing_else() {
 #[test]
 fn a_sign_in_over_an_unreadable_file_rewrites_it() {
     let harness = CoreHarness::builder()
-        .jira(scenarios::alpha_to_zulu_world())
+        .jira(scenario::alpha_to_zulu_world())
         .config_unreadable()
         .start();
     harness.sign_in();
@@ -571,7 +572,7 @@ fn no_last_view_restores_the_saved_project_in_issues() {
         ..saved_config(Some("ZULU"))
     };
     let harness = CoreHarness::builder()
-        .jira(scenarios::alpha_to_zulu_world())
+        .jira(scenario::alpha_to_zulu_world())
         .config(config)
         .stored_token(TEST_TOKEN)
         .start();
@@ -583,7 +584,7 @@ fn no_last_view_restores_the_saved_project_in_issues() {
 
 #[test]
 fn no_last_project_opens_the_first_project() {
-    let harness = relaunched(&scenarios::alpha_to_zulu_world(), None);
+    let harness = relaunched(&scenario::alpha_to_zulu_world(), None);
     assert_eq!(current_projects(&harness), ["ALPHA"]);
     assert_eq!(header_key(&harness).as_deref(), Some("ALPHA"));
     assert_eq!(issues_view(&harness).project_key, "ALPHA");
@@ -643,7 +644,7 @@ fn sign_out_works_once_the_keychain_allows_it() {
 
 #[test]
 fn a_refused_sign_out_lets_the_project_load_complete() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     let held = jira.hold_where(Call::Projects, "startAt=100");
     let harness = CoreHarness::builder()
         .jira(jira)
@@ -798,8 +799,8 @@ fn arranged(case: &str) -> (CoreHarness, Vec<Held>) {
     match case {
         "projects loading" => holds.push(jira.hold(Call::Projects)),
         "project load failed" => jira.refuse_next(Call::Projects, 503),
-        "no project" => scenarios::browses_nothing(&jira),
-        "empty list" => scenarios::with_project_without_open_issues(&jira),
+        "no project" => scenario::browses_nothing(&jira),
+        "empty list" => scenario::with_project_without_open_issues(&jira),
         _ => {}
     }
     let harness = CoreHarness::builder().jira(jira.clone()).start();
@@ -870,7 +871,7 @@ fn sign_out_works_in_every_signed_in_state() {
 
 #[test]
 fn a_successful_sign_out_requests_no_further_project_page() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     let held = jira.hold_where(Call::Projects, "startAt=100");
     let harness = CoreHarness::builder().jira(jira).start();
     harness.sign_in();
@@ -899,7 +900,7 @@ fn a_successful_sign_out_drops_the_read_back() {
 
 #[test]
 fn a_read_started_in_the_busy_window_is_dropped_after_a_later_sign_in() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     let harness = CoreHarness::builder().jira(jira.clone()).start();
     harness.sign_in();
     let delete = harness.keychain.hold(StoreOp::Delete);
@@ -924,7 +925,7 @@ fn a_read_started_in_the_busy_window_is_dropped_after_a_later_sign_in() {
 
 #[test]
 fn a_later_sign_in_starts_clean() {
-    let jira = scenarios::alpha_to_zulu_world();
+    let jira = scenario::alpha_to_zulu_world();
     let harness = CoreHarness::builder().jira(jira.clone()).start();
     harness.sign_in();
     open_first_issue(&harness);

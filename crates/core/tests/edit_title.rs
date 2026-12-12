@@ -9,7 +9,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::{RowView, Screen, TitleControl};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use serde_json::{Map, Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_names, just_under,

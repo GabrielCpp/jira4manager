@@ -4,8 +4,8 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::a11y::Node;
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::scenarios::{KanbanRank, add_issue, fault_backlog, kanban_cap, kanban_empty};
-use jira_api::fake::{BacklogFault, Call, FakeJira};
+use jira_api::local_jira::{BacklogFault, Call, FakeJira};
+use jira_api::scenario::{KanbanRank, add_issue, fault_backlog, kanban_cap, kanban_empty};
 use support::board::{
     SERVER_ERROR, adopt, assert_epic_pane, assert_issue_pane, assert_no_pane, await_backlog,
     await_loaded, frames_after, kanban_world, listed_rows, refresh, row_of, rows_and,

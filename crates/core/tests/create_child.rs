@@ -4,7 +4,8 @@ use j4m_core::snapshot::{CreateView, Opens, Screen, Submit, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{Intent, copy};
 use jira_api::IssueType;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::create::{
     assert_a_late_create_changes_nothing, dialog, dialog_open, echo_with_the_token_hidden,
     echoing_token, made_once, submit, submit_to_an_echoing_refusal, type_id, type_summary,
@@ -29,7 +30,7 @@ fn open_first_epic(harness: &CoreHarness) -> String {
 
 fn case_epic() -> (FakeJira, CoreHarness, String) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::epics_in_case(&fake);
+    let _ = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
     let epic = open_first_epic(&harness);
@@ -195,7 +196,7 @@ fn listed_in_issues(harness: &CoreHarness, key: &str) -> Vec<Option<String>> {
 fn issues_lists_the_new_child_once_with_the_epics_chip() {
     for from_a_chip in [true, false] {
         let fake = FakeJira::mockup_world();
-        let _ = scenarios::epics_in_case(&fake);
+        let _ = scenario::epics_in_case(&fake);
         let (harness, epic) = if from_a_chip {
             let harness = project_open(&fake, "CASE");
             harness.settle();
@@ -252,7 +253,7 @@ fn an_answer_after_thirty_seconds_changes_nothing() {
 #[test]
 fn a_parent_the_screen_requires_is_filled_by_the_epic() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::child_create_records(&fake);
+    let records = scenario::child_create_records(&fake);
     let harness = open_epic(&fake, "CHR", &records.required_epic);
     open_ready(&harness);
     harness.send(Intent::ChooseCreateType {
@@ -310,7 +311,7 @@ fn a_revoked_token_on_any_child_create_call_returns_to_sign_in() {
         (Call::ReadRow, 1),
     ] {
         let fake = FakeJira::mockup_world();
-        let _ = scenarios::epics_in_case(&fake);
+        let _ = scenario::epics_in_case(&fake);
         let harness = signed_in_to(&fake);
         harness.settle();
         show(&harness, ViewKind::Epics);

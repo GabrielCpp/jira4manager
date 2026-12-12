@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui::TestAppContext;
 use j4m_core::test_support::budget_guard;
-use jira_api::fake::FakeJira;
-use jira_api::fake::scenarios::filter_cap;
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario::filter_cap;
 use support::board::{drawn_cards, listed_rows, signed_in_to_backlog, signed_in_to_board};
 use support::board_filters::{bar_text_in_snapshot, count_text, open_pill, value_id};
 use support::{REDRAW_BUDGET, Ui};

@@ -7,7 +7,8 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, epic_request, epics_open};
 use j4m_core::{Intent, copy};
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use jira_api::{IssueType, JiraApi, JiraError};
 use serde_json::{Value, json};
 use support::create::{
@@ -29,7 +30,7 @@ const SUMMARY: &str = "Checkout in one step";
 
 fn case_epics() -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
-    let _ = scenarios::epics_in_case(&fake);
+    let _ = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
     harness.settle();
     harness.advance(Duration::from_secs(5));
@@ -83,7 +84,7 @@ fn a_cached_revisit_opens_the_dialog_while_it_refreshes_and_after_the_types_read
 #[test]
 fn each_project_opens_its_own_level_one_type_and_reads_its_screen_alone() {
     let fake = FakeJira::mockup_world();
-    scenarios::saga_named(&fake);
+    scenario::saga_named(&fake);
     for (project, type_name) in [("CASE", "Epic"), ("CASE1", "Saga")] {
         let harness = epics_open(&fake, project);
         harness.settle();
@@ -107,7 +108,7 @@ fn each_project_opens_its_own_level_one_type_and_reads_its_screen_alone() {
 #[test]
 fn description_is_drawn_and_sent_only_when_the_screen_holds_it() {
     let fake = FakeJira::mockup_world();
-    scenarios::epic_create_records(&fake);
+    scenario::epic_create_records(&fake);
     let harness = epics_open(&fake, "EPD");
     harness.settle();
     let held = fake.hold(Call::CreateFields);
@@ -139,8 +140,8 @@ fn description_is_drawn_and_sent_only_when_the_screen_holds_it() {
 #[test]
 fn epic_name_takes_the_summary_where_it_is_required_and_nothing_elsewhere() {
     let fake = FakeJira::mockup_world();
-    let records = scenarios::epic_create_records(&fake);
-    scenarios::saga_named(&fake);
+    let records = scenario::epic_create_records(&fake);
+    scenario::saga_named(&fake);
     let harness = epics_open(&fake, "EPN");
     for project in ["EPN", "EPO", "CASE", "CASE1"] {
         select_project(&harness, project);
@@ -422,7 +423,7 @@ fn a_revoked_token_on_any_epic_create_call_returns_to_sign_in() {
 #[test]
 fn the_manager_creates_an_epic_in_both_project_styles() {
     let fake = FakeJira::mockup_world();
-    scenarios::saga_named(&fake);
+    scenario::saga_named(&fake);
     let harness = epics_open(&fake, "CASE1");
     harness.settle();
     assert!(matches!(content(&harness), EpicsContent::Empty { .. }));

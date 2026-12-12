@@ -7,7 +7,7 @@ use std::time::Duration;
 use j4m_core::snapshot::{MessageKind, MessageView, PickerView, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_SITE};
 use j4m_core::{CoreEvent, Intent, copy};
-use jira_api::fake::{Call, FakeJira, ScreenKind};
+use jira_api::local_jira::{Call, FakeJira, ScreenKind};
 use support::{
     option_names, pane_view, pick_status, picker, picker_disabled, ready_with, requests_of,
     row_view, select, signed_in,

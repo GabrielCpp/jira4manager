@@ -7,12 +7,12 @@ use support::{count, keys};
 
 use std::time::Duration;
 
-use jira_api::fake::scenarios::{
+use jira_api::local_jira::{Call, FakeGroup, FakeJira, ListFault, Refusal};
+use jira_api::scenario::{
     self, LARGE_MATCH, LARGE_MATCH_AT, LARGE_OPEN, LARGE_RETRY, LARGE_STALL, LARGE_TOTAL,
     large_project, large_todo,
 };
-use jira_api::fake::world::{MANAGER_ID, World};
-use jira_api::fake::{Call, FakeGroup, FakeJira, ListFault, Refusal};
+use jira_api::world::{MANAGER_ID, World};
 use jira_api::{JiraApi, JiraError, ROW_FIELDS, SearchPage};
 use serde_json::Value;
 
@@ -34,7 +34,7 @@ fn failed(code: u16, message: &str) -> JiraError {
 
 fn small_large() -> FakeJira {
     let fake = FakeJira::mockup_world();
-    large_project(&fake, "LARGE", scenarios::LargeShape::new(250, 300));
+    large_project(&fake, "LARGE", scenario::LargeShape::new(250, 300));
     fake
 }
 
@@ -80,7 +80,7 @@ fn text_matches_every_word_of_the_summary_in_any_case_and_nothing_else() {
 #[test]
 fn assignee_priority_sprint_and_key_narrow_a_search() {
     let fake = FakeJira::mockup_world();
-    scenarios::in_sprint(&fake, "CASE-3", 14);
+    scenario::in_sprint(&fake, "CASE-3", 14);
     fake.with_world(|world| {
         let assigned = keys(
             world,
@@ -233,7 +233,7 @@ async fn a_limit_answers_429_with_its_wait_the_times_it_was_given() {
 #[tokio::test]
 async fn a_text_limit_answers_429_on_a_text_search_alone() {
     let fake = small_large();
-    scenarios::apply(&fake, "todo-text-limited=LARGE:7").unwrap();
+    scenario::apply(&fake, "todo-text-limited=LARGE:7").unwrap();
 
     let plain = todo_page(&fake, TODO, None).await;
     let narrowed = todo_page(&fake, TODO_TEXT, None).await.unwrap_err();
@@ -245,7 +245,7 @@ async fn a_text_limit_answers_429_on_a_text_search_alone() {
 #[tokio::test]
 async fn a_move_fault_429_still_carries_no_wait() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "move-limited=Sprint 16").unwrap();
+    scenario::apply(&fake, "move-limited=Sprint 16").unwrap();
 
     let error = fake.move_to_sprint(16, &["CASE-1".to_owned()]).await;
 
@@ -255,7 +255,7 @@ async fn a_move_fault_429_still_carries_no_wait() {
 #[tokio::test(start_paused = true)]
 async fn a_delay_slows_a_to_do_page_with_a_token_or_a_text_clause_alone() {
     let fake = small_large();
-    scenarios::apply(&fake, "todo-delay=LARGE:5000").unwrap();
+    scenario::apply(&fake, "todo-delay=LARGE:5000").unwrap();
     let wait = Duration::from_secs(5);
 
     let started = tokio::time::Instant::now();
@@ -276,7 +276,7 @@ async fn a_delay_slows_a_to_do_page_with_a_token_or_a_text_clause_alone() {
 #[tokio::test(start_paused = true)]
 async fn a_delay_slows_a_refused_to_do_search_like_an_answered_one() {
     let fake = small_large();
-    scenarios::apply(&fake, "todo-delay=LARGE:5000").unwrap();
+    scenario::apply(&fake, "todo-delay=LARGE:5000").unwrap();
     let quoted = "project = LARGE AND statusCategory = \"To Do\" AND text ~ \"export \\\"timeout\" ORDER BY priority DESC, updated DESC";
     let wait = Duration::from_secs(5);
 
@@ -324,9 +324,9 @@ fn the_large_project_splits_its_issues_across_the_three_categories() {
     large_project(
         &fake,
         "LARGE",
-        scenarios::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
+        scenario::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
     );
-    scenarios::apply(&fake, "large-project=LARGE2:1500").unwrap();
+    scenario::apply(&fake, "large-project=LARGE2:1500").unwrap();
 
     fake.with_world(|world| {
         let in_category = |key: &str, category: &str| {
@@ -351,7 +351,7 @@ fn the_large_project_lists_its_to_do_in_index_order_with_the_match_at_1500() {
     large_project(
         &fake,
         "LARGE",
-        scenarios::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
+        scenario::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
     );
 
     fake.with_world(|world| {
@@ -388,7 +388,7 @@ fn the_large_in_progress_group_mixes_in_review_in_index_order_with_the_retry_pas
     large_project(
         &fake,
         "LARGE",
-        scenarios::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
+        scenario::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
     );
 
     fake.with_world(|world| {
@@ -402,8 +402,8 @@ fn the_large_in_progress_group_mixes_in_review_in_index_order_with_the_retry_pas
             .count();
 
         assert_eq!(listed, indexed);
-        assert_eq!(summary(scenarios::LARGE_STALL_AT), LARGE_STALL);
-        assert_eq!(summary(scenarios::LARGE_RETRY_AT), LARGE_RETRY);
+        assert_eq!(summary(scenario::LARGE_STALL_AT), LARGE_STALL);
+        assert_eq!(summary(scenario::LARGE_RETRY_AT), LARGE_RETRY);
         assert_eq!(in_review, 1_020 / 4);
     });
 }
@@ -414,9 +414,9 @@ fn the_large_done_group_holds_its_recent_issues_alone() {
     large_project(
         &fake,
         "LARGE",
-        scenarios::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
+        scenario::LargeShape::new(LARGE_OPEN, LARGE_TOTAL),
     );
-    scenarios::apply(&fake, "large-project=WIDE:7000:7100:4500:30").unwrap();
+    scenario::apply(&fake, "large-project=WIDE:7000:7100:4500:30").unwrap();
 
     fake.with_world(|world| {
         let wide = |category: &str| {
@@ -425,7 +425,7 @@ fn the_large_done_group_holds_its_recent_issues_alone() {
                 &format!("project = WIDE AND statusCategory = \"{category}\""),
             )
         };
-        assert_eq!(count(world, DONE_RECENT), scenarios::LARGE_RECENT as u64);
+        assert_eq!(count(world, DONE_RECENT), scenario::LARGE_RECENT as u64);
         assert_eq!(wide("In Progress"), 4_500);
         assert_eq!(wide("To Do"), 2_500);
         assert_eq!(
@@ -441,13 +441,13 @@ fn the_large_done_group_holds_its_recent_issues_alone() {
 #[tokio::test]
 async fn each_group_fault_meets_only_its_own_group() {
     let fake = FakeJira::mockup_world();
-    large_project(&fake, "LARGE", scenarios::LargeShape::new(500, 700));
+    large_project(&fake, "LARGE", scenario::LargeShape::new(500, 700));
     for spec in [
         "progress-page-fail=LARGE:2",
         "progress-count-fail=LARGE",
         "done-page-fail=LARGE:1",
     ] {
-        scenarios::apply(&fake, spec).unwrap();
+        scenario::apply(&fake, spec).unwrap();
     }
     let todo =
         "project = LARGE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
@@ -479,7 +479,7 @@ async fn each_group_fault_meets_only_its_own_group() {
 #[test]
 fn a_small_large_project_puts_the_match_on_its_last_to_do() {
     let fake = FakeJira::mockup_world();
-    large_project(&fake, "LARGE", scenarios::LargeShape::new(100, 120));
+    large_project(&fake, "LARGE", scenario::LargeShape::new(100, 120));
 
     fake.with_world(|world| {
         let listed = keys(world, TODO);
@@ -491,7 +491,7 @@ fn a_small_large_project_puts_the_match_on_its_last_to_do() {
 #[test]
 fn the_large_project_answers_the_statuses_and_types_of_case() {
     let fake = FakeJira::mockup_world();
-    large_project(&fake, "LARGE", scenarios::LargeShape::new(10, 20));
+    large_project(&fake, "LARGE", scenario::LargeShape::new(10, 20));
 
     fake.with_world(|world| {
         let types = world.creatable_types("LARGE", None, None).unwrap().body;
@@ -537,7 +537,7 @@ fn the_to_do_settings_name_what_they_need() {
         ("progress-page-fail=LARGE", "needs <project>:<page>"),
         ("done-count-fail=LARGE:2", "needs <project>"),
     ] {
-        let error = scenarios::apply(&fake, spec).unwrap_err();
+        let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
     }
     assert!(fake.with_world(|world| world.project("LARGE").is_none()));
@@ -546,7 +546,7 @@ fn the_to_do_settings_name_what_they_need() {
 #[test]
 fn the_whole_project_gives_sam_rivera_twelve_open_tasks_and_one_summary_nobody_shares() {
     let fake = FakeJira::mockup_world();
-    scenarios::apply(&fake, "whole-project=WHOLE").unwrap();
+    scenario::apply(&fake, "whole-project=WHOLE").unwrap();
 
     fake.with_world(|world| {
         let of = |clauses: &str| {
@@ -555,7 +555,7 @@ fn the_whole_project_gives_sam_rivera_twelve_open_tasks_and_one_summary_nobody_s
                 &format!("project = WHOLE AND issuetype in (Bug, Story, Task) AND {clauses}"),
             )
         };
-        let sam = format!("assignee in (\"{}\")", jira_api::fake::SAM_ID);
+        let sam = format!("assignee in (\"{}\")", jira_api::local_jira::SAM_ID);
         let progress = "statusCategory = \"In Progress\"";
         let todo = "statusCategory = \"To Do\"";
 

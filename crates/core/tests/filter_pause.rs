@@ -9,7 +9,8 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::fake::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded, scenarios};
+use jira_api::local_jira::{Call, Ending, FakeGroup, FakeJira, Held, ListFault, Recorded};
+use jira_api::scenario;
 use support::large::{
     LARGE, cut_off_at, cut_off_large, large, large_queued, limited, load_more, more, searches_for,
     shaped, summaries, throttle, throttled_as, to_do_jql, to_do_searches, todo_rows, view_count,
@@ -102,7 +103,7 @@ fn the_journey_types_and_ticks_bug_in_one_pause_and_finds_the_far_bug() {
     assert!(jql.contains(&format!("issuetype in ({bug})")), "{jql}");
     assert!(jql.contains("text ~ \"export timeout\""), "{jql}");
     let todo = todo_group(&harness);
-    assert_eq!(summaries(todo.clone()), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo.clone()), [scenario::LARGE_MATCH]);
     assert_eq!(todo.head.count_text, "1");
     assert_eq!(toolbar_view(&harness).filters.text, words);
 }
@@ -176,7 +177,7 @@ fn an_answer_of_earlier_text_landing_in_the_new_pause_is_cancelled_and_never_sho
     assert_eq!(view_count(&harness).as_deref(), Some(copy::FILTERING));
     wait(&harness, PAUSE);
     settled_undimmed(&harness);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
 }
 
 #[test]
@@ -323,7 +324,7 @@ fn returning_to_the_shown_filters_cancels_the_search_in_flight_for_the_others() 
 
 #[test]
 fn returning_to_the_shown_filters_cancels_the_count_in_flight_and_asks_it_again() {
-    let (fake, harness) = large(scenarios::LARGE_OPEN);
+    let (fake, harness) = large(scenario::LARGE_OPEN);
     let held = fake.hold(Call::CountIssues);
     select_project(&harness, LARGE);
     harness.settle_until(|_| todo_rows(&harness) == 1_000 && large_counts(&fake).len() == 1);
@@ -489,7 +490,7 @@ fn a_cut_off_group_waits_the_pause_while_a_whole_group_narrows_at_once() {
         .unwrap();
     assert!(!progress.dimmed);
     assert!(progress.rows.len() < progress_before);
-    assert_eq!(summaries(progress), [scenarios::LARGE_RETRY.to_owned()]);
+    assert_eq!(summaries(progress), [scenario::LARGE_RETRY.to_owned()]);
     assert!(todo_group(&harness).dimmed);
     assert_eq!(todo_rows(&harness), 1_000);
     assert_eq!(large_searches(&fake), searches);
@@ -523,7 +524,7 @@ fn two_changes_with_the_older_search_held_leave_only_the_newer_search_open() {
     held_older.release();
     held_newer.release();
     settled_undimmed(&harness);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
 }
 
 #[test]
@@ -573,7 +574,7 @@ fn a_change_during_load_more_stops_the_press_and_holds_the_button_on_load_more()
     assert_eq!(todo_rows(&harness), 1_100);
     wait(&harness, PAUSE);
     settled_undimmed(&harness);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
     assert_eq!(todo_group(&harness).foot, None);
 }
 
@@ -701,7 +702,7 @@ fn no_token_and_no_typed_text_reaches_the_log() {
     let written = std::fs::read_to_string(log.path()).unwrap();
     assert!(!written.contains(TEST_TOKEN));
     assert!(!written.contains("export timeout"));
-    assert!(!written.contains(scenarios::LARGE_MATCH));
+    assert!(!written.contains(scenario::LARGE_MATCH));
 }
 
 fn lookup(harness: &CoreHarness, key: &str) {
@@ -732,7 +733,7 @@ fn four_slots_held(fake: &FakeJira, harness: &CoreHarness) -> Vec<Held> {
 }
 
 fn queued_cut_off() -> (FakeJira, CoreHarness) {
-    let (fake, harness) = large_queued(scenarios::LARGE_OPEN);
+    let (fake, harness) = large_queued(scenario::LARGE_OPEN);
     select_project(&harness, LARGE);
     harness.settle_until(|_| {
         todo_group(&harness).foot == Some(cut_off_at(1_000)) && large_counts(&fake).len() == 1
@@ -761,7 +762,7 @@ fn a_search_queued_for_older_text_never_leaves_when_newer_text_replaces_it() {
     settled_undimmed(&harness);
 
     assert_eq!(searches_for(&fake, &older), 0);
-    assert_eq!(summaries(todo_group(&harness)), [scenarios::LARGE_MATCH]);
+    assert_eq!(summaries(todo_group(&harness)), [scenario::LARGE_MATCH]);
 }
 
 #[test]
@@ -823,9 +824,9 @@ fn retry_to_do(harness: &CoreHarness) {
 
 #[test]
 fn try_again_inside_a_pause_sends_nothing_and_only_the_new_filters_are_asked_after_it() {
-    let shape = scenarios::LargeShape {
+    let shape = scenario::LargeShape {
         progress: 1_001,
-        ..scenarios::LargeShape::new(1_100, 1_100)
+        ..scenario::LargeShape::new(1_100, 1_100)
     };
     let (fake, harness) = shaped(LARGE, shape);
     fake.list_fault(first_page_fails());
@@ -850,7 +851,7 @@ fn try_again_inside_a_pause_sends_nothing_and_only_the_new_filters_are_asked_aft
     let asked = first_pages(&fake);
     assert_eq!(asked.len(), sent + 1);
     assert_eq!(asked[sent].detail, jql);
-    assert!(summaries(todo_group(&harness)).contains(&scenarios::LARGE_MATCH.to_owned()));
+    assert!(summaries(todo_group(&harness)).contains(&scenario::LARGE_MATCH.to_owned()));
 }
 
 #[test]

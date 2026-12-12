@@ -3,7 +3,8 @@
 use gpui::TestAppContext;
 use j4m_app::strings;
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use support::{Ui, http_error};
 
 mod support;
@@ -58,7 +59,7 @@ fn detail_read_error_offers_retry(cx: &mut TestAppContext) {
 #[gpui::test]
 fn detail_picker_lists_each_status_once(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_duplicate_transitions(&fake, "CASE-7");
+    scenario::with_duplicate_transitions(&fake, "CASE-7");
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-7");
     assert_eq!(ui.option_names(), ["In Progress", "Done"]);
@@ -111,7 +112,7 @@ fn detail_picker_error_offers_retry(cx: &mut TestAppContext) {
 #[gpui::test]
 fn detail_picker_says_when_no_status_is_left(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_no_transitions(&fake, "CASE-3");
+    scenario::with_no_transitions(&fake, "CASE-3");
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue("CASE-3");
     assert_eq!(ui.label("status-empty"), copy::NO_OTHER_STATUS);

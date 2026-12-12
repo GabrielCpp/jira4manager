@@ -3,7 +3,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use jira_api::fake::FakeJira;
+use jira_api::local_jira::FakeJira;
 use jira_api::{Credentials, JiraApi, LoopbackHttp, Queued, Site};
 
 use super::{

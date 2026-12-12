@@ -2,14 +2,15 @@
 
 use gpui::TestAppContext;
 use j4m_core::test_support::budget_guard;
-use jira_api::fake::{FakeJira, scenarios};
+use jira_api::local_jira::FakeJira;
+use jira_api::scenario;
 use support::{REDRAW_BUDGET, Ui};
 
 mod support;
 
 fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, project, count);
+    scenario::with_open_issues(&fake, project, count);
     fake
 }
 

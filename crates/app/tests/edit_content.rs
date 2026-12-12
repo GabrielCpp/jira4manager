@@ -3,7 +3,8 @@
 use adf::{from_markdown, to_markdown};
 use gpui::{Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_core::copy;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use serde_json::{Value, json};
 use support::content::{
     CANCEL, DESCRIPTION, EDIT, FIELD, OTHER, PREVIEW, PREVIEW_TAB, REQUIRED_PREFIX, STORY, WRITE,
@@ -45,7 +46,7 @@ fn assert_closed_on(ui: &mut Ui<'_>, prefix: &str) {
 fn the_buttons_follow_the_content_of_the_description(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     seed_field(&fake, "CASE-1", DESCRIPTION, "supported_only");
-    scenarios::with_no_description(&fake, "CASE-3");
+    scenario::with_no_description(&fake, "CASE-3");
     seed_field(&fake, OTHER, DESCRIPTION, "empty_document");
     seed_field(&fake, "CASE-5", DESCRIPTION, "blank_paragraph");
     let edit = copy::edit_label(copy::DESCRIPTION);
@@ -130,7 +131,7 @@ fn a_paragraph_reads_like_the_description_before_edit_and_after_save(cx: &mut Te
     ui.press("ctrl-enter");
 
     let stored = stored_field(&story.fake, STORY, &story.criteria);
-    scenarios::with_rich_description(&story.fake, OTHER, stored);
+    scenario::with_rich_description(&story.fake, OTHER, stored);
     let after = ui.shown_within(&prefix);
     assert_ne!(after, before);
     none(
@@ -175,7 +176,7 @@ fn the_heading_line_has_no_button_while_open_and_a_disabled_one_while_saving(
 fn a_locked_paragraph_has_a_note_and_open_in_browser_and_no_editor(cx: &mut TestAppContext) {
     let story = story(STORY, "supported_only", "with_a_panel");
     let tabled = screen_field(&story.fake, OTHER, CRITERIA);
-    scenarios::with_rich_field(&story.fake, OTHER, &tabled, &table());
+    scenario::with_rich_field(&story.fake, OTHER, &tabled, &table());
     let mut ui = opened(cx, &story.fake);
     let prefix = &story.prefix;
     for (key, note) in [
@@ -201,7 +202,7 @@ fn a_locked_paragraph_body_shows_placeholders_like_the_description(cx: &mut Test
         {"type": "paragraph", "content": [{"type": "emoji", "attrs": {"shortName": ":smile:"}}]},
     ]));
     let story = story(STORY, "supported_only", "criteria");
-    scenarios::with_rich_field(&story.fake, STORY, &story.criteria, &held);
+    scenario::with_rich_field(&story.fake, STORY, &story.criteria, &held);
     let mut ui = opened(cx, &story.fake);
     let prefix = &story.prefix;
     assert_eq!(ui.label(&format!("{prefix}-block-0")), "Read only words");

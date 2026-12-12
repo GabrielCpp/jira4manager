@@ -3,8 +3,8 @@ use std::time::Duration;
 use j4m_core::snapshot::CreateView;
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use j4m_core::{Intent, copy};
-use jira_api::fake::world::IssueRec;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::world::IssueRec;
 use jira_api::{IssueType, JiraApi, JiraError};
 
 use super::{MILLI, main_view, message_text, requests_to};

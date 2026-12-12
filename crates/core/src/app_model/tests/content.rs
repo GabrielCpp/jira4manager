@@ -1,5 +1,5 @@
 use adf::{DescriptionView, from_markdown, to_view};
-use jira_api::fake::descriptions;
+use jira_api::local_jira::descriptions;
 use jira_api::{IssueContent, IssueDetail, IssueSummary, JiraError, SummaryFields};
 use serde_json::{Map, Value, json};
 

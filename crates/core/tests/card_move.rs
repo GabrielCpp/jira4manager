@@ -15,9 +15,9 @@ use j4m_core::test_support::{
     named_columns, open_board_card, sent_calls as calls, sent_details,
 };
 use j4m_core::{CoreEvent, Intent, copy};
-use jira_api::fake::scenarios::{self, add_issue, set_status};
-use jira_api::fake::world::ScreenKind;
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, add_issue, set_status};
+use jira_api::world::ScreenKind;
 use jira_api::{FieldError, JiraError};
 use support::{
     MILLI, assert_token_stays_out, captured_log, count, just_under, message_text, offered,
@@ -37,7 +37,7 @@ struct Board {
 
 fn ranked() -> Board {
     let fake = FakeJira::mockup_world();
-    let keys = scenarios::card_move_rank(&fake);
+    let keys = scenario::card_move_rank(&fake);
     let harness = open_board(&fake, "CASE1");
     harness.advance(SIGN_IN_TOAST);
     fake.clear_requests();
@@ -50,7 +50,7 @@ fn ranked() -> Board {
 
 fn ops(arrange: impl FnOnce(&FakeJira)) -> (FakeJira, CoreHarness) {
     let fake = FakeJira::mockup_world();
-    scenarios::ops_tasks(&fake, 4);
+    scenario::ops_tasks(&fake, 4);
     arrange(&fake);
     let harness = open_board(&fake, "OPS");
     harness.advance(SIGN_IN_TOAST);
@@ -198,7 +198,7 @@ fn a_move_draws_the_card_in_the_destination_before_any_answer_and_the_read_back_
 
 #[test]
 fn the_move_lands_on_the_first_status_of_the_column_that_an_offer_reaches() {
-    let (fake, harness) = ops(|fake| scenarios::blocked_column(fake, "OPS"));
+    let (fake, harness) = ops(|fake| scenario::blocked_column(fake, "OPS"));
     let id = offered_id(&fake, "OPS-4", "In Progress");
 
     move_to(&harness, "OPS-4", IN_PROGRESS);
@@ -267,7 +267,7 @@ fn a_failed_read_back_returns_the_card_with_the_unconfirmed_toast_in_one_frame()
 fn a_move_with_no_reachable_status_writes_nothing_and_returns_the_card() {
     let (fake, harness) = ops(|fake| {
         set_status(fake, "OPS-1", "Done");
-        scenarios::closed_route(fake, "OPS", "Done", "To Do");
+        scenario::closed_route(fake, "OPS", "Done", "To Do");
     });
     let before = (columns(&harness), counts(&harness));
     let _ = harness.published();
@@ -302,7 +302,7 @@ fn a_failed_offer_read_returns_the_card_with_the_status_and_is_not_retried() {
         let first = board.keys[0].clone();
         let held = match fails {
             Fails::Deleted => {
-                scenarios::forget_issue(&board.fake, &first);
+                scenario::forget_issue(&board.fake, &first);
                 None
             }
             Fails::Refused(status) => {
@@ -395,7 +395,7 @@ fn a_refused_or_unanswered_write_returns_the_card_and_a_new_move_sends_anew() {
 fn a_screen_with_required_fields_and_no_default_stops_the_move_with_a_browser_toast() {
     let (fake, harness) = ops(|fake| {
         set_status(fake, "OPS-2", "In Progress");
-        scenarios::required_pair_screen(fake, "OPS");
+        scenario::required_pair_screen(fake, "OPS");
     });
     let _ = harness.published();
 
@@ -473,7 +473,7 @@ fn a_400_naming_fields_gives_the_screen_toast_and_reads_no_issue() {
 
 #[test]
 fn a_board_toast_clears_after_its_time_or_on_dismiss_and_a_newer_one_replaces_it() {
-    let (fake, harness) = ops(|fake| scenarios::required_pair_screen(fake, "OPS"));
+    let (fake, harness) = ops(|fake| scenario::required_pair_screen(fake, "OPS"));
     move_to(&harness, "OPS-2", DONE);
     settled(&harness, "OPS-2");
     harness.advance(Duration::from_secs(3));
@@ -583,7 +583,7 @@ fn the_pane_takes_no_pick_while_a_move_reads_its_offer() {
 
 #[test]
 fn a_move_that_ends_without_a_write_leaves_the_pane_offer_unread() {
-    let (fake, harness) = ops(|fake| scenarios::required_pair_screen(fake, "OPS"));
+    let (fake, harness) = ops(|fake| scenario::required_pair_screen(fake, "OPS"));
     open_board_card(&harness, "OPS-2");
     picker_ready(&harness);
     let reads = count(&harness, Call::Transitions);
@@ -639,7 +639,7 @@ fn an_empty_column_shows_the_drop_line_only_while_another_column_draws_a_card() 
 
 #[test]
 fn a_scrum_board_is_not_movable_draws_no_drop_line_and_takes_no_move() {
-    let (fake, mix) = scenarios::sprint_mix_world();
+    let (fake, mix) = scenario::sprint_mix_world();
     let harness = open_board(&fake, "CASE");
     fake.clear_requests();
     let held = columns(&harness);
@@ -690,7 +690,7 @@ fn a_saving_card_the_refreshed_list_omits_stays_drawn_until_its_move_ends() {
     let held = board.fake.hold_on(Call::Transitions, &first);
     move_to(&board.harness, &first, DONE);
 
-    scenarios::forget_issue(&board.fake, &first);
+    scenario::forget_issue(&board.fake, &first);
     board.harness.send(Intent::Refresh);
     support::settle_refresh(&board.harness);
 

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
-use super::jql::{self, Field, JqlError, Order, OrderField, Query};
+use crate::local_jira::jql::{self, Field, JqlError, Order, OrderField, Query};
 use crate::model::Person;
 use crate::port::MOVE_LIMIT;
 use crate::time::{civil_from_days, days_from_civil};

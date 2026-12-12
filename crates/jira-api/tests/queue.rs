@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::task::{Context, Waker};
 use std::time::Duration;
 
-use jira_api::fake::{Call, Ending, FakeJira, Held, Recorded};
+use jira_api::local_jira::{Call, Ending, FakeJira, Held, Recorded};
 use jira_api::{JiraApi, Queued, ROW_FIELDS};
 use tokio::task::JoinHandle;
 

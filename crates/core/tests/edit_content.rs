@@ -10,7 +10,8 @@ use j4m_core::copy;
 use j4m_core::snapshot::{ContentControl, ContentView, Screen};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, content_blocks};
 use jira_api::JiraError;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use serde_json::{Map, Value, json};
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, describe, just_under,
@@ -46,8 +47,8 @@ struct Ready {
 fn ready() -> Ready {
     let jira = FakeJira::mockup_world();
     let criteria = criteria_id(&jira);
-    scenarios::with_rich_description(&jira, KEY, doc("Old words"));
-    scenarios::with_rich_field(&jira, KEY, &criteria, &doc("- Old criterion"));
+    scenario::with_rich_description(&jira, KEY, doc("Old words"));
+    scenario::with_rich_field(&jira, KEY, &criteria, &doc("- Old criterion"));
     let harness = ready_with(jira);
     harness.advance(Duration::from_secs(3));
     select(&harness, KEY);

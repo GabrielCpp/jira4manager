@@ -6,7 +6,7 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::snapshot::ViewKind;
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::fake::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira};
 use support::Ui;
 use support::large::{
     FILTER, assert_refused_line_under_the_filter_bar, assert_region, filtered, large, opened,

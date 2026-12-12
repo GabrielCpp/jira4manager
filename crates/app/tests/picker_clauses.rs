@@ -3,8 +3,9 @@
 use gpui::{Role, TestAppContext};
 use j4m_core::snapshot::ViewKind;
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::fake::world::MANAGER_NAME;
-use jira_api::fake::{Call, FakeJira, scenarios};
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
+use jira_api::world::MANAGER_NAME;
 use support::large::{LARGE, far, opened};
 use support::{Ui, open_as, open_pill_in, picker, pill_id, value_nodes};
 
@@ -14,7 +15,7 @@ const TODO_HEADER: &str = "group-to-do-to-do";
 
 fn picked() -> FakeJira {
     let fake = far();
-    scenarios::large_picks(&fake, LARGE);
+    scenario::large_picks(&fake, LARGE);
     fake
 }
 

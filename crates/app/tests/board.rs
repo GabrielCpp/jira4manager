@@ -6,9 +6,10 @@ use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
 use j4m_core::test_support::{MachineTime, budget_guard};
-use jira_api::fake::scenarios::{add_issue, rich_card, set_boards, set_status};
-use jira_api::fake::world::plain_document;
-use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
+use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::scenario;
+use jira_api::scenario::{add_issue, rich_card, set_boards, set_status};
+use jira_api::world::plain_document;
 use support::board::{
     SERVER_ERROR, adopt, assert_browser_button_opens, assert_cards_and_chips_are_stops,
     assert_epic_pane, assert_failed, assert_issue_pane, assert_kept_board_in_every_frame,
@@ -436,7 +437,7 @@ fn redraw_times(ui: &mut Ui<'_>) -> Vec<Duration> {
 fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut TestAppContext) {
     let _budget = budget_guard();
     let fake = rank_world();
-    scenarios::board_cap(&fake);
+    scenario::board_cap(&fake);
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     assert_eq!(drawn_cards(&mut ui).len(), 3);
     none(ui.find("board-cap"));
@@ -895,7 +896,7 @@ fn a_focused_card_a_refresh_moves_out_of_sight_is_scrolled_into_view(cx: &mut Te
 #[gpui::test]
 fn the_skeleton_shows_from_the_first_frame_until_every_page_answered(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    scenarios::with_open_issues(&fake, "OPS", 101);
+    scenario::with_open_issues(&fake, "OPS", 101);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-OPS");
     let list = fake.hold(Call::Boards);
@@ -1159,7 +1160,7 @@ fn the_window_answers_while_the_board_loads(cx: &mut TestAppContext) {
 fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContext) {
     let (fake, epic) = walk_world();
     adopt(&fake, "CASE1-1", &epic);
-    scenarios::board_cap(&fake);
+    scenario::board_cap(&fake);
     set_boards(&fake, "CASE", Vec::new());
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
 
