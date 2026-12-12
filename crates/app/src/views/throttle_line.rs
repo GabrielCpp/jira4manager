@@ -6,7 +6,7 @@ use j4m_core::snapshot::ThrottleView;
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::send;
-use crate::widgets::{button, region};
+use crate::widget::{button, region};
 
 pub const STOP_ID: &str = "issues-throttle-stop";
 

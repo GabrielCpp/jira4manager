@@ -11,7 +11,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::a11y;
 use crate::views::backlog::{Follow, MoveFollow};
-use crate::widgets::{
+use crate::widget::{
     Press, button, highlight_frame, list_keys, note, popover_panel, quiet_text, region,
 };
 

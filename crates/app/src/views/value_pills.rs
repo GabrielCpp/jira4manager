@@ -15,7 +15,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::strings;
 use crate::views::{board_picker, send};
-use crate::widgets::{
+use crate::widget::{
     button, highlight_frame, list_keys, list_moves, note, popover_panel, quiet_text, region,
     select_option, text_input, tick_glyph,
 };

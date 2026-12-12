@@ -18,7 +18,7 @@ use crate::assets::lock_icon;
 use crate::strings;
 use crate::views::option_list::{self, ListActions};
 use crate::views::send;
-use crate::widgets::{button, focus_stop, note, region, text_area, text_input, tick_glyph};
+use crate::widget::{button, focus_stop, note, region, text_area, text_input, tick_glyph};
 
 pub const LIST_PREFIX: &str = "create-list";
 const LABEL_WIDTH: f32 = 112.;

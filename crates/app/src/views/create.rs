@@ -17,7 +17,7 @@ use crate::strings;
 use crate::views::CLOSE_ICON;
 use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
-use crate::widgets::{button, note, project_dot, region, region_of, text_area, text_input};
+use crate::widget::{button, note, project_dot, region, region_of, text_area, text_input};
 
 pub struct DialogControls<'a> {
     pub focus: &'a FocusHandle,

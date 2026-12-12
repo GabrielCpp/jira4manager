@@ -6,6 +6,6 @@ pub mod opener;
 pub mod strings;
 pub mod theme;
 pub mod views;
-pub mod widgets;
+pub mod widget;
 
 pub const APP_NAME: &str = "jira4manager";

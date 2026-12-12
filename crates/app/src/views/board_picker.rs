@@ -14,7 +14,7 @@ use crate::a11y;
 use crate::views::value_pills::{
     FocusTarget, LabelPress, Pending, close_on_click_outside, own_press,
 };
-use crate::widgets::{
+use crate::widget::{
     button, highlight_frame, list_keys, list_moves, popover_panel, region, select_option,
 };
 
@@ -152,7 +152,7 @@ fn option_row(
         .body(body)
         .selected(row.current)
         .on_press(move |by, window, _| {
-            let on_focused = by == crate::widgets::Press::Keyboard
+            let on_focused = by == crate::widget::Press::Keyboard
                 && a11y::focused_id(window).as_deref() == Some(pressed_id.as_str());
             let intent = if on_focused {
                 BoardIntent::ChooseFocused

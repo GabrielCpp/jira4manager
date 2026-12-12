@@ -7,7 +7,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex};
 use j4m_core::copy;
 use j4m_core::snapshot::ProgressView;
 
-use crate::widgets::{accent_color, note, region};
+use crate::widget::{accent_color, note, region};
 
 const AMBER_ON_DARK: u32 = 0x00e5_a50a;
 const AMBER_ON_LIGHT: u32 = 0x00a1_6207;

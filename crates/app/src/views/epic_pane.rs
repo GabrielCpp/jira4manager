@@ -18,8 +18,8 @@ use crate::views::detail_pane::{
 };
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, comments, option_list, progress_bar, send};
-use crate::widgets::{
+use crate::views::{PLUS_ICON, comment, option_list, progress_bar, send};
+use crate::widget::{
     Btn, Row, button, danger_text, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
 use crate::{a11y, strings};
@@ -254,7 +254,7 @@ fn main_column(
             .as_ref()
             .map(|view| children(view, parts, controls, handle, cx)),
     );
-    comments::append(main, pane, reveal, handle, cx)
+    comment::append(main, pane, reveal, handle, cx)
 }
 
 pub fn render(

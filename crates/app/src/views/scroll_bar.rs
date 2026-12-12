@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme as _;
 
-use crate::widgets::region;
+use crate::widget::region;
 
 pub const HEIGHT: f32 = 12.;
 const THUMB_HEIGHT: f32 = 8.;

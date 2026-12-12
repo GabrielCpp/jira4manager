@@ -10,7 +10,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::views::description::Reveal;
 use crate::views::send;
-use crate::widgets::{button, note, ring_color, select, select_option};
+use crate::widget::{button, note, ring_color, select, select_option};
 use crate::{a11y, strings};
 
 pub fn render(

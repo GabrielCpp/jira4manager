@@ -7,7 +7,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::header::MENU_ID;
 use crate::views::send;
-use crate::widgets::{button, note, region, row, select};
+use crate::widget::{button, note, region, row, select};
 use crate::{a11y, strings};
 
 pub const WIDTH: f32 = 240.;

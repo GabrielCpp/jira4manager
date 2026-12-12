@@ -7,7 +7,7 @@ use j4m_core::CoreHandle;
 use j4m_core::snapshot::BoardBarView;
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
-use crate::views::issue_filters;
+use crate::views::filter;
 use crate::views::value_pills::PillControls;
 
 pub struct BarControls<'a> {
@@ -22,7 +22,7 @@ pub fn render(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Div {
-    let filters = issue_filters::render(&bar.filters, controls.input, controls.pills, handle, cx);
+    let filters = filter::render(&bar.filters, controls.input, controls.pills, handle, cx);
     let query = Query {
         jql: bar.filters.jql.as_deref(),
         note: bar.filters.jql_note.as_deref(),

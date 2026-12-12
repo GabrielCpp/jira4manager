@@ -18,14 +18,14 @@ use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::edge_scroll::{EdgeScroll, Target};
-use crate::views::issue_filters::no_match_line;
+use crate::views::filter::no_match_line;
 use crate::views::issue_groups::{ChipFit, chip_owner, epic_chip, label_chip};
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::scroll_bar;
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
-use crate::widgets::{
+use crate::widget::{
     accent_color, avatar, drag_preview, note, pressable, quiet_line, region, saving_mark,
 };
 

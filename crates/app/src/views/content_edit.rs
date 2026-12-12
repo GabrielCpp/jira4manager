@@ -12,7 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::description::{self, Reveal};
 use crate::views::send;
-use crate::widgets::{Btn, button, danger_text, note, region, region_of, ring_color, text_area};
+use crate::widget::{Btn, button, danger_text, note, region, region_of, ring_color, text_area};
 use crate::{a11y, strings};
 
 pub struct EditorParts<'a> {

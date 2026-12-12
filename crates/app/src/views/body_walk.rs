@@ -6,7 +6,7 @@ use crate::views::backlog::{self, BacklogScroll};
 use crate::views::backlog_menu;
 use crate::views::board::{self, BoardScroll};
 use crate::views::pane_focus::{self, FOCUS_TRIES, bring_into_sight, shows_whole};
-use crate::views::selection_bar;
+use crate::views::selection;
 
 const CONTEXT: &str = "Shell";
 const TOAST_PREFIX: &str = "message-";
@@ -376,7 +376,7 @@ impl Bodies {
             return false;
         }
         let first = std::mem::take(&mut self.picking.picked).into_iter().next();
-        let from_bar = before.is_some_and(|id| id.starts_with(selection_bar::BAR_PREFIX));
+        let from_bar = before.is_some_and(|id| id.starts_with(selection::BAR_PREFIX));
         let Some(first) = first.filter(|_| from_bar) else {
             return false;
         };
@@ -411,7 +411,7 @@ impl Bodies {
                 Some(key) => backlog::move_button_id(key),
                 None => focused
                     .filter(|id| menu.by_key && !id.starts_with(backlog_menu::ITEM_PREFIX))
-                    .unwrap_or(selection_bar::MOVE_ID)
+                    .unwrap_or(selection::MOVE_ID)
                     .to_owned(),
             };
             self.menu_opener = Some(MenuOpener {

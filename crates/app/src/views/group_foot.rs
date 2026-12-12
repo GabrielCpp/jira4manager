@@ -8,11 +8,11 @@ use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{GroupFoot, ListId};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::issues_list::no_match;
+use crate::views::issue_list::no_match;
 use crate::views::list_states::{self, Failure};
 use crate::views::send;
 use crate::views::value_pills::Pending;
-use crate::widgets::{button, note};
+use crate::widget::{button, note};
 use crate::{a11y, strings};
 
 #[must_use]

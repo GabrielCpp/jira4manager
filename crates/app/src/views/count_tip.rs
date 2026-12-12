@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 
 use crate::a11y;
-use crate::widgets::{self, focus_ring, region, ring_color};
+use crate::widget::{self, focus_ring, region, ring_color};
 
 pub type HoverFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -54,14 +54,14 @@ fn count_stop(id: &str, text: &str, quiet: bool, count: &CountControls, cx: &App
     let stored = focus.clone();
     let hover = Rc::clone(&count.hover);
     let shown = if quiet {
-        widgets::note(&format!("{id}-text"), Role::Label, text).into_any_element()
+        widget::note(&format!("{id}-text"), Role::Label, text).into_any_element()
     } else {
         div().child(text.to_owned()).into_any_element()
     };
     let live = if quiet { "" } else { text };
     let mut stop = region(id, live, Role::Status);
     if quiet {
-        stop = widgets::described(id, stop, text);
+        stop = widget::described(id, stop, text);
     }
     let mut stop = stop
         .absolute()
@@ -79,7 +79,7 @@ fn count_stop(id: &str, text: &str, quiet: bool, count: &CountControls, cx: &App
 fn query_line(id: &str, jql: &str, note: Option<&str>, opens: Opens, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let label = note.map_or_else(|| jql.to_owned(), |note| format!("{jql} {note}"));
-    let note = note.map(|text| widgets::note(&format!("{id}-note"), Role::Paragraph, text));
+    let note = note.map(|text| widget::note(&format!("{id}-note"), Role::Paragraph, text));
     let line = region(id, &label, Role::Tooltip)
         .flex()
         .flex_col()

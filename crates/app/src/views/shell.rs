@@ -29,9 +29,9 @@ use crate::views::board_bar::BarControls;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::body_walk::{self, Bodies, Way};
 use crate::views::card_selection::{self, Step};
-use crate::views::content_editor::EditorParts;
+use crate::views::content_edit::EditorParts;
 use crate::views::count_tip::{CountControls, CountTip, HoverFn};
-use crate::views::create_dialog::{self, DialogControls};
+use crate::views::create::{self, DialogControls};
 use crate::views::create_fields;
 use crate::views::create_inputs::CreateInputs;
 use crate::views::description::Reveal;
@@ -45,17 +45,17 @@ use crate::views::layout::{Band, Layout};
 use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
-use crate::views::property_controls::{self, PropertyControls};
+use crate::views::property_edit::{self, PropertyControls};
 use crate::views::refused_filter::{self, ShownLines};
+use crate::views::session::Form;
 use crate::views::sidebar::Sidebar;
-use crate::views::sign_in::Form;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::windowed;
 use crate::views::{
-    board, detail_pane, epic_pane, epics_list, group_foot, header, issue_properties, issues_list,
-    send, sidebar, sign_in,
+    board, detail_pane, epic_list, epic_pane, group_foot, header, issue_list, issue_properties,
+    send, session, sidebar,
 };
-use crate::widgets::{button, danger_text, note, popover_list_height, region, success_text};
+use crate::widget::{button, danger_text, note, popover_list_height, region, success_text};
 use crate::{a11y, strings, theme};
 
 const TOAST_BOTTOM: f32 = 18.;
@@ -657,7 +657,7 @@ impl Shell {
 
     fn pane_list(&self) -> Option<PaneList<'_>> {
         let pane = self.pane();
-        let property = property_controls::open_list(pane).map(|view| PaneList {
+        let property = property_edit::open_list(pane).map(|view| PaneList {
             view,
             prefix: issue_properties::LIST_PREFIX,
             actions: &issue_properties::LIST_ACTIONS,
@@ -718,7 +718,7 @@ impl Shell {
     }
 
     fn follow_input_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = property_controls::open_input(self.pane())
+        if let Some(open) = property_edit::open_input(self.pane())
             && self.properties.line.was_left(window, cx)
         {
             self.handle.send(Intent::CancelProperty {
@@ -757,11 +757,9 @@ impl Shell {
             },
             InlineKeys {
                 focus: line_focus,
-                cancel: property_controls::open_input(self.pane()).map(|open| {
-                    Intent::CancelProperty {
-                        key: open.key.to_owned(),
-                        field: open.field.to_owned(),
-                    }
+                cancel: property_edit::open_input(self.pane()).map(|open| Intent::CancelProperty {
+                    key: open.key.to_owned(),
+                    field: open.field.to_owned(),
                 }),
             },
         ];
@@ -934,7 +932,7 @@ impl Shell {
             let at = value_pills::child_index(list, &token)?;
             Some((token, at))
         });
-        let property = option_list::highlight(property_controls::open_list(self.pane()));
+        let property = option_list::highlight(property_edit::open_list(self.pane()));
         let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
         let attach = option_list::highlight(attach_picker::open_list(self.pane()));
         let picked = self.picker().and_then(board_picker::focused_row);
@@ -1258,7 +1256,7 @@ impl Shell {
                 if main.board.is_some() || main.backlog.is_some() {
                     return self.bodies.place(main, control);
                 }
-                let at = issues_list::row_index(main.issues.as_ref()?, row)?;
+                let at = issue_list::row_index(main.issues.as_ref()?, row)?;
                 Some((self.rows.clone(), at))
             };
             self.pane_focus.settle(main, place, &homes, window, cx);
@@ -1474,8 +1472,8 @@ impl Shell {
         let at = main_of(&self.snapshot)
             .and_then(|main| main.issues.as_ref())
             .and_then(|issues| {
-                issues_list::head_index(issues, target)
-                    .or_else(|| issues_list::foot_index(issues, target))
+                issue_list::head_index(issues, target)
+                    .or_else(|| issue_list::foot_index(issues, target))
             });
         if let Some(at) = at {
             self.rows.scroll_to_reveal_item(at);
@@ -1490,19 +1488,19 @@ impl Shell {
     fn sync_rows(&self) {
         let main = main_of(&self.snapshot);
         let issues = main.and_then(|main| main.issues.as_ref());
-        let count = issues.map_or(0, issues_list::entry_count);
-        windowed::sync(&self.rows, count, issues_list::ROW_HINT);
+        let count = issues.map_or(0, issue_list::entry_count);
+        windowed::sync(&self.rows, count, issue_list::ROW_HINT);
         if let Some(epics) = main.and_then(|main| main.epics.as_ref()) {
-            let count = epics_list::entry_count(epics);
-            windowed::sync(&self.epics.rows, count, issues_list::ROW_HINT);
+            let count = epic_list::entry_count(epics);
+            windowed::sync(&self.epics.rows, count, issue_list::ROW_HINT);
         }
     }
 
     fn follow_highlight(&mut self) {
         let shown = match &self.snapshot.screen {
             Screen::Main(main) => main.issues.as_ref().and_then(|issues| {
-                issues_list::highlighted(issues).map(|key| {
-                    let at = issues_list::row_index(issues, &key);
+                issue_list::highlighted(issues).map(|key| {
+                    let at = issue_list::row_index(issues, &key);
                     (key, at)
                 })
             }),
@@ -1527,13 +1525,13 @@ impl Shell {
         }
         let found = match main.view {
             ViewKind::Issues => main.issues.as_ref().and_then(|issues| {
-                let key = issues_list::highlighted(issues)?;
-                Some((self.rows.clone(), issues_list::row_index(issues, &key)?))
+                let key = issue_list::highlighted(issues)?;
+                Some((self.rows.clone(), issue_list::row_index(issues, &key)?))
             }),
             ViewKind::Epics => main
                 .epics
                 .as_ref()
-                .and_then(epics_list::selected)
+                .and_then(epic_list::selected)
                 .map(|(_, at)| (self.epics.rows.clone(), at)),
             ViewKind::Board => a11y::focused_id(window).and_then(|id| {
                 cx.notify();
@@ -1605,7 +1603,7 @@ impl Shell {
             self.open_title()
                 .filter(|_| free)
                 .map(|_| after_prepaint(shell, Shell::follow_title_focus)),
-            property_controls::open_input(self.pane())
+            property_edit::open_input(self.pane())
                 .filter(|_| free)
                 .map(|_| after_prepaint(shell, Shell::follow_input_focus)),
             self.pane_list()
@@ -1669,7 +1667,7 @@ impl Shell {
             }
             ProjectsView::Loaded(_) => {
                 if let Some(issues) = &main.issues {
-                    let controls = issues_list::Controls {
+                    let controls = issue_list::Controls {
                         row_fit: layout.row_fit(),
                         rows: &self.rows,
                         filter: &self.filter,
@@ -1678,17 +1676,17 @@ impl Shell {
                         list_focused: self.list_focus.is_focused(window),
                         count: self.count_controls(window),
                     };
-                    area = area.child(issues_list::render(issues, &controls, &self.handle, cx));
+                    area = area.child(issue_list::render(issues, &controls, &self.handle, cx));
                 }
                 if let Some(epics) = &main.epics {
-                    let controls = epics_list::Controls {
+                    let controls = epic_list::Controls {
                         rows: &self.epics.rows,
                         list_focus: &self.list_focus,
                         list_focused: self.list_focus.is_focused(window),
                         row_fit: layout.row_fit(),
                         narrow: layout.band == Band::Narrow,
                     };
-                    area = area.child(epics_list::render(epics, &controls, &self.handle, cx));
+                    area = area.child(epic_list::render(epics, &controls, &self.handle, cx));
                 }
                 if let Some(board) = &main.board {
                     let controls = board::Controls {
@@ -1912,7 +1910,7 @@ impl Shell {
                 rows: &self.create_inputs.rows,
                 viewport: window.viewport_size(),
             };
-            layers = layers.child(create_dialog::render(create, &controls, &self.handle, cx));
+            layers = layers.child(create::render(create, &controls, &self.handle, cx));
         }
         if layout.band == Band::Narrow && self.drawer.shown() {
             layers = layers.children(self.drawer_layers(main, shell, cx));
@@ -2707,7 +2705,7 @@ impl Render for Shell {
             Screen::SignIn(view) => v_flex()
                 .flex_1()
                 .items_center()
-                .child(sign_in::render(view, &self.form, &self.handle, cx))
+                .child(session::render(view, &self.form, &self.handle, cx))
                 .into_any_element(),
             Screen::Main(main) => self.main(main, &shell, window, cx).into_any_element(),
         };

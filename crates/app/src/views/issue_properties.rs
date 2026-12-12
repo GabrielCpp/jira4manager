@@ -13,14 +13,12 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::assets::lock_icon;
-use crate::views::content_editor::EditorParts;
+use crate::views::content_edit::EditorParts;
 use crate::views::description::{self, Reveal};
 use crate::views::option_list::{self, ListActions};
-use crate::views::property_controls::PropertyControls;
+use crate::views::property_edit::PropertyControls;
 use crate::views::send;
-use crate::widgets::{
-    Btn, avatar, button, chip, danger_text, note, region, ring_color, text_input,
-};
+use crate::widget::{Btn, avatar, button, chip, danger_text, note, region, ring_color, text_input};
 use crate::{a11y, strings};
 
 const NAME_WIDTH: f32 = 84.;

@@ -10,7 +10,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::strings;
 use crate::views::description::{Reveal, palette, render_view};
 use crate::views::send;
-use crate::widgets::{button, danger_text, note, region};
+use crate::widget::{button, danger_text, note, region};
 
 const AVATAR_SIZE: f32 = 24.;
 const SKELETON_WIDTHS: [f32; 3] = [240., 320., 180.];

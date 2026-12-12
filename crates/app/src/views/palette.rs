@@ -11,7 +11,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::option_list::{self, ListActions};
-use crate::widgets::region;
+use crate::widget::region;
 
 pub const PREFIX: &str = "palette";
 pub const DIALOG_ID: &str = "command-palette";

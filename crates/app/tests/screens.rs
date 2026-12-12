@@ -28,7 +28,7 @@ use j4m_app::views::issue_properties::{LIST_ACTIONS as PROPERTY_ACTIONS, LIST_PR
 use j4m_app::views::option_list::{self, ListActions};
 use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
-use j4m_app::widgets::{
+use j4m_app::widget::{
     accent_color, danger_text, highlight_ring, mark_color, quiet_text, ring_color, selected_tint,
     success_text,
 };

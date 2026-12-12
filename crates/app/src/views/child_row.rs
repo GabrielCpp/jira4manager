@@ -13,7 +13,7 @@ use crate::views::description::Reveal;
 use crate::views::issue_groups::category_icon;
 use crate::views::layout::Band;
 use crate::views::{CLOSE_ICON, SUMMARY_MIN_WIDTH, send};
-use crate::widgets::{Press, Row, avatar, button, note, pressable, saving_mark};
+use crate::widget::{Press, Row, avatar, button, note, pressable, saving_mark};
 
 pub const HEADING_ID: &str = "epic-children-heading";
 const TITLE_MIN_WIDTH: f32 = SUMMARY_MIN_WIDTH + 30.;

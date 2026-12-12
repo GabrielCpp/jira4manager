@@ -14,7 +14,7 @@ use crate::a11y;
 use crate::strings;
 use crate::views::shell::Shell;
 use crate::views::{SUMMARY_MIN_WIDTH, send};
-use crate::widgets::{
+use crate::widget::{
     button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text, region,
     select_option, text_input, tick_glyph,
 };

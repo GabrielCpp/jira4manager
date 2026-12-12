@@ -12,7 +12,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::views::layout::RowFit;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, own_press};
-use crate::widgets::{
+use crate::widget::{
     self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
     saving_mark, tick_glyph, tip,
 };
@@ -209,7 +209,7 @@ pub fn category_icon(id: &str, category: Category, cx: &App) -> Stateful<Div> {
 }
 
 fn chip(id: &str, text: &str, cx: &App) -> Stateful<Div> {
-    widgets::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
+    widget::chip(id, text, cx).on_click(|_, _, cx| cx.stop_propagation())
 }
 
 pub fn epic_chip(
@@ -300,7 +300,7 @@ fn label_cells(
         .children(
             item.more_labels
                 .as_deref()
-                .map(|more| widgets::chip(&format!("{id}-more-labels"), more, cx)),
+                .map(|more| widget::chip(&format!("{id}-more-labels"), more, cx)),
         )
 }
 

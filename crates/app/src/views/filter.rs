@@ -9,7 +9,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::strings;
 use crate::views::send;
 use crate::views::value_pills::{self, Bar, FocusTarget, Pending, PillControls};
-use crate::widgets::{button, note, quiet_line, region, text_input};
+use crate::widget::{button, note, quiet_line, region, text_input};
 
 const TEXT_FILTER_WIDTH: f32 = 232.;
 const TEXT_FILTER_MIN_WIDTH: f32 = 172.;
@@ -159,7 +159,7 @@ pub fn render(
                     strings::FILTER_KEY_HINT,
                 )
                 .text_xs()
-                .text_color(crate::widgets::quiet_text(false, cx)),
+                .text_color(crate::widget::quiet_text(false, cx)),
             ),
     );
     if let Some(clear) = filters.clear {

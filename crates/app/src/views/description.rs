@@ -14,10 +14,10 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{ContentControl, ContentView};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::content_editor::{self, EditorParts};
+use crate::views::content_edit::{self, EditorParts};
 use crate::views::highlight_scroll::bring_into_view;
 use crate::views::send;
-use crate::widgets::{button, inline_link, link_text, note, region, tick_glyph};
+use crate::widget::{button, inline_link, link_text, note, region, tick_glyph};
 use crate::{a11y, strings};
 
 const HEADING_SIZES: [f32; 6] = [22., 19., 17., 15., 14., 13.];
@@ -698,7 +698,7 @@ pub fn render_block(
     }
     let body = match &content.control {
         ContentControl::Open(editor) => {
-            content_editor::render(content, editor, key, parts, reveal, handle, cx)
+            content_edit::render(content, editor, key, parts, reveal, handle, cx)
         }
         ContentControl::None
         | ContentControl::Add

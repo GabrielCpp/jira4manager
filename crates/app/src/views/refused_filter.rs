@@ -7,7 +7,7 @@ use j4m_core::{CoreHandle, Intent};
 use crate::strings;
 use crate::views::list_states::{banner_with, retry_button};
 use crate::views::throttle_line::STOP_ID;
-use crate::widgets::note;
+use crate::widget::note;
 
 pub const ID: &str = "issues-refused";
 pub const RETRY_ID: &str = "issues-refused-retry";

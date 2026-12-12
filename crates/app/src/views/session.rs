@@ -9,7 +9,7 @@ use j4m_core::snapshot::SignInView;
 use j4m_core::{CoreHandle, Intent, copy, shows_atlassian_suffix};
 
 use crate::views::send;
-use crate::widgets::{button, field_label, link, note, region, text_input};
+use crate::widget::{button, field_label, link, note, region, text_input};
 use crate::{a11y, strings};
 
 #[derive(Clone)]

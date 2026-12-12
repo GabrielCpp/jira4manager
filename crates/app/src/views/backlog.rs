@@ -22,18 +22,18 @@ use crate::views::body_walk::Spot;
 use crate::views::detail_pane::{LEADING_SHRINK, browser_button};
 use crate::views::drawn_page::DrawnPage;
 use crate::views::edge_scroll::{EdgeScroll, Target};
-use crate::views::issue_filters::no_match_line;
+use crate::views::filter::no_match_line;
 use crate::views::issue_groups::{
     AGE_WIDTH, ChipOrder, RowControls, RowSelect, SPELLED_AGE_WIDTH, category_icon, chip_owner,
     issue_row,
 };
 use crate::views::layout::{BarFit, HeadFit, RowFit};
 use crate::views::list_states::{self, Area, Failure};
-use crate::views::selection_bar;
+use crate::views::selection;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widgets::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region};
+use crate::widget::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -421,11 +421,11 @@ pub fn render(
     let selection = backlog.selection.as_ref().map(|selection| {
         h_flex()
             .absolute()
-            .bottom(px(selection_bar::BAR_GAP + list_states::AREA_PADDING))
+            .bottom(px(selection::BAR_GAP + list_states::AREA_PADDING))
             .left_0()
             .right_0()
             .justify_center()
-            .child(selection_bar::render(
+            .child(selection::render(
                 selection, backlog, controls, fit, handle, cx,
             ))
     });
@@ -770,7 +770,7 @@ fn list(
     let reserved = backlog
         .selection
         .is_some()
-        .then_some(px(selection_bar::BAR_HEIGHT + selection_bar::BAR_GAP));
+        .then_some(px(selection::BAR_HEIGHT + selection::BAR_GAP));
     let edge = controls.scroll.edge.clone();
     let followed = controls.scroll.rows();
     let area = region(id, copy::BACKLOG, Role::List)

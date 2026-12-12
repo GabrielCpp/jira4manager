@@ -11,8 +11,8 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
 use crate::views::value_pills::PillControls;
-use crate::views::{issue_filters, send};
-use crate::widgets::{Btn, button, region};
+use crate::views::{filter, send};
+use crate::widget::{Btn, button, region};
 
 pub fn render(
     toolbar: &ToolbarView,
@@ -50,13 +50,10 @@ pub fn render(
     let bar = bar
         .child(div().flex_1())
         .child(indicator(toolbar.indicator, cx));
-    v_flex().gap_2().child(bar).child(issue_filters::render(
-        &toolbar.filters,
-        input,
-        pills,
-        handle,
-        cx,
-    ))
+    v_flex()
+        .gap_2()
+        .child(bar)
+        .child(filter::render(&toolbar.filters, input, pills, handle, cx))
 }
 
 pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) -> Btn {

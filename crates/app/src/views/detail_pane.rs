@@ -9,17 +9,17 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{CrumbView, EpicChip, PaneBody, PaneView, TitleControl};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::content_editor::EditorParts;
+use crate::views::content_edit::EditorParts;
 use crate::views::description::Reveal;
 use crate::views::inline_input::InlineInput;
 use crate::views::layout::Columns;
-use crate::views::property_controls::PropertyControls;
-use crate::views::{comments, description, issue_properties, send, status_picker};
-use crate::widgets::{
+use crate::views::property_edit::PropertyControls;
+use crate::views::{comment, description, issue_properties, send, status_change};
+use crate::widget::{
     Btn, button, chip_button, danger_text, focus_stop, note, region, region_of, ring_color,
     text_input,
 };
-use crate::{a11y, strings, widgets};
+use crate::{a11y, strings, widget};
 
 pub(super) const MAIN_MIN_WIDTH: f32 = 200.;
 const PROPERTIES_WIDTH: f32 = 300.;
@@ -231,11 +231,11 @@ fn epic_chip(epic: &EpicChip, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
         .max_w_full()
         .into_any_element()
     } else {
-        let label = widgets::chip("pane-epic", &text, cx)
+        let label = widget::chip("pane-epic", &text, cx)
             .min_w_0()
             .max_w_full()
             .truncate();
-        widgets::tip("pane-epic", label, &text).into_any_element()
+        widget::tip("pane-epic", label, &text).into_any_element()
     }
 }
 
@@ -346,7 +346,7 @@ pub(super) fn content_blocks(
                 ));
             }
             if with_picker {
-                main = main.child(status_picker::render(
+                main = main.child(status_change::render(
                     &pane.key,
                     picker,
                     &fields.properties.status_focus,
@@ -403,7 +403,7 @@ pub fn render(
     let header = header(pane, fit.back, handle, cx);
     let main = title_block(v_flex().gap_3(), pane, fields, reveal, handle, cx);
     let main = content_blocks(main, pane, fields, reveal, true, handle, cx);
-    let main = comments::append(main, pane, reveal, handle, cx);
+    let main = comment::append(main, pane, reveal, handle, cx);
     let stacked = fit.stacked();
     let main = main
         .flex_1()

@@ -4,7 +4,7 @@ use j4m_core::snapshot::{
 };
 
 use crate::a11y;
-use crate::views::create_dialog::{TYPE_PREFIX, type_choice_id};
+use crate::views::create::{TYPE_PREFIX, type_choice_id};
 use crate::views::create_fields::focus_id;
 use crate::views::header::MENU_ID;
 use crate::views::layout::Band;

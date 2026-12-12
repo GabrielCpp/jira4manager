@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::a11y;
-use crate::views::issues_list::OVERDRAW;
+use crate::views::issue_list::OVERDRAW;
 
 #[must_use]
 pub fn list() -> ListState {

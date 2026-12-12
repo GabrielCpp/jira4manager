@@ -8,7 +8,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::views::backlog::{self, Controls};
 use crate::views::layout::BarFit;
 use crate::views::send;
-use crate::widgets::{button, note, region};
+use crate::widget::{button, note, region};
 
 pub const BAR_ID: &str = "backlog-selection";
 pub const BAR_PREFIX: &str = "backlog-selection-";

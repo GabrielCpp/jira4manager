@@ -1405,8 +1405,8 @@ impl Ui<'_> {
             return None;
         };
         let issues = main.issues.as_ref()?;
-        let key = j4m_app::views::issues_list::highlighted(issues)?;
-        let at = j4m_app::views::issues_list::row_index(issues, &key)?;
+        let key = j4m_app::views::issue_list::highlighted(issues)?;
+        let at = j4m_app::views::issue_list::row_index(issues, &key)?;
         self.cx.read_entity(&self.shell, |shell, _| {
             let rows = shell.rows();
             Some((rows.viewport_bounds(), rows.bounds_for_item(at)?))

@@ -16,9 +16,9 @@ use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::value_pills::{LabelPress, Pending, PillControls};
 use crate::views::{
-    group_foot, issue_filters, issues_toolbar, refused_filter, send, throttle_line,
+    group_foot, filter, issues_toolbar, refused_filter, send, throttle_line,
 };
-use crate::widgets::{button, focus_ring, note, ring_color, select};
+use crate::widget::{button, focus_ring, note, ring_color, select};
 use crate::{a11y, strings};
 
 #[must_use]
@@ -293,7 +293,7 @@ pub(crate) fn no_match(
             &format!("{prefix}-no-match-search"),
             copy::SEARCH_WHOLE_PROJECT,
         )
-        .on_click(issue_filters::search_whole_and_focus(handle, pending))
+        .on_click(filter::search_whole_and_focus(handle, pending))
     });
     centered(&format!("{prefix}-no-match"), line)
         .child(glyph("∅", cx.theme().muted_foreground))
@@ -312,6 +312,6 @@ pub(crate) fn no_match(
         .children(search)
         .child(
             button(&format!("{prefix}-no-match-clear"), copy::CLEAR_FILTERS)
-                .on_click(issue_filters::clear_and_focus(handle, pending)),
+                .on_click(filter::clear_and_focus(handle, pending)),
         )
 }

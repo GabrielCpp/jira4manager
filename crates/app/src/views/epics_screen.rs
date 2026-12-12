@@ -5,7 +5,7 @@ use crate::a11y;
 use crate::views::child_row::ChildRowFocus;
 use crate::views::description::Reveal;
 use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
-use crate::views::{epics_list, windowed};
+use crate::views::{epic_list, windowed};
 
 const LINE_STEP: f32 = 40.;
 
@@ -15,7 +15,7 @@ fn shown_project(main: &MainView) -> Option<&str> {
 }
 
 fn selected_row(main: &MainView) -> Option<(String, usize)> {
-    main.epics.as_ref().and_then(epics_list::selected)
+    main.epics.as_ref().and_then(epic_list::selected)
 }
 
 struct AfterCreate {
@@ -38,7 +38,7 @@ pub fn returned<'a>(before: Option<&MainView>, after: &'a MainView) -> Option<&'
 fn row_at(main: &MainView, key: &str) -> Option<usize> {
     main.epics
         .as_ref()
-        .and_then(|epics| epics_list::row_index(epics, key))
+        .and_then(|epics| epic_list::row_index(epics, key))
 }
 
 pub struct EpicsScreen {
@@ -206,7 +206,7 @@ impl EpicsScreen {
         {
             return fresh;
         }
-        let control = epics_list::row_id(&key);
+        let control = epic_list::row_id(&key);
         let place = Some((&self.rows, at));
         if let Some(tries) = return_to(place, &control, due.tries, &homes.list, window, cx) {
             due.tries = tries;
@@ -232,7 +232,7 @@ impl EpicsScreen {
         }
         if let Some((key, tries)) = self.returning.take() {
             let at = row_at(main, &key);
-            let control = epics_list::row_id(&key);
+            let control = epic_list::row_id(&key);
             let place = at.map(|at| (&self.rows, at));
             self.returning = return_to(place, &control, tries, &homes.list, window, cx)
                 .map(|tries| (key, tries));

@@ -16,7 +16,7 @@ use crate::views::list_states::{
 };
 use crate::views::progress_bar::Look;
 use crate::views::{PLUS_ICON, issues_toolbar, progress_bar, send};
-use crate::widgets::{
+use crate::widget::{
     Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select,
 };
 use crate::{a11y, strings};
