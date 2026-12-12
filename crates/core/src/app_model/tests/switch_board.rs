@@ -7,8 +7,8 @@ use super::board::{
 };
 use super::{failure_line, main, model, select, send, server_error};
 use crate::app_model::{AppModel, Cmd};
+use crate::config_store::Config;
 use crate::copy;
-use crate::ports::Config;
 use crate::snapshot::{BoardContent, BoardIntent, BoardPickerView, Indicator, Intent, ViewKind};
 use crate::state::board::{BoardKind, BoardLine, BoardRead, BoardResult, ShownSprint};
 

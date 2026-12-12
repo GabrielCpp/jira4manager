@@ -1,6 +1,6 @@
 use jira_api::Token;
 
-use crate::ports::{CredentialStore, KeychainError};
+use crate::credential_store::{CredentialStore, KeychainError};
 
 const SERVICE: &str = "jira4manager";
 const USER: &str = "api-token";

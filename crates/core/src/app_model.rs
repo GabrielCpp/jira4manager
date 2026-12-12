@@ -11,9 +11,10 @@ use jira_api::{
 
 use crate::check::CheckFailure;
 use crate::config::DebugSession;
+use crate::config_store::{Config, ConfigError, SaveFailure, View};
 use crate::copy::{self, Messages};
+use crate::credential_store::KeychainError;
 use crate::jql::ListQuery;
-use crate::ports::{Config, ConfigError, KeychainError, SaveFailure, View};
 use crate::snapshot::{
     BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
     ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,

@@ -593,7 +593,7 @@ fn opening_epics_saves_the_project_and_keeps_issues_as_the_saved_view() {
 
     let saved = harness.config.current().unwrap();
     assert_eq!(saved.last_project.as_deref(), Some("OPS"));
-    assert_eq!(saved.last_view, Some(j4m_core::ports::View::Issues));
+    assert_eq!(saved.last_view, Some(j4m_core::config_store::View::Issues));
     assert_eq!(main_view(&harness).view, ViewKind::Epics);
 }
 

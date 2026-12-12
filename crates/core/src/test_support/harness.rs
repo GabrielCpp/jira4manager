@@ -11,7 +11,8 @@ use super::{
     TEST_SITE, TEST_TOKEN, arranged_stores,
 };
 use crate::config::{DebugOverrides, DebugSession};
-use crate::ports::{Config, JiraConnector};
+use crate::config_store::Config;
+use crate::ports::JiraConnector;
 use crate::runner::{Core, CoreHandle, Ports};
 use crate::snapshot::{CoreEvent, Intent, Screen, Snapshot};
 use jira_api::Token;

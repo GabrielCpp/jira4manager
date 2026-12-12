@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jira_api::Token;
 
-use crate::ports::{Config, ConfigError, ConfigStore, CredentialStore, KeychainError};
+use crate::config_store::{Config, ConfigError, ConfigStore};
+use crate::credential_store::{CredentialStore, KeychainError};
 
 #[must_use]
 pub fn remembered_boards(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {

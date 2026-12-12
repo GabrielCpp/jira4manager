@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::DebugOverrides;
-use crate::ports::{Config, ConfigError, ConfigStore, View};
+use crate::config_store::{Config, ConfigError, ConfigStore, View};
 
 const FILE_NAME: &str = "config.toml";
 

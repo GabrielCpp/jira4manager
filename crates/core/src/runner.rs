@@ -22,13 +22,13 @@ use crate::activity::{Busy, counted};
 use crate::app_model::{
     AppModel, Candidates, Cmd, DeleteReason, EpicsOpened, Gathered, Msg, NewRow, Opened, Origin,
 };
+use crate::clock::Clock;
 use crate::config::DebugOverrides;
+use crate::config_store::{Config, ConfigError, ConfigStore, SaveFailure};
 use crate::copy::NO_ANSWER_TIME;
+use crate::credential_store::{CredentialStore, KeychainError};
 use crate::jql::ListQuery;
-use crate::ports::{
-    Clock, Config, ConfigError, ConfigStore, CredentialStore, JiraConnector, KeychainError,
-    SaveFailure,
-};
+use crate::ports::JiraConnector;
 use crate::snapshot::{CoreEvent, Intent, ListId, SectionKey, Snapshot};
 use crate::state::attach::Gather;
 use crate::state::backlog::{
@@ -2186,7 +2186,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{Backoff, ConfigWrites, growing_wait, jitter, restart_wait, write_in_order};
-    use crate::ports::{Config, ConfigError, ConfigStore};
+    use crate::config_store::{Config, ConfigError, ConfigStore};
     use crate::test_support::MemoryConfig;
 
     fn choosing(board: u64) -> Config {

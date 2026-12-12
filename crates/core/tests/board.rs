@@ -5,7 +5,7 @@ mod support;
 use std::time::Duration;
 
 use j4m_core::Intent;
-use j4m_core::ports::View;
+use j4m_core::config_store::View;
 use j4m_core::snapshot::{
     BoardContent, BoardIntent, CardView, ChildrenView, EpicChip, Indicator, Opens, PaneBody,
     TitleControl, ViewKind,

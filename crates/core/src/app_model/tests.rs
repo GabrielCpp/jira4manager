@@ -1111,14 +1111,14 @@ fn a_refused_removal_clears_the_busy_flag() {
     model.update(Msg::TokenDeleted {
         epoch: model.epoch,
         reason: DeleteReason::SignOut,
-        result: Err(crate::ports::KeychainError::Refused),
+        result: Err(crate::credential_store::KeychainError::Refused),
     });
     assert!(!main(&model).signing_out);
 }
 
 #[test]
 fn only_commands_that_reach_jira_report_it() {
-    use crate::ports::Config;
+    use crate::config_store::Config;
     let site = Site::parse("acme.atlassian.net", LoopbackHttp::Refused).unwrap();
     let credentials = || {
         jira_api::Credentials::new(

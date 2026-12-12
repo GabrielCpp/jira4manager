@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chrono::{Local, Offset as _, TimeZone as _};
 use futures::future::BoxFuture;
 
-use crate::ports::Clock;
+use crate::clock::Clock;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokioClock;

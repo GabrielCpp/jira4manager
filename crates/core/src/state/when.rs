@@ -4,8 +4,8 @@ use std::sync::Arc;
 use jira_api::{civil_from_days, parse_jira_day, parse_jira_time};
 use serde_json::Number;
 
+use crate::clock::Clock;
 use crate::copy;
-use crate::ports::Clock;
 
 #[derive(Clone)]
 pub struct Zone(Arc<dyn Fn(i64) -> i64 + Send + Sync>);

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use j4m_core::ports::Clock;
+use j4m_core::clock::Clock;
 use j4m_core::snapshot::{Category, GroupFoot, GroupKind, Indicator, IssuesState};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
 use j4m_core::{Intent, copy};
