@@ -53,3 +53,10 @@ reasons = [
   "the screen-fields test double forwards each port method to the fake unchanged, so it changes when an app test needs another field change",
   "the queue forwards each port method after the per-site gate, so it changes when the gate's rule changes",
 ]
+
+[design-guard]
+"crates/adf/src" = "jira4manager"
+"crates/app/src" = "jira4manager"
+"crates/core/src" = "jira4manager"
+"crates/jira-api/src" = "jira4manager"
+"xtask/src" = "jira4manager"
