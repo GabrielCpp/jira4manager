@@ -3,12 +3,12 @@ use serde_json::Value;
 
 use super::{AppModel, Cmd};
 use crate::copy;
-use crate::state::content::SaveKey;
-use crate::state::detail::{PARENT_ID, Pane};
-use crate::state::epics::{Children, RowProgress};
+use crate::state::content_edit::SaveKey;
+use crate::state::detail_pane::{PARENT_ID, Pane};
+use crate::state::epic_list::{Children, RowProgress};
 use crate::state::field_kind::FieldKind;
-use crate::state::filters::EPIC_PARENT;
-use crate::state::issues::{ISSUE_CAP, RowPatch, RowValue};
+use crate::state::filter::EPIC_PARENT;
+use crate::state::issue_list::{ISSUE_CAP, RowPatch, RowValue};
 use crate::state::membership::ParentMove;
 use crate::state::property_edit::PropertySave;
 

@@ -9,7 +9,7 @@ use crate::app_model::{AppModel, Cmd, Gathered, Msg, NewRow};
 use crate::snapshot::{
     ChildrenView, EpicParts, Intent, Opens, ProgressView, Screen, Submit, ViewKind,
 };
-use crate::state::issues::{ISSUE_CAP, IssueList};
+use crate::state::issue_list::{ISSUE_CAP, IssueList};
 use crate::test_rows::{create_field, parent_field, row_with};
 
 pub(super) const EPIC: &str = "A-1";

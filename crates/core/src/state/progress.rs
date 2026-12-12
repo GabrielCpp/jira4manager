@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, Status};
 
 use crate::state::groups::Category;
-use crate::state::issues::ISSUE_CAP;
+use crate::state::issue_list::ISSUE_CAP;
 use crate::state::value_filters::key_order;
 
 pub const PROGRESS_BATCH: usize = 100;

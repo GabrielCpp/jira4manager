@@ -5,7 +5,7 @@ use crate::copy;
 use crate::snapshot::BoardTab;
 use crate::state::backlog::BacklogLists;
 use crate::state::card_move::{BoardMoveRun, CardMove, MoveEnd, Phase};
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 
 struct Start {
     project: String,

@@ -7,7 +7,7 @@ use super::{listed, main, pane, screen_holding, send};
 use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, Msg};
 use crate::copy;
 use crate::snapshot::{Category, EpicRowView, Intent};
-use crate::state::issues::IssueList;
+use crate::state::issue_list::IssueList;
 use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";

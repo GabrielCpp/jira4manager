@@ -4,7 +4,7 @@ use jira_api::{IssueRow, Status};
 
 use crate::state::attach::AttachPicker;
 use crate::state::groups::{Category, group_id, open_then_done};
-use crate::state::issues::{IssueList, RowPatch, ShowDone};
+use crate::state::issue_list::{IssueList, RowPatch, ShowDone};
 use crate::state::progress::Tally;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

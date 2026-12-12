@@ -249,7 +249,7 @@ An entry without an id or a name is skipped.
 Each open of the picker reads the project's boards and then the active and future sprints of the first board, page by page, 20 pages at most.
 A first board that is not `scrum`, or a 400 on the sprint read, reads as no scrum board.
 Typing narrows the rows read and sends nothing.
-`state::sprint_picker` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
+`state::sprint_move` owns the rows, the highlight and the choice, apart from the shared option list, because their rules differ.
 A run takes its keys in drawn order.
 It leaves out those already in the destination.
 It sends `POST /rest/agile/1.0/sprint/{id}/issue` or `POST /rest/agile/1.0/backlog/issue` with at most `MOVE_LIMIT` (50) keys in `issues`.

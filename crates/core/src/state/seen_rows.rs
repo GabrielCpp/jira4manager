@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::IssueRow;
 
 use crate::state::groups::GroupKind;
-use crate::state::issues::IssueList;
+use crate::state::issue_list::IssueList;
 
 #[derive(Debug, Clone, Default)]
 pub struct SeenRows {

@@ -11,7 +11,7 @@ use crate::jql::{self, status_in};
 use crate::snapshot::{BoardBarView, ClearView, FilterBarView, ViewKind};
 use crate::state::backlog::{BacklogLists, BacklogResult, Section};
 use crate::state::board::{BoardCards, BoardKind};
-use crate::state::filters::{EPIC_LEVEL, Filters};
+use crate::state::filter::{EPIC_LEVEL, Filters};
 use crate::state::groups::StatusBook;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -14,7 +14,7 @@ use crate::copy;
 use crate::snapshot::{
     ChildFocus, ChildRowView, ChildrenView, Intent, MessageKind, ProgressView, RemoveView, Screen,
 };
-use crate::state::issues::ISSUE_CAP;
+use crate::state::issue_list::ISSUE_CAP;
 
 const TO_DO: &str = "A-3";
 const DOING: &str = "A-4";

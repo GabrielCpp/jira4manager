@@ -12,9 +12,9 @@ use crate::state::create::{
 };
 use crate::state::field_value::Pick;
 use crate::state::groups::GroupKind;
-use crate::state::issues::{IssuesState, PRIORITY_ID};
+use crate::state::issue_list::{IssuesState, PRIORITY_ID};
 use crate::state::issues_group::Taken;
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 use crate::state::pick_list::{PickAnswer, PickRead};
 
 impl AppModel {

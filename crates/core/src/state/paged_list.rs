@@ -4,7 +4,7 @@ use crate::copy;
 use crate::jql::ListQuery;
 use std::collections::{HashMap, HashSet};
 
-use crate::state::issues::{IssueList, PriorityOrder};
+use crate::state::issue_list::{IssueList, PriorityOrder};
 
 pub const RUN_PAGES: u32 = 10;
 

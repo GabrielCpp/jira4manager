@@ -5,9 +5,9 @@ use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, IssueType, Sprint};
 use crate::snapshot::{BoardTab, SectionKey};
 use crate::state::backlog::{BacklogLoad, BacklogResult, KeptBacklog, Section, SprintHead};
 use crate::state::card_move::CardMove;
-use crate::state::filters::EPIC_LEVEL;
+use crate::state::filter::EPIC_LEVEL;
 use crate::state::groups::StatusBook;
-use crate::state::issues::{IssueList, RowPatch};
+use crate::state::issue_list::{IssueList, RowPatch};
 use crate::state::when::{Zone, instant_day_text};
 
 const BACKLOG: &str = "Backlog";

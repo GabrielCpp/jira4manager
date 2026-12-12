@@ -16,7 +16,7 @@ use crate::state::board::{
     Configured, Placed, ShownSprint, chosen, landing,
 };
 use crate::state::highlight;
-use crate::state::issues::RowPatch;
+use crate::state::issue_list::RowPatch;
 use crate::state::navigation::Start;
 use crate::state::title_save::Kept;
 

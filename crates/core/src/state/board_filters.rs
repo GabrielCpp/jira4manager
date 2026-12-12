@@ -1,7 +1,7 @@
 use jira_api::IssueType;
 
 use crate::snapshot::TypeChip;
-use crate::state::filters::{Filters, type_chips};
+use crate::state::filter::{Filters, type_chips};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FilterOwner {

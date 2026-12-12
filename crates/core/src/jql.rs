@@ -1,6 +1,6 @@
 use jira_api::IssueRow;
 
-use crate::state::filters::{is_standard, matches_text, needle_of};
+use crate::state::filter::{is_standard, matches_text, needle_of};
 use crate::state::groups::GroupKind;
 use crate::state::value_filters::{LabelMode, Pill};
 pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};

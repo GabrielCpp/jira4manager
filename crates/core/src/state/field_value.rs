@@ -4,7 +4,7 @@ use jira_api::{
 use serde_json::{Number, Value};
 
 use super::field_kind::FieldKind;
-use super::filters::EPIC_PARENT;
+use super::filter::EPIC_PARENT;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {

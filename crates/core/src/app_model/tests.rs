@@ -490,7 +490,7 @@ fn the_sidebar_states_are_exclusive_and_the_header_and_list_follow_the_loaded_on
 fn a_project_reload_hides_the_header_and_the_list_until_the_projects_answer() {
     let mut model = settled(&["A-1"]);
     assert!(main(&model).header.is_some());
-    model.projects = crate::state::projects::ProjectsState::Loading;
+    model.projects = crate::state::project::ProjectsState::Loading;
     let view = main(&model);
     assert_eq!(view.header, None);
     assert!(view.issues.is_none());

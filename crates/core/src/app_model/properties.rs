@@ -1,8 +1,8 @@
 use super::{AppModel, content};
 use crate::copy;
 use crate::snapshot::{EmptyLine, PropertiesView, PropertyControl, PropertyRow, ValueStyle};
-use crate::state::content::ContentSave;
-use crate::state::detail::{Loaded, Pane, ReadState};
+use crate::state::content_edit::ContentSave;
+use crate::state::detail_pane::{Loaded, Pane, ReadState};
 use crate::state::properties::Reading;
 
 impl AppModel {

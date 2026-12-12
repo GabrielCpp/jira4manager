@@ -1123,7 +1123,7 @@ fn in_hidden_done_with_its_pane_reading() -> (AppModel, u64) {
 fn save_then_land_read(
     model: &mut AppModel,
     generation: u64,
-    save: crate::state::issues::RowPatch,
+    save: crate::state::issue_list::RowPatch,
     read: jira_api::IssueDetail,
 ) -> String {
     model.keep("A-11", save);
@@ -1142,10 +1142,10 @@ fn save_then_land_read(
 fn saves_that_end_while_the_read_is_out_outlast_the_older_read_of_a_row_in_hidden_done() {
     for local_stamp in [1_000, 3_000] {
         let (mut model, generation) = in_hidden_done_with_its_pane_reading();
-        let save = crate::state::issues::RowPatch {
+        let save = crate::state::issue_list::RowPatch {
             summary: Some("Saved title".to_owned()),
             updated: Some(jira_api::format_jira_time(local_stamp)),
-            values: vec![crate::state::issues::RowValue::Priority(Some(Priority {
+            values: vec![crate::state::issue_list::RowValue::Priority(Some(Priority {
                 id: "1".to_owned(),
                 name: "Highest".to_owned(),
             }))],
@@ -1162,7 +1162,7 @@ fn saves_that_end_while_the_read_is_out_outlast_the_older_read_of_a_row_in_hidde
 #[test]
 fn a_read_with_a_colleagues_change_reaches_a_row_in_hidden_done_whatever_the_local_clock() {
     let (mut model, generation) = in_hidden_done_with_its_pane_reading();
-    let save = crate::state::issues::RowPatch {
+    let save = crate::state::issue_list::RowPatch {
         summary: Some("Saved title".to_owned()),
         updated: Some(jira_api::format_jira_time(3_001)),
         ..Default::default()
@@ -1219,7 +1219,7 @@ fn a_pane_read_leaves_the_newer_copy_a_later_page_brought_on_the_list_row() {
     let generation = model.pane.as_ref().unwrap().generation;
     model.keep(
         "A-11",
-        crate::state::issues::RowPatch {
+        crate::state::issue_list::RowPatch {
             summary: Some("Saved title".to_owned()),
             ..Default::default()
         },

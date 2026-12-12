@@ -4,8 +4,8 @@ use jira_api::{IssueContent, IssueRow, JiraError, ParentRef};
 use serde_json::Value;
 
 use crate::snapshot::ChildFocus;
-use crate::state::detail::PARENT_ID;
-use crate::state::issues::{ISSUE_CAP, IssueList, RowPatch, RowValue};
+use crate::state::detail_pane::PARENT_ID;
+use crate::state::issue_list::{ISSUE_CAP, IssueList, RowPatch, RowValue};
 use crate::state::progress::{Tally, tally_of};
 use crate::state::title_save::Kept;
 

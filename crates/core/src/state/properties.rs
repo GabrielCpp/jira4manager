@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use jira_api::{FieldSchema, IssueDetail};
 use serde_json::Value;
 
-use super::content::is_empty_paragraph;
-use super::detail::PaneKind;
+use super::content_edit::is_empty_paragraph;
+use super::detail_pane::PaneKind;
 use super::field_kind::{
     FieldKind, LEFT_OUT_FIELD_IDS, RANK_SCHEMA, SPRINT_SCHEMA, is_assignee, kind_of, system_is,
 };

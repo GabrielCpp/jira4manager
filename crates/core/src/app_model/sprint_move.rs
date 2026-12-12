@@ -3,14 +3,14 @@ use super::option_list::{row_views, show_state, single_view};
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{Intent, ListView, PropertyControl, SectionKey};
-use crate::state::content::SaveKey;
-use crate::state::detail::{Loaded, Pane, ReadState};
+use crate::state::content_edit::SaveKey;
+use crate::state::detail_pane::{Loaded, Pane, ReadState};
 use crate::state::field_kind::FieldKind;
 use crate::state::option_list::ListState;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::properties::{Entry, shown_sprint};
 use crate::state::property_edit::{PaneControl, PropertySave, movable};
-use crate::state::sprint_picker::{Choice, PickerContext, SprintPicker};
+use crate::state::sprint_move::{Choice, PickerContext, SprintPicker};
 
 const SPRINT_NAME: &str = "Sprint";
 const DONE_CATEGORY: &str = "done";

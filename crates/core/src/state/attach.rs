@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use jira_api::IssueRow;
 
-use crate::state::filters::contains_needle;
-use crate::state::issues::ISSUE_CAP;
+use crate::state::filter::contains_needle;
+use crate::state::issue_list::ISSUE_CAP;
 use crate::state::navigation::project_of;
 use crate::state::value_filters::key_order;
 

@@ -8,11 +8,11 @@ use super::{AppModel, Cmd, Place};
 use crate::copy;
 use crate::snapshot::{Intent, IssueOption, PaletteMode, RowGroup, RowMark, ViewKind};
 use crate::state::board::BoardResult;
-use crate::state::epics::Children;
-use crate::state::filters::is_epic_type;
+use crate::state::epic_list::Children;
+use crate::state::filter::is_epic_type;
 use crate::state::go_to_issue::{self, Lookup, MAX_ROWS};
 use crate::state::navigation::{Start, project_of};
-use crate::state::projects::ProjectsState;
+use crate::state::project::ProjectsState;
 
 pub(super) const LOOKUP_TOKEN: &str = "lookup";
 

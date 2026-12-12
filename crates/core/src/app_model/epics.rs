@@ -11,14 +11,14 @@ use crate::snapshot::{
     EpicsContent, EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView,
     RemoveView, ToggleView, ViewKind,
 };
-use crate::state::detail::{Loaded, Pane, ReadState};
-use crate::state::epics::{
+use crate::state::detail_pane::{Loaded, Pane, ReadState};
+use crate::state::epic_list::{
     Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery,
     RowProgress, TypeSet,
 };
 use crate::state::groups::{Category, Group, epic_groups, shown_keys};
 use crate::state::highlight;
-use crate::state::issues::{ISSUE_CAP, ShowDone};
+use crate::state::issue_list::{ISSUE_CAP, ShowDone};
 use crate::state::membership::{
     replay_children, replay_progress, section_count, settle_children, settle_progress,
 };

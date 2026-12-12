@@ -26,26 +26,26 @@ use crate::state::board::{
 };
 use crate::state::board_filters::BoardFilters;
 use crate::state::card_move::{BoardMoveRun, CardMove};
-use crate::state::comments::CommentList;
-use crate::state::content::{ContentSave, SaveKey};
+use crate::state::comment::CommentList;
+use crate::state::content_edit::{ContentSave, SaveKey};
 use crate::state::create::CreateDialog;
-use crate::state::detail::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
-use crate::state::epics::{EpicPane, EpicsLoad, EpicsMemory};
-use crate::state::filters::Filters;
+use crate::state::detail_pane::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
+use crate::state::epic_list::{EpicPane, EpicsLoad, EpicsMemory};
+use crate::state::filter::Filters;
 use crate::state::in_flight::InFlight;
-use crate::state::issues::{
+use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
-use crate::state::messages::{Messages as Toasts, Timer, Toast};
+use crate::state::message::{Messages as Toasts, Timer, Toast};
 use crate::state::navigation::Navigation;
 use crate::state::paged_list::PageAnswer;
 use crate::state::palette::{Palette, PendingPick, Recent};
 use crate::state::pause::Pause;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
-use crate::state::projects::ProjectsState;
+use crate::state::project::ProjectsState;
 use crate::state::properties::KeptScreens;
 use crate::state::property_edit::PropertySave;
 use crate::state::selection::Selection;

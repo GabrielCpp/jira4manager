@@ -7,9 +7,9 @@ use crate::copy;
 use crate::snapshot::SectionKey;
 use crate::state::backlog_move::BacklogMove;
 use crate::state::board::{BoardKind, BoardLine, BoardState, ProjectReads, ShownSprint};
-use crate::state::filters::is_standard;
+use crate::state::filter::is_standard;
 use crate::state::groups::Category;
-use crate::state::issues::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, capped_count};
+use crate::state::issue_list::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, capped_count};
 use crate::state::when::{Zone, instant_day_text};
 
 const ACTIVE: &str = "active";

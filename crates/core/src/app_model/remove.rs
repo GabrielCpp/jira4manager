@@ -5,10 +5,10 @@ use super::membership::{Joining, ParentEnd, parent_save, under};
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{ChildFocus, ChildFocusMove};
-use crate::state::detail::PARENT_ID;
-use crate::state::epics::Children;
+use crate::state::detail_pane::PARENT_ID;
+use crate::state::epic_list::Children;
 use crate::state::membership::{ParentMove, read_parent};
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 use crate::state::progress::order_children;
 
 impl AppModel {

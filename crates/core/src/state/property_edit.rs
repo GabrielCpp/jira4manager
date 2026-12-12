@@ -6,7 +6,7 @@ use super::field_value::{self, Held, Pick, flipped, number_json, pick_of};
 use super::in_flight::Confirm;
 use super::option_list::{ListRow, NONE_TOKEN, OptionList};
 use super::properties::{Entry, is_empty, object_text, text_of};
-use super::sprint_picker::SprintPicker;
+use super::sprint_move::SprintPicker;
 use super::when::number_text;
 use crate::copy;
 use crate::snapshot::LineKind;

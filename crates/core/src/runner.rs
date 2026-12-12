@@ -38,13 +38,13 @@ use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardListing, BoardRead, BoardResult, ProjectReads,
     ShownSprint, backlog_column, chosen, visible_columns,
 };
-use crate::state::comments::{CommentGather, CommentList};
-use crate::state::detail::PARENT_ID;
-use crate::state::filters::{
+use crate::state::comment::{CommentGather, CommentList};
+use crate::state::detail_pane::PARENT_ID;
+use crate::state::filter::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
 use crate::state::groups::StatusBook;
-use crate::state::issues::{Appended, IssueList, PageSink};
+use crate::state::issue_list::{Appended, IssueList, PageSink};
 use crate::state::paged_list::PageAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;

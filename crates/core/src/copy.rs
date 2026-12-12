@@ -3,7 +3,7 @@ use std::time::Duration;
 use jira_api::{FieldError, JiraError};
 
 use crate::snapshot::KeyHint;
-use crate::state::detail::PARENT_ID;
+use crate::state::detail_pane::PARENT_ID;
 use crate::state::groups::Category;
 use crate::state::value_filters::{LabelMode, Pill};
 

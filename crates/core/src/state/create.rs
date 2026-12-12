@@ -9,13 +9,13 @@ use serde_json::Value;
 use crate::copy;
 use crate::snapshot::ViewKind;
 use crate::state::board::BoardKind;
-use crate::state::detail::PARENT_ID;
+use crate::state::detail_pane::PARENT_ID;
 use crate::state::field_kind::{
     EPIC_NAME_SCHEMA, FieldKind, LEFT_OUT_FIELD_IDS, RANK_SCHEMA, is_assignee, kind_of,
 };
 use crate::state::field_value::{Entry, Held, Pick, flipped, reconcile, valid_date, valid_number};
-use crate::state::filters::{EPIC_LEVEL, is_standard};
-use crate::state::issues::PRIORITY_ID;
+use crate::state::filter::{EPIC_LEVEL, is_standard};
+use crate::state::issue_list::PRIORITY_ID;
 use crate::state::option_list::{
     Clearing, ListField, ListRow, NONE_TOKEN, OptionList, ReadScope, clearing_label,
 };

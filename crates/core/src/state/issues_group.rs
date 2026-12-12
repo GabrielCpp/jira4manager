@@ -5,7 +5,7 @@ use jira_api::{IssueRow, JiraError, Status};
 use crate::copy;
 use crate::jql::{ListQuery, Picks};
 use crate::state::groups::{Category, GroupKind};
-use crate::state::issues::{IssueList, PriorityOrder, RowPatch};
+use crate::state::issue_list::{IssueList, PriorityOrder, RowPatch};
 use crate::state::paged_list::{Ask, Departure, Header, PageAnswer, PagedList, Phase, Run};
 use crate::state::refused_filter::RefusedLine;
 use crate::state::seen_rows::SeenRows;
@@ -1041,7 +1041,7 @@ impl IssuesGroups {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::issues::RowPatch;
+    use crate::state::issue_list::RowPatch;
     use crate::state::paged_list::{CountState, Header};
     use crate::test_rows::{to_do_rows as rows, token_of};
 

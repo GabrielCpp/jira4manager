@@ -9,7 +9,7 @@ use crate::snapshot::{
 use crate::state::board::{
     BoardCards, BoardKind, BoardLine, BoardResult, ProjectReads, ShownSprint, chosen,
 };
-use crate::state::issues::IssueList;
+use crate::state::issue_list::IssueList;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

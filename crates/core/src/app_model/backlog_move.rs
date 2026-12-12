@@ -10,10 +10,10 @@ use crate::snapshot::{BoardTab, MenuSubject, MoveItemView, MoveMenuView, Section
 use crate::state::backlog::{Destination, MoveMenu, MoveSubject, Section, row_destinations};
 use crate::state::backlog_move::{BacklogMove, MoveRun};
 use crate::state::board::Placed;
-use crate::state::content::SaveKey;
+use crate::state::content_edit::SaveKey;
 use crate::state::field_kind::FieldKind;
 use crate::state::in_flight::InFlight;
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 
 pub(super) fn moves_of<'a>(
     moves: &'a InFlight<BacklogMove>,

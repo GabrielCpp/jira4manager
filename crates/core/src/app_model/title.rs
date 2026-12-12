@@ -6,10 +6,10 @@ use super::navigate::LineShown;
 use super::{AppModel, Cmd, Place};
 use crate::copy::{self, Messages};
 use crate::snapshot::{Intent, TitleControl};
-use crate::state::detail::{Pane, ReadState};
+use crate::state::detail_pane::{Pane, ReadState};
 use crate::state::in_flight::Sent;
-use crate::state::issues::{RowPatch, RowValue, write_parent};
-use crate::state::messages::Toast;
+use crate::state::issue_list::{RowPatch, RowValue, write_parent};
+use crate::state::message::Toast;
 use crate::state::title_save::{Enter, Kept, TitleEdit, TitleSave, judge};
 
 const SUMMARY_ID: &str = "summary";

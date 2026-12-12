@@ -15,8 +15,8 @@ use crate::snapshot::{
     ListFooter, ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode,
     PaletteView, ProjectsView, RowGroup, RowMark, Trailing, ViewKind,
 };
-use crate::state::detail::{Pane, ReadState};
-use crate::state::filters::is_standard;
+use crate::state::detail_pane::{Pane, ReadState};
+use crate::state::filter::is_standard;
 use crate::state::palette::{Palette, PendingPick};
 use crate::state::properties::Lead;
 use crate::state::{fuzzy, highlight};

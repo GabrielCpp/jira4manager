@@ -12,9 +12,9 @@ use crate::snapshot::{
     ClearView, EpicChip, FilterBarView, GroupHead, GroupView, Indicator, IssuesState as Shown,
     IssuesView, ListId, MoveControl, RowView, ToggleView, ToolbarView, ViewKind,
 };
-use crate::state::filters::type_chips;
+use crate::state::filter::type_chips;
 use crate::state::groups::{Group, GroupKind, StatusBook, shown_keys};
-use crate::state::issues::{IssuesLoad, IssuesState, Listing, ProjectMemory, ShowDone};
+use crate::state::issue_list::{IssuesLoad, IssuesState, Listing, ProjectMemory, ShowDone};
 use crate::state::issues_group::{IssuesGroup, OwedBy};
 use crate::state::navigation::Start;
 use crate::state::paged_list::{Header, Phase};

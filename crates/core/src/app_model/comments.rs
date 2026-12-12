@@ -3,8 +3,8 @@ use jira_api::JiraError;
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{CommentRowView, CommentsView, Intent};
-use crate::state::comments::{CommentList, Comments, CommentsState};
-use crate::state::detail::Pane;
+use crate::state::comment::{CommentList, Comments, CommentsState};
+use crate::state::detail_pane::Pane;
 
 impl AppModel {
     pub(super) fn start_comments(&mut self) -> Vec<Cmd> {

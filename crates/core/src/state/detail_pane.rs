@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{EditField, IssueDetail, ParentRef, Status, parse_jira_time};
 use serde_json::Value;
 
-use super::comments::Comments;
-use super::content::{Content, ContentEditor, EndedContent};
-use super::issues::read_as;
+use super::comment::Comments;
+use super::content_edit::{Content, ContentEditor, EndedContent};
+use super::issue_list::read_as;
 use super::left_saves::LeftFailure;
 use super::picker::PickerState;
 use super::properties::{Entry, Lead, Screen, Split};

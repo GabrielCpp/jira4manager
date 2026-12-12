@@ -1,5 +1,5 @@
 use super::in_flight::Confirm;
-use super::issues::RowPatch;
+use super::issue_list::RowPatch;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleSave {

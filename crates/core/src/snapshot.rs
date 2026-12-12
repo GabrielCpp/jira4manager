@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::state::field_kind::FieldKind;
 use adf::DescriptionView;
 
-pub use crate::state::content::{OpenedBy, Tab};
+pub use crate::state::content_edit::{OpenedBy, Tab};
 pub use crate::state::properties::{Lead, Reading};
 
 pub use crate::state::groups::{Category, GroupKind};

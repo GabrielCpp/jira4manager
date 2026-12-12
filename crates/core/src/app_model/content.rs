@@ -6,13 +6,13 @@ use super::navigate::LineShown;
 use super::{AppModel, Cmd};
 use crate::copy::{self, Messages, OtherFields};
 use crate::snapshot::{ContentControl, ContentView, EditorView};
-use crate::state::content::{
+use crate::state::content_edit::{
     Content, ContentEditor, ContentSave, EditorMessage, EndedContent, OpenedBy, Save, SaveKey, Tab,
     judge_content,
 };
-use crate::state::detail::{DESCRIPTION_ID, Pane, ReadState};
+use crate::state::detail_pane::{DESCRIPTION_ID, Pane, ReadState};
 use crate::state::in_flight::{InFlight, Sent};
-use crate::state::issues::RowPatch;
+use crate::state::issue_list::RowPatch;
 use crate::state::properties::Entry;
 
 pub(super) fn counted<'a>(

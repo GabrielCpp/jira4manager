@@ -17,7 +17,7 @@ use crate::snapshot::{
     PropertiesView, PropertyControl, PropertyRow, Reading, RowView, Screen, TitleControl,
     ValueStyle,
 };
-use crate::state::content::SaveKey;
+use crate::state::content_edit::SaveKey;
 use crate::state::field_value::Pick;
 use crate::state::groups::GroupKind;
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, people_picks};

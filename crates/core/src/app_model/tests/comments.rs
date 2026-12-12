@@ -4,7 +4,7 @@ use super::{main, pane, screen_holding, send, settled};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{CommentsView, Intent, PaneBody, Screen};
-use crate::state::comments::{CommentList, CommentsState};
+use crate::state::comment::{CommentList, CommentsState};
 
 const NOW: i64 = 1_800_000_000;
 

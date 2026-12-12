@@ -8,11 +8,11 @@ use super::{AppModel, Candidates, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{Intent, IssueOption, ListFooter, ListRowView, ListView, RowGroup};
 use crate::state::attach::{AttachPicker, Candidate, CandidateRead, may_attach, offered};
-use crate::state::detail::PARENT_ID;
-use crate::state::epics::EpicPane;
+use crate::state::detail_pane::PARENT_ID;
+use crate::state::epic_list::EpicPane;
 use crate::state::highlight;
 use crate::state::membership::ParentMove;
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 use crate::state::option_list::ListState;
 
 const LOOSE: RowGroup = RowGroup {

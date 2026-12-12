@@ -4,7 +4,7 @@ use super::{AppModel, Cmd, STATUS_ID};
 use crate::copy;
 use crate::state::board::{BoardKind, BoardResult};
 use crate::state::card_move::{CardMove, MoveEnd, Phase};
-use crate::state::messages::Toast;
+use crate::state::message::Toast;
 use crate::state::picker::{first_reachable, options};
 
 impl AppModel {

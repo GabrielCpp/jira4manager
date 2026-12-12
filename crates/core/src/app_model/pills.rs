@@ -8,9 +8,9 @@ use super::issues::scoped_rows;
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
-use crate::state::filters::{Filters, contains_needle, needle_of};
+use crate::state::filter::{Filters, contains_needle, needle_of};
 use crate::state::highlight;
-use crate::state::issues::ProjectMemory;
+use crate::state::issue_list::ProjectMemory;
 use crate::state::issues_group::IssuesGroup;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 

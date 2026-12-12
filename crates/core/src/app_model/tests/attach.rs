@@ -11,7 +11,7 @@ use super::{send, server_error};
 use crate::app_model::{AppModel, Candidates, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{ChildrenView, Intent, ListView, MessageKind, ProgressView, Screen};
-use crate::state::issues::ISSUE_CAP;
+use crate::state::issue_list::ISSUE_CAP;
 use crate::test_rows::status;
 
 const LOOSE: &str = "A-12";

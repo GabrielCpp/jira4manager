@@ -10,7 +10,7 @@ use crate::snapshot::{
     CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, NewEpic, Opens, ProgressView,
     Screen, ViewKind,
 };
-use crate::state::issues::{ISSUE_CAP, IssueList};
+use crate::state::issue_list::{ISSUE_CAP, IssueList};
 use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
