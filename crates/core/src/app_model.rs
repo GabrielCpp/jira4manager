@@ -1844,7 +1844,7 @@ impl AppModel {
     }
 
     fn epics_view_takes(&self, intent: &Intent) -> bool {
-        self.view == ViewKind::Epics && epics::takes(intent)
+        self.view == ViewKind::Epics && epic_list::takes(intent)
     }
 
     fn edit_intent(&mut self, intent: Intent) -> Vec<Cmd> {
@@ -2633,13 +2633,13 @@ mod board;
 mod board_filters;
 mod board_move;
 mod card_move;
-mod comments;
-mod content;
+mod comment;
+mod content_edit;
 mod create;
 mod create_fields;
-mod epics;
+mod epic_list;
 mod go_to_issue;
-mod issues;
+mod issue_list;
 mod issues_groups;
 mod membership;
 mod navigate;

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use jira_api::{IssueRow, JiraError};
 
 use super::board_filters::{LoadedTab, is_epic_parent, matching};
-use super::issues::assignee_of;
+use super::issue_list::assignee_of;
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{

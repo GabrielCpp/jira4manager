@@ -1,4 +1,4 @@
-use super::{AppModel, content};
+use super::{AppModel, content_edit};
 use crate::copy;
 use crate::snapshot::{EmptyLine, PropertiesView, PropertyControl, PropertyRow, ValueStyle};
 use crate::state::content_edit::ContentSave;
@@ -16,7 +16,7 @@ impl AppModel {
         let ReadState::Done(loaded) = &pane.read else {
             return false;
         };
-        let counted = content::counted(&self.content_saves, &pane.key, empty_while_saving);
+        let counted = content_edit::counted(&self.content_saves, &pane.key, empty_while_saving);
         loaded.split(self.now, &self.zone, counted).empty_count > 0
     }
 
@@ -37,7 +37,7 @@ impl AppModel {
             rows.push(self.property_row(pane, loaded, Some(*lead), entry));
         }
         let counted =
-            content::counted(&self.content_saves, &pane.key, ContentSave::counts_as_empty);
+            content_edit::counted(&self.content_saves, &pane.key, ContentSave::counts_as_empty);
         let split = loaded.split(self.now, &self.zone, counted);
         let count = split.empty_count;
         let empty = split

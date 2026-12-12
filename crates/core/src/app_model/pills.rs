@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, ParentRef};
 
 use super::board_filters::FilterScope;
-use super::issues::scoped_rows;
+use super::issue_list::scoped_rows;
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};

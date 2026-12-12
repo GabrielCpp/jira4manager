@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use jira_api::{IssueRow, JiraError, format_jira_time};
 
-use super::issues::assignee_of;
+use super::issue_list::assignee_of;
 use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, Place, timer};
 use crate::copy;
 use crate::snapshot::{
