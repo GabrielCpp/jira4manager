@@ -1812,6 +1812,13 @@ pub fn assert_named(ui: &mut Ui<'_>) {
     }
 }
 
+pub fn open_with_failing_browser(ui: &mut Ui<'_>) {
+    ui.rig.opener.refuse(true);
+    ui.tab_to("pane-open-in-browser");
+    ui.activate("space");
+    ui.settle();
+}
+
 pub fn assert_toast_clears_at_four_seconds(ui: &mut Ui<'_>, pane: &str) {
     assert_toast_clears_after(ui, Duration::from_secs(4), pane);
 }
