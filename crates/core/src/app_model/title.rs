@@ -92,7 +92,6 @@ impl AppModel {
         if self.title_saves.contains(key) {
             return Vec::new();
         }
-        let listed = self.row_matches(key);
         let Some(pane) = self.pane_on(key) else {
             return Vec::new();
         };
@@ -121,7 +120,6 @@ impl AppModel {
                 confirmed_at: None,
             },
         );
-        self.pin_listed(key, listed);
         self.restart_save(key, SUMMARY_ID);
         vec![Cmd::SaveTitle {
             epoch: self.epoch,
@@ -139,7 +137,6 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        let listed = self.row_matches(key);
         let (save, error) = match self.title_saves.sent(key, result, self.now) {
             Sent::Confirmed => {
                 return vec![Cmd::ReadTitle {
@@ -150,7 +147,6 @@ impl AppModel {
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
-        self.pin_listed(key, listed);
         let prior = RowPatch {
             summary: Some(save.prior.clone()),
             ..RowPatch::default()
@@ -189,7 +185,6 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        let listed = self.row_matches(key);
         let Some(save) = self.title_saves.end(key) else {
             return Vec::new();
         };
@@ -203,7 +198,6 @@ impl AppModel {
             ..RowPatch::default()
         };
         self.keep(key, patch);
-        self.pin_listed(key, listed);
         if let Some(pane) = self.pane_on(key) {
             pane.title = Some(title);
             pane.retitle.kept = true;

@@ -7,7 +7,7 @@ use jira_api::local_jira::FakeJira;
 use jira_api::scenario::{self, NavigationKeys};
 use jira_api::world::MANAGER_ID;
 use support::epics::focus_is;
-use support::{ROW_LINE, Ui, assert_identities_kept, none, open_pill, some};
+use support::{ROW_LINE, Ui, assert_identities_kept, none, some};
 
 mod support;
 
@@ -380,43 +380,16 @@ fn a_long_summary_ends_in_an_ellipsis_on_one_line_beside_the_pane(cx: &mut TestA
 }
 
 #[gpui::test]
-fn at_720_the_filter_bar_wraps_and_clips_no_pill(cx: &mut TestAppContext) {
+fn at_720_the_filter_bar_holds_the_type_button_and_the_switch(cx: &mut TestAppContext) {
     let (fake, _) = world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(720., 800.);
-    let one_line = ui.bounds("issues-filters").size.height;
 
-    for slug in ["epic", "label", "assignee", "priority", "status"] {
-        open_pill(&mut ui, slug);
-        let prefix = format!("issues-pill-{slug}-value-");
-        let values: Vec<String> = ui
-            .within("issues-filters")
-            .into_iter()
-            .filter(|node| node.id.starts_with(&prefix) && node.label.contains(", "))
-            .map(|node| node.id)
-            .take(3)
-            .collect();
-        for value in values {
-            ui.click(&value);
-        }
-        ui.press("escape");
-    }
+    ui.tick_every_type();
 
-    let bar = ui.bounds("issues-filters");
-    assert!(bar.size.height > one_line, "{bar:?} did not wrap");
-    let pills: Vec<String> = ui
-        .nodes()
-        .into_iter()
-        .map(|node| node.id)
-        .filter(|id| id.starts_with("issues-pill-") && !id.contains("-value-"))
-        .collect();
-    some(&pills);
-    for id in pills.iter().chain(["issues-filter-text".to_owned()].iter()) {
-        if ui.shown(id) {
-            ui.assert_inside(id, "issues-filters");
-            assert!(ui.bounds(id).right() <= px(720.), "{id}");
-            assert!(ui.bounds(id).size.width <= px(260. + 40.), "{id}");
-        }
+    for id in ["issues-type", "issues-type-clear", "issues-show-done"] {
+        ui.assert_inside(id, "issues-filters");
+        assert!(ui.bounds(id).right() <= px(720.), "{id}");
     }
 }
 
@@ -575,27 +548,7 @@ fn the_keys_leave_a_covered_list_alone(cx: &mut TestAppContext) {
 
         assert_eq!(ui.selected_rows(), selected, "{key}");
         assert_eq!(ui.pane_key(), open, "{key}");
-        assert_ne!(
-            ui.focused_id().as_deref(),
-            Some("issues-filter-text"),
-            "{key}"
-        );
-    }
-}
-
-fn tick_every_pill(ui: &mut Ui<'_>) {
-    for slug in ["epic", "label", "assignee", "priority", "status"] {
-        open_pill(ui, slug);
-        let prefix = format!("issues-pill-{slug}-value-");
-        let first = ui
-            .within("issues-filters")
-            .into_iter()
-            .find(|node| node.id.starts_with(&prefix) && node.label.contains(", "))
-            .map(|node| node.id);
-        if let Some(first) = first {
-            ui.click(&first);
-        }
-        ui.press("escape");
+        assert_ne!(ui.focused_id().as_deref(), Some("issues-type"), "{key}");
     }
 }
 
@@ -624,7 +577,7 @@ fn every_state_at_720_or_narrower_keeps_its_controls_inside_the_window(cx: &mut 
         };
         ui.resize(width, height);
         match state {
-            "issues-720" | "issues-640x480" => tick_every_pill(&mut ui),
+            "issues-720" | "issues-640x480" => ui.tick_every_type(),
             "issue-pane-720" => ui.open_issue(&keys.case.children[0]),
             "sidebar-shown-720" => ui.click("sidebar-menu"),
             "create-dialog-720" => ui.press("c"),

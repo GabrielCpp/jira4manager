@@ -14,7 +14,7 @@ use crate::snapshot::{
     ProjectsView, Screen, ToolbarView,
 };
 use crate::snapshot::{ListId, ViewKind};
-use crate::state::groups::{Category, GroupKind};
+use crate::state::groups::{Category, ListKind};
 use crate::test_rows::{row_with, status};
 
 fn head_count(head: &crate::snapshot::GroupHead) -> usize {
@@ -32,16 +32,13 @@ mod create_defaults;
 mod create_epic;
 mod create_errors;
 mod create_picks;
-mod create_preselect;
 mod create_screen;
 mod create_values;
 mod epic_edit;
-mod filters;
 mod go_to_issue;
-mod issues_groups;
+mod issue_lists;
 mod kanban_backlog;
 mod members;
-mod pills;
 mod properties;
 mod property_edit;
 mod remove;
@@ -137,7 +134,7 @@ fn issues_opened(model: &mut AppModel, project: &str, generation: u64) -> Vec<Cm
 pub(super) fn done_page(cmds: &[Cmd]) -> Option<(&ListQuery, Option<&str>)> {
     cmds.iter().find_map(|cmd| match cmd {
         Cmd::ListPage {
-            list: ListId::Issues(GroupKind::Done),
+            list: ListId::Issues(ListKind::Done),
             query,
             token,
             ..
@@ -176,15 +173,9 @@ fn jira_category(model: &AppModel, project: &str, row: &IssueRow) -> Category {
 }
 
 fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow) -> bool {
-    let in_kind = jira_category(model, project, row) == query.kind.category();
-    let scoped = model
-        .memories
-        .get(project)
-        .and_then(|memory| memory.groups.get(query.kind))
-        .is_some_and(|group| group.scope == query.type_ids);
+    let in_kind = ListKind::of(jira_category(model, project, row)) == query.kind;
     let type_id = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
-    let typed = scoped
-        || query.type_ids.is_empty()
+    let typed = model.filters.type_ids.is_empty()
         || type_id.is_none_or(|id| query.type_ids.iter().any(|taken| taken == id));
     let summary = row.fields.summary.to_lowercase();
     let worded = query.text.as_ref().is_none_or(|text| {
@@ -225,7 +216,6 @@ fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<C
             asked,
             token,
             result: Ok((found, None)),
-            tries_spent: false,
         });
         rest.extend(echo_groups(model, more, rows));
     }
@@ -243,7 +233,7 @@ fn answer(model: &mut AppModel, project: &str, generation: u64, page: IssuesPage
 fn land_page(
     model: &mut AppModel,
     cmds: &[Cmd],
-    kind: GroupKind,
+    kind: ListKind,
     result: Result<(Vec<IssueRow>, Option<String>), JiraError>,
 ) -> Vec<Cmd> {
     let Some(Cmd::ListPage {
@@ -268,11 +258,10 @@ fn land_page(
         asked: *asked,
         token: token.clone(),
         result,
-        tries_spent: false,
     })
 }
 
-fn group_page_failed(model: &mut AppModel, cmds: &[Cmd], kind: GroupKind, code: u16) -> Vec<Cmd> {
+fn group_page_failed(model: &mut AppModel, cmds: &[Cmd], kind: ListKind, code: u16) -> Vec<Cmd> {
     land_page(model, cmds, kind, Err(JiraError::status(code, Vec::new())))
 }
 
@@ -284,12 +273,12 @@ fn answered_cut(
     next: &str,
 ) -> Vec<Cmd> {
     let cmds = issues_opened(model, project, generation);
-    let is_progress = |cmd: &Cmd| matches!(cmd, Cmd::ListPage { list, .. } if *list == ListId::Issues(GroupKind::InProgress));
+    let is_progress = |cmd: &Cmd| matches!(cmd, Cmd::ListPage { list, .. } if *list == ListId::Issues(ListKind::Open));
     let (progress, others): (Vec<Cmd>, Vec<Cmd>) = cmds.into_iter().partition(is_progress);
     let mut pending = land_page(
         model,
         &progress,
-        GroupKind::InProgress,
+        ListKind::Open,
         Ok((page.rows, Some(next.to_owned()))),
     );
     pending.extend(echo_groups(model, others, &[]));
@@ -297,7 +286,7 @@ fn answered_cut(
 }
 
 fn later_page(model: &mut AppModel, pending: &[Cmd], page: IssuesPage) -> Vec<Cmd> {
-    land_page(model, pending, GroupKind::InProgress, Ok((page.rows, None)))
+    land_page(model, pending, ListKind::Open, Ok((page.rows, None)))
 }
 
 fn project(key: &str, name: &str) -> Project {
@@ -391,6 +380,13 @@ fn toolbar(model: &AppModel) -> ToolbarView {
 fn groups(model: &AppModel) -> Vec<GroupView> {
     match shown(model).1 {
         Shown::Groups { groups, .. } => groups,
+        other => panic!("expected groups, got {other:?}"),
+    }
+}
+
+fn ends(model: &AppModel) -> Vec<crate::snapshot::ListEndView> {
+    match shown(model).1 {
+        Shown::Groups { ends, .. } => ends,
         other => panic!("expected groups, got {other:?}"),
     }
 }
@@ -749,12 +745,12 @@ fn a_401_on_the_reads_or_on_a_groups_page_ends_the_session() {
         generation: 1,
         result: Ok(opened()),
     });
-    group_page_failed(&mut group, &cmds, GroupKind::InProgress, 401);
+    group_page_failed(&mut group, &cmds, ListKind::Open, 401);
     assert!(matches!(group.snapshot().screen, Screen::SignIn(_)));
 
     let mut done = settled(&["A-1"]);
     let cmds = toggle(&mut done);
-    group_page_failed(&mut done, &cmds, GroupKind::Done, 401);
+    group_page_failed(&mut done, &cmds, ListKind::Done, 401);
     assert!(matches!(done.snapshot().screen, Screen::SignIn(_)));
 }
 
@@ -774,7 +770,7 @@ fn rows_land_in_the_in_progress_and_to_do_groups_and_done_waits_for_show_done() 
         },
     );
 
-    assert_eq!(group_names(&model), ["In progress", "To do"]);
+    assert_eq!(group_names(&model), ["In Progress", "To Do"]);
     assert_eq!(keys(&model), ["A-2", "A-3"]);
     assert!(
         groups(&model)
@@ -800,13 +796,13 @@ fn turning_show_done_on_starts_the_done_group_and_shows_it_when_its_page_lands()
 
     assert!(toolbar(&model).show_done.on);
     assert!(!toolbar(&model).show_done.pending);
-    assert_eq!(group_names(&model), ["In progress", "To do", "Done"]);
+    assert_eq!(group_names(&model), ["In Progress", "Done"]);
     assert_eq!(keys(&model), ["A-1", "A-9"]);
     assert_eq!(toolbar(&model).count, Some(copy::issue_count(2)));
 }
 
 #[test]
-fn turning_show_done_off_drops_the_done_group_and_on_again_reads_it_afresh() {
+fn turning_show_done_off_hides_the_done_group_and_on_again_shows_the_kept_rows_without_a_read() {
     let mut model = settled(&["A-1"]);
     toggle_done(&mut model, done_rows(&["A-9"]));
 
@@ -814,17 +810,16 @@ fn turning_show_done_off_drops_the_done_group_and_on_again_reads_it_afresh() {
     assert!(matches!(
         off.as_slice(),
         [Cmd::StopList {
-            list: ListId::Issues(GroupKind::Done),
-            counts: true,
+            list: ListId::Issues(ListKind::Done),
         }]
     ));
     assert_eq!(keys(&model), ["A-1"]);
     assert!(!toolbar(&model).show_done.on);
 
     let on = toggle(&mut model);
-    assert!(toolbar(&model).show_done.pending);
-    echo_groups(&mut model, on, &done_rows(&["A-9", "A-10"]).rows);
-    assert_eq!(keys(&model), ["A-1", "A-9", "A-10"]);
+    assert!(on.is_empty());
+    assert!(!toolbar(&model).show_done.pending);
+    assert_eq!(keys(&model), ["A-1", "A-9"]);
 }
 
 #[test]
@@ -846,25 +841,24 @@ fn a_failed_done_page_shows_in_the_done_group_and_trying_again_reads_it_again() 
     let mut model = settled(&["A-1"]);
     let cmds = toggle(&mut model);
 
-    group_page_failed(&mut model, &cmds, GroupKind::Done, 503);
+    group_page_failed(&mut model, &cmds, ListKind::Done, 503);
 
-    let done = groups(&model).into_iter().last().unwrap();
-    assert_eq!(done.list, ListId::Issues(GroupKind::Done));
+    let done = ends(&model).into_iter().last().unwrap();
+    assert_eq!(done.list, ListId::Issues(ListKind::Done));
     assert!(matches!(
-        done.foot,
-        Some(crate::snapshot::GroupFoot::Failed { ref retry_name, .. })
-            if retry_name == "Try again, Done issues"
+        done.end,
+        crate::snapshot::ListEnd::Unreadable { ref name, .. } if name == copy::TRY_AGAIN
     ));
     assert!(toolbar(&model).show_done.on);
     assert_eq!(keys(&model), ["A-1"]);
 
     let again = model.update(Msg::Intent(Intent::RetryList {
-        list: ListId::Issues(GroupKind::Done),
+        list: ListId::Issues(ListKind::Done),
     }));
     assert!(again.iter().any(|cmd| matches!(
         cmd,
         Cmd::ListPage {
-            list: ListId::Issues(GroupKind::Done),
+            list: ListId::Issues(ListKind::Done),
             token: None,
             ..
         }
@@ -1042,12 +1036,11 @@ fn answers_of_an_earlier_epoch_change_nothing_and_ask_for_nothing() {
         Msg::ListPage {
             epoch: old,
             project: "A".to_string(),
-            list: ListId::Issues(GroupKind::ToDo),
+            list: ListId::Issues(ListKind::Open),
             generation: 1,
             asked: 1,
             token: None,
             result: Ok((page(&["A-8"]).rows, None)),
-            tries_spent: false,
         },
         Msg::TransitionRan {
             epoch: old,
@@ -1141,12 +1134,11 @@ fn only_commands_that_reach_jira_report_it() {
         Cmd::ListPage {
             epoch: 1,
             project: "A".to_string(),
-            list: ListId::Issues(GroupKind::ToDo),
+            list: ListId::Issues(ListKind::Open),
             generation: 1,
             asked: 1,
-            query: ListQuery::of(GroupKind::ToDo, "A", &[], None, ""),
+            query: ListQuery::of(ListKind::Open, "A", &[], &[], ""),
             token: None,
-            reports_throttle: false,
         },
         Cmd::ReadIssue {
             epoch: 1,
@@ -1756,24 +1748,6 @@ fn a_browser_failure_shows_a_dismissable_toast_for_four_seconds_and_a_newer_one_
 
 fn send(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
     model.update(Msg::Intent(intent))
-}
-
-pub(super) fn pause_timer(cmds: &[Cmd]) -> Option<u64> {
-    cmds.iter().find_map(|cmd| match cmd {
-        Cmd::StartTimer {
-            generation,
-            duration,
-        } if *duration == crate::PAUSE => Some(*generation),
-        _ => None,
-    })
-}
-
-pub(super) fn edit(model: &mut AppModel, intent: Intent) -> Vec<Cmd> {
-    let mut cmds = send(model, intent);
-    if let Some(generation) = pause_timer(&cmds) {
-        cmds.extend(model.update(Msg::Timer { generation }));
-    }
-    cmds
 }
 
 fn select_issue(model: &mut AppModel, key: &str) -> u64 {

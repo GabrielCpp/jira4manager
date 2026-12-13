@@ -3,8 +3,6 @@ use std::collections::{HashMap, HashSet};
 
 use jira_api::{IssueRow, Status, TypeStatuses};
 
-use crate::copy;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     InProgress,
@@ -46,63 +44,35 @@ impl Category {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum GroupKind {
-    InProgress,
-    ToDo,
+pub enum ListKind {
+    Open,
     Done,
 }
 
-impl GroupKind {
-    pub const ALL: [Self; 3] = [Self::InProgress, Self::ToDo, Self::Done];
+impl ListKind {
+    pub const ALL: [Self; 2] = [Self::Open, Self::Done];
 
     #[must_use]
-    pub fn category(self) -> Category {
-        match self {
-            Self::InProgress => Category::InProgress,
-            Self::ToDo => Category::ToDo,
-            Self::Done => Category::Done,
-        }
-    }
-
-    #[must_use]
-    pub fn of(category: Category) -> Option<Self> {
+    pub fn of(category: Category) -> Self {
         match category {
-            Category::InProgress => Some(Self::InProgress),
-            Category::ToDo => Some(Self::ToDo),
-            Category::Done => Some(Self::Done),
-            Category::Unknown => None,
-        }
-    }
-
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::InProgress => copy::IN_PROGRESS_GROUP,
-            Self::ToDo => copy::TODO_GROUP,
-            Self::Done => copy::DONE_GROUP,
+            Category::Done => Self::Done,
+            Category::InProgress | Category::ToDo | Category::Unknown => Self::Open,
         }
     }
 
     #[must_use]
     pub fn slug(self) -> &'static str {
         match self {
-            Self::InProgress => "progress",
-            Self::ToDo => "todo",
+            Self::Open => "open",
             Self::Done => "done",
         }
     }
 
     #[must_use]
-    pub fn id(self) -> String {
-        group_id(self.category(), self.name())
-    }
-
-    #[must_use]
     pub fn index(self) -> usize {
         match self {
-            Self::InProgress => 0,
-            Self::ToDo => 1,
-            Self::Done => 2,
+            Self::Open => 0,
+            Self::Done => 1,
         }
     }
 }
@@ -205,6 +175,28 @@ pub(crate) fn open_then_done<'a>(
     open.into_iter()
         .map(|row| (row, false))
         .chain(done.into_iter().map(|row| (row, true)))
+}
+
+#[must_use]
+pub fn issue_groups<'a>(
+    open: impl IntoIterator<Item = &'a IssueRow>,
+    done: impl IntoIterator<Item = &'a IssueRow>,
+    category_of: impl Fn(&IssueRow) -> Category,
+    unranked: impl Fn(&str) -> bool,
+) -> Vec<Group<'a>> {
+    let rows = open_then_done(open, done).map(|(row, from_done)| {
+        let category = if from_done {
+            Category::Done
+        } else {
+            category_of(row)
+        };
+        (row, category)
+    });
+    let mut groups = group_rows(rows);
+    for group in &mut groups {
+        group.rows.sort_by_key(|row| unranked(&row.key));
+    }
+    groups
 }
 
 fn group_rows<'a>(rows: impl IntoIterator<Item = (&'a IssueRow, Category)>) -> Vec<Group<'a>> {
@@ -339,26 +331,52 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_names_its_category_slug_and_header_id_in_screen_order() {
-        let read: Vec<_> = GroupKind::ALL
-            .iter()
-            .map(|kind| (kind.category(), kind.slug(), kind.id(), kind.index()))
-            .collect();
+    fn a_category_belongs_to_the_open_list_unless_it_is_done() {
+        assert_eq!(ListKind::of(Category::InProgress), ListKind::Open);
+        assert_eq!(ListKind::of(Category::ToDo), ListKind::Open);
+        assert_eq!(ListKind::of(Category::Unknown), ListKind::Open);
+        assert_eq!(ListKind::of(Category::Done), ListKind::Done);
         assert_eq!(
-            read,
-            [
-                (
-                    Category::InProgress,
-                    "progress",
-                    "group-in-progress-in-progress".to_string(),
-                    0
-                ),
-                (Category::ToDo, "todo", "group-to-do-to-do".to_string(), 1),
-                (Category::Done, "done", "group-done-done".to_string(), 2),
-            ]
+            ListKind::ALL.map(|kind| (kind.slug(), kind.index())),
+            [("open", 0), ("done", 1)]
         );
-        assert_eq!(GroupKind::of(Category::Unknown), None);
-        assert_eq!(GroupKind::of(Category::Done), Some(GroupKind::Done));
+    }
+
+    #[test]
+    fn issue_groups_run_in_progress_to_do_unknown_done_by_status_name_and_sink_unranked_rows() {
+        let book = StatusBook::new(&[flow(
+            "1",
+            vec![
+                listed("To Do", Some("new")),
+                listed("In Review", Some("indeterminate")),
+                listed("In Progress", Some("indeterminate")),
+                listed("Parked", None),
+                listed("Closed", Some("done")),
+            ],
+        )]);
+        let open = [
+            row_with("A-1", "one", "To Do"),
+            row_with("A-2", "two", "In Review"),
+            row_with("A-3", "three", "To Do"),
+            row_with("A-4", "four", "In Progress"),
+            row_with("A-5", "five", "Parked"),
+        ];
+        let done = [row_with("A-6", "six", "Closed")];
+
+        let groups = issue_groups(
+            &open,
+            &done,
+            |row| book.category_of_status("1", &row.fields.status),
+            |key| key == "A-1",
+        );
+
+        assert_eq!(
+            names(&groups),
+            ["In Progress", "In Review", "To Do", "Parked", "Closed"]
+        );
+        let to_do: Vec<&str> = groups[2].rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(to_do, ["A-3", "A-1"]);
+        assert_eq!(groups[4].category, Category::Done);
     }
 
     #[test]

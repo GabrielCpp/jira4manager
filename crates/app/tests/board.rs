@@ -1139,10 +1139,6 @@ fn the_window_answers_while_the_board_loads(cx: &mut TestAppContext) {
     assert_eq!(ui.label("header-view"), strings::ISSUES);
     assert_eq!(ui.rows(), ["CASE1-1"]);
 
-    ui.filter_typing("portal");
-    assert_eq!(ui.filter_value(), "portal");
-    assert_eq!(ui.filter_text_in_snapshot(), "portal");
-
     ui.click("project-CASE1-board");
     assert_loading(&mut ui);
 

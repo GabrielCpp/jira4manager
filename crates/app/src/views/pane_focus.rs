@@ -8,6 +8,7 @@ use crate::views::create::{TYPE_PREFIX, type_choice_id};
 use crate::views::create_fields::focus_id;
 use crate::views::header::MENU_ID;
 use crate::views::layout::Band;
+use crate::views::list_end;
 use crate::views::windowed;
 
 pub const FOCUS_TRIES: u8 = 3;
@@ -78,7 +79,8 @@ pub fn keep_focus<T: 'static>(
             window.focus(&homes.epic, cx);
         }
     } else if let Some(held) = held
-        && !(main.view == ViewKind::Board && a11y::focus(held, window, cx))
+        && !((main.view == ViewKind::Board || list_end::is_end_button(held))
+            && a11y::focus(held, window, cx))
     {
         window.focus(&homes.list, cx);
     }

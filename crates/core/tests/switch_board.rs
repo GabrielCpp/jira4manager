@@ -6,7 +6,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use j4m_core::snapshot::{BoardContent, BoardIntent, Indicator, Pill, Screen, ViewKind};
+use j4m_core::snapshot::{BoardContent, BoardIntent, Indicator, Screen, ViewKind};
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, board_content as content, board_failure as failure,
     board_line as line, board_loaded as loaded, board_named, board_open, board_ready,
@@ -21,10 +21,7 @@ use jira_api::scenario::{
     squad_world,
 };
 use session_support::{config_builder, saved_config};
-use support::{
-    captured_log, choose_type, count, message_text, pick_value, rate_limited, row_keys,
-    select_project, toolbar_view,
-};
+use support::{captured_log, count, message_text, rate_limited, select_project};
 
 const SCRUM: &str = "MULTI scrum";
 const FLOW: &str = "MULTI flow";
@@ -498,25 +495,6 @@ fn a_one_board_project_sends_the_reads_it_sent_before() {
         assert_eq!(sent_details(&fake, Call::Boards), ["startAt=0"]);
         assert_eq!(picker_of(&harness.snapshot()), None);
     }
-}
-
-#[test]
-fn a_switch_leaves_the_issues_filters_and_rows_alone() {
-    let (fake, _) = squad_world();
-    let harness = board_ready(&fake, "MULTI");
-    choose_type(&harness, "Task");
-    pick_value(&harness, Pill::Status, "In Progress");
-    harness.send(Intent::TogglePill { pill: Pill::Status });
-    let before = (toolbar_view(&harness), row_keys(&harness));
-
-    show_board(&harness);
-    loaded(&harness);
-    pick_and_load(&harness, FLOW);
-    harness.send(Intent::ShowView {
-        view: ViewKind::Issues,
-    });
-
-    assert_eq!((toolbar_view(&harness), row_keys(&harness)), before);
 }
 
 #[test]

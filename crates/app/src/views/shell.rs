@@ -6,18 +6,18 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListState, ParentElement as _, Render, Role, Styled as _, Subscription,
-    WeakEntity, Window, canvas, deferred, div, px,
+    IntoElement, ListOffset, ListState, ParentElement as _, Render, Role, Styled as _,
+    Subscription, WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::commands::{self, CommandId};
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
-    CreateView, EditorView, FilterBarView, GroupFoot, IssuesState, Lead, ListView, MainView,
-    MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody,
-    PaneView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab, TitleControl,
-    ViewKind,
+    CreateView, EditorView, FilterBarView, IssuesState, IssuesView, Lead, ListEndView, ListView,
+    MainView, MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent,
+    PaneBody, PaneView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab,
+    TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
 
@@ -46,14 +46,15 @@ use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
 use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_edit::{self, PropertyControls};
-use crate::views::refused_filter::{self, ShownLines};
+use crate::views::refused_filter;
 use crate::views::session::Form;
 use crate::views::sidebar::Sidebar;
+use crate::views::type_picker::{self, TypeControls};
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::windowed;
 use crate::views::{
-    board, detail_pane, epic_list, epic_pane, group_foot, header, issue_list, issue_properties,
-    send, session, sidebar,
+    board, detail_pane, epic_list, epic_pane, header, issue_list, issue_properties, list_end, send,
+    session, sidebar,
 };
 use crate::widget::{button, danger_text, note, popover_list_height, region, success_text};
 use crate::{a11y, strings, theme};
@@ -87,6 +88,7 @@ pub struct Shell {
     menu_scroll: HighlightScroll,
     pane_reveal: Reveal,
     revealed: Option<String>,
+    revealed_end: Option<String>,
     title: InlineInput<u64>,
     properties: PropertyControls,
     attach: AttachControls,
@@ -100,7 +102,6 @@ pub struct Shell {
     focus_due: Cell<bool>,
     group_focus: DueFocus,
     refused_focus: DueFocus,
-    last_filter_control: Option<String>,
     count_focus: FocusHandle,
     count_tip: CountTip,
     count_hover: HoverFn,
@@ -192,6 +193,7 @@ impl Shell {
             menu_scroll: HighlightScroll::default(),
             pane_reveal: Reveal::default(),
             revealed: None,
+            revealed_end: None,
             title: InlineInput::new(title),
             properties,
             attach,
@@ -205,7 +207,6 @@ impl Shell {
             focus_due: Cell::default(),
             group_focus: DueFocus::default(),
             refused_focus: DueFocus::default(),
-            last_filter_control: None,
             count_focus,
             count_tip: CountTip::default(),
             count_hover,
@@ -454,13 +455,22 @@ impl Shell {
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.count_tip.dismiss();
-        let filter = self.filter.read(cx).focus_handle(cx);
-        window.focus(&filter, cx);
+        let on_issues = main_of(&self.snapshot).is_some_and(|main| main.issues.is_some());
+        if !on_issues || !a11y::focus(type_picker::BUTTON_ID, window, cx) {
+            let filter = self.filter.read(cx).focus_handle(cx);
+            window.focus(&filter, cx);
+        }
         cx.notify();
     }
 
     fn filters_shown(&self) -> bool {
-        !self.pane_focus.covers_list() && self.filters().is_some_and(|filters| filters.enabled)
+        if self.pane_focus.covers_list() {
+            return false;
+        }
+        match main_of(&self.snapshot).and_then(|main| main.issues.as_ref()) {
+            Some(issues) => issues.toolbar.types.enabled,
+            None => self.filters().is_some_and(|filters| filters.enabled),
+        }
     }
 
     fn palette_context(&self, window: &Window) -> PaletteContext {
@@ -710,8 +720,8 @@ impl Shell {
         });
         let refused = self.refused_focus.is_due().then(|| {
             after_prepaint(shell, |shell, window, cx| {
-                let filter = shell.filter.read(cx).focus_handle(cx);
-                shell.refused_focus.pay(&shell.focus, &filter, window, cx);
+                let fallback = shell.list_focus.clone();
+                shell.refused_focus.pay(&shell.focus, &fallback, window, cx);
             })
         });
         [button, value, group, refused]
@@ -1015,6 +1025,33 @@ impl Shell {
         self.revealed = focused;
     }
 
+    fn item_reveals(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 2] {
+        let main = main_of(&self.snapshot);
+        let board = main
+            .is_some_and(|main| main.board.is_some() || main.backlog.is_some())
+            .then(|| after_prepaint(shell, Shell::reveal_focused_item));
+        let end = main
+            .is_some_and(|main| main.issues.is_some())
+            .then(|| after_prepaint(shell, Shell::reveal_focused_end));
+        [board, end]
+    }
+
+    fn reveal_focused_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = a11y::focused_id(window);
+        if focused == self.revealed_end {
+            return;
+        }
+        let at = focused.as_deref().and_then(|id| {
+            let issues = main_of(&self.snapshot)?.issues.as_ref()?;
+            issue_list::end_index(issues, id)
+        });
+        if let Some(at) = at {
+            self.rows.scroll_to_reveal_item(at);
+            cx.notify();
+        }
+        self.revealed_end = focused;
+    }
+
     fn reveal_focused_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(main) = main_of(&self.snapshot) {
             self.bodies.finish(main, window, cx);
@@ -1141,7 +1178,15 @@ impl Shell {
     }
 
     fn list_open(&self) -> bool {
-        self.open_list().is_some() || self.picker().is_some_and(|picker| picker.open)
+        self.open_list().is_some()
+            || self.type_list_open()
+            || self.picker().is_some_and(|picker| picker.open)
+    }
+
+    fn type_list_open(&self) -> bool {
+        main_of(&self.snapshot)
+            .and_then(|main| main.issues.as_ref())
+            .is_some_and(|issues| issues.toolbar.types.open)
     }
 
     fn follow_held(&mut self, focused: Option<String>, window: &Window) -> bool {
@@ -1388,25 +1433,21 @@ impl Shell {
         }) {
             self.pending_focus.set(None);
         }
-        let moved = held
-            .as_deref()
-            .and_then(|held| foot_focus(held, main_of(&self.snapshot)));
+        let moved = held.as_deref().and_then(|held| {
+            end_focus(
+                held,
+                main_of(&before).and_then(|main| main.issues.as_ref()),
+                main_of(&self.snapshot).and_then(|main| main.issues.as_ref()),
+            )
+        });
         if let Some(target) = &moved {
             self.group_focus.owe(target.clone(), window, cx);
         }
         if let Some(held) = held.as_deref() {
-            if let Some(control) = refused_filter::filter_control(held) {
-                self.last_filter_control = Some(control);
-            }
             let issues = main_of(&self.snapshot).and_then(|main| main.issues.as_ref());
-            let shown = ShownLines {
-                refused: issues.is_some_and(|issues| issues.refused.is_some()),
-                throttle: issues.is_some_and(|issues| issues.throttle.is_some()),
-            };
-            if let Some(target) =
-                refused_filter::returns_to(held, self.last_filter_control.as_deref(), shown)
-            {
-                self.refused_focus.owe(target, window, cx);
+            let shown = issues.is_some_and(|issues| issues.refused.is_some());
+            if let Some(target) = refused_filter::returns_to(held, shown) {
+                self.refused_focus.owe(target.to_owned(), window, cx);
             }
         }
         self.epics
@@ -1460,7 +1501,7 @@ impl Shell {
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
         self.focus_due.set(self.pending_focus.get().is_some());
-        self.sync_rows();
+        self.sync_rows(main_of(&before).and_then(|main| main.issues.as_ref()));
         if let Some(target) = moved {
             self.reveal_focus(&target);
         }
@@ -1471,10 +1512,7 @@ impl Shell {
     fn reveal_focus(&self, target: &str) {
         let at = main_of(&self.snapshot)
             .and_then(|main| main.issues.as_ref())
-            .and_then(|issues| {
-                issue_list::head_index(issues, target)
-                    .or_else(|| issue_list::foot_index(issues, target))
-            });
+            .and_then(|issues| issue_list::index_of(issues, target));
         if let Some(at) = at {
             self.rows.scroll_to_reveal_item(at);
         }
@@ -1485,11 +1523,22 @@ impl Shell {
             .map(|open| (open.view.loading, open.view.rows.len()))
     }
 
-    fn sync_rows(&self) {
+    fn sync_rows(&self, before: Option<&IssuesView>) {
         let main = main_of(&self.snapshot);
         let issues = main.and_then(|main| main.issues.as_ref());
         let count = issues.map_or(0, issue_list::entry_count);
+        let top = self.rows.logical_scroll_top();
         windowed::sync(&self.rows, count, issue_list::ROW_HINT);
+        let moved = before
+            .and_then(|before| issue_list::entry_id(before, top.item_ix))
+            .zip(issues)
+            .and_then(|(id, issues)| issue_list::index_of(issues, &id));
+        if let Some(item_ix) = moved.filter(|at| *at != top.item_ix) {
+            self.rows.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: top.offset_in_item,
+            });
+        }
         if let Some(epics) = main.and_then(|main| main.epics.as_ref()) {
             let count = epic_list::entry_count(epics);
             windowed::sync(&self.epics.rows, count, issue_list::ROW_HINT);
@@ -1634,6 +1683,7 @@ impl Shell {
     fn blocks_palette(&self) -> bool {
         self.create().is_some()
             || self.open_list().is_some()
+            || self.type_list_open()
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
             || self.pane_list().is_some()
@@ -1670,9 +1720,11 @@ impl Shell {
                     let controls = issue_list::Controls {
                         row_fit: layout.row_fit(),
                         rows: &self.rows,
-                        filter: &self.filter,
                         list_focus: &self.list_focus,
-                        pills: self.pill_controls(Bar::Issues),
+                        types: TypeControls {
+                            pending: &self.pending_focus,
+                            press: &self.label_press,
+                        },
                         list_focused: self.list_focus.is_focused(window),
                         count: self.count_controls(window),
                     };
@@ -1919,32 +1971,41 @@ impl Shell {
     }
 }
 
-fn foot_focus(held: &str, main: Option<&MainView>) -> Option<String> {
-    let IssuesState::Groups { groups, .. } = &main?.issues.as_ref()?.state else {
-        return None;
+const ISSUE_LIST_ID: &str = "issue-list";
+
+fn end_focus(held: &str, before: Option<&IssuesView>, now: Option<&IssuesView>) -> Option<String> {
+    let ended = |view: &IssuesView| -> Vec<(ListEndView, bool)> {
+        let IssuesState::Groups { ends, .. } = &view.state else {
+            return Vec::new();
+        };
+        ends.iter()
+            .map(|end| (end.clone(), list_end::more_id(end.list) == held))
+            .collect()
     };
-    let group = groups.iter().find(|group| {
-        group_foot::load_more_id(group.list) == held
-            || group_foot::page_retry_id(group.list) == held
-            || (!group.headed() && group.head.id == held)
-    })?;
-    if !group.headed() {
-        return Some(group_foot::clear_filters_id(group.list));
+    let (gone, _) = ended(before?).into_iter().find(|(_, is_held)| *is_held)?;
+    let remains = now.is_some_and(|view| ended(view).iter().any(|(end, _)| end.list == gone.list));
+    if remains {
+        return None;
     }
-    let more = group_foot::load_more_id(group.list);
-    match (&group.foot, held == more) {
-        (Some(GroupFoot::More { .. }), true) | (Some(GroupFoot::PageFailed { .. }), false) => None,
-        (Some(GroupFoot::More { .. }), false) => Some(more),
-        (Some(GroupFoot::PageFailed { .. }), true) => Some(group_foot::page_retry_id(group.list)),
-        _ => Some(group.head.id.clone()),
+    let now = now?;
+    let row = gone
+        .first_added
+        .as_deref()
+        .filter(|key| issue_list::row_index(now, key).is_some());
+    if let Some(key) = row {
+        return Some(format!("issue-{key}"));
     }
+    let IssuesState::Groups { groups, .. } = &now.state else {
+        return Some(ISSUE_LIST_ID.to_owned());
+    };
+    let collapsed = groups
+        .iter()
+        .find(|group| group.list == gone.list && !group.head.expanded);
+    Some(collapsed.map_or_else(|| ISSUE_LIST_ID.to_owned(), |group| group.head.id.clone()))
 }
 
 fn filter_bar_of(snapshot: &Snapshot) -> Option<(Bar, &FilterBarView)> {
     let main = main_of(snapshot)?;
-    if let Some(issues) = &main.issues {
-        return Some((Bar::Issues, &issues.toolbar.filters));
-    }
     let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
     let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
     board.or(backlog).map(|held| (Bar::Board, &held.filters))
@@ -2737,9 +2798,7 @@ impl Render for Shell {
                 shell.epics.child_focus.pay(window, cx);
             })
         });
-        let board_reveal_after_frame = main_of(&self.snapshot)
-            .is_some_and(|main| main.board.is_some() || main.backlog.is_some())
-            .then(|| after_prepaint(&shell, Shell::reveal_focused_item));
+        let [board_reveal_after_frame, end_reveal_after_frame] = self.item_reveals(&shell);
         let pane_focus_after_frame = main_of(&self.snapshot)
             .is_some_and(|main| self.pane_focus.needs_focus(main))
             .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
@@ -2783,6 +2842,7 @@ impl Render for Shell {
             .children(epics_focus_after_frame)
             .children(drawer_focus_after_frame)
             .children(board_reveal_after_frame)
+            .children(end_reveal_after_frame)
     }
 }
 

@@ -364,7 +364,6 @@ fn an_or_outside_one_field_in_parentheses_is_refused_by_search_and_count() {
     ] {
         let text = jql(TODO, &[clause.to_owned()], true);
         assert_eq!(refusal(&mut world, &text), message, "{clause}");
-        assert!(world.count(&text).is_err(), "{clause}");
     }
     assert!(
         refusal(

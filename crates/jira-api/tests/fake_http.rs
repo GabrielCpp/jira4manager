@@ -974,7 +974,7 @@ async fn each_search_shape_is_logged_under_its_own_call() {
             Call::SearchDoneEpics,
             Call::SearchProgress,
             Call::SearchChildren,
-            Call::Search,
+            Call::SearchOpen,
             Call::SearchOpenEpics,
             Call::SearchEpics,
         ]
@@ -1527,8 +1527,8 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
     }
 }
 
-const LARGE_TODO: &str =
-    "project = LARGE AND statusCategory = \"To Do\" ORDER BY priority DESC, updated DESC";
+const LARGE_OPEN: &str =
+    "project = LARGE AND statusCategory != Done ORDER BY priority DESC, updated DESC";
 
 fn large_app(settings: &[&str]) -> (FakeJira, Router) {
     let (fake, app) = app();
@@ -1549,62 +1549,14 @@ async fn post(app: &Router, uri: &str, payload: &Value) -> axum::response::Respo
 }
 
 #[tokio::test]
-async fn the_count_route_answers_the_count_of_its_jql_and_is_logged_as_a_count() {
-    let (fake, app) = app();
-    fake.clear_requests();
+async fn a_limited_open_search_answers_429_with_its_retry_after() {
+    let (_, app) = large_app(&["open-limited=LARGE:20"]);
 
-    let (status, body) = send(
-        &app,
-        "POST",
-        "/rest/api/3/search/approximate-count",
-        Some(json!({"jql": "project = CASE AND statusCategory = \"To Do\""})),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"count": 4}));
-    assert_eq!(
-        support::calls_and_targets(&fake),
-        [(Call::CountIssues, "CASE".to_owned())]
-    );
-}
-
-#[tokio::test]
-async fn the_count_route_refuses_a_missing_jql_and_a_bad_payload() {
-    let (_, app) = app();
-    let unbounded = "Unbounded JQL queries are not allowed here. Please add a search restriction to your query.";
-    let bad = "Invalid request payload. Refer to the REST API documentation and try again.";
-    for (payload, message) in [
-        (json!({}), unbounded),
-        (json!({"jql": null}), unbounded),
-        (json!({"jql": 5}), bad),
-        (json!(["project = CASE"]), bad),
-        (
-            json!({"jql": "project = CASE AND summary ~ intake"}),
-            "The fake Jira takes no clause on 'summary'.",
-        ),
-    ] {
-        let (status, body) = send(
-            &app,
-            "POST",
-            "/rest/api/3/search/approximate-count",
-            Some(payload.clone()),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
-        assert_eq!(body["errorMessages"], json!([message]), "{payload}");
-    }
-}
-
-#[tokio::test]
-async fn a_limited_to_do_search_answers_429_with_its_retry_after() {
-    let (_, app) = large_app(&["todo-limited=LARGE:20"]);
-
-    let limited = post(&app, "/rest/api/3/search/jql", &json!({"jql": LARGE_TODO})).await;
+    let limited = post(&app, "/rest/api/3/search/jql", &json!({"jql": LARGE_OPEN})).await;
     let other = post(
         &app,
         "/rest/api/3/search/jql",
-        &json!({"jql": "project = CASE AND statusCategory = \"To Do\""}),
+        &json!({"jql": "project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC"}),
     )
     .await;
 
@@ -1617,69 +1569,259 @@ async fn a_limited_to_do_search_answers_429_with_its_retry_after() {
     assert!(other.headers().get("Retry-After").is_none());
 }
 
-#[tokio::test]
-async fn a_failing_to_do_page_and_count_answer_500_over_http() {
-    let (_, app) = large_app(&["todo-page-fail=LARGE:2", "todo-count-fail=LARGE"]);
-    let search =
-        |token: Option<&str>| json!({"jql": LARGE_TODO, "maxResults": 100, "nextPageToken": token});
+const OPEN_ORDER: &str = "ORDER BY priority DESC, updated DESC";
 
-    let (first_status, first) =
-        send(&app, "POST", "/rest/api/3/search/jql", Some(search(None))).await;
-    let token = first["nextPageToken"].as_str().unwrap().to_owned();
-    let (second_status, second) = send(
-        &app,
-        "POST",
-        "/rest/api/3/search/jql",
-        Some(search(Some(&token))),
-    )
-    .await;
-    let (count_status, count) = send(
-        &app,
-        "POST",
-        "/rest/api/3/search/approximate-count",
-        Some(json!({"jql": "project = LARGE AND statusCategory = \"To Do\""})),
-    )
-    .await;
-
-    assert_eq!(first_status, StatusCode::OK);
-    assert_eq!(first["issues"].as_array().unwrap().len(), 100);
-    assert_eq!(second_status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        second["errorMessages"],
-        json!(["The page could not be read."])
-    );
-    assert_eq!(count_status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        count["errorMessages"],
-        json!(["The count could not be read."])
-    );
+fn open_jql(type_ids: &[String]) -> String {
+    let types = if type_ids.is_empty() {
+        String::new()
+    } else {
+        format!(" AND issuetype in ({})", type_ids.join(", "))
+    };
+    format!("project = CASE{types} AND statusCategory != Done {OPEN_ORDER}")
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_delayed_to_do_search_over_http_waits_on_its_second_page() {
-    let (fake, app) = large_app(&["todo-delay=LARGE:3000"]);
-    let started = tokio::time::Instant::now();
+struct Asked {
+    status: StatusCode,
+    retry_after: Option<String>,
+    body: Value,
+}
 
-    let (_, first) = send(
-        &app,
-        "POST",
-        "/rest/api/3/search/jql",
-        Some(json!({"jql": LARGE_TODO, "maxResults": 100})),
+async fn search_open(app: &Router, type_ids: &[String], max_results: u32) -> Asked {
+    let payload = json!({
+        "jql": open_jql(type_ids),
+        "maxResults": max_results,
+        "fields": ["issuetype"],
+    });
+    let response = post(app, "/rest/api/3/search/jql", &payload).await;
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get("Retry-After")
+        .map(|value| value.to_str().unwrap().to_owned());
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    Asked {
+        status,
+        retry_after,
+        body,
+    }
+}
+
+fn row_keys(body: &Value) -> Vec<String> {
+    body["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn offered_types(app: &Router) -> Vec<(String, String)> {
+    let (status, types) = send(
+        app,
+        "GET",
+        "/rest/api/3/issue/createmeta/CASE/issuetypes",
+        None,
     )
     .await;
-    let quick = started.elapsed();
-    let token = first["nextPageToken"].as_str().unwrap().to_owned();
+    assert_eq!(status, StatusCode::OK);
+    types["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|kind| kind["hierarchyLevel"] == json!(0))
+        .map(|kind| {
+            (
+                kind["id"].as_str().unwrap().to_owned(),
+                kind["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+async fn offered_id(app: &Router, name: &str) -> String {
+    offered_types(app)
+        .await
+        .into_iter()
+        .find_map(|(id, held)| (held == name).then_some(id))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_type_filter_finds_a_match_past_the_first_page_of_the_unfiltered_list() {
+    let (fake, app) = app();
+    let bug = fake.with_world(|world| {
+        world.remove_project_issues("CASE");
+        for (kind, priority) in [("Task", "Highest"), ("Story", "High"), ("Task", "Medium")] {
+            world.add_issue("CASE", kind, "Open work", "To Do", priority);
+        }
+        world.add_issue("CASE", "Bug", "Last in the order", "To Do", "Low")
+    });
+    let bug_id = offered_id(&app, "Bug").await;
+
+    let unfiltered = search_open(&app, &[], 10).await;
+    let first_page = search_open(&app, &[], 2).await;
+    let filtered = search_open(&app, &[bug_id], 2).await;
+
+    assert_eq!(row_keys(&unfiltered.body).last(), Some(&bug));
+    assert!(!row_keys(&first_page.body).contains(&bug));
+    assert_eq!(filtered.status, StatusCode::OK);
+    assert_eq!(row_keys(&filtered.body), [bug]);
+    assert_eq!(filtered.body["isLast"], json!(true));
+    assert_eq!(filtered.body.get("nextPageToken"), None);
+}
+
+#[tokio::test]
+async fn several_types_are_joined_with_or_in_the_order_of_the_unfiltered_list() {
+    let (fake, app) = app();
+    fake.with_world(|world| {
+        world.remove_project_issues("CASE");
+        for (kind, priority) in [
+            ("Story", "Highest"),
+            ("Bug", "High"),
+            ("Task", "Medium"),
+            ("Story", "Low"),
+            ("Bug", "Low"),
+            ("Task", "Lowest"),
+        ] {
+            world.add_issue("CASE", kind, "Open work", "To Do", priority);
+        }
+    });
+    let wanted = vec![
+        offered_id(&app, "Bug").await,
+        offered_id(&app, "Task").await,
+    ];
+
+    let unfiltered = search_open(&app, &[], 50).await;
+    let filtered = search_open(&app, &wanted, 50).await;
+
+    let rows = unfiltered.body["issues"].as_array().unwrap();
+    let expected: Vec<String> = rows
+        .iter()
+        .filter(|row| row["fields"]["issuetype"]["name"] != json!("Story"))
+        .map(|row| row["key"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(rows.len(), 6);
+    assert_eq!(expected.len(), 4);
+    assert_eq!(row_keys(&filtered.body), expected);
+}
+
+#[tokio::test]
+async fn a_type_id_the_site_never_held_is_refused_with_jiras_message() {
+    let (_, app) = app();
+
+    let asked = search_open(&app, &["99999".to_owned()], 50).await;
+
+    assert_eq!(asked.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        asked.body["errorMessages"],
+        json!(["The issue type selected is invalid."])
+    );
+    assert_eq!(asked.body.get("issues"), None);
+}
+
+#[tokio::test]
+async fn a_type_id_of_another_project_finds_nothing_instead_of_being_refused() {
+    let (fake, app) = app();
+    let other = fake.with_world(|world| world.type_id_of("OPS", "Task").unwrap());
+
+    let asked = search_open(&app, &[other], 50).await;
+
+    assert_eq!(asked.status, StatusCode::OK);
+    assert_eq!(row_keys(&asked.body), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_filter_fault_leaves_the_unfiltered_list_alone_and_meets_a_filter_by_its_kind() {
+    let (fake, app) = app();
+    for setting in [
+        "phantom-type=CASE:Spike",
+        "filter-failed=CASE:Bug",
+        "filter-limited=CASE:Task",
+    ] {
+        scenario::apply(&fake, setting).unwrap();
+    }
+    let offered = offered_types(&app).await;
+    let every: Vec<String> = offered.iter().map(|(id, _)| id.clone()).collect();
+
+    let whole = search_open(&app, &every, 50).await;
+    let mut met = Vec::new();
+    for name in ["Spike", "Bug", "Task"] {
+        let id = offered_id(&app, name).await;
+        let asked = search_open(&app, &[id], 50).await;
+        met.push((asked.status, asked.retry_after, asked.body));
+    }
+
+    assert!(offered.iter().any(|(_, name)| name == "Spike"));
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_ne!(whole.body["issues"], json!([]));
+    assert_eq!(met[0].0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        met[0].2["errorMessages"],
+        json!(["The issue type selected is invalid."])
+    );
+    assert_eq!(
+        met[1],
+        (StatusCode::INTERNAL_SERVER_ERROR, None, Value::Null)
+    );
+    assert_eq!(met[2].0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(met[2].1.as_deref(), Some("0"));
+}
+
+#[tokio::test]
+async fn a_refused_type_is_refused_before_it_can_fail_or_be_limited() {
+    let (fake, app) = app();
+    for setting in [
+        "phantom-type=CASE:Spike",
+        "filter-failed=CASE:Spike",
+        "filter-limited=CASE:Spike",
+    ] {
+        scenario::apply(&fake, setting).unwrap();
+    }
+    let spike = offered_id(&app, "Spike").await;
+
+    let asked = search_open(&app, &[spike], 50).await;
+
+    assert_eq!(asked.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_phantom_type_is_offered_at_level_zero_after_the_projects_own_types() {
+    let (fake, app) = app();
+    let own: Vec<String> = offered_types(&app)
+        .await
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+
+    scenario::apply(&fake, "phantom-type=CASE:Spike").unwrap();
+
+    let held: Vec<String> = offered_types(&app)
+        .await
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let mut expected = own;
+    expected.push("Spike".to_owned());
+    assert_eq!(held, expected);
+}
+
+#[tokio::test]
+async fn the_open_list_is_logged_as_an_open_search_and_the_done_list_stays_a_search() {
+    let (fake, app) = app();
+    fake.clear_requests();
+    let done = "project = CASE AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC";
+
+    search_open(&app, &[], 50).await;
     let (status, _) = send(
         &app,
         "POST",
         "/rest/api/3/search/jql",
-        Some(json!({"jql": LARGE_TODO, "maxResults": 100, "nextPageToken": token})),
+        Some(json!({"jql": done})),
     )
     .await;
 
-    assert_eq!(quick, std::time::Duration::ZERO);
     assert_eq!(status, StatusCode::OK);
-    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
-    let logged = fake.requests().pop().unwrap();
-    assert_eq!((logged.call, logged.token), (Call::SearchToDo, Some(token)));
+    let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
+    assert_eq!(calls, [Call::SearchOpen, Call::Search]);
 }

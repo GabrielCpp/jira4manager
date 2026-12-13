@@ -9,7 +9,7 @@ use j4m_core::test_support::jira_with_open_issues;
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeGroup, FakeJira};
 use jira_api::scenario;
-use support::{Ui, none, some};
+use support::{Ui, failed_second_page, none, some};
 
 mod support;
 
@@ -24,9 +24,6 @@ fn assert_only_progress(ui: &mut Ui<'_>) {
         "issues-error",
         "issues-retry",
         "issues-banner",
-        "progress-loading",
-        "todo-loading",
-        "todo-empty",
     ] {
         assert!(
             !ui.has(id),
@@ -39,12 +36,7 @@ fn assert_only_progress(ui: &mut Ui<'_>) {
 fn assert_only_failure(ui: &mut Ui<'_>) {
     assert!(ui.has("issues-error"));
     assert!(ui.has("issues-retry"));
-    for id in [
-        "issues-loading",
-        "issues-empty",
-        "progress-loading",
-        "todo-loading",
-    ] {
+    for id in ["issues-loading", "issues-empty"] {
         assert!(!ui.has(id), "{id} is on the screen beside the failure");
     }
     none(ui.rows());
@@ -56,34 +48,33 @@ fn issues_first_page_lists_open_issues(cx: &mut TestAppContext) {
     assert_eq!(
         ui.rows(),
         [
-            "CASE-2", "CASE-4", "CASE-8", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
+            "CASE-2", "CASE-8", "CASE-4", "CASE-1", "CASE-5", "CASE-7", "CASE-3"
         ]
     );
     assert_eq!(
         ui.group_labels(),
         [
-            "In progress, 3 issues, expanded",
-            "To do, 4 issues, expanded"
+            "In Progress, 2 issues, expanded",
+            "In Review, 1 issue, expanded",
+            "To Do, 4 issues, expanded"
         ]
     );
     assert_eq!(
         ui.groups(),
-        ["group-in-progress-in-progress", "group-to-do-to-do"]
+        [
+            "group-in-progress-in-progress",
+            "group-in-progress-in-review",
+            "group-to-do-to-do"
+        ]
     );
     assert_eq!(
         ui.rows_in("group-in-progress-in-progress"),
-        ["CASE-2", "CASE-4", "CASE-8"]
+        ["CASE-2", "CASE-8"]
     );
     support::none(ui.selected_rows());
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issue-pane"));
-    for id in [
-        "issues-loading",
-        "issues-empty",
-        "issues-error",
-        "progress-loading",
-        "todo-loading",
-    ] {
+    for id in ["issues-loading", "issues-empty", "issues-error"] {
         assert!(!ui.has(id));
     }
 }
@@ -97,8 +88,12 @@ fn a_cut_off_group_shows_a_thousand_rows_with_load_more_and_never_the_cap_notice
     ui.await_rows(1000);
     assert_eq!(ui.loaded_rows().len(), 1000);
     ui.scroll_to_end();
-    ui.await_has("progress-load-more");
-    assert_eq!(ui.node("progress-load-more").role, Role::Button);
+    ui.await_has("issues-open-more");
+    assert_eq!(ui.node("issues-open-more").role, Role::Button);
+    assert_eq!(
+        ui.node("issues-open-more").label,
+        copy::load_more_name(1000)
+    );
     assert!(!ui.has("issues-cap"));
     assert!(!ui.has("issues-first-page"));
     assert!(!ui.has("issues-loading"));
@@ -117,40 +112,31 @@ fn issues_show_no_notice_when_all_pages_fit(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_later_page_failure_keeps_the_rows_and_offers_try_again_in_its_group(cx: &mut TestAppContext) {
-    let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    fake.refuse_next(Call::Search, 503);
-    first.release();
-    ui.await_rows(100);
+    let (fake, mut ui) = failed_second_page(cx);
     ui.scroll_to_end();
     assert_eq!(ui.loaded_rows().len(), 100);
-    assert_eq!(
-        ui.node("progress-page-retry").label,
-        copy::try_again_name(copy::IN_PROGRESS_GROUP)
-    );
-    let end = ui.node("progress-end");
+    assert_eq!(ui.node("issues-open-more").label, copy::TRY_AGAIN);
+    let end = ui.node("issues-open-end");
     assert_eq!(end.role, Role::Alert);
-    assert_eq!(end.label, copy::page_not_loaded(100, Some(250)));
+    assert_eq!(end.label, copy::page_failed_line(100));
     assert!(!ui.has("issues-banner"));
     assert!(!ui.has("issues-error"));
-    let held = fake.hold(Call::Search);
-    ui.click("progress-page-retry");
+    let held = fake.hold(Call::SearchOpen);
+    ui.click("issues-open-more");
     assert_eq!(ui.loaded_rows().len(), 100);
     held.release();
     ui.await_rows(250);
     assert_eq!(ui.loaded_rows().len(), 250);
     ui.scroll_to_end();
-    assert!(!ui.has("progress-page-retry"));
-    assert!(!ui.has("progress-end"));
+    assert!(!ui.has("issues-open-more"));
+    assert!(!ui.has("issues-open-end"));
     assert!(!ui.has("issues-banner"));
 }
 
 #[gpui::test]
 fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let held = fake.hold(Call::Search);
-    let to_do = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
     let mut ui = Ui::signed_in_with(cx, &fake);
     let loading = ui.node("issues-loading");
     assert_eq!(loading.role, Role::Status);
@@ -166,24 +152,16 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         ids,
         [
             "issue-list",
-            "issues-filter-hint",
-            "issues-filter-text",
             "issues-filters",
             "issues-indicator",
-            "issues-letter-issues-type-all",
+            "issues-lists",
             "issues-loading",
             "issues-new-issue",
-            "issues-pill-assignee",
-            "issues-pill-epic",
-            "issues-pill-label",
-            "issues-pill-priority",
-            "issues-pill-status",
             "issues-show-done",
-            "issues-type-all"
+            "issues-type"
         ]
     );
     held.release();
-    to_do.release();
     ui.settle();
     assert!(!ui.has("issues-loading"));
     assert_eq!(ui.rows().len(), 7);
@@ -192,8 +170,7 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issues_window_handles_input_while_the_first_page_is_held(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    let held = fake.hold(Call::Search);
-    let to_do = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     assert_eq!(
@@ -204,7 +181,6 @@ fn issues_window_handles_input_while_the_first_page_is_held(cx: &mut TestAppCont
     assert!(ui.has("sign-in"));
     assert!(!ui.has("issues-loading"));
     drop(held);
-    drop(to_do);
 }
 
 #[gpui::test]
@@ -214,7 +190,7 @@ fn issues_visited_project_shows_its_earlier_rows_at_once(cx: &mut TestAppContext
     ui.click("project-CASE1");
     let earlier = ui.rows();
     some(earlier.clone());
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::SearchOpen);
     ui.click("project-CASE");
     assert_eq!(ui.rows().len(), 7);
     assert!(!ui.has("issues-loading"));
@@ -282,6 +258,7 @@ fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppCon
             !node.id.starts_with("issues-type-")
                 && !node.id.starts_with("issues-pill-")
                 && node.id != "issues-new-issue"
+                && node.id != "issues-type"
         })
         .collect();
     assert_eq!(
@@ -413,12 +390,7 @@ fn issues_try_again_on_a_visited_project_keeps_its_earlier_rows(cx: &mut TestApp
     assert_eq!(ui.rows().len(), 7);
     held.release();
     ui.settle();
-    assert_eq!(
-        ui.rows_in("group-in-progress-in-progress"),
-        ["CASE-2", "CASE-4"]
-    );
     assert_eq!(ui.rows(), ["CASE-2", "CASE-4"]);
-    assert_eq!(ui.label("todo-empty"), copy::NO_TO_DO_ISSUES);
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-banner"));
 }
@@ -476,45 +448,46 @@ fn issues_try_again_starts_from_the_space_key(cx: &mut TestAppContext) {
 #[gpui::test]
 fn issues_loading_more_line_shows_under_the_rows_until_the_last_page(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
+    let second = fake.hold_group_page(FakeGroup::Open, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(100);
     assert_eq!(ui.loaded_rows().len(), 100);
     ui.scroll_to_end();
-    let more = ui.node("progress-loading");
-    assert_eq!(more.role, Role::Status);
-    assert_eq!(more.label, copy::LOADING_MORE_ISSUES);
+    let more = ui.node("issues-open-more");
+    assert_eq!(more.role, Role::Button);
+    assert_eq!(more.label, copy::LOADING);
+    assert!(more.pending);
     assert!(!ui.has("issues-loading"));
     assert!(!ui.has("issues-error"));
     second.release();
     ui.await_rows(250);
     ui.scroll_to_end();
-    assert!(!ui.has("progress-loading"));
+    assert!(!ui.has("issues-open-more"));
 }
 
 #[gpui::test]
 fn issues_loading_more_line_ends_on_a_switch_and_on_sign_out(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
+    let second = fake.hold_group_page(FakeGroup::Open, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(100);
     ui.scroll_to_end();
-    assert!(ui.has("progress-loading"));
+    assert!(ui.has("issues-open-more"));
     ui.click("project-CASE1");
     assert_eq!(ui.rows(), ["CASE1-1"]);
-    assert!(!ui.has("progress-loading"));
+    assert!(!ui.has("issues-open-more"));
     ui.click("sign-out");
     assert!(ui.has("sign-in"));
-    assert!(!ui.has("progress-loading"));
+    assert!(!ui.has("issues-open-more"));
     drop(second);
 }
 
 #[gpui::test]
 fn issues_selection_pane_and_saving_mark_survive_the_loading_line(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let first = fake.hold(Call::Search);
+    let first = fake.hold(Call::SearchOpen);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let second = fake.hold(Call::Search);
+    let second = fake.hold(Call::SearchOpen);
     first.release();
     ui.await_rows(100);
     let key = ui.rows()[0].clone();

@@ -253,8 +253,5 @@ pub fn priority(id: &str, name: &str) -> ValueKey {
 }
 
 pub fn token_of(asks: &[Ask]) -> Option<String> {
-    asks.iter().find_map(|ask| match ask {
-        Ask::Page { token, .. } => token.clone(),
-        Ask::Count { .. } => None,
-    })
+    asks.iter().find_map(|ask| ask.token.clone())
 }

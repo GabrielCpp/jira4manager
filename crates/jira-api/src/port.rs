@@ -452,7 +452,6 @@ pub trait JiraApi: Send + Sync {
         fields: &[&str],
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError>;
-    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError>;
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError>;
     async fn comments_page(&self, key: &str, start_at: u32) -> Result<CommentPage, JiraError>;
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError>;

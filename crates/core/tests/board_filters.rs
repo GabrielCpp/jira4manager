@@ -29,8 +29,8 @@ use jira_api::scenario::{
 use session_support::{assert_revoked_screen, config_builder, saved_config};
 use support::property::{self, done};
 use support::{
-    choose_type, core_budget, count, open_row, option_id, pick_status, pill_list, refresh_done,
-    row_keys, select_project, settle_refresh, toolbar_view, type_id, type_text, value_token,
+    core_budget, count, filter_type, open_row, option_id, pick_status, pill_list, refresh_done,
+    row_keys, select_project, settle_refresh, ticked_types, type_id, type_text, value_token,
 };
 
 const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
@@ -516,7 +516,7 @@ fn opening_any_pill_after_a_board_first_scrum_session_reads_no_project_status_li
     assert_listed(&harness, Pill::Epic, &[("No epic", 7), (epic.as_str(), 1)]);
     assert_eq!(sent_calls(&fake), loaded);
     assert_eq!(count(&harness, Call::ProjectStatuses), 0);
-    assert_eq!(count(&harness, Call::Search), 0);
+    assert_eq!(count(&harness, Call::SearchOpen), 0);
 }
 
 #[test]
@@ -1474,8 +1474,8 @@ fn the_set_survives_a_refresh_the_pane_and_issues_but_not_a_relaunch() {
     let (fake, mix) = filter_world();
     let first = mix.backlog.keys[0].clone();
     let harness = board_ready(&fake, "CASE");
-    choose_type(&harness, "Task");
-    let issues = (toolbar_view(&harness).filters, row_keys(&harness));
+    filter_type(&harness, "Task");
+    let issues = (ticked_types(&harness), row_keys(&harness));
     show_board(&harness);
     board_loaded(&harness);
     choose(&harness, "Story");
@@ -1497,11 +1497,7 @@ fn the_set_survives_a_refresh_the_pane_and_issues_but_not_a_relaunch() {
     harness.send(Intent::ClosePane);
     to_issues(&harness);
     harness.settle();
-    assert_eq!(
-        (toolbar_view(&harness).filters.types, row_keys(&harness)),
-        (issues.0.types.clone(), issues.1)
-    );
-    assert_eq!(toolbar_view(&harness).filters.text, "");
+    assert_eq!((ticked_types(&harness), row_keys(&harness)), issues);
     show_board(&harness);
     board_loaded(&harness);
 
@@ -1520,7 +1516,7 @@ fn the_set_survives_a_refresh_the_pane_and_issues_but_not_a_relaunch() {
 fn on_multi_scrum_with_filters() -> (FakeJira, CoreHarness) {
     let (fake, _) = squad_world();
     let harness = board_ready(&fake, "MULTI");
-    choose_type(&harness, "Task");
+    filter_type(&harness, "Task");
     show_board(&harness);
     board_loaded(&harness);
     choose(&harness, "Task");
@@ -1532,15 +1528,7 @@ fn on_multi_scrum_with_filters() -> (FakeJira, CoreHarness) {
 fn assert_issues_still_on_task(harness: &CoreHarness) {
     to_issues(harness);
     harness.settle();
-    let filters = toolbar_view(harness).filters;
-    let selected: Vec<&str> = filters
-        .types
-        .iter()
-        .filter(|chip| chip.selected)
-        .map(|chip| chip.name.as_str())
-        .collect();
-    assert_eq!(selected, ["Task"]);
-    assert_eq!(filters.text, "");
+    assert_eq!(ticked_types(harness), ["Task"]);
 }
 
 #[test]
@@ -1601,7 +1589,7 @@ fn board_filters_never_narrow_issues_and_issues_filters_never_narrow_board_or_ba
     let (fake, _) = filter_world();
     let harness = board_ready(&fake, "CASE");
     let all_issues = row_keys(&harness);
-    choose_type(&harness, "Task");
+    filter_type(&harness, "Task");
     let tasks = row_keys(&harness);
     assert!(tasks.len() < all_issues.len());
 
@@ -1619,8 +1607,9 @@ fn board_filters_never_narrow_issues_and_issues_filters_never_narrow_board_or_ba
     harness.settle();
 
     assert_eq!(row_keys(&harness), tasks);
-    assert_eq!(toolbar_view(&harness).filters.text, "");
     harness.send(Intent::ClearFilters);
+    support::after_pause(&harness);
+    harness.settle();
     assert_eq!(row_keys(&harness), all_issues);
     show_board(&harness);
     board_loaded(&harness);

@@ -15,10 +15,10 @@ use crate::credentials::Credentials;
 use crate::dns::SystemLookup;
 use crate::error::{FieldError, JiraError, LONGEST_WAIT, NoSuchHost};
 use crate::model::{
-    BoardConfiguration, BoardsPage, CommentPage, CountAnswer, CreateField, Created, IssueContent,
-    IssueDetail, IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself,
-    NewIssue, Paged, Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition,
-    Transitions, TypeStatuses,
+    BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
+    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
+    Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions,
+    TypeStatuses,
 };
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, JiraApi, LABEL_PAGE_SIZE, PAGE_SIZE,
@@ -563,21 +563,6 @@ impl JiraApi for HttpJira {
             )
             .await?;
         decode(response).await
-    }
-
-    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
-        let body = json!({ "jql": jql });
-        let response = self
-            .send(
-                Method::POST,
-                "/rest/api/3/search/approximate-count",
-                &[],
-                Some(&body),
-                Retry::Never,
-            )
-            .await?;
-        let answer: CountAnswer = decode(response).await?;
-        Ok(answer.count)
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

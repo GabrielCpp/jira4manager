@@ -20,20 +20,11 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
     );
     expected.push("sign-out".to_string());
     expected.push("refresh".to_string());
-    expected.push("issues-show-done".to_string());
-    expected.push("issues-new-issue".to_string());
     expected.extend(
         [
-            "issues-type-all",
-            "issues-type-10100",
-            "issues-type-10101",
-            "issues-type-10102",
-            "issues-pill-epic",
-            "issues-pill-label",
-            "issues-pill-assignee",
-            "issues-pill-priority",
-            "issues-pill-status",
-            "issues-filter-text",
+            "issues-new-issue",
+            "issues-type",
+            "issues-show-done",
             "issue-list",
         ]
         .map(String::from),

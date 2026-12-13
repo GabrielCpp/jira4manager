@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    Category, ChildrenView, ContentControl, ContentView, EpicGroup, Lead, PaneBody, PaneView,
-    PickerView, Pill, PropertyControl, Reading, Screen, TitleControl, ViewKind,
+    Category, ChildrenView, ContentControl, ContentView, Lead, PaneBody, PaneView, PickerView,
+    PropertyControl, Reading, Screen, TitleControl, ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, TEST_SITE, TEST_TOKEN, epics_open, project_open};
 use j4m_core::{CoreEvent, Intent, copy};
@@ -22,7 +22,7 @@ use support::property::{
 };
 use support::{
     assert_toast_clears_at_four_seconds, count, describe, message_text, pane_view, properties,
-    rate_limited, requests_of, retitle, row_view, select_project, toolbar_view,
+    rate_limited, requests_of, retitle, row_view, select_project,
 };
 
 mod support;
@@ -207,7 +207,7 @@ fn a_pending_title_shows_at_once_and_the_confirmed_row_heads_its_group() {
 }
 
 #[test]
-fn a_pending_epic_title_and_status_reach_the_childs_chip_and_filter_and_the_confirm_keeps_them() {
+fn a_pending_epic_title_reaches_the_childs_chip_and_the_confirm_keeps_it() {
     let (fake, epics) = world();
     let harness = open_on(&fake, "CASE", &epics.full);
     let title = fake.hold(Call::EditIssue);
@@ -217,19 +217,8 @@ fn a_pending_epic_title_and_status_reach_the_childs_chip_and_filter_and_the_conf
 
     show(&harness, ViewKind::Issues);
 
-    let shown = |harness: &CoreHarness| {
-        (
-            row_view(harness, &epics.child).epic.unwrap().summary,
-            epic_filter_value(harness, &epics.full),
-        )
-    };
-    let pending = (
-        "Intake revamp".to_owned(),
-        (
-            format!("{} Intake revamp", epics.full),
-            Some(EpicGroup::Done),
-        ),
-    );
+    let shown = |harness: &CoreHarness| row_view(harness, &epics.child).epic.unwrap().summary;
+    let pending = "Intake revamp".to_owned();
     assert_eq!(shown(&harness), pending);
 
     title.release();
@@ -529,21 +518,6 @@ fn a_confirmed_status_whose_read_back_fails_stays_with_the_row_and_the_pane() {
 }
 
 #[test]
-fn a_status_whose_read_back_fails_stays_on_the_childrens_epic_filter() {
-    let (fake, epics) = world();
-    let harness = open_from_chip(&fake, &epics);
-    fake.fail_next(Call::ReadStatus, JiraError::status(500, Vec::new()));
-
-    move_to(&harness, "Done");
-
-    assert_eq!(pane_view(&harness).status, "Done");
-    assert_eq!(
-        epic_filter_value(&harness, &epics.full).1,
-        Some(EpicGroup::Done)
-    );
-}
-
-#[test]
 fn a_later_confirm_never_brings_back_a_status_a_refresh_replaced() {
     for (moved, outside) in [("In Progress", "To Do"), ("Done", "In Progress")] {
         let (fake, epics) = world();
@@ -692,40 +666,6 @@ fn open_from_chip(fake: &FakeJira, epics: &EpicEditProject) -> CoreHarness {
     harness.settle();
     fake.clear_requests();
     harness
-}
-
-fn epic_filter_value(harness: &CoreHarness, epic: &str) -> (String, Option<EpicGroup>) {
-    harness.send(Intent::TogglePill { pill: Pill::Epic });
-    let value = toolbar_view(harness)
-        .filters
-        .pills
-        .into_iter()
-        .find(|view| view.pill == Pill::Epic)
-        .and_then(|view| view.list)
-        .unwrap()
-        .values
-        .into_iter()
-        .find(|value| value.text.starts_with(epic))
-        .unwrap();
-    harness.send(Intent::ClosePill);
-    (value.text, value.group)
-}
-
-#[test]
-fn a_status_confirmed_after_its_epic_is_left_stays_on_the_childrens_epic_filter() {
-    let (fake, epics) = world();
-    let harness = open_from_chip(&fake, &epics);
-    let held = fake.hold(Call::RunTransition);
-    move_to(&harness, "Done");
-    harness.send(Intent::ClosePane);
-
-    held.release();
-    harness.settle();
-
-    assert_eq!(
-        epic_filter_value(&harness, &epics.full).1,
-        Some(EpicGroup::Done)
-    );
 }
 
 #[test]

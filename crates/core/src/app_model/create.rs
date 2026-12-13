@@ -11,9 +11,9 @@ use crate::state::create::{
     SUMMARY_TARGET, Sent, board_kind, create_path,
 };
 use crate::state::field_value::Pick;
-use crate::state::groups::GroupKind;
+use crate::state::groups::group_id;
 use crate::state::issue_list::{IssuesState, PRIORITY_ID};
-use crate::state::issues_group::Taken;
+use crate::state::issue_lists::Taken;
 use crate::state::message::Toast;
 use crate::state::pick_list::{PickAnswer, PickRead};
 
@@ -702,9 +702,11 @@ impl AppModel {
             return None;
         }
         let category = memory.category_of(row);
-        let kind = GroupKind::of(category).filter(|kind| memory.groups.get(*kind).is_some())?;
-        memory.collapsed.remove(&kind.id());
-        memory.groups.place(row, category)
+        let placed = memory.lists.place(row, category)?;
+        memory
+            .collapsed
+            .remove(&group_id(category, &row.fields.status.name));
+        Some(placed)
     }
 
     pub(super) fn create_view(dialog: &CreateDialog) -> CreateView {

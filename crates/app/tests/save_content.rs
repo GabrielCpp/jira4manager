@@ -369,13 +369,12 @@ fn a_reopened_editor_leaves_focus_on_a_button_that_holds_it(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_reopened_editor_leaves_focus_in_the_filter_box(cx: &mut TestAppContext) {
+fn a_reopened_editor_leaves_focus_on_the_type_button(cx: &mut TestAppContext) {
     let fake = worded("Old words");
-    let mut ui = refuse_after(cx, &fake, Ui::focus_filter);
+    let mut ui = refuse_after(cx, &fake, |ui| ui.focus_node("issues-type"));
     assert!(ui.has(FIELD));
     assert!(!ui.editor_focused());
-    ui.type_text("x");
-    assert_eq!(ui.filter_value(), "x");
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
     assert_eq!(ui.editor_text(), "New words");
 }
 

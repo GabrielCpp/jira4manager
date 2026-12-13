@@ -12,7 +12,7 @@ use super::{Call, FakeJira, ListedIssues, PageAsk};
 use crate::port::{
     CANDIDATE_FIELDS, EPIC_ROW_FIELDS, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, ROW_FIELDS,
 };
-use crate::world::{MANAGER_EMAIL, Outcome, Refusal, World};
+use crate::world::{MANAGER_EMAIL, Outcome, Refusal, World, is_open_list};
 
 const TOKEN: &str = "fake-jira-token";
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -192,17 +192,9 @@ fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
     })
 }
 
-fn count_jql(value: &Value) -> Result<String, Refusal> {
-    match value.as_object().ok_or_else(bad_payload)?.get("jql") {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(text)) => Ok(text.clone()),
-        Some(_) => Err(bad_payload()),
-    }
-}
-
 pub(super) fn search_call(text: &str, fields: &[String]) -> Call {
-    if text.contains("statusCategory = \"To Do\"") {
-        return Call::SearchToDo;
+    if jql::parse(text).is_ok_and(|query| is_open_list(&query)) {
+        return Call::SearchOpen;
     }
     if fields.iter().map(String::as_str).eq(CANDIDATE_FIELDS) {
         return Call::SearchCandidates;
@@ -394,17 +386,6 @@ async fn route(
             let token = args.token.as_deref();
             fake.run_with_token(Some(call), &target, &args.jql, token, false, |w| {
                 w.search(&args.jql, args.max_results, &args.fields, token)
-            })
-            .await
-        }
-        ("POST", ["rest", "api", "3", "search", "approximate-count"]) => {
-            let jql = match json_body(bytes).and_then(|v| count_jql(&v)) {
-                Ok(jql) => jql,
-                Err(refusal) => return Some(Err(refusal)),
-            };
-            let target = project_of(&jql);
-            fake.run(Some(Call::CountIssues), &target, &jql, false, |w| {
-                w.count(&jql)
             })
             .await
         }

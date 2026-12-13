@@ -12,6 +12,7 @@ version = "0.1.0"
 app_name = "jira4manager"
 
 [workspace.dependencies]
+accesskit = "0.24"
 adf = { path = "crates/adf" }
 jira-api = { path = "crates/jira-api" }
 jira4manager-core = { path = "crates/core" }

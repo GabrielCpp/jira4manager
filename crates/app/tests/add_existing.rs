@@ -13,7 +13,7 @@ use support::epics::{
 };
 use support::{
     TOKEN, Ui, assert_named, assert_no_token, assert_toast_clears_at_four_seconds, none, open_as,
-    open_list, open_property, retype_line, some, tick_epic,
+    open_list, open_property, retype_line, some,
 };
 
 mod support;
@@ -349,8 +349,8 @@ fn the_issues_shortcuts_take_the_keyboard_from_the_picker(cx: &mut TestAppContex
         assert_shortcuts_that_leave_the_picker_open(&mut ui, &case, &focused, &SCROLL_KEYS);
         ui.press("/");
         closed(&mut ui);
-        focus_is(&mut ui, "issues-filter-text");
-        ui.press("escape");
+        focus_is(&mut ui, "issues-type");
+        ui.focus_node("issue-list");
 
         open_on(&mut ui, &fake, &case, control);
         ui.press("c");
@@ -825,12 +825,7 @@ fn the_epic_journey_survives_a_relaunch(cx: &mut TestAppContext) {
     let chip = ui.label(&format!("issue-{moved}-epic"));
     assert!(chip.contains(&case.first), "{chip}");
     assert!(!chip.contains(&case.second), "{chip}");
-    tick_epic(&mut ui, "Claims intake");
     assert!(ui.rows().contains(&moved));
-    tick_epic(&mut ui, "Claims intake");
-    tick_epic(&mut ui, "Audit trail");
-    some(ui.rows());
-    assert!(!ui.rows().contains(&moved));
 
     let mut ui = ui.relaunch().open(cx);
     ui.show_epics("CASE");

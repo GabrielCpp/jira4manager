@@ -16,7 +16,7 @@ fn grouped_header_shows_the_name_count_icon_and_expanded_state(cx: &mut TestAppC
     let mut ui = Ui::signed_in(cx);
     let header = ui.node("group-in-progress-in-progress");
     assert_eq!(header.role, Role::Button);
-    assert_eq!(header.label, "In progress, 3 issues, expanded");
+    assert_eq!(header.label, "In Progress, 2 issues, expanded");
     let icon = ui.node("group-in-progress-in-progress-icon");
     assert_eq!(icon.label, copy::category_label(Category::InProgress));
     assert_eq!(
@@ -25,8 +25,9 @@ fn grouped_header_shows_the_name_count_icon_and_expanded_state(cx: &mut TestAppC
     );
     assert_eq!(
         ui.rows_in("group-in-progress-in-progress"),
-        ["CASE-2", "CASE-4", "CASE-8"]
+        ["CASE-2", "CASE-8"]
     );
+    assert_eq!(ui.rows_in("group-in-progress-in-review"), ["CASE-4"]);
     assert!(ui.row_label("CASE-4").ends_with(" In Review"));
 }
 
@@ -47,21 +48,22 @@ fn grouped_unlisted_status_sits_in_the_group_of_its_category(cx: &mut TestAppCon
     assert_eq!(
         ui.groups(),
         [
+            "group-in-progress-blocked",
             "group-in-progress-in-progress",
+            "group-in-progress-in-review",
             "group-to-do-to-do",
             "group-done-done"
         ]
     );
-    assert!(
-        ui.rows_in("group-in-progress-in-progress")
-            .contains(&blocked),
-        "{blocked} is not in the In progress group"
+    assert_eq!(
+        ui.rows_in("group-in-progress-blocked"),
+        std::slice::from_ref(&blocked)
     );
     assert!(ui.row_label(&blocked).ends_with(" Blocked"));
 }
 
 #[gpui::test]
-fn grouped_backlog_and_to_do_are_one_to_do_group(cx: &mut TestAppContext) {
+fn grouped_backlog_and_to_do_are_two_groups_of_one_category(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     fake.with_world(|world| {
         let _ = world.add_issue("CASE1", "Task", "Triage the portal inbox", "To Do", "Low");
@@ -69,7 +71,10 @@ fn grouped_backlog_and_to_do_are_one_to_do_group(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE1");
     let labels = ui.group_labels();
-    assert_eq!(labels, ["To do, 2 issues, expanded"]);
+    assert_eq!(
+        labels,
+        ["Backlog, 1 issue, expanded", "To Do, 1 issue, expanded"]
+    );
     for id in ui.groups() {
         assert_eq!(
             ui.label(&format!("{id}-icon")),
@@ -94,8 +99,8 @@ fn grouped_row_shows_labels_epic_chip_avatar_and_age(cx: &mut TestAppContext) {
         ui.row_label("CASE-4"),
         "CASE-4 Route cases to the review queue In Review"
     );
-    assert_eq!(ui.label("issue-CASE-4-label-0"), "Filter by label alpha");
-    assert_eq!(ui.label("issue-CASE-4-label-1"), "Filter by label beta");
+    assert_eq!(ui.label("issue-CASE-4-label-0"), "alpha");
+    assert_eq!(ui.label("issue-CASE-4-label-1"), "beta");
     assert!(!ui.has("issue-CASE-4-label-2"));
     let chip = ui.node("issue-CASE-4-epic");
     assert_eq!(chip.role, Role::Button);
@@ -120,13 +125,13 @@ fn grouped_header_click_collapses_only_its_own_group(cx: &mut TestAppContext) {
     let second = "group-to-do-to-do";
     let other = ui.rows_in(second);
     ui.click(first);
-    assert_eq!(ui.label(first), "In progress, 3 issues, collapsed");
+    assert_eq!(ui.label(first), "In Progress, 2 issues, collapsed");
     none(ui.rows_in(first));
     assert_eq!(ui.rows_in(second), other);
-    assert_eq!(ui.label(second), "To do, 4 issues, expanded");
+    assert_eq!(ui.label(second), "To Do, 4 issues, expanded");
     ui.click(first);
-    assert_eq!(ui.label(first), "In progress, 3 issues, expanded");
-    assert_eq!(ui.rows_in(first), ["CASE-2", "CASE-4", "CASE-8"]);
+    assert_eq!(ui.label(first), "In Progress, 2 issues, expanded");
+    assert_eq!(ui.rows_in(first), ["CASE-2", "CASE-8"]);
 }
 
 #[gpui::test]
@@ -175,17 +180,16 @@ fn grouped_count_follows_show_done_and_the_project(cx: &mut TestAppContext) {
 #[gpui::test]
 fn grouped_later_pages_merge_into_the_groups_with_a_loading_line(cx: &mut TestAppContext) {
     let fake = jira_with_open_issues("CASE", 250);
-    let second = fake.hold_group_page(FakeGroup::InProgress, "CASE", 2);
+    let second = fake.hold_group_page(FakeGroup::Open, "CASE", 2);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(100);
-    assert_eq!(ui.label("issues-count-text"), copy::COUNTING);
     ui.scroll_to_end();
-    assert_eq!(ui.label("progress-loading"), copy::LOADING_MORE_ISSUES);
+    assert_eq!(ui.label("issues-open-more"), copy::LOADING);
     second.release();
     ui.await_rows(250);
     assert_eq!(ui.label("issues-count"), "250 issues");
     ui.scroll_to_end();
-    assert!(!ui.has("progress-loading"));
+    assert!(!ui.has("issues-open-more"));
     assert_eq!(ui.loaded_rows().len(), 250);
 }
 
@@ -206,11 +210,7 @@ fn grouped_empty_open_list_gives_way_to_the_to_do_empty_line_and_a_done_group_wh
     assert!(!ui.node("issues-show-done").disabled);
     ui.click("issues-show-done");
     assert!(!ui.has("issues-empty"));
-    assert_eq!(
-        ui.group_labels(),
-        ["To do, 0 issues, expanded", "Done, 2 issues, expanded"]
-    );
-    assert_eq!(ui.label("todo-empty"), copy::NO_TO_DO_ISSUES);
+    assert_eq!(ui.group_labels(), ["Done, 2 issues, expanded"]);
     assert_eq!(ui.rows_in("group-done-done").len(), 2);
 }
 
@@ -220,11 +220,11 @@ fn grouped_keyboard_collapses_and_expands_a_focused_header(cx: &mut TestAppConte
     let header = "group-in-progress-in-progress";
     ui.tab_to(header);
     ui.activate("enter");
-    assert_eq!(ui.label(header), "In progress, 3 issues, collapsed");
+    assert_eq!(ui.label(header), "In Progress, 2 issues, collapsed");
     none(ui.rows_in(header));
     ui.activate("space");
-    assert_eq!(ui.label(header), "In progress, 3 issues, expanded");
-    assert_eq!(ui.rows_in(header), ["CASE-2", "CASE-4", "CASE-8"]);
+    assert_eq!(ui.label(header), "In Progress, 2 issues, expanded");
+    assert_eq!(ui.rows_in(header), ["CASE-2", "CASE-8"]);
     let nodes = ui.within("issues");
     let mut ids: Vec<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
     ids.sort_unstable();
@@ -250,24 +250,16 @@ fn grouped_show_done_adds_the_done_group_with_its_own_loading_line(cx: &mut Test
     assert!(switch.pending);
     assert!(switch.selected);
     assert!(!switch.disabled);
-    assert_eq!(switch.label, copy::SHOWING_DONE);
-    assert_eq!(
-        ui.groups(),
-        [
-            "group-in-progress-in-progress",
-            "group-to-do-to-do",
-            "group-done-done"
-        ]
-    );
-    let loading = ui.node("done-loading");
+    assert_eq!(switch.label, copy::SHOW_DONE);
+    let loading = ui.node("issues-done-loading");
     assert_eq!(loading.role, Role::Status);
     assert_eq!(loading.label, copy::LOADING_MORE_ISSUES);
-    none(ui.rows_in("group-done-done"));
+    assert!(!ui.groups().contains(&"group-done-done".to_owned()));
     assert_eq!(ui.rows(), open);
     assert!(!ui.has("issues-loading"));
     held.release();
     ui.settle();
-    assert!(!ui.has("done-loading"));
+    assert!(!ui.has("issues-done-loading"));
     assert_eq!(ui.rows_in("group-done-done"), ["CASE-6"]);
     assert!(!ui.node("issues-show-done").pending);
 }

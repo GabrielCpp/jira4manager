@@ -4,14 +4,11 @@ use std::collections::{HashMap, HashSet};
 use jira_api::{IssueRow, ParentRef};
 
 use super::board_filters::FilterScope;
-use super::issue_list::scoped_rows;
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillSearch, PillView, ValueView};
 use crate::state::filter::{Filters, contains_needle, needle_of};
 use crate::state::highlight;
-use crate::state::issue_list::ProjectMemory;
-use crate::state::issues_group::IssuesGroup;
 use crate::state::value_filters::{EpicGroup, LabelMode, Pill, ValueFilters, ValueKey};
 
 type PillSource<'a> = (Vec<Cow<'a, IssueRow>>, Cow<'a, HashMap<String, String>>);
@@ -340,32 +337,6 @@ pub(super) fn idle_pills(filters: &Filters) -> Vec<PillView> {
 }
 
 impl AppModel {
-    pub(super) fn pills_view(&self, memory: &ProjectMemory) -> Vec<PillView> {
-        let rows = self.pill_rows(memory);
-        let rows: Vec<&IssueRow> = rows.iter().map(Cow::as_ref).collect();
-        let counted = memory.groups.iter().all(IssuesGroup::whole);
-        pills_over(&rows, &memory.epics, &self.filters, counted)
-    }
-
-    fn pill_rows<'a>(&self, memory: &'a ProjectMemory) -> Vec<Cow<'a, IssueRow>> {
-        memory
-            .groups
-            .unlisted_rows()
-            .chain(scoped_rows(memory))
-            .map(|row| self.with_shown_parent(row))
-            .collect()
-    }
-
-    fn with_shown_parent<'a>(&self, row: &'a IssueRow) -> Cow<'a, IssueRow> {
-        let shown = self.shown_row(row);
-        if shown.fields.parent == row.fields.parent {
-            return Cow::Borrowed(row);
-        }
-        let mut placed = row.clone();
-        placed.fields.parent.clone_from(&shown.fields.parent);
-        Cow::Owned(placed)
-    }
-
     fn open_scope(&self) -> Option<FilterScope> {
         self.filter_scope()
             .filter(|&scope| self.filters_of(scope).values.open.is_some())
@@ -373,10 +344,6 @@ impl AppModel {
 
     fn pill_source(&self, scope: FilterScope) -> Option<PillSource<'_>> {
         match scope {
-            FilterScope::Issues => {
-                let (_, memory) = self.shown_memory()?;
-                Some((self.pill_rows(memory), Cow::Borrowed(&memory.epics)))
-            }
             FilterScope::Board => Some((self.loaded_rows()?, self.board_epics())),
         }
     }
@@ -405,7 +372,9 @@ impl AppModel {
     }
 
     pub(super) fn settle_pill(&mut self) {
-        let scope = self.filter_scope().unwrap_or(FilterScope::Issues);
+        let Some(scope) = self.filter_scope() else {
+            return;
+        };
         let remembered = self.remembered_epic_groups(scope);
         let values = &mut self.filters_mut(scope).values;
         values.epic_groups.extend(remembered);
@@ -445,14 +414,6 @@ impl AppModel {
             found
         };
         match scope {
-            FilterScope::Issues => {
-                let Some((_, memory)) = self.shown_memory() else {
-                    return Vec::new();
-                };
-                read(&mut self.pill_rows(memory).iter().map(Cow::as_ref))
-                    .into_iter()
-                    .collect()
-            }
             FilterScope::Board => self.loaded_rows().map_or_else(Vec::new, |rows| {
                 read(&mut rows.iter().map(Cow::as_ref))
                     .into_iter()
@@ -499,13 +460,8 @@ impl AppModel {
         scope: FilterScope,
         edit: impl FnOnce(&mut ValueFilters),
     ) -> Vec<Cmd> {
-        let before = self.filters.clauses();
         edit(&mut self.filters_mut(scope).values);
-        if scope == FilterScope::Issues {
-            self.query_edited(&before)
-        } else {
-            Vec::new()
-        }
+        Vec::new()
     }
 
     pub(super) fn set_pill_search(&mut self, text: &str) -> Vec<Cmd> {

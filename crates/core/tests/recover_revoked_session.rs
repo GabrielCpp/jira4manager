@@ -87,7 +87,7 @@ fn a_401_on_the_project_list_returns_to_sign_in_with_the_stopped_message() {
 #[test]
 fn a_401_on_the_first_page_returns_to_sign_in_and_asks_for_no_later_page() {
     let jira = FakeJira::mockup_world();
-    jira.refuse_next(Call::Search, 401);
+    jira.refuse_next(Call::SearchOpen, 401);
     let harness = started(&jira);
     harness.sign_in();
     assert_revoked_screen(&harness);
@@ -98,11 +98,11 @@ fn a_401_on_the_first_page_returns_to_sign_in_and_asks_for_no_later_page() {
 #[test]
 fn a_401_on_a_later_page_returns_to_sign_in_instead_of_keeping_the_rows() {
     let jira = jira_with_open_issues("CASE", 250);
-    let first = jira.hold(Call::Search);
+    let first = jira.hold(Call::SearchOpen);
     let harness = started(&jira);
     harness.sign_in();
     harness.settle_until(|_| !searches(&jira).is_empty());
-    jira.refuse_next(Call::Search, 401);
+    jira.refuse_next(Call::SearchOpen, 401);
     first.release();
     harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     assert_revoked_screen(&harness);
@@ -278,11 +278,11 @@ fn several_401s_in_one_window_make_one_return_and_one_removal() {
 #[test]
 fn a_401_during_a_429_wait_cancels_the_retry() {
     let jira = jira_with_open_issues("CASE", 250);
-    let first = jira.hold(Call::Search);
+    let first = jira.hold(Call::SearchOpen);
     let harness = started(&jira);
     harness.sign_in();
     harness.settle_until(|_| !searches(&jira).is_empty());
-    jira.fail_next(Call::Search, rate_limited(Some(5)));
+    jira.fail_next(Call::SearchOpen, rate_limited(Some(5)));
     first.release();
     harness.settle_until(|_| harness.clock.registered(Duration::from_secs(5)) >= 1);
     let key = row_keys(&harness).remove(0);
@@ -504,7 +504,7 @@ fn pressing_sign_in_clears_the_stopped_message_and_the_mark_while_the_check_is_o
 #[test]
 fn a_401_on_the_relaunch_first_issue_page_uses_the_same_wording_and_removal() {
     let jira = FakeJira::mockup_world();
-    jira.refuse_next(Call::Search, 401);
+    jira.refuse_next(Call::SearchOpen, 401);
     let harness = relaunched(&jira, Some("CASE"));
     let view = assert_revoked_screen(&harness);
     assert_eq!(view.token_reset, 1);

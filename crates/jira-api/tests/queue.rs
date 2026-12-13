@@ -9,8 +9,6 @@ use jira_api::local_jira::{Call, Ending, FakeJira, Held, Recorded};
 use jira_api::{JiraApi, Queued, ROW_FIELDS};
 use tokio::task::JoinHandle;
 
-const COUNT_JQL: &str = "project = CASE AND statusCategory != Done";
-
 fn open_search(n: usize) -> String {
     format!("project = Q{n} AND statusCategory != Done ORDER BY priority DESC, updated DESC")
 }
@@ -21,7 +19,7 @@ fn queued(fake: &FakeJira) -> Arc<Queued> {
 
 fn hold_searches(fake: &FakeJira, range: std::ops::Range<usize>) -> Vec<Held> {
     range
-        .map(|n| fake.hold_where(Call::Search, &open_search(n)))
+        .map(|n| fake.hold_where(Call::SearchOpen, &open_search(n)))
         .collect()
 }
 
@@ -34,13 +32,6 @@ fn search(queue: &Arc<Queued>, n: usize) -> JoinHandle<()> {
 
 fn searches(queue: &Arc<Queued>, range: std::ops::Range<usize>) -> Vec<JoinHandle<()>> {
     range.map(|n| search(queue, n)).collect()
-}
-
-fn count(queue: &Arc<Queued>) -> JoinHandle<()> {
-    let queue = Arc::clone(queue);
-    tokio::spawn(async move {
-        let _ = queue.count_issues(COUNT_JQL).await;
-    })
 }
 
 async fn let_spawned_tasks_run() {
@@ -101,42 +92,13 @@ async fn a_fifth_search_waits_until_one_of_four_in_flight_ends() {
 }
 
 #[tokio::test]
-async fn a_freed_slot_goes_to_a_waiting_search_before_an_earlier_count() {
-    let fake = FakeJira::mockup_world();
-    let queue = queued(&fake);
-    let mut held = hold_searches(&fake, 0..4);
-    let mut tasks = searches(&queue, 0..4);
-    let_spawned_tasks_run().await;
-    tasks.push(count(&queue));
-    let_spawned_tasks_run().await;
-    tasks.push(search(&queue, 4));
-    let_spawned_tasks_run().await;
-
-    held.remove(0).release();
-
-    let log = reached(&fake, 6).await;
-    let next: Vec<(Call, &str)> = log[4..]
-        .iter()
-        .map(|seen| (seen.call, seen.detail.as_str()))
-        .collect();
-    assert_eq!(
-        next,
-        vec![
-            (Call::Search, open_search(4).as_str()),
-            (Call::CountIssues, COUNT_JQL)
-        ]
-    );
-    finish(held, tasks).await;
-}
-
-#[tokio::test]
 async fn aborted_waiters_never_reach_jira_and_leave_all_four_slots_free() {
     let fake = FakeJira::mockup_world();
     let queue = queued(&fake);
     let held = hold_searches(&fake, 0..4);
     let tasks = searches(&queue, 0..4);
     let_spawned_tasks_run().await;
-    let waiters = [search(&queue, 4), count(&queue)];
+    let waiters = [search(&queue, 4), search(&queue, 5)];
     let_spawned_tasks_run().await;
 
     for waiter in waiters {

@@ -5,10 +5,9 @@ use jira_api::{
 use serde_json::{Map, Value, json};
 
 use super::IssuesPage;
-use super::pills::tick;
 use super::{
-    Shown, answer, ask_the_list, detail, groups, later_page, main, opened, page, pane, row,
-    select_issue, send, server_error, toggle,
+    answer, ask_the_list, detail, groups, later_page, main, opened, page, pane, row, select_issue,
+    send, server_error,
 };
 use crate::app_model::{AppModel, Cmd, Msg, PickOwner};
 use crate::copy;
@@ -19,10 +18,8 @@ use crate::snapshot::{
 };
 use crate::state::content_edit::SaveKey;
 use crate::state::field_value::Pick;
-use crate::state::groups::GroupKind;
 use crate::state::pick_list::{PickAnswer, PickRead, PickWhat, people_picks};
 use crate::state::properties::Lead;
-use crate::state::value_filters::Pill;
 
 const NOW: i64 = 1_000_000;
 pub(super) const KEY: &str = "A-1";
@@ -2477,71 +2474,8 @@ fn a_row_that_loses_its_priority_keeps_its_place() {
     assert_eq!(row_of(&model, KEY).priority, None);
 }
 
-fn filtered_on_ana() -> AppModel {
-    let mut model = ready();
-    tick(&mut model, Pill::Assignee, "Ana");
-    assert_eq!(row_keys(&model), [KEY, OTHER]);
-    model
-}
-
-fn filter_change(model: &mut AppModel) {
-    send(
-        model,
-        Intent::SetFilterText {
-            text: "Summary".to_owned(),
-        },
-    );
-}
-
 fn ben() -> Value {
     user("acc-ben", "Ben")
-}
-
-#[test]
-fn an_edited_row_stays_until_the_filter_changes() {
-    let mut model = filtered_on_ana();
-
-    assign(&mut model, "acc-ben", "Ben");
-    assert_eq!(row_keys(&model), [KEY, OTHER]);
-    assert_eq!(row_of(&model, KEY).assignee.as_deref(), Some("Ben"));
-    confirm(&mut model, "assignee", ben());
-    assert_eq!(row_keys(&model), [KEY, OTHER]);
-    assert_eq!(row_of(&model, KEY).assignee.as_deref(), Some("Ben"));
-
-    filter_change(&mut model);
-
-    assert_eq!(row_keys(&model), [OTHER]);
-}
-
-#[test]
-fn a_filter_change_during_a_save_filters_by_the_shown_value() {
-    let mut model = filtered_on_ana();
-    assign(&mut model, "acc-ben", "Ben");
-
-    filter_change(&mut model);
-
-    assert_eq!(row_keys(&model), [OTHER]);
-    refused(&mut model, "assignee");
-    assert_eq!(row_keys(&model), [KEY, OTHER]);
-}
-
-#[test]
-fn a_row_listed_by_its_pending_value_stays_after_a_refusal_until_the_filter_changes() {
-    let mut model = listed_model();
-    let generation = ask_the_list(&mut model);
-    let mut rows = listing();
-    rows.rows[1].fields.priority = serde_json::from_value(json!({"id": "2", "name": "High"})).ok();
-    answer(&mut model, "A", generation, rows);
-    open(&mut model, KEY);
-    tick(&mut model, Pill::Priority, "Low");
-    pick(&mut model, "priority", "2");
-    tick(&mut model, Pill::Priority, "High");
-    tick(&mut model, Pill::Priority, "Low");
-    assert!(row_keys(&model).contains(&KEY.to_owned()));
-
-    refused(&mut model, "priority");
-
-    assert!(row_keys(&model).contains(&KEY.to_owned()));
 }
 
 #[test]
@@ -2557,118 +2491,4 @@ fn a_list_refresh_drops_a_row_that_no_longer_matches() {
 
     assert_eq!(row_keys(&model), [OTHER, KEY]);
     assert_eq!(row_of(&model, KEY).assignee.as_deref(), Some("Ana"));
-    assert!(model.filters.pinned.is_empty());
-}
-
-fn retitle(model: &mut AppModel, text: &str) {
-    send(
-        model,
-        Intent::StartTitleEdit {
-            key: KEY.to_owned(),
-        },
-    );
-    send(
-        model,
-        Intent::SubmitTitle {
-            key: KEY.to_owned(),
-            text: text.to_owned(),
-        },
-    );
-}
-
-fn title_sent(model: &mut AppModel, result: Result<(), JiraError>) {
-    model.update(Msg::TitleSent {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        result,
-    });
-}
-
-fn listed_keys(model: &AppModel) -> Vec<String> {
-    match super::shown(model).1 {
-        Shown::Groups { .. } => row_keys(model),
-        _ => Vec::new(),
-    }
-}
-
-fn filtered_on_the_title() -> AppModel {
-    let mut model = ready();
-    let title = row_of(&model, KEY).summary;
-    send(&mut model, Intent::SetFilterText { text: title });
-    assert!(row_keys(&model).contains(&KEY.to_owned()));
-    model
-}
-
-#[test]
-fn a_retitled_row_stays_until_the_filter_changes() {
-    let mut model = filtered_on_the_title();
-
-    retitle(&mut model, "Renamed");
-    assert!(row_of(&model, KEY).saving);
-    title_sent(&mut model, Ok(()));
-    model.update(Msg::TitleRead {
-        epoch: model.epoch,
-        key: KEY.to_owned(),
-        result: Ok(IssueSummary {
-            key: KEY.to_owned(),
-            fields: SummaryFields {
-                summary: Some("Renamed".to_owned()),
-                updated: String::new(),
-            },
-        }),
-    });
-    assert_eq!(row_of(&model, KEY).summary, "Renamed");
-
-    let title = row_of(&model, KEY).summary;
-    send(
-        &mut model,
-        Intent::SetFilterText {
-            text: format!("{title} and more"),
-        },
-    );
-
-    assert_eq!(listed_keys(&model), Vec::<String>::new());
-}
-
-#[test]
-fn a_row_listed_by_its_pending_title_stays_after_a_refusal() {
-    let mut model = ready();
-    retitle(&mut model, "Renamed");
-    send(
-        &mut model,
-        Intent::SetFilterText {
-            text: "Renamed".to_owned(),
-        },
-    );
-    assert_eq!(row_keys(&model), [KEY]);
-
-    title_sent(&mut model, Err(server_error()));
-
-    assert_eq!(row_keys(&model), [KEY]);
-}
-
-fn edited_while_the_done_page_is_out() -> (AppModel, Vec<Cmd>) {
-    let mut model = filtered_on_ana();
-    let cmds = toggle(&mut model);
-    assign(&mut model, "acc-ben", "Ben");
-    confirm(&mut model, "assignee", ben());
-    (model, cmds)
-}
-
-#[test]
-fn an_edited_row_stays_when_the_done_issues_arrive_or_fail() {
-    for result in [Ok((Vec::new(), None)), Err(server_error())] {
-        let (mut model, cmds) = edited_while_the_done_page_is_out();
-
-        super::land_page(&mut model, &cmds, GroupKind::Done, result);
-
-        assert_eq!(row_keys(&model), [KEY, OTHER]);
-    }
-}
-
-#[test]
-fn turning_show_done_off_drops_a_row_that_no_longer_matches() {
-    let (mut model, _) = edited_while_the_done_page_is_out();
-    toggle(&mut model);
-    assert_eq!(row_keys(&model), [OTHER]);
 }

@@ -2,10 +2,10 @@ use jira_api::{CreateField, FieldError, JiraError, Person};
 use serde_json::{Value, json};
 
 use super::create::{
-    created, creates, field_row, open, open_in, read_of, refused, screen_of, sent_create, submit,
-    switch, typed, view,
+    created, creates, field_row, open, read_of, refused, screen_of, sent_create, submit, switch,
+    typed, view,
 };
-use super::{send, settled};
+use super::send;
 use crate::app_model::{AppModel, Cmd, Msg, PickOwner};
 use crate::copy;
 use crate::snapshot::{CreateView, FieldControl, Intent};
@@ -902,26 +902,6 @@ fn an_unreachable_sprint_read_shows_the_error_with_the_clearing_row_and_the_chos
     );
     assert_eq!(labels_in(&model), [copy::BACKLOG, "Sprint 15"]);
     assert_eq!(picked(&model, SPRINT), "Sprint 15");
-}
-
-#[test]
-fn a_filter_hiding_a_create_into_a_sprint_adds_the_hidden_sentence_after_the_sprint_toast() {
-    let mut model = settled(&["A-1"]);
-    send(
-        &mut model,
-        Intent::SetFilterText {
-            text: "A-1".to_owned(),
-        },
-    );
-    let (mut model, generation) = open_in(model, story());
-    pick(&mut model, SPRINT, "", sprints(), "15");
-    typed(&mut model, "Fix login", "");
-    submit(&mut model);
-    created(&mut model, generation, "A-9");
-    assert_eq!(
-        model.snapshot().message.unwrap().text,
-        copy::created_in_sprint_hidden("A-9", "Sprint 15")
-    );
 }
 
 #[test]

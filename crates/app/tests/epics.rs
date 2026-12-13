@@ -622,8 +622,7 @@ fn the_sidebar_entries_move_between_the_views_and_keep_the_filters(cx: &mut Test
     ui.sign_in();
     assert!(ui.node("project-CASE-issues").selected);
     let issues = ui.rows();
-    ui.press("/");
-    ui.type_text("Safari");
+    ui.tick_type("Bug");
     let filtered = ui.rows();
     assert!(filtered.len() < issues.len());
 
@@ -637,7 +636,7 @@ fn the_sidebar_entries_move_between_the_views_and_keep_the_filters(cx: &mut Test
     ui.click("project-CASE-issues");
 
     assert_eq!(ui.rows(), filtered);
-    assert_eq!(ui.filter_value(), "Safari");
+    assert_eq!(ui.label("issues-type"), "Type: Bug");
     none(ui.find("epic-list"));
     assert!(ui.has("refresh"));
     none(ui.find("sidebar-menu"));

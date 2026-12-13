@@ -16,7 +16,6 @@ use crate::state::groups::StatusBook;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterScope {
-    Issues,
     Board,
 }
 
@@ -104,22 +103,19 @@ impl AppModel {
             return None;
         }
         match self.view {
-            ViewKind::Issues => self.shown_memory().map(|_| FilterScope::Issues),
             ViewKind::Board => self.loaded_tab().map(|_| FilterScope::Board),
-            ViewKind::Epics => None,
+            ViewKind::Issues | ViewKind::Epics => None,
         }
     }
 
     pub(super) fn filters_of(&self, scope: FilterScope) -> &Filters {
         match scope {
-            FilterScope::Issues => &self.filters,
             FilterScope::Board => &self.board_filters.filters,
         }
     }
 
     pub(super) fn filters_mut(&mut self, scope: FilterScope) -> &mut Filters {
         match scope {
-            FilterScope::Issues => &mut self.filters,
             FilterScope::Board => &mut self.board_filters.filters,
         }
     }

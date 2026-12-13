@@ -3,10 +3,11 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable as _, FontWeight,
-    HighlightStyle, Hsla, InteractiveElement, Interactivity, IntoElement, KeyboardButton,
-    Modifiers, ParentElement, Pixels, Point, Render, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, StyledText, Window, div, px,
+    AccessibleAction, AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable as _,
+    FontWeight, HighlightStyle, Hsla, InteractiveElement, Interactivity, IntoElement,
+    KeyboardButton, Modifiers, ParentElement, Pixels, Point, Render, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledText,
+    Window, div, px,
 };
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -72,6 +73,7 @@ pub struct Btn {
     body: Option<AnyElement>,
     suffix: Option<AnyElement>,
     tooltip: Option<SharedString>,
+    assistive: bool,
 }
 
 fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
@@ -101,6 +103,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         body: None,
         suffix: None,
         tooltip: None,
+        assistive: false,
     }
 }
 
@@ -193,6 +196,12 @@ pub fn select_option(id: &str, label: &str) -> Btn {
 
 impl Btn {
     activation_builders!();
+
+    #[must_use]
+    pub fn on_assistive_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.assistive = true;
+        self.on_click(handler)
+    }
 
     #[must_use]
     pub fn on_press(mut self, handler: impl Fn(Press, &mut Window, &mut App) + 'static) -> Self {
@@ -459,6 +468,9 @@ impl Btn {
             button = Aria(button).aria_description(text.clone()).0.tooltip(text);
         }
         if let Some(handler) = self.handler {
+            if self.assistive {
+                button = on_assistive(button, &handler);
+            }
             button = button.on_click(move |_, window, app| handler(window, app));
         }
         if let Some(press) = self.press {
@@ -504,6 +516,15 @@ impl RenderOnce for Btn {
             None => button.into_any_element(),
         }
     }
+}
+
+fn on_assistive(button: Button, handler: &Handler) -> Button {
+    let handler = Rc::clone(handler);
+    Aria(button)
+        .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
+            handler(window, app);
+        })
+        .0
 }
 
 fn as_inline_link(
@@ -1197,19 +1218,17 @@ pub fn described(id: &str, element: Stateful<Div>, text: &str) -> Stateful<Div> 
     element.aria_description(SharedString::from(text.to_owned()))
 }
 
-pub fn list_moves(
-    wrapper: Stateful<Div>,
-    step: Rc<dyn Fn(bool)>,
-    close: Rc<dyn Fn()>,
-) -> Stateful<Div> {
+pub type ListStep = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+pub fn list_moves(wrapper: Stateful<Div>, step: ListStep, close: Rc<dyn Fn()>) -> Stateful<Div> {
     let down = Rc::clone(&step);
     wrapper
-        .capture_action(move |_: &MoveDown, _, cx| {
-            down(true);
+        .capture_action(move |_: &MoveDown, window, cx| {
+            down(true, window, cx);
             cx.stop_propagation();
         })
-        .capture_action(move |_: &MoveUp, _, cx| {
-            step(false);
+        .capture_action(move |_: &MoveUp, window, cx| {
+            step(false, window, cx);
             cx.stop_propagation();
         })
         .capture_action(move |_: &Escape, _, cx| {
@@ -1220,7 +1239,7 @@ pub fn list_moves(
 
 pub fn list_keys(
     wrapper: Stateful<Div>,
-    step: impl Fn(bool, &mut Window) + 'static,
+    step: impl Fn(bool, &mut Window, &mut App) + 'static,
     close: Rc<dyn Fn()>,
     swallows: impl Fn(&str) -> bool + 'static,
 ) -> Stateful<Div> {
@@ -1241,8 +1260,8 @@ pub fn list_keys(
             return;
         }
         match event.keystroke.key.as_str() {
-            "down" => step(true, window),
-            "up" => step(false, window),
+            "down" => step(true, window, cx),
+            "up" => step(false, window, cx),
             "escape" => close(),
             "h" | "l" | "x" | "m" => {}
             key if swallows(key) => {}

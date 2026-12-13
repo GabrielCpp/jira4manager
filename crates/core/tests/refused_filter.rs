@@ -2,380 +2,206 @@
 
 mod support;
 
-use j4m_core::snapshot::{GroupKind, ViewKind};
+use std::time::Duration;
+
+use j4m_core::snapshot::{ListKind, ViewKind};
 use j4m_core::test_support::CoreHarness;
 use j4m_core::{Intent, copy};
-use jira_api::local_jira::{Call, FakeGroup, FakeJira, Held, ListFault, Recorded};
-use jira_api::scenario;
+use jira_api::local_jira::{Call, FakeJira, FilterFault, Held};
 use support::large::{
-    LARGE, cut_off_at, cut_off_large, limited, line, refused, throttle, to_do_jql, todo_rows,
-    total, try_again, undimmed, view_count, wide,
+    LARGE, answered, cut_off_large, line, open_end, open_groups, open_rows, open_searches, refused,
+    try_again, view_count,
 };
 use support::{
-    choose_type, filter_text, filter_type, select_project, shown_group, todo_group, toolbar_view,
+    filter_type, more_end, picker_type_id, select_project, tick_type, ticked_types, toolbar_view,
 };
 
-const PARSER: &str = "Error in the JQL Query: The quoted string is not terminated.";
-const FAKE_REFUSAL: &str = "The fake refused this call with 400.";
-const QUOTED: &str = "export \"timeout";
+const TYPE_INVALID: &str = "The issue type selected is invalid.";
+
+fn fault(fake: &FakeJira, make: impl Fn(String, String) -> FilterFault) {
+    fake.with_world(|world| {
+        let id = world.type_id_of(LARGE, "Bug").unwrap();
+        world.add_filter_fault(make(LARGE.to_owned(), id));
+    });
+}
 
 fn refused_large() -> (FakeJira, CoreHarness) {
     let (fake, harness) = cut_off_large();
-    filter_text(&harness, QUOTED);
-    undimmed(&harness);
+    fault(&fake, |project, type_id| FilterFault::Refused {
+        project,
+        type_id,
+    });
+    filter_type(&harness, "Bug");
+    answered(&harness);
     (fake, harness)
 }
 
-fn sent(fake: &FakeJira) -> Vec<Recorded> {
-    support::requests_to(fake, Call::SearchToDo)
-        .into_iter()
-        .filter(|request| request.detail.starts_with(&format!("project = {LARGE} ")))
-        .collect()
-}
-
 fn held_retry(fake: &FakeJira, harness: &CoreHarness) -> Held {
-    let held = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
     try_again(harness);
     held
 }
 
 #[test]
-fn a_refused_text_keeps_the_rows_the_text_and_the_count_and_raises_jiras_message() {
+fn a_refused_type_keeps_the_rows_the_tick_and_the_count_and_raises_jiras_message() {
     let (fake, harness) = cut_off_large();
-    let before = sent(&fake).len();
+    fault(&fake, |project, type_id| FilterFault::Refused {
+        project,
+        type_id,
+    });
+    let before = open_searches(&fake).len();
 
-    filter_text(&harness, QUOTED);
-    undimmed(&harness);
+    filter_type(&harness, "Bug");
+    answered(&harness);
 
-    let todo = todo_group(&harness);
-    assert_eq!(todo.rows.len(), 1_000);
-    assert_eq!(todo.foot, Some(cut_off_at(1_000)));
-    assert_eq!(
-        view_count(&harness),
-        Some(copy::about_issues(total() as u64))
-    );
-    assert_eq!(toolbar_view(&harness).filters.text, QUOTED);
-    assert_eq!(refused(&harness), Some(line(PARSER, true, 1)));
-    let searches = sent(&fake);
+    assert_eq!(open_rows(&harness), 1_000);
+    assert_eq!(open_end(&harness), Some(more_end(1_000)));
+    assert_eq!(view_count(&harness).as_deref(), Some("1,000+ issues"));
+    assert_eq!(ticked_types(&harness), ["Bug"]);
+    assert_eq!(refused(&harness), Some(line(TYPE_INVALID, true, 1)));
+    let searches = open_searches(&fake);
     assert_eq!(searches.len(), before + 1);
-    assert_eq!(searches[before].detail, to_do_jql(&harness, None, QUOTED));
+    assert!(searches[before].detail.contains("issuetype in ("));
 }
 
 #[test]
-fn the_corrected_text_lists_the_far_match_and_the_line_is_gone() {
+fn a_corrected_selection_lists_the_far_match_and_the_line_is_gone() {
     let (_fake, harness) = refused_large();
 
-    filter_text(&harness, "export timeout");
-    undimmed(&harness);
+    tick_type(&harness, "Bug");
+    tick_type(&harness, "Task");
+    answered(&harness);
 
-    assert_eq!(
-        support::large::summaries(todo_group(&harness)),
-        [scenario::LARGE_MATCH]
-    );
+    assert_eq!(ticked_types(&harness), ["Task"]);
     assert_eq!(refused(&harness), None);
+    let groups = open_groups(&harness);
+    assert!(
+        groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .all(|row| row.issue_type.as_deref() == Some("Task"))
+    );
+    assert!(open_rows(&harness) > 0);
 }
 
 #[test]
 fn a_change_keeps_the_line_and_its_message_until_its_search_answers() {
     let (fake, harness) = refused_large();
-    let held = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
 
-    filter_text(&harness, "export timeout");
+    tick_type(&harness, "Bug");
+    tick_type(&harness, "Task");
+    harness.settle();
+    harness.advance(j4m_core::PAUSE);
+    harness.settle();
 
-    assert_eq!(refused(&harness), Some(line(PARSER, false, 1)));
-    assert!(todo_group(&harness).dimmed);
+    assert_eq!(refused(&harness), Some(line(TYPE_INVALID, false, 1)));
     assert_eq!(view_count(&harness).as_deref(), Some(copy::FILTERING));
     held.release();
-    undimmed(&harness);
+    answered(&harness);
     assert_eq!(refused(&harness), None);
 }
 
 #[test]
 fn try_again_sends_one_search_keeps_the_line_disabled_then_announces_the_same_message_again() {
     let (fake, harness) = refused_large();
-    let before = sent(&fake).len();
+    let before = open_searches(&fake).len();
 
     let held = held_retry(&fake, &harness);
     try_again(&harness);
+    harness.settle();
 
-    assert_eq!(sent(&fake).len(), before + 1);
-    assert_eq!(refused(&harness), Some(line(PARSER, false, 1)));
-    assert!(todo_group(&harness).dimmed);
-    assert_eq!(todo_rows(&harness), 1_000);
+    assert_eq!(open_searches(&fake).len(), before + 1);
+    assert_eq!(refused(&harness), Some(line(TYPE_INVALID, false, 1)));
+    assert_eq!(open_rows(&harness), 1_000);
     assert_eq!(view_count(&harness).as_deref(), Some(copy::FILTERING));
 
     held.release();
-    undimmed(&harness);
+    answered(&harness);
 
-    assert_eq!(refused(&harness), Some(line(PARSER, true, 2)));
-    assert_eq!(todo_rows(&harness), 1_000);
-    assert_eq!(sent(&fake).len(), before + 1);
+    assert_eq!(refused(&harness), Some(line(TYPE_INVALID, true, 2)));
+    assert_eq!(open_rows(&harness), 1_000);
+    assert_eq!(open_searches(&fake).len(), before + 1);
 }
 
 #[test]
-fn try_again_asks_for_the_filters_as_they_are_now() {
+fn a_refusal_resumes_the_shown_chain_so_load_more_still_reads_the_next_run() {
     let (fake, harness) = refused_large();
-    let newer = "export \"other";
-    filter_text(&harness, newer);
-    undimmed(&harness);
-    let before = sent(&fake).len();
+    let before = open_searches(&fake).len();
 
-    try_again(&harness);
-    undimmed(&harness);
-
-    let searches = sent(&fake);
-    assert_eq!(searches.len(), before + 1);
-    assert_eq!(searches[before].detail, to_do_jql(&harness, None, newer));
-}
-
-#[test]
-fn a_refusal_on_demand_replaces_the_message_of_the_first() {
-    let (fake, harness) = refused_large();
-    fake.refuse_next(Call::SearchToDo, 400);
-
-    filter_type(&harness, "Bug");
-    undimmed(&harness);
-
-    assert_eq!(refused(&harness), Some(line(FAKE_REFUSAL, true, 2)));
-}
-
-#[test]
-fn an_answer_with_no_message_reads_the_fallback() {
-    let (fake, harness) = cut_off_large();
-    fake.fail_next(
-        Call::SearchToDo,
-        jira_api::JiraError::status(503, Vec::new()),
-    );
-
-    filter_text(&harness, "export timeout");
-    undimmed(&harness);
-
-    assert_eq!(todo_rows(&harness), 1_000);
-    assert_eq!(
-        refused(&harness),
-        Some(line(copy::SEARCH_NOT_ANSWERED, true, 1))
-    );
-}
-
-#[test]
-fn a_lost_connection_raises_no_line_and_leaves_a_shown_one() {
-    let (fake, harness) = cut_off_large();
-    fake.fail_next(Call::SearchToDo, jira_api::JiraError::Unreachable);
-    filter_text(&harness, "export timeout");
-    undimmed(&harness);
-    assert_eq!(refused(&harness), None);
-    assert_eq!(todo_rows(&harness), 1_000);
-
-    filter_text(&harness, QUOTED);
-    undimmed(&harness);
-    assert_eq!(refused(&harness), Some(line(PARSER, true, 1)));
-    fake.fail_next(Call::SearchToDo, jira_api::JiraError::Unreachable);
-    try_again(&harness);
-    undimmed(&harness);
-
-    assert_eq!(refused(&harness), Some(line(PARSER, true, 1)));
-}
-
-#[test]
-fn a_throttled_search_replaces_the_line_with_the_throttle_line_and_stop_does_not_bring_it_back() {
-    let (fake, harness) = refused_large();
-    fake.list_fault(limited(20, true, None));
-
-    filter_text(&harness, "export timeout");
-    harness.settle_until(|_| throttle(&harness).is_some());
-
-    assert!(throttle(&harness).is_some());
-    assert_eq!(refused(&harness), None);
-    assert_eq!(todo_rows(&harness), 1_000);
-    harness.send(Intent::StopThrottle);
-    assert_eq!(throttle(&harness), None);
-    assert_eq!(refused(&harness), None);
-    assert_eq!(todo_rows(&harness), 1_000);
-}
-
-#[test]
-fn a_pause_that_ends_on_the_shown_filters_clears_the_line_without_a_search() {
-    let (fake, harness) = refused_large();
-    let before = sent(&fake).len();
-
-    filter_text(&harness, "");
-    undimmed(&harness);
-
-    assert_eq!(refused(&harness), None);
-    assert_eq!(sent(&fake).len(), before);
-    assert_eq!(todo_rows(&harness), 1_000);
-}
-
-#[test]
-fn a_tick_of_another_picker_sends_nothing_and_keeps_the_line() {
-    let (fake, harness) = refused_large();
-    let before = sent(&fake).len();
-
-    support::pick_value(&harness, j4m_core::snapshot::Pill::Priority, "High");
+    support::load_more_of(&harness, ListKind::Open);
+    harness.settle_until(|_| open_rows(&harness) > 1_000);
     harness.settle();
 
-    assert_eq!(sent(&fake).len(), before);
-    assert_eq!(
-        refused(&harness).map(|view| view.message),
-        Some(PARSER.to_owned())
-    );
+    assert!(open_rows(&harness) > 1_000);
+    assert!(open_searches(&fake).len() > before);
+    assert_eq!(ticked_types(&harness), ["Bug"]);
 }
 
 #[test]
-fn leaving_and_returning_shows_the_same_message_without_a_new_announcement() {
+fn a_failed_filter_search_raises_a_line_and_keeps_the_rows() {
+    let (fake, harness) = cut_off_large();
+    fault(&fake, |project, type_id| FilterFault::Failed {
+        project,
+        type_id,
+    });
+
+    filter_type(&harness, "Bug");
+    answered(&harness);
+
+    assert_eq!(open_rows(&harness), 1_000);
+    assert!(refused(&harness).is_some());
+}
+
+#[test]
+fn a_throttled_filter_search_ends_in_the_429_line_after_its_silent_retries() {
+    let (fake, harness) = cut_off_large();
+    fault(&fake, |project, type_id| FilterFault::Limited {
+        project,
+        type_id,
+    });
+
+    filter_type(&harness, "Bug");
+    for _ in 0..10 {
+        harness.settle();
+        harness.advance(Duration::from_secs(1));
+    }
+    harness.settle();
+
+    assert_eq!(open_rows(&harness), 1_000);
+    let shown = refused(&harness).unwrap();
+    assert_eq!(shown.message, copy::FILTER_THROTTLED);
+}
+
+#[test]
+fn leaving_and_returning_keeps_the_ticks_and_switching_project_clears_the_line_with_them() {
     let (_fake, harness) = refused_large();
 
     harness.send(Intent::ShowView {
         view: ViewKind::Epics,
     });
-    assert!(support::main_view(&harness).issues.is_none());
+    harness.settle();
     harness.send(Intent::ShowView {
         view: ViewKind::Issues,
     });
-    harness.settle_until(|_| !todo_group(&harness).dimmed);
     harness.settle();
-
-    let view = refused(&harness).unwrap();
-    assert_eq!(view.message, PARSER);
-    assert_eq!(view.announcement, 1);
-    assert_eq!(todo_rows(&harness), 1_000);
-}
-
-#[test]
-fn switching_project_clears_the_line_with_the_filters() {
-    let (_fake, harness) = refused_large();
+    assert_eq!(ticked_types(&harness), ["Bug"]);
+    assert!(refused(&harness).is_some());
 
     select_project(&harness, "CASE");
     assert_eq!(refused(&harness), None);
-    select_project(&harness, LARGE);
-    harness.settle();
-
-    assert_eq!(refused(&harness), None);
-    assert_eq!(toolbar_view(&harness).filters.text, "");
+    assert_eq!(ticked_types(&harness), Vec::<String>::new());
 }
 
 #[test]
-fn another_groups_refused_search_raises_no_line() {
-    let (fake, harness) = wide();
-    select_project(&harness, support::large::WIDE);
-    harness.settle_until(|_| {
-        [GroupKind::InProgress, GroupKind::ToDo]
-            .into_iter()
-            .all(|kind| shown_group(&harness, kind).is_some_and(|group| group.rows.len() == 1_000))
-    });
-    harness.settle();
-    fake.refuse_next(Call::Search, 400);
-
-    filter_text(&harness, "export timeout");
-    harness.settle_until(|_| !todo_group(&harness).dimmed);
-    harness.settle();
-
-    assert_eq!(refused(&harness), None);
-    assert!(
-        shown_group(&harness, GroupKind::InProgress).is_some_and(|group| !group.rows.is_empty())
-    );
-}
-
-#[test]
-fn a_refused_count_and_a_failed_page_raise_no_line() {
-    let (fake, harness) = cut_off_large();
-    fake.refuse_next(Call::CountIssues, 400);
-    filter_text(&harness, "export timeout");
-    undimmed(&harness);
-    assert_eq!(refused(&harness), None);
-    choose_type(&harness, "Bug");
-    harness.settle();
-    assert_eq!(refused(&harness), None);
-}
-
-#[test]
-fn a_filter_lost_without_an_answer_retires_the_line_of_the_old_text() {
-    let (fake, harness) = refused_large();
-    assert_eq!(refused(&harness), Some(line(PARSER, true, 1)));
-
-    fake.fail_next(Call::SearchToDo, jira_api::JiraError::Unreachable);
-    filter_text(&harness, "export timeout");
-    undimmed(&harness);
-
-    assert_eq!(refused(&harness), None);
-    assert_eq!(todo_rows(&harness), 1_000);
-    assert_eq!(filter_text_shown(&harness), "export timeout");
-}
-
-fn filter_text_shown(harness: &CoreHarness) -> String {
-    toolbar_view(harness).filters.text
-}
-
-fn wide_ready() -> (FakeJira, CoreHarness) {
-    let (fake, harness) = wide();
-    select_project(&harness, support::large::WIDE);
-    harness.settle_until(|_| {
-        [GroupKind::InProgress, GroupKind::ToDo]
-            .into_iter()
-            .all(|kind| shown_group(&harness, kind).is_some_and(|group| group.rows.len() == 1_000))
-    });
-    harness.settle();
-    (fake, harness)
-}
-
-#[test]
-fn a_throttle_of_another_group_keeps_the_to_do_line_for_after_stop() {
-    let (fake, harness) = wide_ready();
-    filter_text(&harness, QUOTED);
-    undimmed(&harness);
-    assert_eq!(
-        refused(&harness).map(|view| view.message),
-        Some(PARSER.to_owned())
-    );
-    fake.list_fault(ListFault::Limited {
-        group: FakeGroup::InProgress,
-        project: support::large::WIDE.to_owned(),
-        seconds: 20,
-        text_only: true,
-        times: None,
-    });
-    let held = fake.hold(Call::SearchToDo);
-
-    filter_text(&harness, "export timeout");
-    harness.settle_until(|_| throttle(&harness).is_some());
-    assert!(throttle(&harness).is_some());
-    harness.send(Intent::StopThrottle);
-
-    assert_eq!(
-        refused(&harness).map(|view| view.message),
-        Some(PARSER.to_owned())
-    );
-    held.release();
-}
-
-#[test]
-fn another_groups_refused_search_is_asked_again_when_the_view_returns() {
-    let (fake, harness) = wide_ready();
-    fake.refuse_next(Call::Search, 400);
-    filter_text(&harness, "export timeout");
-    harness.settle_until(|_| !todo_group(&harness).dimmed);
-    harness.settle();
-    let stale = shown_group(&harness, GroupKind::InProgress)
-        .unwrap()
-        .rows
-        .len();
-    assert_eq!(stale, 1_000);
-
-    harness.send(Intent::ShowView {
-        view: ViewKind::Epics,
-    });
-    harness.send(Intent::ShowView {
-        view: ViewKind::Issues,
-    });
-    harness.settle_until(|_| {
-        shown_group(&harness, GroupKind::InProgress).is_some_and(|group| group.rows.len() < 1_000)
-    });
-
-    assert!(
-        shown_group(&harness, GroupKind::InProgress)
-            .unwrap()
-            .rows
-            .len()
-            < 1_000
-    );
+fn the_picker_offers_each_standard_type_and_ids_come_from_jira() {
+    let (_fake, harness) = cut_off_large();
+    let picker = toolbar_view(&harness).types;
+    let names: Vec<&str> = picker
+        .options
+        .iter()
+        .map(|option| option.name.as_str())
+        .collect();
+    assert_eq!(names, ["Bug", "Story", "Task"]);
+    assert_ne!(picker_type_id(&picker, "Bug"), "");
 }

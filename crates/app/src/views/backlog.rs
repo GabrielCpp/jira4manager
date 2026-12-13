@@ -563,7 +563,7 @@ impl Drawing {
                 key: item.key.clone(),
             }),
             epic: |row, epic| Intent::Board(BoardIntent::OpenRowEpic { row, epic }),
-            press: &self.press,
+            press: Some(&self.press),
             order: ChipOrder::EpicFirst,
             age_width,
             move_to: Some(if scrum {

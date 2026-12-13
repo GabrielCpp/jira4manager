@@ -291,7 +291,7 @@ fn a_move_updates_both_epics_and_the_issues_view_without_a_reload() {
 
     assert_ne!(progress(&harness, &records.second), before);
     assert_eq!(parent_of(&fake, &moved), Some(records.first.clone()));
-    let reload = fake.hold(Call::Search);
+    let reload = fake.hold(Call::SearchOpen);
     show(&harness, ViewKind::Issues);
     harness.settle();
     assert_ne!(shown_rows(&harness), 0);
@@ -372,7 +372,7 @@ fn a_refused_attach_leaves_the_issues_chip_on_the_former_epic_or_none() {
         assert!(!child_keys(&harness).contains(key), "{key}");
     }
 
-    let reload = fake.hold(Call::Search);
+    let reload = fake.hold(Call::SearchOpen);
     show(&harness, ViewKind::Issues);
     harness.settle();
 

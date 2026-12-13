@@ -1,8 +1,6 @@
-use std::collections::HashSet;
-
 use jira_api::{IssueRow, IssueType, ParentType};
 
-use super::value_filters::{Picks, Pill, ValueFilters};
+use super::value_filters::{Pill, ValueFilters};
 use crate::copy;
 use crate::snapshot::TypeChip;
 
@@ -13,24 +11,11 @@ pub const EPIC_PARENT: ParentType = ParentType {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
     pub type_id: Option<String>,
+    pub type_ids: Vec<String>,
+    pub types_open: bool,
     pub text: String,
     pub values: ValueFilters,
     pub revision: u64,
-    pub pinned: HashSet<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueryClauses {
-    type_id: Option<String>,
-    text: String,
-    picks: Picks,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selection {
-    type_id: Option<String>,
-    text: String,
-    values: Picks,
 }
 
 #[must_use]
@@ -138,7 +123,10 @@ pub fn is_standard(kind: &IssueType) -> bool {
 impl Filters {
     #[must_use]
     pub fn active(&self) -> bool {
-        self.type_id.is_some() || !self.text.trim().is_empty() || self.values.active()
+        self.type_id.is_some()
+            || !self.type_ids.is_empty()
+            || !self.text.trim().is_empty()
+            || self.values.active()
     }
 
     pub fn reset(&mut self) {
@@ -149,8 +137,9 @@ impl Filters {
 
     pub fn clear_except_text(&mut self) {
         self.type_id = None;
+        self.type_ids.clear();
+        self.types_open = false;
         self.values.reset();
-        self.pinned.clear();
     }
 
     #[must_use]
@@ -169,32 +158,25 @@ impl Filters {
         self.matches_except(row, needle, None)
     }
 
-    #[must_use]
-    pub fn lists(&self, row: &IssueRow, needle: Option<&str>) -> bool {
-        self.pinned.contains(&row.key) || self.matches_with(row, needle)
-    }
-
     fn matches_type(&self, row: &IssueRow) -> bool {
         self.type_id.as_ref().is_none_or(|id| {
             row.fields.issuetype.as_ref().map(|kind| kind.id.as_str()) == Some(id.as_str())
         })
     }
 
-    #[must_use]
-    pub fn clauses(&self) -> QueryClauses {
-        QueryClauses {
-            type_id: self.type_id.clone(),
-            text: self.text.trim().to_owned(),
-            picks: self.values.picks(),
+    pub fn tick_type(&mut self, id: &str, offered: &[IssueType]) {
+        if let Some(at) = self.type_ids.iter().position(|ticked| ticked == id) {
+            self.type_ids.remove(at);
+            return;
         }
-    }
-
-    #[must_use]
-    pub fn selection(&self) -> Selection {
-        Selection {
-            type_id: self.type_id.clone(),
-            text: self.text.clone(),
-            values: self.values.selection(),
+        if offered.iter().any(|kind| kind.id == id) {
+            self.type_ids.push(id.to_owned());
+            self.type_ids.sort_by_key(|ticked| {
+                offered
+                    .iter()
+                    .position(|kind| &kind.id == ticked)
+                    .unwrap_or(usize::MAX)
+            });
         }
     }
 
@@ -472,5 +454,31 @@ mod tests {
             levelled_epic_type_ids(&creatable, None),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn ticking_a_type_toggles_it_and_keeps_the_offered_order() {
+        let kind = |id: &str| IssueType {
+            id: id.to_owned(),
+            name: format!("Type {id}"),
+            hierarchy_level: Some(0),
+            subtask: false,
+        };
+        let offered = [kind("3"), kind("1"), kind("2")];
+        let mut filters = Filters::default();
+
+        filters.tick_type("2", &offered);
+        filters.tick_type("3", &offered);
+        assert_eq!(filters.type_ids, ["3", "2"]);
+        assert!(filters.active());
+
+        filters.tick_type("2", &offered);
+        assert_eq!(filters.type_ids, ["3"]);
+
+        filters.tick_type("9", &offered);
+        assert_eq!(filters.type_ids, ["3"]);
+
+        filters.reset();
+        assert!(!filters.active());
     }
 }

@@ -65,5 +65,17 @@ pub fn keys(world: &mut World, jql: &str) -> Vec<String> {
 }
 
 pub fn count(world: &World, jql: &str) -> u64 {
-    world.count(jql).unwrap().body["count"].as_u64().unwrap()
+    let mut world = world.clone();
+    let mut total = 0;
+    let mut token: Option<String> = None;
+    loop {
+        let page = world
+            .search(jql, Some(5_000), &[], token.as_deref())
+            .unwrap();
+        total += page.body["issues"].as_array().map_or(0, Vec::len) as u64;
+        token = page.body["nextPageToken"].as_str().map(str::to_owned);
+        if token.is_none() {
+            return total;
+        }
+    }
 }

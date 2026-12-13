@@ -111,7 +111,10 @@ fn target_of(main: &MainView, card: Option<String>, row: Option<String>) -> Opti
 }
 
 fn filter_on(main: &MainView) -> bool {
-    let issues = main.issues.as_ref().map(|issues| &issues.toolbar.filters);
+    let issues = main
+        .issues
+        .as_ref()
+        .is_some_and(|issues| issues.toolbar.types.ticked);
     let board = main
         .board
         .as_ref()
@@ -122,10 +125,11 @@ fn filter_on(main: &MainView) -> bool {
         .as_ref()
         .and_then(|backlog| backlog.bar.as_ref())
         .map(|bar| &bar.filters);
-    [issues, board, backlog]
-        .into_iter()
-        .flatten()
-        .any(|filters| filters.clear.is_some())
+    issues
+        || [board, backlog]
+            .into_iter()
+            .flatten()
+            .any(|filters| filters.clear.is_some())
 }
 
 impl AppModel {

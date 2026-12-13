@@ -14,7 +14,7 @@ use crate::widget::{button, note, quiet_line, region, text_input};
 const TEXT_FILTER_WIDTH: f32 = 232.;
 const TEXT_FILTER_MIN_WIDTH: f32 = 172.;
 
-fn send_and_focus(
+pub(crate) fn send_and_focus(
     handle: &Rc<CoreHandle>,
     pending: &Pending,
     target: FocusTarget,
@@ -34,14 +34,6 @@ pub fn clear_and_focus(
 ) -> impl Fn(&mut Window, &mut App) + 'static {
     let target = FocusTarget::Pill(j4m_core::snapshot::Pill::Epic);
     send_and_focus(handle, pending, target, Intent::ClearFilters)
-}
-
-pub fn search_whole_and_focus(
-    handle: &Rc<CoreHandle>,
-    pending: &Pending,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let target = FocusTarget::FilterText;
-    send_and_focus(handle, pending, target, Intent::SearchWholeProject)
 }
 
 pub fn no_match_line(

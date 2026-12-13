@@ -863,34 +863,6 @@ fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
     assert_eq!(found, [created.key]);
 }
 
-#[test]
-#[ignore = "reads the to-do count of the project named by JIRA_PROJECT and writes nothing"]
-fn the_sandbox_counts_the_to_do_query() {
-    let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
-    let api = connect();
-    let runtime = Builder::new_multi_thread().enable_all().build().unwrap();
-    let task = standard_task(&runtime, &api, &project);
-    let query = j4m_core::jql::ListQuery::of(
-        j4m_core::snapshot::GroupKind::ToDo,
-        &project,
-        std::slice::from_ref(&task.id),
-        None,
-        "",
-    );
-
-    let counted = runtime.block_on(api.count_issues(&query.count_jql()));
-    let page = runtime
-        .block_on(api.search_jql(&query.jql(), &jira_api::ROW_FIELDS, None))
-        .unwrap();
-
-    let count = counted.unwrap();
-    assert!(
-        count >= page.issues.len() as u64,
-        "{count} < {}",
-        page.issues.len()
-    );
-}
-
 fn every_key(
     runtime: &Runtime,
     api: &std::sync::Arc<dyn jira_api::JiraApi>,

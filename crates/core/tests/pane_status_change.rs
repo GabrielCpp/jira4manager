@@ -539,7 +539,7 @@ fn a_done_status_keeps_the_issue_on_screen_in_the_done_group_while_show_done_is_
     assert_eq!(pane_view(&harness).status, "Done");
     let done = group_views(&harness)
         .into_iter()
-        .find(|group| group.head.name == copy::DONE_GROUP)
+        .find(|group| group.head.name == "Done")
         .unwrap();
     assert!(done.rows.iter().any(|row| row.key == "CASE-3"));
 }

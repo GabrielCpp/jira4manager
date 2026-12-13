@@ -46,7 +46,7 @@ pub struct RowControls<'a> {
     pub id: String,
     pub open: Intent,
     pub epic: fn(String, String) -> Intent,
-    pub press: &'a LabelPress,
+    pub press: Option<&'a LabelPress>,
     pub order: ChipOrder,
     pub age_width: f32,
     pub move_to: Option<Intent>,
@@ -98,32 +98,27 @@ pub fn listed<'a, R: Clone + 'a, E>(
         .collect()
 }
 
-pub fn render(
-    entry: &Entry,
-    handle: &Rc<CoreHandle>,
-    press: &LabelPress,
-    fit: RowFit,
-    cx: &App,
-) -> AnyElement {
+pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, fit: RowFit, cx: &App) -> AnyElement {
     match entry {
-        Entry::Header { head, spaced } => spaced_header(head, *spaced, handle, cx),
-        Entry::Row(item) => render_row(item, handle, press, fit, cx).into_any_element(),
+        Entry::Header { head, spaced } => spaced_header(head, *spaced, "issues", handle, cx),
+        Entry::Row(item) => render_row(item, handle, fit, cx).into_any_element(),
     }
 }
 
 pub fn spaced_header(
     head: &GroupHead,
     spaced: bool,
+    prefix: &str,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> AnyElement {
     div()
         .when(spaced, gpui::Styled::pt_2)
-        .child(render_header(head, handle, cx))
+        .child(render_header(head, prefix, handle, cx))
         .into_any_element()
 }
 
-fn header_label(head: &GroupHead) -> String {
+pub(crate) fn header_label(head: &GroupHead) -> String {
     let state = if head.expanded {
         strings::EXPANDED
     } else {
@@ -132,7 +127,12 @@ fn header_label(head: &GroupHead) -> String {
     format!("{}, {}, {state}", head.name, head.count_label)
 }
 
-fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+fn render_header(
+    head: &GroupHead,
+    prefix: &str,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let (glyph, state) = if head.expanded {
         ("▾", strings::EXPANDED)
     } else {
@@ -168,9 +168,12 @@ fn render_header(head: &GroupHead, handle: &Rc<CoreHandle>, cx: &App) -> impl In
                     .child(head.name.clone()),
             )
             .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(head.count_text.clone()),
+                note(
+                    &format!("{prefix}-group-count-{}", head.id),
+                    Role::Label,
+                    &head.count_text,
+                )
+                .text_color(cx.theme().muted_foreground),
             ),
     )
 }
@@ -287,7 +290,7 @@ fn label_cells(
     meta: Div,
     item: &RowView,
     id: &str,
-    press: &LabelPress,
+    press: Option<&LabelPress>,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Div {
@@ -296,28 +299,25 @@ fn label_cells(
         .iter()
         .enumerate()
         .map(|(at, text)| (format!("{id}-label-{at}"), text));
-    meta.children(named.map(|(id, text)| label_chip(&id, text, handle, press)))
-        .children(
-            item.more_labels
-                .as_deref()
-                .map(|more| widget::chip(&format!("{id}-more-labels"), more, cx)),
-        )
+    meta.children(named.map(|(id, text)| match press {
+        Some(press) => label_chip(&id, text, handle, press).into_any_element(),
+        None => widget::label_tag(&id, text, cx).into_any_element(),
+    }))
+    .children(
+        item.more_labels
+            .as_deref()
+            .map(|more| widget::chip(&format!("{id}-more-labels"), more, cx)),
+    )
 }
 
-fn render_row(
-    item: &RowView,
-    handle: &Rc<CoreHandle>,
-    press: &LabelPress,
-    fit: RowFit,
-    cx: &App,
-) -> impl IntoElement {
+fn render_row(item: &RowView, handle: &Rc<CoreHandle>, fit: RowFit, cx: &App) -> impl IntoElement {
     let controls = RowControls {
         id: format!("issue-{}", item.key),
         open: Intent::SelectIssue {
             key: item.key.clone(),
         },
         epic: |row, epic| Intent::OpenRowEpic { row, epic },
-        press,
+        press: None,
         order: ChipOrder::LabelsFirst,
         age_width: AGE_WIDTH,
         move_to: None,
@@ -325,6 +325,16 @@ fn render_row(
         to_board: false,
     };
     issue_row(item, controls, fit, handle, cx)
+}
+
+#[must_use]
+pub fn row_label(item: &RowView, saving: bool) -> String {
+    let label = format!("{} {} {}", item.key, item.summary, item.status);
+    if saving {
+        copy::saving_label(&label)
+    } else {
+        label
+    }
 }
 
 pub fn issue_row(
@@ -336,10 +346,7 @@ pub fn issue_row(
 ) -> Row {
     let quiet = quiet_text(item.selected, cx);
     let id = controls.id.clone();
-    let mut label = format!("{} {} {}", item.key, item.summary, item.status);
-    if item.saving && controls.move_to.is_some() {
-        label = copy::saving_label(&label);
-    }
+    let label = row_label(item, item.saving && controls.move_to.is_some());
     let selects = controls.select.is_some();
     let meta = meta_cells(item, &controls, &id, fit, handle, cx);
     let base = row(&id, &label)
@@ -438,16 +445,11 @@ pub(crate) fn fit_status<E: gpui::Styled + gpui::prelude::FluentBuilder>(
         .text_color(quiet)
 }
 
-pub(crate) fn summary_cell(id: &str, summary: &str) -> Div {
-    div()
-        .debug_selector({
-            let selector = format!("{id}-summary");
-            move || selector
-        })
+pub(crate) fn summary_cell(id: &str, summary: &str) -> Stateful<Div> {
+    note(&format!("{id}-summary"), Role::Label, summary)
         .flex_1()
         .min_w(px(SUMMARY_FLOOR))
         .truncate()
-        .child(summary.to_owned())
 }
 
 fn meta_cells(

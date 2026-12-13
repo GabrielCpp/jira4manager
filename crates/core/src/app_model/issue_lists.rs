@@ -1,0 +1,578 @@
+use jira_api::{AllowedValue, IssueType};
+
+use super::{AppModel, Cmd, Msg, Place, timer};
+use crate::copy;
+use crate::jql::ListQuery;
+use crate::snapshot::{
+    Intent, ListEnd, ListEndView, ListId, RefusedFilterView, TypePickerView, TypeTick,
+};
+use crate::state::groups::ListKind;
+use crate::state::issue_list::{IssuesState, ProjectMemory, ShowDone};
+use crate::state::issue_lists::{FilterState, IssueLists, Outcome, Routed};
+use crate::state::paged_list::{Ask, PageAnswer, Phase};
+use crate::state::pause;
+
+pub(super) fn view_count(lists: &IssueLists) -> (String, bool) {
+    if lists.dimmed() {
+        return (copy::FILTERING.to_owned(), false);
+    }
+    let (rows, cut) = lists.counts();
+    (copy::issues_counted(rows, cut), lists.paging())
+}
+
+pub(super) fn refused_view(lists: &IssueLists) -> Option<RefusedFilterView> {
+    let message = lists.refused.message()?;
+    Some(RefusedFilterView {
+        message: message.to_owned(),
+        retry_enabled: lists.idle(),
+        announcement: lists.refused.announcement(),
+    })
+}
+
+pub(super) fn end_views(lists: &IssueLists) -> Vec<ListEndView> {
+    lists
+        .visible_kinds()
+        .into_iter()
+        .filter_map(|kind| end_view(lists, kind))
+        .collect()
+}
+
+fn end_view(lists: &IssueLists, kind: ListKind) -> Option<ListEndView> {
+    let kept = lists.kept(kind)?;
+    if kept.restart.is_some() {
+        return None;
+    }
+    let list = &kept.shown;
+    let rows = list.rows.len();
+    let end = match &list.phase {
+        Phase::Running { .. } if rows == 0 => ListEnd::Loading,
+        Phase::Running { .. } => ListEnd::More {
+            line: copy::cut_off_line(rows),
+            name: copy::LOADING.to_owned(),
+            busy: true,
+        },
+        Phase::CutOff { .. } => ListEnd::More {
+            line: copy::cut_off_line(rows),
+            name: copy::load_more_name(rows),
+            busy: false,
+        },
+        Phase::PageFailed { .. } => ListEnd::PageFailed {
+            line: copy::page_failed_line(rows),
+            name: copy::TRY_AGAIN.to_owned(),
+        },
+        Phase::FailedEmpty { line } => ListEnd::Unreadable {
+            line: line.clone(),
+            name: copy::TRY_AGAIN.to_owned(),
+        },
+        Phase::Whole => return None,
+    };
+    Some(ListEndView {
+        list: ListId::Issues(kind),
+        end,
+        first_added: list.first_added.clone(),
+    })
+}
+
+pub(super) fn type_names<'a>(offered: &'a [IssueType], ids: &[String]) -> Vec<&'a str> {
+    ids.iter()
+        .filter_map(|id| {
+            offered
+                .iter()
+                .find(|kind| &kind.id == id)
+                .map(|kind| kind.name.as_str())
+        })
+        .collect()
+}
+
+fn scope_of(types: Option<&[IssueType]>) -> Vec<String> {
+    types
+        .unwrap_or_default()
+        .iter()
+        .map(|kind| kind.id.clone())
+        .collect()
+}
+
+impl AppModel {
+    pub(super) fn learn_priorities<'a>(
+        &mut self,
+        project: &str,
+        values: impl IntoIterator<Item = &'a AllowedValue>,
+    ) {
+        if let Some(memory) = self.memories.get_mut(project) {
+            memory
+                .lists
+                .learn_priorities(values.into_iter().map(|value| value.id.clone()).collect());
+        }
+    }
+
+    pub(super) fn timer_fired(&mut self, generation: u64) -> Vec<Cmd> {
+        if pause::is_tick(generation) {
+            self.pause_ended(generation)
+        } else {
+            timer(self.messages.expire(generation))
+        }
+    }
+
+    pub(super) fn list_message(&mut self, msg: Msg) -> Vec<Cmd> {
+        match msg {
+            Msg::ListPage {
+                list: ListId::Issues(kind),
+                epoch,
+                project,
+                generation,
+                asked,
+                token,
+                result,
+            } => self.list_page(
+                epoch,
+                &project,
+                kind,
+                (generation, asked),
+                token.as_deref(),
+                result,
+            ),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn list_intent(&mut self, intent: &Intent) -> Vec<Cmd> {
+        match intent {
+            Intent::LoadMore {
+                list: ListId::Issues(kind),
+            } => self.press_end(*kind),
+            Intent::RetryList {
+                list: ListId::Issues(kind),
+            } => self.ask_list_again(*kind),
+            Intent::TryFilterAgain => self.try_filter_again(),
+            Intent::ToggleTypeList => self.toggle_type_list(),
+            Intent::CloseTypeList => {
+                self.filters.types_open = false;
+                Vec::new()
+            }
+            Intent::TickType { id } => self.tick_type(id),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn list_query(&self, kind: ListKind, project: &str, scope: &[String]) -> ListQuery {
+        ListQuery::of(kind, project, scope, &self.filters.type_ids, "")
+    }
+
+    fn scope_in(&self, project: &str) -> Vec<String> {
+        self.memories
+            .get(project)
+            .map(|memory| scope_of(memory.types.as_deref()))
+            .unwrap_or_default()
+    }
+
+    fn queries(&self, project: &str, kinds: &[ListKind]) -> Vec<(ListKind, ListQuery)> {
+        let scope = self.scope_in(project);
+        kinds
+            .iter()
+            .map(|kind| (*kind, self.list_query(*kind, project, &scope)))
+            .collect()
+    }
+
+    fn shown_kinds(&self, project: &str) -> Vec<ListKind> {
+        let done = self
+            .memories
+            .get(project)
+            .is_some_and(|memory| memory.show_done == ShowDone::On);
+        ListKind::ALL
+            .into_iter()
+            .filter(|kind| *kind == ListKind::Open || done)
+            .collect()
+    }
+
+    pub(super) fn issues_project(&self) -> Option<String> {
+        self.issues.as_ref().map(|load| load.project.clone())
+    }
+
+    fn main_issues_project(&self) -> Option<String> {
+        self.issues_project().filter(|_| self.place == Place::Main)
+    }
+
+    fn with_generations<T>(
+        &mut self,
+        project: &str,
+        act: impl FnOnce(&mut IssueLists, &mut dyn FnMut() -> u64) -> T,
+    ) -> Option<T> {
+        let mut counter = self.generation;
+        let memory = self.memories.get_mut(project)?;
+        let made = act(&mut memory.lists, &mut || {
+            counter += 1;
+            counter
+        });
+        self.generation = counter;
+        Some(made)
+    }
+
+    fn list_cmds(&self, project: &str, asks: Vec<(ListKind, Ask)>, asked: u64) -> Vec<Cmd> {
+        let Some(memory) = self.memories.get(project) else {
+            return Vec::new();
+        };
+        asks.into_iter()
+            .filter_map(|(kind, ask)| {
+                let query = memory.lists.query_of(kind, ask.generation)?.clone();
+                Some(Cmd::ListPage {
+                    epoch: self.epoch,
+                    project: project.to_owned(),
+                    list: ListId::Issues(kind),
+                    generation: ask.generation,
+                    asked,
+                    query,
+                    token: ask.token,
+                })
+            })
+            .collect()
+    }
+
+    fn stop_cmds(kinds: &[ListKind]) -> Vec<Cmd> {
+        kinds
+            .iter()
+            .map(|kind| Cmd::StopList {
+                list: ListId::Issues(*kind),
+            })
+            .collect()
+    }
+
+    pub(super) fn open_lists(
+        &mut self,
+        project: &str,
+        types: Option<&[IssueType]>,
+        asked: u64,
+    ) -> Vec<Cmd> {
+        let kinds = self.shown_kinds(project);
+        let queries = self.queries(project, &kinds);
+        let empty = types.is_some_and(<[IssueType]>::is_empty);
+        let asks = self.with_generations(project, |lists, next| {
+            let mut asks = Vec::new();
+            for (kind, query) in queries {
+                let generation = next();
+                if empty {
+                    lists.settled(kind, query, generation);
+                } else {
+                    asks.extend(
+                        lists
+                            .start(kind, query, generation)
+                            .into_iter()
+                            .map(|ask| (kind, ask)),
+                    );
+                }
+            }
+            asks
+        });
+        self.list_cmds(project, asks.unwrap_or_default(), asked)
+    }
+
+    pub(super) fn refresh_lists(&mut self, project: &str, asked: u64) -> Vec<Cmd> {
+        let kinds = self.shown_kinds(project);
+        let ticked = self.filters.type_ids.clone();
+        let Some(memory) = self.memories.get_mut(project) else {
+            return Vec::new();
+        };
+        memory.lists.discard_hidden_done();
+        let queries = self.queries(project, &kinds);
+        let asks =
+            self.with_generations(project, |lists, next| lists.refresh(queries, &ticked, next));
+        self.pause.stop();
+        self.list_cmds(project, asks.unwrap_or_default(), asked)
+    }
+
+    pub(super) fn send_filter(&mut self, project: &str) -> Vec<Cmd> {
+        let kinds = self.shown_kinds(project);
+        let ticked = self.filters.type_ids.clone();
+        let queries = self.queries(project, &kinds);
+        let asks = self.with_generations(project, |lists, next| lists.send(queries, &ticked, next));
+        let asked = self.generation;
+        self.list_cmds(project, asks.unwrap_or_default(), asked)
+    }
+
+    pub(super) fn begin_filtering(&mut self, project: &str) -> Vec<Cmd> {
+        self.stop_lists(project, IssueLists::begin_filtering)
+    }
+
+    pub(super) fn filter_in_flight(&self, project: &str) -> bool {
+        self.memories
+            .get(project)
+            .is_some_and(|memory| !memory.lists.idle() || memory.lists.refused.message().is_some())
+    }
+
+    pub(super) fn filter_is_sent(&self, project: &str) -> bool {
+        self.memories
+            .get(project)
+            .is_some_and(|memory| memory.lists.state() == FilterState::Filtering)
+    }
+
+    pub(super) fn leave_lists(&mut self, project: &str) -> Vec<Cmd> {
+        self.stop_lists(project, IssueLists::leave)
+    }
+
+    fn stop_lists(
+        &mut self,
+        project: &str,
+        stop: impl FnOnce(&mut IssueLists) -> Vec<ListKind>,
+    ) -> Vec<Cmd> {
+        self.pause.stop();
+        let Some(memory) = self.memories.get_mut(project) else {
+            return Vec::new();
+        };
+        Self::stop_cmds(&stop(&mut memory.lists))
+    }
+
+    pub(super) fn drop_unoffered_types(&mut self) {
+        let Some(project) = self.issues.as_ref().map(|load| load.project.clone()) else {
+            return;
+        };
+        let offered: Vec<String> = self.scope_in(&project);
+        self.filters.type_ids.retain(|id| offered.contains(id));
+    }
+
+    fn toggle_type_list(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main || self.shown_memory().is_none() {
+            return Vec::new();
+        }
+        self.filters.types_open = !self.filters.types_open;
+        Vec::new()
+    }
+
+    pub(super) fn type_picker(&self, memory: &ProjectMemory, enabled: bool) -> TypePickerView {
+        let offered = memory.types.as_deref().unwrap_or_default();
+        let ticked = &self.filters.type_ids;
+        let names = type_names(offered, ticked);
+        TypePickerView {
+            name: copy::type_button(&names),
+            enabled,
+            open: enabled && self.filters.types_open,
+            ticked: !ticked.is_empty(),
+            options: offered
+                .iter()
+                .map(|kind| TypeTick {
+                    id: kind.id.clone(),
+                    name: kind.name.clone(),
+                    ticked: ticked.contains(&kind.id),
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn idle_type_picker() -> TypePickerView {
+        TypePickerView {
+            name: copy::type_button(&[]),
+            enabled: false,
+            open: false,
+            ticked: false,
+            options: Vec::new(),
+        }
+    }
+
+    fn start_pause(&mut self, project: &str) -> Vec<Cmd> {
+        let mut cmds = self.retain_after_tick(project);
+        let stamp = self.next_generation();
+        cmds.extend(timer(Some(self.pause.restart(stamp))));
+        cmds
+    }
+
+    fn retain_after_tick(&mut self, project: &str) -> Vec<Cmd> {
+        let Some(memory) = self.memories.get_mut(project) else {
+            return Vec::new();
+        };
+        memory.lists.discard_hidden_done();
+        let dropped = memory.lists.tick();
+        self.retain_highlight();
+        Self::stop_cmds(&dropped)
+    }
+
+    pub(super) fn tick_type(&mut self, id: &str) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        let Some(project) = self.issues_project() else {
+            return Vec::new();
+        };
+        let Some((_, memory)) = self.shown_memory() else {
+            return Vec::new();
+        };
+        let offered = memory.types.clone().unwrap_or_default();
+        if !offered.iter().any(|kind| kind.id == id) {
+            return Vec::new();
+        }
+        self.filters.tick_type(id, &offered);
+        self.start_pause(&project)
+    }
+
+    pub(super) fn clear_types(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.issues_project().filter(|_| self.place == Place::Main) else {
+            return Vec::new();
+        };
+        if self.shown_memory().is_none() {
+            return Vec::new();
+        }
+        if self.filters.type_ids.is_empty() {
+            return self.try_filter_again();
+        }
+        self.filters.type_ids.clear();
+        self.start_pause(&project)
+    }
+
+    fn pause_ended(&mut self, generation: u64) -> Vec<Cmd> {
+        if !self.pause.ends(generation) {
+            return Vec::new();
+        }
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        let cmds = self.send_filter(&project);
+        self.retain_highlight();
+        cmds
+    }
+
+    fn try_filter_again(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        let kinds = self.shown_kinds(&project);
+        let ticked = self.filters.type_ids.clone();
+        let queries = self.queries(&project, &kinds);
+        let asks = self.with_generations(&project, |lists, next| {
+            lists.send_again(queries, &ticked, next)
+        });
+        let asked = self.generation;
+        self.list_cmds(&project, asks.unwrap_or_default(), asked)
+    }
+
+    fn press_end(&mut self, kind: ListKind) -> Vec<Cmd> {
+        let Some(project) = self.main_issues_project() else {
+            return Vec::new();
+        };
+        let Some(memory) = self.memories.get_mut(&project) else {
+            return Vec::new();
+        };
+        let asks = memory
+            .lists
+            .press(kind)
+            .into_iter()
+            .map(|ask| (kind, ask))
+            .collect();
+        let asked = self.generation;
+        self.list_cmds(&project, asks, asked)
+    }
+
+    fn ask_list_again(&mut self, kind: ListKind) -> Vec<Cmd> {
+        let Some(project) = self.main_issues_project() else {
+            return self.reread_after_banner();
+        };
+        let scope = self.scope_in(&project);
+        let query = self.list_query(kind, &project, &scope);
+        let generation = self.next_generation();
+        let asks = self
+            .memories
+            .get_mut(&project)
+            .map(|memory| memory.lists.ask_again(kind, query, generation))
+            .unwrap_or_default();
+        if asks.is_empty() {
+            return self.reread_after_banner();
+        }
+        let asks = asks.into_iter().map(|ask| (kind, ask)).collect();
+        self.list_cmds(&project, asks, generation)
+    }
+
+    fn reread_after_banner(&mut self) -> Vec<Cmd> {
+        let refresh_failed = matches!(
+            self.issues.as_ref().map(|load| &load.state),
+            Some(IssuesState::Listing(listing)) if listing.banner.is_some()
+        );
+        if refresh_failed {
+            return self.retry_issues();
+        }
+        Vec::new()
+    }
+
+    fn list_page(
+        &mut self,
+        epoch: u64,
+        project: &str,
+        kind: ListKind,
+        (generation, asked): (u64, u64),
+        token: Option<&str>,
+        result: PageAnswer,
+    ) -> Vec<Cmd> {
+        if !self.in_main(epoch) || self.current.as_deref() != Some(project) {
+            return Vec::new();
+        }
+        let routed = self.with_generations(project, |lists, next| {
+            lists.on_page(kind, generation, token, result, next)
+        });
+        let Some(Some(routed)) = routed else {
+            return Vec::new();
+        };
+        if let Some(memory) = self.memories.get_mut(project) {
+            memory.lists.settle_local();
+        }
+        self.replay_kept_on_issues(asked);
+        self.routed_page(project, asked, routed)
+    }
+
+    fn routed_page(&mut self, project: &str, asked: u64, routed: Routed) -> Vec<Cmd> {
+        let Routed {
+            asks,
+            stop,
+            outcome,
+        } = routed;
+        let mut cmds = Self::stop_cmds(&stop);
+        cmds.extend(self.list_cmds(project, asks, asked));
+        match outcome {
+            Outcome::Paged => {}
+            Outcome::Landed => {
+                if let Some(memory) = self.memories.get_mut(project) {
+                    memory.lists.refused.clear();
+                }
+            }
+            Outcome::Refused(error) => {
+                if let Some(memory) = self.memories.get_mut(project) {
+                    memory
+                        .lists
+                        .refused
+                        .raise(copy::filter_refusal_line(&error));
+                }
+            }
+            Outcome::RefreshFailed(line) => {
+                if let Some(IssuesState::Listing(listing)) =
+                    self.issues.as_mut().map(|load| &mut load.state)
+                    && listing.banner.is_none()
+                {
+                    listing.banner = Some(line);
+                }
+            }
+        }
+        self.retain_highlight();
+        cmds
+    }
+
+    pub(super) fn show_done_on(&mut self, project: &str) -> Vec<Cmd> {
+        let Some(memory) = self.memories.get_mut(project) else {
+            return Vec::new();
+        };
+        memory.show_done = ShowDone::On;
+        let scope = scope_of(memory.types.as_deref());
+        let answered = ListQuery::of(ListKind::Done, project, &scope, memory.lists.answered(), "");
+        let current = self.list_query(ListKind::Done, project, &scope);
+        let asks = self.with_generations(project, |lists, next| {
+            lists.show_done_on(answered, current, next)
+        });
+        let asked = self.generation;
+        self.list_cmds(project, asks.unwrap_or_default(), asked)
+    }
+
+    pub(super) fn show_done_off(&mut self, project: &str) -> Vec<Cmd> {
+        let Some(memory) = self.memories.get_mut(project) else {
+            return Vec::new();
+        };
+        memory.show_done = ShowDone::Off;
+        let routed = memory.lists.show_done_off();
+        if routed.outcome == Outcome::Landed {
+            memory.lists.refused.clear();
+        }
+        Self::stop_cmds(&routed.stop)
+    }
+}

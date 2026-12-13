@@ -252,20 +252,17 @@ fn palette_move_to_and_select_are_absent_in_issues_epics_and_the_board(cx: &mut 
 fn palette_focus_filter_closes_it_and_focuses_the_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     run(&mut ui, "focus");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
-    ui.type_text("e");
-    assert_eq!(ui.filter_value(), "e");
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
 }
 
 #[gpui::test]
 fn palette_clear_filters_is_listed_only_while_a_filter_is_on(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     assert!(!offered(&mut ui).contains(&"clear-filters".to_owned()));
-    let task = ui.chip("Task");
-    ui.click(&task);
+    ui.tick_type("Task");
     assert!(offered(&mut ui).contains(&"clear-filters".to_owned()));
     run(&mut ui, "clear");
-    assert!(!ui.node(&task).selected);
+    assert_eq!(ui.label("issues-type"), "Type");
     assert!(!offered(&mut ui).contains(&"clear-filters".to_owned()));
 }
 
@@ -370,19 +367,13 @@ fn palette_is_inert_over_a_move_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn palette_is_inert_over_an_open_pill_list(cx: &mut TestAppContext) {
+fn palette_is_inert_over_an_open_type_list(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
-    ui.click("issues-pill-label");
-    let values = |ui: &mut Ui<'_>| {
-        ui.within("issues-filters")
-            .into_iter()
-            .filter(|node| node.id.starts_with("issues-pill-label-value-"))
-            .count()
-    };
-    assert!(values(&mut ui) > 0);
+    ui.click("issues-type");
+    assert!(!ui.type_options().is_empty());
     ui.press(OPEN);
     none(ui.find(DIALOG));
-    assert!(values(&mut ui) > 0);
+    assert!(!ui.type_options().is_empty());
 }
 
 #[gpui::test]
@@ -404,23 +395,11 @@ fn palette_leaves_the_shortcuts_alone_while_closed(cx: &mut TestAppContext) {
     ui.press(OPEN);
     ui.press("escape");
     ui.press("/");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
     ui.press("escape");
     ui.tab_to("issue-CASE-3");
     ui.press("c");
     assert!(ui.has("create-dialog"));
-}
-
-#[gpui::test]
-fn palette_over_the_filter_box_keeps_its_text_and_gives_focus_back(cx: &mut TestAppContext) {
-    let mut ui = Ui::signed_in(cx);
-    ui.focus_filter();
-    ui.type_text("ab");
-    ui.press(OPEN);
-    ui.type_text("zz");
-    ui.press("escape");
-    assert_eq!(ui.filter_value(), "ab");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
 }
 
 #[gpui::test]

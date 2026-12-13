@@ -848,7 +848,7 @@ fn a_status_group_that_does_not_exist_yet_appears_beside_the_others() {
 
     let names: Vec<String> = groups(&model).iter().map(|g| g.head.name.clone()).collect();
     assert_eq!(names.len(), 2);
-    assert!(names.contains(&copy::TODO_GROUP.to_string()));
+    assert!(names.contains(&"To Do".to_string()));
     assert_eq!(keys(&model).len(), 2);
 }
 
@@ -880,48 +880,7 @@ fn an_empty_project_gives_way_to_the_group_of_the_first_status() {
     created(&mut model, generation, "A-9");
 
     assert_eq!(keys(&model), ["A-9"]);
-    assert_eq!(groups(&model)[0].head.name, copy::TODO_GROUP);
-}
-
-#[test]
-fn a_filter_that_hides_the_new_issue_shows_the_hidden_toast_and_keeps_the_filtered_empty_state() {
-    let mut model = settled(&["A-1"]);
-    send(
-        &mut model,
-        Intent::SetFilterText {
-            text: "A-1".to_string(),
-        },
-    );
-    let generation = ready(&mut model);
-    typed(&mut model, "Fix login", "");
-    submit(&mut model);
-
-    created(&mut model, generation, "A-9");
-
-    assert_eq!(keys(&model), ["A-1"]);
-    assert_eq!(
-        toast(&model).map(|(text, _, _)| text),
-        Some("Created A-9. Hidden by the current filters.".to_string())
-    );
-}
-
-#[test]
-fn filters_hiding_every_loaded_issue_keep_the_filtered_empty_state_with_clear() {
-    let mut model = settled(&["A-1"]);
-    send(
-        &mut model,
-        Intent::SetFilterText {
-            text: "zzz".to_string(),
-        },
-    );
-    let generation = ready(&mut model);
-    typed(&mut model, "Fix login", "");
-    submit(&mut model);
-
-    created(&mut model, generation, "A-9");
-
-    assert!(matches!(shown(&model).1, Shown::NoMatch { .. }));
-    assert!(main(&model).issues.unwrap().toolbar.filters.clear.is_some());
+    assert_eq!(groups(&model)[0].head.name, "To Do");
 }
 
 #[test]

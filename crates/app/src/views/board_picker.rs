@@ -287,13 +287,13 @@ pub fn render(
     let leave_pending = Rc::clone(controls.pending);
     let anchor = list_moves(
         anchor,
-        Rc::new(move |down| step(&moves, down, &move_handle, &move_pending)),
+        Rc::new(move |down, _, _| step(&moves, down, &move_handle, &move_pending)),
         Rc::clone(&esc),
     )
     .on_action(move |_: &LeaveList, _, _| close(&leave_handle, &leave_pending));
     list_keys(
         anchor,
-        move |down, _| step(&keys, down, &key_handle, &key_pending),
+        move |down, _, _| step(&keys, down, &key_handle, &key_pending),
         esc,
         |_| true,
     )

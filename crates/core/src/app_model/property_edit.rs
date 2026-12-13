@@ -348,9 +348,7 @@ impl AppModel {
     }
 
     pub(super) fn begin_save(&mut self, key: &str, id: &str, save: PropertySave) {
-        let listed = self.row_matches(key);
         self.start_save(key, id, save);
-        self.pin_listed(key, listed);
     }
 
     pub(super) fn start_save(&mut self, key: &str, id: &str, save: PropertySave) {
@@ -429,13 +427,12 @@ impl AppModel {
         if !self.in_main(epoch) {
             return Vec::new();
         }
-        let listed = self.row_matches(&at.issue);
         let (save, error) = match self.property_saves.sent(at, result, self.now) {
             Sent::Confirmed => return self.read_property(at),
             Sent::Refused(save, error) => (save, error),
             Sent::Gone => return Vec::new(),
         };
-        self.save_refused(at, listed, &save.name, &error, LineShown::WhereLeft);
+        self.save_refused(at, &save.name, &error, LineShown::WhereLeft);
         let Some(reason) = copy::failure_reason(&at.field, &error, OtherFields::Joined) else {
             return Vec::new();
         };
@@ -448,11 +445,10 @@ impl AppModel {
         at: &SaveKey,
         result: Result<(), JiraError>,
     ) -> Vec<Cmd> {
-        let listed = self.row_matches(&at.issue);
         match self.property_saves.sent(at, result, self.now) {
             Sent::Confirmed => self.read_property(at),
             Sent::Refused(save, error) => {
-                self.save_refused(at, listed, &save.name, &error, LineShown::OnOpenPane);
+                self.save_refused(at, &save.name, &error, LineShown::OnOpenPane);
                 Vec::new()
             }
             Sent::Gone => Vec::new(),
@@ -472,15 +468,7 @@ impl AppModel {
             .collect()
     }
 
-    fn save_refused(
-        &mut self,
-        at: &SaveKey,
-        listed: bool,
-        name: &str,
-        error: &JiraError,
-        shown: LineShown,
-    ) {
-        self.pin_listed(&at.issue, listed);
+    fn save_refused(&mut self, at: &SaveKey, name: &str, error: &JiraError, shown: LineShown) {
         self.settle_property_list();
         self.refused_save(&at.issue, &at.field, name, error, Messages::All, shown);
         self.settle_left(&at.issue);
@@ -502,7 +490,6 @@ impl AppModel {
             return Vec::new();
         }
         let (key, id) = (at.issue.as_str(), at.field.as_str());
-        let listed = self.row_matches(key);
         let Some(save) = self.property_saves.end(at) else {
             return Vec::new();
         };
@@ -520,7 +507,6 @@ impl AppModel {
             ..RowPatch::default()
         };
         self.keep(key, patch);
-        self.pin_listed(key, listed);
         self.settle_pane_value(key, id, value, confirmed);
         self.settle_property_list();
         self.settle_left(key);
