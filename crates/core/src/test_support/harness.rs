@@ -252,6 +252,21 @@ fn launch(
     harness
 }
 
+const QUIET_POLL: Duration = Duration::from_micros(100);
+
+pub fn wait_until_quiet(
+    handle: &CoreHandle,
+    keychain: &FakeCredentialStore,
+    config: &MemoryConfig,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !handle.waits_only_on(keychain.held_calls() + config.held_calls())
+        && Instant::now() < deadline
+    {
+        sleep(QUIET_POLL);
+    }
+}
+
 pub struct CoreHarness {
     handle: CoreHandle,
     pub jira: FakeJira,
@@ -329,26 +344,14 @@ impl CoreHarness {
     }
 
     pub fn settle(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut last = self.handle.revision();
-        let mut quiet = 0;
-        while quiet < 20 && Instant::now() < deadline {
-            sleep(Duration::from_millis(3));
-            let now = self.handle.revision();
-            let held = self.keychain.held_calls() + self.config.held_calls();
-            if now == last && self.handle.waits_only_on(held) {
-                quiet += 1;
-            } else {
-                quiet = 0;
-                last = now;
-            }
-        }
+        wait_until_quiet(&self.handle, &self.keychain, &self.config);
     }
 
     pub fn settle_until(&self, reached: impl Fn(&Snapshot) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !reached(&self.handle.latest()) && Instant::now() < deadline {
             self.settle();
+            sleep(QUIET_POLL);
         }
     }
 

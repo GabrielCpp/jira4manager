@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use j4m_core::ports::JiraConnector;
 use j4m_core::snapshot::Screen;
 use j4m_core::test_support::{
-    FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock, MemoryConfig,
-    TEST_EMAIL, TEST_SITE, TEST_TOKEN,
+    CoreHarness, FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock,
+    MemoryConfig, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
 use j4m_core::{Core, CoreHandle, DebugOverrides, Intent, Ports};
 use jira_api::local_jira::FakeJira;
@@ -129,4 +129,17 @@ fn a_blocking_call_counts_beside_the_running_update() {
     held.release();
     clock.open();
     wait_until("the load lands", || handle.is_idle());
+}
+
+#[test]
+fn settling_an_idle_core_again_and_again_takes_no_fixed_wait() {
+    let harness = CoreHarness::builder().start();
+    let started = Instant::now();
+
+    for _ in 0..100 {
+        harness.settle();
+    }
+
+    let spent = started.elapsed();
+    assert!(spent < Duration::from_secs(3), "100 settles took {spent:?}");
 }
