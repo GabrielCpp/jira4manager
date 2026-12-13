@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
+use j4m_core::test_support::{Deadline, MachineTime, budget_guard};
 use jira_api::LOOKUP_FIELDS;
 use jira_api::fake::scenarios::{self, add_issue};
 use jira_api::fake::{Call, FakeJira};
@@ -57,8 +58,8 @@ fn unsettled(ui: &mut Ui<'_>) {
 }
 
 fn await_unsettled(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !ui.has(id) && Instant::now() < deadline {
+    let deadline = Deadline::after(Duration::from_secs(5));
+    while !ui.has(id) && !deadline.passed() {
         std::thread::sleep(Duration::from_millis(3));
         unsettled(ui);
     }
@@ -66,8 +67,8 @@ fn await_unsettled(ui: &mut Ui<'_>, id: &str) {
 }
 
 fn await_gone(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ui.has(id) && Instant::now() < deadline {
+    let deadline = Deadline::after(Duration::from_secs(5));
+    while ui.has(id) && !deadline.passed() {
         std::thread::sleep(Duration::from_millis(3));
         unsettled(ui);
     }
@@ -267,9 +268,10 @@ fn the_same_key_typed_again_is_one_read_and_a_new_opening_asks_again(cx: &mut Te
 fn a_five_second_lookup_leaves_the_window_handling_typing_moving_and_escape(
     cx: &mut TestAppContext,
 ) {
+    let _budget = budget_guard();
     let (fake, mut ui, key) = arrived_later(cx);
     fake.delay_on(Call::ReadRow, Some(&key), Duration::from_secs(5));
-    let started = Instant::now();
+    let started = MachineTime::now();
     ui.press(OPEN);
     ui.cx.simulate_input(&key);
     await_unsettled(&mut ui, LOOKUP);

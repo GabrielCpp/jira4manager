@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role,
@@ -26,8 +26,9 @@ use j4m_app::opener::{OpenFailed, Opener};
 use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
-    FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold,
-    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, requests_of, start_core,
+    Deadline, FakeConnector, FakeCredentialStore, KeychainMode, MachineTime, ManualClock,
+    MemoryConfig, StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
+    requests_of, start_core,
 };
 use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
@@ -229,10 +230,10 @@ impl Setup {
 
 impl Rig {
     pub fn quiet(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Deadline::after(Duration::from_secs(10));
         let mut seen = self.handle.revision();
         let mut still = 0;
-        while still < 20 && Instant::now() < deadline {
+        while still < 20 && !deadline.passed() {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
             let held = self.keychain.held_calls() + self.config.held_calls();
@@ -246,8 +247,8 @@ impl Rig {
     }
 
     pub fn quiet_until(&self, reached: impl Fn(&Snapshot) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !reached(&self.handle.latest()) && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while !reached(&self.handle.latest()) && !deadline.passed() {
             self.quiet();
         }
     }
@@ -354,16 +355,16 @@ impl Ui<'_> {
     }
 
     pub fn await_rows(&mut self, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.loaded_rows().len() != count && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while self.loaded_rows().len() != count && !deadline.passed() {
             self.settle();
         }
         self.settle();
     }
 
     pub fn await_has(&mut self, id: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !self.has(id) && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while !self.has(id) && !deadline.passed() {
             self.settle();
         }
     }
@@ -1176,13 +1177,13 @@ impl Ui<'_> {
         typed: &str,
         text_in_snapshot: impl Fn(&Self) -> String,
     ) -> Duration {
-        let started = Instant::now();
+        let started = MachineTime::now();
         self.cx.simulate_input(&character.to_string());
-        let deadline = started + Duration::from_secs(10);
-        while self.filter_value() != typed && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while self.filter_value() != typed && !deadline.passed() {
             self.cx.run_until_parked();
         }
-        while text_in_snapshot(self) != typed && Instant::now() < deadline {
+        while text_in_snapshot(self) != typed && !deadline.passed() {
             std::thread::yield_now();
         }
         self.cx.run_until_parked();
@@ -1200,10 +1201,10 @@ impl Ui<'_> {
 
     fn timed(&mut self, act: impl FnOnce(&mut Self)) -> Duration {
         let before = self.rig.handle.revision();
-        let started = Instant::now();
+        let started = MachineTime::now();
         act(self);
-        let deadline = started + Duration::from_secs(10);
-        while self.rig.handle.revision() == before && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while self.rig.handle.revision() == before && !deadline.passed() {
             self.cx.run_until_parked();
             std::thread::yield_now();
         }
@@ -1596,7 +1597,7 @@ pub fn pane_limits() -> (Duration, Duration) {
 
 pub fn tab_answers_within(ui: &mut Ui<'_>, limit: Duration) {
     let before = ui.focused_id();
-    let pressed = Instant::now();
+    let pressed = MachineTime::now();
     ui.cx.simulate_keystrokes("tab");
     let answered = pressed.elapsed();
     assert_ne!(ui.focused_id(), before);

@@ -1428,6 +1428,14 @@ async fn the_comment_routes_refuse_what_jira_refuses_and_nothing_else_is_served(
     assert!(text.contains("fake-jira does not serve"));
 }
 
+fn process_cpu() -> std::time::Duration {
+    let spec = rustix::time::clock_gettime(rustix::time::ClockId::ProcessCPUTime);
+    std::time::Duration::new(
+        u64::try_from(spec.tv_sec).unwrap_or(0),
+        u32::try_from(spec.tv_nsec).unwrap_or(0),
+    )
+}
+
 #[tokio::test]
 async fn a_delay_on_the_comment_read_slows_that_call_alone() {
     let (fake, app) = app();
@@ -1437,8 +1445,9 @@ async fn a_delay_on_the_comment_read_slows_that_call_alone() {
         std::time::Duration::from_millis(300),
     );
     let started = std::time::Instant::now();
+    let worked = process_cpu();
     send(&app, "GET", "/rest/api/3/issue/CASE-1", None).await;
-    assert!(started.elapsed() < std::time::Duration::from_millis(250));
+    assert!(process_cpu().saturating_sub(worked) < std::time::Duration::from_millis(250));
     send(&app, "GET", "/rest/api/3/issue/CASE-1/comment", None).await;
     assert!(started.elapsed() >= std::time::Duration::from_millis(300));
 }

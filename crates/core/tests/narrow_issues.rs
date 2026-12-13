@@ -3,7 +3,9 @@
 mod session_support;
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use j4m_core::test_support::{MachineTime, budget_guard};
 
 use j4m_core::Intent;
 use j4m_core::snapshot::{IssuesState, LabelMode, Pill};
@@ -141,6 +143,7 @@ fn a_401_on_the_types_read_still_revokes_the_session() {
 
 #[test]
 fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_the_core_budget() {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let harness = support::signed_in_to_a_thousand(&fake);
     let mut slowest = Duration::ZERO;
@@ -148,7 +151,7 @@ fn a_keystroke_on_a_thousand_issues_narrows_to_the_exact_matches_within_the_core
 
     for character in "case-12".chars() {
         typed.push(character);
-        let started = Instant::now();
+        let started = MachineTime::now();
         harness.send_without_settling(Intent::SetFilterText {
             text: typed.clone(),
         });
@@ -227,6 +230,7 @@ fn the_value_mix_narrows_by_each_pill_and_the_tooltip_follows() {
 
 #[test]
 fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let harness = support::signed_in_to_a_thousand(&fake);
     let mut slowest = Duration::ZERO;
@@ -243,7 +247,7 @@ fn a_pill_tick_on_a_thousand_issues_lands_within_the_core_budget() {
         }
         harness.settle();
         let token = list_of(&harness, pill).values[0].token.clone();
-        let started = Instant::now();
+        let started = MachineTime::now();
         harness.send_without_settling(Intent::ToggleValue { pill, token });
         while !toolbar_view(&harness)
             .filters
@@ -338,6 +342,7 @@ fn each_count_equals_the_rows_ticking_that_value_alone_shows_on_both_projects() 
 
 #[test]
 fn a_search_keystroke_on_a_thousand_issues_lands_within_the_core_budget() {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let harness = support::signed_in_to_a_thousand(&fake);
     harness.send_without_settling(Intent::TogglePill { pill: Pill::Epic });
@@ -355,7 +360,7 @@ fn a_search_keystroke_on_a_thousand_issues_lands_within_the_core_budget() {
 
     for character in "no ep".chars() {
         typed.push(character);
-        let started = Instant::now();
+        let started = MachineTime::now();
         harness.send_without_settling(Intent::SetPillSearch {
             text: typed.clone(),
         });

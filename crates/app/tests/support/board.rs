@@ -1,10 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_channel::Receiver;
 use gpui::{Modifiers, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
 use j4m_app::strings;
 use j4m_core::snapshot::BoardIntent;
+use j4m_core::test_support::Deadline;
 use j4m_core::{Intent, Snapshot, copy};
 use jira_api::fake::{Call, FakeJira, Held, scenarios};
 
@@ -220,8 +221,8 @@ pub fn adopt(fake: &FakeJira, child: &str, parent: &str) {
 }
 
 pub fn await_that(ui: &mut Ui<'_>, what: &str, reached: impl Fn(&mut Ui<'_>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !reached(ui) && Instant::now() < deadline {
+    let deadline = Deadline::after(Duration::from_secs(20));
+    while !reached(ui) && !deadline.passed() {
         ui.settle();
     }
     assert!(reached(ui), "{what} never happened");

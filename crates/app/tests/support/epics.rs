@@ -1,8 +1,9 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
+use j4m_core::test_support::Deadline;
 use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::{self, CaseEpics, EpicEditProject};
 
@@ -112,8 +113,8 @@ pub fn editing<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) -> Ui
 }
 
 pub fn await_gone(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while ui.has(id) && Instant::now() < deadline {
+    let deadline = Deadline::after(Duration::from_secs(10));
+    while ui.has(id) && !deadline.passed() {
         ui.settle();
     }
     ui.settle();

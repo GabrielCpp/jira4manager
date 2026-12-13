@@ -1,14 +1,14 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_channel::Receiver;
 use jira_api::fake::FakeJira;
 use jira_api::{Credentials, JiraApi, LoopbackHttp, Queued, Site};
 
 use super::{
-    FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold, StoreOp, TEST_EMAIL,
-    TEST_SITE, TEST_TOKEN, arranged_stores,
+    Deadline, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold, StoreOp,
+    TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
 };
 use crate::config::{DebugOverrides, DebugSession};
 use crate::ports::{Config, JiraConnector};
@@ -328,10 +328,10 @@ impl CoreHarness {
     }
 
     pub fn settle(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Deadline::after(Duration::from_secs(10));
         let mut last = self.handle.revision();
         let mut quiet = 0;
-        while quiet < 20 && Instant::now() < deadline {
+        while quiet < 20 && !deadline.passed() {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
             let held = self.keychain.held_calls() + self.config.held_calls();
@@ -345,8 +345,8 @@ impl CoreHarness {
     }
 
     pub fn settle_until(&self, reached: impl Fn(&Snapshot) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !reached(&self.handle.latest()) && Instant::now() < deadline {
+        let deadline = Deadline::after(Duration::from_secs(10));
+        while !reached(&self.handle.latest()) && !deadline.passed() {
             self.settle();
         }
     }

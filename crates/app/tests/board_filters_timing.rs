@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::TestAppContext;
+use j4m_core::test_support::budget_guard;
 use jira_api::fake::FakeJira;
 use jira_api::fake::scenarios::filter_cap;
 use support::board::{drawn_cards, listed_rows, signed_in_to_backlog, signed_in_to_board};
@@ -11,8 +11,6 @@ use support::board_filters::{bar_text_in_snapshot, count_text, open_pill, value_
 use support::{REDRAW_BUDGET, Ui};
 
 mod support;
-
-static TURN: Mutex<()> = Mutex::new(());
 
 fn keys_ending_99(fake: &FakeJira, stem: &str) -> Vec<String> {
     let wanted: Vec<String> = std::iter::once(99)
@@ -97,7 +95,7 @@ fn drawn_rows(ui: &mut Ui<'_>) -> Vec<String> {
 
 #[gpui::test]
 fn typing_and_ticking_on_a_thousand_cards_redraw_within_the_budget(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _budget = budget_guard();
     let fake = FakeJira::mockup_world();
     filter_cap(&fake);
     let matched = keys_ending_99(&fake, "Sprint task");
@@ -120,7 +118,7 @@ fn typing_and_ticking_on_a_thousand_cards_redraw_within_the_budget(cx: &mut Test
 
 #[gpui::test]
 fn typing_and_ticking_on_a_thousand_scrum_rows_redraw_within_the_budget(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _budget = budget_guard();
     let fake = FakeJira::mockup_world();
     filter_cap(&fake);
     let matched = keys_ending_99(&fake, "Sprint task");
@@ -144,7 +142,7 @@ fn typing_and_ticking_on_a_thousand_scrum_rows_redraw_within_the_budget(cx: &mut
 
 #[gpui::test]
 fn typing_and_ticking_on_a_thousand_kanban_rows_redraw_within_the_budget(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _budget = budget_guard();
     let fake = FakeJira::mockup_world();
     filter_cap(&fake);
     let matched = keys_ending_99(&fake, "Waiting issue");

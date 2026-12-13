@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::TestAppContext;
+use j4m_core::test_support::budget_guard;
 use jira_api::fake::{FakeJira, scenarios};
 use support::{REDRAW_BUDGET, Ui};
 
@@ -16,6 +17,7 @@ fn jira_with_open_issues(project: &str, count: usize) -> FakeJira {
 fn typing_case_12_on_a_thousand_issues_redraws_the_list_within_the_budget_each_keystroke(
     cx: &mut TestAppContext,
 ) {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
@@ -49,6 +51,7 @@ fn typing_case_12_on_a_thousand_issues_redraws_the_list_within_the_budget_each_k
 fn typing_a_tick_and_an_untick_on_a_thousand_issues_redraw_within_the_budget(
     cx: &mut TestAppContext,
 ) {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);
@@ -74,6 +77,7 @@ fn typing_a_tick_and_an_untick_on_a_thousand_issues_redraw_within_the_budget(
 fn searching_and_ticking_a_value_list_on_a_thousand_issues_redraw_within_the_budget(
     cx: &mut TestAppContext,
 ) {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.await_rows(1000);

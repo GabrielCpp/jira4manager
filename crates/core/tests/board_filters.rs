@@ -3,7 +3,9 @@
 mod session_support;
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use j4m_core::test_support::{Deadline, MachineTime, budget_guard};
 
 use j4m_core::Intent;
 use j4m_core::snapshot::{
@@ -1861,13 +1863,11 @@ fn published_within(
     intent: Intent,
     reached: impl Fn(&BoardBarView) -> bool,
 ) -> Duration {
-    let started = Instant::now();
+    let started = MachineTime::now();
+    let deadline = Deadline::after(Duration::from_secs(10));
     harness.send_without_settling(intent);
     while !bar_of(&harness.snapshot()).is_some_and(&reached) {
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "never published"
-        );
+        assert!(!deadline.passed(), "never published");
         std::thread::yield_now();
     }
     let taken = started.elapsed();
@@ -1921,6 +1921,7 @@ fn slowest_filter_action(
 
 #[test]
 fn a_keystroke_and_a_tick_on_a_thousand_cards_and_rows_publish_within_the_core_budget() {
+    let _budget = budget_guard();
     let fake = FakeJira::mockup_world();
     filter_cap(&fake);
     let harness = board_open(&fake, "CASE");

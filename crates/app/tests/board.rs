@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::copy;
+use j4m_core::test_support::{MachineTime, budget_guard};
 use jira_api::fake::scenarios::{add_issue, rich_card, set_boards, set_status};
 use jira_api::fake::world::plain_document;
 use jira_api::fake::{BoardDef, Call, FakeJira, scenarios};
@@ -422,7 +423,7 @@ fn the_rank_fixture_lists_its_column_in_rank_order(cx: &mut TestAppContext) {
 fn redraw_times(ui: &mut Ui<'_>) -> Vec<Duration> {
     let mut times: Vec<Duration> = (0..9)
         .map(|_| {
-            let start = Instant::now();
+            let start = MachineTime::now();
             ui.redraw();
             start.elapsed()
         })
@@ -433,6 +434,7 @@ fn redraw_times(ui: &mut Ui<'_>) -> Vec<Duration> {
 
 #[gpui::test]
 fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut TestAppContext) {
+    let _budget = budget_guard();
     let fake = rank_world();
     scenarios::board_cap(&fake);
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");

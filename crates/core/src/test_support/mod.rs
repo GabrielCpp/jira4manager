@@ -5,6 +5,7 @@ mod create;
 mod epics;
 mod harness;
 mod issues;
+mod machine_time;
 mod navigate;
 mod stores;
 
@@ -26,6 +27,7 @@ pub use harness::{CoreHarness, FakeConnector, HarnessBuilder, start_core};
 pub use issues::{
     jira_with_open_issues, labelled_world, move_to_review, open_issue_order, requests_of, searches,
 };
+pub use machine_time::{Deadline, MachineTime, budget_guard};
 pub use navigate::navigation_open;
 pub use stores::{
     FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall, StoreHold, StoreOp,

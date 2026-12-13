@@ -9,7 +9,7 @@ publish.workspace = true
 name = "j4m_core"
 
 [features]
-test-support = ["jira-api/fake"]
+test-support = ["jira-api/fake", "dep:rustix"]
 live = ["test-support"]
 
 [dependencies]
@@ -21,6 +21,7 @@ directories.workspace = true
 futures.workspace = true
 jira-api.workspace = true
 keyring.workspace = true
+rustix = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

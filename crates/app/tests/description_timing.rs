@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::TestAppContext;
 use j4m_core::copy;
+use j4m_core::test_support::{MachineTime, budget_guard};
 use jira_api::fake::{Call, FakeJira, descriptions, scenarios};
 use support::content::{DESCRIPTION, FIELD, PREVIEW, PREVIEW_TAB, WRITE, opened, seeded};
 use support::{Ui, block_placeholders, ids, pane_limits, tab_answers_within};
@@ -13,11 +13,9 @@ mod support;
 
 const KEY: &str = "CASE-3";
 
-static TURN: Mutex<()> = Mutex::new(());
-
 #[gpui::test]
 fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _budget = budget_guard();
     let (show_limit, key_limit) = pane_limits();
     let fake = FakeJira::mockup_world();
     scenarios::with_rich_description(&fake, KEY, descriptions::document("large").unwrap());
@@ -25,7 +23,7 @@ fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAp
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.open_issue(KEY);
     assert!(!ui.has("description"));
-    let released = Instant::now();
+    let released = MachineTime::now();
     held.release();
     while !ui.has("description-placeholder-99") {
         ui.cx.run_until_parked();
@@ -48,7 +46,7 @@ fn the_large_description_shows_within_a_second_and_answers_a_key(cx: &mut TestAp
 
 #[gpui::test]
 fn twenty_thousand_characters_take_a_key_and_each_tab_quickly(cx: &mut TestAppContext) {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _budget = budget_guard();
     let limit = if cfg!(debug_assertions) {
         Duration::from_millis(800)
     } else {
@@ -60,7 +58,7 @@ fn twenty_thousand_characters_take_a_key_and_each_tab_quickly(cx: &mut TestAppCo
     let before = ui.editor_text();
     assert!(before.len() >= 20_000, "{}", before.len());
 
-    let pressed = Instant::now();
+    let pressed = MachineTime::now();
     ui.cx.simulate_input("z");
     ui.cx.run_until_parked();
     ui.redraw();
@@ -69,7 +67,7 @@ fn twenty_thousand_characters_take_a_key_and_each_tab_quickly(cx: &mut TestAppCo
     assert!(keyed < limit, "key shown after {keyed:?}");
 
     for (tab, shown) in [(PREVIEW_TAB, PREVIEW), (WRITE, FIELD)] {
-        let pressed = Instant::now();
+        let pressed = MachineTime::now();
         assert!(ui.click_without_settling(tab));
         while !ui.has(shown) {
             ui.cx.run_until_parked();

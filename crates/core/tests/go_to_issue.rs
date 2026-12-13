@@ -2,7 +2,9 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use j4m_core::test_support::{MachineTime, budget_guard};
 
 use j4m_core::snapshot::{
     ListView, PaletteContext, PaletteIntent, PaletteMode, PaletteView, RowMark, ViewKind,
@@ -314,6 +316,7 @@ fn a_jump_and_a_view_switch_keep_the_ticked_backlog_rows() {
 
 #[test]
 fn a_keystroke_on_a_thousand_loaded_issues_ranks_within_the_core_budget() {
+    let _budget = budget_guard();
     let fake = jira_with_open_issues("CASE", 1000);
     let harness = support::signed_in_to_a_thousand(&fake);
     open(&harness);
@@ -321,7 +324,7 @@ fn a_keystroke_on_a_thousand_loaded_issues_ranks_within_the_core_budget() {
     let mut typed = String::new();
     for character in "case-12".chars() {
         typed.push(character);
-        let started = Instant::now();
+        let started = MachineTime::now();
         type_text(&harness, &typed);
         slowest = slowest.max(started.elapsed());
     }
