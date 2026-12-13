@@ -275,8 +275,10 @@ dependencies = [
  "jira4manager-core",
  "open",
  "serde_json",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]

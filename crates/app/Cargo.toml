@@ -45,6 +45,8 @@ jira-api = { workspace = true, features = ["fake"] }
 serde_json.workspace = true
 image = { workspace = true, features = ["png"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_wgpu.workspace = true
