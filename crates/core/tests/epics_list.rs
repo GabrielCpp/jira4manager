@@ -168,7 +168,7 @@ fn a_failed_type_read_is_the_epics_error_and_try_again_loads_the_list() {
     let harness = CoreHarness::builder().jira(fake.clone()).start();
     harness.sign_in();
     fake.fail_next(Call::CreatableTypes, JiraError::status(503, Vec::new()));
-    let held_issues = fake.hold(Call::Search);
+    let held_issues = fake.hold(Call::SearchOpen);
 
     show(&harness, ViewKind::Epics);
 
@@ -633,21 +633,19 @@ fn a_project_switch_during_a_load_shows_no_foreign_epics() {
 #[test]
 fn the_issues_view_returns_with_its_filters_after_a_visit_to_epics() {
     let harness = support::signed_in();
-    harness.send(Intent::SetFilterText {
-        text: "audit".to_string(),
-    });
+    support::filter_type(&harness, "Task");
     let filtered = row_keys(&harness);
 
     show(&harness, ViewKind::Epics);
     assert!(main_view(&harness).issues.is_none());
     show(&harness, ViewKind::Issues);
 
-    assert_eq!(toolbar_view(&harness).filters.text, "audit");
+    assert!(toolbar_view(&harness).types.ticked);
     assert_eq!(row_keys(&harness), filtered);
     assert!(main_view(&harness).epics.is_none());
     assert_eq!(issues_view(&harness).project_key, "CASE");
     select_project(&harness, "OPS");
-    assert_eq!(toolbar_view(&harness).filters.text, "");
+    assert!(!toolbar_view(&harness).types.ticked);
 }
 
 #[test]

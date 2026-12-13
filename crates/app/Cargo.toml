@@ -22,6 +22,7 @@ test-support = ["jira4manager-core/test-support", "gpui/test-support"]
 x11 = ["gpui_platform/x11"]
 
 [dependencies]
+accesskit.workspace = true
 adf.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true

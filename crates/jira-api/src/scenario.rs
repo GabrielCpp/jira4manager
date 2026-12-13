@@ -5,8 +5,8 @@ use crate::local_jira::{
 };
 use crate::time::civil_from_days;
 use crate::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, LEADING, MANAGER_ID, Offer, Profile, ProjectDef, RILEY_ID, SAM_ID,
-    World, field_id, generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, Offer, Profile, ProjectDef,
+    RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
 };
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -22,8 +22,10 @@ omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, block
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
-<group>-page-fail=<project>:<page>, <group>-count-fail=<project>, <group>-limited=<project>:<seconds>, \
-<group>-text-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, where <group> is todo, progress or done";
+<group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
+where <group> is open or done, \
+phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
+empty-type=<project>:<type>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -230,14 +232,21 @@ fn large_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     Ok(())
 }
 
+fn is_group_setting(name: &str) -> bool {
+    name.split_once('-')
+        .is_some_and(|(group, kind)| match group {
+            "open" | "done" => matches!(kind, "page-fail" | "limited" | "delay"),
+            _ => false,
+        })
+}
+
 fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     let (group, kind) = name
         .split_once('-')
         .and_then(|(group, kind)| {
             let group = match group {
-                "todo" => FakeGroup::ToDo,
-                "progress" => FakeGroup::InProgress,
                 "done" => FakeGroup::Done,
+                "open" => FakeGroup::Open,
                 _ => return None,
             };
             Some((group, kind))
@@ -250,17 +259,11 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     let project = key.to_owned();
     let what = match kind {
         "page-fail" => "page",
-        "count-fail" => "",
         "delay" => "millis",
         _ => "seconds",
     };
-    if key.is_empty() || what.is_empty() == value.is_some() {
-        let shape = if what.is_empty() {
-            "<project>".to_owned()
-        } else {
-            format!("<project>:<{what}>")
-        };
-        return Err(format!("{name} needs {shape}"));
+    if key.is_empty() || value.is_none() {
+        return Err(format!("{name} needs <project>:<{what}>"));
     }
     let amount = value
         .map(|value| {
@@ -270,13 +273,18 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
         })
         .transpose()?
         .unwrap_or(0);
+    known(
+        name,
+        "project",
+        key,
+        fake.with_world(|world| world.project(key).is_some()),
+    )?;
     let fault = match kind {
         "page-fail" => ListFault::PageFails {
             group,
             project,
             page: u32::try_from(amount).map_err(|_| format!("{name}: bad page {amount}"))?,
         },
-        "count-fail" => ListFault::CountFails { group, project },
         "delay" => ListFault::Delayed {
             group,
             project,
@@ -286,12 +294,41 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
             group,
             project,
             seconds: amount,
-            text_only: kind == "text-limited",
             times: None,
         },
     };
     fake.list_fault(fault);
     Ok(())
+}
+
+fn type_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, type_name) = text
+        .split_once(':')
+        .filter(|(key, type_name)| !key.is_empty() && !type_name.is_empty())
+        .ok_or_else(|| format!("{name} needs <project>:<type name>"))?;
+    let key = project(fake, name, Some(key))?;
+    fake.with_world(|world| {
+        let held = world.type_id_of(key, type_name);
+        if name == "phantom-type" {
+            if held.is_some() {
+                return Err(format!(
+                    "scenario {name}: {key} already has a type {type_name}"
+                ));
+            }
+            world.add_phantom_type(key, type_name);
+            return Ok(());
+        }
+        let type_id =
+            held.ok_or_else(|| format!("scenario {name}: no type {type_name} in project {key}"))?;
+        let project = key.to_owned();
+        match name {
+            "filter-failed" => world.add_filter_fault(FilterFault::Failed { project, type_id }),
+            "filter-limited" => world.add_filter_fault(FilterFault::Limited { project, type_id }),
+            _ => world.remove_type(key, type_name),
+        }
+        Ok(())
+    })
 }
 
 pub fn board_rank(fake: &FakeJira) {
@@ -2569,21 +2606,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
         "whole-project" => whole_project(fake, required(name, arg)?),
-        "todo-page-fail"
-        | "todo-count-fail"
-        | "todo-limited"
-        | "todo-text-limited"
-        | "todo-delay"
-        | "progress-page-fail"
-        | "progress-count-fail"
-        | "progress-limited"
-        | "progress-text-limited"
-        | "progress-delay"
-        | "done-page-fail"
-        | "done-count-fail"
-        | "done-limited"
-        | "done-text-limited"
-        | "done-delay" => group_setting(fake, name, arg)?,
+        group if is_group_setting(group) => group_setting(fake, name, arg)?,
+        "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {
+            type_setting(fake, name, arg)?;
+        }
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

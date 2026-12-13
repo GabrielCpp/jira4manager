@@ -14,10 +14,10 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
-use crate::views::{board_picker, send};
+use crate::views::{board_picker, send, type_picker};
 use crate::widget::{
-    button, highlight_frame, list_keys, list_moves, note, popover_panel, quiet_text, region,
-    select_option, text_input, tick_glyph,
+    ListStep, button, highlight_frame, list_keys, list_moves, note, popover_panel, quiet_text,
+    region, select_option, text_input, tick_glyph,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub enum FocusTarget {
     BoardLine,
     BoardFocused,
     FilterText,
+    TypeButton,
 }
 
 pub type Pending = Rc<Cell<Option<FocusTarget>>>;
@@ -139,7 +140,8 @@ pub fn drawn(target: FocusTarget, pills: &[PillView]) -> bool {
         FocusTarget::Pill(_)
         | FocusTarget::BoardLine
         | FocusTarget::BoardFocused
-        | FocusTarget::FilterText => true,
+        | FocusTarget::FilterText
+        | FocusTarget::TypeButton => true,
     }
 }
 
@@ -173,6 +175,7 @@ pub fn target_id(
             .and_then(board_picker::focused_row)
             .map_or_else(|| board_picker::PICKER_ID.to_owned(), |(id, _)| id),
         FocusTarget::FilterText => format!("{}-filter-text", bar.prefix()),
+        FocusTarget::TypeButton => type_picker::BUTTON_ID.to_owned(),
         FocusTarget::Pill(pill) => pill_id(bar, pill),
         FocusTarget::Search(pill) => search_id(bar, pill),
         FocusTarget::Highlighted(pill) => pills
@@ -441,7 +444,7 @@ fn wire_list_keys(
     let key_handle = Rc::clone(handle);
     let key_pending = Rc::clone(controls.pending);
     let step_handle = Rc::clone(handle);
-    let step: Rc<dyn Fn(bool)> = Rc::new(move |down| {
+    let step: ListStep = Rc::new(move |down, _, _| {
         step_handle.send(Intent::MoveValueHighlight { down });
     });
     let esc_handle = Rc::clone(handle);
@@ -453,7 +456,7 @@ fn wire_list_keys(
     });
     list_keys(
         list_moves(wrapper, step, Rc::clone(&close)),
-        move |down, window| {
+        move |down, window, _| {
             step_from_value(
                 pill,
                 &values,

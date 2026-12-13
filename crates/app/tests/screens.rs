@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 196] = [
+const STATES: [&str; 201] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -58,9 +58,14 @@ const STATES: [&str; 196] = [
     "issues-loading",
     "issues-empty",
     "issues-failed",
-    "filter-chip",
-    "filter-no-match",
-    "filter-tooltip",
+    "issues-cut-off",
+    "issues-load-failed",
+    "issues-both-lists",
+    "issues-type-picker",
+    "issues-filtering",
+    "issues-no-match",
+    "issues-refused",
+    "issues-count-tip",
     "list-focused",
     "create-required",
     "create-browser",
@@ -307,15 +312,31 @@ fn filter_bar(snapshot: &Snapshot) -> FilterBarView {
     let Screen::Main(main) = &snapshot.screen else {
         panic!("expected the main screen");
     };
-    if let Some(issues) = &main.issues {
-        return issues.toolbar.filters.clone();
-    }
     let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
     let backlog = main
         .backlog
         .as_ref()
         .and_then(|backlog| backlog.bar.as_ref());
     board.or(backlog).unwrap().filters.clone()
+}
+
+fn issues_types(rig: &support::Rig) -> Vec<String> {
+    let Screen::Main(main) = rig.handle.latest().screen else {
+        panic!("expected the main screen");
+    };
+    let types = main.issues.unwrap().toolbar.types;
+    types.options.into_iter().map(|option| option.id).collect()
+}
+
+fn tick_every_type(rig: &support::Rig) {
+    rig.handle.send(Intent::ToggleTypeList);
+    rig.quiet();
+    for id in issues_types(rig) {
+        rig.handle.send(Intent::TickType { id });
+        rig.quiet();
+    }
+    rig.handle.send(Intent::CloseTypeList);
+    rig.quiet();
 }
 
 fn tick_every_pill(rig: &support::Rig) {
@@ -379,16 +400,103 @@ fn chip_id(snapshot: &Snapshot, name: &str) -> Option<String> {
         .clone()
 }
 
-fn narrow(rig: &support::Rig, state: &str) {
-    let id = chip_id(&rig.handle.latest(), "Bug");
-    rig.handle.send(Intent::ChooseType { id });
+fn tick_named(rig: &support::Rig, name: &str) {
+    let Screen::Main(main) = rig.handle.latest().screen else {
+        panic!("expected the main screen");
+    };
+    let id = main
+        .issues
+        .unwrap()
+        .toolbar
+        .types
+        .options
+        .into_iter()
+        .find(|option| option.name == name)
+        .unwrap_or_else(|| panic!("no type named {name}"))
+        .id;
+    rig.handle.send(Intent::ToggleTypeList);
     rig.quiet();
-    if state == "filter-no-match" {
-        rig.handle.send(Intent::SetFilterText {
-            text: "zzz-no-such-issue".to_string(),
-        });
-        rig.quiet();
+    rig.handle.send(Intent::TickType { id });
+    rig.quiet();
+    rig.handle.send(Intent::CloseTypeList);
+    rig.quiet();
+}
+
+fn issues_flow(rig: &support::Rig, state: &str) -> Option<Held> {
+    match state {
+        "issues-both-lists" => {
+            rig.handle.send(Intent::ToggleShowDone);
+            rig.quiet();
+            None
+        }
+        "issues-type-picker" => {
+            rig.handle.send(Intent::ToggleTypeList);
+            rig.quiet();
+            None
+        }
+        "issues-filtering" => {
+            let held = rig.hold(Call::SearchOpen);
+            tick_named(rig, "Bug");
+            rig.clock.advance(j4m_core::PAUSE);
+            Some(held)
+        }
+        "issues-no-match" => {
+            tick_named(rig, "Story");
+            rig.clock.advance(j4m_core::PAUSE);
+            rig.quiet();
+            None
+        }
+        "issues-refused" => {
+            tick_named(rig, "Spike");
+            rig.clock.advance(j4m_core::PAUSE);
+            rig.quiet();
+            None
+        }
+        "issues-count-tip" => {
+            tick_named(rig, "Bug");
+            None
+        }
+        _ => None,
     }
+}
+
+fn is_issues_flow(state: &str) -> bool {
+    matches!(
+        state,
+        "issues-cut-off"
+            | "issues-load-failed"
+            | "issues-both-lists"
+            | "issues-type-picker"
+            | "issues-filtering"
+            | "issues-no-match"
+            | "issues-refused"
+            | "issues-count-tip"
+    )
+}
+
+fn scrolls_to_the_end(state: &str) -> bool {
+    matches!(
+        state,
+        "issues-cut-off" | "issues-load-failed" | "issues-both-lists"
+    )
+}
+
+fn scroll_to_end(
+    cx: &mut HeadlessAppContext,
+    window: gpui::AnyWindowHandle,
+    shell: &gpui::Entity<Shell>,
+) {
+    draw(cx, window);
+    cx.update(|app| {
+        let rows = shell.read(app).rows().clone();
+        let count = rows.item_count();
+        if count > 0 {
+            rows.scroll_to(gpui::ListOffset {
+                item_ix: count - 1,
+                offset_in_item: px(0.),
+            });
+        }
+    });
 }
 
 fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, tooltip: &str) {
@@ -1693,7 +1801,7 @@ fn shows_epics(state: &str) -> bool {
 
 fn shows_the_list(rig: &support::Rig, state: &str) -> bool {
     if matches!(state, "issues-720" | "issues-640x480") {
-        tick_every_pill(rig);
+        tick_every_type(rig);
         return true;
     }
     NAV_STATES.contains(&state)
@@ -1707,7 +1815,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
     }
-    let loading = (state == "issues-loading").then(|| rig.hold(Call::Search));
+    let loading = (state == "issues-loading").then(|| rig.hold(Call::SearchOpen));
     rig.handle.send(Intent::SignIn {
         site: SITE.to_string(),
         email: EMAIL.to_string(),
@@ -1734,11 +1842,10 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
         narrow_backlog(rig, state);
         return held.or_else(|| move_a_row(rig, state));
     }
-    if shows_the_list(rig, state) {
-        return None;
+    if is_issues_flow(state) {
+        return issues_flow(rig, state);
     }
-    if state.starts_with("filter-") {
-        narrow(rig, state);
+    if shows_the_list(rig, state) {
         return None;
     }
     if state.starts_with("palette-") {
@@ -1914,7 +2021,14 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
 fn world_for(fake: &FakeJira, state: &str) {
     match state {
         "issues-empty" => scenario::with_project_without_open_issues(fake),
-        "issues-failed" => fake.refuse_next(Call::Search, 503),
+        "issues-failed" => fake.refuse_next(Call::SearchOpen, 503),
+        "issues-cut-off" | "issues-both-lists" => scenario::with_open_issues(fake, "CASE", 1_500),
+        "issues-load-failed" => {
+            scenario::with_open_issues(fake, "CASE", 250);
+            scenario::apply(fake, "open-page-fail=CASE:2").unwrap();
+        }
+        "issues-no-match" => scenario::apply(fake, "empty-type=CASE:Story").unwrap(),
+        "issues-refused" => scenario::apply(fake, "phantom-type=CASE:Spike").unwrap(),
         goto if goto.starts_with("goto-") => goto_world(fake, goto),
         "properties-revealed" => bug_with_root_cause(fake),
         epics if shows_epics(epics) => epic_world(fake, epics),
@@ -1975,7 +2089,10 @@ fn capture_then<T>(
         draw(&mut cx, window.into());
         show_search(&mut cx, window.into(), &shell, &rig, text);
     }
-    if state == "filter-tooltip" {
+    if scrolls_to_the_end(state) {
+        scroll_to_end(&mut cx, window.into(), &shell);
+    }
+    if state == "issues-count-tip" {
         focus_count(&mut cx, window.into(), "issues-count-jql");
     }
     if state == "board-count-tip" {

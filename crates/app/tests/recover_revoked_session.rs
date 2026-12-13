@@ -43,7 +43,7 @@ fn a_401_on_the_open_issue_shows_the_sign_in_screen_with_the_stopped_message(
 #[gpui::test]
 fn a_401_on_the_issue_list_shows_no_list_error(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
-    fake.refuse_next(Call::Search, 401);
+    fake.refuse_next(Call::SearchOpen, 401);
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert_revoked_screen(&mut ui);
     assert!(!ui.has("issues-error"));

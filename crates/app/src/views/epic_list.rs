@@ -130,7 +130,7 @@ fn render_entry(entry: &Entry, look: RowLook, handle: &Rc<CoreHandle>, cx: &App)
             .into_any_element(),
         Entry::Group(entry) => match entry.as_ref() {
             GroupEntry::Header { head, spaced } => {
-                issue_groups::spaced_header(head, *spaced, handle, cx)
+                issue_groups::spaced_header(head, *spaced, "epics", handle, cx)
             }
             GroupEntry::Row(item) => render_row(item, look, handle, cx).into_any_element(),
         },

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use j4m_core::copy;
-use j4m_core::snapshot::{ChildrenView, Intent, Pill, ProgressView, ViewKind};
+use j4m_core::snapshot::{ChildrenView, Intent, ProgressView, ViewKind};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira, Held, status_400};
@@ -17,7 +17,7 @@ use support::epics::{
 use support::property::assert_no_token;
 use support::{
     MILLI, assert_toast_clears_at_four_seconds, assert_waits, count, group_views, just_under,
-    main_view, message_text, requests_to, toolbar_view,
+    main_view, message_text, requests_to,
 };
 
 mod support;
@@ -101,36 +101,6 @@ fn membership(
         section_bar(harness),
         progress(harness, epic),
     )
-}
-
-fn listed_issues(harness: &CoreHarness) -> Vec<String> {
-    let mut keys: Vec<String> = group_views(harness)
-        .into_iter()
-        .flat_map(|group| group.rows)
-        .map(|row| row.key)
-        .collect();
-    keys.sort();
-    keys
-}
-
-fn tick_epic(harness: &CoreHarness, epic: &str) {
-    harness.send(Intent::TogglePill { pill: Pill::Epic });
-    harness.settle();
-    let token = toolbar_view(harness)
-        .filters
-        .pills
-        .into_iter()
-        .filter_map(|pill| pill.list)
-        .flat_map(|list| list.values)
-        .find(|value| value.label.contains(epic))
-        .map(|value| value.token)
-        .unwrap();
-    harness.send(Intent::ToggleValue {
-        pill: Pill::Epic,
-        token,
-    });
-    harness.send(Intent::ClosePill);
-    harness.settle();
 }
 
 fn refused_toast(key: &str, epic: &str, reason: &str) -> String {
@@ -236,8 +206,6 @@ fn the_issues_row_loses_its_chip_at_the_click_and_stays_so_after_a_relaunch() {
     refresh(&harness);
     harness.settle();
     assert_eq!(chip_of(&harness, &gone), None);
-    tick_epic(&harness, &records.pair);
-    assert_eq!(listed_issues(&harness), std::slice::from_ref(&stays));
 
     let relaunched = harness.relaunch();
     relaunched.settle();
@@ -245,26 +213,6 @@ fn the_issues_row_loses_its_chip_at_the_click_and_stays_so_after_a_relaunch() {
     assert_eq!(child_keys(&relaunched), std::slice::from_ref(&stays));
     assert_eq!(progress(&relaunched, &records.pair), counted(0, 0, 1));
     assert_eq!(parent_of(&fake, &gone), None);
-}
-
-#[test]
-fn a_filter_on_the_epic_drops_the_issue_at_the_click_and_takes_it_back_on_a_refusal() {
-    let (fake, records, harness) = pair_epic();
-    let [gone, stays] = records.pair_children.clone();
-    show(&harness, ViewKind::Issues);
-    harness.settle();
-    tick_epic(&harness, &records.pair);
-    open_from_issues(&harness, &records.pair);
-    let sent = fake.hold(Call::EditIssue);
-    fake.refuse_next_on(Call::EditIssue, &gone, 500);
-
-    remove(&harness, &gone);
-    show(&harness, ViewKind::Issues);
-    harness.settle();
-
-    assert_eq!(listed_issues(&harness), std::slice::from_ref(&stays));
-    sent.release();
-    harness.settle_until(|_| listed_issues(&harness).len() == 2);
 }
 
 #[test]

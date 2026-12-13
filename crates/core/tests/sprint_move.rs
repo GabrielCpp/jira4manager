@@ -103,7 +103,7 @@ fn a_backlog_story_moves_into_a_sprint_and_back_and_keeps_both_on_reopen() {
     assert_eq!(reads.len(), 1);
     assert!(reads[0].1.contains(&field), "{reads:?}");
     assert_eq!(count(&harness, Call::EditIssue), 0);
-    assert_eq!(count(&harness, Call::Search), 0);
+    assert_eq!(count(&harness, Call::SearchOpen), 0);
     assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
     assert_toast_clears_after(&harness, copy::CONFIRMATION_TIME);
     assert_eq!(stored_sprints(&harness), ["Sprint 15"]);

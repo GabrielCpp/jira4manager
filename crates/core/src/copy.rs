@@ -53,10 +53,7 @@ pub const ALL_TYPES: &str = "All types";
 pub const FILTER_PLACEHOLDER: &str = "Key or text";
 pub const CLEAR_FILTERS: &str = "Clear filters";
 pub const NO_MATCH: &str = "No issue matches these filters.";
-pub const NO_MATCH_YET: &str = "No loaded issue matches these filters yet.";
-pub const NO_MATCH_INCOMPLETE: &str = "No loaded issue matches these filters.";
 pub const NO_MATCH_HINT: &str = "Clear the filters to see every issue.";
-pub const SEARCH_WHOLE_PROJECT: &str = "Search the whole project";
 pub const NEW_ISSUE: &str = "New issue";
 pub const NEW_EPIC: &str = "New epic";
 pub const NEW_CHILD_ISSUE: &str = "New child issue";
@@ -339,30 +336,17 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 }
 
 #[must_use]
-pub fn refused_filter_line(error: &JiraError, tries_spent: bool) -> Option<String> {
+pub fn filter_refusal_line(error: &JiraError) -> String {
     match error {
-        JiraError::Status { code, messages, .. } if !matches!(code, 401 | 429) => Some(
-            messages
-                .first()
-                .filter(|message| !message.trim().is_empty())
-                .map_or_else(|| SEARCH_NOT_ANSWERED.to_owned(), Clone::clone),
-        ),
-        JiraError::Plain { code, .. } if !matches!(code, 401 | 429) => {
-            Some(SEARCH_NOT_ANSWERED.to_owned())
-        }
-        JiraError::RateLimited { .. } => Some(
-            if tries_spent {
-                THROTTLE_TRIES_SPENT
-            } else {
-                SEARCH_NOT_ANSWERED
-            }
-            .to_owned(),
-        ),
-        JiraError::Status { .. }
-        | JiraError::Plain { .. }
+        JiraError::Status { messages, .. } => messages
+            .first()
+            .filter(|message| !message.trim().is_empty())
+            .map_or_else(|| SEARCH_NOT_ANSWERED.to_owned(), Clone::clone),
+        JiraError::RateLimited { .. } => FILTER_THROTTLED.to_owned(),
+        JiraError::Plain { .. }
         | JiraError::Unreachable
         | JiraError::NoSuchHost
-        | JiraError::Decode(_) => None,
+        | JiraError::Decode(_) => SEARCH_NOT_ANSWERED.to_owned(),
     }
 }
 
@@ -658,30 +642,12 @@ pub fn progress_label(done: usize, in_progress: usize, total: usize) -> String {
     format!("{done} done, {in_progress} in progress, {waiting} to do")
 }
 
-pub const IN_PROGRESS_GROUP: &str = "In progress";
-pub const TODO_GROUP: &str = "To do";
-pub const DONE_GROUP: &str = "Done";
-pub const NO_TO_DO_ISSUES: &str = "No issue is to do.";
-pub const COUNTING: &str = "Counting…";
 pub const FILTERING: &str = "Filtering…";
 pub const SEARCH_NOT_ANSWERED: &str = "Jira could not answer this search.";
-pub const THROTTLE_TRIES_SPENT: &str =
-    "Jira is limiting requests and did not answer after 4 tries.";
+pub const FILTER_THROTTLED: &str = "Jira answered 429.";
 pub const LOAD_MORE: &str = "Load more";
-pub const STOP: &str = "Stop";
-pub const JIRA_COUNT_APPROXIMATE: &str = "Jira's count is approximate.";
-pub const NO_COUNT_ASKED: &str =
-    "The issue types could not be read, so only standard types are kept and no count is asked.";
-
-#[must_use]
-pub fn about(count: u64) -> String {
-    format!("about {}", grouped_u64(count))
-}
-
-#[must_use]
-pub fn about_issues(count: u64) -> String {
-    format!("about {} issues", grouped_u64(count))
-}
+pub const TRY_AGAIN: &str = "Try again";
+pub const TYPE_BUTTON: &str = "Type";
 
 #[must_use]
 pub fn exact_issues(count: usize) -> String {
@@ -693,40 +659,45 @@ pub fn exact_issues(count: usize) -> String {
 }
 
 #[must_use]
-pub fn issues_shown(count: usize) -> String {
-    format!("{} shown", exact_issues(count))
-}
-
-#[must_use]
-pub fn shown_of(rows: usize, total: Option<u64>) -> String {
-    match total {
-        Some(total) => format!("{} of about {} shown", grouped(rows), grouped_u64(total)),
-        None => format!("{} shown", grouped(rows)),
+pub fn counted(count: usize, cut: bool) -> String {
+    if cut {
+        format!("{}+", grouped(count))
+    } else {
+        grouped(count)
     }
 }
 
 #[must_use]
-pub fn page_not_loaded(rows: usize, total: Option<u64>) -> String {
-    format!("{}. A page did not load.", shown_of(rows, total))
+pub fn issues_counted(count: usize, cut: bool) -> String {
+    if cut {
+        format!("{}+ issues", grouped(count))
+    } else {
+        exact_issues(count)
+    }
 }
 
 #[must_use]
-pub fn load_more_name(group: &str, rows: usize, total: Option<u64>) -> String {
-    format!("{LOAD_MORE} {group} issues, {}", shown_of(rows, total))
+pub fn cut_off_line(rows: usize) -> String {
+    format!("{} shown. Jira has more.", grouped(rows))
 }
 
 #[must_use]
-pub fn try_again_name(group: &str) -> String {
-    format!("Try again, {group} issues")
+pub fn page_failed_line(rows: usize) -> String {
+    format!("{} shown. A page did not load.", grouped(rows))
 }
 
 #[must_use]
-pub fn throttle_line(seconds: u64) -> String {
-    format!("Jira is limiting requests. Trying again in {seconds} s.")
+pub fn load_more_name(rows: usize) -> String {
+    format!("{LOAD_MORE}: {} shown, Jira has more", grouped(rows))
 }
 
-fn grouped_u64(count: u64) -> String {
-    grouped(usize::try_from(count).unwrap_or(usize::MAX))
+#[must_use]
+pub fn type_button(names: &[&str]) -> String {
+    if names.is_empty() {
+        TYPE_BUTTON.to_owned()
+    } else {
+        format!("{TYPE_BUTTON}: {}", names.join(", "))
+    }
 }
 
 #[must_use]
@@ -1545,81 +1516,83 @@ pub fn locked_label(name: &str, value: &str) -> String {
 mod tests {
     use jira_api::JiraError;
 
-    fn line_of(code: u16, messages: &[&str]) -> Option<String> {
-        super::refused_filter_line(
-            &JiraError::status(
-                code,
-                messages
-                    .iter()
-                    .map(|message| (*message).to_owned())
-                    .collect(),
-            ),
-            false,
-        )
+    fn line_of(code: u16, messages: &[&str]) -> String {
+        super::filter_refusal_line(&JiraError::status(
+            code,
+            messages
+                .iter()
+                .map(|message| (*message).to_owned())
+                .collect(),
+        ))
     }
 
     #[test]
     fn a_refused_filter_reads_the_first_message_as_jira_wrote_it() {
         let parser = "Error in the JQL Query: The quoted string is not terminated.";
         for code in [400, 403, 404, 500] {
-            assert_eq!(line_of(code, &[parser]).as_deref(), Some(parser), "{code}");
+            assert_eq!(line_of(code, &[parser]), parser, "{code}");
         }
-        assert_eq!(line_of(400, &["first", "second"]).as_deref(), Some("first"));
+        assert_eq!(line_of(400, &["first", "second"]), "first");
     }
 
     #[test]
     fn a_refused_filter_without_a_message_reads_the_fallback() {
         for messages in [&[][..], &[""][..], &["  "][..]] {
-            assert_eq!(
-                line_of(400, messages).as_deref(),
-                Some(super::SEARCH_NOT_ANSWERED)
-            );
+            assert_eq!(line_of(400, messages), super::SEARCH_NOT_ANSWERED);
         }
-        assert_eq!(
-            line_of(503, &[]).as_deref(),
-            Some(super::SEARCH_NOT_ANSWERED)
-        );
+        assert_eq!(line_of(503, &[]), super::SEARCH_NOT_ANSWERED);
         let gateway = JiraError::Plain {
             code: 502,
             line: "Bad Gateway".to_owned(),
         };
         assert_eq!(
-            super::refused_filter_line(&gateway, false).as_deref(),
-            Some(super::SEARCH_NOT_ANSWERED)
+            super::filter_refusal_line(&gateway),
+            super::SEARCH_NOT_ANSWERED
         );
     }
 
     #[test]
-    fn a_refused_filter_raises_no_line_for_a_401_or_no_status() {
-        assert_eq!(line_of(401, &["Unauthorized"]), None);
+    fn a_lost_connection_reads_the_fallback() {
         for error in [
             JiraError::Unreachable,
             JiraError::NoSuchHost,
             JiraError::Decode("nope".to_owned()),
-            JiraError::Plain {
-                code: 401,
-                line: String::new(),
-            },
         ] {
-            assert_eq!(super::refused_filter_line(&error, true), None, "{error:?}");
+            assert_eq!(
+                super::filter_refusal_line(&error),
+                super::SEARCH_NOT_ANSWERED,
+                "{error:?}"
+            );
         }
     }
 
     #[test]
-    fn a_429_reads_the_four_tries_message_when_the_tries_are_spent_and_the_fallback_otherwise() {
+    fn a_429_reads_the_status_alone() {
         for error in [
             JiraError::rate_limited(Some(1)),
             JiraError::rate_limited(None),
         ] {
-            assert_eq!(
-                super::refused_filter_line(&error, true).as_deref(),
-                Some(super::THROTTLE_TRIES_SPENT)
-            );
-            assert_eq!(
-                super::refused_filter_line(&error, false).as_deref(),
-                Some(super::SEARCH_NOT_ANSWERED)
-            );
+            assert_eq!(super::filter_refusal_line(&error), "Jira answered 429.");
         }
+    }
+
+    #[test]
+    fn the_counts_ends_and_type_button_read_as_the_book_words_them() {
+        assert_eq!(super::counted(1000, true), "1,000+");
+        assert_eq!(super::counted(472, false), "472");
+        assert_eq!(super::issues_counted(2000, true), "2,000+ issues");
+        assert_eq!(super::issues_counted(1, false), "1 issue");
+        assert_eq!(super::cut_off_line(1000), "1,000 shown. Jira has more.");
+        assert_eq!(
+            super::page_failed_line(1100),
+            "1,100 shown. A page did not load."
+        );
+        assert_eq!(
+            super::load_more_name(1000),
+            "Load more: 1,000 shown, Jira has more"
+        );
+        assert_eq!(super::type_button(&[]), "Type");
+        assert_eq!(super::type_button(&["Bug", "Task"]), "Type: Bug, Task");
     }
 
     #[test]

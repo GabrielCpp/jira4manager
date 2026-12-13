@@ -146,21 +146,6 @@ pub enum Msg {
         asked: u64,
         token: Option<String>,
         result: PageAnswer,
-        tries_spent: bool,
-    },
-    ListCount {
-        epoch: u64,
-        project: String,
-        list: ListId,
-        generation: u64,
-        result: Result<u64, JiraError>,
-    },
-    ListThrottled {
-        epoch: u64,
-        project: String,
-        list: ListId,
-        generation: u64,
-        seconds: u64,
     },
     IssueRead {
         epoch: u64,
@@ -550,11 +535,6 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::ListCount {
-            epoch,
-            result: Err(error),
-            ..
-        }
         | Self::IssueRead {
             epoch,
             result: Err(error),
@@ -639,7 +619,6 @@ impl Msg {
             | Self::ProjectsLoaded { .. }
             | Self::IssuesOpened { .. }
             | Self::ListPage { .. }
-            | Self::ListCount { .. }
             | Self::IssueRead { .. }
             | Self::CommentsRead { .. }
             | Self::TransitionsLoaded { .. }
@@ -675,7 +654,6 @@ impl Msg {
             | Self::BoardConfigured { .. }
             | Self::BacklogListed { .. }
             | Self::BacklogSprintsRead { .. }
-            | Self::ListThrottled { .. }
             | Self::Timer { .. } => None,
         }
     }
@@ -720,18 +698,9 @@ pub enum Cmd {
         asked: u64,
         query: ListQuery,
         token: Option<String>,
-        reports_throttle: bool,
-    },
-    ListCount {
-        epoch: u64,
-        project: String,
-        list: ListId,
-        generation: u64,
-        query: ListQuery,
     },
     StopList {
         list: ListId,
-        counts: bool,
     },
     StopIssues {
         keep: Vec<ListId>,
@@ -947,7 +916,6 @@ impl Cmd {
             | Self::LoadBacklog { .. }
             | Self::LoadIssues { .. }
             | Self::ListPage { .. }
-            | Self::ListCount { .. }
             | Self::ReadIssue { .. }
             | Self::LookUpIssue { .. }
             | Self::ReadComments { .. }
@@ -1166,13 +1134,9 @@ impl AppModel {
 
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
-        let selection = self.filters.selection();
         let epic_in_sight = self.selected_epic_in_sight();
         let mut cmds = self.apply(msg);
         cmds.extend(self.start_pending_lookup());
-        if selection != self.filters.selection() {
-            self.filters.pinned.clear();
-        }
         self.settle_board_filters();
         self.retain_highlight();
         self.drop_hidden_epic_selection(epic_in_sight.as_deref());
@@ -1224,9 +1188,7 @@ impl AppModel {
                 generation,
                 result,
             } => self.issues_opened(epoch, &project, generation, result),
-            msg @ (Msg::ListPage { .. } | Msg::ListCount { .. } | Msg::ListThrottled { .. }) => {
-                self.list_message(msg)
-            }
+            msg @ Msg::ListPage { .. } => self.list_message(msg),
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -1760,15 +1722,15 @@ impl AppModel {
             Intent::RetryProjects => self.retry_projects(),
             Intent::RetryIssues => self.retry_issues(),
             Intent::ToggleShowDone => self.toggle_show_done(),
-            Intent::ChooseType { id } => self.choose_type(id),
+            Intent::ChooseType { id } => self.choose_type(id.as_deref()),
             Intent::SetFilterText { text } => self.set_filter_text(&text),
             Intent::ClearFilters => self.clear_filters(),
-            Intent::SearchWholeProject => self.search_whole_project(),
             intent @ (Intent::LoadMore { .. }
-            | Intent::RetryListPage { .. }
             | Intent::RetryList { .. }
             | Intent::TryFilterAgain
-            | Intent::StopThrottle) => self.list_intent(&intent),
+            | Intent::ToggleTypeList
+            | Intent::CloseTypeList
+            | Intent::TickType { .. }) => self.list_intent(&intent),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
             Intent::SetPillSearch { text } => self.set_pill_search(&text),
@@ -2641,7 +2603,7 @@ mod create_fields;
 mod epic_list;
 mod go_to_issue;
 mod issue_list;
-mod issues_groups;
+mod issue_lists;
 mod membership;
 mod navigate;
 mod option_list;

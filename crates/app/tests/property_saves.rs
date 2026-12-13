@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use support::{
     EMAIL, LIST_SEARCH, TOKEN, Ui, assert_marked, assert_no_token, assert_saving, assert_settled,
     assert_toast_clears_at_four_seconds, assert_unmarked, edit_stored, line_input, list_labels,
-    marked, none, open_pill, open_property, opened_issue, pick_row, retype_line,
-    reveal_empty_fields, save_line, screen_field, stored_field, tick_value, value_button,
+    marked, none, open_property, opened_issue, pick_row, retype_line, reveal_empty_fields,
+    save_line, screen_field, stored_field, value_button,
 };
 
 mod support;
@@ -560,46 +560,6 @@ fn hiding_empty_fields_cancels_an_open_empty_input(cx: &mut TestAppContext) {
     assert_eq!(count(&ui, Call::EditIssue), 0);
 }
 
-fn group_of_in_progress(ui: &mut Ui<'_>) -> String {
-    ui.groups()
-        .into_iter()
-        .find(|id| ui.label(id).starts_with("In progress, "))
-        .unwrap()
-}
-
-#[gpui::test]
-fn a_reassigned_row_keeps_its_place_until_the_filter_changes(cx: &mut TestAppContext) {
-    let fake = world();
-    for key in [KEY, "CASE-8"] {
-        edit_stored(
-            &fake,
-            key,
-            &json!({"fields": {"assignee": {"accountId": "acc-ana"}}}),
-        );
-    }
-    let mut ui = Ui::signed_in_with(cx, &fake);
-    ui.advance(Duration::from_secs(3));
-    open_pill(&mut ui, "assignee");
-    tick_value(&mut ui, "assignee", "Ana");
-    ui.press("escape");
-    let group = group_of_in_progress(&mut ui);
-    let placed = ui.rows_in(&group);
-    assert_eq!(placed.len(), 2, "{placed:?}");
-    ui.open_issue(KEY);
-    assert_eq!(row_assignee(&mut ui, KEY), person("A", "Ana"));
-
-    pick_person(&mut ui, "assignee", "", "acc-ben");
-
-    assert_unmarked(&mut ui, KEY);
-    assert_eq!(row_assignee(&mut ui, KEY), person("B", "Ben"));
-    assert_eq!(ui.rows_in(&group), placed);
-    assert_eq!(ui.rows(), placed);
-
-    ui.filter_typing("CASE");
-
-    assert_eq!(ui.rows(), ["CASE-8"]);
-}
-
 #[gpui::test]
 fn a_row_shows_two_labels_and_loses_its_epic_and_assignee(cx: &mut TestAppContext) {
     let fake = world();
@@ -1035,11 +995,11 @@ fn a_failed_edit_is_not_sent_again_by_reopening_refreshing_or_signing_in(cx: &mu
 
     ui.click("pane-close");
     ui.open_issue(KEY);
-    let searches = count(&ui, Call::Search);
+    let searches = count(&ui, Call::SearchOpen);
     ui.click("project-OPS");
     ui.click("project-CASE");
     ui.advance(Duration::from_secs(60));
-    assert!(count(&ui, Call::Search) > searches);
+    assert!(count(&ui, Call::SearchOpen) > searches);
     fake.revoke();
     ui.open_issue(KEY);
     assert!(ui.has("sign-in-form"));
@@ -1115,8 +1075,6 @@ fn the_window_takes_input_while_an_edit_is_pending(cx: &mut TestAppContext) {
     assert_ne!(next, KEY);
     ui.press("escape");
     assert!(!ui.has("issue-pane"));
-    ui.filter_typing("audit");
-    assert_eq!(ui.rows(), [KEY]);
     assert!(marked(&mut ui, KEY));
     assert_eq!(count(&ui, Call::EditIssue), 1);
 

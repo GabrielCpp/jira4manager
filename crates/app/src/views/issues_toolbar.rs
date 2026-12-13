@@ -1,44 +1,34 @@
 use std::rc::Rc;
 
-use gpui::{
-    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div,
-};
-use gpui_component::input::InputState;
+use gpui::{App, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div};
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
-use crate::views::value_pills::PillControls;
-use crate::views::{filter, send};
+use crate::views::send;
+use crate::views::type_picker::{self, TypeControls};
 use crate::widget::{Btn, button, region};
 
 pub fn render(
     toolbar: &ToolbarView,
-    input: &Entity<InputState>,
-    pills: PillControls,
+    types: TypeControls,
     count: &CountControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
-    let switch = show_done_toggle("issues-show-done", &toolbar.show_done, handle);
-    let mut bar = h_flex()
-        .flex_wrap()
-        .gap_3()
-        .items_center()
-        .child(switch)
-        .child(
-            button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
-        );
+    let mut bar = h_flex().flex_wrap().gap_3().items_center().child(
+        button("issues-new-issue", copy::NEW_ISSUE).on_click(send(handle, Intent::OpenCreate)),
+    );
     if let Some(text) = &toolbar.count {
         let query = Query {
-            jql: toolbar.filters.jql.as_deref(),
-            note: toolbar.filters.jql_note.as_deref(),
+            jql: toolbar.jql.as_deref(),
+            note: None,
         };
         let opens = Opens::Rightward;
         bar = bar.child(count_anchor(
-            pills.bar.prefix(),
+            "issues",
             text,
             toolbar.count_quiet,
             &query,
@@ -53,7 +43,7 @@ pub fn render(
     v_flex()
         .gap_2()
         .child(bar)
-        .child(filter::render(&toolbar.filters, input, pills, handle, cx))
+        .child(type_picker::render(toolbar, types, handle, cx))
 }
 
 pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) -> Btn {

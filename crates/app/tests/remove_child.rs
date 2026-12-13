@@ -10,7 +10,7 @@ use jira_api::scenario::{self, RemovalProject, parent_of};
 use support::epics::{
     assert_role, await_gone, child_keys, counted, focus_is, open_epic, progress, row, row_mark,
 };
-use support::{Ui, assert_named, assert_toast_clears_at_four_seconds, none, some, tick_epic};
+use support::{Ui, assert_named, assert_toast_clears_at_four_seconds, none, some};
 
 mod support;
 
@@ -281,7 +281,7 @@ fn the_mark_shows_on_the_epic_row_and_the_issues_row_and_on_no_child_row(cx: &mu
     none(ui.find(&format!("{}-saving", child(&stays))));
     assert!(dimmed(&mut ui, &records.pair));
     assert!(!dimmed(&mut ui, &records.single));
-    let reload = fake.hold(Call::Search);
+    let reload = fake.hold(Call::SearchOpen);
     ui.click("project-CASE-issues");
     assert_role(
         &mut ui,
@@ -299,9 +299,7 @@ fn the_mark_shows_on_the_epic_row_and_the_issues_row_and_on_no_child_row(cx: &mu
     ui.settle();
 
     none(ui.find(&format!("issue-{gone}-epic")));
-    tick_epic(&mut ui, "Review queue");
     some(ui.find(&format!("issue-{stays}")));
-    none(ui.find(&format!("issue-{gone}")));
     ui.show_epics("CASE");
     none(ui.find(&row_mark(&records.pair)));
     assert!(!dimmed(&mut ui, &records.pair));

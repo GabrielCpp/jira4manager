@@ -27,7 +27,9 @@ pub use crate::world::{
     Answer, BacklogFault, BoardDef, FAKE_EPOCH, Outcome, PageAsk, Refusal, Screen, ScreenKind,
     SprintDef, World,
 };
-pub use crate::world::{CommentRec, FakeGroup, GroupSearch, ListFault, RILEY_ID, SAM_ID};
+pub use crate::world::{
+    CommentRec, FakeGroup, FilterFault, GroupSearch, ListFault, RILEY_ID, SAM_ID,
+};
 
 #[must_use]
 pub fn status_400(messages: &[&str], fields: &[(&str, &str)]) -> JiraError {
@@ -85,12 +87,11 @@ pub enum Call {
     Filter,
     RankIssues,
     IssueComments,
-    SearchToDo,
-    CountIssues,
+    SearchOpen,
 }
 
 impl Call {
-    pub const ALL: [Call; 39] = [
+    pub const ALL: [Call; 38] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -128,8 +129,7 @@ impl Call {
         Call::Filter,
         Call::RankIssues,
         Call::IssueComments,
-        Call::SearchToDo,
-        Call::CountIssues,
+        Call::SearchOpen,
     ];
 }
 
@@ -518,16 +518,11 @@ impl FakeJira {
     }
 
     #[must_use]
-    pub fn hold_todo_page(&self, project: &str, page: u32) -> Held {
-        self.hold_group_page(FakeGroup::ToDo, project, page)
-    }
-
-    #[must_use]
     pub fn hold_group_page(&self, group: FakeGroup, project: &str, page: u32) -> Held {
         let (gate, receiver) = watch::channel(false);
         let call = match group {
-            FakeGroup::ToDo => Call::SearchToDo,
-            FakeGroup::InProgress | FakeGroup::Done => Call::Search,
+            FakeGroup::Done => Call::Search,
+            FakeGroup::Open => Call::SearchOpen,
         };
         self.lock().holds.push(Hold {
             call,
@@ -652,7 +647,7 @@ impl FakeJira {
             };
             state.holds.retain(|h| !*h.gate.borrow());
             let searched = call
-                .filter(|c| matches!(c, Call::SearchToDo | Call::Search))
+                .filter(|c| matches!(c, Call::Search | Call::SearchOpen))
                 .and_then(|_| state.world.group_search(detail, token));
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
@@ -1091,14 +1086,6 @@ impl JiraApi for FakeJira {
             w.search(jql, Some(PAGE_SIZE), &fields, next_page_token)
         })
         .await
-    }
-
-    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
-        let target = http::project_of(jql);
-        let answer: crate::model::CountAnswer = self
-            .typed(Call::CountIssues, &target, jql, |w| w.count(jql))
-            .await?;
-        Ok(answer.count)
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

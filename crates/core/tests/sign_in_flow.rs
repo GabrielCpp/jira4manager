@@ -331,9 +331,8 @@ fn sign_in_writes_the_account_and_the_token_and_lists_the_projects() {
             Call::SearchEpics,
         ]
     );
-    assert_eq!(calls.len(), 7);
-    assert!(calls[5..].contains(&Call::Search));
-    assert!(calls[5..].contains(&Call::SearchToDo));
+    assert_eq!(calls.len(), 6);
+    assert!(calls[5..].contains(&Call::SearchOpen));
 }
 
 fn saved_account_only() -> j4m_core::Config {

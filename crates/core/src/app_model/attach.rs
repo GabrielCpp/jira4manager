@@ -317,17 +317,14 @@ impl AppModel {
             }
             Err(error) => error,
         };
-        let listed = self.row_matches(key);
         let Some(epic) = self.undo_move(key).and_then(|moving| moving.to) else {
             return Vec::new();
         };
-        self.pin_listed(key, listed);
         let text = self.without_token(copy::attach_refused(key, &epic, &error));
         self.save_failed(key, text)
     }
 
     fn membership_read(&mut self, key: &str, result: Result<IssueRow, JiraError>) -> Vec<Cmd> {
-        let listed = self.row_matches(key);
         let Some(attach) = self.end_move(key) else {
             return Vec::new();
         };
@@ -375,7 +372,6 @@ impl AppModel {
             }
         };
         let mut cmds = self.settle_parent_end(key, end);
-        self.pin_listed(key, listed);
         cmds.extend(self.reread_epics_after(key, PARENT_ID));
         if let Some(toast) = toast {
             cmds.extend(self.post(toast));

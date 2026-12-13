@@ -32,7 +32,7 @@ pub fn requests_of(jira: &FakeJira, call: Call) -> Vec<Recorded> {
 
 #[must_use]
 pub fn searches(jira: &FakeJira) -> Vec<Recorded> {
-    requests_of(jira, Call::Search)
+    requests_of(jira, Call::SearchOpen)
 }
 
 #[must_use]

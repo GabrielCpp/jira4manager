@@ -15,7 +15,7 @@ A call marked UNCONFIRMED rests on a fact no official page states. The first sto
 - **Base URL.** `https://<site>.atlassian.net`. In tests, `jira-api` takes any base URL, so wiremock and the local fake Jira answer on `http://127.0.0.1:<port>`.
 - **Auth.** HTTP Basic with the email and API token, and `Accept: application/json` on every request. The token never reaches a log.
 - **Two paging styles.** Token paging sends `nextPageToken` and stops when the answer has `isLast` set to true or holds no token. It applies to `POST /rest/api/3/search/jql` and the `/rest/software/1.0/` issue lists. Offset paging sends `startAt` and `maxResults` and stops on `isLast` or when `startAt + values` reaches `total`. It applies to every other list.
-- **Page size.** Issue lists ask for 100 issues a page and stop at 1,000. createmeta asks for 200 fields a page, its maximum. User searches ask for 50. The label list asks for 1,000 a page and reads every page once a session.
+- **Page size.** Issue lists ask for 100 issues a page and stop at 1,000. The Issues view stops at 1,000 as well, and its Load more button asks the next 1,000 of the same chain. createmeta asks for 200 fields a page, its maximum. User searches ask for 50. The label list asks for 1,000 a page and reads every page once a session.
 - **Issue fields.** A list requests only the fields its rows or cards show. These are the row fields: `summary`, `status`, `issuetype`, `priority`, `assignee`, `parent`, `labels` and `updated`. A list of sprint or backlog issues adds the Sprint field's id.
 - **Batches.** A sprint move or a backlog move sends at most 50 issues a call. A `parent in (...)` search sends at most 100 keys a query.
 - **Retries.** On 429 with a whole-number `Retry-After` of 30 seconds or less, `HttpJira` retries its other GET requests up to 4 attempts. Any other `Retry-After` fails at once with HTTP 429. The core retries each search page, issue read, picker read, board read and PUT edit itself, up to 4 attempts. A search page repeats on the same token. `HttpJira` never retries a create, a transition or a move.
@@ -45,12 +45,13 @@ The app reads these once per project, the first time any of its views opens, and
 
 | When | Request | What it gives |
 | --- | --- | --- |
-| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND issuetype in (<level 0 type ids>) AND statusCategory != Done ORDER BY priority DESC, updated DESC` and the row fields | The rows, grouped and filtered locally. |
-| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND issuetype in (<level 1 type ids>) ORDER BY updated DESC` and `summary`, `status` | The epic chips on rows, and the values of the epic filter picker. |
-| Show done issues | The first search with `statusCategory = Done` and `updated >= -30d` | Done rows, under the same 1,000 cap. |
+| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC` and the row fields | The open list, grouped by status. It pages by token to 1,000 rows. Load more continues the same chain. |
+| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND issuetype in (<level 1 type ids>) ORDER BY updated DESC` and `summary`, `status` | The epic chips on rows. |
+| Show done issues | `POST /rest/api/3/search/jql` with `statusCategory = Done` and `updated >= -30d` | The done list, a chain of its own with its own end. |
+| Tick a type, after a 300 ms pause | The open search again, with `issuetype in (<ticked ids>)` after the project clause, and the done search too while it shows | The rows of the whole project that match the ticked types. Jira answers 400 for a type id it does not know, and the view keeps its rows and shows the refusal. |
 | Refresh | The reads above, again | Fresh rows. The previous rows stay on screen until the answer arrives. |
 
-The filter bar sends no request. Picker values and counts come from the loaded rows, the project statuses and the epic list. The JQL tooltip is text the app builds and never sends.
+The Issues view sends no count request.
 
 ## Epics view
 

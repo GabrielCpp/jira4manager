@@ -1338,10 +1338,6 @@ fn assert_the_window_takes_keys(ui: &mut Ui<'_>, key: &str, other: &str, issues:
     assert!(ui.has(&mark));
 
     ui.click("project-CASE-issues");
-    ui.filter_typing("claim");
-    assert_eq!(ui.filter_value(), "claim");
-    assert_eq!(ui.rows().len(), 2);
-    ui.press("escape");
     ui.click(&format!("issue-{}", issues[0]));
     ui.press("j");
     let moved = ui.selected_rows();
@@ -1349,9 +1345,6 @@ fn assert_the_window_takes_keys(ui: &mut Ui<'_>, key: &str, other: &str, issues:
     assert_ne!(ui.selected_rows(), moved);
     ui.click(&format!("issue-{}", issues[1]));
     assert_eq!(ui.pane_key().as_deref(), Some(issues[1]));
-    ui.filter_typing("");
-    ui.press("ctrl-a backspace");
-    ui.press("escape");
 
     ui.show_epics("CASE");
     assert!(ui.has(&mark), "the write is no longer held");

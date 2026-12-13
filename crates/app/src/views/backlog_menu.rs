@@ -151,7 +151,7 @@ pub fn render(
             .id("move-menu-anchor")
             .key_context(CONTEXT)
             .child(panel),
-        move |down, _| send(&step_handle, BoardIntent::StepMoveMenu { down }),
+        move |down, _, _| send(&step_handle, BoardIntent::StepMoveMenu { down }),
         Rc::new(move || send(&close_handle, BoardIntent::CloseMoveMenu)),
         |_| true,
     )

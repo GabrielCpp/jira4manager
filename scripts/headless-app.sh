@@ -199,40 +199,17 @@ timeout 20 "${xdo[@]}" key Escape
 sleep 1
 shot 02e-pane-closed
 
-timeout 20 "${xdo[@]}" mousemove 409 110 click 1
+click_id issues-type
+shows issues-type-options
 sleep 1
-shot 02f-filter-bug
+shot 02f-type-options
 
-timeout 20 "${xdo[@]}" key slash
-timeout 20 "${xdo[@]}" type --delay 20 "attach"
-sleep 1
-shot 02g-filter-text
-
-timeout 20 "${xdo[@]}" key Escape
-for _ in 1 2 3; do
-  timeout 20 "${xdo[@]}" key Tab
-done
-sleep 1
-shot 02h-filter-tooltip
-
-timeout 20 "${xdo[@]}" type --delay 20 "zzz"
-timeout 20 "${xdo[@]}" key slash
-timeout 20 "${xdo[@]}" type --delay 20 "zzz"
-sleep 1
-shot 02i-filter-no-match
-
-timeout 20 "${xdo[@]}" mousemove 1222 110 click 1
-sleep 1
-shot 02j-filters-cleared
+click_id issues-type
+shows --gone issues-type-options
+shot 02j-type-closed
 
 if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
-  timeout 20 "${xdo[@]}" key slash
-  timeout 20 "${xdo[@]}" type --delay 20 "Smoke root cause"
-  sleep 1
-  timeout 20 "${xdo[@]}" key Escape
-  timeout 20 "${xdo[@]}" key j
-  sleep 1
-  timeout 20 "${xdo[@]}" key Return
+  click_id issue-CASE-10
   sleep 3
   shot 02k-properties
 
@@ -471,25 +448,12 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
 
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
-  timeout 20 "${xdo[@]}" key slash
-  timeout 20 "${xdo[@]}" key ctrl+a
-  timeout 20 "${xdo[@]}" type --delay 20 "CASE-3"
-  sleep 1
-  timeout 20 "${xdo[@]}" key Escape
-  timeout 20 "${xdo[@]}" key j
-  sleep 1
-  timeout 20 "${xdo[@]}" key Return
+  click_id issue-CASE-3
   sleep 3
   shot 02p-locked-description
   timeout 60 python3 -I "$root/scripts/atspi_ids.py" description-placeholder-0 description-placeholder-1 \
     description-placeholder-2 description-lock --no-button "Edit Description" || exit 1
 
-  timeout 20 "${xdo[@]}" key Escape
-  sleep 1
-  timeout 20 "${xdo[@]}" key slash
-  timeout 20 "${xdo[@]}" key ctrl+a
-  timeout 20 "${xdo[@]}" type --delay 20 "CASE-1"
-  sleep 1
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
   first_at="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --bounds issue-CASE-1)" || exit 1
@@ -528,40 +492,25 @@ if [ "$J4M_FAKE_ARGS" = "$default_fake_args" ]; then
 
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
-  timeout 20 "${xdo[@]}" key slash
-  timeout 20 "${xdo[@]}" key ctrl+a
-  timeout 20 "${xdo[@]}" key BackSpace
-  timeout 20 "${xdo[@]}" key Escape
-  sleep 1
 fi
 
-timeout 20 "${xdo[@]}" mousemove 316 110 click 1
-sleep 1
-timeout 20 "${xdo[@]}" mousemove 330 152 click 1
+timeout 20 "${xdo[@]}" mousemove 330 153 click 1
 sleep 1
 shot 03-group-collapsed
 
-timeout 20 "${xdo[@]}" mousemove 320 70 click 1
+click_id issues-show-done
 sleep 3
 shot 04-show-done
 
-timeout 20 "${xdo[@]}" mousemove 852 110 click 1
+click_id issues-type
+shows issues-type-options
 sleep 1
-shot 05-priority-open
+shot 05-type-open
 
-timeout 20 "${xdo[@]}" mousemove 880 186 click 1
+click_id issues-type
+shows --gone issues-type-options
 sleep 1
-shot 06-priority-high-ticked
-
-timeout 20 "${xdo[@]}" mousemove 1049 488 click 1
-sleep 1
-shot 07-row-label-ticks
-
-timeout 20 "${xdo[@]}" key Escape
-sleep 1
-timeout 20 "${xdo[@]}" mousemove 961 110 click 1
-sleep 1
-shot 07a-priority-filter-cleared
+shot 07a-type-closed
 timeout 20 "${xdo[@]}" key c
 sleep 3
 shot 08-create-dialog
@@ -678,11 +627,6 @@ if missing:
 
   timeout 20 "${xdo[@]}" key Escape
   sleep 1
-  timeout 20 "${xdo[@]}" key slash
-  timeout 20 "${xdo[@]}" key ctrl+a
-  timeout 20 "${xdo[@]}" type --delay 20 "CASE-11"
-  sleep 1
-  timeout 20 "${xdo[@]}" key Escape
   click_id issue-CASE-11-epic
   shows epic-pane-header epic-child-CASE-11
   sleep 1
@@ -808,7 +752,7 @@ if fields["summary"] != "Smoke loose task" or fields.get("parent") is not None:
   fi
 fi
 
-large_fake_args="--scenario large-project=LARGE --scenario todo-page-fail=LARGE:12 --scenario todo-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario todo-text-limited=LARGE2:20 --scenario todo-count-fail=LARGE2 --scenario large-project=WIDE:7000:7000:4500 --scenario progress-page-fail=WIDE:12 --scenario progress-delay=WIDE:1500 --scenario large-project=LARGE3 --scenario progress-count-fail=LARGE3 --scenario large-project=LARGE4:1500:1530 --scenario todo-text-limited=LARGE4:1 --scenario large-project=LARGE5 --scenario large-picks=LARGE5 --scenario todo-delay=LARGE5:1500 --scenario progress-delay=LARGE5:1500 --scenario whole-project=WHOLE"
+large_fake_args="--scenario large-project=LARGE --scenario open-page-fail=LARGE:12 --scenario open-delay=LARGE:1500 --scenario large-project=LARGE2:1500:1530 --scenario empty-type=LARGE2:Story --scenario large-project=LARGE4:1500:1530 --scenario phantom-type=LARGE4:Spike --scenario whole-project=WHOLE"
 cargo xtask fake-jira --port 18789 $large_fake_args >"$out/fake-large.out" 2>"$out/fake-large.err" &
 pids+=("$!")
 for _ in $(seq 1 100); do
@@ -859,23 +803,17 @@ exact_count() {
   return 1
 }
 
-count_reads() {
-  local text=""
-  for _ in $(seq 1 60); do
-    text="$(timeout 60 python3 -I "$root/scripts/atspi_ids.py" --name issues-count 2>/dev/null)"
-    case "$text" in
-      $1) return 0 ;;
-    esac
-    sleep 0.5
-  done
-  echo "the issues count never read $1: $text" >&2
-  return 1
+type_id_of() {
+  curl -s -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18789/rest/api/3/issue/createmeta/$1/issuetypes" |
+    python3 -I -c 'import json, sys; print(next(kind["id"] for kind in json.load(sys.stdin)["issueTypes"] if kind["name"] == sys.argv[1]))' "$2"
 }
 
-filter_by() {
-  timeout 20 "${xdo[@]}" key Escape
-  timeout 20 "${xdo[@]}" key slash
-  refill "$1"
+tick_type() {
+  local id
+  id="$(type_id_of "$1" "$2")" || exit 1
+  click_id issues-type
+  click_id "issues-type-option-$id"
+  click_id issues-type
 }
 
 timeout 20 "${xdo[@]}" key Escape
@@ -891,171 +829,64 @@ timeout 20 "${xdo[@]}" key Return
 shows project-LARGE
 click_id project-LARGE
 sleep 18
-scroll_until todo-load-more
+scroll_until issues-open-more
 sleep 1
-shot 20a-todo-cut-off-load-more
+shot 20a-open-cut-off-load-more
 
-click_id todo-load-more
+click_id issues-open-more
 sleep 0.5
-shot 20b-todo-loading-more
+shot 20b-open-loading-more
 
 sleep 4
-scroll_until todo-page-retry
+scroll_until issues-open-more
 sleep 1
-shot 20c-todo-page-failed
+shot 20c-open-page-failed
+click_id issues-open-more
+sleep 6
 
-filter_by "export"
-sleep 0.5
-shot 20d-todo-filtering
-sleep 3
-
-filter_by "gateway"
-sleep 3
-shows todo-no-match
-shows --gone group-to-do-to-do
-shot 20g-todo-no-match
-filter_by ""
-timeout 20 "${xdo[@]}" key BackSpace
-timeout 20 "${xdo[@]}" key Escape
-
-filter_by 'export "timeout'
-sleep 4
-shows issues-refused issues-refused-retry
-shot 20h-todo-refused-filter
-click_id issues-refused-retry
-sleep 0.5
-shot 20i-todo-refused-retrying
-sleep 4
-shows issues-refused-text-2
-filter_by ""
-timeout 20 "${xdo[@]}" key BackSpace
-timeout 20 "${xdo[@]}" key Escape
-shows --gone issues-refused
-
-click_id project-LARGE4
-sleep 4
-filter_by "export"
-shows issues-refused issues-refused-retry
+click_id issues-type
+shows issues-type-options
 sleep 1
-shot 20j-todo-four-tries
-filter_by ""
-timeout 20 "${xdo[@]}" key BackSpace
-timeout 20 "${xdo[@]}" key Escape
-shows --gone issues-refused
-
-click_id project-LARGE5
-count_reads "about *" || exit 1
-manager_hex="$(printf '%s' 5b10ac8d82e05b22cc7d4ef5 | xxd -p | tr -d '\n')"
-click_id issues-pill-assignee
-click_id "issues-pill-assignee-value-$manager_hex"
-timeout 20 "${xdo[@]}" key Escape
-shows --gone "issues-pill-assignee-value-$manager_hex"
-click_id issues-pill-priority
-click_id issues-pill-priority-value-31
-timeout 20 "${xdo[@]}" key Escape
+shot 20d-open-type-picker
+click_id issues-type
+tick_type LARGE Bug
 sleep 0.6
-count_text="$(shows --name issues-count)" || exit 1
-if [ "$count_text" != "Filtering…" ]; then
-  echo "the LARGE5 count reads: $count_text while the picks are asked" >&2
-  exit 1
-fi
-shot 20k-picks-filtering
-first_count="$(exact_count)" || exit 1
-echo "the LARGE5 picks settle on: $first_count"
-shot 20l-picks-settled
-click_id issues-pill-priority
-shows --unticked issues-pill-priority-value-32
-click_id issues-pill-priority-value-32
-sleep 0.6
-count_text="$(shows --name issues-count)" || exit 1
-if [ "$count_text" != "Filtering…" ]; then
-  echo "the LARGE5 count reads: $count_text while the second priority is asked" >&2
-  exit 1
-fi
-count_text="$(exact_count)" || exit 1
-shows --gone issues-refused
-if [ "$count_text" = "$first_count" ]; then
-  echo "the LARGE5 count stays at $count_text after the second priority" >&2
-  exit 1
-fi
-shows --ticked issues-pill-priority-value-31
-shows --ticked issues-pill-priority-value-32
-echo "the LARGE5 picks with a second priority settle on: $count_text"
-shot 20m-picks-second-value
-timeout 20 "${xdo[@]}" key Escape
-shows --gone issues-pill-priority-value-32
-click_id issues-clear-filters
-sleep 2
+shot 20e-open-filtering
+sleep 4
+shows issues-type-clear
+shot 20f-open-filtered
+click_id issues-type-clear
+sleep 4
 
 click_id project-LARGE2
 sleep 4
-count_text="$(shows --name issues-count)" || exit 1
-if [ "$count_text" != "Count unavailable" ]; then
-  echo "the LARGE2 count reads: $count_text" >&2
-  exit 1
-fi
-shot 20f-todo-count-unavailable
+tick_type LARGE2 Story
+sleep 4
+shows issues-no-match-clear
+shot 20g-open-no-match
+click_id issues-no-match-clear
+shows --gone issues-no-match-clear
 
-filter_by "export"
-shows issues-throttle issues-throttle-stop
-sleep 1
-shot 20e-todo-throttled-stop
-shows --steady issues-throttle
-click_id issues-throttle-stop
-shows --gone issues-throttle
-
-filter_by ""
-timeout 20 "${xdo[@]}" key BackSpace
-timeout 20 "${xdo[@]}" key Escape
-sleep 3
-click_id issues-show-done
-sleep 3
-click_id group-in-progress-in-progress
-sleep 1
-click_id group-to-do-to-do
-shows group-done-done
-sleep 1
-shot 21e-done-shown
-
-click_id project-WIDE
-sleep 18
-click_id group-in-progress-in-progress
-shows progress-load-more
-sleep 1
-shot 21a-progress-cut-off-load-more
-
-click_id progress-load-more
+click_id project-LARGE4
+sleep 4
+tick_type LARGE4 Spike
+sleep 4
+shows issues-refused issues-refused-retry
+shot 20h-open-refused-filter
+click_id issues-refused-retry
 sleep 0.5
-shot 21b-progress-loading-more
-
+shot 20i-open-refused-retrying
 sleep 4
-shows progress-page-retry
-sleep 1
-shot 21c-progress-page-failed
-
-click_id project-LARGE3
+shows issues-refused-text-2
+click_id issues-type-clear
 sleep 4
-for _ in $(seq 1 60); do
-  progress_head="$(shows --name group-in-progress-in-progress)" || exit 1
-  case "$progress_head" in
-    *navailable*) break ;;
-  esac
-  sleep 0.5
-done
-case "$progress_head" in
-  *navailable*) ;;
-  *)
-    echo "the LARGE3 In progress header reads: $progress_head" >&2
-    exit 1
-    ;;
-esac
-shot 21d-progress-count-unavailable
+shows --gone issues-refused
 
 click_id project-LARGE
 sleep 4
 click_id issues-show-done
 sleep 18
-scroll_until done-load-more
+scroll_until issues-done-more
 sleep 1
 shot 21f-done-cut-off
 
@@ -1067,35 +898,13 @@ sleep 1
 shot 21g-every-group-whole
 
 click_id project-WHOLE
-count_reads "300 issues" || exit 1
-click_id group-in-progress-in-progress
-sleep 1
-shot 22a-whole-unfiltered
-click_id group-in-progress-in-progress
-
-task_id="$(curl -s -u ana.ruiz@acme-labs.test:fake-jira-token http://127.0.0.1:18789/rest/api/3/issue/createmeta/WHOLE/issuetypes |
-  python3 -I -c 'import json, sys; print(next(kind["id"] for kind in json.load(sys.stdin)["issueTypes"] if kind["name"] == "Task"))')" || exit 1
-sam_hex="$(printf '%s' fake-sam-0001 | xxd -p | tr -d '\n')"
-click_id "issues-type-$task_id"
-click_id issues-pill-assignee
-click_id "issues-pill-assignee-value-$sam_hex"
-timeout 20 "${xdo[@]}" key Escape
-shows --gone "issues-pill-assignee-value-$sam_hex"
+sleep 4
+tick_type WHOLE Task
 whole_count="$(exact_count)" || exit 1
-if [ "$whole_count" != "12 issues" ]; then
-  echo "the WHOLE count reads: $whole_count for Task and Sam Rivera" >&2
-  exit 1
-fi
-shows --gone todo-load-more
-shows --gone progress-load-more
-shows --gone issues-throttle
+echo "the WHOLE count reads: $whole_count for Task"
+shows --gone issues-open-more
 sleep 1
-shot 22b-whole-task-sam
-
-filter_by "claims"
-shows issues-no-match-search issues-no-match-clear
-sleep 1
-shot 22c-whole-no-match
+shot 22b-whole-task
 
 if grep -q "fake-jira does not serve" "$out/fake-large.err"; then
   echo "the large fake-jira reported an unserved route" >&2

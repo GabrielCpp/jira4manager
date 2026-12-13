@@ -6,16 +6,15 @@ use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
 use j4m_core::snapshot::ViewKind;
 use j4m_core::{Intent, PAUSE, copy};
-use jira_api::local_jira::{Call, FakeJira};
+use jira_api::local_jira::{Call, FakeJira, FilterFault};
 use support::Ui;
 use support::large::{
-    FILTER, assert_refused_line_under_the_filter_bar, assert_region, filtered, large, opened,
+    TYPE, assert_refused_line_under_the_filter_bar, assert_region, fault, large, opened,
 };
 
 mod support;
 
-const PARSER: &str = "Error in the JQL Query: The quoted string is not terminated.";
-const QUOTED: &str = "export \"timeout";
+const INVALID: &str = "The issue type selected is invalid.";
 const LINE: &str = "issues-refused";
 const RETRY: &str = "issues-refused-retry";
 
@@ -23,9 +22,18 @@ fn text(announcement: u32) -> String {
     format!("{LINE}-text-{announcement}")
 }
 
+fn refusing() -> FakeJira {
+    let fake = large();
+    fault(&fake, "Bug", |project, type_id| FilterFault::Refused {
+        project,
+        type_id,
+    });
+    fake
+}
+
 fn refused<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     let mut ui = opened(cx, fake);
-    filtered(&mut ui, QUOTED);
+    ui.tick_type("Bug");
     ui.await_has(&text(1));
     ui
 }
@@ -33,22 +41,37 @@ fn refused<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
 fn searches(fake: &FakeJira) -> usize {
     fake.requests()
         .into_iter()
-        .filter(|request| request.call == Call::SearchToDo)
-        .filter(|request| request.detail.contains("text ~"))
+        .filter(|request| request.call == Call::SearchOpen)
+        .filter(|request| request.detail.contains("issuetype in"))
         .count()
+}
+
+fn toggle(ui: &mut Ui<'_>, name: &str) {
+    let id = ui
+        .issues_view()
+        .toolbar
+        .types
+        .options
+        .into_iter()
+        .find(|option| option.name == name)
+        .unwrap()
+        .id;
+    ui.rig.handle.send(Intent::TickType { id });
 }
 
 #[gpui::test]
 fn the_line_reads_jiras_message_under_the_filter_bar_and_takes_no_focus(cx: &mut TestAppContext) {
-    let fake = large();
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
 
-    assert_refused_line_under_the_filter_bar(&mut ui, &text(1), PARSER);
+    assert_refused_line_under_the_filter_bar(&mut ui, &text(1), INVALID);
 }
 
 #[gpui::test]
-fn the_line_is_absent_on_the_epics_view_and_returns_with_the_same_region(cx: &mut TestAppContext) {
-    let fake = large();
+fn the_line_is_absent_on_the_epics_view_and_returns_announced_again_by_the_return_refresh(
+    cx: &mut TestAppContext,
+) {
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
 
     ui.rig.handle.send(Intent::ShowView {
@@ -61,19 +84,19 @@ fn the_line_is_absent_on_the_epics_view_and_returns_with_the_same_region(cx: &mu
     });
     ui.settle();
 
-    assert!(ui.has(&text(1)));
-    assert!(!ui.has(&text(2)));
+    assert!(ui.has(LINE));
+    assert!(ui.has(&text(2)));
 }
 
 #[gpui::test]
 fn enter_on_try_again_keeps_the_disabled_button_focused_and_a_second_press_sends_nothing(
     cx: &mut TestAppContext,
 ) {
-    let fake = large();
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
     let before = searches(&fake);
     ui.tab_to(RETRY);
-    let held = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
 
     ui.activate("enter");
 
@@ -95,21 +118,19 @@ fn enter_on_try_again_keeps_the_disabled_button_focused_and_a_second_press_sends
     ui.settle();
 
     assert!(!ui.has(&text(1)));
-    assert_region(&mut ui, LINE, Role::Status, PARSER);
-    assert_region(&mut ui, &text(2), Role::Label, PARSER);
+    assert_region(&mut ui, LINE, Role::Status, INVALID);
+    assert_region(&mut ui, &text(2), Role::Label, INVALID);
     assert!(!ui.node(RETRY).disabled);
     assert_eq!(ui.focused_id().as_deref(), Some(RETRY));
 }
 
 #[gpui::test]
 fn the_dimming_and_its_end_leave_the_live_region_as_it_was(cx: &mut TestAppContext) {
-    let fake = large();
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
-    let held = fake.hold(Call::SearchToDo);
+    let held = fake.hold(Call::SearchOpen);
 
-    ui.rig.handle.send(Intent::SetFilterText {
-        text: "export \"other".to_owned(),
-    });
+    toggle(&mut ui, "Task");
     ui.advance(PAUSE);
 
     assert!(ui.has(&text(1)));
@@ -119,14 +140,12 @@ fn the_dimming_and_its_end_leave_the_live_region_as_it_was(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn focus_returns_to_the_filter_box_when_the_line_clears_under_the_button(cx: &mut TestAppContext) {
-    let fake = large();
+fn focus_returns_to_the_type_button_when_the_line_clears_under_the_button(cx: &mut TestAppContext) {
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
     ui.tab_to(RETRY);
 
-    ui.rig.handle.send(Intent::SetFilterText {
-        text: "export timeout".to_owned(),
-    });
+    toggle(&mut ui, "Bug");
     ui.advance(PAUSE);
     for _ in 0..200 {
         if !ui.has(LINE) {
@@ -136,19 +155,19 @@ fn focus_returns_to_the_filter_box_when_the_line_clears_under_the_button(cx: &mu
     }
 
     assert!(!ui.has(LINE));
-    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
+    assert_eq!(ui.focused_id().as_deref(), Some(TYPE));
 }
 
 #[gpui::test]
 fn a_long_message_wraps_inside_a_narrow_window(cx: &mut TestAppContext) {
-    let fake = large();
+    let fake = refusing();
     let mut ui = refused(cx, &fake);
     let wide = ui.bounds(LINE).size.height;
 
-    ui.resize(520., 700.);
+    ui.resize(360., 700.);
 
     let narrow = ui.bounds(LINE);
-    assert!(narrow.right() <= px(520.), "{narrow:?}");
+    assert!(narrow.right() <= px(360.), "{narrow:?}");
     assert!(narrow.size.height > wide, "{narrow:?} against {wide:?}");
     ui.assert_inside(RETRY, LINE);
 }

@@ -34,11 +34,12 @@ const UNBOUNDED: &str =
 const SUMMARY_LIMIT: usize = 255;
 const NOT_A_DOCUMENT: &str = "Operation value must be an Atlassian Document";
 const BAD_TOKEN: &str = "The provided next page token is invalid or expired.";
+const TYPE_INVALID: &str = "The issue type selected is invalid.";
+const PHANTOM_ID_BASE: usize = 30_000;
 const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
 const GROUP_PAGE_FAILED: &str = "The page could not be read.";
-const GROUP_COUNT_FAILED: &str = "The count could not be read.";
 const TODO_LIMITED: &str = "Rate limit exceeded.";
 pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
@@ -899,9 +900,8 @@ impl ProjectDef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FakeGroup {
-    ToDo,
-    InProgress,
     Done,
+    Open,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -911,15 +911,10 @@ pub enum ListFault {
         project: String,
         page: u32,
     },
-    CountFails {
-        group: FakeGroup,
-        project: String,
-    },
     Limited {
         group: FakeGroup,
         project: String,
         seconds: u64,
-        text_only: bool,
         times: Option<u32>,
     },
     Delayed {
@@ -930,6 +925,31 @@ pub enum ListFault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterFault {
+    Refused { project: String, type_id: String },
+    Failed { project: String, type_id: String },
+    Limited { project: String, type_id: String },
+}
+
+impl FilterFault {
+    fn meets(&self, project: &str, asked: &BTreeSet<String>) -> bool {
+        let (held, type_id) = match self {
+            Self::Refused { project, type_id }
+            | Self::Failed { project, type_id }
+            | Self::Limited { project, type_id } => (project, type_id),
+        };
+        held.eq_ignore_ascii_case(project) && asked.contains(type_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PhantomType {
+    project: String,
+    name: String,
+    id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupSearch {
     pub group: FakeGroup,
     pub project: String,
@@ -937,6 +957,7 @@ pub struct GroupSearch {
     pub text: bool,
     pub picks: bool,
     pub token: bool,
+    pub types: Vec<String>,
 }
 
 impl GroupSearch {
@@ -1226,6 +1247,9 @@ pub struct World {
     backlog_faults: BTreeMap<u32, BacklogFault>,
     move_faults: BTreeMap<String, u16>,
     list_faults: Vec<ListFault>,
+    failed_pages: BTreeMap<usize, BTreeSet<String>>,
+    filter_faults: Vec<FilterFault>,
+    phantoms: Vec<PhantomType>,
     closed_routes: BTreeSet<(String, String, String)>,
     unreachable: BTreeSet<(String, String)>,
     project_screens: BTreeMap<String, ScreenKind>,
@@ -1936,6 +1960,19 @@ impl World {
                 }
                 value
             })
+            .chain(
+                self.phantoms
+                    .iter()
+                    .filter(|p| p.project.eq_ignore_ascii_case(&def.key))
+                    .map(|p| {
+                        json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "hierarchyLevel": 0,
+                            "subtask": false,
+                        })
+                    }),
+            )
             .collect();
         ok(json!({
             "issueTypes": paged(&all, start, size),
@@ -2288,22 +2325,9 @@ impl World {
         next_page_token: Option<&str>,
     ) -> Outcome {
         let (query, hits) = self.found(text)?;
+        self.refuse_unknown_types(&query)?;
         self.meet_group_search(&query, next_page_token)?;
         self.token_page(text, &hits, max_results, fields, next_page_token)
-    }
-
-    pub fn count(&self, text: &str) -> Outcome {
-        let (query, hits) = self.found(text)?;
-        let group = self.group_of(&query, None);
-        let failing = group.is_some_and(|searched| {
-            self.list_faults.iter().any(|fault| {
-                matches!(fault, ListFault::CountFails { group, project } if searched.of(*group, project))
-            })
-        });
-        if failing {
-            return Err(Refusal::new(500, GROUP_COUNT_FAILED));
-        }
-        ok(json!({ "count": hits.len() }))
     }
 
     pub fn add_list_fault(&mut self, fault: ListFault) {
@@ -2312,6 +2336,113 @@ impl World {
 
     pub fn clear_list_faults(&mut self) {
         self.list_faults.clear();
+        self.failed_pages.clear();
+    }
+
+    pub fn add_filter_fault(&mut self, fault: FilterFault) {
+        self.filter_faults.push(fault);
+    }
+
+    pub fn add_phantom_type(&mut self, project: &str, name: &str) {
+        let id = (PHANTOM_ID_BASE + self.phantoms.len()).to_string();
+        self.phantoms.push(PhantomType {
+            project: project.to_owned(),
+            name: name.to_owned(),
+            id: id.clone(),
+        });
+        self.add_filter_fault(FilterFault::Refused {
+            project: project.to_owned(),
+            type_id: id,
+        });
+    }
+
+    pub fn remove_type(&mut self, project: &str, name: &str) {
+        self.issues
+            .retain(|i| i.project != project || !i.issue_type.eq_ignore_ascii_case(name));
+    }
+
+    #[must_use]
+    pub fn type_id_of(&self, project: &str, text: &str) -> Option<String> {
+        let def = self.project(project)?;
+        let phantom = self.phantoms.iter().find(|p| {
+            p.project.eq_ignore_ascii_case(&def.key)
+                && (p.id == text || p.name.eq_ignore_ascii_case(text))
+        });
+        match phantom {
+            Some(phantom) => Some(phantom.id.clone()),
+            None => def.type_named(text).and_then(|name| def.type_id(name)),
+        }
+    }
+
+    fn offered_type_ids(&self, def: &ProjectDef) -> BTreeSet<String> {
+        def.types()
+            .filter(|(_, level)| *level == 0)
+            .filter_map(|(name, _)| def.type_id(name))
+            .chain(
+                self.phantoms
+                    .iter()
+                    .filter(|p| p.project.eq_ignore_ascii_case(&def.key))
+                    .map(|p| p.id.clone()),
+            )
+            .collect()
+    }
+
+    fn holds_type_id(&self, id: &str) -> bool {
+        self.projects
+            .iter()
+            .any(|def| def.type_with_id(id).is_some())
+            || self.phantoms.iter().any(|p| p.id == id)
+    }
+
+    fn refuse_unknown_types(&self, query: &Query) -> Result<(), Refusal> {
+        let unknown = query
+            .filters
+            .iter()
+            .chain(query.either.iter().flatten())
+            .filter(|f| f.field == Field::IssueType)
+            .flat_map(|f| &f.values)
+            .any(|value| {
+                !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit())
+                    && !self.holds_type_id(value)
+            });
+        if unknown {
+            return Err(Refusal::new(400, TYPE_INVALID));
+        }
+        Ok(())
+    }
+
+    fn filter_refusal(&self, searched: &GroupSearch) -> Option<Refusal> {
+        let def = self.project(&searched.project)?;
+        let offered = self.offered_type_ids(def);
+        let asked: BTreeSet<String> = searched
+            .types
+            .iter()
+            .map(|text| {
+                self.type_id_of(&def.key, text)
+                    .unwrap_or_else(|| text.clone())
+            })
+            .collect();
+        let filtered =
+            !asked.is_empty() && asked.is_subset(&offered) && asked.len() < offered.len();
+        if !filtered {
+            return None;
+        }
+        let hit = |wanted: fn(&FilterFault) -> bool| {
+            self.filter_faults
+                .iter()
+                .any(|fault| wanted(fault) && fault.meets(&def.key, &asked))
+        };
+        if hit(|fault| matches!(fault, FilterFault::Refused { .. })) {
+            return Some(Refusal::new(400, TYPE_INVALID));
+        }
+        if hit(|fault| matches!(fault, FilterFault::Failed { .. })) {
+            return Some(Refusal::empty(500));
+        }
+        if hit(|fault| matches!(fault, FilterFault::Limited { .. })) {
+            return Some(Refusal::limited(0));
+        }
+        None
     }
 
     #[must_use]
@@ -2339,23 +2470,17 @@ impl World {
     }
 
     fn group_of(&self, query: &Query, token: Option<&str>) -> Option<GroupSearch> {
-        let single = |field: Field| {
-            query.filters.iter().find_map(|f| {
-                (f.field == field && f.cmp == jql::Cmp::Eq && f.values.len() == 1)
-                    .then(|| f.values[0].clone())
-            })
-        };
-        let project = single(Field::Project)?;
-        let category = single(Field::StatusCategory)?;
-        let windowed = query.filters.iter().any(|f| f.field == Field::Updated);
-        let group = if category_matches(&category, "new") {
-            FakeGroup::ToDo
-        } else if category_matches(&category, "indeterminate") {
-            FakeGroup::InProgress
-        } else if category_matches(&category, "done") && windowed {
-            FakeGroup::Done
+        let project = single(query, Field::Project)?;
+        let group = if lists_open(query) {
+            FakeGroup::Open
         } else {
-            return None;
+            let category = single(query, Field::StatusCategory)?;
+            let windowed = query.filters.iter().any(|f| f.field == Field::Updated);
+            if category_matches(&category, "done") && windowed {
+                FakeGroup::Done
+            } else {
+                return None;
+            }
         };
         let page = token
             .and_then(|token| self.tokens.get(token))
@@ -2377,6 +2502,12 @@ impl World {
                     )
                 }),
             token: token.is_some(),
+            types: query
+                .filters
+                .iter()
+                .filter(|f| f.field == Field::IssueType && !f.cmp.is_negative())
+                .flat_map(|f| f.values.iter().cloned())
+                .collect(),
         })
     }
 
@@ -2384,31 +2515,39 @@ impl World {
         let Some(searched) = self.group_of(query, token) else {
             return Ok(());
         };
-        for fault in &mut self.list_faults {
+        if let Some(refusal) = self.filter_refusal(&searched) {
+            return Err(refusal);
+        }
+        let asked = token.unwrap_or_default();
+        for (at, fault) in self.list_faults.iter_mut().enumerate() {
             match fault {
                 ListFault::PageFails {
                     group,
                     project,
                     page,
                 } if searched.of(*group, project) && *page == searched.page => {
-                    return Err(Refusal::new(500, GROUP_PAGE_FAILED));
+                    if self
+                        .failed_pages
+                        .entry(at)
+                        .or_default()
+                        .insert(asked.to_owned())
+                    {
+                        return Err(Refusal::new(500, GROUP_PAGE_FAILED));
+                    }
                 }
                 ListFault::Limited {
                     group,
                     project,
                     seconds,
-                    text_only,
                     times,
-                } if searched.of(*group, project) && (searched.text || !*text_only) => {
-                    match times {
-                        Some(0) => {}
-                        Some(left) => {
-                            *left -= 1;
-                            return Err(Refusal::limited(*seconds));
-                        }
-                        None => return Err(Refusal::limited(*seconds)),
+                } if searched.of(*group, project) => match times {
+                    Some(0) => {}
+                    Some(left) => {
+                        *left -= 1;
+                        return Err(Refusal::limited(*seconds));
                     }
-                }
+                    None => return Err(Refusal::limited(*seconds)),
+                },
                 _ => {}
             }
         }
@@ -3690,6 +3829,34 @@ fn off_screen(key: &str) -> Refusal {
         key,
         &format!("Field '{key}' cannot be set. It is not on the appropriate screen, or unknown."),
     )
+}
+
+fn single(query: &Query, field: Field) -> Option<String> {
+    query.filters.iter().find_map(|f| {
+        (f.field == field && f.cmp == jql::Cmp::Eq && f.values.len() == 1)
+            .then(|| f.values[0].clone())
+    })
+}
+
+fn lists_open(query: &Query) -> bool {
+    let mut categories = query
+        .filters
+        .iter()
+        .filter(|f| f.field == Field::StatusCategory);
+    let not_done = categories.next().is_some_and(|f| {
+        f.cmp == jql::Cmp::Ne && f.values.len() == 1 && category_matches(&f.values[0], "done")
+    });
+    not_done
+        && categories.next().is_none()
+        && query
+            .order
+            .first()
+            .is_some_and(|order| order.field == OrderField::Priority)
+}
+
+#[must_use]
+pub fn is_open_list(query: &Query) -> bool {
+    single(query, Field::Project).is_some() && lists_open(query)
 }
 
 fn category_matches(text: &str, category: &str) -> bool {

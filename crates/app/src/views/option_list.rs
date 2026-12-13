@@ -15,8 +15,8 @@ use crate::strings;
 use crate::views::shell::Shell;
 use crate::views::{SUMMARY_MIN_WIDTH, send};
 use crate::widget::{
-    button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text, region,
-    select_option, text_input, tick_glyph,
+    ListStep, button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text,
+    region, select_option, text_input, tick_glyph,
 };
 
 pub struct ListActions {
@@ -435,7 +435,7 @@ pub fn panel(
             .text_color(cx.theme().muted_foreground),
     );
     let step_handle = Rc::clone(handle);
-    let step: Rc<dyn Fn(bool)> = Rc::new(move |down| step_handle.send((actions.step)(down)));
+    let step: ListStep = Rc::new(move |down, _, _| step_handle.send((actions.step)(down)));
     let close_handle = Rc::clone(handle);
     let close: Rc<dyn Fn()> = Rc::new(move || close_handle.send(actions.close.clone()));
     list_moves(panel, step, close)

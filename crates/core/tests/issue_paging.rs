@@ -3,25 +3,25 @@
 use std::time::Duration;
 
 use j4m_core::snapshot::{
-    GroupFoot, GroupKind, IssuesState, ListId, PaneBody, RowView, Screen, Snapshot,
+    IssuesState, ListEnd, ListId, ListKind, PaneBody, RowView, Screen, Snapshot,
 };
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
 use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
-    issue_states, issues_view, main_view, more_foot, page_failed_foot, pane_view, pick,
-    rate_limited, retry_group_page, row_keys, select, select_project, showed_loading_more,
+    issue_states, issues_view, load_more_of, loading_end, main_view, more_end, page_failed_end,
+    pane_view, pick, rate_limited, row_keys, select, select_project, showed_loading_more,
 };
 
 mod session_support;
 mod support;
 
-const IN_PROGRESS_LIST: ListId = ListId::Issues(GroupKind::InProgress);
+const OPEN_LIST: ListId = ListId::Issues(ListKind::Open);
 
 struct Shown {
     rows: Vec<RowView>,
-    foot: Option<GroupFoot>,
+    foot: Option<ListEnd>,
     banner: Option<String>,
 }
 
@@ -34,15 +34,19 @@ fn issues_state_of(snapshot: &Snapshot) -> Option<&IssuesState> {
 
 fn shown_of(state: &IssuesState) -> Option<Shown> {
     match state {
-        IssuesState::Groups { groups, banner } => Some(Shown {
+        IssuesState::Groups {
+            groups,
+            ends,
+            banner,
+        } => Some(Shown {
             rows: groups
                 .iter()
                 .flat_map(|group| group.rows.iter().cloned())
                 .collect(),
-            foot: groups
+            foot: ends
                 .iter()
-                .find(|group| group.list == IN_PROGRESS_LIST)
-                .and_then(|group| group.foot.clone()),
+                .find(|end| end.list == OPEN_LIST)
+                .map(|end| end.end.clone()),
             banner: banner.clone(),
         }),
         _ => None,
@@ -68,30 +72,13 @@ fn await_rows(harness: &CoreHarness, count: usize) {
 
 fn await_page_failed(harness: &CoreHarness) {
     await_shown(harness, |shown| {
-        matches!(shown.foot, Some(GroupFoot::PageFailed { .. }))
+        matches!(shown.foot, Some(ListEnd::PageFailed { .. }))
     });
     harness.settle();
 }
 
-fn page_failed(rows: usize, total: usize) -> GroupFoot {
-    page_failed_foot(GroupKind::InProgress, rows, total)
-}
-
-fn more(rows: usize, total: usize, label: &str, enabled: bool) -> GroupFoot {
-    more_foot(GroupKind::InProgress, rows, total, label, enabled)
-}
-
 fn load_more(harness: &CoreHarness) {
-    harness.send(Intent::LoadMore {
-        list: IN_PROGRESS_LIST,
-    });
-}
-
-fn counts(fake: &FakeJira) -> usize {
-    fake.requests()
-        .into_iter()
-        .filter(|request| request.call == Call::CountIssues)
-        .count()
+    harness.send(Intent::LoadMore { list: OPEN_LIST });
 }
 
 fn await_searches(harness: &CoreHarness, fake: &FakeJira, count: usize) {
@@ -161,17 +148,16 @@ fn signed_in_to(fake: &FakeJira) -> CoreHarness {
 }
 
 fn first_page_held(fake: &FakeJira) -> (CoreHarness, Held) {
-    let first = fake.hold(Call::Search);
+    let first = fake.hold(Call::SearchOpen);
     let harness = signed_in_to(fake);
     await_searches(&harness, fake, 1);
-    await_requests(&harness, fake, Call::SearchToDo, 1);
     harness.settle();
     (harness, first)
 }
 
 fn with_page_two_held(fake: &FakeJira) -> (CoreHarness, Held) {
     let (harness, first) = first_page_held(fake);
-    let later = fake.hold(Call::Search);
+    let later = fake.hold(Call::SearchOpen);
     first.release();
     await_rows(&harness, 100);
     await_searches(&harness, fake, 2);
@@ -231,7 +217,7 @@ fn two_hundred_and_fifty_issues_list_in_jiras_order_a_hundred_at_a_time() {
     let (harness, later) = with_page_two_held(&fake);
     let first = shown(&harness);
     assert_eq!(first.rows.len(), 100);
-    assert_eq!(first.foot, Some(GroupFoot::Loading));
+    assert_eq!(first.foot, Some(loading_end(100)));
     assert_eq!(first.banner, None);
     let first_hundred = keys_of(&first.rows);
     later.release();
@@ -269,7 +255,6 @@ fn exactly_a_hundred_open_issues_send_one_request_and_show_the_whole_group_uncou
     assert_eq!(shown.foot, None);
     assert_eq!(shown.banner, None);
     assert_eq!(searches(&fake).len(), 1);
-    assert_eq!(counts(&fake), 0);
 }
 
 #[test]
@@ -291,7 +276,7 @@ fn fifteen_hundred_open_issues_stop_at_a_thousand_rows_with_load_more() {
     harness.settle();
     let shown = shown(&harness);
     assert_eq!(shown.rows.len(), 1000);
-    assert_eq!(shown.foot, Some(more(1000, 1500, copy::LOAD_MORE, true)));
+    assert_eq!(shown.foot, Some(more_end(1000)));
     assert_eq!(shown.banner, None);
     assert_eq!(keys_of(&shown.rows), open_issue_order(&fake)[..1000]);
     assert_eq!(searches(&fake).len(), 10);
@@ -319,7 +304,7 @@ fn a_thousand_and_one_issues_stop_at_a_thousand_with_load_more_and_no_eleventh_r
     harness.settle();
     let shown = shown(&harness);
     assert_eq!(shown.rows.len(), 1000);
-    assert_eq!(shown.foot, Some(more(1000, 1001, copy::LOAD_MORE, true)));
+    assert_eq!(shown.foot, Some(more_end(1000)));
     assert_eq!(searches(&fake).len(), 10);
 }
 
@@ -347,15 +332,13 @@ fn a_row_repeated_on_a_later_page_keeps_its_first_place() {
 #[test]
 fn the_group_shows_loading_through_a_first_page_429_wait() {
     let fake = jira_with_open_issues("CASE", 250);
-    fake.fail_next(Call::Search, rate_limited(Some(5)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(5)));
     let harness = signed_in_to(&fake);
     await_wait(&harness, 5);
-    let waiting = shown(&harness);
-    assert_eq!(waiting.rows, Vec::new());
-    assert_eq!(waiting.foot, Some(GroupFoot::Loading));
+    assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     assert_eq!(searches(&fake).len(), 1);
     harness.advance(Duration::from_secs(4));
-    assert_eq!(shown(&harness).foot, Some(GroupFoot::Loading));
+    assert_eq!(issues_view(&harness).state, IssuesState::Loading);
     harness.advance(Duration::from_secs(1));
     await_rows(&harness, 250);
     assert_eq!(searches(&fake).len(), 4);
@@ -366,13 +349,13 @@ fn the_group_shows_loading_through_a_first_page_429_wait() {
 fn a_later_page_429_wait_keeps_the_rows_under_the_loading_foot() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(5)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(5)));
     first.release();
     await_wait(&harness, 5);
     let waiting = shown(&harness);
     assert_eq!(waiting.rows.len(), 100);
     assert_eq!(waiting.banner, None);
-    assert_eq!(waiting.foot, Some(GroupFoot::Loading));
+    assert_eq!(waiting.foot, Some(loading_end(100)));
     harness.advance(Duration::from_secs(5));
     await_rows(&harness, 250);
 }
@@ -428,23 +411,23 @@ fn an_issue_from_a_later_page_opens_changes_status_and_a_relaunch_lists_every_pa
 fn a_failed_later_page_keeps_its_rows_and_try_again_resumes_that_page_with_the_saving_mark() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::SearchOpen, 503);
     first.release();
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed(100, 250)));
+    assert_eq!(failed.foot, Some(page_failed_end(100)));
     assert_eq!(failed.banner, None);
     let key = failed.rows[0].key.clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
     let resumed_token = searches(&fake).last().unwrap().token.clone();
     assert!(resumed_token.is_some());
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::SearchOpen);
     let sent = searches(&fake).len();
-    retry_group_page(&harness, GroupKind::InProgress);
+    load_more_of(&harness, ListKind::Open);
     let waiting = shown(&harness);
     assert_eq!(waiting.rows.len(), 100);
-    assert_eq!(waiting.foot, Some(GroupFoot::Loading));
+    assert_eq!(waiting.foot, Some(loading_end(100)));
     assert_eq!(waiting.banner, None);
     assert!(main_view(&harness).pane.is_some());
     await_searches(&harness, &fake, sent + 1);
@@ -466,12 +449,12 @@ fn a_later_page_with_no_answer_in_30_seconds_fails_that_page_in_the_group() {
     let (harness, _later) = with_page_two_held(&fake);
     harness.settle();
     harness.advance(Duration::from_secs(29));
-    assert_eq!(shown(&harness).foot, Some(GroupFoot::Loading));
+    assert_eq!(shown(&harness).foot, Some(loading_end(100)));
     harness.advance(Duration::from_secs(1));
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed(100, 250)));
+    assert_eq!(failed.foot, Some(page_failed_end(100)));
     assert_eq!(failed.banner, None);
 }
 
@@ -490,7 +473,7 @@ fn a_later_page_answered_at_29_seconds_counts_as_answered() {
 fn a_retry_after_of_zero_retries_the_same_page_and_token_at_once() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(0)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(0)));
     first.release();
     await_wait(&harness, 0);
     harness.advance(Duration::ZERO);
@@ -504,7 +487,7 @@ fn a_retry_after_of_zero_retries_the_same_page_and_token_at_once() {
 fn a_retry_after_of_thirty_waits_thirty_seconds_before_the_retry() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(30)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(30)));
     let attempts = registered(&harness, 30);
     first.release();
     await_searches(&harness, &fake, 2);
@@ -521,12 +504,12 @@ fn a_retry_after_of_thirty_waits_thirty_seconds_before_the_retry() {
 fn a_later_page_429_with_no_usable_retry_after_fails_that_page_at_once() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(None));
+    fake.fail_next(Call::SearchOpen, rate_limited(None));
     first.release();
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed(100, 250)));
+    assert_eq!(failed.foot, Some(page_failed_end(100)));
     assert_eq!(searches(&fake).len(), 2);
 }
 
@@ -535,7 +518,7 @@ fn four_attempts_of_a_later_page_429_then_that_page_fails() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
     for _ in 0..5 {
-        fake.fail_next(Call::Search, rate_limited(Some(1)));
+        fake.fail_next(Call::SearchOpen, rate_limited(Some(1)));
     }
     first.release();
     for waits in 1..=3 {
@@ -545,7 +528,7 @@ fn four_attempts_of_a_later_page_429_then_that_page_fails() {
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed(100, 250)));
+    assert_eq!(failed.foot, Some(page_failed_end(100)));
     assert_eq!(searches(&fake).len(), 5);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searches(&fake).len(), 5);
@@ -555,14 +538,14 @@ fn four_attempts_of_a_later_page_429_then_that_page_fails() {
 fn the_30_second_limit_counts_the_request_and_not_the_wait() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(20)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(20)));
     first.release();
     await_wait(&harness, 20);
-    let retry = fake.hold(Call::Search);
+    let retry = fake.hold(Call::SearchOpen);
     harness.advance(Duration::from_secs(20));
     await_searches(&harness, &fake, 3);
     harness.advance(Duration::from_secs(29));
-    assert_eq!(shown(&harness).foot, Some(GroupFoot::Loading));
+    assert_eq!(shown(&harness).foot, Some(loading_end(100)));
     retry.release();
     await_rows(&harness, 250);
 }
@@ -571,31 +554,31 @@ fn the_30_second_limit_counts_the_request_and_not_the_wait() {
 fn a_429_wait_followed_by_a_503_fails_that_page() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(1)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(1)));
     first.release();
     await_wait(&harness, 1);
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::SearchOpen, 503);
     harness.advance(Duration::from_secs(1));
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed(100, 250)));
+    assert_eq!(failed.foot, Some(page_failed_end(100)));
     assert_eq!(searches(&fake).len(), 3);
 }
 
 #[test]
 fn a_429_with_no_retry_after_on_the_first_page_shows_the_failure_in_the_group() {
     let fake = FakeJira::mockup_world();
-    fake.fail_next(Call::Search, rate_limited(None));
+    fake.fail_next(Call::SearchOpen, rate_limited(None));
     let harness = signed_in_to(&fake);
     await_shown(&harness, |shown| {
-        matches!(shown.foot, Some(GroupFoot::Failed { .. }))
+        matches!(shown.foot, Some(ListEnd::Unreadable { .. }))
     });
     assert_eq!(
         shown(&harness).foot,
-        Some(GroupFoot::Failed {
+        Some(ListEnd::Unreadable {
             line: copy::issues_failure_line(&rate_limited(None)),
-            retry_name: copy::try_again_name(copy::IN_PROGRESS_GROUP),
+            name: copy::TRY_AGAIN.to_owned(),
         })
     );
     assert_eq!(shown(&harness).banner, None);
@@ -616,7 +599,7 @@ fn a_switch_stops_the_paging_and_a_released_page_shows_nothing_under_the_new_pro
     assert_eq!(row_keys(&harness), ["CASE1-1"]);
     assert_eq!(shown(&harness).banner, None);
     assert_eq!(shown(&harness).foot, None);
-    let back = fake.hold_on(Call::Search, "CASE");
+    let back = fake.hold_on(Call::SearchOpen, "CASE");
     select_project(&harness, "CASE");
     assert!(row_of(&harness, &key).saving);
     back.release();
@@ -628,7 +611,7 @@ fn a_switch_stops_the_paging_and_a_released_page_shows_nothing_under_the_new_pro
 fn a_switch_during_a_429_wait_sends_no_retry() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(10)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(10)));
     first.release();
     await_wait(&harness, 10);
     assert_eq!(searched(&fake, "CASE"), 2);
@@ -644,22 +627,19 @@ fn a_switch_during_a_429_wait_sends_no_retry() {
 fn a_later_page_failure_stays_with_its_project_and_a_return_reloads_every_page() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.refuse_next(Call::Search, 503);
+    fake.refuse_next(Call::SearchOpen, 503);
     first.release();
     await_page_failed(&harness);
     select_project(&harness, "CASE1");
     await_only_row(&harness, "CASE1-1");
     assert_eq!(shown(&harness).banner, None);
     assert_eq!(shown(&harness).foot, None);
-    let back = fake.hold_on(Call::Search, "CASE");
+    let back = fake.hold_on(Call::SearchOpen, "CASE");
     select_project(&harness, "CASE");
     let interim = shown(&harness);
     assert_eq!(interim.rows.len(), 100);
     assert_eq!(interim.banner, None);
-    assert!(matches!(
-        interim.foot,
-        Some(GroupFoot::PageFailed { enabled: false, .. })
-    ));
+    assert_eq!(interim.foot, None);
     back.release();
     await_rows(&harness, 250);
     harness.settle();
@@ -673,7 +653,7 @@ fn returning_to_a_project_shows_its_earlier_rows_then_reloads_from_page_one() {
     assert_eq!(searched(&fake, "CASE"), 3);
     select_project(&harness, "CASE1");
     await_only_row(&harness, "CASE1-1");
-    let held = fake.hold_on(Call::Search, "CASE");
+    let held = fake.hold_on(Call::SearchOpen, "CASE");
     select_project(&harness, "CASE");
     assert_eq!(shown(&harness).rows.len(), 250);
     held.release();
@@ -706,7 +686,7 @@ fn signing_out_while_a_page_is_held_sends_nothing_and_shows_nothing() {
 fn signing_out_during_a_429_wait_sends_no_retry() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(10)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(10)));
     first.release();
     await_wait(&harness, 10);
     harness.send(Intent::SignOut);
@@ -750,14 +730,10 @@ fn the_loading_more_line_shows_through_a_load_more_run_and_ends_on_the_last_page
     let fake = jira_with_open_issues("CASE", 1500);
     let harness = signed_in_with_rows(&fake, 1000);
     harness.settle();
-    assert!(!showed_loading_more(&issue_states(&harness)));
-    let held = fake.hold(Call::Search);
+    let held = fake.hold(Call::SearchOpen);
     load_more(&harness);
     await_searches(&harness, &fake, 11);
-    assert_eq!(
-        shown(&harness).foot,
-        Some(more(1000, 1500, copy::LOADING, false))
-    );
+    assert_eq!(shown(&harness).foot, Some(loading_end(1000)));
     assert!(searches(&fake)[10].token.is_some());
     held.release();
     await_rows(&harness, 1500);
@@ -773,16 +749,16 @@ fn the_loading_more_line_shows_through_a_load_more_run_and_ends_on_the_last_page
 fn the_loading_foot_shows_through_a_429_wait_and_the_request_after_it() {
     let fake = jira_with_open_issues("CASE", 250);
     let (harness, first) = first_page_held(&fake);
-    fake.fail_next(Call::Search, rate_limited(Some(5)));
+    fake.fail_next(Call::SearchOpen, rate_limited(Some(5)));
     first.release();
     await_wait(&harness, 5);
-    assert_eq!(shown(&harness).foot, Some(GroupFoot::Loading));
-    let held = fake.hold(Call::Search);
+    assert_eq!(shown(&harness).foot, Some(loading_end(100)));
+    let held = fake.hold(Call::SearchOpen);
     harness.advance(Duration::from_secs(5));
     await_searches(&harness, &fake, 3);
     let third = shown(&harness);
     assert_eq!(third.rows.len(), 100);
-    assert_eq!(third.foot, Some(GroupFoot::Loading));
+    assert_eq!(third.foot, Some(loading_end(100)));
     assert_eq!(third.banner, None);
     held.release();
     await_rows(&harness, 250);

@@ -556,9 +556,6 @@ fn the_window_answers_while_the_sprint_issues_load(cx: &mut TestAppContext) {
     ui.click("project-CASE-issues");
     assert_eq!(ui.label("header-view"), strings::ISSUES);
 
-    ui.filter_typing("portal");
-    assert_eq!(ui.filter_value(), "portal");
-
     ui.click("project-CASE-board");
     assert_loading(&mut ui);
 

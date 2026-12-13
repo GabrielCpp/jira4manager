@@ -55,7 +55,7 @@ fn projects_switch_closes_the_pane(cx: &mut TestAppContext) {
     assert_eq!(ui.rows(), ["CASE1-1"]);
     let targets: Vec<String> = ui
         .rig
-        .requests_of(Call::Search)
+        .requests_of(Call::SearchOpen)
         .into_iter()
         .map(|request| request.target)
         .collect();
@@ -102,7 +102,7 @@ fn projects_none_to_browse_sends_no_search(cx: &mut TestAppContext) {
     let mut ui = Setup::new().jira(&fake).open(cx);
     ui.sign_in();
     assert_eq!(ui.label("no-project"), copy::NO_PROJECT);
-    support::none(ui.rig.requests_of(Call::Search));
+    support::none(ui.rig.requests_of(Call::SearchOpen));
     assert!(!ui.has("issue-list"));
 }
 
@@ -370,7 +370,7 @@ fn projects_none_shows_the_sidebar_state_and_the_main_message(cx: &mut TestAppCo
     support::none(ui.projects());
     support::none(ui.header());
     assert!(!ui.has("projects-retry"));
-    support::none(ui.rig.requests_of(Call::Search));
+    support::none(ui.rig.requests_of(Call::SearchOpen));
 }
 
 #[gpui::test]
@@ -473,8 +473,8 @@ fn projects_a_failed_refresh_shows_the_banner_and_the_project_stays_visited(
     let mut ui = Ui::signed_in_with(cx, &fake);
     let earlier = ui.rows();
     ui.click("project-CASE1");
-    let held = fake.hold_on(Call::Search, "CASE");
-    fake.refuse_next_on(Call::Search, "CASE", 500);
+    let held = fake.hold_on(Call::SearchOpen, "CASE");
+    fake.refuse_next_on(Call::SearchOpen, "CASE", 500);
     ui.click("project-CASE");
     assert_eq!(ui.rows(), earlier);
     assert!(!ui.has("issues-banner"));
@@ -489,7 +489,7 @@ fn projects_a_failed_refresh_shows_the_banner_and_the_project_stays_visited(
     );
     assert!(ui.has("issues-retry"));
     ui.click("project-CASE1");
-    let held = fake.hold_on(Call::Search, "CASE");
+    let held = fake.hold_on(Call::SearchOpen, "CASE");
     ui.click("project-CASE");
     assert_eq!(ui.rows(), earlier);
     assert!(!ui.has("issues-loading"));
@@ -503,7 +503,7 @@ fn projects_the_refresh_banner_keeps_try_again_inside_the_list(cx: &mut TestAppC
     let mut ui = Ui::signed_in_with(cx, &fake);
     let key = ui.rows()[0].clone();
     ui.click("project-CASE1");
-    fake.refuse_next_on(Call::Search, "CASE", 500);
+    fake.refuse_next_on(Call::SearchOpen, "CASE", 500);
     ui.click("project-CASE");
 
     for open in [false, true] {
@@ -550,7 +550,7 @@ fn projects_the_switch_journey_shows_each_projects_issues_under_its_header(
 fn projects_a_late_answer_never_shows_under_another_project(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let held = fake.hold_on(Call::Search, "CASE1");
+    let held = fake.hold_on(Call::SearchOpen, "CASE1");
     ui.click("project-CASE1");
     ui.click("project-OPS");
     ui.only_issues_of("OPS");

@@ -13,7 +13,7 @@ use support::{
     Ui, assert_create_nodes_named, assert_nothing_marked, choose, click_option,
     create_screen_address, created_key, creates, field_id, field_input, field_names, none,
     open_list, picker, retry_by_keyboard, screen_reads, some, stored_issue, stored_type_id,
-    tick_epic, type_id,
+    type_id,
 };
 
 use support::epics::{
@@ -1075,21 +1075,6 @@ fn the_issues_dialog_keeps_its_types_and_its_editable_parent(cx: &mut TestAppCon
     ui.press("escape");
     ui.press("escape");
     none(ui.find("create-dialog"));
-
-    ui.click("project-CASE");
-    tick_epic(&mut ui, CASE_EPIC);
-    ui.press("c");
-    ui.await_has("create-fields");
-    choose(&mut ui, "Task");
-
-    let parent = picker(&mut ui, "Parent");
-    let shown = ui.label(&parent);
-    assert!(shown.starts_with("Parent: CASE-"), "{shown}");
-    assert!(shown.ends_with(CASE_EPIC), "{shown}");
-    assert_eq!(ui.node(&parent).role, Role::ComboBox);
-    none(ui.find(EPIC_VALUE));
-    none(ui.find("create-browser-note"));
-    none(ui.find("create-none"));
 }
 
 #[gpui::test]

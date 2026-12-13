@@ -6,7 +6,7 @@ use adf::DescriptionView;
 pub use crate::state::content_edit::{OpenedBy, Tab};
 pub use crate::state::properties::{Lead, Reading};
 
-pub use crate::state::groups::{Category, GroupKind};
+pub use crate::state::groups::{Category, ListKind};
 pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 
 pub use crate::state::create::{DESCRIPTION_TARGET, SUBMIT_TARGET, SUMMARY_TARGET};
@@ -480,7 +480,7 @@ pub struct IssuesView {
     pub project_name: String,
     pub toolbar: ToolbarView,
     pub state: IssuesState,
-    pub throttle: Option<ThrottleView>,
+    pub dimmed: bool,
     pub refused: Option<RefusedFilterView>,
 }
 
@@ -490,7 +490,24 @@ pub struct ToolbarView {
     pub count: Option<String>,
     pub count_quiet: bool,
     pub indicator: Indicator,
-    pub filters: FilterBarView,
+    pub types: TypePickerView,
+    pub jql: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypePickerView {
+    pub name: String,
+    pub enabled: bool,
+    pub open: bool,
+    pub ticked: bool,
+    pub options: Vec<TypeTick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeTick {
+    pub id: String,
+    pub name: String,
+    pub ticked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -584,6 +601,7 @@ pub enum IssuesState {
     Loading,
     Groups {
         groups: Vec<GroupView>,
+        ends: Vec<ListEndView>,
         banner: Option<String>,
     },
     Empty {
@@ -592,7 +610,6 @@ pub enum IssuesState {
     NoMatch {
         line: String,
         banner: Option<String>,
-        search_whole: bool,
     },
     Failed(String),
 }
@@ -613,52 +630,31 @@ pub struct GroupView {
     pub list: ListId,
     pub head: GroupHead,
     pub rows: Vec<RowView>,
-    pub dimmed: bool,
-    pub foot: Option<GroupFoot>,
-}
-
-impl GroupView {
-    #[must_use]
-    pub fn headed(&self) -> bool {
-        !matches!(self.foot, Some(GroupFoot::NoMatch { .. }))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GroupFoot {
+pub struct ListEndView {
+    pub list: ListId,
+    pub end: ListEnd,
+    pub first_added: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListEnd {
     Loading,
     More {
         line: String,
-        button: MoreButton,
+        name: String,
+        busy: bool,
     },
     PageFailed {
         line: String,
-        enabled: bool,
-        retry_name: String,
+        name: String,
     },
-    Failed {
+    Unreadable {
         line: String,
-        retry_name: String,
+        name: String,
     },
-    NoMatch {
-        line: String,
-    },
-    Empty {
-        line: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MoreButton {
-    pub label: String,
-    pub name: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThrottleView {
-    pub text: String,
-    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -670,7 +666,7 @@ pub struct RefusedFilterView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListId {
-    Issues(GroupKind),
+    Issues(ListKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1241,13 +1237,9 @@ pub enum Intent {
     LoadMore {
         list: ListId,
     },
-    RetryListPage {
-        list: ListId,
-    },
     RetryList {
         list: ListId,
     },
-    StopThrottle,
     TryFilterAgain,
     ShowView {
         view: ViewKind,
@@ -1265,11 +1257,15 @@ pub enum Intent {
     ChooseType {
         id: Option<String>,
     },
+    ToggleTypeList,
+    CloseTypeList,
+    TickType {
+        id: String,
+    },
     SetFilterText {
         text: String,
     },
     ClearFilters,
-    SearchWholeProject,
     TogglePill {
         pill: Pill,
     },

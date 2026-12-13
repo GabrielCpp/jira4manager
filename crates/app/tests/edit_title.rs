@@ -248,7 +248,7 @@ fn a_press_outside_the_open_menu_leaves_the_field(cx: &mut TestAppContext) {
 fn the_field_stays_open_until_an_outside_press_is_released(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let (mut ui, title) = opened(cx, &fake);
-    for target in ["issues-filter-text", "issue-CASE-4"] {
+    for target in ["issues-type", "issue-CASE-4"] {
         ui.open_issue(KEY);
         reopen_and_type(&mut ui, &title);
         let at = middle(&mut ui, target);

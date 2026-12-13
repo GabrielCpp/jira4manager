@@ -1195,9 +1195,6 @@ fn the_box_shows_the_set_of_the_view_in_sight_across_views_and_projects(cx: &mut
     let (fake, mix) = filter_world();
     let keys = &mix.backlog.keys;
     let mut ui = Ui::signed_in_with(cx, &fake);
-    type_in_the_box(&mut ui, "reassign");
-    assert_eq!(ui.rows(), [keys[0].clone()]);
-
     ui.show_board("CASE");
     await_loaded(&mut ui);
 
@@ -1206,9 +1203,6 @@ fn the_box_shows_the_set_of_the_view_in_sight_across_views_and_projects(cx: &mut
     type_in_the_box(&mut ui, "queue");
 
     ui.click("project-CASE-issues");
-    assert_eq!(ui.filter_value(), "reassign", "issues");
-    assert_eq!(ui.rows(), [keys[0].clone()]);
-
     ui.show_board("CASE");
     await_loaded(&mut ui);
     assert_eq!(ui.filter_value(), "queue", "board");
@@ -1221,18 +1215,13 @@ fn the_box_shows_the_set_of_the_view_in_sight_across_views_and_projects(cx: &mut
     assert_eq!(ui.filter_value(), "queue", "backlog");
     assert_eq!(count_text(&mut ui), "2 of 8 issues");
 
-    ui.click("project-CASE-issues");
-    assert_eq!(ui.filter_value(), "reassign", "issues");
-
     ui.click("project-CASE1");
-    assert_eq!(ui.filter_value(), "", "CASE1 issues");
     ui.show_board("CASE1");
     await_loaded(&mut ui);
     assert_eq!(ui.filter_value(), "", "CASE1 board");
     type_in_the_box(&mut ui, "upload");
 
     ui.click("project-CASE");
-    assert_eq!(ui.filter_value(), "", "CASE issues again");
     ui.show_board("CASE");
     await_loaded(&mut ui);
     assert_eq!(ui.filter_value(), "", "CASE board again");
@@ -1254,11 +1243,8 @@ fn an_open_pickers_search_shows_the_set_of_the_view_in_sight_across_views_and_pr
     let (fake, _) = filter_world();
     let _ = kanban_filter_mix(&fake);
     let mut ui = Ui::signed_in_with(cx, &fake);
-    search_for(&mut ui, "issues", "int");
-
     ui.show_board("CASE");
     await_loaded(&mut ui);
-    none(ui.find("board-pill-label-list"));
     search_for(&mut ui, "board", "au");
     assert_eq!(
         ui.labels_of("board-filters", Role::CheckBox),
@@ -1272,10 +1258,6 @@ fn an_open_pickers_search_shows_the_set_of_the_view_in_sight_across_views_and_pr
         ui.labels_of("board-filters", Role::CheckBox),
         ["urgent, 1 issue"]
     );
-
-    ui.click("project-CASE-issues");
-    none(ui.find("issues-pill-label-list"));
-    search_for(&mut ui, "issues", "aud");
 
     ui.click("project-CASE1");
     ui.show_board("CASE1");

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use gpui::Role;
 use gpui::TestAppContext;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
@@ -8,7 +9,7 @@ use support::{Field, Setup, Ui, none};
 mod support;
 
 fn searches(ui: &Ui<'_>) -> usize {
-    ui.rig.requests_of(Call::Search).len()
+    ui.rig.requests_of(Call::SearchOpen).len()
 }
 
 fn clear_log(ui: &Ui<'_>) {
@@ -87,9 +88,7 @@ fn one_row_is_selected_and_the_next_key_moves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_row_click_highlights_and_opens_and_a_chip_click_leaves_the_highlight_and_the_pane(
-    cx: &mut TestAppContext,
-) {
+fn a_row_click_highlights_and_opens_and_a_label_on_a_row_is_no_button(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     fake.with_world(|world| {
         let epic = world.add_issue("CASE", "Epic", "Case intake overhaul", "To Do", "Medium");
@@ -107,10 +106,7 @@ fn a_row_click_highlights_and_opens_and_a_chip_click_leaves_the_highlight_and_th
     for chip in ["issue-CASE-5-label-0", "issue-CASE-5-epic"] {
         assert!(ui.has(chip), "{chip}");
     }
-    ui.pointer_click("issue-CASE-5-label-0");
-    assert_eq!(ui.selected_rows(), ["CASE-3"]);
-    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
-    assert_eq!(ui.read_count(), 1);
+    assert_ne!(ui.node("issue-CASE-5-label-0").role, Role::Button);
 }
 
 #[gpui::test]

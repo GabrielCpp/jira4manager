@@ -74,15 +74,6 @@ fn the_empty_state_button_opens_the_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn c_typed_in_the_filter_stays_a_letter(cx: &mut TestAppContext) {
-    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
-    ui.focus_filter();
-    ui.type_text("c");
-    assert_eq!(ui.filter_value(), "c");
-    assert!(!ui.has("create-dialog"));
-}
-
-#[gpui::test]
 fn c_typed_in_summary_stays_a_letter(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     ui.press("c");
@@ -229,7 +220,7 @@ fn ctrl_enter_creates_one_issue_and_the_toast_opens_it(cx: &mut TestAppContext) 
     let key = ui.pane_key().unwrap();
     assert!(toast.contains(&key));
     assert_eq!(ui.label("pane-title"), "Write the checklist");
-    assert_eq!(ui.rig.requests_of(Call::Search).len(), 1);
+    assert_eq!(ui.rig.requests_of(Call::SearchOpen).len(), 1);
 }
 
 #[gpui::test]

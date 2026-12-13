@@ -1,14 +1,13 @@
 use gpui::{Role, TestAppContext, px};
 use j4m_app::strings;
-use j4m_core::PAUSE;
-use jira_api::local_jira::FakeJira;
+use jira_api::local_jira::{FakeJira, FilterFault};
 use jira_api::scenario;
 
 use super::Ui;
 
 pub const LARGE: &str = "LARGE";
 pub const OPEN: usize = 1_500;
-pub const FILTER: &str = "issues-filter-text";
+pub const TYPE: &str = "issues-type";
 
 pub fn large() -> FakeJira {
     let fake = FakeJira::mockup_world();
@@ -16,16 +15,11 @@ pub fn large() -> FakeJira {
     fake
 }
 
-pub fn far() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    let to_do = scenario::large_todo(scenario::LARGE_OPEN);
-    let progress = 20;
-    let shape = scenario::LargeShape {
-        progress,
-        ..scenario::LargeShape::new(to_do + progress, to_do + progress)
-    };
-    scenario::large_project(&fake, LARGE, shape);
-    fake
+pub fn fault(fake: &FakeJira, kind: &str, make: impl Fn(String, String) -> FilterFault) {
+    fake.with_world(|world| {
+        let id = world.type_id_of(LARGE, kind).unwrap();
+        world.add_filter_fault(make(LARGE.to_owned(), id));
+    });
 }
 
 pub fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
@@ -33,11 +27,6 @@ pub fn opened<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     ui.click(&format!("project-{LARGE}"));
     ui.settle();
     ui
-}
-
-pub fn filtered(ui: &mut Ui<'_>, text: &str) {
-    ui.type_into(FILTER, text);
-    ui.advance(PAUSE);
 }
 
 pub fn assert_region(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
@@ -51,7 +40,7 @@ pub fn assert_refused_line_under_the_filter_bar(ui: &mut Ui<'_>, text_id: &str, 
     assert_region(ui, text_id, Role::Label, message);
     assert_region(ui, "issues-refused-retry", Role::Button, strings::TRY_AGAIN);
     assert!(!ui.node("issues-refused-retry").disabled);
-    assert_eq!(ui.focused_id().as_deref(), Some(FILTER));
+    assert_eq!(ui.focused_id().as_deref(), Some(TYPE));
     let bar = ui.bounds("issues-filters");
     let line = ui.bounds("issues-refused");
     let list = ui.bounds("issue-list");

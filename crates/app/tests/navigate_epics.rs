@@ -629,8 +629,13 @@ fn a_hidden_origin_sends_focus_to_the_list(cx: &mut TestAppContext) {
     let mut open = open(cx);
     let chip = open.chip();
     open.open_epic();
-    open.ui.focus_filter();
-    open.ui.type_text("no row says this");
+    for kind in ["Bug", "Story", "Task"] {
+        open.ui.tick_type(kind);
+        if open.ui.find(&chip).is_none() {
+            break;
+        }
+        open.ui.tick_type(kind);
+    }
     none(open.ui.find(&chip));
 
     open.ui.click("epic-pane-close");

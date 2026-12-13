@@ -258,15 +258,13 @@ fn clear_filters_is_listed_only_while_a_filter_is_on_and_clears_it() {
     assert!(!offers(&harness, "clear-filters"));
     palette_intent(&harness, PaletteIntent::Close);
 
-    harness.send(Intent::SetFilterText {
-        text: "zzz".to_owned(),
-    });
+    support::tick_type(&harness, "Task");
     open(&harness);
     assert!(offers(&harness, "clear-filters"));
     choose(&harness, "clear-filters");
 
     assert!(closed(&harness));
-    assert_eq!(support::issues_view(&harness).toolbar.filters.text, "");
+    assert!(!support::toolbar_view(&harness).types.ticked);
     open(&harness);
     assert!(!offers(&harness, "clear-filters"));
 }
@@ -788,18 +786,14 @@ fn a_command_run_again_moves_to_the_front_and_the_list_keeps_five() {
 #[test]
 fn a_command_that_is_not_offered_now_leaves_the_recent_list_and_comes_back_with_its_slot() {
     let (_, harness) = issues("CASE");
-    harness.send(Intent::SetFilterText {
-        text: "zzz".to_owned(),
-    });
+    support::tick_type(&harness, "Task");
     run(&harness, "clear-filters");
     harness.settle();
     open(&harness);
     assert!(!offers(&harness, "clear-filters"));
     palette_intent(&harness, PaletteIntent::Close);
 
-    harness.send(Intent::SetFilterText {
-        text: "zzz".to_owned(),
-    });
+    support::tick_type(&harness, "Task");
     open(&harness);
     assert_eq!(tokens(&harness)[0], "clear-filters");
 }
@@ -886,9 +880,7 @@ fn a_place_change_under_an_open_palette_keeps_the_text_and_recomputes_the_rows()
     let (_, harness) = issues("CASE");
     open(&harness);
     search(&harness, "go");
-    harness.send(Intent::SetFilterText {
-        text: "zzz".to_owned(),
-    });
+    support::tick_type(&harness, "Task");
     assert_eq!(palette(&harness).text, "go");
     search(&harness, "cl");
     assert_eq!(tokens(&harness), ["clear-filters"]);

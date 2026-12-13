@@ -197,6 +197,21 @@ pub fn drawn(id: &str, window: &Window) -> bool {
 }
 
 #[must_use]
+pub fn drawn_in_frame(id: &str) -> bool {
+    STATE
+        .with_borrow(|state| {
+            let window = state.current?;
+            Some(
+                state
+                    .frames
+                    .get(&window)
+                    .is_some_and(|frame| frame.get(id).is_some()),
+            )
+        })
+        .unwrap_or(false)
+}
+
+#[must_use]
 pub fn tab_stops(window: &Window, wanted: impl Fn(&str) -> bool) -> Vec<String> {
     let id = window.window_handle().window_id();
     STATE.with_borrow(|state| {

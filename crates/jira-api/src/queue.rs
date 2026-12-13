@@ -16,24 +16,15 @@ use crate::port::{
 
 const MAX_IN_FLIGHT: usize = 4;
 
-#[derive(Debug, Clone, Copy)]
-enum Lane {
-    Search,
-    Count,
-}
-
 #[derive(Default)]
 struct GateState {
     in_flight: usize,
     searches: VecDeque<oneshot::Sender<()>>,
-    counts: VecDeque<oneshot::Sender<()>>,
 }
 
 impl GateState {
     fn next_waiter(&mut self) -> Option<oneshot::Sender<()>> {
-        self.searches
-            .pop_front()
-            .or_else(|| self.counts.pop_front())
+        self.searches.pop_front()
     }
 }
 
@@ -47,7 +38,7 @@ impl Gate {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn enter(self: &Arc<Self>, lane: Lane) -> Turn {
+    async fn enter(self: &Arc<Self>) -> Turn {
         loop {
             let receiver = {
                 let mut state = self.lock();
@@ -58,10 +49,7 @@ impl Gate {
                     };
                 }
                 let (sender, receiver) = oneshot::channel();
-                match lane {
-                    Lane::Search => state.searches.push_back(sender),
-                    Lane::Count => state.counts.push_back(sender),
-                }
+                state.searches.push_back(sender);
                 receiver
             };
             let mut waiting = Waiting {
@@ -126,7 +114,7 @@ impl Queued {
     }
 
     async fn turn(&self) -> Turn {
-        self.gate.enter(Lane::Search).await
+        self.gate.enter().await
     }
 }
 
@@ -273,11 +261,6 @@ impl JiraApi for Queued {
     ) -> Result<SearchPage, JiraError> {
         let _turn = self.turn().await;
         self.inner.search_jql(jql, fields, next_page_token).await
-    }
-
-    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
-        let _turn = self.gate.enter(Lane::Count).await;
-        self.inner.count_issues(jql).await
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {

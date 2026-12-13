@@ -104,7 +104,7 @@ fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
     let held_in_jira = fields_but_title_and_time(&harness);
     assert!(before.assignee.is_some() && before.epic.is_some());
     assert_eq!(before.labels.len(), 2);
-    let searches = count(&harness, Call::Search);
+    let searches = count(&harness, Call::SearchOpen);
 
     retitle(&harness, KEY, &format!("  {NEW}  "));
     harness.settle();
@@ -129,7 +129,7 @@ fn a_confirmed_save_changes_the_title_alone_and_reads_no_list() {
         json!({"fields": {"summary": NEW}})
     );
     assert_eq!(count(&harness, Call::ReadSummary), 1);
-    assert_eq!(count(&harness, Call::Search), searches);
+    assert_eq!(count(&harness, Call::SearchOpen), searches);
     assert_eq!(count(&harness, Call::RunTransition), 0);
 }
 

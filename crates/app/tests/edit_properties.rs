@@ -419,7 +419,7 @@ fn shortcut_letters_type_into_whatever_text_field_holds_focus(cx: &mut TestAppCo
     let fake = FakeJira::mockup_world();
     let points = screen_field(&fake, "CASE-2", "Story Points");
     let mut ui = Ui::signed_in_with(cx, &fake);
-    let fields: [(&str, Focus, Text); 5] = [
+    let fields: [(&str, Focus, Text); 4] = [
         (
             "title",
             |ui, _| ui.click("pane-title"),
@@ -439,7 +439,6 @@ fn shortcut_letters_type_into_whatever_text_field_holds_focus(cx: &mut TestAppCo
             },
             |ui| ui.create_summary_value(),
         ),
-        ("filter", |ui, _| ui.focus_filter(), |ui| ui.filter_value()),
     ];
     for (name, focus, text) in fields {
         ui.open_issue("CASE-2");

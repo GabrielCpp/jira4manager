@@ -27,8 +27,8 @@ use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, MachineTime, ManualClock, MemoryConfig,
-    StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, requests_of,
-    start_core,
+    StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, jira_with_open_issues,
+    requests_of, start_core,
 };
 use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
@@ -111,6 +111,16 @@ pub struct Setup {
     unwritable: bool,
     other_sites: Vec<(String, FakeJira)>,
     holds: Vec<StoreOp>,
+}
+
+pub fn failed_second_page(cx: &mut TestAppContext) -> (FakeJira, Ui<'_>) {
+    let fake = jira_with_open_issues("CASE", 250);
+    let first = fake.hold(Call::SearchOpen);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    fake.refuse_next(Call::SearchOpen, 503);
+    first.release();
+    ui.await_rows(100);
+    (fake, ui)
 }
 
 pub fn none<T>(items: impl IntoIterator<Item = T>) {
@@ -511,12 +521,44 @@ impl Ui<'_> {
         query::within(window, scope)
     }
 
-    pub fn chip(&mut self, name: &str) -> String {
-        self.within("issues-filters")
+    pub fn type_options(&mut self) -> Vec<Node> {
+        self.nodes()
             .into_iter()
-            .find(|node| node.id.starts_with("issues-type-") && node.label == name)
-            .unwrap_or_else(|| panic!("expected a chip named {name}"))
+            .filter(|node| node.id.starts_with("issues-type-option-"))
+            .collect()
+    }
+
+    pub fn type_option(&mut self, name: &str) -> String {
+        self.type_options()
+            .into_iter()
+            .find(|node| node.label == name)
+            .unwrap_or_else(|| panic!("expected a type option named {name}"))
             .id
+    }
+
+    pub fn tick_every_type(&mut self) {
+        self.click("issues-type");
+        let names: Vec<String> = self
+            .type_options()
+            .into_iter()
+            .map(|node| node.label)
+            .collect();
+        self.press("escape");
+        for name in names {
+            self.tick_type(&name);
+        }
+    }
+
+    pub fn tick_type(&mut self, name: &str) {
+        if !self.has("issues-type-options") {
+            self.click("issues-type");
+        }
+        let option = self.type_option(name);
+        self.click(&option);
+        self.focus_node(&option);
+        self.press("escape");
+        self.advance(j4m_core::PAUSE);
+        self.settle();
     }
 
     pub fn by_role(&mut self, scope: &str, role: Role) -> Vec<Node> {
@@ -573,16 +615,6 @@ impl Ui<'_> {
         main.issues.unwrap()
     }
 
-    pub fn filter_text_in_snapshot(&self) -> String {
-        let snapshot = self.rig.handle.latest();
-        let j4m_core::snapshot::Screen::Main(main) = snapshot.screen else {
-            return String::new();
-        };
-        main.issues
-            .map(|issues| issues.toolbar.filters.text)
-            .unwrap_or_default()
-    }
-
     pub fn scroll_to_end(&mut self) {
         self.cx.read_entity(&self.shell, |shell, _| {
             let rows = shell.rows();
@@ -595,6 +627,17 @@ impl Ui<'_> {
             }
         });
         self.redraw();
+    }
+
+    pub fn top_item(&mut self) -> usize {
+        self.cx.read_entity(&self.shell, |shell, _| {
+            shell.rows().logical_scroll_top().item_ix
+        })
+    }
+
+    pub fn top_entry(&mut self) -> Option<String> {
+        let at = self.top_item();
+        j4m_app::views::issue_list::entry_id(&self.issues_view(), at)
     }
 
     pub fn scroll_rows_by(&mut self, distance: gpui::Pixels) {
@@ -1450,7 +1493,7 @@ impl Ui<'_> {
 
     pub fn search_targets(&self) -> Vec<String> {
         self.rig
-            .requests_of(Call::Search)
+            .requests_of(Call::SearchOpen)
             .into_iter()
             .map(|request| request.target)
             .collect()

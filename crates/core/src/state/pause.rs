@@ -35,11 +35,6 @@ impl Pause {
     pub fn stop(&mut self) {
         self.running = None;
     }
-
-    #[must_use]
-    pub fn running(&self) -> bool {
-        self.running.is_some()
-    }
 }
 
 #[cfg(test)]

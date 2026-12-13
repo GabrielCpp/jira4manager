@@ -39,7 +39,7 @@ fn creates(harness: &CoreHarness) -> usize {
 #[test]
 fn a_create_reads_the_screens_then_adds_the_row_once_without_a_new_search() {
     let harness = signed_in();
-    let before = requests_of(&harness, Call::Search).len();
+    let before = requests_of(&harness, Call::SearchOpen).len();
     let listed = row_keys(&harness);
 
     let shown = open_ready(&harness);
@@ -70,7 +70,7 @@ fn a_create_reads_the_screens_then_adds_the_row_once_without_a_new_search() {
     let new: Vec<&String> = keys.iter().filter(|key| !listed.contains(key)).collect();
     assert_eq!(new.len(), 1);
     assert_eq!(creates(&harness), 1);
-    assert_eq!(requests_of(&harness, Call::Search).len(), before);
+    assert_eq!(requests_of(&harness, Call::SearchOpen).len(), before);
     let toast = harness.snapshot().message.unwrap();
     assert_eq!(toast.text, format!("Created {}.", new[0]));
     assert_eq!(toast.open, Some(Opens::Issue(new[0].clone())));

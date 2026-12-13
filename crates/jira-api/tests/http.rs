@@ -2409,43 +2409,6 @@ async fn create_issue_is_never_retried_after_a_429() {
 }
 
 #[tokio::test]
-async fn count_issues_posts_the_jql_and_answers_the_approximate_count() {
-    let jql = "project = CASE AND statusCategory != Done";
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/rest/api/3/search/approximate-count"))
-        .and(header("authorization", basic().as_str()))
-        .and(body_json(json!({ "jql": jql })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "count": 153 })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let total = client_for(&server).count_issues(jql).await.unwrap();
-
-    assert_eq!(total, 153);
-}
-
-#[tokio::test(start_paused = true)]
-async fn count_issues_is_never_retried_after_a_429() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/rest/api/3/search/approximate-count"))
-        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "20"))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let error = client_for(&server)
-        .count_issues("project = CASE")
-        .await
-        .unwrap_err();
-
-    assert_eq!(error, JiraError::rate_limited(Some(20)));
-    assert_eq!(count(&server).await, 1);
-}
-
-#[tokio::test]
 async fn create_issue_a_400_keeps_the_messages_and_field_ids_in_body_order() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

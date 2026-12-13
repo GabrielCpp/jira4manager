@@ -303,10 +303,6 @@ impl JiraApi for ExtendedJira {
         self.inner.search_jql(jql, fields, next_page_token).await
     }
 
-    async fn count_issues(&self, jql: &str) -> Result<u64, JiraError> {
-        self.inner.count_issues(jql).await
-    }
-
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {
         self.inner.read_status(key).await
     }
