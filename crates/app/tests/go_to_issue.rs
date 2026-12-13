@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
-use j4m_core::test_support::{Deadline, MachineTime, budget_guard};
+use j4m_core::test_support::{MachineTime, budget_guard};
 use jira_api::LOOKUP_FIELDS;
 use jira_api::fake::scenarios::{self, add_issue};
 use jira_api::fake::{Call, FakeJira};
@@ -58,8 +58,8 @@ fn unsettled(ui: &mut Ui<'_>) {
 }
 
 fn await_unsettled(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Deadline::after(Duration::from_secs(5));
-    while !ui.has(id) && !deadline.passed() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ui.has(id) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(3));
         unsettled(ui);
     }
@@ -67,8 +67,8 @@ fn await_unsettled(ui: &mut Ui<'_>, id: &str) {
 }
 
 fn await_gone(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Deadline::after(Duration::from_secs(5));
-    while ui.has(id) && !deadline.passed() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.has(id) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(3));
         unsettled(ui);
     }

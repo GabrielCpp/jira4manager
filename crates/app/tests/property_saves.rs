@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adf::from_markdown;
 use base64::Engine as _;
@@ -8,7 +8,6 @@ use base64::engine::general_purpose::STANDARD;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
-use j4m_core::test_support::Deadline;
 use jira_api::JiraError;
 use jira_api::fake::{Call, FakeJira, scenarios, status_400};
 use serde_json::{Value, json};
@@ -114,8 +113,8 @@ fn count(ui: &Ui<'_>, call: Call) -> usize {
 }
 
 fn await_count(ui: &mut Ui<'_>, call: Call, wanted: usize) {
-    let deadline = Deadline::after(Duration::from_secs(10));
-    while count(ui, call) < wanted && !deadline.passed() {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while count(ui, call) < wanted && Instant::now() < deadline {
         ui.settle();
     }
     ui.settle();

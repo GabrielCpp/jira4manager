@@ -1,11 +1,9 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::time::{ClockId, clock_gettime};
 
 static BUDGET_TESTS: Mutex<()> = Mutex::new(());
-
-const HANG_FACTOR: u32 = 30;
 
 pub fn budget_guard() -> MutexGuard<'static, ()> {
     BUDGET_TESTS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -35,28 +33,5 @@ impl MachineTime {
     #[must_use]
     pub fn elapsed(&self) -> Duration {
         process_cpu().saturating_sub(self.started)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Deadline {
-    machine: MachineTime,
-    wall: Instant,
-    limit: Duration,
-}
-
-impl Deadline {
-    #[must_use]
-    pub fn after(limit: Duration) -> Self {
-        Self {
-            machine: MachineTime::now(),
-            wall: Instant::now(),
-            limit,
-        }
-    }
-
-    #[must_use]
-    pub fn passed(&self) -> bool {
-        self.machine.elapsed() >= self.limit || self.wall.elapsed() > self.limit * HANG_FACTOR
     }
 }

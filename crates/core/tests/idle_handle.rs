@@ -4,22 +4,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::yield_now;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use j4m_core::ports::JiraConnector;
 use j4m_core::snapshot::Screen;
 use j4m_core::test_support::{
-    Deadline, FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock,
-    MemoryConfig, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
+    FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock, MemoryConfig,
+    TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
 use j4m_core::{Core, CoreHandle, DebugOverrides, Intent, Ports};
 use jira_api::fake::FakeJira;
 use jira_api::{Credentials, JiraApi};
 
 fn wait_until(what: &str, reached: impl Fn() -> bool) {
-    let deadline = Deadline::after(Duration::from_secs(30));
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !reached() {
-        assert!(!deadline.passed(), "{what}");
+        assert!(Instant::now() < deadline, "{what}");
         yield_now();
     }
 }

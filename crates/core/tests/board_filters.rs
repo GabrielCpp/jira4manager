@@ -3,9 +3,9 @@
 mod session_support;
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use j4m_core::test_support::{Deadline, MachineTime, budget_guard};
+use j4m_core::test_support::{MachineTime, budget_guard};
 
 use j4m_core::Intent;
 use j4m_core::snapshot::{
@@ -1864,10 +1864,10 @@ fn published_within(
     reached: impl Fn(&BoardBarView) -> bool,
 ) -> Duration {
     let started = MachineTime::now();
-    let deadline = Deadline::after(Duration::from_secs(10));
+    let deadline = Instant::now() + Duration::from_secs(10);
     harness.send_without_settling(intent);
     while !bar_of(&harness.snapshot()).is_some_and(&reached) {
-        assert!(!deadline.passed(), "never published");
+        assert!(Instant::now() < deadline, "never published");
         std::thread::yield_now();
     }
     let taken = started.elapsed();
