@@ -111,6 +111,22 @@ impl AppModel {
                 result,
             ),
             Msg::ListPage {
+                list: list @ (ListId::Board | ListId::Section(_) | ListId::KanbanBacklog),
+                epoch,
+                project,
+                generation,
+                asked,
+                token,
+                result,
+            } => self.board_list_page(
+                list,
+                epoch,
+                &project,
+                (generation, asked),
+                token.as_deref(),
+                result,
+            ),
+            Msg::ListPage {
                 list,
                 epoch,
                 project,
@@ -141,6 +157,9 @@ impl AppModel {
             Intent::LoadMore {
                 list: ListId::Children,
             } => self.press_children_end(),
+            Intent::LoadMore {
+                list: list @ (ListId::Board | ListId::Section(_) | ListId::KanbanBacklog),
+            } => self.press_board_end(*list),
             Intent::RetryList {
                 list: ListId::Issues(kind),
             } => self.ask_list_again(*kind),

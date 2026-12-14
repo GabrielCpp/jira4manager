@@ -8,7 +8,7 @@ use gpui::{Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use jira_api::local_jira::FakeJira;
 use jira_api::scenario::add_issue;
 use support::Ui;
-use support::board::{card, refresh, row_of, signed_in_to_backlog, signed_in_to_board};
+use support::board::{card, lands_on, refresh, row_of, signed_in_to_backlog, signed_in_to_board};
 
 const TALL: usize = 30;
 const PAST_THE_MESSAGE: Duration = Duration::from_secs(10);
@@ -32,16 +32,6 @@ fn tall_backlog(cx: &mut TestAppContext) -> (Ui<'_>, Vec<String>) {
     fake.with_world(|world| world.remove_project_issues("CASE1"));
     let rows = tasks_in(&fake, "CASE1", "Backlog", "Queued");
     (signed_in_to_backlog(cx, &fake, "CASE1"), rows)
-}
-
-fn lands_on(ui: &mut Ui<'_>, id: &str, body: &str) {
-    ui.redraw();
-    assert_eq!(ui.focused_id().as_deref(), Some(id));
-    let (drawn, around) = (ui.bounds(id), ui.bounds(body));
-    assert!(
-        drawn.top() >= around.top() && drawn.bottom() <= around.bottom(),
-        "{id} spans {drawn:?}, outside {body} at {around:?}"
-    );
 }
 
 fn last_whole(ui: &mut Ui<'_>, ids: &[String], body: &str) -> String {
@@ -101,7 +91,7 @@ fn a_click_on_the_last_whole_backlog_row_opens_it_where_it_stands(cx: &mut TestA
     let ids: Vec<String> = rows.iter().map(|key| row_of(key)).collect();
     for height in [500., 508., 524.] {
         ui.resize(1600., height);
-        let id = last_whole(&mut ui, &ids, "backlog-rows");
+        let id = last_whole(&mut ui, &ids, "backlog-sections");
         let key = id.trim_start_matches("backlog-row-").to_owned();
 
         assert_a_held_click_opens(&mut ui, &id, &key, 200.);
@@ -189,7 +179,7 @@ fn the_backlog_row_that_opens_the_pane_stays_whole_in_view(cx: &mut TestAppConte
     ui.advance(PAST_THE_MESSAGE);
     let ids: Vec<String> = rows.iter().map(|key| row_of(key)).collect();
     for by_key in [false, true] {
-        let id = last_whole(&mut ui, &ids, "backlog-rows");
+        let id = last_whole(&mut ui, &ids, "backlog-sections");
         if by_key {
             ui.tab_to(&id);
             ui.activate("enter");
@@ -198,7 +188,7 @@ fn the_backlog_row_that_opens_the_pane_stays_whole_in_view(cx: &mut TestAppConte
         }
 
         assert!(ui.has("pane-header"), "{id}");
-        assert_whole_beside_the_pane(&mut ui, &id, "backlog-rows");
+        assert_whole_beside_the_pane(&mut ui, &id, "backlog-sections");
 
         ui.press("escape");
     }
@@ -282,15 +272,15 @@ fn tab_enters_a_scrolled_backlog_at_its_first_row_and_shift_tab_at_its_end(
     let (mut ui, rows) = tall_backlog(cx);
     ui.resize(1200., 500.);
     ui.tab_to("board-filter-text");
-    ui.wheel("backlog-rows", 0., 700.);
+    ui.wheel("backlog-sections", 0., 700.);
 
     ui.press("tab");
-    lands_on(&mut ui, &row_of(&rows[0]), "backlog-rows");
+    lands_on(&mut ui, &row_of(&rows[0]), "backlog-sections");
     ui.press("shift-tab");
     assert_eq!(ui.focused_id().as_deref(), Some("board-filter-text"));
 
-    ui.tab_to("board-count");
-    ui.wheel("backlog-rows", 0., -5_000.);
+    ui.tab_to("backlog-count");
+    ui.wheel("backlog-sections", 0., -5_000.);
     let stops: Vec<String> = rows
         .iter()
         .flat_map(|key| {
@@ -300,12 +290,12 @@ fn tab_enters_a_scrolled_backlog_at_its_first_row_and_shift_tab_at_its_end(
         .collect();
     for stop in stops.iter().rev() {
         ui.press("shift-tab");
-        lands_on(&mut ui, stop, "backlog-rows");
+        lands_on(&mut ui, stop, "backlog-sections");
     }
     for stop in stops.iter().skip(1) {
         ui.press("tab");
-        lands_on(&mut ui, stop, "backlog-rows");
+        lands_on(&mut ui, stop, "backlog-sections");
     }
     ui.press("tab");
-    assert_eq!(ui.focused_id().as_deref(), Some("board-count"));
+    assert_eq!(ui.focused_id().as_deref(), Some("backlog-count"));
 }

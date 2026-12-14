@@ -1132,6 +1132,12 @@ pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
 }
 
 #[must_use]
+pub fn tally(id: &str, text: &str, quiet: bool) -> Stateful<Div> {
+    let role = if quiet { Role::Label } else { Role::Status };
+    note(id, role, text)
+}
+
+#[must_use]
 pub fn field_label(field_id: &str, text: &str) -> Div {
     let selector = format!("{field_id}-label");
     div()

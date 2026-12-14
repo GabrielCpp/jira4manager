@@ -5,17 +5,19 @@ mod support;
 use std::time::Duration;
 
 use j4m_core::Intent;
-use j4m_core::copy;
-use j4m_core::snapshot::{BacklogContent, BoardContent, BoardIntent, BoardTab, Indicator};
+use j4m_core::copy::{self, ListPlace};
+use j4m_core::snapshot::{
+    BacklogContent, BoardIntent, BoardTab, Indicator, KanbanBacklogView, ListEnd, ListId,
+};
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_of, backlog_open,
-    backlog_view, board_content, board_line, board_loaded, board_of, board_open, board_ready,
-    board_sync, choice_of, choose_board, drawn_columns, edit_issue_record, kanban_backlog,
-    kanban_keys, kanban_keys_of, retry_board, sent_calls, sent_details, show_backlog, show_board,
-    show_tab, tab_label, tab_strip,
+    CoreHarness, Extent, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_of,
+    backlog_open, backlog_view, board_end, board_line, board_loaded, board_of, board_open,
+    board_ready, board_sync, choice_of, choose_board, drawn_columns, edit_issue_record,
+    kanban_backlog, kanban_keys, kanban_keys_of, retry_board, sent_calls, sent_details,
+    show_backlog, show_board, show_tab, tab_label, tab_strip,
 };
 use jira_api::JiraError;
-use jira_api::local_jira::{BacklogFault, BoardDef, Call, FakeJira};
+use jira_api::local_jira::{BacklogFault, BoardDef, Call, FakeJira, FakeSection};
 use jira_api::scenario::{
     KANBAN_CAP_ISSUES, KanbanRank, add_issue, board_unreadable, fault_backlog, kanban_cap,
     kanban_empty, kanban_rank, kanban_shapes, set_boards,
@@ -23,8 +25,8 @@ use jira_api::scenario::{
 use serde_json::json;
 use support::{
     assert_backlog_failure_hides_the_token, assert_token_stays_out, captured_log, count, open_row,
-    pane_view, pick_status, rate_limited, refresh_done, retry_a_backlog_that_shows_nothing,
-    select_project, settle_refresh, token_echoes,
+    pane_view, pick_status, rate_limited, refresh_done, requests_to, select_project,
+    settle_refresh, token_echoes,
 };
 
 const LINE: &str = "Jira board CASE1 board \u{b7} Kanban";
@@ -66,6 +68,43 @@ fn shown_count(harness: &CoreHarness) -> Option<String> {
     tab_strip(harness).and_then(|(_, backlog)| backlog.flatten())
 }
 
+fn end_of(held: &KanbanBacklogView) -> Option<ListEnd> {
+    held.end.as_ref().map(|view| view.end.clone())
+}
+
+fn backlog_more(rows: usize) -> ListEnd {
+    ListEnd::More {
+        line: copy::cut_off_line(rows),
+        name: copy::load_more_in(ListPlace::Backlog, rows),
+        busy: false,
+    }
+}
+
+fn backlog_page_failed(rows: usize) -> ListEnd {
+    ListEnd::PageFailed {
+        line: copy::page_failed_line(rows),
+        name: copy::try_again_in(ListPlace::Backlog, rows),
+    }
+}
+
+fn load_more(harness: &CoreHarness) {
+    harness.send(Intent::LoadMore {
+        list: ListId::KanbanBacklog,
+    });
+}
+
+fn awaiting_the_first_page(harness: &CoreHarness) {
+    let held = kanban_backlog(harness);
+    assert_eq!(end_of(&held), Some(ListEnd::Loading));
+    assert_eq!((held.line, held.rows, held.empty), (None, Vec::new(), None));
+    assert_eq!(shown_count(harness).as_deref(), Some("\u{2014}"));
+}
+
+fn whole(harness: &CoreHarness) {
+    harness.settle_until(|_| end_of(&kanban_backlog(harness)).is_none());
+    harness.settle();
+}
+
 fn failed_with_nothing(harness: &CoreHarness) -> String {
     assert_eq!(board_sync(harness), Some(Indicator::RefreshFailed));
     assert_eq!(shown_count(harness), None);
@@ -89,7 +128,10 @@ fn a_kanban_board_offers_backlog_once_its_configuration_answers_before_its_cards
 
     assert_eq!(tab_strip(&harness), Some((BoardTab::Board, Some(None))));
     assert_eq!(tab_label(&harness).as_deref(), Some("Backlog"));
-    assert_eq!(board_content(&harness), BoardContent::Loading);
+    assert_eq!(
+        board_end(&harness).map(|view| view.end),
+        Some(ListEnd::Loading)
+    );
     cards.release();
     board_loaded(&harness);
 }
@@ -140,7 +182,7 @@ fn a_backlog_draws_the_columns_rows_in_rank_order_under_its_line_and_count() {
     let held = kanban_backlog(&harness);
     assert_eq!(kanban_keys(&harness), three(&rank));
     assert_eq!(held.line.as_deref(), Some(THREE));
-    assert_eq!((held.empty, held.capped), (None, false));
+    assert_eq!((held.empty, held.end), (None, None));
     assert_eq!(shown_count(&harness).as_deref(), Some("3"));
     assert_eq!(board_line(&harness).as_deref(), Some(LINE));
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
@@ -177,8 +219,7 @@ fn the_tab_counts_the_drawn_rows_once_a_backlog_is_drawn_and_keeps_it_on_board()
 
     show_backlog(&harness);
     harness.settle();
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
-    assert_eq!(shown_count(&harness), None);
+    awaiting_the_first_page(&harness);
     assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
 
     held.release();
@@ -197,10 +238,7 @@ fn an_empty_backlog_and_a_column_with_no_status_explain_themselves() {
     let harness = backlog_open(&fake, "CASE1");
     let held = kanban_backlog(&harness);
     assert_eq!(held.empty.as_deref(), Some(copy::KANBAN_BACKLOG_EMPTY));
-    assert_eq!(
-        (held.line, held.rows, held.capped),
-        (None, Vec::new(), false)
-    );
+    assert_eq!((held.line, held.rows, held.end), (None, Vec::new(), None));
     assert_eq!(shown_count(&harness).as_deref(), Some("0"));
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
 
@@ -247,7 +285,8 @@ fn a_simple_board_drops_epics_and_sub_tasks_and_names_every_column_status() {
         kanban_backlog(&harness).line,
         Some(copy::kanban_backlog_line(
             keys.len(),
-            &["Backlog", "Icebox"]
+            &["Backlog", "Icebox"],
+            Extent::Whole
         ))
     );
 }
@@ -298,7 +337,11 @@ fn line_names(harness: &CoreHarness, names: &[&str]) {
     let held = kanban_backlog(harness);
     assert_eq!(
         held.line,
-        Some(copy::kanban_backlog_line(held.rows.len(), names))
+        Some(copy::kanban_backlog_line(
+            held.rows.len(),
+            names,
+            Extent::Whole
+        ))
     );
 }
 
@@ -471,14 +514,14 @@ fn a_first_page_400_reads_the_filter_once_and_searches_with_no_message() {
     clear_fault(&fake);
     refresh_done(&harness);
 
-    assert_eq!(
-        sent_calls(&fake),
-        [Call::Boards, Call::BoardConfiguration, Call::BoardBacklog]
-    );
+    assert_eq!(kanban_keys(&harness), three(&rank));
+    assert_eq!(count(&harness, Call::Search), 1);
+    assert_eq!(count(&harness, Call::BoardBacklog), 0);
+    assert_eq!(count(&harness, Call::Filter), 0);
 }
 
 #[test]
-fn the_cap_draws_the_first_thousand_and_counts_them_by_either_path() {
+fn a_backlog_of_thousands_draws_the_first_thousand_ends_cut_off_and_counts_them_by_either_path() {
     for refused in [false, true] {
         let fake = FakeJira::mockup_world();
         kanban_cap(&fake);
@@ -490,18 +533,15 @@ fn the_cap_draws_the_first_thousand_and_counts_them_by_either_path() {
 
         let held = kanban_backlog(&harness);
         assert_eq!(kanban_keys(&harness), capped_keys(), "{refused}");
-        assert!(held.capped, "{refused}");
-        assert_eq!(shown_count(&harness).as_deref(), Some("1000"));
-        assert!(held.line.unwrap().starts_with("1000 issues"));
+        assert_eq!(end_of(&held), Some(backlog_more(ROW_CAP)), "{refused}");
+        assert_eq!(shown_count(&harness).as_deref(), Some("1,000+"));
+        assert!(held.line.unwrap().starts_with("1,000+ issues"));
         let read = if refused {
             Call::Search
         } else {
             Call::BoardBacklog
         };
-        assert_eq!(
-            count(&harness, read),
-            KANBAN_CAP_ISSUES.min(ROW_CAP + 1).div_ceil(100)
-        );
+        assert_eq!(count(&harness, read), ROW_CAP / 100, "{refused}");
         if refused {
             assert!(
                 sent_details(&fake, Call::Search)
@@ -509,11 +549,23 @@ fn the_cap_draws_the_first_thousand_and_counts_them_by_either_path() {
                     .all(|jql| jql == FALLBACK)
             );
         }
+
+        load_more(&harness);
+        whole(&harness);
+
+        assert_eq!(kanban_keys(&harness).len(), KANBAN_CAP_ISSUES, "{refused}");
+        assert_eq!(shown_count(&harness).as_deref(), Some("1,250"));
+        assert!(
+            kanban_backlog(&harness)
+                .line
+                .unwrap()
+                .starts_with("1,250 issues")
+        );
     }
 }
 
 #[test]
-fn the_skeleton_stays_until_every_page_answered() {
+fn the_first_page_draws_while_a_later_page_waits_out_a_429() {
     let fake = FakeJira::mockup_world();
     kanban_cap(&fake);
     let harness = board_open(&fake, "CASE1");
@@ -521,31 +573,31 @@ fn the_skeleton_stays_until_every_page_answered() {
     let held = fake.hold(Call::BoardBacklog);
     show_backlog(&harness);
     harness.settle();
+    awaiting_the_first_page(&harness);
     fake.fail_next(Call::BoardBacklog, rate_limited(Some(30)));
 
     held.release();
     harness.settle_until(|_| count(&harness, Call::BoardBacklog) >= 2);
     harness.settle();
 
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
-    assert_eq!(shown_count(&harness), None);
+    assert_eq!(kanban_keys(&harness), capped_keys()[..100]);
+    assert_eq!(shown_count(&harness).as_deref(), Some("100+"));
+    assert_eq!(end_of(&kanban_backlog(&harness)), Some(ListEnd::Loading));
     assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
     harness.advance(Duration::from_secs(60));
-    backlog_loaded(&harness);
+    harness.settle_until(|_| end_of(&kanban_backlog(&harness)) == Some(backlog_more(ROW_CAP)));
     assert_eq!(kanban_keys(&harness).len(), ROW_CAP);
 }
 
 #[test]
-fn every_other_failed_read_is_one_message_with_no_partial_list() {
+fn a_failed_configuration_or_filter_read_is_one_message_with_no_list() {
     type Arrange = fn(&FakeJira);
-    let cases: [(&str, Arrange, bool); 4] = [
-        ("backlog", |fake| fault(fake, 500, 0), false),
+    let cases: [(&str, Arrange, bool); 2] = [
         (
             "configuration",
             |fake| fake.refuse_next(Call::BoardConfiguration, 500),
             false,
         ),
-        ("later page", |fake| fault(fake, 400, 1), false),
         (
             "filter",
             |fake| {
@@ -576,7 +628,61 @@ fn every_other_failed_read_is_one_message_with_no_partial_list() {
 }
 
 #[test]
-fn a_failed_second_search_page_shows_the_message_and_no_row() {
+fn a_failed_first_backlog_page_keeps_the_tab_and_try_again_asks_the_first_page_again() {
+    let (fake, rank) = ranked();
+    fault(&fake, 500, 0);
+    let harness = backlog_open(&fake, "CASE1");
+
+    let held = kanban_backlog(&harness);
+    assert_eq!(end_of(&held), Some(backlog_page_failed(0)));
+    assert_eq!((held.line, held.rows, held.empty), (None, Vec::new(), None));
+    assert_eq!(shown_count(&harness).as_deref(), Some("\u{2014}"));
+    assert_eq!(board_sync(&harness), Some(Indicator::RefreshFailed));
+    assert_eq!(backlog_view(&harness).banner, None);
+    assert_eq!(count(&harness, Call::BoardBacklog), 1);
+    clear_fault(&fake);
+    fake.clear_requests();
+
+    load_more(&harness);
+    whole(&harness);
+
+    assert_eq!(kanban_keys(&harness), three(&rank));
+    assert_eq!(shown_count(&harness).as_deref(), Some("3"));
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+    assert_eq!(sent_calls(&fake), [Call::BoardBacklog]);
+    assert_eq!(requests_to(&fake, Call::BoardBacklog)[0].token, None);
+}
+
+#[test]
+fn a_failed_later_backlog_page_keeps_the_rows_and_try_again_asks_the_failed_page() {
+    let fake = FakeJira::mockup_world();
+    kanban_cap(&fake);
+    fault(&fake, 400, 1);
+    let harness = backlog_open(&fake, "CASE1");
+
+    let held = kanban_backlog(&harness);
+    assert_eq!(end_of(&held), Some(backlog_page_failed(100)));
+    assert_eq!(kanban_keys(&harness), capped_keys()[..100]);
+    assert_eq!(shown_count(&harness).as_deref(), Some("100+"));
+    assert_eq!(count(&harness, Call::BoardBacklog), 2);
+    assert_eq!(count(&harness, Call::Filter), 0);
+    clear_fault(&fake);
+    fake.clear_requests();
+
+    load_more(&harness);
+    harness.settle_until(|_| end_of(&kanban_backlog(&harness)) == Some(backlog_more(ROW_CAP)));
+
+    assert_eq!(kanban_keys(&harness), capped_keys());
+    let tokens: Vec<_> = requests_to(&fake, Call::BoardBacklog)
+        .into_iter()
+        .map(|request| request.token)
+        .collect();
+    assert_eq!(tokens.len(), 9);
+    assert!(tokens.iter().all(Option::is_some));
+}
+
+#[test]
+fn a_failed_second_search_page_keeps_the_first_and_try_again_asks_the_failed_page() {
     let fake = FakeJira::mockup_world();
     kanban_cap(&fake);
     fault(&fake, 400, 0);
@@ -588,25 +694,42 @@ fn a_failed_second_search_page_shows_the_message_and_no_row() {
     fake.fail_next(Call::Search, JiraError::status(500, Vec::new()));
 
     held.release();
-    backlog_loaded(&harness);
+    harness.settle_until(|_| end_of(&kanban_backlog(&harness)) == Some(backlog_page_failed(100)));
 
-    let _ = failed_with_nothing(&harness);
+    assert_eq!(kanban_keys(&harness), capped_keys()[..100]);
     assert_eq!(count(&harness, Call::Search), 2);
+    load_more(&harness);
+    harness.settle_until(|_| end_of(&kanban_backlog(&harness)) == Some(backlog_more(ROW_CAP)));
+    assert_eq!(kanban_keys(&harness), capped_keys());
+    let tokens: Vec<_> = requests_to(&fake, Call::Search)
+        .into_iter()
+        .map(|request| request.token)
+        .collect();
+    assert_eq!(tokens[1], tokens[2]);
+    assert!(tokens[1].is_some());
 }
 
 #[test]
-fn try_again_with_nothing_kept_loads_anew() {
+fn try_again_with_nothing_kept_reads_the_list_anew_until_it_answers() {
     let (fake, rank) = ranked();
     fault(&fake, 500, 0);
     let harness = backlog_open(&fake, "CASE1");
-    let _ = failed_with_nothing(&harness);
-    let held = fake.hold(Call::BoardBacklog);
-
-    retry_a_backlog_that_shows_nothing(&harness, held);
-    let _ = failed_with_nothing(&harness);
+    for _ in 0..2 {
+        assert_eq!(
+            end_of(&kanban_backlog(&harness)),
+            Some(backlog_page_failed(0))
+        );
+        let held = fake.hold(Call::BoardBacklog);
+        load_more(&harness);
+        awaiting_the_first_page(&harness);
+        assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
+        held.release();
+        harness.settle_until(|_| board_sync(&harness) == Some(Indicator::RefreshFailed));
+    }
 
     clear_fault(&fake);
-    retry(&harness);
+    load_more(&harness);
+    whole(&harness);
 
     assert_eq!(kanban_keys(&harness), three(&rank));
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
@@ -632,7 +755,7 @@ fn a_revisit_shows_the_kept_backlog_at_once_and_replaces_it() {
 }
 
 #[test]
-fn a_failed_refresh_keeps_the_rows_under_the_message_until_a_retry_succeeds() {
+fn a_failed_refresh_keeps_the_rows_under_a_try_again_until_one_succeeds() {
     let (fake, rank) = ranked();
     fault(&fake, 500, 1);
     let harness = backlog_open(&fake, "CASE1");
@@ -640,22 +763,26 @@ fn a_failed_refresh_keeps_the_rows_under_the_message_until_a_retry_succeeds() {
     refresh_done(&harness);
 
     for round in 0..2 {
-        assert!(backlog_view(&harness).banner.is_some(), "{round}");
+        assert_eq!(
+            end_of(&kanban_backlog(&harness)),
+            Some(backlog_page_failed(3)),
+            "{round}"
+        );
         assert_eq!(kanban_keys(&harness), three(&rank));
         assert_eq!(kanban_backlog(&harness).line.as_deref(), Some(THREE));
         assert_eq!(shown_count(&harness).as_deref(), Some("3"));
         assert_eq!(board_sync(&harness), Some(Indicator::RefreshFailed));
         let held = fake.hold(Call::BoardBacklog);
-        harness.send(Intent::Board(BoardIntent::Retry));
-        assert_eq!(backlog_view(&harness).banner, None);
+        load_more(&harness);
         assert_eq!(kanban_keys(&harness), three(&rank));
         assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
         held.release();
-        settle_refresh(&harness);
+        harness.settle_until(|_| board_sync(&harness) == Some(Indicator::RefreshFailed));
     }
     clear_fault(&fake);
     add_issue(&fake, "CASE1", "Task", "Label every field", "Backlog");
-    retry(&harness);
+    load_more(&harness);
+    whole(&harness);
 
     assert_eq!(kanban_keys(&harness).len(), 4);
     assert_eq!(backlog_view(&harness).banner, None);
@@ -824,7 +951,7 @@ fn a_configuration_that_loses_its_column_returns_the_manager_to_board() {
 }
 
 #[test]
-fn a_refresh_that_resolves_to_another_kanban_board_keeps_the_rows_until_its_backlog_loads() {
+fn a_refresh_that_resolves_to_another_kanban_board_keeps_the_rows_until_its_heads_answer() {
     let (fake, rank) = ranked();
     let harness = backlog_open(&fake, "CASE1");
     set_boards(
@@ -837,20 +964,25 @@ fn a_refresh_that_resolves_to_another_kanban_board_keeps_the_rows_until_its_back
             &[("Backlog", &["To Do"])],
         )],
     );
-    let held = fake.hold(Call::BoardBacklog);
+    let heads = fake.hold(Call::Boards);
+    let page = fake.hold_section_page(FakeSection::Backlog(31), 1);
 
     harness.send(Intent::Refresh);
+    harness.settle();
 
     assert_eq!(kanban_keys(&harness), three(&rank));
     assert_eq!(backlog_view(&harness).board, Some(2));
-    held.release();
+    heads.release();
+    harness.settle_until(|_| backlog_view(&harness).board == Some(31));
+    awaiting_the_first_page(&harness);
+    page.release();
     backlog_loaded(&harness);
     assert_eq!(backlog_view(&harness).board, Some(31));
     assert_eq!(kanban_keys(&harness), std::slice::from_ref(&rank.started));
 }
 
 #[test]
-fn a_refresh_that_resolves_to_a_scrum_board_lands_on_board_with_no_backlog_read() {
+fn a_refresh_that_resolves_to_a_scrum_board_lands_on_board_with_no_backlog_read_for_it() {
     let (fake, _) = ranked();
     let harness = backlog_open(&fake, "CASE1");
     set_boards(
@@ -863,9 +995,12 @@ fn a_refresh_that_resolves_to_a_scrum_board_lands_on_board_with_no_backlog_read(
             &[("To Do", &["To Do"])],
         )],
     );
-    fake.clear_requests();
+    let heads = fake.hold(Call::Boards);
 
     harness.send(Intent::Refresh);
+    harness.settle();
+    fake.clear_requests();
+    heads.release();
     harness.settle_until(|snapshot| backlog_of(snapshot).is_none());
     board_loaded(&harness);
 
@@ -911,10 +1046,10 @@ fn another_projects_backlog_never_shows_and_the_kept_one_returns() {
     show_backlog(&harness);
     await_sent(&harness, Call::BoardBacklog, 3);
 
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+    awaiting_the_first_page(&harness);
     late.release();
     harness.settle();
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+    awaiting_the_first_page(&harness);
     held.release();
     backlog_loaded(&harness);
     assert_eq!(kanban_keys(&harness), [flow]);
@@ -943,9 +1078,10 @@ fn another_projects_backlog_never_shows_and_the_kept_one_returns() {
 }
 
 #[test]
-fn a_backlog_left_while_it_loads_keeps_its_result_and_changes_nothing_on_screen() {
+fn a_backlog_left_while_it_loads_finishes_in_the_background_and_changes_only_the_tab_count() {
     let (fake, rank) = ranked();
     let harness = board_open(&fake, "CASE1");
+    let columns = drawn_columns(&harness);
     let held = fake.hold(Call::BoardBacklog);
     show_backlog(&harness);
     harness.settle();
@@ -954,7 +1090,8 @@ fn a_backlog_left_while_it_loads_keeps_its_result_and_changes_nothing_on_screen(
     held.release();
     board_loaded(&harness);
 
-    assert_eq!(shown_count(&harness), None);
+    assert_eq!(drawn_columns(&harness), columns);
+    assert_eq!(shown_count(&harness).as_deref(), Some("3"));
     let held = fake.hold(Call::BoardBacklog);
     show_backlog(&harness);
     harness.settle();
@@ -998,8 +1135,15 @@ fn a_429_on_each_backlog_read_waits_and_recovers_and_the_fourth_fails() {
             backlog_loaded(&harness);
 
             assert_eq!(count(&harness, call), 4, "{call:?} {refusals}");
-            if refusals == 4 {
+            if refusals == 4 && call == Call::Filter {
                 let _ = failed_with_nothing(&harness);
+            } else if refusals == 4 {
+                assert_eq!(
+                    end_of(&kanban_backlog(&harness)),
+                    Some(backlog_page_failed(0)),
+                    "{call:?}"
+                );
+                assert_eq!(kanban_keys(&harness), Vec::<String>::new(), "{call:?}");
             } else {
                 assert_eq!(kanban_keys(&harness), three(&rank), "{call:?}");
             }
@@ -1027,6 +1171,43 @@ fn a_429_then_a_400_on_the_backlog_list_falls_back() {
 }
 
 #[test]
+fn a_filter_read_that_fails_after_a_second_refresh_started_over_changes_nothing() {
+    let (fake, rank) = ranked();
+    let harness = backlog_open(&fake, "CASE1");
+    fault(&fake, 400, 0);
+    fake.clear_requests();
+    let held = fake.hold(Call::Filter);
+    fake.refuse_next(Call::Filter, 500);
+
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::Filter, 1);
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::Filter, 2);
+    held.release();
+    settle_refresh(&harness);
+
+    assert_eq!(kanban_keys(&harness), three(&rank));
+    assert_eq!(shown_count(&harness).as_deref(), Some("3"));
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+    assert_eq!(backlog_view(&harness).banner, None);
+}
+
+#[test]
+fn a_refresh_whose_filter_read_fails_keeps_the_rows_under_the_failure() {
+    let (fake, rank) = ranked();
+    let harness = backlog_open(&fake, "CASE1");
+    fault(&fake, 400, 0);
+    fake.refuse_next(Call::Filter, 500);
+
+    harness.send(Intent::Refresh);
+    settle_refresh(&harness);
+
+    assert_eq!(kanban_keys(&harness), three(&rank));
+    assert_eq!(board_sync(&harness), Some(Indicator::RefreshFailed));
+    assert_eq!(shown_count(&harness).as_deref(), Some("3"));
+}
+
+#[test]
 fn opening_falling_back_and_retrying_send_only_reads() {
     let (fake, _) = ranked();
     let harness = backlog_open(&fake, "CASE1");
@@ -1041,6 +1222,7 @@ fn opening_falling_back_and_retrying_send_only_reads() {
         Call::Boards,
         Call::BoardConfiguration,
         Call::BoardBacklog,
+        Call::BoardIssues,
         Call::Filter,
         Call::Search,
     ];

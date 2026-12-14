@@ -360,7 +360,7 @@ fn a_row_600_rows_down_is_dropped_on_sprint_24_above(cx: &mut TestAppContext) {
         ui.wheel_at(at, 0., 600.);
     }
     assert!(in_list(&mut ui, &row_of(&key)), "row 600 was never drawn");
-    assert!(!ui.shown(SPRINT_14));
+    assert!(!in_list(&mut ui, SPRINT_14));
     let list = ui.bounds(LIST);
 
     ui.drag_start(&row_of(&key));
@@ -548,6 +548,9 @@ fn at_720_the_backlog_sections_show_their_headers_counts_and_rows(cx: &mut TestA
     let subtitles = section_parts(&mut ui, "-subtitle");
     let categories = section_parts(&mut ui, "-count-todo");
     assert!(!goals.is_empty() && !categories.is_empty());
+    for id in &categories {
+        assert!(ui.bounds(id).size.width > px(1.), "{id}");
+    }
     let label = ui.label(SPRINT_14);
 
     ui.resize(720., 800.);
@@ -583,7 +586,11 @@ fn at_720_the_backlog_sections_show_their_headers_counts_and_rows(cx: &mut TestA
     ui.pointer_click_id(&row_of(&key));
     assert_eq!(section_parts(&mut ui, "-goal"), Vec::<String>::new());
     assert_eq!(section_parts(&mut ui, "-subtitle"), Vec::<String>::new());
-    assert_eq!(section_parts(&mut ui, "-count-todo"), Vec::<String>::new());
+    assert_eq!(section_parts(&mut ui, "-count-todo"), categories);
+    for id in &categories {
+        assert_eq!(ui.bounds(id).size.width, px(1.), "{id}");
+        assert_eq!(ui.node(id).role, Role::Label, "{id}");
+    }
     assert!(ui.shown(&format!("{SPRINT_14}-count")));
     ui.assert_backlog_lines("backlog beside a pane");
     assert_eq!(ui.label(SPRINT_14), label);

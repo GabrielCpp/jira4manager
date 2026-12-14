@@ -122,7 +122,13 @@ fn board_and_backlog_of_a_scrum_and_a_kanban_board_draw_the_same_bar(cx: &mut Te
 
     for (project, types, board_count, backlog_count, body) in [
         ("CASE", CASE_TYPES, "5 issues", "8 issues", SPRINT_14),
-        ("CASE1", CASE1_TYPES, "4 issues", "3 issues", "backlog-rows"),
+        (
+            "CASE1",
+            CASE1_TYPES,
+            "4 issues",
+            "3 issues",
+            "backlog-sections",
+        ),
     ] {
         ui.click(&format!("project-{project}"));
         ui.show_board(project);
@@ -365,7 +371,7 @@ fn tab_after_escape_reaches_the_first_card_and_row_of_a_wheel_scrolled_view(
     await_loaded(&mut ui);
     ui.show_backlog();
     await_backlog(&mut ui);
-    ui.wheel("backlog-rows", 0., 2_000.);
+    ui.wheel("backlog-sections", 0., 2_000.);
     assert!(!ui.shown(&row_of(&rows[0])), "the rows did not scroll");
     ui.press("/");
     ui.press("escape");
@@ -652,9 +658,9 @@ fn empty_scrum_sections_keep_their_own_lines_under_an_operable_bar(cx: &mut Test
     assert_operable_and_narrowing_nothing(
         &mut ui,
         &[
-            ("backlog-sprint-14-empty", "No issues in Sprint 14 yet"),
-            ("backlog-sprint-15-empty", "No issues in Sprint 15 yet"),
-            ("backlog-sprint-16-empty", "No issues in Sprint 16 yet"),
+            ("backlog-sprint-14-empty", "No issues in the sprint yet"),
+            ("backlog-sprint-15-empty", "No issues in the sprint yet"),
+            ("backlog-sprint-16-empty", "No issues in the sprint yet"),
             ("backlog-section-empty", "Every open issue is in a sprint"),
         ],
     );
@@ -730,7 +736,7 @@ fn a_board_with_no_active_sprint_draws_no_bar_and_backlog_keeps_the_filters(
 
     assert!(ui.node(&format!("board-type-{}", CASE_TYPES[1])).selected);
     assert_eq!(count_text(&mut ui), "3 of 7 issues");
-    ui.tab_to("board-count");
+    ui.tab_to("backlog-count");
     assert_eq!(jql_text(&mut ui), BACKLOG_STORY_JQL);
 }
 
@@ -787,6 +793,8 @@ fn assert_disabled_with_the_set(ui: &mut Ui<'_>) {
     );
     none(ui.find("board-count"));
     none(ui.find("board-count-jql"));
+    none(ui.find("backlog-count"));
+    none(ui.find("backlog-count-jql"));
 
     focus_is(ui, "backlog");
     ui.press("/");
@@ -817,8 +825,8 @@ fn a_loading_and_a_failed_backlog_draw_the_set_disabled_then_apply_it(cx: &mut T
     ui.press("/");
     ui.type_text("login");
     assert_eq!(count_text(&mut ui), "1 of 5 issues");
-    fake.refuse_next(Call::BoardBacklog, 500);
-    let held = fake.hold(Call::BoardBacklog);
+    fake.refuse_next(Call::Sprints, 500);
+    let held = fake.hold(Call::Sprints);
 
     ui.click("board-tab-backlog");
 
@@ -934,7 +942,7 @@ fn scrum_sections_narrow_and_show_the_filtered_line_with_its_clear_button(cx: &m
     assert_eq!(ui.node(SPRINT_15).expanded, Some(false));
     assert_eq!(
         ui.label("backlog-sprint-16-empty"),
-        "No issues in Sprint 16 yet"
+        "No issues in the sprint yet"
     );
     assert_no_match(&mut ui, "backlog-section-no-match", SECTION_NO_MATCH);
     for head in [SPRINT_14, SPRINT_15, SPRINT_16] {
@@ -1069,12 +1077,17 @@ fn the_count_tooltip_opens_by_focus_and_hover_and_escape_closes_it_in_place(
     ui.press("escape");
     assert_no_pane(&mut ui);
     show_backlog_tab(&mut ui);
-    none(ui.find("board-count-jql"));
-    ui.tab_to("board-count");
-    assert_role(&mut ui, "board-count-jql", Role::Tooltip, BACKLOG_STORY_JQL);
+    none(ui.find("backlog-count-jql"));
+    ui.tab_to("backlog-count");
+    assert_role(
+        &mut ui,
+        "backlog-count-jql",
+        Role::Tooltip,
+        BACKLOG_STORY_JQL,
+    );
     ui.press("escape");
-    none(ui.find("board-count-jql"));
-    focus_is(&mut ui, "board-count");
+    none(ui.find("backlog-count-jql"));
+    focus_is(&mut ui, "backlog-count");
 }
 
 #[gpui::test]

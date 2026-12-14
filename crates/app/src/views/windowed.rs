@@ -57,6 +57,14 @@ impl Items {
             self.rows.remeasure_items(0..keys.len());
             return;
         }
+        let top = self.rows.logical_scroll_top();
+        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
+        let top_key = self
+            .holders
+            .get(top.item_ix)
+            .and_then(Option::as_ref)
+            .filter(|_| scrolled)
+            .map(|held| held.key.clone());
         let mut kept: HashMap<String, FocusHandle> = self
             .holders
             .drain(..)
@@ -72,7 +80,16 @@ impl Items {
                 })
             })
             .collect();
-        let top = self.rows.logical_scroll_top();
+        let top = ListOffset {
+            item_ix: top_key
+                .and_then(|key| {
+                    self.holders
+                        .iter()
+                        .position(|held| held.as_ref().is_some_and(|held| held.key == key))
+                })
+                .unwrap_or(top.item_ix),
+            offset_in_item: top.offset_in_item,
+        };
         let handles = self
             .holders
             .iter()

@@ -9,8 +9,9 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, KanbanBacklogView, MainView,
-    MenuSubject, MoveControl, MoveMenuView, RowView, SectionKey, SectionView,
+    BacklogContent, BacklogView, BoardIntent, Category, CategoryCount, KanbanBacklogView,
+    ListEndView, MainView, MenuSubject, MoveControl, MoveMenuView, RowView, SectionKey,
+    SectionView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
@@ -28,16 +29,16 @@ use crate::views::issue_groups::{
     issue_row,
 };
 use crate::views::layout::{BarFit, HeadFit, RowFit};
+use crate::views::list_end;
 use crate::views::list_states::{self, Area, Failure};
 use crate::views::selection;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widget::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region};
+use crate::widget::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region, tally};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
-const ROWS_ID: &str = "backlog-rows";
 const BROWSER_ID: &str = "backlog-open-in-browser";
 const ROW_PREFIX: &str = "backlog-row-";
 const ROW_HINT: Pixels = px(32.);
@@ -53,12 +54,12 @@ enum Slot {
     Head(usize),
     Row(usize, usize),
     Empty(usize),
-    Cap(usize),
+    End(usize),
     SectionNoMatch(usize),
     Footer,
     Line,
     NoMatch,
-    Capped,
+    Ended,
 }
 
 impl Slot {
@@ -71,7 +72,24 @@ impl Slot {
             }
             Self::Footer => Some(BROWSER_ID.to_owned()),
             Self::NoMatch => Some("backlog-no-match".to_owned()),
-            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => None,
+            Self::End(at) => section(content, at)
+                .and_then(|section| section.end.as_ref())
+                .map(|end| list_end::more_id(end.list)),
+            Self::Ended => kanban_end(content).map(|end| list_end::more_id(end.list)),
+            Self::Empty(_) | Self::Line => None,
+        }
+    }
+
+    fn piece_id(self, content: &BacklogContent) -> Option<String> {
+        match self {
+            Self::Head(at) => section(content, at).map(|section| section.id.clone()),
+            Self::Empty(at) => section(content, at)
+                .filter(|section| section.empty.is_some())
+                .map(|section| format!("{}-empty", section.id)),
+            Self::End(_) | Self::Ended => self.key(content),
+            Self::Row(..) | Self::SectionNoMatch(_) | Self::Footer | Self::Line | Self::NoMatch => {
+                None
+            }
         }
     }
 
@@ -80,9 +98,9 @@ impl Slot {
             Self::Head(at)
             | Self::Row(at, _)
             | Self::Empty(at)
-            | Self::Cap(at)
+            | Self::End(at)
             | Self::SectionNoMatch(at) => section(content, at).map(|section| section.key),
-            Self::Footer | Self::Line | Self::NoMatch | Self::Capped => None,
+            Self::Footer | Self::Line | Self::NoMatch | Self::Ended => None,
         }
     }
 
@@ -97,7 +115,13 @@ impl Slot {
             }),
             Self::NoMatch => control == "backlog-no-match-clear",
             Self::Footer => control == BROWSER_ID,
-            Self::Empty(_) | Self::Cap(_) | Self::Line | Self::Capped => false,
+            Self::End(at) => section(content, at)
+                .and_then(|section| section.end.as_ref())
+                .is_some_and(|end| list_end::more_id(end.list) == control),
+            Self::Ended => {
+                kanban_end(content).is_some_and(|end| list_end::more_id(end.list) == control)
+            }
+            Self::Empty(_) | Self::Line => false,
         }
     }
 }
@@ -106,6 +130,13 @@ fn section(content: &BacklogContent, at: usize) -> Option<&SectionView> {
     match content {
         BacklogContent::Sections(sections) => sections.get(at),
         BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Kanban(_) => None,
+    }
+}
+
+fn kanban_end(content: &BacklogContent) -> Option<&ListEndView> {
+    match content {
+        BacklogContent::Kanban(held) => held.end.as_ref(),
+        BacklogContent::Loading | BacklogContent::Failed(_) | BacklogContent::Sections(_) => None,
     }
 }
 
@@ -139,7 +170,7 @@ fn section_slots(sections: &[SectionView]) -> Vec<Slot> {
                 .is_some()
                 .then_some(Slot::SectionNoMatch(at)),
         );
-        slots.extend(section.capped.then_some(Slot::Cap(at)));
+        slots.extend(section.end.is_some().then_some(Slot::End(at)));
     }
     slots.push(Slot::Footer);
     slots
@@ -152,7 +183,7 @@ fn kanban_slots(held: &KanbanBacklogView) -> Vec<Slot> {
         .into_iter()
         .chain((0..held.rows.len()).map(|row| Slot::Row(0, row)))
         .chain(held.no_match.is_some().then_some(Slot::NoMatch))
-        .chain(held.capped.then_some(Slot::Capped))
+        .chain(held.end.is_some().then_some(Slot::Ended))
         .collect()
 }
 
@@ -296,8 +327,32 @@ impl Moves {
     }
 }
 
+#[derive(Clone)]
+struct Shared {
+    view: Rc<BacklogView>,
+    slots: Rc<Vec<Slot>>,
+    pieces: Rc<Vec<(usize, String)>>,
+}
+
+impl Shared {
+    fn of(backlog: &BacklogView) -> Self {
+        let slots = slots(&backlog.content);
+        let pieces = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(at, slot)| Some((at, slot.piece_id(&backlog.content)?)))
+            .collect();
+        Self {
+            view: Rc::new(backlog.clone()),
+            slots: Rc::new(slots),
+            pieces: Rc::new(pieces),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct BacklogScroll {
+    shared: Option<Shared>,
     items: Items,
     page: DrawnPage,
     revealed: Option<(String, usize)>,
@@ -314,10 +369,18 @@ impl BacklogScroll {
                 ..Self::default()
             };
         }
-        if let Some(backlog) = backlog {
+        self.shared = backlog.map(Shared::of);
+        if let (Some(shared), Some(backlog)) = (&self.shared, backlog) {
             let content = &backlog.content;
-            let keys = slots(content).into_iter().map(|slot| slot.key(content));
+            let keys = shared.slots.iter().map(|slot| slot.key(content));
             self.items.sync(keys.collect(), ROW_HINT, cx);
+        }
+    }
+
+    fn shared(&self, backlog: &BacklogView) -> Shared {
+        match &self.shared {
+            Some(shared) => shared.clone(),
+            None => Shared::of(backlog),
         }
     }
 
@@ -432,7 +495,7 @@ pub fn render(
     let bar = backlog
         .bar
         .as_ref()
-        .map(|bar| board_bar::render(bar, &controls.bar, handle, cx));
+        .map(|bar| board_bar::render(bar, &controls.bar, "backlog", handle, cx));
     v_flex().flex_1().min_h_0().children(bar).child(
         v_flex()
             .relative()
@@ -463,7 +526,10 @@ fn content(
                 retry: retry(),
                 retry_name: strings::TRY_AGAIN,
             };
-            let area = div().id("backlog-failure").flex().flex_col().items_center();
+            let area = region("backlog-failure", copy::BACKLOG_FAILED, Role::Group)
+                .flex()
+                .flex_col()
+                .items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()
         }
         BacklogContent::Sections(_) => list(SECTIONS_ID, backlog, controls, handle),
@@ -471,14 +537,14 @@ fn content(
             Some(line) => quiet_line("backlog-empty", line, cx)
                 .p_2()
                 .into_any_element(),
-            None => list(ROWS_ID, backlog, controls, handle),
+            None => list(SECTIONS_ID, backlog, controls, handle),
         },
     }
 }
 
 struct Drawing {
     shown: Rc<BacklogView>,
-    slots: Vec<Slot>,
+    slots: Rc<Vec<Slot>>,
     fit: RowFit,
     head_fit: HeadFit,
     press: LabelPress,
@@ -521,8 +587,9 @@ impl Drawing {
                 let line = held.empty.as_deref()?;
                 Some(section_line(&format!("{}-empty", held.id), line, cx))
             }),
-            Slot::Cap(at) => section(content, at)
-                .map(|held| section_line(&format!("{}-cap", held.id), copy::SECTION_CAPPED, cx)),
+            Slot::End(at) => section(content, at)
+                .and_then(|held| held.end.as_ref())
+                .map(|end| section_end(end, handle, cx)),
             Slot::SectionNoMatch(at) => section(content, at).and_then(|held| {
                 let id = format!("{}-no-match", held.id);
                 let line = held.no_match.as_deref()?;
@@ -546,7 +613,7 @@ impl Drawing {
                 }),
                 _ => None,
             },
-            Slot::Capped => Some(list_line("backlog-cap", copy::KANBAN_BACKLOG_CAPPED, cx)),
+            Slot::Ended => kanban_end(content).map(|end| section_end(end, handle, cx)),
         }
     }
 
@@ -747,9 +814,13 @@ fn list(
     controls: &Controls,
     handle: &Rc<CoreHandle>,
 ) -> AnyElement {
-    let shown = Rc::new(backlog.clone());
-    let drawing = Drawing {
-        slots: slots(&backlog.content),
+    let Shared {
+        view: shown,
+        slots,
+        pieces,
+    } = controls.scroll.shared(backlog);
+    let drawing = Rc::new(Drawing {
+        slots,
         shown: Rc::clone(&shown),
         fit: RowFit::of(controls.list_width),
         head_fit: HeadFit::of(controls.list_width),
@@ -758,15 +829,33 @@ fn list(
         handle: Rc::clone(handle),
         menu_controls: controls.menu.clone(),
         moves: controls.scroll.moves.clone(),
-    };
+    });
     let holders = controls.scroll.items.holders();
     let body = controls.focus.clone();
+    let walked = Rc::clone(&drawing);
     let rows = gpui::list(controls.scroll.rows(), move |at, _, cx| {
         let _scope = a11y::enter("backlog");
         let holder = holders.get(at).and_then(Option::as_ref);
-        windowed::item(holder, &body, || drawing.item(at, cx))
+        windowed::item(holder, &body, || walked.item(at, cx))
     })
     .size_full();
+    let layer = list_end::layer_of(
+        "backlog",
+        pieces
+            .iter()
+            .map(|(at, id)| {
+                let (at, drawing) = (*at, Rc::clone(&drawing));
+                list_end::Piece {
+                    id: id.clone(),
+                    draw: Rc::new(move |cx| {
+                        drawing
+                            .slot(at, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    }),
+                }
+            })
+            .collect(),
+    );
     let reserved = backlog
         .selection
         .is_some()
@@ -783,7 +872,8 @@ fn list(
             let target = Target::Down(followed.clone());
             edge.follow(target, event.event.position, window, cx);
         })
-        .child(rows);
+        .child(rows)
+        .child(layer);
     let scrolled = controls.scroll.rows();
     drop_zone(area, shown, scrolled, &controls.scroll.moves, handle).into_any_element()
 }
@@ -823,11 +913,13 @@ fn head(
     let subtitle = spare("subtitle", section.subtitle.as_deref(), fit.extras);
     let goal = spare("goal", section.goal.as_deref(), fit.goal);
     let spacer = (subtitle.is_none() && goal.is_none()).then(|| div().flex_1());
-    let counts = section
-        .counts
-        .iter()
-        .filter(|_| fit.extras)
-        .map(|held| category(id, held, cx));
+    let counts = section.counts.iter().map(|held| {
+        if fit.extras {
+            category(id, held, cx).into_any_element()
+        } else {
+            hidden_category(id, held)
+        }
+    });
     let label = if marked {
         &section.marked_label
     } else {
@@ -866,18 +958,36 @@ fn head(
         .children(spacer)
         .children(counts)
         .child(
-            quiet("count", &section.count_text)
-                .flex_none()
-                .whitespace_nowrap(),
+            tally(
+                &format!("{id}-count"),
+                &section.count_text,
+                section.count_quiet,
+            )
+            .text_color(muted)
+            .flex_none()
+            .whitespace_nowrap(),
         )
 }
 
-fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
-    let slug = match held.category {
+fn category_slug(category: Category) -> &'static str {
+    match category {
         Category::ToDo | Category::Unknown => "todo",
         Category::InProgress => "progress",
         Category::Done => "done",
-    };
+    }
+}
+
+fn hidden_category(section: &str, held: &CategoryCount) -> AnyElement {
+    let id = format!("{section}-count-{}", category_slug(held.category));
+    region(&id, &held.count, Role::Label)
+        .w(px(1.))
+        .h(px(1.))
+        .flex_none()
+        .into_any_element()
+}
+
+fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
+    let slug = category_slug(held.category);
     h_flex()
         .flex_none()
         .gap_1()
@@ -892,6 +1002,14 @@ fn category(section: &str, held: &CategoryCount, cx: &App) -> impl IntoElement {
             Role::Label,
             &held.count,
         ))
+}
+
+fn section_end(end: &ListEndView, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
+    div()
+        .pl_8()
+        .py_1()
+        .child(list_end::render(end, handle, cx))
+        .into_any_element()
 }
 
 fn section_line(id: &str, text: &str, cx: &App) -> AnyElement {

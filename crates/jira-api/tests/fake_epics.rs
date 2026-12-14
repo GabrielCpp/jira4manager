@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used)]
 #![cfg(feature = "fake")]
 
+mod support;
+
+use support::site;
+
 use jira_api::local_jira::{FakeGroup, FakeJira};
 use jira_api::scenario;
 use jira_api::{IssueQuery, IssueRow, JiraApi, JiraError, PortScope, ROW_FIELDS, SearchPage};
@@ -10,14 +14,6 @@ const LARGE: [&str; 2] = [
     "large-epic=CASE:Intake form v3:1300:412:538",
 ];
 const INTAKE: &str = "Intake form v3";
-
-fn site(specs: &[&str]) -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    for spec in specs {
-        scenario::apply(&fake, spec).unwrap();
-    }
-    fake
-}
 
 fn type_ids(fake: &FakeJira) -> Vec<String> {
     vec![fake.with_world(|world| world.type_id_of("CASE", "Epic").unwrap())]

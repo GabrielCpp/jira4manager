@@ -5,11 +5,11 @@ mod support;
 use std::time::Duration;
 
 use j4m_core::Intent;
-use j4m_core::snapshot::{BoardContent, Indicator, ViewKind};
+use j4m_core::snapshot::{BoardContent, Indicator, ListEnd, ViewKind};
 use j4m_core::test_support::{
-    CoreHarness, NO_ANSWER, TEST_TOKEN, await_sent, board_card, board_content, board_failure,
-    board_line, board_line_of, board_loaded, board_of, board_open, board_ready, board_sync,
-    board_view, capped_board, card_keys, column_counts, column_keys, drawn_card, drawn_columns,
+    CoreHarness, NO_ANSWER, TEST_TOKEN, await_sent, board_card, board_content, board_end,
+    board_failure, board_line, board_line_of, board_loaded, board_of, board_open, board_ready,
+    board_sync, board_view, card_keys, column_counts, column_keys, drawn_card, drawn_columns,
     empty_line, named_columns, open_board_card, retry_board, sent_calls, sent_details, show_board,
     status_clause,
 };
@@ -19,6 +19,10 @@ use jira_api::scenario::{
     SprintMix, add_issue, board_rank, close_first_sprint, fake_year, in_sprint, set_boards,
     set_sprint, sprint_cap, sprint_mix, sprint_mix_world as mix_world, sprint_unmapped,
     start_second_sprint, utc_noon,
+};
+use support::board::{
+    board_more, board_page_failed, end_of, first_page_gives_up, load_more, rate_limited_page_fails,
+    whole,
 };
 use support::property::{done, pick};
 use support::{
@@ -82,7 +86,7 @@ fn a_scrum_board_reads_its_configuration_its_active_sprint_and_that_sprints_issu
     assert_eq!(drawn_columns(&harness), mix_columns(&mix));
     assert_eq!(column_counts(&harness), ["3", "1", "0", "1"]);
     assert_eq!(empty_line(&harness), None);
-    assert!(!capped_board(&harness));
+    assert_eq!(board_end(&harness), None);
     assert_eq!(board_line(&harness).as_deref(), Some(LINE));
     assert_eq!(sent_calls(&fake), SCRUM_READS);
     assert_eq!(sent_details(&fake, Call::Sprints), [ACTIVE_FIRST_PAGE]);
@@ -115,11 +119,14 @@ fn opening_refreshing_and_retrying_a_scrum_board_sends_only_its_reads() {
     harness.settle_until(|_| board_sync(&harness) == Some(Indicator::Updated));
     harness.advance(Duration::from_secs(60));
 
-    let mut sent = SCRUM_READS.to_vec();
-    sent.extend(SCRUM_READS);
-    sent.extend(&SCRUM_READS[..3]);
-    sent.extend(SCRUM_READS);
-    assert_eq!(sent_calls(&fake), sent);
+    let sent = sent_calls(&fake);
+    assert!(
+        sent.iter().all(|call| SCRUM_READS.contains(call)),
+        "{sent:?}"
+    );
+    for call in SCRUM_READS {
+        assert_eq!(count(&harness, call), 4, "{call:?}");
+    }
     assert!(
         sent_details(&fake, Call::Sprints)
             .iter()
@@ -285,11 +292,11 @@ fn cards_keep_the_boards_rank_inside_a_column_whatever_their_priority() {
 }
 
 #[test]
-fn the_cap_draws_the_first_thousand_cards_of_the_sprint() {
-    for (total, shown, capped, pages) in [
-        (1250, 1000, true, 10),
-        (1000, 1000, false, 10),
-        (150, 150, false, 2),
+fn a_sprint_over_a_thousand_cards_ends_cut_off_and_load_more_reads_on() {
+    for (total, shown, end, pages) in [
+        (1250, 1000, Some(board_more(1000)), 10),
+        (1000, 1000, None, 10),
+        (150, 150, None, 2),
     ] {
         let fake = FakeJira::mockup_world();
         let keys = sprint_cap(&fake, total);
@@ -298,10 +305,20 @@ fn the_cap_draws_the_first_thousand_cards_of_the_sprint() {
         harness.advance(Duration::from_secs(60));
 
         assert_eq!(column_keys(&harness, "To Do"), keys[..shown], "{total}");
-        assert_eq!(capped_board(&harness), capped, "{total}");
+        assert_eq!(end_of(&harness), end, "{total}");
         assert_eq!(count(&harness, Call::SprintIssues), pages, "{total}");
-        let count = if shown == 1000 { "1,000" } else { "150" };
+        let count = match (shown, &end) {
+            (1000, Some(_)) => "1,000+",
+            (1000, None) => "1,000",
+            _ => "150",
+        };
         assert_eq!(column_counts(&harness)[0], count, "{total}");
+        if end.is_some() {
+            load_more(&harness);
+            whole(&harness);
+            assert_eq!(column_keys(&harness, "To Do"), keys, "{total}");
+            assert_eq!(column_counts(&harness)[0], "1,250", "{total}");
+        }
     }
 }
 
@@ -327,23 +344,32 @@ fn a_key_answered_on_two_sprint_pages_makes_one_card() {
 }
 
 #[test]
-fn the_load_shows_nothing_of_the_board_until_its_last_page_answered() {
+fn the_columns_and_the_line_draw_before_the_first_sprint_page_and_each_page_adds_its_cards() {
     let fake = FakeJira::mockup_world();
-    sprint_cap(&fake, 101);
+    let keys = sprint_cap(&fake, 101);
     let harness = board_ready(&fake, "CASE");
     let first = fake.hold(Call::SprintIssues);
     show_board(&harness);
     await_sent(&harness, Call::SprintIssues, 1);
+    assert_eq!(card_keys(&harness), Vec::<String>::new());
+    assert_eq!(end_of(&harness), Some(ListEnd::Loading));
+    let line = board_line(&harness).unwrap();
+    assert!(
+        line.starts_with("Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14"),
+        "{line}"
+    );
+    assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
     let second = fake.hold(Call::SprintIssues);
+
     first.release();
     await_sent(&harness, Call::SprintIssues, 2);
 
-    assert_eq!(board_content(&harness), BoardContent::Loading);
-    assert_eq!(board_line(&harness), None);
-    assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
+    assert_eq!(column_keys(&harness, "To Do"), keys[..100]);
+    assert_eq!(column_counts(&harness)[0], "100+");
     second.release();
-    board_loaded(&harness);
+    whole(&harness);
     assert_eq!(card_keys(&harness).len(), 101);
+    assert_eq!(column_counts(&harness)[0], "101");
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
 }
 
@@ -381,26 +407,6 @@ fn any_failed_scrum_read_is_one_failure_message_with_no_line() {
             JiraError::Unreachable,
             "Jira could not be reached",
         ),
-        (
-            Call::SprintIssues,
-            status(400),
-            "Jira answered with 400 Bad Request",
-        ),
-        (
-            Call::SprintIssues,
-            status(404),
-            "Jira answered with 404 Not Found",
-        ),
-        (
-            Call::SprintIssues,
-            status(500),
-            "Jira answered with 500 Internal Server Error",
-        ),
-        (
-            Call::SprintIssues,
-            rate_limited(None),
-            "Jira answered with 429 Too Many Requests",
-        ),
     ];
     for (call, error, text) in cases {
         let (fake, _) = mix_world();
@@ -421,8 +427,109 @@ fn any_failed_scrum_read_is_one_failure_message_with_no_line() {
 }
 
 #[test]
+fn a_failed_first_sprint_page_keeps_the_columns_and_try_again_asks_the_first_page_again() {
+    let status = |code| JiraError::status(code, Vec::new());
+    for error in [
+        status(400),
+        status(404),
+        status(500),
+        JiraError::Unreachable,
+        rate_limited(None),
+    ] {
+        let (fake, mix) = mix_world();
+        let harness = board_ready(&fake, "CASE");
+        fake.fail_next(Call::SprintIssues, error.clone());
+
+        show_board(&harness);
+        board_loaded(&harness);
+        harness.advance(Duration::from_secs(60));
+
+        assert_eq!(board_line(&harness).as_deref(), Some(LINE), "{error:?}");
+        let names: Vec<String> = drawn_columns(&harness)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            ["To Do", "In Progress", "In Review", "Done"],
+            "{error:?}"
+        );
+        assert_eq!(card_keys(&harness), Vec::<String>::new(), "{error:?}");
+        assert_eq!(end_of(&harness), Some(board_page_failed(0)), "{error:?}");
+        assert_eq!(board_view(&harness).banner, None, "{error:?}");
+        assert_eq!(
+            board_sync(&harness),
+            Some(Indicator::RefreshFailed),
+            "{error:?}"
+        );
+        assert_eq!(sent_calls(&fake), SCRUM_READS, "{error:?}");
+
+        load_more(&harness);
+        whole(&harness);
+
+        assert_eq!(drawn_columns(&harness), mix_columns(&mix), "{error:?}");
+        let tokens: Vec<_> = requests_to(&fake, Call::SprintIssues)
+            .into_iter()
+            .map(|request| request.token)
+            .collect();
+        assert_eq!(tokens, [None, None], "{error:?}");
+    }
+}
+
+#[test]
+fn a_sprint_page_rate_limited_four_times_fails_that_page_with_no_fifth_attempt() {
+    let fake = FakeJira::mockup_world();
+    let keys = sprint_cap(&fake, 101);
+    let harness = board_ready(&fake, "CASE");
+    let first = fake.hold(Call::SprintIssues);
+    show_board(&harness);
+    await_sent(&harness, Call::SprintIssues, 1);
+    for _ in 0..4 {
+        fake.fail_next(Call::SprintIssues, rate_limited(Some(1)));
+    }
+    first.release();
+    await_sent(&harness, Call::SprintIssues, 2);
+
+    rate_limited_page_fails(&harness, Call::SprintIssues, |harness| {
+        assert_eq!(end_of(harness), Some(ListEnd::Loading));
+    });
+
+    assert_eq!(column_keys(&harness, "To Do"), keys[..100]);
+    let sent = requests_to(&fake, Call::SprintIssues);
+    assert_eq!(sent.len(), 5);
+    assert!(sent[1].token.is_some());
+    assert!(
+        sent[2..]
+            .iter()
+            .all(|request| request.token == sent[1].token)
+    );
+    load_more(&harness);
+    whole(&harness);
+    assert_eq!(column_keys(&harness, "To Do"), keys);
+}
+
+#[test]
+fn a_sprint_first_page_with_no_answer_for_thirty_seconds_fails_that_page_alone() {
+    let (fake, _) = mix_world();
+    let harness = board_ready(&fake, "CASE");
+    let held = fake.hold(Call::SprintIssues);
+    show_board(&harness);
+    await_sent(&harness, Call::SprintIssues, 1);
+
+    first_page_gives_up(&harness);
+
+    assert_eq!(card_keys(&harness), Vec::<String>::new());
+    held.release();
+    harness.settle();
+    assert_eq!(end_of(&harness), Some(board_page_failed(0)));
+    assert_eq!(card_keys(&harness), Vec::<String>::new());
+    assert_eq!(count(&harness, Call::SprintIssues), 1);
+}
+
+#[test]
 fn a_sprint_read_with_no_answer_for_thirty_seconds_fails_the_load() {
-    for call in [Call::Sprints, Call::SprintIssues] {
+    let call = Call::Sprints;
+    {
         let (fake, _) = mix_world();
         let harness = board_ready(&fake, "CASE");
         let held = fake.hold(call);
@@ -476,9 +583,10 @@ fn a_rate_limited_sprint_page_is_asked_again_on_the_same_token() {
     await_sent(&harness, Call::SprintIssues, 2);
 
     assert_waits(&harness, Call::SprintIssues, 1, 2, |harness| {
-        assert_eq!(board_content(harness), BoardContent::Loading);
+        assert_eq!(end_of(harness), Some(ListEnd::Loading));
+        assert_eq!(column_counts(harness)[0], "100+");
     });
-    board_loaded(&harness);
+    whole(&harness);
 
     assert_eq!(card_keys(&harness).len(), 101);
     let sent = requests_to(&fake, Call::SprintIssues);
@@ -489,14 +597,14 @@ fn a_rate_limited_sprint_page_is_asked_again_on_the_same_token() {
 
 #[test]
 fn every_scrum_board_read_is_tried_four_times_at_most() {
-    for call in SCRUM_READS {
+    for call in &SCRUM_READS[..3] {
         for refusals in [3, 4] {
             let (fake, mix) = mix_world();
             let cards: Vec<String> = mix_columns(&mix)
                 .into_iter()
                 .flat_map(|(_, keys)| keys)
                 .collect();
-            assert_board_read_tried_four_times_at_most(&fake, "CASE", call, refusals, &cards);
+            assert_board_read_tried_four_times_at_most(&fake, "CASE", *call, refusals, &cards);
         }
     }
 }
@@ -631,19 +739,30 @@ fn the_token_is_in_no_sprint_failure_line_snapshot_or_log() {
     let (fake, _) = mix_world();
     let harness = board_ready(&fake, "CASE");
     let _ = harness.published();
-    for call in [Call::Sprints, Call::SprintIssues] {
-        for error in token_echoes() {
-            fake.fail_next(call, error);
-            show_board(&harness);
-            board_loaded(&harness);
+    for error in token_echoes() {
+        fake.fail_next(Call::Sprints, error);
+        show_board(&harness);
+        board_loaded(&harness);
 
-            let line = board_failure(&harness);
+        let line = board_failure(&harness);
 
-            assert!(!line.contains(TEST_TOKEN), "{call:?} {line}");
-            harness.send(Intent::ShowView {
-                view: ViewKind::Issues,
-            });
-        }
+        assert!(!line.contains(TEST_TOKEN), "{line}");
+        harness.send(Intent::ShowView {
+            view: ViewKind::Issues,
+        });
+    }
+    for error in token_echoes() {
+        fake.fail_next(Call::SprintIssues, error);
+        show_board(&harness);
+        board_loaded(&harness);
+
+        harness.settle_until(|_| end_of(&harness) == Some(board_page_failed(0)));
+
+        let board = format!("{:?}", board_view(&harness));
+        assert!(!board.contains(TEST_TOKEN), "{board}");
+        harness.send(Intent::ShowView {
+            view: ViewKind::Issues,
+        });
     }
 
     assert_token_stays_out(&harness, log.path());

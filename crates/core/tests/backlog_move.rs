@@ -7,7 +7,8 @@ use std::time::Duration;
 use j4m_core::Intent;
 use j4m_core::copy;
 use j4m_core::snapshot::{
-    BoardIntent, BoardTab, Indicator, MoveControl, PropertyControl, SectionKey, Snapshot, ViewKind,
+    BoardIntent, BoardTab, Indicator, MoveControl, PropertyControl, SectionKey, SectionView,
+    Snapshot, ViewKind,
 };
 use j4m_core::test_support::{
     CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_of, backlog_open,
@@ -16,10 +17,10 @@ use j4m_core::test_support::{
     sent_calls, sent_details, show_backlog, show_board, show_tab, tab_label,
 };
 use jira_api::JiraError;
-use jira_api::local_jira::{BoardDef, Call, FakeJira, Held};
+use jira_api::local_jira::{BoardDef, Call, FakeJira, FakeSection, Held};
 use jira_api::scenario::{
-    BacklogMix, BacklogShape, add_issue, backlog_shape, cap_issues, date_sprint, done_future,
-    empty_backlog, fake_year, in_sprint, section_cap, set_boards, set_status, utc_noon,
+    BacklogMix, BacklogShape, add_issue, apply, backlog_shape, date_sprint, done_future,
+    empty_backlog, fake_year, in_sprint, set_boards, set_status, utc_noon,
 };
 use serde_json::{Value, json};
 use support::backlog::{
@@ -29,8 +30,9 @@ use support::backlog::{
 use support::property::{choose, done, list, list_labels, named, open_field, pick, saving};
 use support::{
     IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
-    count, message_text, open_row, pane_view, pick_status, rate_limited, refresh_done, select,
-    select_project, settle_refresh, signed_out_quietly, type_id,
+    count, message_text, open_row, pane_view, pick_status, rate_limited, refresh_done,
+    refresh_over_a_held_backlog_page, requests_to, select, select_project, settle_refresh,
+    signed_out_quietly, type_id,
 };
 
 const SPRINT: &str = "Sprint";
@@ -66,6 +68,22 @@ fn past_cap(harness: &CoreHarness) -> Sections {
         .filter(|section| !section.past_cap.is_empty())
         .map(|section| (section.name, section.past_cap))
         .collect()
+}
+
+fn calm(mut sections: Vec<SectionView>) -> Vec<SectionView> {
+    for section in &mut sections {
+        section.count_quiet = false;
+    }
+    sections
+}
+
+fn await_read_of(harness: &CoreHarness, fake: &FakeJira, call: Call, target: &str) {
+    harness.settle_until(|_| {
+        requests_to(fake, call)
+            .iter()
+            .any(|request| request.target == target)
+    });
+    harness.settle();
 }
 
 fn highlighted(harness: &CoreHarness) -> Vec<String> {
@@ -469,6 +487,7 @@ fn a_reread_that_fails_leaves_the_confirmed_move_as_it_was() {
     move_to(&harness, key, TO_15);
     answered(&harness, key);
     let before = backlog_sections(&harness);
+    assert!(drawn_section(&harness, "Sprint 15").count_quiet);
     let toast = Some(format!("{key} moved to Sprint 15"));
     assert_eq!(message_text(&harness), toast);
 
@@ -476,7 +495,7 @@ fn a_reread_that_fails_leaves_the_confirmed_move_as_it_was() {
     harness.settle();
 
     assert_eq!(count(&harness, Call::SprintIssues), 1);
-    assert_eq!(backlog_sections(&harness), before);
+    assert_eq!(backlog_sections(&harness), calm(before));
     assert_eq!(drawn_section(&harness, "Sprint 15").rows[2].key, *key);
     assert_eq!(message_text(&harness), toast);
     assert_eq!(backlog_view(&harness).banner, None);
@@ -812,18 +831,28 @@ fn a_refresh_asked_before_the_answer_never_undoes_the_move() {
     moving.release();
     answered(&harness, key);
     held.release();
+    harness.settle();
+
+    let last = |harness: &CoreHarness| {
+        drawn_section(harness, "Sprint 15")
+            .rows
+            .last()
+            .map(|row| row.key.clone())
+    };
+    assert_eq!(last(&harness), Some(key.clone()));
+    assert_eq!(drawn_section(&harness, "Backlog").rows, []);
+    reread.release();
     settle_refresh(&harness);
 
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
     assert_eq!(
-        drawn_section(&harness, "Sprint 15")
-            .rows
-            .last()
-            .map(|row| row.key.as_str()),
-        Some(key.as_str())
+        drawn(&harness)[1],
+        (
+            "Sprint 15".to_owned(),
+            vec![mix.keys[5].clone(), key.clone(), mix.working.clone()]
+        )
     );
     assert_eq!(drawn_section(&harness, "Backlog").rows, []);
-    reread.release();
 }
 
 #[test]
@@ -857,7 +886,7 @@ fn a_move_writes_its_own_board_alone() {
     let held = fake.hold(Call::BoardBacklog);
     choose_board_named_without_waiting(&harness, "Other board");
 
-    assert_eq!(backlog_sections(&harness), other);
+    assert_eq!(calm(backlog_sections(&harness)), other);
     held.release();
     backlog_loaded(&harness);
     let boards = fake.hold(Call::Boards);
@@ -865,7 +894,7 @@ fn a_move_writes_its_own_board_alone() {
     harness.settle();
     assert_eq!(board_content(&harness), elsewhere_board);
     show_backlog(&harness);
-    assert_eq!(backlog_sections(&harness), elsewhere);
+    assert_eq!(calm(backlog_sections(&harness)), elsewhere);
     boards.release();
 }
 
@@ -1021,19 +1050,22 @@ fn a_collapsed_destination_stops_naming_the_moved_row_as_saving_once_confirmed()
 
 fn ranked_past_the_cap() -> (FakeJira, String, CoreHarness) {
     let (fake, _) = mix_world();
-    let _ = cap_issues(&fake, 1_001, Some(16));
-    let _ = section_cap(&fake, 1_001, Some(15));
+    apply(&fake, "large-section=CASE:Sprint 16:2300").unwrap();
     let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
     in_sprint(&fake, &key, 14);
     let harness = backlog_open(&fake, "CASE");
     (fake, key, harness)
 }
 
+fn named_past_the_cap(key: &str) -> Sections {
+    vec![("Sprint 16".to_owned(), vec![key.to_owned()])]
+}
+
 #[test]
-fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() {
+fn an_open_section_names_a_row_placed_past_what_it_read_until_the_row_moves_again() {
     let (fake, key, harness) = ranked_past_the_cap();
     open_row(&harness, &key);
-    let reread = fake.hold(Call::SprintIssues);
+    let reread = fake.hold_section_page(FakeSection::Sprint(16), 1);
     move_to(&harness, &key, TO_16);
     harness.settle();
     assert!(!row(&harness, &key).saving);
@@ -1042,8 +1074,7 @@ fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() 
     reread.release();
     harness.settle();
 
-    let named = [("Sprint 16".to_owned(), vec![key.clone()])];
-    assert_eq!(past_cap(&harness), named);
+    assert_eq!(past_cap(&harness), named_past_the_cap(&key));
     let held = fake.hold_on(Call::MoveToSprint, &key);
     open_field(&harness, SPRINT);
     harness.settle();
@@ -1060,17 +1091,18 @@ fn a_capped_section_names_a_row_placed_past_its_cap_until_the_row_moves_again() 
 }
 
 #[test]
-fn a_capped_section_stops_naming_a_placed_row_a_later_load_lists_elsewhere() {
+fn an_open_section_stops_naming_a_placed_row_a_later_load_lists_elsewhere() {
     let (fake, key, harness) = ranked_past_the_cap();
     move_to(&harness, &key, TO_16);
     answered(&harness, &key);
-    assert_eq!(
-        past_cap(&harness),
-        [("Sprint 16".to_owned(), vec![key.clone()])]
-    );
+    harness.settle_until(|_| past_cap(&harness) == named_past_the_cap(&key));
+    harness.settle();
     in_sprint(&fake, &key, 14);
+    let stale = fake.hold_section_page(FakeSection::Sprint(16), 1);
 
     harness.send(Intent::Refresh);
+    harness.settle();
+    stale.release();
     harness.settle();
 
     assert!(
@@ -1083,14 +1115,18 @@ fn a_capped_section_stops_naming_a_placed_row_a_later_load_lists_elsewhere() {
 }
 
 #[test]
-fn a_section_under_its_cap_names_no_placed_row_it_no_longer_holds() {
+fn a_whole_section_names_no_placed_row_it_no_longer_holds() {
     let (fake, mix, harness) = opened();
     let key = &mix.keys[6];
     move_to(&harness, key, TO_15);
     answered(&harness, key);
+    harness.settle();
     in_sprint(&fake, key, 14);
+    let stale = fake.hold_section_page(FakeSection::Sprint(15), 1);
 
     harness.send(Intent::Refresh);
+    harness.settle();
+    stale.release();
     harness.settle();
 
     assert!(
@@ -1164,12 +1200,16 @@ fn a_backlog_load_asked_before_a_move_lands_the_row_with_a_later_save() {
     harness.settle();
 
     load.release();
+    harness.settle();
+
+    assert_eq!(row(&harness, key).status, "In Progress");
+    assert_eq!(tally(&harness, "Sprint 15"), text("1 2 0", "3 issues"));
+    reread.release();
     settle_refresh(&harness);
 
     assert_eq!(board_sync(&harness), Some(Indicator::Updated));
     assert_eq!(row(&harness, key).status, "In Progress");
     assert_eq!(tally(&harness, "Sprint 15"), text("1 2 0", "3 issues"));
-    reread.release();
 }
 
 #[test]
@@ -1267,7 +1307,7 @@ fn the_menu_closes_when_a_refresh_moves_its_row_to_another_section() {
     in_sprint(&fake, key, 15);
     fake.clear_requests();
 
-    refresh_done(&harness);
+    refresh_over_a_held_backlog_page(&fake, &harness);
 
     assert_eq!(row(&harness, key).move_to, MoveControl::Ready);
     assert_eq!(menu(&harness), None);
@@ -1280,6 +1320,7 @@ fn the_menu_closes_when_another_moves_reread_moves_its_row() {
     let (fake, mix, harness) = opened();
     let key = &mix.keys[5];
     let reread = fake.hold_on(Call::SprintIssues, "15");
+    let backlog = fake.hold(Call::BoardBacklog);
     move_to(&harness, &mix.keys[6], TO_15);
     answered(&harness, &mix.keys[6]);
     open_menu(&harness, key);
@@ -1287,6 +1328,7 @@ fn the_menu_closes_when_another_moves_reread_moves_its_row() {
     fake.with_world(|world| drop(world.move_to_backlog(&json!({ "issues": [key] }))));
 
     reread.release();
+    backlog.release();
     harness.settle();
 
     assert!(
@@ -1397,7 +1439,7 @@ fn a_full_load_landing_after_a_newer_reread_keeps_the_reread_lists() {
     let key = &mix.keys[6];
     let load = fake.hold_on(Call::SprintIssues, "14");
     harness.send(Intent::Refresh);
-    await_sent(&harness, Call::SprintIssues, 1);
+    await_read_of(&harness, &fake, Call::SprintIssues, "14");
     move_to(&harness, key, TO_15);
     answered(&harness, key);
     let reread = sections([

@@ -9,10 +9,10 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
-    AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
+    AssignableIn, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
     JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, Person, PortScope,
-    Priority, ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
+    Priority, ROW_FIELDS, Scope, SearchPage, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -30,22 +30,21 @@ use crate::copy::NO_ANSWER_TIME;
 use crate::credential_store::{CredentialStore, KeychainError};
 use crate::jql::ListQuery;
 use crate::ports::JiraConnector;
-use crate::snapshot::{CoreEvent, Intent, ListId, SectionKey, Snapshot};
+use crate::snapshot::{CoreEvent, Intent, ListId, Snapshot};
 use crate::state::attach::Gather;
-use crate::state::backlog::{
-    BacklogLists, BacklogResult, KanbanRows, Section, SectionRows, SprintHead, section_heads,
-};
+use crate::state::backlog::{BacklogAnswer, HeadLists, section_heads};
 use crate::state::board::{
-    BoardCards, BoardKind, BoardLine, BoardListing, BoardRead, BoardResult, ProjectReads,
+    BoardAnswer, BoardHead, BoardKind, BoardLine, BoardListing, BoardRead, ProjectReads,
     ShownSprint, backlog_column, chosen, visible_columns,
 };
+use crate::state::board_query::BoardQuery;
 use crate::state::comment::{CommentGather, CommentList};
 use crate::state::detail_pane::PARENT_ID;
 use crate::state::filter::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
 use crate::state::groups::StatusBook;
-use crate::state::issue_list::{Appended, IssueList, PageSink};
+use crate::state::issue_list::{Appended, IssueList};
 use crate::state::issue_values::{self, OfferedValue};
 use crate::state::paged_list::PageAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
@@ -680,15 +679,15 @@ impl Executor {
                 let result = self.send_move(&keys, to).await;
                 self.send(Msg::IssuesMoved { epoch, run, result });
             }
-            Cmd::RereadSections {
+            Cmd::ReadBoardFilter {
                 epoch,
                 project,
                 board,
                 generation,
-                lists,
+                filter_id,
             } => {
-                let result = self.reread_sections(&project, board, &lists).await;
-                self.send(Msg::SectionsReread {
+                let result = self.read_board_filter(&filter_id).await;
+                self.send(Msg::BoardFilterRead {
                     epoch,
                     project,
                     board,
@@ -1021,6 +1020,7 @@ impl Executor {
                 (Some(board), result)
             }
         };
+        let result = self.with_project_reads(asked, result).await;
         self.send(Msg::BoardLoaded {
             epoch: asked.epoch,
             project: asked.project.clone(),
@@ -1030,11 +1030,27 @@ impl Executor {
         });
     }
 
+    async fn with_project_reads<T>(
+        &self,
+        asked: &BoardAsk,
+        read: Result<(T, bool), JiraError>,
+    ) -> Result<T, JiraError> {
+        let (answer, wanted_statuses) = read?;
+        let api = self.api()?;
+        let reads = self.project_reads(&api, asked, wanted_statuses).await?;
+        self.send(Msg::BoardProjectRead {
+            epoch: asked.epoch,
+            project: asked.project.clone(),
+            reads,
+        });
+        Ok(answer)
+    }
+
     async fn full_board_load(
         &self,
         asked: &BoardAsk,
         choice: Option<u64>,
-    ) -> (Option<u64>, Result<BoardResult, JiraError>) {
+    ) -> (Option<u64>, Result<(BoardAnswer, bool), JiraError>) {
         let (boards, line) = match self.listed_choice(&asked.project, choice).await {
             Ok(listed) => listed,
             Err(error) => return (None, Err(error)),
@@ -1047,7 +1063,7 @@ impl Executor {
             chosen: line.clone(),
         });
         let Some(line) = line else {
-            return (None, Ok(BoardResult::NoBoard));
+            return (None, Ok((BoardAnswer::NoBoard, false)));
         };
         let board = line.id;
         let result = self.read_board(asked, line).await;
@@ -1124,13 +1140,16 @@ impl Executor {
         };
         let board = line.id;
         let result = if line.kind == BoardKind::Scrum {
-            self.read_backlog(asked, line).await
+            self.read_backlog(asked, line).await.map(Some)
         } else {
-            let Some(result) = self.read_kanban_backlog(asked, line).await.transpose() else {
-                return;
-            };
-            result
+            self.read_kanban_backlog(asked, line).await
         };
+        let result = match result {
+            Ok(Some(read)) => Ok(read),
+            Ok(None) => return,
+            Err(error) => Err(error),
+        };
+        let result = self.with_project_reads(asked, result).await;
         self.send(Msg::BacklogLoaded {
             epoch: asked.epoch,
             project: asked.project.clone(),
@@ -1144,7 +1163,7 @@ impl Executor {
         &self,
         asked: &BoardAsk,
         line: BoardLine,
-    ) -> Result<BacklogResult, JiraError> {
+    ) -> Result<(BacklogAnswer, bool), JiraError> {
         let api = &self.api()?;
         let heads = section_heads(&self.all_sprints(api, line.id).await?);
         let active = heads
@@ -1158,154 +1177,40 @@ impl Executor {
             board: line.id,
             sprint: active.clone(),
         });
-        let board = line.id;
-        let reads = self.project_reads(api, asked, false);
-        let listed = self.read_sections(api, &asked.project, board, heads);
-        let (reads, sections) = futures::join!(reads, listed);
-        Ok(BacklogResult {
-            reads: reads?,
+        let answer = BacklogAnswer {
             line,
             active,
-            lists: BacklogLists::Sections(sections?),
-        })
-    }
-
-    async fn read_sections(
-        &self,
-        api: &Arc<dyn JiraApi>,
-        project: &str,
-        board: u64,
-        heads: Vec<SprintHead>,
-    ) -> Result<Vec<Section>, JiraError> {
-        let lists = heads
-            .into_iter()
-            .map(|head| (SectionKey::Sprint(head.id), Some(head)))
-            .chain([(SectionKey::Backlog, None)]);
-        let mut taken = HashSet::new();
-        let mut sections = Vec::new();
-        for (key, head) in lists {
-            let section = self
-                .read_section(api, project, board, key, head, &taken)
-                .await?;
-            taken.extend(section.list.rows().iter().map(|row| row.key.clone()));
-            sections.push(section);
-        }
-        Ok(sections)
-    }
-
-    async fn read_section(
-        &self,
-        api: &Arc<dyn JiraApi>,
-        project: &str,
-        board: u64,
-        key: SectionKey,
-        head: Option<SprintHead>,
-        taken: &HashSet<String>,
-    ) -> Result<Section, JiraError> {
-        let list = match key {
-            SectionKey::Sprint(id) => SectionList::Sprint(id),
-            SectionKey::Backlog => SectionList::Backlog(board),
+            lists: HeadLists::Sections(heads),
         };
-        let query = &SectionQuery {
-            list,
-            project_key: project.to_owned(),
-        };
-        let read = |token: Option<String>| async move {
-            let page = api.section_page(query, token.as_deref()).await?;
-            Ok(token_page(page))
-        };
-        let mut rows = SectionRows::new(key == SectionKey::Backlog, taken);
-        self.gather_from(&mut rows, Backoff::AsAsked, None, read)
-            .await?;
-        Ok(rows.into_section(key, head))
-    }
-
-    async fn reread_sections(
-        &self,
-        project: &str,
-        board: u64,
-        lists: &[SectionKey],
-    ) -> Result<Vec<Section>, JiraError> {
-        let api = &self.api()?;
-        let taken = HashSet::new();
-        let mut sections = Vec::new();
-        for &key in lists {
-            sections.push(
-                self.read_section(api, project, board, key, None, &taken)
-                    .await?,
-            );
-        }
-        Ok(sections)
+        Ok((answer, false))
     }
 
     async fn read_kanban_backlog(
         &self,
         asked: &BoardAsk,
         line: BoardLine,
-    ) -> Result<Option<BacklogResult>, JiraError> {
+    ) -> Result<Option<(BacklogAnswer, bool)>, JiraError> {
         let api = &self.api()?;
         let configuration = self.configuration(api, asked, &line).await?;
         let Some(column) = backlog_column(&configuration.columns) else {
             return Ok(None);
         };
-        let query = &SectionQuery {
-            list: SectionList::Kanban(line.id),
-            project_key: asked.project.clone(),
-        };
         let wanted = !asked.statuses_held && !column.status_ids.is_empty();
-        let reads = self.project_reads(api, asked, wanted);
-        let mut rows = KanbanRows::new(column.status_ids.clone(), line.kind);
-        let filter = configuration.filter_id.as_deref();
-        let listed = self.gather_kanban(api, query, filter, &column.status_ids, &mut rows);
-        let (reads, listed) = futures::join!(reads, listed);
-        let reads = reads?;
-        listed?;
-        Ok(Some(BacklogResult {
+        let answer = BacklogAnswer {
             line,
             active: None,
-            lists: BacklogLists::Kanban(rows.into()),
-            reads,
-        }))
+            lists: HeadLists::Kanban {
+                status_ids: column.status_ids,
+                filter_id: configuration.filter_id,
+            },
+        };
+        Ok(Some((answer, wanted)))
     }
 
-    async fn gather_kanban(
-        &self,
-        api: &Arc<dyn JiraApi>,
-        query: &SectionQuery,
-        filter: Option<&str>,
-        status_ids: &[String],
-        rows: &mut KanbanRows,
-    ) -> Result<(), JiraError> {
-        if status_ids.is_empty() {
-            return Ok(());
-        }
-        let list = |token: Option<String>| async move {
-            let page = api.section_page(query, token.as_deref()).await?;
-            Ok(token_page(page))
-        };
-        match self.with_wait(Backoff::Growing, || list(None)).await {
-            Ok((first, next)) => {
-                if let Appended::Next(token) = rows.take(first, next) {
-                    self.gather_from(rows, Backoff::Growing, Some(token), list)
-                        .await?;
-                }
-            }
-            Err(error) if error.status_code() == Some(400) => {
-                let filter = filter.ok_or_else(|| {
-                    JiraError::Decode("the board configuration names no filter".to_owned())
-                })?;
-                let read = || api.filter_jql(filter);
-                let jql = self.with_wait(Backoff::Growing, read).await?;
-                let search = &BacklogSearch::new(&jql, status_ids);
-                let read = |token: Option<String>| async move {
-                    let page = api.backlog_search_page(search, token.as_deref()).await?;
-                    Ok(token_page(page))
-                };
-                self.gather_from(rows, Backoff::Growing, None, read).await?;
-            }
-            Err(error) => return Err(error),
-        }
-        Ok(())
+    async fn read_board_filter(&self, filter_id: &str) -> Result<String, JiraError> {
+        let api = self.api()?;
+        self.with_wait(Backoff::Growing, || api.filter_jql(filter_id))
+            .await
     }
 
     async fn configuration(
@@ -1345,7 +1250,7 @@ impl Executor {
         &self,
         asked: &BoardAsk,
         line: BoardLine,
-    ) -> Result<BoardResult, JiraError> {
+    ) -> Result<(BoardAnswer, bool), JiraError> {
         let api = &self.api()?;
         let configuration = self.configuration(api, asked, &line).await?;
         let probed = match line.kind {
@@ -1367,7 +1272,7 @@ impl Executor {
                 sprint: sprint.clone(),
             });
             let Some(sprint) = sprint else {
-                return Ok(BoardResult::NoSprint(line));
+                return Ok((BoardAnswer::NoSprint(line), false));
             };
             let list = CardList::Sprint {
                 sprint_id: sprint.id,
@@ -1381,40 +1286,21 @@ impl Executor {
             };
             (visible_columns(&configuration.columns), list, None)
         };
-        let query = BoardIssueQuery {
-            list,
-            status_ids: columns
-                .iter()
-                .flat_map(|column| column.status_ids.iter().cloned())
-                .collect(),
-        };
-        let wanted = sprint.is_none() && !asked.statuses_held && !query.status_ids.is_empty();
-        let reads = self.project_reads(api, asked, wanted);
-        let listed = async {
-            if query.status_ids.is_empty() {
-                return Ok(Gathered {
-                    list: IssueList::default(),
-                    capped: false,
-                });
-            }
-            let query = &query;
-            let read = |token: Option<String>| async move {
-                let page = api.board_issues_page(query, token.as_deref()).await?;
-                Ok(token_page(page))
-            };
-            self.gather(0, Backoff::AsAsked, read).await
-        };
-        let (reads, gathered) = futures::join!(reads, listed);
-        let reads = reads?;
-        let gathered = gathered?;
-        Ok(BoardResult::Cards(Box::new(BoardCards {
+        let status_ids: Vec<String> = columns
+            .iter()
+            .flat_map(|column| column.status_ids.iter().cloned())
+            .collect();
+        let wanted = sprint.is_none() && !asked.statuses_held && !status_ids.is_empty();
+        let query = (!status_ids.is_empty()).then_some(BoardQuery::Cards {
+            kind: line.kind,
+            query: BoardIssueQuery { list, status_ids },
+        });
+        let head = BoardHead {
             line,
             columns,
-            list: gathered.list,
-            capped: gathered.capped,
             sprint,
-            reads,
-        })))
+        };
+        Ok((BoardAnswer::Cards(head, query), wanted))
     }
 
     async fn active_sprint(
@@ -1689,7 +1575,7 @@ impl Executor {
 
     async fn gather_from<F>(
         &self,
-        sink: &mut (impl PageSink + Send),
+        sink: &mut Listed,
         backoff: Backoff,
         mut token: Option<String>,
         read: impl Fn(Option<String>) -> F,
@@ -2079,6 +1965,7 @@ impl Executor {
             let result = match &query {
                 PageQuery::Issues(query) => self.list_page(query, token.as_deref()).await,
                 PageQuery::Rows(query) => self.rows_page(query, token.as_deref()).await,
+                PageQuery::Board(query) => self.board_page(query, token.as_deref()).await,
             };
             self.send(Msg::ListPage {
                 epoch,
@@ -2098,6 +1985,31 @@ impl Executor {
             .with_wait(Backoff::AsAsked, || api.search_page(query, token))
             .await?;
         Ok(searched_page(page, query))
+    }
+
+    async fn board_page(&self, query: &BoardQuery, token: Option<&str>) -> PageAnswer {
+        let api = self.api()?;
+        let backoff = if query.growing() {
+            Backoff::Growing
+        } else {
+            Backoff::AsAsked
+        };
+        let page = self
+            .with_wait(backoff, || async {
+                match query {
+                    BoardQuery::Cards { query, .. } => api.board_issues_page(query, token).await,
+                    BoardQuery::Section { query } | BoardQuery::Kanban { query, .. } => {
+                        api.section_page(query, token).await
+                    }
+                    BoardQuery::Search { search, .. } => {
+                        api.backlog_search_page(search, token).await
+                    }
+                }
+            })
+            .await?;
+        let (mut rows, next) = token_page(page);
+        rows.retain(|row| query.keeps(row));
+        Ok((rows, next))
     }
 
     async fn list_page(&self, query: &ListQuery, token: Option<&str>) -> PageAnswer {
@@ -2173,7 +2085,7 @@ struct Listed {
     before: usize,
 }
 
-impl PageSink for Listed {
+impl Listed {
     fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
         self.list.append_rows(rows, next, self.before)
     }

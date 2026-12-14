@@ -2,12 +2,14 @@ use std::collections::{BTreeSet, HashMap};
 
 use jira_api::{Board, BoardColumn, BoardsPage, IssueRow, IssueType, Sprint};
 
-use crate::snapshot::{BoardTab, SectionKey};
-use crate::state::backlog::{BacklogLoad, BacklogResult, KeptBacklog, Section, SprintHead};
+use crate::snapshot::{BoardTab, ListId, SectionKey};
+use crate::state::backlog::{BacklogLists, BacklogLoad, BacklogResult, Section, SprintHead};
+use crate::state::board_query::BoardQuery;
 use crate::state::card_move::CardMove;
 use crate::state::filter::EPIC_LEVEL;
 use crate::state::groups::StatusBook;
-use crate::state::issue_list::{IssueList, RowPatch};
+use crate::state::issue_list::RowPatch;
+use crate::state::kept_list::KeptList;
 use crate::state::when::{Zone, instant_day_text};
 
 const BACKLOG: &str = "Backlog";
@@ -155,13 +157,17 @@ pub struct ProjectReads {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BoardCards {
+pub struct BoardHead {
     pub line: BoardLine,
     pub columns: Vec<BoardColumn>,
-    pub list: IssueList,
-    pub capped: bool,
     pub sprint: Option<ShownSprint>,
-    pub reads: ProjectReads,
+}
+
+#[derive(Debug, Clone)]
+pub struct BoardCards {
+    pub head: BoardHead,
+    pub next: Option<BoardHead>,
+    pub kept: KeptList<BoardQuery>,
 }
 
 impl BoardCards {
@@ -176,12 +182,13 @@ impl BoardCards {
         moving: &[(&str, &'a CardMove)],
     ) -> Vec<(&'a BoardColumn, Vec<&'a IssueRow>)> {
         let mut columns: Vec<(&BoardColumn, Vec<&IssueRow>)> = self
+            .head
             .columns
             .iter()
             .map(|column| (column, Vec::new()))
             .collect();
-        for row in self.list.rows() {
-            if !self.line.kind.draws(row) {
+        for row in self.kept.shown.rows.rows() {
+            if !self.head.line.kind.draws(row) {
                 continue;
             }
             let to = moving
@@ -212,7 +219,12 @@ impl BoardCards {
 
     #[must_use]
     pub fn row(&self, key: &str) -> Option<&IssueRow> {
-        self.list.rows().iter().find(|row| row.key == key)
+        self.kept
+            .shown
+            .rows
+            .rows()
+            .iter()
+            .find(|row| row.key == key)
     }
 
     #[must_use]
@@ -224,17 +236,19 @@ impl BoardCards {
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
-        self.list.set_saved(key, patch);
+        for list in self.kept.lists_mut() {
+            list.rows.set_saved(key, patch);
+        }
     }
 
     pub fn place(&mut self, key: &str, to: SectionKey, row: Option<&IssueRow>) {
-        let Some(shown) = self.sprint.as_ref().map(|sprint| sprint.id) else {
+        let Some(shown) = self.head.sprint.as_ref().map(|sprint| sprint.id) else {
             return;
         };
         if to != SectionKey::Sprint(shown) {
-            self.list.remove(key);
+            self.kept.remove_row(key);
         } else if let Some(row) = row {
-            self.list.keep(row.clone());
+            self.kept.place_row(row, None);
         }
     }
 }
@@ -248,28 +262,33 @@ pub struct Placed {
     pub after: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum BoardResult {
-    NoBoard,
     NoSprint(BoardLine),
     Cards(Box<BoardCards>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardAnswer {
+    NoBoard,
+    NoSprint(BoardLine),
+    Cards(BoardHead, Option<BoardQuery>),
+}
+
 impl BoardResult {
     #[must_use]
-    pub fn line(&self) -> Option<&BoardLine> {
+    pub fn line(&self) -> &BoardLine {
         match self {
-            Self::NoBoard => None,
-            Self::NoSprint(line) => Some(line),
-            Self::Cards(cards) => Some(&cards.line),
+            Self::NoSprint(line) => line,
+            Self::Cards(cards) => &cards.head.line,
         }
     }
 
     #[must_use]
     pub fn sprint(&self) -> Option<&ShownSprint> {
         match self {
-            Self::NoBoard | Self::NoSprint(_) => None,
-            Self::Cards(cards) => cards.sprint.as_ref(),
+            Self::NoSprint(_) => None,
+            Self::Cards(cards) => cards.head.sprint.as_ref(),
         }
     }
 
@@ -282,13 +301,6 @@ impl BoardResult {
     pub fn place(&mut self, key: &str, to: SectionKey, row: Option<&IssueRow>) {
         if let Self::Cards(cards) = self {
             cards.place(key, to, row);
-        }
-    }
-
-    pub fn take_reads(&mut self) -> ProjectReads {
-        match self {
-            Self::NoBoard | Self::NoSprint(_) => ProjectReads::default(),
-            Self::Cards(cards) => std::mem::take(&mut cards.reads),
         }
     }
 }
@@ -307,7 +319,7 @@ pub enum BoardState {
 pub struct BoardMemory {
     pub list: Option<Vec<BoardLine>>,
     pub kept: HashMap<u64, BoardResult>,
-    pub backlogs: HashMap<u64, KeptBacklog>,
+    pub backlogs: HashMap<u64, BacklogResult>,
     pub collapsed: HashMap<u64, BTreeSet<SectionKey>>,
     pub configured: HashMap<u64, Configured>,
     pub statuses: Option<StatusBook>,
@@ -345,10 +357,10 @@ impl BoardMemory {
     pub fn issue_row(&self, board: u64, key: &str) -> Option<&IssueRow> {
         self.backlogs
             .get(&board)
-            .and_then(|held| held.result.listed(key))
+            .and_then(|held| held.listed(key))
             .or_else(|| match self.kept.get(&board)? {
                 BoardResult::Cards(cards) => cards.row(key),
-                BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
+                BoardResult::NoSprint(_) => None,
             })
             .or_else(|| {
                 self.placed
@@ -361,13 +373,13 @@ impl BoardMemory {
 
     #[must_use]
     pub fn backlog(&self, board: u64) -> Option<&BacklogResult> {
-        self.backlogs.get(&board).map(|held| &held.result)
+        self.backlogs.get(&board)
     }
 
     pub fn place(&mut self, placed: Placed) {
         let (board, key, to) = (placed.board, placed.key.as_str(), placed.to);
         if let Some(held) = self.backlogs.get_mut(&board) {
-            held.result.place(key, to, placed.row.as_ref());
+            held.place(key, to, placed.row.as_ref());
         }
         if let Some(result) = self.kept.get_mut(&board) {
             result.place(key, to, placed.row.as_ref());
@@ -375,21 +387,6 @@ impl BoardMemory {
         self.placed
             .retain(|held| held.board != placed.board || held.key != placed.key);
         self.placed.push(placed);
-    }
-
-    pub fn reread(&mut self, board: u64, asked: u64, answered: Vec<Section>) {
-        let Some(held) = self.backlogs.get_mut(&board) else {
-            return;
-        };
-        held.reread(asked, answered);
-        let later = self
-            .placed
-            .iter()
-            .filter(|placed| placed.board == board && placed.after > asked);
-        for placed in later {
-            held.result
-                .place(&placed.key, placed.to, placed.row.as_ref());
-        }
     }
 
     pub fn past_cap<'a>(
@@ -403,7 +400,7 @@ impl BoardMemory {
             .filter(move |placed| {
                 placed.board == board
                     && placed.to == section.key
-                    && section.capped
+                    && !section.kept.shown.is_whole()
                     && result.listed(&placed.key).is_none()
             })
             .map(|placed| placed.key.as_str())
@@ -420,8 +417,85 @@ impl BoardMemory {
             result.set_saved(key, patch);
         }
         for held in self.backlogs.values_mut() {
-            held.result.set_saved(key, patch);
+            held.set_saved(key, patch);
         }
+    }
+
+    #[must_use]
+    pub fn list(&self, board: u64, list: ListId) -> Option<&KeptList<BoardQuery>> {
+        match list {
+            ListId::Board => match self.kept.get(&board)? {
+                BoardResult::Cards(cards) => Some(&cards.kept),
+                BoardResult::NoSprint(_) => None,
+            },
+            ListId::Section(key) => self
+                .backlogs
+                .get(&board)?
+                .sections()
+                .iter()
+                .find(|section| section.key == key)
+                .map(|section| &section.kept),
+            ListId::KanbanBacklog => match &self.backlogs.get(&board)?.lists {
+                BacklogLists::Kanban(held) => Some(&held.kept),
+                BacklogLists::Sections(_) => None,
+            },
+            ListId::Issues(_) | ListId::Epics(_) | ListId::Children => None,
+        }
+    }
+
+    pub fn list_mut(&mut self, board: u64, list: ListId) -> Option<&mut KeptList<BoardQuery>> {
+        match list {
+            ListId::Board => match self.kept.get_mut(&board)? {
+                BoardResult::Cards(cards) => Some(&mut cards.kept),
+                BoardResult::NoSprint(_) => None,
+            },
+            ListId::Section(key) => match &mut self.backlogs.get_mut(&board)?.lists {
+                BacklogLists::Sections(sections) => sections
+                    .iter_mut()
+                    .find(|section| section.key == key)
+                    .map(|section| &mut section.kept),
+                BacklogLists::Kanban(_) => None,
+            },
+            ListId::KanbanBacklog => match &mut self.backlogs.get_mut(&board)?.lists {
+                BacklogLists::Kanban(held) => Some(&mut held.kept),
+                BacklogLists::Sections(_) => None,
+            },
+            ListId::Issues(_) | ListId::Epics(_) | ListId::Children => None,
+        }
+    }
+
+    #[must_use]
+    pub fn lists_of(&self, board: u64) -> Vec<ListId> {
+        let mut lists = Vec::new();
+        if matches!(self.kept.get(&board), Some(BoardResult::Cards(_))) {
+            lists.push(ListId::Board);
+        }
+        match self.backlogs.get(&board).map(|held| &held.lists) {
+            Some(BacklogLists::Sections(sections)) => {
+                lists.extend(sections.iter().map(|section| ListId::Section(section.key)));
+            }
+            Some(BacklogLists::Kanban(_)) => lists.push(ListId::KanbanBacklog),
+            None => {}
+        }
+        lists
+    }
+
+    pub fn leave(&mut self, board: u64) -> Vec<ListId> {
+        let mut stopped = Vec::new();
+        if let Some(BoardResult::Cards(cards)) = self.kept.get_mut(&board) {
+            if cards.kept.shown.loading() || cards.kept.restart.is_some() {
+                stopped.push(ListId::Board);
+            }
+            if !cards.kept.leave() {
+                self.kept.remove(&board);
+            }
+        }
+        if let Some(held) = self.backlogs.get_mut(&board)
+            && !held.leave(&mut stopped)
+        {
+            self.backlogs.remove(&board);
+        }
+        stopped
     }
 }
 
@@ -547,11 +621,12 @@ impl BoardLoad {
 
 #[cfg(test)]
 mod tests {
-    use jira_api::IssueType;
+    use jira_api::{BoardIssueQuery, CardList, IssueType, SectionList, SectionQuery};
 
     use super::*;
     use crate::state::backlog::BacklogLists;
     use crate::state::card_move::Phase;
+    use crate::state::paged_list::Reach;
     use crate::test_rows::{row_with, status};
 
     fn names(columns: &[BoardColumn]) -> Vec<&str> {
@@ -571,26 +646,42 @@ mod tests {
     }
 
     fn cards(kind: &str, columns: &[BoardColumn], rows: Vec<IssueRow>) -> BoardCards {
-        let mut list = IssueList::default();
-        let _ = list.append_rows(rows, None::<()>, 0);
+        let line = BoardLine::of(&Board {
+            id: 1,
+            name: "Board".to_owned(),
+            kind: kind.to_owned(),
+        });
+        let columns = visible_columns(columns);
+        let query = BoardQuery::Cards {
+            query: BoardIssueQuery {
+                list: CardList::Board {
+                    board_id: line.id,
+                    sub_query: None,
+                },
+                status_ids: columns
+                    .iter()
+                    .flat_map(|column| column.status_ids.clone())
+                    .collect(),
+            },
+            kind: line.kind,
+        };
+        let (mut kept, _) = KeptList::started_with(query, 1, Reach::Rows(1000));
+        let _ = kept.page(1, None, Ok((rows, None)));
         BoardCards {
-            line: BoardLine::of(&Board {
-                id: 1,
-                name: "Board".to_owned(),
-                kind: kind.to_owned(),
-            }),
-            columns: visible_columns(columns),
-            list,
-            capped: false,
-            sprint: None,
-            reads: ProjectReads::default(),
+            head: BoardHead {
+                line,
+                columns,
+                sprint: None,
+            },
+            next: None,
+            kept,
         }
     }
 
     fn held(result: &BoardResult) -> &BoardCards {
         match result {
             BoardResult::Cards(cards) => cards,
-            other => panic!("the result holds no cards: {other:?}"),
+            other @ BoardResult::NoSprint(_) => panic!("the result holds no cards: {other:?}"),
         }
     }
 
@@ -972,7 +1063,7 @@ mod tests {
             ],
             rows,
         );
-        held.sprint = Some(ending(None));
+        held.head.sprint = Some(ending(None));
         BoardResult::Cards(Box::new(held))
     }
 
@@ -1041,29 +1132,59 @@ mod tests {
         assert_eq!(since(5), []);
     }
 
-    #[test]
-    fn a_capped_section_names_only_the_rows_its_own_board_placed_there() {
-        let mut memory = BoardMemory::default();
-        memory.place(placed("A-1", SectionKey::Backlog, 3));
-        memory.place(Placed {
-            board: 2,
-            ..placed("A-2", SectionKey::Backlog, 4)
-        });
-        let section = Section::new(SectionKey::Backlog, None, IssueList::default(), true);
-        let result = BacklogResult {
+    fn backlog_section(whole: bool) -> Section {
+        let query = BoardQuery::Section {
+            query: SectionQuery {
+                list: SectionList::Backlog(1),
+                project_key: "A".to_owned(),
+            },
+        };
+        let reach = Reach::Rows(1);
+        let (mut kept, _) = KeptList::started_with(query, 1, reach);
+        let next = (!whole).then(|| "more".to_owned());
+        let _ = kept.page(1, None, Ok((vec![row("A-9", "1", Some(0))], next)));
+        Section::new(SectionKey::Backlog, None, kept)
+    }
+
+    fn backlog_of_one(section: &Section) -> BacklogResult {
+        BacklogResult {
             line: BoardLine {
                 id: 1,
                 name: String::new(),
                 kind: BoardKind::Scrum,
             },
             active: None,
-            reads: ProjectReads::default(),
             lists: BacklogLists::Sections(vec![section.clone()]),
-        };
+        }
+    }
+
+    #[test]
+    fn an_open_section_names_only_the_rows_its_own_board_placed_there() {
+        let mut memory = BoardMemory::default();
+        memory.place(placed("A-1", SectionKey::Backlog, 3));
+        memory.place(Placed {
+            board: 2,
+            ..placed("A-2", SectionKey::Backlog, 4)
+        });
+        let section = backlog_section(false);
+        let result = backlog_of_one(&section);
 
         assert_eq!(
             memory.past_cap(1, &result, &section).collect::<Vec<_>>(),
             ["A-1"]
+        );
+    }
+
+    #[test]
+    fn a_whole_section_names_no_placed_row_because_the_read_already_holds_every_one() {
+        let mut memory = BoardMemory::default();
+        memory.place(placed("A-1", SectionKey::Backlog, 3));
+        let section = backlog_section(true);
+        let result = backlog_of_one(&section);
+
+        assert_eq!(
+            memory.past_cap(1, &result, &section).collect::<Vec<_>>(),
+            Vec::<&str>::new()
         );
     }
 

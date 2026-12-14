@@ -914,6 +914,20 @@ pub enum FakeGroup {
     Children,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeSection {
+    Sprint(u32),
+    Backlog(u32),
+    Cards(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SectionFault {
+    section: FakeSection,
+    page: u32,
+    spent: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListFault {
     PageFails {
@@ -1289,6 +1303,8 @@ pub struct World {
     move_faults: BTreeMap<String, u16>,
     list_faults: Vec<ListFault>,
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
+    section_faults: Vec<SectionFault>,
+    unreadable_filters: BTreeSet<u32>,
     filter_faults: Vec<FilterFault>,
     people_faults: Vec<PeopleFault>,
     read_faults: Vec<ReadFault>,
@@ -2628,6 +2644,9 @@ impl World {
         self.refuse_unknown_statuses(&query)?;
         self.meet_epic_read_fault(&query, next_page_token)?;
         self.meet_group_search(&query, next_page_token)?;
+        if let Some(section) = self.fallback_section(&query) {
+            self.meet_section_fault(section, next_page_token)?;
+        }
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
 
@@ -2892,9 +2911,7 @@ impl World {
                 return None;
             }
         };
-        let page = token
-            .and_then(|token| self.tokens.get(token))
-            .map_or(1, |(_, _, page)| *page);
+        let page = self.page_of(token).unwrap_or(1);
         Some(GroupSearch {
             group,
             project,
@@ -2972,6 +2989,184 @@ impl World {
         Ok(())
     }
 
+    #[must_use]
+    pub fn page_of(&self, token: Option<&str>) -> Option<u32> {
+        match token {
+            None => Some(1),
+            Some(token) => self.tokens.get(token).map(|(_, _, page)| *page),
+        }
+    }
+
+    #[must_use]
+    pub fn section_named(&self, project: &str, name: &str) -> Option<FakeSection> {
+        let def = self.project(project)?;
+        let boards = self.boards_of(def);
+        if let Some(sprint) = self.sprints.iter().find(|sprint| {
+            sprint.name == name && boards.iter().any(|board| board.id == sprint.board)
+        }) {
+            return Some(FakeSection::Sprint(sprint.id));
+        }
+        match name {
+            "Board" => boards
+                .iter()
+                .find(|board| board.kind != "scrum")
+                .map(|board| FakeSection::Cards(board.id)),
+            "Backlog" => boards.first().map(|board| FakeSection::Backlog(board.id)),
+            _ => None,
+        }
+    }
+
+    pub fn add_section_fault(&mut self, section: FakeSection, page: u32) {
+        self.section_faults.push(SectionFault {
+            section,
+            page,
+            spent: false,
+        });
+    }
+
+    pub fn make_filter_unreadable(&mut self, board: u32) {
+        self.unreadable_filters.insert(board);
+    }
+
+    fn meet_section_fault(
+        &mut self,
+        section: FakeSection,
+        token: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let Some(page) = self.page_of(token) else {
+            return Ok(());
+        };
+        for fault in &mut self.section_faults {
+            if fault.section == section && fault.page == page && !fault.spent {
+                fault.spent = true;
+                return Err(Refusal::new(500, GROUP_PAGE_FAILED));
+            }
+        }
+        Ok(())
+    }
+
+    fn shows_card(&self, board: &BoardDef, issue: &IssueRec) -> bool {
+        board.shows(&issue.status)
+            && (board.kind != "scrum"
+                || self.in_a_sprint(issue, |sprint| {
+                    sprint.board == board.id && sprint.state == "active"
+                }))
+    }
+
+    fn fallback_section(&self, query: &Query) -> Option<FakeSection> {
+        let project = single(query, Field::Project)?;
+        let backlog = query
+            .filters
+            .iter()
+            .any(|filter| filter.field == Field::Status)
+            && query
+                .filters
+                .iter()
+                .all(|filter| filter.field != Field::StatusCategory)
+            && query
+                .order
+                .first()
+                .is_some_and(|order| order.field == OrderField::Rank);
+        if !backlog {
+            return None;
+        }
+        let def = self.project(&project)?;
+        self.boards_of(def)
+            .iter()
+            .find(|board| board.kind != "scrum")
+            .map(|board| FakeSection::Backlog(board.id))
+    }
+
+    fn holds_section(&self, section: FakeSection, issue: &IssueRec) -> bool {
+        match section {
+            FakeSection::Sprint(id) => holds_sprint(issue, id),
+            FakeSection::Backlog(id) => self.find_board(id).is_some_and(|(def, board)| {
+                issue.project == def.key
+                    && board.keeps_in_backlog(
+                        &issue.status,
+                        self.in_a_sprint(issue, |sprint| sprint.state != "closed"),
+                    )
+            }),
+            FakeSection::Cards(id) => self.find_board(id).is_some_and(|(def, board)| {
+                issue.project == def.key && self.shows_card(&board, issue)
+            }),
+        }
+    }
+
+    fn section_statuses(&self, section: FakeSection) -> Vec<String> {
+        let flat = |columns: Vec<&(String, Vec<String>)>| -> Vec<String> {
+            columns
+                .into_iter()
+                .flat_map(|(_, statuses)| statuses.iter().cloned())
+                .collect()
+        };
+        match section {
+            FakeSection::Sprint(id) => self
+                .sprint_def(id)
+                .and_then(|sprint| self.board_def(sprint.board))
+                .map_or_else(Vec::new, |board| flat(board.columns.iter().collect())),
+            FakeSection::Cards(id) => self.board_def(id).map_or_else(Vec::new, |board| {
+                let backlog = board.backlog_column();
+                flat(
+                    board
+                        .columns
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| Some(*at) != backlog)
+                        .map(|(_, column)| column)
+                        .collect(),
+                )
+            }),
+            FakeSection::Backlog(id) => self.board_def(id).map_or_else(Vec::new, |board| {
+                if board.kind == "scrum" {
+                    let last = board.columns.len().saturating_sub(1);
+                    flat(board.columns.iter().take(last).collect())
+                } else {
+                    let at = board.backlog_column();
+                    flat(
+                        at.and_then(|at| board.columns.get(at))
+                            .into_iter()
+                            .collect(),
+                    )
+                }
+            }),
+        }
+    }
+
+    pub fn fill_section(&mut self, project: &str, section: FakeSection, name: &str, count: usize) {
+        let gone: BTreeSet<String> = self
+            .issues
+            .iter()
+            .filter(|issue| self.holds_section(section, issue))
+            .map(|issue| issue.key.clone())
+            .collect();
+        self.issues.retain(|issue| !gone.contains(&issue.key));
+        for issue in &mut self.issues {
+            if issue.parent.as_ref().is_some_and(|key| gone.contains(key)) {
+                issue.parent = None;
+            }
+        }
+        let statuses = self.section_statuses(section);
+        let sprint = match section {
+            FakeSection::Sprint(id) => self.sprint_def(id).map(|sprint| sprint_value(sprint, true)),
+            FakeSection::Backlog(_) | FakeSection::Cards(_) => None,
+        };
+        for at in 0..count {
+            let status = statuses
+                .get(at % statuses.len().max(1))
+                .map_or("To Do", String::as_str);
+            let kind = ["Bug", "Story", "Task"][at % 3];
+            let summary = format!("{name} issue {}", at + 1);
+            let updated = -60 - i64::try_from(at).unwrap_or_default();
+            self.put_issue(project, kind, &summary, status, "Medium", updated);
+            if let (Some(sprint), Some(issue)) = (&sprint, self.issues.last_mut()) {
+                issue
+                    .extra
+                    .insert(SPRINT_FIELD.to_owned(), json!([sprint.clone()]));
+            }
+        }
+    }
+
     pub fn sprint_issues(&mut self, sprint: &str, ask: &PageAsk) -> Outcome {
         let wanted = sprint
             .parse()
@@ -2979,6 +3174,7 @@ impl World {
             .and_then(|id: u32| self.sprint_def(id))
             .ok_or_else(|| missing_sprint(sprint))?
             .id;
+        self.meet_section_fault(FakeSection::Sprint(wanted), ask.token)?;
         let text = ask.stated_text();
         let query = text.map(parse_query).transpose()?;
         let order = query
@@ -3852,6 +4048,14 @@ impl World {
     }
 
     pub fn read_filter(&self, id: &str) -> Outcome {
+        let unreadable = self.projects.iter().any(|def| {
+            self.boards_of(def).iter().any(|board| {
+                self.unreadable_filters.contains(&board.id) && self.filter_of(def, board) == id
+            })
+        });
+        if unreadable {
+            return Err(Refusal::new(500, GROUP_PAGE_FAILED));
+        }
         self.projects
             .iter()
             .flat_map(|def| {
@@ -3873,12 +4077,10 @@ impl World {
     }
 
     pub fn board_issues(&mut self, id: &str, ask: &PageAsk) -> Outcome {
+        let board = self.board(id)?.1.id;
+        self.meet_section_fault(FakeSection::Cards(board), ask.token)?;
         let (scope, hits) = self.board_hits("board", id, ask, |board, issue| {
-            board.shows(&issue.status)
-                && (board.kind != "scrum"
-                    || self.in_a_sprint(issue, |sprint| {
-                        sprint.board == board.id && sprint.state == "active"
-                    }))
+            self.shows_card(board, issue)
         })?;
         self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
     }
@@ -3909,6 +4111,8 @@ impl World {
 
     pub fn board_backlog(&mut self, id: &str, ask: &PageAsk) -> Outcome {
         self.meet_backlog_fault(id)?;
+        let board = self.board(id)?.1.id;
+        self.meet_section_fault(FakeSection::Backlog(board), ask.token)?;
         let (scope, hits) = self.board_hits("backlog", id, ask, |board, issue| {
             let planned = self.in_a_sprint(issue, |sprint| sprint.state != "closed");
             board.keeps_in_backlog(&issue.status, planned)

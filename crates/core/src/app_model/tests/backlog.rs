@@ -1,19 +1,22 @@
-use jira_api::{IssueRow, StatusCategory};
+use jira_api::{IssueRow, SectionList, SectionQuery, StatusCategory};
 
 use super::board::{
-    board, columns, content, drawn, header_line, held_cards, line, line_text, load_of, loaded,
-    refresh, show, show_board, sync,
+    board, columns, content, deliver_page, drawn, header_line, held_cards, landed_list, line,
+    line_text, load_of, loaded, refresh, show, show_board, sync,
 };
 use super::{model, send, server_error};
 use crate::Intent;
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BacklogView, BoardContent, BoardIntent, BoardTab, Indicator, SectionKey,
-    ViewKind,
+    BacklogContent, BacklogView, BoardContent, BoardIntent, BoardTab, Indicator, ListId,
+    SectionKey, ViewKind,
 };
-use crate::state::backlog::{BacklogLists, BacklogResult, SectionRows, SprintHead};
-use crate::state::board::{BoardKind, BoardLine, BoardRead, ProjectReads, ShownSprint};
+use crate::state::backlog::{
+    BacklogAnswer, BacklogLists, BacklogResult, HeadLists, Section, SprintHead,
+};
+use crate::state::board::{BoardKind, BoardLine, BoardRead, ShownSprint, landing};
+use crate::state::board_query::BoardQuery;
 use crate::test_rows::{dated_sprint, row_with};
 use crate::test_support::{backlog_of, picker_of, section_keys, sections_of, show_tab, tabs_of};
 
@@ -41,20 +44,33 @@ fn scrum(id: u64) -> BoardLine {
     line(id, BoardKind::Scrum)
 }
 
+fn section_of(
+    board: u64,
+    key: SectionKey,
+    sprint: Option<SprintHead>,
+    rows: Vec<IssueRow>,
+) -> Section {
+    let list = match key {
+        SectionKey::Sprint(id) => SectionList::Sprint(id),
+        SectionKey::Backlog => SectionList::Backlog(board),
+    };
+    let query = BoardQuery::Section {
+        query: SectionQuery {
+            list,
+            project_key: "A".to_owned(),
+        },
+    };
+    Section::new(key, sprint, landed_list(query, rows, false))
+}
+
 fn result(board: u64, backlog: Vec<IssueRow>) -> BacklogResult {
-    let taken = std::collections::HashSet::new();
-    let mut sprint = SectionRows::new(false, &taken);
-    let _ = sprint.append(Vec::new(), None);
-    let mut rows = SectionRows::new(true, &taken);
-    let _ = rows.append(backlog, None);
     BacklogResult {
         line: scrum(board),
         active: Some(ShownSprint::of_head(&head())),
         lists: BacklogLists::Sections(vec![
-            sprint.into_section(SectionKey::Sprint(14), Some(head())),
-            rows.into_section(SectionKey::Backlog, None),
+            section_of(board, SectionKey::Sprint(14), Some(head()), Vec::new()),
+            section_of(board, SectionKey::Backlog, None, backlog),
         ]),
-        reads: ProjectReads::default(),
     }
 }
 
@@ -72,7 +88,11 @@ fn on_board() -> AppModel {
 }
 
 fn load(cmds: &[Cmd]) -> (BoardRead, u64) {
-    match cmds {
+    let loads: Vec<&Cmd> = cmds
+        .iter()
+        .filter(|cmd| !matches!(cmd, Cmd::ListPage { .. } | Cmd::StopList { .. }))
+        .collect();
+    match loads.as_slice() {
         [
             Cmd::LoadBacklog {
                 read, generation, ..
@@ -111,19 +131,54 @@ fn sprints_read(model: &mut AppModel, generation: u64, sprint: Option<ShownSprin
     assert!(cmds.is_empty());
 }
 
+fn answer_lands(model: &AppModel, board: Option<u64>, generation: u64) -> bool {
+    let Some(load) = model.board.as_ref() else {
+        return false;
+    };
+    let mut loads = load.backlog.loads.clone();
+    landing(
+        load.backlog.full,
+        &mut loads,
+        load.shown.as_ref(),
+        board,
+        generation,
+    )
+    .is_some()
+}
+
+fn answer_of(held: &BacklogResult) -> BacklogAnswer {
+    BacklogAnswer {
+        line: held.line.clone(),
+        active: held.active.clone(),
+        lists: HeadLists::Sections(held.heads()),
+    }
+}
+
 fn answered(
     model: &mut AppModel,
     generation: u64,
     board: Option<u64>,
     result: Result<BacklogResult, jira_api::JiraError>,
 ) {
+    let lands = answer_lands(model, board, generation);
+    let (answer, held) = match result {
+        Ok(held) => (Ok(answer_of(&held)), Some(held)),
+        Err(error) => (Err(error), None),
+    };
     model.update(Msg::BacklogLoaded {
         epoch: model.epoch,
         project: "A".to_owned(),
         generation,
         board,
-        result,
+        result: answer,
     });
+    if let (true, Some(held)) = (lands, held) {
+        for section in held.sections() {
+            let at = ("A", held.line.id, ListId::Section(section.key));
+            let rows = section.kept.shown.rows.rows().to_vec();
+            deliver_page(model, at, generation, rows);
+        }
+    }
 }
 
 fn succeed(model: &mut AppModel, generation: u64, held: BacklogResult) {
@@ -181,34 +236,42 @@ fn the_tab_is_not_offered_before_the_board_list_answers() {
     assert!(tab(&mut model, BoardTab::Backlog).is_empty());
 }
 
-#[test]
-fn a_hidden_success_is_kept_and_changes_no_count_until_it_is_drawn() {
-    let mut model = shown_backlog(&["A-7"]);
-    let generation = load(&send(&mut model, Intent::Refresh)).1;
-    tab(&mut model, BoardTab::Board);
-
-    succeed(&mut model, generation, holding(&[]));
-
-    assert_eq!(count(&model).as_deref(), Some("1"));
-    tab(&mut model, BoardTab::Backlog);
-    assert_eq!(rows(&model), Vec::<String>::new());
-    assert_eq!(count(&model).as_deref(), Some("0"));
+fn count_quiet(model: &AppModel) -> Option<bool> {
+    tabs_of(&model.snapshot()).and_then(|tabs| Some(tabs.backlog.as_ref()?.count_quiet))
 }
 
 #[test]
-fn a_first_success_that_lands_hidden_shows_no_count_until_the_tab_draws_it() {
+fn a_hidden_refresh_keeps_the_count_quiet_until_it_lands_and_then_counts_what_it_read() {
+    let mut model = shown_backlog(&["A-7"]);
+    assert_eq!(count_quiet(&model), Some(false));
+    let generation = load(&send(&mut model, Intent::Refresh)).1;
+    tab(&mut model, BoardTab::Board);
+
+    assert_eq!(count(&model).as_deref(), Some("1"));
+    assert_eq!(count_quiet(&model), Some(true));
+    succeed(&mut model, generation, holding(&[]));
+
+    assert_eq!(count(&model).as_deref(), Some("0"));
+    assert_eq!(count_quiet(&model), Some(false));
+    tab(&mut model, BoardTab::Backlog);
+    assert_eq!(rows(&model), Vec::<String>::new());
+}
+
+#[test]
+fn a_first_success_that_lands_hidden_has_no_count_before_it_and_counts_its_rows_after() {
     let mut model = on_board();
     let generation = open_backlog(&mut model);
     tab(&mut model, BoardTab::Board);
+    assert_eq!(count(&model), None);
 
     succeed(&mut model, generation, holding(&["A-7"]));
 
-    assert_eq!(count(&model), None);
+    assert_eq!(count(&model).as_deref(), Some("1"));
+    assert_eq!(count_quiet(&model), Some(false));
     assert_eq!(sync(&model), Some(Indicator::Refreshing));
     assert_eq!(columns(&model), drawn(&["A-1"]));
     tab(&mut model, BoardTab::Backlog);
     assert_eq!(rows(&model), ["A-7"]);
-    assert_eq!(count(&model).as_deref(), Some("1"));
 }
 
 #[test]

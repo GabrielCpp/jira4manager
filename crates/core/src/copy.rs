@@ -5,6 +5,7 @@ use jira_api::{FieldError, JiraError};
 use crate::snapshot::KeyHint;
 use crate::state::detail_pane::PARENT_ID;
 use crate::state::groups::Category;
+use crate::state::kept_list::Extent;
 use crate::state::value_filters::{LabelMode, Pill};
 
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -83,7 +84,6 @@ pub const EPICS: &str = "Epics";
 pub const BOARD: &str = "Board";
 pub const BOARD_FAILED: &str = "The board could not be loaded";
 pub const BOARD_EMPTY: &str = "No issue is in a board column yet";
-pub const BOARD_CAPPED: &str = "This board shows the first 1,000 issues.";
 pub const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
 pub const SECTION_NO_MATCH: &str = "No issue here matches the filters.";
 pub const KANBAN_NO_MATCH: &str = "No backlog issue matches the filters.";
@@ -99,7 +99,6 @@ pub const BACKLOG_SUBTITLE: &str = "Open issues in no sprint";
 pub const BACKLOG_EMPTY: &str = "Every open issue is in a sprint";
 pub const SPRINT_ACTIVE: &str = "Active";
 pub const SPRINT_FUTURE: &str = "Future";
-pub const SECTION_CAPPED: &str = "This section shows the first 1,000 issues.";
 pub const JIRA_SPRINTS_NOTE: &str = "Sprints are created, started and completed in Jira.";
 pub const NO_EPIC_TYPE: &str = "No epic type available";
 pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
@@ -398,20 +397,25 @@ pub fn sprint_ends(day: &str) -> String {
     format!("ends {day}")
 }
 
-#[must_use]
-pub fn sprint_section_empty(sprint: &str) -> String {
-    format!("No issues in {sprint} yet")
+pub const SPRINT_SECTION_EMPTY: &str = "No issues in the sprint yet";
+
+fn is_open(extent: Extent) -> Option<bool> {
+    match extent {
+        Extent::Unread => None,
+        Extent::Open => Some(true),
+        Extent::Whole => Some(false),
+    }
 }
 
 #[must_use]
-pub fn issue_tally(matched: Option<usize>, loaded: usize, capped: bool) -> String {
+pub fn issue_tally(matched: Option<usize>, loaded: usize, extent: Extent) -> String {
+    let Some(open) = is_open(extent) else {
+        return NO_COUNT.to_owned();
+    };
     if loaded == 0 {
-        return "0 issues".to_owned();
+        return if open { "0+ issues" } else { "0 issues" }.to_owned();
     }
-    let mut total = grouped(loaded);
-    if capped {
-        total.push('+');
-    }
+    let total = counted(loaded, open);
     let noun = if total == "1" { "issue" } else { "issues" };
     match matched {
         Some(matched) => format!("{} of {total} {noun}", grouped(matched)),
@@ -425,27 +429,40 @@ pub fn column_cards(name: &str) -> String {
 }
 
 #[must_use]
-pub fn column_tally(matched: Option<usize>, loaded: usize) -> String {
+pub fn column_tally(matched: Option<usize>, loaded: usize, extent: Extent) -> String {
+    let Some(open) = is_open(extent) else {
+        return NO_COUNT.to_owned();
+    };
     match matched {
-        Some(matched) if loaded > 0 => format!("{} of {}", grouped(matched), grouped(loaded)),
-        _ => grouped(loaded),
+        Some(matched) if loaded > 0 => {
+            format!("{} of {}", grouped(matched), counted(loaded, open))
+        }
+        _ => counted(loaded, open),
     }
 }
 
 #[must_use]
-pub fn backlog_tab_count(loaded: usize, capped: bool) -> String {
-    let mut count = grouped(loaded);
-    if capped {
-        count.push('+');
+pub fn tab_tally(loaded: usize, extent: Extent) -> String {
+    match extent {
+        Extent::Unread => NO_COUNT.to_owned(),
+        Extent::Open => counted(loaded, true),
+        Extent::Whole => grouped(loaded),
     }
-    count
+}
+
+#[must_use]
+pub fn category_tally(count: usize, extent: Extent) -> String {
+    match extent {
+        Extent::Unread => NO_COUNT.to_owned(),
+        Extent::Open => counted(count, true),
+        Extent::Whole => grouped(count),
+    }
 }
 
 pub const KANBAN_BACKLOG_EMPTY: &str = "The backlog is empty. Every open issue is on the board.";
-pub const KANBAN_BACKLOG_CAPPED: &str = "This backlog shows the first 1,000 issues.";
 
 #[must_use]
-pub fn kanban_backlog_line(rows: usize, names: &[&str]) -> String {
+pub fn kanban_backlog_line(rows: usize, names: &[&str], extent: Extent) -> String {
     let statuses = if names.len() == 1 {
         "status"
     } else {
@@ -453,14 +470,9 @@ pub fn kanban_backlog_line(rows: usize, names: &[&str]) -> String {
     };
     format!(
         "{} in the {} {statuses}, in the order Jira ranks them.",
-        issue_count(rows),
+        issues_counted(rows, extent != Extent::Whole),
         and_list(names)
     )
-}
-
-#[must_use]
-pub fn kanban_tab_count(rows: usize) -> String {
-    rows.to_string()
 }
 
 #[must_use]
@@ -708,6 +720,41 @@ pub fn page_failed_line(rows: usize) -> String {
 #[must_use]
 pub fn load_more_name(rows: usize) -> String {
     format!("{LOAD_MORE}: {} shown, Jira has more", grouped(rows))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListPlace<'a> {
+    Sprint(&'a str),
+    Backlog,
+    Board,
+}
+
+impl ListPlace<'_> {
+    fn words(self) -> String {
+        match self {
+            Self::Sprint(name) => format!("in {name}"),
+            Self::Backlog => "in the Backlog".to_owned(),
+            Self::Board => "on the board".to_owned(),
+        }
+    }
+}
+
+#[must_use]
+pub fn load_more_in(place: ListPlace<'_>, rows: usize) -> String {
+    format!(
+        "{LOAD_MORE} {}: {} shown, Jira has more",
+        place.words(),
+        grouped(rows)
+    )
+}
+
+#[must_use]
+pub fn try_again_in(place: ListPlace<'_>, rows: usize) -> String {
+    format!(
+        "{TRY_AGAIN} {}: {} shown, a page did not load",
+        place.words(),
+        grouped(rows)
+    )
 }
 
 #[must_use]
@@ -1632,6 +1679,7 @@ pub fn locked_label(name: &str, value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::state::kept_list::Extent;
     use jira_api::JiraError;
 
     fn line_of(code: u16, messages: &[&str]) -> String {
@@ -1734,99 +1782,123 @@ mod tests {
 
     #[test]
     fn the_kanban_backlog_line_counts_the_rows_and_names_each_status() {
-        for (rows, names, line) in [
+        for (rows, names, extent, line) in [
             (
                 1,
                 &["Backlog"][..],
+                Extent::Whole,
                 "1 issue in the Backlog status, in the order Jira ranks them.",
             ),
             (
                 12,
                 &["Backlog", "Icebox"][..],
+                Extent::Whole,
                 "12 issues in the Backlog and Icebox statuses, in the order Jira ranks them.",
             ),
             (
                 1_000,
                 &["A", "B", "C"][..],
-                "1000 issues in the A, B and C statuses, in the order Jira ranks them.",
+                Extent::Open,
+                "1,000+ issues in the A, B and C statuses, in the order Jira ranks them.",
             ),
         ] {
-            assert_eq!(super::kanban_backlog_line(rows, names), line);
+            assert_eq!(super::kanban_backlog_line(rows, names, extent), line);
         }
     }
 
     #[test]
-    fn the_kanban_tab_counts_plain_digits_and_the_empty_and_capped_lines_say_why() {
-        assert_eq!(super::kanban_tab_count(0), "0");
-        assert_eq!(super::kanban_tab_count(1_000), "1000");
+    fn the_kanban_empty_line_says_why() {
         assert_eq!(
             super::KANBAN_BACKLOG_EMPTY,
             "The backlog is empty. Every open issue is on the board."
         );
-        assert_eq!(
-            super::KANBAN_BACKLOG_CAPPED,
-            "This backlog shows the first 1,000 issues."
-        );
     }
 
     #[test]
-    fn a_tally_counts_one_issue_many_with_a_comma_and_a_capped_list_as_more() {
-        for (rows, capped, count) in [
-            (0, false, "0 issues"),
-            (1, false, "1 issue"),
-            (2, false, "2 issues"),
-            (1_000, false, "1,000 issues"),
-            (1_000, true, "1,000+ issues"),
-            (1_150, true, "1,150+ issues"),
+    fn a_tally_counts_one_issue_many_with_a_comma_and_an_open_list_as_more() {
+        for (rows, extent, count) in [
+            (0, Extent::Whole, "0 issues"),
+            (0, Extent::Open, "0+ issues"),
+            (1, Extent::Whole, "1 issue"),
+            (2, Extent::Whole, "2 issues"),
+            (1_000, Extent::Whole, "1,000 issues"),
+            (1_000, Extent::Open, "1,000+ issues"),
+            (1, Extent::Open, "1+ issues"),
+            (1_150, Extent::Open, "1,150+ issues"),
+            (0, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::issue_tally(None, rows, capped), count);
+            assert_eq!(super::issue_tally(None, rows, extent), count);
         }
     }
 
     #[test]
     fn a_filtered_tally_reads_n_of_m_with_the_noun_of_m_and_nothing_of_nothing() {
-        for (matched, loaded, capped, count) in [
-            (1, 1, false, "1 of 1 issue"),
-            (0, 1, false, "0 of 1 issue"),
-            (3, 8, false, "3 of 8 issues"),
-            (100, 1_000, false, "100 of 1,000 issues"),
-            (100, 1_000, true, "100 of 1,000+ issues"),
-            (1_005, 1_150, true, "1,005 of 1,150+ issues"),
-            (0, 0, false, "0 issues"),
+        for (matched, loaded, extent, count) in [
+            (1, 1, Extent::Whole, "1 of 1 issue"),
+            (0, 1, Extent::Whole, "0 of 1 issue"),
+            (3, 8, Extent::Whole, "3 of 8 issues"),
+            (100, 1_000, Extent::Whole, "100 of 1,000 issues"),
+            (100, 1_000, Extent::Open, "100 of 1,000+ issues"),
+            (1_005, 1_150, Extent::Open, "1,005 of 1,150+ issues"),
+            (0, 0, Extent::Whole, "0 issues"),
+            (0, 0, Extent::Open, "0+ issues"),
+            (3, 0, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::issue_tally(Some(matched), loaded, capped), count);
+            assert_eq!(super::issue_tally(Some(matched), loaded, extent), count);
         }
     }
 
     #[test]
-    fn a_column_tally_has_no_noun_and_no_plus_and_an_unloaded_column_reads_nought() {
-        for (matched, loaded, count) in [
-            (None, 0, "0"),
-            (Some(0), 0, "0"),
-            (None, 1_000, "1,000"),
-            (Some(100), 1_000, "100 of 1,000"),
-            (Some(0), 3, "0 of 3"),
-            (Some(1), 1, "1 of 1"),
+    fn a_column_tally_has_no_noun_and_the_plus_of_an_open_list_sits_on_m() {
+        for (matched, loaded, extent, count) in [
+            (None, 0, Extent::Whole, "0"),
+            (Some(0), 0, Extent::Whole, "0"),
+            (None, 1_000, Extent::Whole, "1,000"),
+            (Some(100), 1_000, Extent::Whole, "100 of 1,000"),
+            (Some(0), 3, Extent::Whole, "0 of 3"),
+            (Some(1), 1, Extent::Whole, "1 of 1"),
+            (None, 1_000, Extent::Open, "1,000+"),
+            (Some(3), 612, Extent::Open, "3 of 612+"),
+            (None, 0, Extent::Open, "0+"),
+            (Some(3), 5, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::column_tally(matched, loaded), count);
+            assert_eq!(super::column_tally(matched, loaded, extent), count);
         }
     }
 
     #[test]
-    fn the_tab_count_carries_the_plus_of_a_capped_section_whatever_it_counts() {
-        for (rows, capped, tab) in [
-            (0, false, "0"),
-            (1, false, "1"),
-            (2, false, "2"),
-            (1_000, false, "1,000"),
-            (1_000, true, "1,000+"),
-            (999, true, "999+"),
+    fn the_tab_and_category_counts_carry_the_plus_of_an_open_list_and_a_dash_of_an_unread_one() {
+        for (rows, extent, tab) in [
+            (0, Extent::Whole, "0"),
+            (30, Extent::Whole, "30"),
+            (1_300, Extent::Whole, "1,300"),
+            (1_000, Extent::Open, "1,000+"),
+            (999, Extent::Open, "999+"),
+            (0, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::backlog_tab_count(rows, capped), tab);
+            assert_eq!(super::tab_tally(rows, extent), tab);
+            assert_eq!(super::category_tally(rows, extent), tab);
         }
         assert_eq!(super::backlog_tab_label(None), "Backlog");
         assert_eq!(super::backlog_tab_label(Some("0")), "Backlog, 0");
         assert_eq!(super::more_labels(2), "+2");
+    }
+
+    #[test]
+    fn a_list_button_names_its_place_and_its_count() {
+        use super::ListPlace::{Backlog, Board, Sprint};
+        assert_eq!(
+            super::load_more_in(Sprint("Sprint 14"), 1_000),
+            "Load more in Sprint 14: 1,000 shown, Jira has more"
+        );
+        assert_eq!(
+            super::try_again_in(Backlog, 1_100),
+            "Try again in the Backlog: 1,100 shown, a page did not load"
+        );
+        assert_eq!(
+            super::load_more_in(Board, 1_000),
+            "Load more on the board: 1,000 shown, Jira has more"
+        );
     }
 
     use super::{

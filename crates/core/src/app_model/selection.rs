@@ -48,7 +48,7 @@ impl AppModel {
 
     pub(super) fn shown_order(&self) -> Option<Vec<DrawnKey<'_>>> {
         let load = self.scrum_backlog()?;
-        let board = self.kept_backlog(load)?.result.line.id;
+        let board = self.kept_backlog(load)?.line.id;
         self.backlog_order(&load.project, board)
     }
 
@@ -108,7 +108,7 @@ impl AppModel {
         if self.selection.is_empty() {
             return None;
         }
-        let result = &self.kept_backlog(load)?.result;
+        let result = self.kept_backlog(load)?;
         if let BacklogLists::Kanban(_) = &result.lists {
             let members = self
                 .shown_order()?
@@ -143,7 +143,7 @@ impl AppModel {
     pub(super) fn kanban_shown(&self) -> bool {
         self.scrum_backlog()
             .and_then(|load| self.kept_backlog(load))
-            .is_some_and(|kept| matches!(kept.result.lists, BacklogLists::Kanban(_)))
+            .is_some_and(|kept| matches!(kept.lists, BacklogLists::Kanban(_)))
     }
 
     pub(super) fn selection_view(&self) -> Option<SelectionView> {

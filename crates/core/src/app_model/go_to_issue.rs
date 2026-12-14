@@ -42,11 +42,11 @@ impl AppModel {
         if let Some(memory) = self.board_memories.get(project) {
             for result in memory.kept.values() {
                 if let BoardResult::Cards(cards) = result {
-                    rows.extend(cards.list.rows());
+                    rows.extend(cards.kept.shown.rows.rows());
                 }
             }
             for kept in memory.backlogs.values() {
-                rows.extend(kept.result.loaded_rows());
+                rows.extend(kept.loaded_rows());
             }
         }
         let mut seen = HashSet::new();

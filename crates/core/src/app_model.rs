@@ -18,14 +18,16 @@ use crate::jql::ListQuery;
 use crate::snapshot::{
     BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
     ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
-    ProjectsView, Screen, SectionKey, SignInView, Snapshot, ViewKind,
+    ProjectsView, Screen, SignInView, Snapshot, ViewKind,
 };
-use crate::state::backlog::{BacklogResult, Section};
+use crate::state::backlog::BacklogAnswer;
 use crate::state::backlog_move::{BacklogMove, MoveRun};
 use crate::state::board::{
-    BacklogColumn, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult, ShownSprint,
+    BacklogColumn, BoardAnswer, BoardLine, BoardLoad, BoardMemory, BoardRead, ProjectReads,
+    ShownSprint,
 };
 use crate::state::board_filters::BoardFilters;
+use crate::state::board_query::BoardQuery;
 use crate::state::card_move::{BoardMoveRun, CardMove};
 use crate::state::comment::CommentList;
 use crate::state::content_edit::{ContentSave, SaveKey};
@@ -91,6 +93,7 @@ pub enum EpicsOpened {
 pub enum PageQuery {
     Issues(ListQuery),
     Rows(IssueQuery),
+    Board(BoardQuery),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,13 +242,6 @@ pub enum Msg {
         run: u64,
         result: Result<(), JiraError>,
     },
-    SectionsReread {
-        epoch: u64,
-        project: String,
-        board: u64,
-        generation: u64,
-        result: Result<Vec<Section>, JiraError>,
-    },
     PicksLoaded {
         epoch: u64,
         owner: PickOwner,
@@ -359,7 +355,19 @@ pub enum Msg {
         project: String,
         generation: u64,
         board: Option<u64>,
-        result: Result<BoardResult, JiraError>,
+        result: Result<BoardAnswer, JiraError>,
+    },
+    BoardProjectRead {
+        epoch: u64,
+        project: String,
+        reads: ProjectReads,
+    },
+    BoardFilterRead {
+        epoch: u64,
+        project: String,
+        board: u64,
+        generation: u64,
+        result: Result<String, JiraError>,
     },
     BoardConfigured {
         epoch: u64,
@@ -387,7 +395,7 @@ pub enum Msg {
         project: String,
         generation: u64,
         board: Option<u64>,
-        result: Result<BacklogResult, JiraError>,
+        result: Result<BacklogAnswer, JiraError>,
     },
 }
 
@@ -503,11 +511,6 @@ impl Msg {
             epoch,
             result: Err(error),
             ..
-        }
-        | Self::SectionsReread {
-            epoch,
-            result: Err(error),
-            ..
         } = self
         {
             Some((*epoch, error))
@@ -586,6 +589,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::BoardFilterRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::BacklogLoaded {
             epoch,
             result: Err(error),
@@ -610,7 +618,6 @@ impl Msg {
             | Self::PropertySent { .. }
             | Self::PropertyRead { .. }
             | Self::IssuesMoved { .. }
-            | Self::SectionsReread { .. }
             | Self::EpicsOpened { .. }
             | Self::ProgressCounted { .. }
             | Self::NewRowRead { .. }
@@ -634,6 +641,7 @@ impl Msg {
             | Self::ValuesRead { .. }
             | Self::IssueCreated { .. }
             | Self::BoardLoaded { .. }
+            | Self::BoardFilterRead { .. }
             | Self::BacklogLoaded { .. } => self
                 .failed_answer()
                 .or_else(|| self.failed_read())
@@ -657,6 +665,7 @@ impl Msg {
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
             | Self::BoardSprintRead { .. }
+            | Self::BoardProjectRead { .. }
             | Self::BoardConfigured { .. }
             | Self::BacklogListed { .. }
             | Self::BacklogSprintsRead { .. }
@@ -797,12 +806,12 @@ pub enum Cmd {
         keys: Vec<String>,
         to: Option<u64>,
     },
-    RereadSections {
+    ReadBoardFilter {
         epoch: u64,
         project: String,
         board: u64,
         generation: u64,
-        lists: Vec<SectionKey>,
+        filter_id: String,
     },
     ReadProperty {
         epoch: u64,
@@ -940,7 +949,7 @@ impl Cmd {
             | Self::ReadValues { .. }
             | Self::SaveProperty { .. }
             | Self::MoveIssues { .. }
-            | Self::RereadSections { .. }
+            | Self::ReadBoardFilter { .. }
             | Self::ReadProperty { .. }
             | Self::CreateIssue { .. }
             | Self::LoadEpics { .. }
@@ -1237,9 +1246,7 @@ impl AppModel {
             | Msg::ContentRead { .. }
             | Msg::PropertySent { .. }
             | Msg::PropertyRead { .. }) => self.change_answered(change),
-            moved @ (Msg::IssuesMoved { .. } | Msg::SectionsReread { .. }) => {
-                self.backlog_move_answered(moved)
-            }
+            moved @ Msg::IssuesMoved { .. } => self.backlog_move_answered(moved),
             epic @ (Msg::EpicsOpened { .. }
             | Msg::ProgressCounted { .. }
             | Msg::EpicTypesRead { .. }
@@ -1247,6 +1254,8 @@ impl AppModel {
             board @ (Msg::BoardListed { .. }
             | Msg::BoardSprintRead { .. }
             | Msg::BoardLoaded { .. }
+            | Msg::BoardProjectRead { .. }
+            | Msg::BoardFilterRead { .. }
             | Msg::BoardConfigured { .. }) => self.board_answered(board),
             backlog @ (Msg::BacklogListed { .. }
             | Msg::BacklogSprintsRead { .. }
@@ -2625,6 +2634,7 @@ mod backlog;
 mod backlog_move;
 mod board;
 mod board_filters;
+mod board_lists;
 mod board_move;
 mod card_move;
 mod comment;

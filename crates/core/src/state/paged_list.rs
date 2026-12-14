@@ -8,15 +8,54 @@ use crate::state::issue_list::{IssueList, PriorityOrder};
 
 pub const RUN_PAGES: u32 = 10;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Pages(u32),
+    Rows(usize),
+}
+
+impl Reach {
+    fn after_page(self, kept: usize) -> Self {
+        match self {
+            Self::Pages(pages) => Self::Pages(pages.saturating_sub(1)),
+            Self::Rows(rows) => Self::Rows(rows.saturating_sub(kept)),
+        }
+    }
+
+    fn credit(self) -> Self {
+        match self {
+            Self::Pages(pages) => Self::Pages(pages),
+            Self::Rows(rows) => Self::Rows(rows + 1),
+        }
+    }
+
+    fn after_rows(self, kept: usize) -> Self {
+        match self {
+            Self::Pages(pages) => Self::Pages(pages),
+            Self::Rows(rows) => Self::Rows(rows.saturating_sub(kept)),
+        }
+    }
+
+    fn spent(self) -> bool {
+        matches!(self, Self::Pages(0) | Self::Rows(0))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    OnFirstPage,
+    OnSettling,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Running {
         token: Option<String>,
-        left: u32,
+        left: Reach,
     },
     PageFailed {
         token: Option<String>,
-        left: u32,
+        left: Reach,
         line: String,
     },
     FailedEmpty {
@@ -68,22 +107,30 @@ pub struct PagedList<Q = ListQuery> {
     pub phase: Phase,
     pub first_added: Option<String>,
     pub first_landed: bool,
+    pub(crate) landing: Landing,
+    run: Reach,
     first_run: bool,
     pressed: bool,
+    joined: HashSet<String>,
+    spill: Vec<IssueRow>,
     local: HashSet<String>,
     departed: HashMap<String, Departure>,
     stamps: HashMap<String, i64>,
 }
 
 impl<Q> PagedList<Q> {
-    fn with(query: Q, generation: u64, phase: Phase) -> Self {
+    fn with(query: Q, generation: u64, run: Reach, phase: Phase) -> Self {
         Self {
             query,
             generation,
             rows: IssueList::default(),
             first_landed: phase == Phase::Whole,
             first_run: matches!(phase, Phase::Running { .. }),
+            landing: Landing::OnFirstPage,
+            run,
             pressed: false,
+            joined: HashSet::new(),
+            spill: Vec::new(),
             phase,
             first_added: None,
             local: HashSet::new(),
@@ -94,21 +141,20 @@ impl<Q> PagedList<Q> {
 
     #[must_use]
     pub fn start(query: Q, generation: u64) -> (Self, Vec<Ask>) {
-        let list = Self::with(
-            query,
-            generation,
-            Phase::Running {
-                token: None,
-                left: RUN_PAGES,
-            },
-        );
+        let run = Reach::Pages(RUN_PAGES);
+        Self::start_with(query, generation, run, run)
+    }
+
+    #[must_use]
+    pub fn start_with(query: Q, generation: u64, run: Reach, left: Reach) -> (Self, Vec<Ask>) {
+        let list = Self::with(query, generation, run, Phase::Running { token: None, left });
         let asks = vec![list.page(None)];
         (list, asks)
     }
 
     #[must_use]
     pub fn empty(query: Q, generation: u64) -> Self {
-        Self::with(query, generation, Phase::Whole)
+        Self::with(query, generation, Reach::Pages(RUN_PAGES), Phase::Whole)
     }
 
     fn page(&self, token: Option<String>) -> Ask {
@@ -149,6 +195,7 @@ impl<Q> PagedList<Q> {
         if token_asked.is_none() {
             self.first_landed = true;
         }
+        let mut kept = 0;
         for row in rows {
             if let Some(departure) = self.departed.get(&row.key) {
                 if !departure.current(&row) {
@@ -163,22 +210,21 @@ impl<Q> PagedList<Q> {
             let key = row.key.clone();
             let stamp = parse_jira_time(&row.fields.updated);
             if self.rows.keep(row) {
-                if self.first_added.is_none() {
-                    self.first_added = Some(key.clone());
-                }
+                kept += 1;
+                self.note_added(&key);
                 match stamp {
                     Some(stamp) => self.stamps.insert(key, stamp),
                     None => self.stamps.remove(&key),
                 };
             }
         }
-        let left = left.saturating_sub(1);
+        let left = left.after_page(kept);
         match next {
             None => {
                 self.phase = Phase::Whole;
                 Vec::new()
             }
-            Some(next) if left == 0 => {
+            Some(next) if left.spent() => {
                 self.phase = Phase::CutOff { token: next };
                 Vec::new()
             }
@@ -192,23 +238,41 @@ impl<Q> PagedList<Q> {
         }
     }
 
+    fn note_added(&mut self, key: &str) {
+        if self.first_added.is_none() {
+            self.first_added = Some(key.to_owned());
+        }
+        self.joined.insert(key.to_owned());
+    }
+
     pub fn take_local(&mut self, row: IssueRow, stamp: Option<i64>, order: &PriorityOrder) -> bool {
-        self.take_with(row, stamp, |rows, row| rows.place(row, order))
+        if self.failed_empty() {
+            return false;
+        }
+        self.put_local(row, stamp, |rows, row| rows.place(row, order))
     }
 
     pub fn take_appended(&mut self, row: IssueRow, stamp: Option<i64>) -> bool {
-        self.take_with(row, stamp, IssueList::keep)
+        if self.failed_empty() {
+            return false;
+        }
+        self.put_local(row, stamp, IssueList::keep)
     }
 
-    fn take_with(
+    pub fn take_placed(&mut self, row: IssueRow, stamp: Option<i64>) -> bool {
+        self.put_local(row, stamp, IssueList::keep)
+    }
+
+    fn failed_empty(&self) -> bool {
+        matches!(self.phase, Phase::FailedEmpty { .. })
+    }
+
+    fn put_local(
         &mut self,
         row: IssueRow,
         stamp: Option<i64>,
         put: impl FnOnce(&mut IssueList, IssueRow) -> bool,
     ) -> bool {
-        if matches!(self.phase, Phase::FailedEmpty { .. }) {
-            return false;
-        }
         let key = row.key.clone();
         self.returned(&key);
         if !put(&mut self.rows, row) {
@@ -256,10 +320,36 @@ impl<Q> PagedList<Q> {
         departure: &Departure,
     ) -> Option<(IssueRow, Option<i64>)> {
         self.departed.insert(key.to_owned(), departure.clone());
-        self.local.remove(key);
-        let stamp = self.stamps.remove(key);
-        let row = self.rows.remove(key)?;
+        let stamp = self.stamps.get(key).copied();
+        let row = self.remove_row(key)?;
         Some((row, stamp))
+    }
+
+    pub fn remove_row(&mut self, key: &str) -> Option<IssueRow> {
+        self.local.remove(key);
+        self.stamps.remove(key);
+        self.joined.remove(key);
+        self.spill.retain(|row| row.key != key);
+        let removed = self.rows.remove(key);
+        if self.first_added.as_deref() == Some(key) {
+            self.first_added = self
+                .rows
+                .rows()
+                .iter()
+                .find(|row| self.joined.contains(&row.key))
+                .map(|row| row.key.clone());
+        }
+        removed
+    }
+
+    pub fn yield_row(&mut self, key: &str) {
+        let counted = self.joined.contains(key);
+        if self.remove_row(key).is_some()
+            && counted
+            && let Phase::Running { left, .. } = &mut self.phase
+        {
+            *left = left.credit();
+        }
     }
 
     pub fn listed_stamped(&self) -> impl Iterator<Item = (&IssueRow, Option<i64>)> {
@@ -272,9 +362,23 @@ impl<Q> PagedList<Q> {
             return Vec::new();
         };
         let token = token.clone();
-        self.first_added = None;
-        self.pressed = true;
-        self.run_from(Some(token), RUN_PAGES)
+        self.press();
+        let mut left = self.run;
+        for row in std::mem::take(&mut self.spill) {
+            let (key, stamp) = (row.key.clone(), parse_jira_time(&row.fields.updated));
+            if self.rows.keep(row) {
+                left = left.after_rows(1);
+                self.note_added(&key);
+                if let Some(stamp) = stamp {
+                    self.stamps.insert(key, stamp);
+                }
+            }
+        }
+        if left.spent() {
+            self.phase = Phase::CutOff { token };
+            return Vec::new();
+        }
+        self.run_from(Some(token), left)
     }
 
     pub fn try_again_page(&mut self) -> Vec<Ask> {
@@ -282,9 +386,45 @@ impl<Q> PagedList<Q> {
             return Vec::new();
         };
         let (token, left) = (token.clone(), *left);
+        self.press();
+        self.run_from(token, left)
+    }
+
+    pub fn retarget(&mut self, query: Q, generation: u64) -> Vec<Ask> {
+        self.query = query;
+        self.generation = generation;
+        self.first_landed = false;
+        self.run_from(None, self.run)
+    }
+
+    pub fn retry_first(&mut self) -> Vec<Ask> {
+        if !self.failed_empty() {
+            return Vec::new();
+        }
+        self.press();
+        self.first_landed = false;
+        self.run_from(None, self.run)
+    }
+
+    fn press(&mut self) {
         self.first_added = None;
         self.pressed = true;
-        self.run_from(token, left)
+        self.joined.clear();
+    }
+
+    pub fn hold_to(&mut self, count: usize) {
+        if !matches!(self.phase, Phase::CutOff { .. }) || self.rows.len() <= count {
+            return;
+        }
+        let tail: Vec<String> = self.rows.rows()[count..]
+            .iter()
+            .map(|row| row.key.clone())
+            .collect();
+        for key in tail {
+            if let Some(row) = self.remove_row(&key) {
+                self.spill.push(row);
+            }
+        }
     }
 
     pub fn restamp(&mut self, generation: u64) {
@@ -312,7 +452,7 @@ impl<Q> PagedList<Q> {
         }
     }
 
-    fn run_from(&mut self, token: Option<String>, left: u32) -> Vec<Ask> {
+    fn run_from(&mut self, token: Option<String>, left: Reach) -> Vec<Ask> {
         self.phase = Phase::Running {
             token: token.clone(),
             left,
@@ -338,6 +478,16 @@ impl<Q> PagedList<Q> {
     #[must_use]
     pub fn first_run(&self) -> bool {
         self.first_run
+    }
+
+    #[must_use]
+    pub fn run(&self) -> Reach {
+        self.run
+    }
+
+    #[must_use]
+    pub fn joined(&self, key: &str) -> bool {
+        self.joined.contains(key)
     }
 
     #[must_use]
@@ -454,7 +604,13 @@ mod tests {
 
         list.on_page(Some("t1"), Err(JiraError::status(500, Vec::new())));
 
-        assert!(matches!(list.phase, Phase::PageFailed { left: 9, .. }));
+        assert!(matches!(
+            list.phase,
+            Phase::PageFailed {
+                left: Reach::Pages(9),
+                ..
+            }
+        ));
         assert_eq!(list.rows.len(), 100);
         assert_eq!(token_of(&list.try_again_page()).as_deref(), Some("t1"));
         assert!(list.loading());
@@ -464,9 +620,8 @@ mod tests {
     fn a_failed_first_page_with_no_rows_is_failed_empty() {
         let mut list = started();
 
-        list.on_page(None, Err(JiraError::status(500, Vec::new())));
+        fail_first_page(&mut list);
 
-        assert!(matches!(list.phase, Phase::FailedEmpty { .. }));
         assert!(!list.first_landed);
     }
 
@@ -578,5 +733,263 @@ mod tests {
         list.on_page(None, Err(JiraError::status(500, Vec::new())));
 
         assert!(!list.first_run());
+    }
+
+    fn fail_first_page(list: &mut PagedList) {
+        list.on_page(None, Err(JiraError::status(500, Vec::new())));
+        assert!(matches!(list.phase, Phase::FailedEmpty { .. }));
+    }
+
+    fn rows_list(run: usize) -> PagedList {
+        let reach = Reach::Rows(run);
+        PagedList::start_with(query(), 7, reach, reach).0
+    }
+
+    fn page_of(list: &mut PagedList, at: usize, token: Option<&str>) -> Vec<Ask> {
+        let next = format!("t{}", at + 1);
+        list.on_page(token, page(at * 100, at * 100 + 100, Some(&next)))
+    }
+
+    fn rows_run_to_the_end(list: &mut PagedList, first: usize) -> usize {
+        let mut token = list_token(list);
+        let mut at = first;
+        while list.loading() {
+            token = token_of(&page_of(list, at, token.as_deref()));
+            at += 1;
+        }
+        at - first
+    }
+
+    fn list_token(list: &PagedList) -> Option<String> {
+        match &list.phase {
+            Phase::Running { token, .. } => token.clone(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_rows_run_ends_at_the_page_that_reaches_its_count() {
+        let mut list = rows_list(1000);
+
+        let pages = rows_run_to_the_end(&mut list, 0);
+
+        assert_eq!(pages, 10);
+        assert_eq!(list.rows.len(), 1000);
+        assert_eq!(
+            list.phase,
+            Phase::CutOff {
+                token: "t10".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_rows_run_never_cuts_a_page() {
+        let mut list = rows_list(150);
+
+        rows_run_to_the_end(&mut list, 0);
+
+        assert_eq!(list.rows.len(), 200);
+    }
+
+    #[test]
+    fn a_rows_run_counts_the_rows_it_kept_and_not_the_rows_it_was_given() {
+        let mut list = rows_list(150);
+
+        page_of(&mut list, 0, None);
+        let asks = list.on_page(Some("t1"), page(0, 100, Some("t2")));
+
+        assert_eq!(token_of(&asks).as_deref(), Some("t2"));
+        assert_eq!(list.rows.len(), 100);
+        assert!(matches!(
+            list.phase,
+            Phase::Running {
+                left: Reach::Rows(50),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_row_yielded_in_the_run_gives_its_place_in_the_reach_back() {
+        let mut list = rows_list(150);
+        page_of(&mut list, 0, None);
+
+        list.yield_row("ACME-0");
+        list.yield_row("ACME-1");
+
+        assert_eq!(list.rows.len(), 98);
+        assert!(matches!(
+            list.phase,
+            Phase::Running {
+                left: Reach::Rows(52),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_row_yielded_from_an_earlier_press_leaves_the_reach_of_this_one_alone() {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+        list.load_more();
+
+        list.yield_row("ACME-0");
+
+        assert_eq!(list.rows.len(), 999);
+        assert!(matches!(
+            list.phase,
+            Phase::Running {
+                left: Reach::Rows(1000),
+                ..
+            }
+        ));
+    }
+
+    fn pressed_once() -> PagedList {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+        list.load_more();
+        page_of(&mut list, 10, Some("t10"));
+        list
+    }
+
+    #[test]
+    fn a_row_taken_out_hands_the_added_mark_to_the_next_row_the_press_added() {
+        for take in [PagedList::yield_row, |list: &mut PagedList, key: &str| {
+            list.remove_row(key);
+        }] {
+            let mut list = pressed_once();
+            assert_eq!(list.added(), Some("ACME-1000"));
+
+            take(&mut list, "ACME-1000");
+            assert_eq!(list.added(), Some("ACME-1001"));
+
+            take(&mut list, "ACME-1001");
+            assert_eq!(list.added(), Some("ACME-1002"));
+        }
+    }
+
+    #[test]
+    fn a_press_whose_added_rows_are_all_taken_out_has_no_added_mark() {
+        let mut list = pressed_once();
+        for number in 1000..1100 {
+            list.remove_row(&format!("ACME-{number}"));
+        }
+
+        assert_eq!(list.added(), None);
+    }
+
+    #[test]
+    fn a_press_of_a_rows_list_starts_from_the_whole_run_again() {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+
+        let asks = list.load_more();
+
+        assert_eq!(token_of(&asks).as_deref(), Some("t10"));
+        assert!(matches!(
+            list.phase,
+            Phase::Running {
+                left: Reach::Rows(1000),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_keys_of_a_press_are_joined_and_the_next_press_clears_them() {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+        assert!(list.joined("ACME-0"));
+
+        list.load_more();
+        page_of(&mut list, 10, Some("t10"));
+
+        assert!(!list.joined("ACME-0"));
+        assert!(list.joined("ACME-1000"));
+    }
+
+    #[test]
+    fn a_failed_first_page_asks_again_in_place_and_keeps_the_rows_a_move_put_in() {
+        let mut list = rows_list(1000);
+        fail_first_page(&mut list);
+        assert!(!list.take_appended(rows(900, 901).remove(0), None));
+        assert!(list.take_placed(rows(900, 901).remove(0), None));
+
+        let asks = list.retry_first();
+
+        assert_eq!(token_of(&asks), None);
+        assert_eq!(asks.len(), 1);
+        assert!(list.awaits_first_page());
+        assert_eq!(list.rows.len(), 1);
+    }
+
+    #[test]
+    fn retry_first_does_nothing_outside_a_failed_first_page() {
+        let mut list = rows_list(1000);
+
+        assert_eq!(list.retry_first(), Vec::<Ask>::new());
+    }
+
+    #[test]
+    fn a_removed_row_leaves_the_rows_the_joined_keys_and_the_spill() {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+        list.hold_to(999);
+        list.take_placed(rows(5000, 5001).remove(0), None);
+
+        let gone = list.remove_row("ACME-5000");
+        let nothing = list.remove_row("ACME-5000");
+
+        assert_eq!(gone.map(|row| row.key), Some("ACME-5000".to_owned()));
+        assert!(nothing.is_none());
+        assert!(!list.joined("ACME-5000"));
+        assert_eq!(list.rows.len(), 999);
+    }
+
+    #[test]
+    fn a_cut_off_list_longer_than_the_count_spills_the_rest_and_a_press_lands_it_first() {
+        let mut list = rows_list(1000);
+        rows_run_to_the_end(&mut list, 0);
+
+        list.hold_to(999);
+        assert_eq!(list.rows.len(), 999);
+        let asks = list.load_more();
+
+        assert_eq!(list.rows.len(), 1000);
+        assert_eq!(list.first_added.as_deref(), Some("ACME-999"));
+        assert!(list.joined("ACME-999"));
+        assert!(matches!(
+            list.phase,
+            Phase::Running {
+                left: Reach::Rows(999),
+                ..
+            }
+        ));
+        assert_eq!(token_of(&asks).as_deref(), Some("t10"));
+    }
+
+    #[test]
+    fn a_whole_list_spills_nothing() {
+        let mut list = started();
+        list.on_page(None, page(0, 50, None));
+
+        list.hold_to(10);
+
+        assert_eq!(list.rows.len(), 50);
+    }
+
+    #[test]
+    fn a_spill_that_fills_the_press_ends_it_cut_off_with_no_ask() {
+        let mut list = rows_list(5);
+        rows_run_to_the_end(&mut list, 0);
+        list.hold_to(90);
+
+        let asks = list.load_more();
+
+        assert_eq!(asks, Vec::<Ask>::new());
+        assert_eq!(list.rows.len(), 100);
+        assert!(matches!(list.phase, Phase::CutOff { .. }));
     }
 }

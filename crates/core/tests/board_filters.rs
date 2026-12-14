@@ -13,12 +13,12 @@ use j4m_core::snapshot::{
     LabelMode, Pill, PillList, PillView, RowView, SectionKey, SectionView, Snapshot, ViewKind,
 };
 use j4m_core::test_support::{
-    CoreHarness, backlog_loaded, backlog_of, backlog_open, backlog_sections, backlog_view,
-    board_card, board_content, board_loaded, board_of, board_open, board_ready, board_sync,
-    board_view, capped_board, card_keys, choose_board, column_counts, drawn_columns, drawn_section,
-    edit_issue_record, empty_line, kanban_backlog, kanban_keys, named_columns, open_board_card,
-    retry_board, section_keys, sent_calls, show_backlog, show_board, show_tab, tab_label,
-    toggle_of,
+    CoreHarness, await_sent, backlog_loaded, backlog_of, backlog_open, backlog_sections,
+    backlog_view, board_card, board_content, board_end, board_loaded, board_of, board_open,
+    board_ready, board_sync, board_view, card_keys, choose_board, column_counts, drawn_columns,
+    drawn_section, edit_issue_record, empty_line, kanban_backlog, kanban_keys, named_columns,
+    open_board_card, retry_board, section_keys, sent_calls, show_backlog, show_board, show_tab,
+    tab_label, toggle_of,
 };
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{
@@ -596,9 +596,9 @@ fn the_empty_boards_and_backlogs_keep_their_message_and_an_operable_bar_under_a_
     assert_eq!(
         section_lines(&sections),
         [
-            (Some("No issues in Sprint 14 yet".to_owned()), None),
-            (Some("No issues in Sprint 15 yet".to_owned()), None),
-            (Some("No issues in Sprint 16 yet".to_owned()), None),
+            (Some("No issues in the sprint yet".to_owned()), None),
+            (Some("No issues in the sprint yet".to_owned()), None),
+            (Some("No issues in the sprint yet".to_owned()), None),
             (Some("Every open issue is in a sprint".to_owned()), None),
         ]
     );
@@ -790,8 +790,8 @@ fn a_loading_or_failed_backlog_draws_the_set_disabled_and_applies_it_once_drawn(
     type_text(&harness, "login");
     tick(&harness, Pill::Label, "intake");
     assert_eq!(tally(&harness), "1 of 5 issues");
-    fake.refuse_next(Call::BoardBacklog, 500);
-    let pending = fake.hold(Call::BoardBacklog);
+    fake.refuse_next(Call::Sprints, 500);
+    let pending = fake.hold(Call::Sprints);
 
     show_backlog(&harness);
 
@@ -945,7 +945,7 @@ fn scrum_sections_narrow_their_rows_and_header_counts_and_stay_collapsed() {
         [
             (None, None),
             (None, None),
-            (Some("No issues in Sprint 16 yet".to_owned()), None),
+            (Some("No issues in the sprint yet".to_owned()), None),
             (None, Some(SECTION_NO_MATCH.to_owned())),
         ]
     );
@@ -1220,22 +1220,22 @@ fn a_capped_board_keeps_its_plus_and_its_line_under_a_filter() {
     let fake = FakeJira::mockup_world();
     filter_cap(&fake);
     let harness = board_open(&fake, "CASE");
-    assert_eq!(column_counts(&harness), ["1,000", "0", "0", "0"]);
+    assert_eq!(column_counts(&harness), ["1,000+", "0+", "0+", "0+"]);
     assert_eq!(tally(&harness), "1,000+ issues");
-    assert!(capped_board(&harness));
+    assert!(board_end(&harness).is_some());
 
     choose(&harness, "Bug");
 
-    assert_eq!(column_counts(&harness), ["100 of 1,000", "0", "0", "0"]);
+    assert_eq!(column_counts(&harness), ["100 of 1,000+", "0+", "0+", "0+"]);
     assert_eq!(tally(&harness), "100 of 1,000+ issues");
     assert_eq!(card_keys(&harness), numbered("CASE", 1001, 100));
-    assert!(capped_board(&harness));
+    assert!(board_end(&harness).is_some());
 
     harness.send(Intent::ClearFilters);
 
-    assert_eq!(column_counts(&harness), ["1,000", "0", "0", "0"]);
+    assert_eq!(column_counts(&harness), ["1,000+", "0+", "0+", "0+"]);
     assert_eq!(tally(&harness), "1,000+ issues");
-    assert!(capped_board(&harness));
+    assert!(board_end(&harness).is_some());
 }
 
 #[test]
@@ -1244,7 +1244,7 @@ fn a_capped_sprint_section_keeps_its_plus_and_its_line_under_a_filter() {
     let harness = backlog_open(&fake, "CASE");
     let section = |harness: &CoreHarness| {
         let held = drawn_section(harness, "Sprint 15");
-        (held.count_text, held.capped)
+        (held.count_text, held.end.is_some())
     };
     assert_eq!(section(&harness), ("1,000+ issues".to_owned(), true));
     assert_eq!(tally(&harness), "1,000+ issues");
@@ -1267,18 +1267,18 @@ fn a_capped_kanban_backlog_keeps_its_plus_and_its_line_under_a_filter() {
     filter_cap(&fake);
     let harness = backlog_open(&fake, "CASE1");
     assert_eq!(tally(&harness), "1,000+ issues");
-    assert!(kanban_backlog(&harness).capped);
+    assert!(kanban_backlog(&harness).end.is_some());
 
     choose(&harness, "Bug");
 
     assert_eq!(tally(&harness), "100 of 1,000+ issues");
     assert_eq!(kanban_keys(&harness), numbered("CASE1", 101, 100));
-    assert!(kanban_backlog(&harness).capped);
+    assert!(kanban_backlog(&harness).end.is_some());
 
     harness.send(Intent::ClearFilters);
 
     assert_eq!(tally(&harness), "1,000+ issues");
-    assert!(kanban_backlog(&harness).capped);
+    assert!(kanban_backlog(&harness).end.is_some());
 }
 
 #[test]
@@ -1292,7 +1292,7 @@ fn a_row_that_leaves_a_capped_list_keeps_the_count_at_the_cap() {
     pick_status(&harness, &key, TO_DO_ID);
 
     assert!(!kanban_keys(&harness).contains(&key), "{key}");
-    assert_eq!(tally(&harness), "1,000+ issues");
+    assert_eq!(tally(&harness), "999+ issues");
 }
 
 #[test]
@@ -1310,7 +1310,7 @@ fn a_card_that_leaves_a_capped_board_leaves_its_count_and_keeps_the_plus() {
     harness.settle();
 
     assert!(!card_keys(&harness).contains(&key), "{key}");
-    assert_eq!(column_counts(&harness), ["999", "0", "0", "0"]);
+    assert_eq!(column_counts(&harness), ["999+", "0+", "0+", "0+"]);
     assert_eq!(tally(&harness), "999+ issues");
 
     choose(&harness, "Bug");
@@ -1346,7 +1346,7 @@ fn exactly_a_thousand_issues_show_no_plus_and_no_cap_line_filtered_or_not() {
     let harness = backlog_open(&fake, "CASE");
     let shown = |harness: &CoreHarness| {
         let held = drawn_section(harness, "Sprint 15");
-        (held.count_text, held.capped, tally(harness))
+        (held.count_text, held.end.is_some(), tally(harness))
     };
     let whole = ("1,000 issues".to_owned(), false, "1,000 issues".to_owned());
     assert_eq!(shown(&harness), whole);
@@ -1405,15 +1405,15 @@ fn a_capped_backlog_section_keeps_its_tab_label_under_a_filter_on_both_tabs() {
     let loose = cap_issues(&fake, 1_250, None);
     bug_run(&fake, &loose);
     let harness = backlog_open(&fake, "CASE");
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,000+"));
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,097+"));
 
     choose(&harness, "Bug");
 
-    assert_eq!(tally(&harness), "102 of 1,007+ issues");
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,000+"));
+    assert_eq!(tally(&harness), "102 of 1,104+ issues");
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,097+"));
     to_board(&harness);
     assert_eq!(tally(&harness), "1 of 5 issues");
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,000+"));
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,097+"));
 }
 
 #[test]
@@ -1720,10 +1720,13 @@ fn switch_requests(filtered: bool) -> Vec<(Call, String, String)> {
     if filtered {
         assert_eq!(tally(&harness), "1 of 5 issues");
     }
-    fake.requests()
+    let mut sent: Vec<(Call, String, String)> = fake
+        .requests()
         .into_iter()
         .map(|request| (request.call, request.target, request.detail))
-        .collect()
+        .collect();
+    sent.sort_by_key(|request| format!("{request:?}"));
+    sent
 }
 
 #[test]
@@ -1817,7 +1820,7 @@ fn filtering_capped_lists_keeps_their_content_cap_lines_and_totals() {
     fake.clear_requests();
     choose(&harness, "Bug");
     assert_eq!(cards(&harness), board[..100]);
-    assert!(capped_board(&harness));
+    assert!(board_end(&harness).is_some());
     harness.send(Intent::ClearFilters);
     assert_eq!(cards(&harness), board);
     assert_eq!(sent_calls(&fake), []);
@@ -1828,7 +1831,7 @@ fn filtering_capped_lists_keeps_their_content_cap_lines_and_totals() {
     choose(&harness, "Bug");
     let narrowed = drawn_section(&harness, "Sprint 14");
     assert_eq!(narrowed.rows, sections[0].rows[..100]);
-    assert!(narrowed.capped);
+    assert!(narrowed.end.is_some());
     assert_eq!(narrowed.count_text, "100 of 1,000+ issues");
     harness.send(Intent::ClearFilters);
     assert_eq!(backlog_sections(&harness), sections);
@@ -1841,7 +1844,7 @@ fn filtering_capped_lists_keeps_their_content_cap_lines_and_totals() {
     fake.clear_requests();
     choose(&harness, "Bug");
     assert_eq!(kanban_backlog(&harness).rows, waiting.rows[..100]);
-    assert!(kanban_backlog(&harness).capped);
+    assert!(kanban_backlog(&harness).end.is_some());
     harness.send(Intent::ClearFilters);
     assert_eq!(kanban_backlog(&harness), waiting);
     assert_eq!(sent_calls(&fake), []);
@@ -2049,6 +2052,54 @@ fn a_failed_types_or_statuses_read_draws_the_board_and_is_asked_again() {
 
     assert_eq!(chips(&harness), ["All types", "Bug", "Story", "Task"]);
     assert_eq!(reads(&harness), (2, 2));
+}
+
+#[test]
+fn the_board_waits_for_the_types_and_statuses_reads_before_it_draws() {
+    for call in [Call::CreatableTypes, Call::ProjectStatuses] {
+        let (fake, _) = kanban_filter_world();
+        let harness = on_ops_first(&fake);
+        let held = fake.hold(call);
+
+        select_project(&harness, "CASE1");
+        await_sent(&harness, call, 1);
+
+        assert_eq!(board_content(&harness), BoardContent::Loading, "{call:?}");
+        assert_eq!(chips(&harness), ["All types"], "{call:?}");
+
+        held.release();
+        board_loaded(&harness);
+
+        assert_eq!(chips(&harness), ["All types", "Bug", "Story", "Task"]);
+        assert_eq!(reads(&harness), (1, 1));
+    }
+}
+
+#[test]
+fn the_backlog_waits_for_the_types_and_statuses_reads_before_it_draws() {
+    for call in [Call::CreatableTypes, Call::ProjectStatuses] {
+        let (fake, _) = kanban_filter_world();
+        let harness = on_ops_first(&fake);
+        fake.refuse_next(call, 500);
+        select_project(&harness, "CASE1");
+        board_loaded(&harness);
+        fake.clear_requests();
+        let held = fake.hold(call);
+
+        show_backlog(&harness);
+        await_sent(&harness, call, 1);
+
+        assert_eq!(
+            backlog_view(&harness).content,
+            BacklogContent::Loading,
+            "{call:?}"
+        );
+
+        held.release();
+        backlog_loaded(&harness);
+
+        assert_eq!(chips(&harness), ["All types", "Bug", "Story", "Task"]);
+    }
 }
 
 #[test]

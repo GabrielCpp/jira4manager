@@ -3,17 +3,19 @@ use std::collections::HashMap;
 use jira_api::JiraError;
 
 use super::backlog::section_name;
-use super::board::replay_kept;
 use super::{AppModel, Cmd, Msg, Place, timer};
 use crate::copy;
 use crate::snapshot::{BoardTab, MenuSubject, MoveItemView, MoveMenuView, SectionKey, ViewKind};
-use crate::state::backlog::{Destination, MoveMenu, MoveSubject, Section, row_destinations};
+use crate::state::backlog::{
+    BacklogLists, Destination, MoveMenu, MoveSubject, Section, row_destinations,
+};
 use crate::state::backlog_move::{BacklogMove, MoveRun};
 use crate::state::board::Placed;
 use crate::state::content_edit::SaveKey;
 use crate::state::field_kind::FieldKind;
 use crate::state::in_flight::InFlight;
 use crate::state::message::Toast;
+use crate::state::paged_list::Phase;
 
 pub(super) fn moves_of<'a>(
     moves: &'a InFlight<BacklogMove>,
@@ -108,9 +110,6 @@ impl AppModel {
             };
             self.backlog_moves.begin(key, held);
         }
-        if let Some(board) = board {
-            self.recount_backlog(&project, board);
-        }
         if let Some(keys) = moving.next_batch() {
             cmds.push(Cmd::MoveIssues {
                 epoch: self.epoch,
@@ -139,7 +138,7 @@ impl AppModel {
                     .iter()
                     .find(|section| section.key == *from)
                     .map(|section| {
-                        let rows = section.list.rows().iter();
+                        let rows = section.kept.shown.rows.rows().iter();
                         rows.map(|row| row.key.clone()).collect()
                     });
                 (*from, listed.unwrap_or_default())
@@ -177,41 +176,10 @@ impl AppModel {
         }
     }
 
-    pub(super) fn recount_backlog(&mut self, project: &str, board: u64) {
-        let moves = moves_of(&self.backlog_moves, project, board);
-        let held = self
-            .board_memories
-            .get_mut(project)
-            .and_then(|memory| memory.backlogs.get_mut(&board))
-            .filter(|kept| kept.count.is_some());
-        if let Some(kept) = held {
-            let count = kept.result.tab_count_with(&kept.result.overlay(&moves));
-            kept.count = Some(count);
-        }
-    }
-
     pub(super) fn backlog_move_answered(&mut self, answer: Msg) -> Vec<Cmd> {
         match answer {
             Msg::IssuesMoved { epoch, run, result } => {
                 self.run_answered(epoch, run, self.token_hidden(result))
-            }
-            Msg::SectionsReread {
-                epoch,
-                project,
-                board,
-                generation,
-                result,
-            } if self.in_main(epoch) => {
-                if let (Ok(sections), Some(memory)) =
-                    (result, self.board_memories.get_mut(&project))
-                {
-                    memory.reread(board, generation, sections);
-                    if let Some(held) = memory.backlogs.get_mut(&board) {
-                        replay_kept(&self.kept, &mut held.result, generation);
-                    }
-                    self.recount_backlog(&project, board);
-                }
-                Vec::new()
             }
             _ => Vec::new(),
         }
@@ -253,9 +221,6 @@ impl AppModel {
         } else {
             cmds.extend(self.run_returned(&moving, &ended));
         }
-        if let Some(board) = moving.board {
-            self.recount_backlog(&moving.project, board);
-        }
         cmds
     }
 
@@ -289,7 +254,7 @@ impl AppModel {
             (keys, SectionKey::Backlog) => copy::moved_many_to_backlog(keys.len()),
         };
         let mut cmds = self.post(Toast::moved(text));
-        cmds.extend(self.reread_sections(moving));
+        cmds.extend(self.owe_rereads(moving));
         cmds
     }
 
@@ -305,7 +270,7 @@ impl AppModel {
                     .former
                     .get(&entry.from)
                     .map_or(&[][..], Vec::as_slice);
-                held.result.restore(key, entry.from, moving.to.to, former);
+                held.restore(key, entry.from, moving.to.to, former);
             }
         }
         if moving.picked && moving.era == self.selection.era() {
@@ -319,30 +284,28 @@ impl AppModel {
         self.post(Toast::move_failed(text))
     }
 
-    fn reread_sections(&mut self, moving: &MoveRun) -> Option<Cmd> {
-        let board = moving.board?;
-        let sections = self
+    fn owe_rereads(&mut self, moving: &MoveRun) -> Vec<Cmd> {
+        let Some(board) = moving.board else {
+            return Vec::new();
+        };
+        let Some(result) = self
             .board_memories
-            .get(&moving.project)?
-            .backlogs
-            .get(&board)?
-            .result
-            .sections();
-        let lists: Vec<SectionKey> = sections
-            .iter()
-            .map(|section: &Section| section.key)
-            .filter(|key| moving.sources.contains(key) || *key == moving.to.to)
-            .collect();
-        if lists.is_empty() {
-            return None;
+            .get_mut(&moving.project)
+            .and_then(|memory| memory.backlogs.get_mut(&board))
+        else {
+            return Vec::new();
+        };
+        let BacklogLists::Sections(sections) = &mut result.lists else {
+            return Vec::new();
+        };
+        for section in sections {
+            let owed = moving.sources.contains(&section.key) || section.key == moving.to.to;
+            let unread = matches!(section.kept.shown.phase, Phase::FailedEmpty { .. });
+            if owed && !unread {
+                section.reread = true;
+            }
         }
-        Some(Cmd::RereadSections {
-            epoch: self.epoch,
-            project: moving.project.clone(),
-            board,
-            generation: self.next_generation(),
-            lists,
-        })
+        self.start_owed_rereads(&moving.project, board)
     }
 
     fn settle_pane_sprint(&mut self, key: &str, value: serde_json::Value) {
@@ -361,7 +324,7 @@ impl AppModel {
         if !self.shown_by_filters(row) {
             return None;
         }
-        let heads = kept.result.heads();
+        let heads = kept.heads();
         let destinations = row_destinations(&heads, from, &self.shown_row(row), self.now);
         Some(DrawnMove { from, destinations })
     }

@@ -4,18 +4,20 @@ use jira_api::{IssueRow, Sprint};
 use serde_json::{Value, json};
 
 use crate::copy;
-use crate::snapshot::SectionKey;
+use crate::snapshot::{ListId, SectionKey};
 use crate::state::backlog_move::BacklogMove;
-use crate::state::board::{BoardKind, BoardLine, BoardState, ProjectReads, ShownSprint};
+use crate::state::board::{BoardLine, BoardState, ShownSprint};
+use crate::state::board_query::BoardQuery;
 use crate::state::filter::is_standard;
 use crate::state::groups::Category;
-use crate::state::issue_list::{Appended, ISSUE_CAP, IssueList, PageSink, RowPatch, capped_count};
+use crate::state::issue_list::{IssueList, RowPatch};
+use crate::state::kept_list::{Extent, KeptList};
 use crate::state::when::{Zone, instant_day_text};
 
 const ACTIVE: &str = "active";
 const FUTURE: &str = "future";
 
-fn is_work(row: &IssueRow) -> bool {
+pub(crate) fn is_work(row: &IssueRow) -> bool {
     row.fields.issuetype.as_ref().is_none_or(is_standard)
 }
 
@@ -196,106 +198,18 @@ pub struct MoveMenu {
     pub by_key: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CappedRows {
-    pub list: IssueList,
-    pub capped: bool,
-}
-
-impl CappedRows {
-    pub fn offer(&mut self, row: IssueRow) -> bool {
-        if self.list.len() < ISSUE_CAP {
-            self.list.keep(row);
-        } else if !self.list.rows().iter().any(|held| held.key == row.key) {
-            self.capped = true;
-        }
-        self.capped
-    }
-}
-
-#[derive(Debug)]
-pub struct SectionRows<'a> {
-    backlog: bool,
-    taken: &'a HashSet<String>,
-    rows: CappedRows,
-}
-
-impl<'a> SectionRows<'a> {
-    #[must_use]
-    pub fn new(backlog: bool, taken: &'a HashSet<String>) -> Self {
-        Self {
-            backlog,
-            taken,
-            rows: CappedRows::default(),
-        }
-    }
-
-    pub fn append(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
-        for row in rows {
-            if !is_work(&row) || self.backlog && is_done(&row) || self.taken.contains(&row.key) {
-                continue;
-            }
-            if self.rows.offer(row) {
-                return Appended::Capped;
-            }
-        }
-        next.map_or(Appended::Complete, Appended::Next)
-    }
-
-    #[must_use]
-    pub fn into_section(self, key: SectionKey, sprint: Option<SprintHead>) -> Section {
-        Section::new(key, sprint, self.rows.list, self.rows.capped)
-    }
-}
-
-impl PageSink for SectionRows<'_> {
-    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
-        self.append(rows, next)
-    }
-}
-
-#[derive(Debug)]
-pub struct KanbanRows {
-    status_ids: Vec<String>,
-    kind: BoardKind,
-    rows: CappedRows,
-}
-
-impl KanbanRows {
-    #[must_use]
-    pub fn new(status_ids: Vec<String>, kind: BoardKind) -> Self {
-        Self {
-            status_ids,
-            kind,
-            rows: CappedRows::default(),
-        }
-    }
-}
-
-impl PageSink for KanbanRows {
-    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
-        for row in rows {
-            if !self.status_ids.contains(&row.fields.status.id) || !self.kind.draws(&row) {
-                continue;
-            }
-            if self.rows.offer(row) {
-                return Appended::Capped;
-            }
-        }
-        next.map_or(Appended::Complete, Appended::Next)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct KanbanList {
     pub status_ids: Vec<String>,
-    pub list: IssueList,
-    pub capped: bool,
+    pub filter_id: Option<String>,
+    pub kept: KeptList<BoardQuery>,
 }
 
 impl KanbanList {
     pub fn rows(&self) -> impl Iterator<Item = &IssueRow> {
-        self.list
+        self.kept
+            .shown
+            .rows
             .rows()
             .iter()
             .filter(|row| self.status_ids.contains(&row.fields.status.id))
@@ -303,37 +217,25 @@ impl KanbanList {
 
     #[must_use]
     pub fn loaded(&self) -> usize {
-        capped_count(self.capped, || self.rows().count())
+        self.rows().count()
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
-        self.list.set_saved(key, patch);
+        for list in self.kept.lists_mut() {
+            list.rows.set_saved(key, patch);
+        }
     }
 
-    pub fn carry(&mut self, former: &KanbanList, saving: impl Fn(&str) -> bool) {
-        let order: Vec<String> = former
-            .list
-            .rows()
-            .iter()
-            .map(|row| row.key.clone())
-            .collect();
-        for row in former.list.rows() {
-            let held = self.list.rows().iter().any(|listed| listed.key == row.key);
+    pub fn carry(&mut self, former: &IssueList, saving: impl Fn(&str) -> bool) {
+        let order: Vec<String> = former.rows().iter().map(|row| row.key.clone()).collect();
+        let list = &mut self.kept.shown.rows;
+        for row in former.rows() {
+            let held = list.rows().iter().any(|listed| listed.key == row.key);
             if held || !saving(&row.key) {
                 continue;
             }
-            let at = former_place(self.list.rows(), &row.key, &order);
-            self.list.put_at(at, row.clone());
-        }
-    }
-}
-
-impl From<KanbanRows> for KanbanList {
-    fn from(gathered: KanbanRows) -> Self {
-        Self {
-            status_ids: gathered.status_ids,
-            list: gathered.rows.list,
-            capped: gathered.rows.capped,
+            let at = former_place(list.rows(), &row.key, &order);
+            list.put_at(at, row.clone());
         }
     }
 }
@@ -352,30 +254,30 @@ pub fn category_counts<'a>(rows: impl Iterator<Item = &'a IssueRow>) -> [usize; 
     counts
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Section {
     pub key: SectionKey,
     pub sprint: Option<SprintHead>,
-    pub list: IssueList,
-    pub capped: bool,
-    pub changed: bool,
+    pub kept: KeptList<BoardQuery>,
+    pub reread: bool,
 }
 
 impl Section {
     #[must_use]
-    pub fn new(key: SectionKey, sprint: Option<SprintHead>, list: IssueList, capped: bool) -> Self {
+    pub fn new(key: SectionKey, sprint: Option<SprintHead>, kept: KeptList<BoardQuery>) -> Self {
         Self {
             key,
             sprint,
-            list,
-            capped,
-            changed: false,
+            kept,
+            reread: false,
         }
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &IssueRow> {
         let backlog = self.key == SectionKey::Backlog;
-        self.list
+        self.kept
+            .shown
+            .rows
             .rows()
             .iter()
             .filter(move |row| !(backlog && is_done(row)))
@@ -396,34 +298,57 @@ impl Section {
 
     #[must_use]
     pub fn loaded_with(&self, moving: &[Moving<'_>]) -> usize {
-        let touched = self.changed
-            || moving.iter().any(|held| {
-                held.to == self.key || self.list.rows().iter().any(|row| row.key == held.key)
-            });
-        capped_count(self.capped && !touched, || self.rows_with(moving).len())
+        self.rows_with(moving).len()
+    }
+
+    #[must_use]
+    pub fn extent(&self, moving: &[Moving<'_>]) -> Extent {
+        self.kept.extent(self.loaded_with(moving))
     }
 
     fn set_saved(&mut self, key: &str, patch: &RowPatch) {
-        self.list.set_saved(key, patch);
+        for list in self.kept.lists_mut() {
+            list.rows.set_saved(key, patch);
+        }
     }
 
     fn held(&self, key: &str) -> Option<&IssueRow> {
-        self.list.rows().iter().find(|row| row.key == key)
+        self.kept
+            .shown
+            .rows
+            .rows()
+            .iter()
+            .find(|row| row.key == key)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum BacklogLists {
     Sections(Vec<Section>),
-    Kanban(KanbanList),
+    Kanban(Box<KanbanList>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadLists {
+    Sections(Vec<SprintHead>),
+    Kanban {
+        status_ids: Vec<String>,
+        filter_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BacklogAnswer {
+    pub line: BoardLine,
+    pub active: Option<ShownSprint>,
+    pub lists: HeadLists,
+}
+
+#[derive(Debug, Clone)]
 pub struct BacklogResult {
     pub line: BoardLine,
     pub active: Option<ShownSprint>,
     pub lists: BacklogLists,
-    pub reads: ProjectReads,
 }
 
 impl BacklogResult {
@@ -434,12 +359,14 @@ impl BacklogResult {
                 let backlog = sections
                     .iter()
                     .find(|section| section.key == SectionKey::Backlog);
-                copy::backlog_tab_count(
-                    backlog.map_or(0, |section| section.loaded_with(moving)),
-                    backlog.is_some_and(|section| section.capped),
-                )
+                let loaded = backlog.map_or(0, |section| section.loaded_with(moving));
+                let extent = backlog.map_or(Extent::Whole, |section| section.extent(moving));
+                copy::tab_tally(loaded, extent)
             }
-            BacklogLists::Kanban(held) => copy::kanban_tab_count(held.rows().count()),
+            BacklogLists::Kanban(held) => {
+                let loaded = held.loaded();
+                copy::tab_tally(loaded, held.kept.extent(loaded))
+            }
         }
     }
 
@@ -489,7 +416,13 @@ impl BacklogResult {
     pub fn listed_any(&self, key: &str) -> Option<&IssueRow> {
         match &self.lists {
             BacklogLists::Sections(_) => self.listed(key),
-            BacklogLists::Kanban(held) => held.list.rows().iter().find(|row| row.key == key),
+            BacklogLists::Kanban(held) => held
+                .kept
+                .shown
+                .rows
+                .rows()
+                .iter()
+                .find(|row| row.key == key),
         }
     }
 
@@ -498,6 +431,48 @@ impl BacklogResult {
         match &self.lists {
             BacklogLists::Sections(sections) => sections.iter().flat_map(Section::rows).collect(),
             BacklogLists::Kanban(held) => held.rows().collect(),
+        }
+    }
+
+    #[must_use]
+    pub fn held_before(&self, key: SectionKey) -> HashSet<&str> {
+        self.sections()
+            .iter()
+            .take_while(|section| section.key != key)
+            .flat_map(|section| {
+                let newest = section.kept.restart.as_ref().unwrap_or(&section.kept.shown);
+                newest.rows.rows()
+            })
+            .map(|row| row.key.as_str())
+            .collect()
+    }
+
+    pub fn settle_ownership(&mut self, key: SectionKey) {
+        let BacklogLists::Sections(sections) = &mut self.lists else {
+            return;
+        };
+        let Some(at) = sections.iter().position(|section| section.key == key) else {
+            return;
+        };
+        let (earlier, later) = sections.split_at_mut(at + 1);
+        let kept = &earlier[at].kept;
+        let settled = kept.restart.is_none();
+        let owned: Vec<String> = kept
+            .restart
+            .as_ref()
+            .unwrap_or(&kept.shown)
+            .rows
+            .rows()
+            .iter()
+            .map(|row| row.key.clone())
+            .collect();
+        for section in later {
+            let shown = settled.then_some(&mut section.kept.shown);
+            for list in shown.into_iter().chain(section.kept.restart.as_mut()) {
+                for key in &owned {
+                    list.yield_row(key);
+                }
+            }
         }
     }
 
@@ -549,16 +524,18 @@ impl BacklogResult {
         let Some(row) = sections
             .iter_mut()
             .find(|section| section.key == to)
-            .and_then(|section| section.list.remove(key))
+            .and_then(|section| section.kept.remove_row(key))
         else {
             return;
         };
         for section in sections {
             if section.key == from {
-                let at = former_place(section.list.rows(), key, former);
-                section.list.put_at(at, row.clone());
+                for list in section.kept.lists_mut() {
+                    let at = former_place(list.rows.rows(), key, former);
+                    list.rows.put_at(at, row.clone());
+                }
             } else {
-                section.list.remove(key);
+                section.kept.remove_row(key);
             }
         }
     }
@@ -594,11 +571,9 @@ impl BacklogResult {
         }
         for section in sections {
             if section.key == to {
-                if section.list.keep(row.clone()) {
-                    section.changed = true;
-                }
-            } else if section.list.remove(key).is_some() {
-                section.changed = true;
+                section.kept.place_row(&row, None);
+            } else {
+                section.kept.remove_row(key);
             }
         }
     }
@@ -613,13 +588,29 @@ impl BacklogResult {
             BacklogLists::Kanban(held) => held.set_saved(key, patch),
         }
     }
+
+    pub fn leave(&mut self, stopped: &mut Vec<ListId>) -> bool {
+        let mut whole = true;
+        match &mut self.lists {
+            BacklogLists::Sections(sections) => {
+                for section in sections {
+                    let id = ListId::Section(section.key);
+                    whole &= leave_list(&mut section.kept, id, stopped);
+                }
+            }
+            BacklogLists::Kanban(held) => {
+                whole &= leave_list(&mut held.kept, ListId::KanbanBacklog, stopped);
+            }
+        }
+        whole
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptBacklog {
-    pub result: BacklogResult,
-    pub count: Option<String>,
-    pub stamps: HashMap<SectionKey, u64>,
+fn leave_list(kept: &mut KeptList<BoardQuery>, id: ListId, stopped: &mut Vec<ListId>) -> bool {
+    if kept.shown.loading() || kept.restart.is_some() {
+        stopped.push(id);
+    }
+    kept.leave()
 }
 
 fn former_place(held: &[IssueRow], key: &str, former: &[String]) -> usize {
@@ -631,83 +622,6 @@ fn former_place(held: &[IssueRow], key: &str, former: &[String]) -> usize {
     after
         .or_else(|| former[at + 1..].iter().find_map(found))
         .unwrap_or(held.len())
-}
-
-fn keep_each_key_once(sections: &mut [Section]) {
-    let mut taken: HashSet<String> = HashSet::new();
-    for section in sections {
-        let repeated: Vec<String> = section
-            .list
-            .rows()
-            .iter()
-            .filter(|row| taken.contains(&row.key))
-            .map(|row| row.key.clone())
-            .collect();
-        for key in repeated {
-            section.list.remove(&key);
-        }
-        taken.extend(section.list.rows().iter().map(|row| row.key.clone()));
-    }
-}
-
-impl KeptBacklog {
-    pub fn reread(&mut self, asked: u64, answered: Vec<Section>) {
-        let BacklogLists::Sections(sections) = &mut self.result.lists else {
-            return;
-        };
-        for fresh in answered {
-            if self
-                .stamps
-                .get(&fresh.key)
-                .is_some_and(|held| *held >= asked)
-            {
-                continue;
-            }
-            if let Some(held) = sections.iter_mut().find(|held| held.key == fresh.key) {
-                held.list = fresh.list;
-                held.capped = fresh.capped;
-                held.changed = false;
-                self.stamps.insert(fresh.key, asked);
-            }
-        }
-        keep_each_key_once(sections);
-    }
-
-    pub fn carry_newer(&self, landed: &mut BacklogResult, asked: u64) -> HashMap<SectionKey, u64> {
-        let BacklogLists::Sections(sections) = &mut landed.lists else {
-            return HashMap::new();
-        };
-        let mut stamps = HashMap::new();
-        let mut carried = false;
-        for section in sections.iter_mut() {
-            let newer = self
-                .stamps
-                .get(&section.key)
-                .filter(|held| **held > asked)
-                .zip(
-                    self.result
-                        .sections()
-                        .iter()
-                        .find(|held| held.key == section.key),
-                );
-            match newer {
-                Some((&stamp, held)) => {
-                    section.list.clone_from(&held.list);
-                    section.capped = held.capped;
-                    section.changed = held.changed;
-                    stamps.insert(section.key, stamp);
-                    carried = true;
-                }
-                None => {
-                    stamps.insert(section.key, asked);
-                }
-            }
-        }
-        if carried {
-            keep_each_key_once(sections);
-        }
-        stamps
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -740,9 +654,11 @@ impl Default for BacklogLoad {
 
 #[cfg(test)]
 mod tests {
-    use jira_api::{Board, IssueType, Sprint, StatusCategory};
+    use jira_api::{Board, IssueType, SectionList, SectionQuery, Sprint, StatusCategory};
 
     use super::*;
+    use crate::state::board::BoardKind;
+    use crate::state::paged_list::Reach;
     use crate::test_rows::{dated_sprint, row_with, sprint, status};
 
     fn flags<'a>(order: &[DrawnKey<'a>]) -> Vec<(&'a str, bool, bool)> {
@@ -782,20 +698,32 @@ mod tests {
         section.rows().map(|row| row.key.as_str()).collect()
     }
 
-    fn section(key: SectionKey, rows: Vec<IssueRow>) -> Section {
-        let mut list = IssueList::default();
-        for row in rows {
-            list.keep(row);
+    fn section_query(key: SectionKey) -> BoardQuery {
+        let list = match key {
+            SectionKey::Sprint(id) => SectionList::Sprint(id),
+            SectionKey::Backlog => SectionList::Backlog(1),
+        };
+        BoardQuery::Section {
+            query: SectionQuery {
+                list,
+                project_key: "A".to_owned(),
+            },
         }
-        Section::new(key, None, list, false)
     }
 
-    fn taken_by(backlog: bool, taken: &[&str], rows: Vec<IssueRow>) -> Vec<String> {
-        let taken = taken.iter().map(|key| (*key).to_owned()).collect();
-        let mut sink = SectionRows::new(backlog, &taken);
-        assert_eq!(sink.append(rows, None), Appended::Complete);
-        let held = sink.into_section(SectionKey::Backlog, None);
-        held.list.rows().iter().map(|row| row.key.clone()).collect()
+    fn landed(query: BoardQuery, rows: Vec<IssueRow>, more: bool) -> KeptList<BoardQuery> {
+        let (mut kept, _) = KeptList::started_with(query, 1, Reach::Rows(rows.len()));
+        let next = more.then(|| "more".to_owned());
+        let _ = kept.page(1, None, Ok((rows, next)));
+        kept
+    }
+
+    fn section(key: SectionKey, rows: Vec<IssueRow>) -> Section {
+        Section::new(key, None, landed(section_query(key), rows, false))
+    }
+
+    fn open_section(key: SectionKey, rows: Vec<IssueRow>) -> Section {
+        Section::new(key, None, landed(section_query(key), rows, true))
     }
 
     #[test]
@@ -906,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn a_section_keeps_standard_issues_and_the_backlog_only_the_unfinished_ones() {
+    fn a_section_query_keeps_standard_issues_and_the_backlog_only_the_unfinished_ones() {
         let page = || {
             vec![
                 row("EPIC-1", Some(1), false, Some("new")),
@@ -917,49 +845,46 @@ mod tests {
                 row("DONE-1", Some(0), false, Some("done")),
                 row("ODD-1", Some(0), true, Some("new")),
                 unlevelled_epic("BARE-3"),
-                open("TAKEN-1"),
-                open("STD-1"),
             ]
+        };
+        let kept_by = |key: SectionKey| -> Vec<String> {
+            let query = section_query(key);
+            page()
+                .into_iter()
+                .filter(|row| query.keeps(row))
+                .map(|row| row.key)
+                .collect()
         };
 
         assert_eq!(
-            taken_by(false, &["TAKEN-1"], page()),
+            kept_by(SectionKey::Sprint(14)),
             ["STD-1", "BARE-1", "DONE-1"]
         );
-        assert_eq!(taken_by(true, &["TAKEN-1"], page()), ["STD-1", "BARE-1"]);
+        assert_eq!(kept_by(SectionKey::Backlog), ["STD-1", "BARE-1"]);
     }
 
     #[test]
-    fn a_section_is_capped_only_when_a_row_past_the_thousandth_arrives() {
-        let full: Vec<IssueRow> = (0..ISSUE_CAP).map(|at| open(&format!("A-{at}"))).collect();
-        let dropped = vec![
-            row("EPIC-1", Some(1), false, Some("new")),
-            row("DONE-1", Some(0), false, Some("done")),
-        ];
-        let taken = HashSet::new();
-        let after = |text: &str| Some(text.to_owned());
+    fn a_section_reads_open_until_its_chain_ends_whole_after_and_unread_before_its_first_page() {
+        let rows = || vec![open("A-1"), open("A-2")];
+        let unread = Section::new(
+            SectionKey::Backlog,
+            None,
+            KeptList::started_with(section_query(SectionKey::Backlog), 1, Reach::Rows(2)).0,
+        );
 
-        let mut sink = SectionRows::new(true, &taken);
+        assert_eq!(unread.extent(&[]), Extent::Unread);
         assert_eq!(
-            sink.append(full.clone(), after("b")),
-            Appended::Next("b".to_owned())
+            open_section(SectionKey::Backlog, rows()).extent(&[]),
+            Extent::Open
         );
         assert_eq!(
-            sink.append(dropped.clone(), after("c")),
-            Appended::Next("c".to_owned())
+            section(SectionKey::Backlog, rows()).extent(&[]),
+            Extent::Whole
         );
         assert_eq!(
-            sink.append(vec![open("A-over")], after("d")),
-            Appended::Capped
+            section(SectionKey::Backlog, Vec::new()).extent(&[]),
+            Extent::Whole
         );
-        let held = sink.into_section(SectionKey::Backlog, None);
-        assert!(held.capped);
-        assert_eq!(held.rows().count(), ISSUE_CAP);
-
-        let mut sink = SectionRows::new(true, &taken);
-        let _ = sink.append(full, after("b"));
-        assert_eq!(sink.append(dropped, None), Appended::Complete);
-        assert!(!sink.into_section(SectionKey::Backlog, None).capped);
     }
 
     #[test]
@@ -999,7 +924,6 @@ mod tests {
             }),
             active: None,
             lists: BacklogLists::Sections(sections),
-            reads: ProjectReads::default(),
         }
     }
 
@@ -1034,14 +958,14 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_section_that_loses_a_row_stays_capped() {
-        let mut backlog = section(SectionKey::Backlog, vec![open("A-1"), open("A-2")]);
-        backlog.capped = true;
+    fn an_open_backlog_that_loses_a_row_counts_the_rows_it_holds_and_keeps_the_plus() {
+        let backlog = open_section(SectionKey::Backlog, vec![open("A-1"), open("A-2")]);
         let mut held = result(vec![backlog]);
+        assert_eq!(held.tab_count_with(&[]), "2+");
 
         held.set_saved("A-1", &finished());
 
-        assert_eq!(held.tab_count_with(&[]), "1,000+");
+        assert_eq!(held.tab_count_with(&[]), "1+");
     }
 
     fn in_status(key: &str, status_id: &str, level: Option<i32>) -> IssueRow {
@@ -1050,8 +974,23 @@ mod tests {
         row
     }
 
-    fn column(kind: BoardKind) -> KanbanRows {
-        KanbanRows::new(vec!["1".to_owned(), "2".to_owned()], kind)
+    fn kanban_query(kind: BoardKind) -> BoardQuery {
+        BoardQuery::Kanban {
+            query: SectionQuery {
+                list: SectionList::Kanban(1),
+                project_key: "A".to_owned(),
+            },
+            status_ids: vec!["1".to_owned(), "2".to_owned()],
+            kind,
+        }
+    }
+
+    fn column(kind: BoardKind, rows: Vec<IssueRow>, more: bool) -> KanbanList {
+        KanbanList {
+            status_ids: vec!["1".to_owned(), "2".to_owned()],
+            filter_id: None,
+            kept: landed(kanban_query(kind), rows, more),
+        }
     }
 
     fn listed(held: &KanbanList) -> Vec<&str> {
@@ -1059,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kanban_backlog_keeps_the_column_statuses_and_the_levels_the_board_draws_once() {
+    fn a_kanban_query_keeps_the_column_statuses_and_the_levels_the_board_draws_once() {
         let page = || {
             vec![
                 in_status("A-1", "2", Some(0)),
@@ -1079,46 +1018,33 @@ mod tests {
                 vec!["A-1", "A-4", "EPIC-1", "SUB-1", "BARE-1"],
             ),
         ] {
-            let mut sink = column(kind);
+            let query = kanban_query(kind);
+            let wanted: Vec<IssueRow> = page().into_iter().filter(|row| query.keeps(row)).collect();
 
-            assert_eq!(sink.take(page(), None), Appended::Complete);
+            let held = column(kind, wanted, false);
 
-            assert_eq!(listed(&KanbanList::from(sink)), kept, "{kind:?}");
+            assert_eq!(listed(&held), kept, "{kind:?}");
         }
     }
 
     #[test]
-    fn a_kanban_backlog_is_capped_only_when_a_kept_row_past_the_thousandth_arrives() {
-        let full: Vec<IssueRow> = (0..ISSUE_CAP)
-            .map(|at| in_status(&format!("A-{at}"), "1", Some(0)))
-            .collect();
-        let dropped = vec![
-            in_status("A-0", "1", Some(0)),
-            in_status("B-1", "9", Some(0)),
-        ];
-        let after = |text: &str| Some(text.to_owned());
+    fn a_kanban_backlog_counts_the_rows_it_holds_with_a_plus_only_while_its_chain_is_open() {
+        let rows = || {
+            vec![
+                in_status("A-1", "1", Some(0)),
+                in_status("A-2", "2", Some(0)),
+            ]
+        };
+        let tab_of = |held: KanbanList| BacklogResult {
+            lists: BacklogLists::Kanban(Box::new(held)),
+            ..result(Vec::new())
+        };
 
-        let mut sink = column(BoardKind::Kanban);
-        assert_eq!(
-            sink.take(full.clone(), after("b")),
-            Appended::Next("b".to_owned())
-        );
-        assert_eq!(
-            sink.take(dropped.clone(), after("c")),
-            Appended::Next("c".to_owned())
-        );
-        assert_eq!(sink.take(Vec::new(), None), Appended::Complete);
-        assert!(!KanbanList::from(sink).capped);
+        let open = tab_of(column(BoardKind::Kanban, rows(), true));
+        let whole = tab_of(column(BoardKind::Kanban, rows(), false));
 
-        let mut sink = column(BoardKind::Kanban);
-        let _ = sink.take(full, after("b"));
-        assert_eq!(
-            sink.take(vec![in_status("A-over", "2", Some(0))], after("c")),
-            Appended::Capped
-        );
-        let held = KanbanList::from(sink);
-        assert!(held.capped);
-        assert_eq!(held.rows().count(), ISSUE_CAP);
+        assert_eq!(open.tab_count_with(&[]), "2+");
+        assert_eq!(whole.tab_count_with(&[]), "2");
     }
 
     fn moved_to(status_id: &str) -> RowPatch {
@@ -1133,11 +1059,8 @@ mod tests {
 
     #[test]
     fn a_saved_status_outside_the_column_takes_the_row_out_and_back_to_its_place() {
-        let mut sink = column(BoardKind::Kanban);
-        let rows = ["A-1", "A-2", "A-3"].map(|key| in_status(key, "1", Some(0)));
-        let _ = sink.take(rows.to_vec(), None);
         let mut held = BacklogResult {
-            lists: BacklogLists::Kanban(sink.into()),
+            lists: BacklogLists::Kanban(Box::new(waiting(&["A-1", "A-2", "A-3"]))),
             ..result(Vec::new())
         };
 
@@ -1252,11 +1175,6 @@ mod tests {
         assert_eq!(offered(&open("A-2")), 3);
     }
 
-    fn capped(mut section: Section) -> Section {
-        section.capped = true;
-        section
-    }
-
     fn drawn_with<'a>(held: &'a BacklogResult, moving: &[Moving<'a>]) -> Vec<Vec<&'a str>> {
         held.sections()
             .iter()
@@ -1304,10 +1222,10 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_section_a_move_touches_counts_its_rows_and_keeps_the_plus() {
+    fn an_open_section_a_move_touches_counts_its_loaded_rows_and_keeps_the_plus() {
         let mut held = result(vec![
             section(SectionKey::Sprint(14), Vec::new()),
-            capped(section(SectionKey::Backlog, vec![open("A-1"), open("A-2")])),
+            open_section(SectionKey::Backlog, vec![open("A-1"), open("A-2")]),
         ]);
         let row = open("A-1");
         let moving = [Moving {
@@ -1316,7 +1234,7 @@ mod tests {
             row: &row,
         }];
 
-        assert_eq!(held.tab_count_with(&[]), "1,000+");
+        assert_eq!(held.tab_count_with(&[]), "2+");
         assert_eq!(held.tab_count_with(&moving), "1+");
 
         held.place("A-1", SectionKey::Sprint(14), None);
@@ -1337,61 +1255,6 @@ mod tests {
         assert_eq!(drawn(&held), moved);
         held.place("A-9", SectionKey::Backlog, Some(&open("A-9")));
         assert_eq!(drawn(&held), [vec!["A-1", "A-2"], vec!["A-3", "A-9"]]);
-    }
-
-    fn kept(sections: Vec<Section>) -> KeptBacklog {
-        KeptBacklog {
-            result: result(sections),
-            count: None,
-            stamps: HashMap::new(),
-        }
-    }
-
-    #[test]
-    fn a_reread_replaces_its_lists_unless_a_newer_one_did_and_keeps_each_key_once() {
-        let mut held = kept(vec![
-            capped(section(SectionKey::Sprint(14), vec![open("A-1")])),
-            section(SectionKey::Backlog, vec![open("A-2"), open("A-3")]),
-        ]);
-
-        held.reread(
-            5,
-            vec![section(
-                SectionKey::Sprint(14),
-                vec![open("A-3"), open("A-1")],
-            )],
-        );
-
-        assert_eq!(drawn(&held.result), [vec!["A-3", "A-1"], vec!["A-2"]]);
-        assert!(!held.result.sections()[0].capped);
-
-        held.reread(4, vec![section(SectionKey::Sprint(14), Vec::new())]);
-        assert_eq!(drawn(&held.result), [vec!["A-3", "A-1"], vec!["A-2"]]);
-    }
-
-    #[test]
-    fn a_load_asked_before_a_reread_keeps_the_newer_list() {
-        let mut held = kept(vec![
-            section(SectionKey::Sprint(14), vec![open("A-1")]),
-            section(SectionKey::Backlog, vec![open("A-2")]),
-        ]);
-        held.reread(
-            5,
-            vec![section(
-                SectionKey::Sprint(14),
-                vec![open("A-1"), open("A-2")],
-            )],
-        );
-        let mut older = one_and_two();
-        let stamps = held.carry_newer(&mut older, 4);
-        assert_eq!(drawn(&older), [vec!["A-1", "A-2"], vec!["A-3"]]);
-        assert_eq!(stamps.get(&SectionKey::Sprint(14)), Some(&5));
-        assert_eq!(stamps.get(&SectionKey::Backlog), Some(&4));
-
-        let mut newer = one_and_two();
-        let stamps = held.carry_newer(&mut newer, 6);
-        assert_eq!(drawn(&newer), [vec!["A-1"], vec!["A-2", "A-3"]]);
-        assert_eq!(stamps.get(&SectionKey::Sprint(14)), Some(&6));
     }
 
     #[test]
@@ -1462,17 +1325,20 @@ mod tests {
         ] {
             let mut held = result(vec![
                 section(SectionKey::Sprint(14), vec![open("A-2"), open("B-1")]),
-                capped(section(
+                open_section(
                     SectionKey::Backlog,
                     left.iter().map(|key| open(key)).collect(),
-                )),
+                ),
             ]);
 
             held.restore("A-2", SectionKey::Backlog, SectionKey::Sprint(14), &former);
 
             assert_eq!(drawn(&held), [vec!["B-1"], expected], "{left:?}");
-            assert!(!held.sections()[1].changed);
-            assert_eq!(held.tab_count_with(&[]), "1,000+");
+            assert_eq!(
+                held.tab_count_with(&[]),
+                format!("{}+", left.len() + 1),
+                "{left:?}"
+            );
         }
     }
 
@@ -1495,14 +1361,11 @@ mod tests {
     }
 
     fn waiting(keys: &[&str]) -> KanbanList {
-        let mut sink = column(BoardKind::Kanban);
-        sink.take(
-            keys.iter()
-                .map(|key| in_status(key, "1", Some(0)))
-                .collect(),
-            None,
-        );
-        sink.into()
+        let rows = keys
+            .iter()
+            .map(|key| in_status(key, "1", Some(0)))
+            .collect();
+        column(BoardKind::Kanban, rows, false)
     }
 
     #[test]
@@ -1514,8 +1377,7 @@ mod tests {
                 kind: BoardKind::Kanban,
             },
             active: None,
-            lists: BacklogLists::Kanban(waiting(&["A-1", "A-2", "A-3"])),
-            reads: ProjectReads::default(),
+            lists: BacklogLists::Kanban(Box::new(waiting(&["A-1", "A-2", "A-3"]))),
         };
 
         let order = held.drawn_order(&[], None, |row| row.key != "A-3", |key| key == "A-2");
@@ -1534,11 +1396,13 @@ mod tests {
         let former = waiting(&["A-1", "A-2", "A-3", "A-4"]);
         let mut landed = waiting(&["A-1", "A-4"]);
 
-        landed.carry(&former, |key| key == "A-2" || key == "A-3" || key == "B-9");
+        landed.carry(&former.kept.shown.rows, |key| {
+            key == "A-2" || key == "A-3" || key == "B-9"
+        });
 
         assert_eq!(listed(&landed), ["A-1", "A-2", "A-3", "A-4"]);
         let mut again = waiting(&["A-1", "A-2", "A-4"]);
-        again.carry(&former, |key| key == "A-2");
+        again.carry(&former.kept.shown.rows, |key| key == "A-2");
         assert_eq!(listed(&again), ["A-1", "A-2", "A-4"]);
     }
 }

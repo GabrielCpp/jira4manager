@@ -16,7 +16,7 @@ use crate::views::detail_pane::LEADING_SHRINK;
 use crate::views::layout::Band;
 use crate::views::sidebar::Chosen;
 use crate::views::{epic_list, issues_toolbar, send};
-use crate::widget::{button, note, project_dot, quiet_text, region, region_of};
+use crate::widget::{button, note, project_dot, quiet_text, region, region_of, tally};
 use crate::{a11y, strings};
 
 pub const MENU_ID: &str = "sidebar-menu";
@@ -148,7 +148,7 @@ fn tabs(view: &TabsView, handle: &Rc<CoreHandle>) -> impl IntoElement {
         let backlog = tab("board-tab-backlog", &held.label, BoardTab::Backlog);
         match &held.count {
             Some(count) => {
-                let count = note("board-tab-backlog-count", Role::Label, count);
+                let count = tally("board-tab-backlog-count", count, held.count_quiet);
                 backlog.text(copy::BACKLOG).suffix(count)
             }
             None => backlog,

@@ -20,13 +20,15 @@ use crate::views::drawn_page::DrawnPage;
 use crate::views::edge_scroll::{EdgeScroll, Target};
 use crate::views::filter::no_match_line;
 use crate::views::issue_groups::{ChipFit, chip_owner, epic_chip, label_chip};
+use crate::views::list_end;
 use crate::views::list_states::{self, Area, Failure, centered};
 use crate::views::scroll_bar;
 use crate::views::send;
 use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
 use crate::widget::{
-    accent_color, avatar, drag_preview, note, pressable, quiet_line, region, saving_mark,
+    accent_color, avatar, drag_preview, note, pressable, quiet_line, region, region_of,
+    saving_mark, tally,
 };
 
 pub const REGION_ID: &str = "board";
@@ -173,6 +175,11 @@ pub fn spot(board: &BoardView, control: &str) -> Option<Spot> {
 }
 
 #[must_use]
+pub fn card_id_of(key: &str) -> String {
+    format!("{CARD_PREFIX}{key}")
+}
+
+#[must_use]
 pub fn card_id(board: &BoardView, (column, card): Spot) -> Option<String> {
     let key = card_key(board, (column, card))?;
     Some(format!("{CARD_PREFIX}{key}"))
@@ -246,7 +253,7 @@ pub fn render(board: &BoardView, controls: &Controls, handle: &Rc<CoreHandle>, c
     let bar = board
         .bar
         .as_ref()
-        .map(|bar| board_bar::render(bar, &controls.bar, handle, cx));
+        .map(|bar| board_bar::render(bar, &controls.bar, "board", handle, cx));
     v_flex()
         .flex_1()
         .min_h_0()
@@ -274,7 +281,10 @@ fn content(
                 retry: retry(),
                 retry_name: strings::TRY_AGAIN,
             };
-            let area = div().id("board-failure").flex().flex_col().items_center();
+            let area = region("board-failure", copy::BOARD_FAILED, Role::Group)
+                .flex()
+                .flex_col()
+                .items_center();
             list_states::failure(area, failed, handle, cx).into_any_element()
         }
         BoardContent::NoBoard => {
@@ -290,9 +300,10 @@ fn content(
         BoardContent::Columns {
             columns,
             empty,
-            capped,
             no_match,
             movable,
+            end,
+            ..
         } => v_flex()
             .flex_1()
             .min_h_0()
@@ -313,9 +324,11 @@ fn content(
                 let pending = controls.bar.pills.pending;
                 no_match_line("board-no-match", line, handle, pending, cx)
             }))
-            .when(*capped, |area| {
-                area.child(quiet_line("board-cap", copy::BOARD_CAPPED, cx))
-            })
+            .children(end.as_ref().map(|end| {
+                h_flex()
+                    .justify_center()
+                    .child(list_end::render(end, handle, cx))
+            }))
             .into_any_element(),
     }
 }
@@ -359,9 +372,7 @@ fn columns_row(
     cx: &App,
 ) -> impl IntoElement {
     let scroll = controls.scroll;
-    let mut row = div()
-        .id(COLUMNS_ID)
-        .debug_selector(|| COLUMNS_ID.to_owned())
+    let mut row = region_of(div(), COLUMNS_ID, copy::BOARD_COLUMNS, Role::Group)
         .flex()
         .gap_3()
         .flex_1()
@@ -432,7 +443,7 @@ fn column(at: usize, held: &ColumnView, drawing: &Drawing, cx: &App) -> impl Int
                 .text_color(cx.theme().foreground),
         )
         .child(
-            note(&format!("{id}-count"), Role::Label, &held.count)
+            tally(&format!("{id}-count"), &held.count, held.count_quiet)
                 .flex_none()
                 .text_color(cx.theme().muted_foreground),
         );

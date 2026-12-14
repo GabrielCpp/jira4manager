@@ -7,8 +7,8 @@ use super::{CoreHarness, project_open, requests_of};
 use crate::Intent;
 use crate::snapshot::{
     BacklogContent, BacklogView, BoardContent, BoardIntent, BoardPickerView, BoardTab, BoardView,
-    CardView, Indicator, KanbanBacklogView, MainView, Screen, SectionKey, SectionView, Snapshot,
-    TabsView, ViewKind,
+    CardView, Indicator, KanbanBacklogView, ListEndView, MainView, Screen, SectionKey, SectionView,
+    Snapshot, TabsView, ViewKind,
 };
 
 pub const NO_ANSWER: Duration = Duration::from_secs(30);
@@ -141,9 +141,9 @@ pub fn empty_line(harness: &CoreHarness) -> Option<String> {
 }
 
 #[must_use]
-pub fn capped_board(harness: &CoreHarness) -> bool {
+pub fn board_end(harness: &CoreHarness) -> Option<ListEndView> {
     match board_content(harness) {
-        BoardContent::Columns { capped, .. } => capped,
+        BoardContent::Columns { end, .. } => end,
         other => panic!("expected columns, got {other:?}"),
     }
 }

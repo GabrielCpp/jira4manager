@@ -1,10 +1,11 @@
 use j4m_core::snapshot::{
-    Added, ChildrenView, EpicGroupView, EpicsContent, EpicsView, GroupHead, GroupView, IssuesState,
-    IssuesView, ListEndView, ListId, MainView,
+    Added, BacklogContent, BacklogView, BoardContent, BoardView, ChildrenView, EpicGroupView,
+    EpicsContent, EpicsView, GroupHead, GroupView, IssuesState, IssuesView, ListEndView, ListId,
+    MainView,
 };
 
 use crate::views::child_row::HEADING_ID;
-use crate::views::list_end;
+use crate::views::{backlog, board, list_end};
 
 const ISSUE_LIST_ID: &str = "issue-list";
 const EPIC_LIST_ID: &str = "epic-list";
@@ -109,7 +110,7 @@ pub fn of_children(main: &MainView) -> Option<Lists> {
         return None;
     };
     Some(Lists {
-        ends: end.iter().cloned().collect(),
+        ends: end.iter().map(|end| (**end).clone()).collect(),
         added: added.iter().cloned().collect(),
         groups: Vec::new(),
         rows: vec![(
@@ -119,6 +120,71 @@ pub fn of_children(main: &MainView) -> Option<Lists> {
         home: HEADING_ID,
         row_id: child_id,
     })
+}
+
+#[must_use]
+pub fn of_board(view: &BoardView) -> Option<Lists> {
+    let BoardContent::Columns {
+        columns,
+        end,
+        added,
+        ..
+    } = &view.content
+    else {
+        return None;
+    };
+    let keys = columns
+        .iter()
+        .flat_map(|column| column.cards.iter().map(|card| card.key.clone()))
+        .collect();
+    Some(Lists {
+        ends: end.iter().cloned().collect(),
+        added: added.iter().cloned().collect(),
+        groups: Vec::new(),
+        rows: vec![(ListId::Board, keys)],
+        home: board::REGION_ID,
+        row_id: board::card_id_of,
+    })
+}
+
+#[must_use]
+pub fn of_backlog(view: &BacklogView) -> Option<Lists> {
+    let keys = |rows: &[j4m_core::snapshot::RowView]| {
+        rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>()
+    };
+    match &view.content {
+        BacklogContent::Sections(sections) => Some(Lists {
+            ends: sections
+                .iter()
+                .filter_map(|section| section.end.clone())
+                .collect(),
+            added: sections
+                .iter()
+                .filter_map(|section| section.added.clone())
+                .collect(),
+            groups: sections
+                .iter()
+                .map(|section| Grouped {
+                    list: ListId::Section(section.key),
+                    head: section.id.clone(),
+                    expanded: section.expanded,
+                    rows: keys(&section.rows),
+                })
+                .collect(),
+            rows: Vec::new(),
+            home: backlog::REGION_ID,
+            row_id: backlog::row_id,
+        }),
+        BacklogContent::Kanban(held) => Some(Lists {
+            ends: held.end.iter().cloned().collect(),
+            added: held.added.iter().cloned().collect(),
+            groups: Vec::new(),
+            rows: vec![(ListId::KanbanBacklog, keys(&held.rows))],
+            home: backlog::REGION_ID,
+            row_id: backlog::row_id,
+        }),
+        BacklogContent::Loading | BacklogContent::Failed(_) => None,
+    }
 }
 
 impl Lists {
@@ -169,6 +235,14 @@ pub fn after_press(held: &str, was: &MainView, is: &MainView) -> Option<String> 
             is.epics.as_ref().map(of_epics),
         ),
         (of_children(was), epic_open.then(|| of_children(is))),
+        (
+            was.board.as_ref().and_then(of_board),
+            is.board.as_ref().map(of_board),
+        ),
+        (
+            was.backlog.as_ref().and_then(of_backlog),
+            is.backlog.as_ref().map(of_backlog),
+        ),
     ];
     pairs
         .iter()

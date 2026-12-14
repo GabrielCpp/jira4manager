@@ -3,6 +3,7 @@ pub mod backlog;
 pub mod backlog_move;
 pub mod board;
 pub mod board_filters;
+pub mod board_query;
 pub mod card_move;
 pub mod comment;
 pub mod content_edit;

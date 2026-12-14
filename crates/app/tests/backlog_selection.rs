@@ -515,10 +515,10 @@ fn escape_closes_the_innermost_open_thing_before_it_clears(cx: &mut TestAppConte
     assert!(!ui.has("create-dialog"));
     kept(&mut ui);
 
-    ui.tab_to("board-count");
-    assert!(ui.has("board-count-jql"));
+    ui.tab_to("backlog-count");
+    assert!(ui.has("backlog-count-jql"));
     ui.press("escape");
-    assert!(!ui.has("board-count-jql"));
+    assert!(!ui.has("backlog-count-jql"));
     kept(&mut ui);
 
     ui.focus_node(FILTER);

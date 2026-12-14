@@ -33,12 +33,22 @@ pub fn tick(ui: &mut Ui<'_>, slug: &str, text: &str) {
     ui.press("escape");
 }
 
+pub fn count_id(ui: &mut Ui<'_>) -> &'static str {
+    if ui.has("backlog-count") {
+        "backlog-count"
+    } else {
+        "board-count"
+    }
+}
+
 pub fn count_text(ui: &mut Ui<'_>) -> String {
-    ui.label("board-count")
+    let id = count_id(ui);
+    ui.label(id)
 }
 
 pub fn jql_text(ui: &mut Ui<'_>) -> String {
-    ui.label("board-count-jql")
+    let id = format!("{}-jql", count_id(ui));
+    ui.label(&id)
 }
 
 pub fn choose(ui: &mut Ui<'_>, name: &str) {
@@ -75,6 +85,7 @@ pub fn assert_no_bar(ui: &mut Ui<'_>) {
         "board-pill-",
         "board-clear-filters",
         "board-count",
+        "backlog-count",
     ];
     none(
         ui.nodes()

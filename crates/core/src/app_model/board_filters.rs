@@ -13,6 +13,7 @@ use crate::state::backlog::{BacklogLists, BacklogResult, Section};
 use crate::state::board::{BoardCards, BoardKind};
 use crate::state::filter::{EPIC_LEVEL, Filters};
 use crate::state::groups::StatusBook;
+use crate::state::kept_list::Extent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterScope {
@@ -60,12 +61,34 @@ impl<'a> LoadedTab<'a> {
         }
     }
 
-    fn capped(self) -> bool {
+    fn extent(self) -> Extent {
         match self {
-            LoadedTab::Board(cards) => cards.capped,
+            LoadedTab::Board(cards) => cards.kept.extent(self.rows().len()),
             LoadedTab::Backlog(result) => match &result.lists {
-                BacklogLists::Sections(sections) => sections.iter().any(|section| section.capped),
-                BacklogLists::Kanban(held) => held.capped,
+                BacklogLists::Sections(sections) => {
+                    let extents: Vec<Extent> =
+                        sections.iter().map(|section| section.extent(&[])).collect();
+                    if extents.iter().all(|held| *held == Extent::Unread) {
+                        Extent::Unread
+                    } else if extents.iter().all(|held| *held == Extent::Whole) {
+                        Extent::Whole
+                    } else {
+                        Extent::Open
+                    }
+                }
+                BacklogLists::Kanban(held) => held.kept.extent(held.loaded()),
+            },
+        }
+    }
+
+    fn quiet(self) -> bool {
+        match self {
+            LoadedTab::Board(cards) => cards.kept.in_flight(),
+            LoadedTab::Backlog(result) => match &result.lists {
+                BacklogLists::Sections(sections) => {
+                    sections.iter().any(|section| section.kept.in_flight())
+                }
+                BacklogLists::Kanban(held) => held.kept.in_flight(),
             },
         }
     }
@@ -127,7 +150,7 @@ impl AppModel {
     fn loaded_tab(&self) -> Option<LoadedTab<'_>> {
         if self.on_backlog() {
             let kept = self.kept_backlog(self.board.as_ref()?)?;
-            Some(LoadedTab::Backlog(&kept.result))
+            Some(LoadedTab::Backlog(kept))
         } else {
             self.drawn_cards().map(LoadedTab::Board)
         }
@@ -183,13 +206,15 @@ impl AppModel {
     fn scope_clause(&self, project: &str, tab: LoadedTab<'_>) -> Option<String> {
         let (status_ids, rows): (Vec<String>, _) = match tab {
             LoadedTab::Board(cards) => {
-                if cards.sprint.is_some() || cards.line.kind == BoardKind::Scrum {
+                if cards.head.sprint.is_some() || cards.head.line.kind == BoardKind::Scrum {
                     return cards
+                        .head
                         .sprint
                         .as_ref()
                         .map(|sprint| format!("sprint = {}", sprint.id));
                 }
                 let ids = cards
+                    .head
                     .columns
                     .iter()
                     .flat_map(|column| column.status_ids.iter().cloned());
@@ -221,6 +246,7 @@ impl AppModel {
                 pills: idle_pills(filters),
             },
             count: None,
+            count_quiet: false,
         }
     }
 
@@ -250,7 +276,8 @@ impl AppModel {
                 jql: Some(jql),
                 pills: pills_over(&rows, &self.board_epics(), filters, true),
             },
-            count: Some(copy::issue_tally(matched, tab.loaded(), tab.capped())),
+            count: Some(copy::issue_tally(matched, tab.loaded(), tab.extent())),
+            count_quiet: tab.quiet(),
         }
     }
 }

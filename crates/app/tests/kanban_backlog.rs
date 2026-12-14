@@ -2,14 +2,13 @@
 
 use gpui::{Role, TestAppContext, px};
 use j4m_app::a11y::Node;
-use j4m_app::strings;
 use j4m_core::copy;
 use jira_api::local_jira::{BacklogFault, Call, FakeJira};
 use jira_api::scenario::{KanbanRank, add_issue, fault_backlog, kanban_cap, kanban_empty};
 use support::board::{
-    SERVER_ERROR, adopt, assert_epic_pane, assert_issue_pane, assert_no_pane, await_backlog,
-    await_loaded, frames_after, kanban_world, listed_rows, refresh, row_of, rows_and,
-    signed_in_to_backlog, signed_in_to_board, tab_label,
+    adopt, assert_epic_pane, assert_issue_pane, assert_no_pane, await_backlog, await_loaded,
+    frames_after, kanban_world, listed_rows, refresh, row_of, signed_in_to_backlog,
+    signed_in_to_board, tab_label,
 };
 use support::board_filters::{CASE1_TYPES, bar_stops};
 use support::epics::{assert_role, focus_is};
@@ -44,7 +43,7 @@ fn drawn_ids(frame: &[Node]) -> Vec<&str> {
     frame
         .iter()
         .map(|node| node.id.as_str())
-        .filter(|id| id.starts_with("backlog-"))
+        .filter(|id| id.starts_with("backlog-") && !id.starts_with("backlog-count"))
         .collect()
 }
 
@@ -79,7 +78,7 @@ fn the_ranked_rows_stand_under_their_line_with_the_count_on_the_tab(cx: &mut Tes
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
 
     assert_eq!(listed_rows(&ui.nodes()), in_rank(&rank));
-    assert_role(&mut ui, "backlog-rows", Role::List, copy::BACKLOG);
+    assert_role(&mut ui, "backlog-sections", Role::List, copy::BACKLOG);
     assert_role(&mut ui, "backlog-kanban-line", Role::Status, ROWS_LINE);
     assert_eq!(tab_label(&mut ui), "Backlog, 3");
     assert_eq!(ui.label("board-tab-backlog-count"), "3");
@@ -97,7 +96,8 @@ fn the_ranked_rows_stand_under_their_line_with_the_count_on_the_tab(cx: &mut Tes
         "the age wraps: {age:?}"
     );
     for absent in [
-        "backlog-cap",
+        "backlog-list-end",
+        "backlog-list-more",
         "backlog-empty",
         "backlog-note",
         "backlog-open-in-browser",
@@ -181,7 +181,7 @@ fn tabbing_to_a_kanban_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppC
 
     ui.tab_to(&row);
 
-    let area = ui.bounds("backlog-rows");
+    let area = ui.bounds("backlog-sections");
     let drawn = ui.bounds(&row);
     assert!(
         drawn.top() >= area.top() && drawn.bottom() <= area.bottom(),
@@ -190,18 +190,42 @@ fn tabbing_to_a_kanban_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_skeleton_shows_from_the_first_frame_and_the_window_answers(cx: &mut TestAppContext) {
+fn the_list_shows_from_the_first_frame_under_a_busy_end_and_the_window_answers(
+    cx: &mut TestAppContext,
+) {
     let (fake, rank) = kanban_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let held = fake.hold(Call::BoardBacklog);
 
-    for frame in frames_after(&mut ui, "board-tab-backlog") {
-        assert_eq!(drawn_ids(&frame), ["backlog-skeleton"]);
+    let frames = frames_after(&mut ui, "board-tab-backlog");
+    let seen: Vec<Vec<&str>> = frames.iter().map(|frame| drawn_ids(frame)).collect();
+    assert_eq!(
+        seen,
+        [
+            vec!["backlog-skeleton"],
+            vec!["backlog-sections", "backlog-list-more"]
+        ]
+    );
+    let skeleton = frames[0].iter().find(|node| node.id == "backlog-skeleton");
+    let skeleton = skeleton.unwrap();
+    assert_eq!(skeleton.role, Role::Status);
+    assert_eq!(skeleton.label, copy::BACKLOG_LOADING);
+    let busy = ui.node("backlog-list-more");
+    assert_eq!(
+        (busy.role, busy.label.as_str()),
+        (Role::Button, copy::LOADING)
+    );
+    assert!(busy.pending);
+    for absent in [
+        "backlog-skeleton",
+        "backlog-list-end",
+        "backlog-kanban-line",
+    ] {
+        none(ui.find(absent));
     }
-    assert_eq!(ui.node("backlog-skeleton").role, Role::Status);
-    assert_eq!(ui.label("backlog-skeleton"), copy::BACKLOG_LOADING);
+    assert_eq!(listed_rows(&ui.nodes()), Vec::<String>::new());
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
-    none(ui.find("board-tab-backlog-count"));
+    assert_eq!(ui.label("board-tab-backlog-count"), "\u{2014}");
 
     ui.click("project-CASE1-issues");
     some(ui.within("issues"));
@@ -214,29 +238,36 @@ fn the_skeleton_shows_from_the_first_frame_and_the_window_answers(cx: &mut TestA
     await_backlog(&mut ui);
 
     assert_eq!(listed_rows(&ui.nodes()), in_rank(&rank));
+    none(ui.find("backlog-list-more"));
 }
 
 #[gpui::test]
-fn the_cap_line_stands_under_the_thousandth_row(cx: &mut TestAppContext) {
+fn the_end_stands_under_the_thousandth_row_and_says_jira_has_more(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     kanban_cap(&fake);
 
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
 
-    assert_eq!(tab_label(&mut ui), "Backlog, 1000");
-    let through = ui.scrolled_through("backlog-rows", |ui| rows_and(ui, "backlog-cap"));
-    let mut expected: Vec<String> = (101..=1100)
-        .map(|at| row_of(&format!("CASE1-{at}")))
-        .collect();
-    expected.push("backlog-cap".to_owned());
+    assert_eq!(tab_label(&mut ui), "Backlog, 1,000+");
+    assert_eq!(ui.label("board-tab-backlog-count"), "1,000+");
+    let through = ui.scrolled_through("backlog-sections", |ui| listed_rows(&ui.nodes()));
+    let expected: Vec<String> = (101..=1100).map(|at| format!("CASE1-{at}")).collect();
     assert_eq!(through, expected);
     assert_role(
         &mut ui,
-        "backlog-cap",
-        Role::Status,
-        "This backlog shows the first 1,000 issues.",
+        "backlog-list-end",
+        Role::Label,
+        "1,000 shown. Jira has more.",
     );
-    assert!(ui.bounds("backlog-cap").top() >= ui.bounds(&row_of("CASE1-1100")).bottom());
+    let more = ui.node("backlog-list-more");
+    assert_eq!(more.role, Role::Button);
+    assert_eq!(
+        more.label,
+        "Load more in the Backlog: 1,000 shown, Jira has more"
+    );
+    assert!(!more.pending);
+    assert!(ui.bounds("backlog-list-end").top() >= ui.bounds(&row_of("CASE1-1100")).bottom());
+    none(ui.find("backlog-cap"));
 }
 
 #[gpui::test]
@@ -253,9 +284,10 @@ fn an_empty_backlog_explains_itself(cx: &mut TestAppContext) {
         "The backlog is empty. Every open issue is on the board.",
     );
     for absent in [
-        "backlog-rows",
+        "backlog-sections",
         "backlog-kanban-line",
-        "backlog-cap",
+        "backlog-list-end",
+        "backlog-list-more",
         "backlog-skeleton",
     ] {
         none(ui.find(absent));
@@ -272,33 +304,51 @@ fn a_failure_with_nothing_kept_offers_try_again_until_it_loads(cx: &mut TestAppC
     fault(&fake, Some((500, 0)));
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE1");
     let failed = |ui: &mut Ui<'_>| {
-        assert_eq!(ui.label("backlog-error-heading"), copy::BACKLOG_FAILED);
-        assert_eq!(ui.label("backlog-error-line"), SERVER_ERROR);
-        assert_role(ui, "backlog-retry", Role::Button, strings::TRY_AGAIN);
+        assert_role(
+            ui,
+            "backlog-list-end",
+            Role::Alert,
+            "0 shown. A page did not load.",
+        );
+        assert_role(
+            ui,
+            "backlog-list-more",
+            Role::Button,
+            "Try again in the Backlog: 0 shown, a page did not load",
+        );
         assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
         assert_eq!(listed_rows(&ui.nodes()), Vec::<String>::new());
-        none(ui.find("backlog-kanban-line"));
-        none(ui.find("board-tab-backlog-count"));
+        assert_eq!(ui.label("board-tab-backlog-count"), "\u{2014}");
+        for absent in ["backlog-kanban-line", "backlog-failure", "backlog-error"] {
+            none(ui.find(absent));
+        }
     };
     failed(&mut ui);
     assert_named(&mut ui);
     let held = fake.hold(Call::BoardBacklog);
 
-    ui.tab_to("backlog-retry");
+    ui.tab_to("backlog-list-more");
     ui.activate("enter");
-    some(ui.find("backlog-skeleton"));
-    none(ui.find("backlog-error"));
+    let busy = ui.node("backlog-list-more");
+    assert_eq!(
+        (busy.role, busy.label.as_str()),
+        (Role::Button, copy::LOADING)
+    );
+    assert!(busy.pending);
+    none(ui.find("backlog-list-end"));
+    none(ui.find("backlog-skeleton"));
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
     held.release();
     await_backlog(&mut ui);
     failed(&mut ui);
 
     fault(&fake, None);
-    ui.click("backlog-retry");
+    ui.click("backlog-list-more");
     await_backlog(&mut ui);
 
     assert_eq!(listed_rows(&ui.nodes()), in_rank(&rank));
     assert_eq!(ui.label("refresh-status"), copy::UPDATED_JUST_NOW);
+    none(ui.find("backlog-list-more"));
 }
 
 #[gpui::test]
@@ -314,13 +364,21 @@ fn a_revisit_and_a_failed_refresh_keep_the_rows_on_screen(cx: &mut TestAppContex
         assert_eq!(ui.label("backlog-kanban-line"), ROWS_LINE);
         assert_eq!(tab_label(ui), "Backlog, 3");
         none(ui.find("backlog-skeleton"));
+        none(ui.find("backlog-error"));
     };
-    assert_eq!(
-        ui.label("backlog-error"),
-        format!("{}. {SERVER_ERROR}", copy::BACKLOG_FAILED)
+    assert_role(
+        &mut ui,
+        "backlog-list-end",
+        Role::Alert,
+        "3 shown. A page did not load.",
+    );
+    assert_role(
+        &mut ui,
+        "backlog-list-more",
+        Role::Button,
+        "Try again in the Backlog: 3 shown, a page did not load",
     );
     assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
-    assert!(ui.bounds("backlog-error").bottom() <= ui.bounds("backlog-kanban-line").top());
     kept(&mut ui);
     assert_named(&mut ui);
 
@@ -333,11 +391,14 @@ fn a_revisit_and_a_failed_refresh_keep_the_rows_on_screen(cx: &mut TestAppContex
         assert!(frame.iter().all(|node| node.id != "backlog-skeleton"));
     }
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
+    assert!(ui.node("backlog-list-more").pending);
     kept(&mut ui);
     held.release();
     await_backlog(&mut ui);
 
-    none(ui.find("backlog-error"));
+    kept(&mut ui);
+    none(ui.find("backlog-list-end"));
+    none(ui.find("backlog-list-more"));
     assert_eq!(ui.label("refresh-status"), copy::UPDATED_JUST_NOW);
 }
 
