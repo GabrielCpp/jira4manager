@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use jira_api::JiraError;
+use jira_api::{JiraError, Person};
 
 use super::{AppModel, Cmd, Place};
 use crate::copy;
 use crate::snapshot::{AssigneePickerView, PeopleView, PickerTick, PillSearch};
 use crate::state::filter::contains_needle;
-use crate::state::people::PeopleAnswer;
+use crate::state::people::{People, named, options as people_options};
+use crate::state::read_list::{ReadAnswer, ReadList};
 use crate::state::refused_filter::LineSource;
 use crate::state::value_filters::{Pill, ValueKey};
 
@@ -35,14 +36,14 @@ fn names_of(options: &[ValueKey]) -> HashMap<String, usize> {
 
 impl AppModel {
     pub(super) fn forget_people(&mut self) {
-        self.people = crate::state::people::People::default();
+        self.people = People::Unread;
     }
 
     fn assignee_open(&self) -> bool {
         self.filters.values.open == Some(Pill::Assignee)
     }
 
-    fn in_issues(&self) -> Option<String> {
+    pub(super) fn in_issues(&self) -> Option<String> {
         if self.place != Place::Main || self.shown_memory().is_none() {
             return None;
         }
@@ -97,9 +98,7 @@ impl AppModel {
         let Some(project) = self.in_issues() else {
             return Vec::new();
         };
-        let options = self
-            .people
-            .options(self.filters.values.ticked(Pill::Assignee));
+        let options = people_options(&self.people, self.filters.values.ticked(Pill::Assignee));
         let Some(key) = options.into_iter().find(|key| key.token() == id) else {
             return Vec::new();
         };
@@ -123,24 +122,24 @@ impl AppModel {
         epoch: u64,
         project: &str,
         generation: u64,
-        result: Result<PeopleAnswer, JiraError>,
+        result: Result<ReadAnswer<Person>, JiraError>,
     ) -> Vec<Cmd> {
         if !self.in_main(epoch) || self.current.as_deref() != Some(project) {
             return Vec::new();
         }
         let refusal = match result {
-            Ok(PeopleAnswer::Listed(found)) => {
-                if self.people.arrived(generation, &found)
+            Ok(ReadAnswer::Listed(found)) => {
+                if self.people.arrived(generation, named(&found))
                     && let Some(memory) = self.memories.get_mut(project)
                 {
                     memory.lists.refused.clear(LineSource::People);
                 }
                 return Vec::new();
             }
-            Ok(PeopleAnswer::PastTheLimit) => copy::PEOPLE_PAST_THE_LIMIT.to_owned(),
+            Ok(ReadAnswer::PastTheLimit) => copy::PEOPLE_PAST_THE_LIMIT.to_owned(),
             Err(error) => copy::people_refusal_line(&error),
         };
-        if self.people.failed(generation) {
+        if self.people.failed(generation, refusal.clone()) {
             if self.assignee_open() {
                 self.filters.values.close_list();
             }
@@ -177,7 +176,7 @@ impl AppModel {
 
     pub(super) fn assignee_picker(&self, enabled: bool) -> AssigneePickerView {
         let ticked = self.filters.values.ticked(Pill::Assignee);
-        let options = self.people.options(ticked);
+        let options = people_options(&self.people, ticked);
         let mut known = options.clone();
         for key in ticked {
             if !known.iter().any(|held| held.token() == key.token()) {
@@ -194,7 +193,7 @@ impl AppModel {
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         let list = if !enabled || !self.assignee_open() {
             PeopleView::Closed
-        } else if matches!(self.people, crate::state::people::People::Ready { .. }) {
+        } else if matches!(self.people, ReadList::Ready { .. }) {
             let search = self.filters.values.search.clone();
             let needle = search.trim().to_lowercase();
             let people = options

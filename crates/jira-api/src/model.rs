@@ -89,6 +89,22 @@ impl LabelPage {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PriorityPage {
+    #[serde(default)]
+    pub values: Vec<Priority>,
+    #[serde(default)]
+    pub is_last: Option<bool>,
+}
+
+impl PriorityPage {
+    #[must_use]
+    pub fn is_final(&self) -> bool {
+        self.is_last == Some(true) || self.values.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentAuthor {

@@ -12,6 +12,7 @@ use http_body_util::BodyExt;
 use jira_api::local_jira::http::router;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
+use jira_api::{IssueQuery, PortScope};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -1824,4 +1825,293 @@ async fn the_open_list_is_logged_as_an_open_search_and_the_done_list_stays_a_sea
     assert_eq!(status, StatusCode::OK);
     let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
     assert_eq!(calls, [Call::SearchOpen, Call::Search]);
+}
+
+fn error_text(body: &Value) -> &str {
+    body["errorMessages"][0].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn the_priorities_come_page_by_page_in_jiras_order_and_are_logged() {
+    let (fake, app) = app();
+    fake.clear_requests();
+    let mut pages = Vec::new();
+
+    for start in [0, 2, 4, 5] {
+        let uri = format!("/rest/api/3/priority/search?startAt={start}&maxResults=2");
+        let (status, body) = send(&app, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "start {start}");
+        let names: Vec<String> = body["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|priority| priority["name"].as_str().unwrap().to_owned())
+            .collect();
+        pages.push((names, body["isLast"].clone()));
+    }
+    let (_, all) = send(&app, "GET", "/rest/api/3/priority/search", None).await;
+
+    assert_eq!(
+        pages,
+        [
+            (vec!["Highest".to_owned(), "High".to_owned()], json!(false)),
+            (vec!["Medium".to_owned(), "Low".to_owned()], json!(false)),
+            (vec!["Lowest".to_owned()], json!(true)),
+            (vec![], json!(true)),
+        ]
+    );
+    let ids: Vec<&str> = all["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|priority| priority["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["1", "2", "3", "4", "5"]);
+    assert_eq!(all["isLast"], json!(true));
+    assert_eq!(all["total"], json!(5));
+    let calls: Vec<Call> = fake.requests().iter().map(|r| r.call).collect();
+    assert_eq!(calls, [Call::Priorities; 5]);
+}
+
+#[tokio::test]
+async fn the_priorities_route_refuses_another_token_with_an_empty_body() {
+    let (_, app) = app();
+
+    let (status, text) = send_with(
+        &app,
+        Some(basic("another-token")),
+        "GET",
+        "/rest/api/3/priority/search",
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(text, "");
+}
+
+#[tokio::test]
+async fn the_in_process_fake_logs_where_a_priority_page_starts() {
+    let fake = FakeJira::mockup_world();
+
+    let first = jira_api::JiraApi::priorities_page(&fake, 0).await.unwrap();
+    let past = jira_api::JiraApi::priorities_page(&fake, 5).await.unwrap();
+
+    assert_eq!(first.values.len(), 5);
+    assert_eq!(first.is_last, Some(true));
+    assert_eq!(past.values, vec![]);
+    let logged: Vec<(Call, String)> = fake
+        .requests()
+        .into_iter()
+        .map(|seen| (seen.call, seen.detail))
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            (Call::Priorities, "startAt=0".to_owned()),
+            (Call::Priorities, "startAt=5".to_owned()),
+        ]
+    );
+}
+
+fn epic_id(fake: &FakeJira) -> String {
+    fake.with_world(|world| support::epic_type_id(world))
+}
+
+#[tokio::test]
+async fn the_done_epics_search_reads_as_the_port_writes_it_and_finds_an_old_done_epic() {
+    let (fake, app) = app();
+    let id = epic_id(&fake);
+    let old = fake.with_world(|world| {
+        let long_ago = world.now() - 40 * 86_400;
+        let old = world.put_issue(
+            "CASE",
+            "Epic",
+            "Abandoned import",
+            "Done",
+            "Medium",
+            long_ago,
+        );
+        world.put_issue("CASE", "Epic", "Still open", "To Do", "Medium", long_ago);
+        old
+    });
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&id), PortScope::DoneEpics);
+    fake.clear_requests();
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": query.jql(), "fields": query.fields()})),
+    )
+    .await;
+
+    assert_eq!(
+        query.jql(),
+        format!(
+            "project = CASE AND issuetype in ({id}) AND statusCategory = Done ORDER BY key ASC"
+        )
+    );
+    assert_eq!(query.fields(), ["summary", "status"]);
+    assert_eq!(status, StatusCode::OK);
+    let found: Vec<&str> = body["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    assert!(found.contains(&old.as_str()), "{found:?}");
+    assert!(
+        body["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["fields"]["status"]["name"] == "Done")
+    );
+    assert_eq!(fake.requests()[0].call, Call::SearchDoneEpics);
+}
+
+const FAULTS: [&str; 5] = [
+    "large-project=CASE:2300:4400",
+    "assignable-people=CASE:120:40",
+    "picker-values=CASE",
+    "phantom-epic=CASE:Ghost epic",
+    "epics-read-fail=CASE:2",
+];
+const TIMEOUT: &str = "Jira did not answer in time.";
+const BUSY: &str = "Jira is still busy.";
+
+fn faulty_app(specs: &[&str]) -> (FakeJira, Router, String) {
+    let fake = FakeJira::mockup_world();
+    for spec in specs {
+        scenario::apply(&fake, spec).unwrap();
+    }
+    let epic = epic_id(&fake);
+    let router = router(fake.clone());
+    (fake, router, epic)
+}
+
+async fn epic_read(
+    app: &Router,
+    epic: &str,
+    category: &str,
+    token: Option<&str>,
+) -> (StatusCode, Value) {
+    let jql = format!(
+        "project = CASE AND issuetype in ({epic}) AND statusCategory {category} ORDER BY key ASC"
+    );
+    let mut payload = json!({"jql": jql, "maxResults": 2, "fields": ["summary", "status"]});
+    if let Some(token) = token {
+        payload["nextPageToken"] = json!(token);
+    }
+    send(app, "POST", "/rest/api/3/search/jql", Some(payload)).await
+}
+
+async fn get_status(app: &Router, uri: &str) -> (StatusCode, Value) {
+    send(app, "GET", uri, None).await
+}
+
+#[tokio::test]
+async fn each_picker_read_fails_after_each_sign_in_and_then_answers() {
+    let mut specs = FAULTS.to_vec();
+    specs.extend([
+        "labels-read-fail=CASE:1",
+        "priorities-read-fail=CASE:1",
+        "statuses-read-fail=CASE:1",
+    ]);
+    let (_, app, epic) = faulty_app(&specs);
+    let view = format!("project = CASE AND issuetype in ({epic}) ORDER BY updated DESC");
+
+    let (unarmed, _) = get_status(&app, "/rest/api/3/label").await;
+    send(&app, "GET", "/rest/api/3/myself", None).await;
+    let (view_statuses, _) = get_status(&app, "/rest/api/3/project/CASE/statuses").await;
+    let (view_epics, _) = send(
+        &app,
+        "POST",
+        "/rest/api/3/search/jql",
+        Some(json!({"jql": view, "fields": ["summary", "status"]})),
+    )
+    .await;
+    let first = epic_read(&app, &epic, "!= Done", None).await;
+    let second = epic_read(&app, &epic, "!= Done", None).await;
+    let third = epic_read(&app, &epic, "!= Done", None).await;
+    let labels = [
+        get_status(&app, "/rest/api/3/label").await,
+        get_status(&app, "/rest/api/3/label").await,
+    ];
+    let priorities = [
+        get_status(&app, "/rest/api/3/priority/search").await,
+        get_status(&app, "/rest/api/3/priority/search").await,
+    ];
+    let statuses = [
+        get_status(&app, "/rest/api/3/project/CASE/statuses").await,
+        get_status(&app, "/rest/api/3/project/CASE/statuses").await,
+    ];
+
+    assert_eq!(unarmed, StatusCode::OK);
+    assert_eq!(
+        (view_statuses, view_epics),
+        (StatusCode::OK, StatusCode::OK)
+    );
+    assert_eq!(first.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error_text(&first.1), TIMEOUT);
+    assert_eq!(second.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error_text(&second.1), BUSY);
+    assert_eq!(third.0, StatusCode::OK);
+    assert_eq!(third.1["issues"].as_array().unwrap().len(), 2);
+    for (read, pair) in [
+        ("labels", &labels),
+        ("priorities", &priorities),
+        ("statuses", &statuses),
+    ] {
+        assert_eq!(pair[0].0, StatusCode::SERVICE_UNAVAILABLE, "{read}");
+        assert_eq!(error_text(&pair[0].1), TIMEOUT, "{read}");
+        assert_eq!(pair[1].0, StatusCode::OK, "{read}");
+    }
+    assert_eq!(
+        labels[1].1["values"],
+        json!(["customer-facing", "legacy", "urgent"])
+    );
+    assert_eq!(priorities[1].1["values"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn a_second_page_and_a_done_search_never_count_and_another_sign_in_arms_again() {
+    let (_, app, epic) = faulty_app(&FAULTS);
+    let (_, opened) = epic_read(&app, &epic, "!= Done", None).await;
+    let token = opened["nextPageToken"].as_str().unwrap().to_owned();
+    send(&app, "GET", "/rest/api/3/myself", None).await;
+
+    let (second_page, _) = epic_read(&app, &epic, "!= Done", Some(&token)).await;
+    let first = epic_read(&app, &epic, "!= Done", None).await;
+    let (done, _) = epic_read(&app, &epic, "= Done", None).await;
+    let second = epic_read(&app, &epic, "!= Done", None).await;
+    let (third, _) = epic_read(&app, &epic, "!= Done", None).await;
+    send(&app, "GET", "/rest/api/3/myself", None).await;
+    let again = epic_read(&app, &epic, "!= Done", None).await;
+
+    assert_eq!(second_page, StatusCode::OK);
+    assert_eq!(first.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error_text(&first.1), TIMEOUT);
+    assert_eq!(done, StatusCode::OK);
+    assert_eq!(second.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error_text(&second.1), BUSY);
+    assert_eq!(third, StatusCode::OK);
+    assert_eq!(again.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error_text(&again.1), TIMEOUT);
+}
+
+#[tokio::test]
+async fn one_failing_read_leaves_the_other_three_answering() {
+    let (_, app, epic) = faulty_app(&FAULTS);
+    send(&app, "GET", "/rest/api/3/myself", None).await;
+
+    let (labels, _) = get_status(&app, "/rest/api/3/label").await;
+    let (priorities, _) = get_status(&app, "/rest/api/3/priority/search").await;
+    let (view, _) = get_status(&app, "/rest/api/3/project/CASE/statuses").await;
+    let (statuses, _) = get_status(&app, "/rest/api/3/project/CASE/statuses").await;
+    let (epics, _) = epic_read(&app, &epic, "!= Done", None).await;
+
+    assert_eq!([labels, priorities, view, statuses], [StatusCode::OK; 4]);
+    assert_eq!(epics, StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -6,11 +6,12 @@ use gpui::{
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
-use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
+use j4m_core::snapshot::{Indicator, Pill, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
 use crate::views::tick_picker::PickerControls;
+use crate::views::value_pills::{PillControls, render_pill};
 use crate::views::{assignee_picker, filter, send, type_picker};
 use crate::widget::{Btn, button, region};
 use crate::{a11y, strings};
@@ -19,6 +20,7 @@ use crate::{a11y, strings};
 pub struct Inputs<'a> {
     pub text: &'a Entity<InputState>,
     pub people: &'a Entity<InputState>,
+    pub pills: PillControls<'a>,
 }
 
 pub fn render(
@@ -65,6 +67,13 @@ fn filters(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("issues-filters");
+    let pill = |wanted: Pill| {
+        toolbar
+            .pills
+            .iter()
+            .find(|view| view.pill == wanted)
+            .map(|view| render_pill(view, handle, inputs.pills, cx))
+    };
     region("issues-filters", strings::FILTERS, Role::Group)
         .flex()
         .flex_row()
@@ -78,6 +87,8 @@ fn filters(
             toolbar.text.enabled,
         )))
         .child(type_picker::render(&toolbar.types, pickers, handle, cx))
+        .children(pill(Pill::Epic))
+        .children(pill(Pill::Label))
         .child(assignee_picker::render(
             &toolbar.assignee,
             inputs.people,
@@ -85,6 +96,8 @@ fn filters(
             handle,
             cx,
         ))
+        .children(pill(Pill::Priority))
+        .children(pill(Pill::Status))
         .child(show_done_toggle(
             "issues-show-done",
             &toolbar.show_done,
@@ -96,6 +109,7 @@ pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) 
     button(id, &toggle.label)
         .role(Role::Switch)
         .selected(toggle.on)
+        .toggled(toggle.on)
         .disabled(!toggle.enabled)
         .pending(toggle.pending)
         .on_click(send(handle, Intent::ToggleShowDone))

@@ -17,12 +17,12 @@ use crate::error::{FieldError, JiraError, LONGEST_WAIT, NoSuchHost};
 use crate::model::{
     BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Paged,
-    Person, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition, Transitions,
-    TypeStatuses,
+    Person, PriorityPage, ProjectPage, SavedFilter, SearchPage, SprintPage, Transition,
+    Transitions, TypeStatuses,
 };
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, JiraApi, LABEL_PAGE_SIZE, PAGE_SIZE,
-    SectionQuery, SprintStates,
+    PRIORITY_PAGE_SIZE, SectionQuery, SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -465,6 +465,17 @@ impl JiraApi for HttpJira {
             &[
                 ("startAt", start_at.to_string()),
                 ("maxResults", LABEL_PAGE_SIZE.to_string()),
+            ],
+        )
+        .await
+    }
+
+    async fn priorities_page(&self, start_at: u32) -> Result<PriorityPage, JiraError> {
+        self.read_once(
+            "/rest/api/3/priority/search",
+            &[
+                ("startAt", start_at.to_string()),
+                ("maxResults", PRIORITY_PAGE_SIZE.to_string()),
             ],
         )
         .await

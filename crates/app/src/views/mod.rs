@@ -47,6 +47,7 @@ pub mod sidebar;
 pub mod status_change;
 pub mod tick_picker;
 pub mod type_picker;
+pub mod value_panel;
 pub mod value_pills;
 pub mod windowed;
 

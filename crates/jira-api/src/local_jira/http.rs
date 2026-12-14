@@ -218,7 +218,11 @@ pub(super) fn search_call(text: &str, fields: &[String]) -> Call {
         return Call::SearchEpics;
     }
     if text.ends_with("ORDER BY key ASC") {
-        Call::SearchOpenEpics
+        if text.contains("statusCategory = Done") {
+            Call::SearchDoneEpics
+        } else {
+            Call::SearchOpenEpics
+        }
     } else if !text.ends_with("ORDER BY updated DESC") {
         Call::Search
     } else if text.contains("statusCategory = Done") {
@@ -530,6 +534,12 @@ async fn route(
         ("GET", ["rest", "api", "3", "label"]) => {
             fake.run(Some(Call::Labels), "", raw_query, false, |w| {
                 w.labels(number(query, "startAt"), number(query, "maxResults"))
+            })
+            .await
+        }
+        ("GET", ["rest", "api", "3", "priority", "search"]) => {
+            fake.run(Some(Call::Priorities), "", raw_query, false, |w| {
+                w.priorities(number(query, "startAt"), number(query, "maxResults"))
             })
             .await
         }

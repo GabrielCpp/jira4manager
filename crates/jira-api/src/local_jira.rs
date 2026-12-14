@@ -11,12 +11,12 @@ use crate::error::{FieldError, JiraError};
 use crate::model::{
     BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, NewIssue, Paged, Person,
-    SavedFilter, SprintPage,
+    PriorityPage, SavedFilter, SprintPage,
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi,
-    LABEL_PAGE_SIZE, PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
+    LABEL_PAGE_SIZE, PAGE_SIZE, PRIORITY_PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
 };
 
 pub mod descriptions;
@@ -28,7 +28,7 @@ pub use crate::world::{
     SprintDef, World,
 };
 pub use crate::world::{
-    CommentRec, FakeGroup, FilterFault, GroupSearch, ListFault, RILEY_ID, SAM_ID,
+    CommentRec, FakeGroup, FilterFault, GroupSearch, ListFault, PickerRead, RILEY_ID, SAM_ID,
 };
 
 #[must_use]
@@ -66,6 +66,7 @@ pub enum Call {
     AssignablePeople,
     People,
     Labels,
+    Priorities,
     Sprints,
     SearchOpenEpics,
     EditIssue,
@@ -91,7 +92,7 @@ pub enum Call {
 }
 
 impl Call {
-    pub const ALL: [Call; 38] = [
+    pub const ALL: [Call; 39] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -108,6 +109,7 @@ impl Call {
         Call::AssignablePeople,
         Call::People,
         Call::Labels,
+        Call::Priorities,
         Call::Sprints,
         Call::SearchOpenEpics,
         Call::EditIssue,
@@ -943,6 +945,13 @@ impl JiraApi for FakeJira {
         .await
     }
 
+    async fn priorities_page(&self, start_at: u32) -> Result<PriorityPage, JiraError> {
+        self.typed(Call::Priorities, "", &format!("startAt={start_at}"), |w| {
+            w.priorities(Some(start_at), Some(PRIORITY_PAGE_SIZE))
+        })
+        .await
+    }
+
     async fn board_sprints(
         &self,
         board_id: u64,
@@ -1055,7 +1064,7 @@ impl JiraApi for FakeJira {
             Scope::OpenEpics => Call::SearchOpenEpics,
             Scope::Open | Scope::DoneRecent => Call::Search,
             Scope::OpenEpicRows => Call::SearchEpicRows,
-            Scope::DoneEpicRows => Call::SearchDoneEpics,
+            Scope::DoneEpics | Scope::DoneEpicRows => Call::SearchDoneEpics,
             Scope::Progress => Call::SearchProgress,
             Scope::Children => Call::SearchChildren,
             Scope::Candidates => Call::SearchCandidates,

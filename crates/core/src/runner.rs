@@ -12,7 +12,7 @@ use jira_api::{
     AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
     JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, Person, PortScope,
-    ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
+    Priority, ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -45,9 +45,11 @@ use crate::state::filter::{
 };
 use crate::state::groups::StatusBook;
 use crate::state::issue_list::{Appended, IssueList, PageSink};
+use crate::state::issue_values::{self, OfferedValue};
 use crate::state::paged_list::PageAnswer;
-use crate::state::people::PeopleAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
+use crate::state::read_list::ReadAnswer;
+use crate::state::value_filters::Pill;
 use crate::state::when::Zone;
 
 #[derive(Clone)]
@@ -129,6 +131,7 @@ const JITTER_MILLIS: u64 = 1000;
 const SPRINT_PAGES: usize = 20;
 const LABEL_PAGES: usize = 100;
 const PEOPLE_PAGES: usize = 400;
+const VALUE_PAGES: usize = 400;
 const KEYLESS: &str = "keyless:";
 
 #[derive(Debug, Clone, Copy)]
@@ -172,6 +175,7 @@ struct Executor {
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     commenting: Mutex<Option<tokio::task::AbortHandle>>,
     people: Mutex<Option<tokio::task::AbortHandle>>,
+    values: Mutex<HashMap<Pill, tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
     messages: Sender<Msg>,
@@ -236,6 +240,7 @@ impl Core {
             reading: Mutex::new(None),
             commenting: Mutex::new(None),
             people: Mutex::new(None),
+            values: Mutex::new(HashMap::new()),
             session: Mutex::new(Vec::new()),
             labels: Mutex::new(Arc::new(OnceCell::new())),
             messages: messages.clone(),
@@ -300,6 +305,10 @@ impl Executor {
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
         let commenting = matches!(cmd, Cmd::ReadComments { .. });
         let people = matches!(cmd, Cmd::ReadPeople { .. });
+        let values = match &cmd {
+            Cmd::ReadValues { pill, .. } => Some(*pill),
+            _ => None,
+        };
         match cmd {
             Cmd::StopIssues { keep } => {
                 self.stop_paging();
@@ -361,6 +370,9 @@ impl Executor {
                 previous.abort();
             }
         }
+        if let Some(pill) = values {
+            self.track_values(pill, &handle);
+        }
         let slot = if reads {
             Some(&self.reading)
         } else if commenting {
@@ -381,6 +393,17 @@ impl Executor {
         }
     }
 
+    fn track_values(&self, pill: Pill, handle: &tokio::task::JoinHandle<()>) {
+        let previous = self
+            .values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(pill, handle.abort_handle());
+        if let Some(previous) = previous {
+            previous.abort();
+        }
+    }
+
     fn end_session(&self) {
         let held =
             std::mem::take(&mut *self.session.lock().unwrap_or_else(PoisonError::into_inner));
@@ -390,6 +413,11 @@ impl Executor {
         self.stop_paging();
         self.stop_lists();
         self.stop_reading();
+        for (_, task) in
+            std::mem::take(&mut *self.values.lock().unwrap_or_else(PoisonError::into_inner))
+        {
+            task.abort();
+        }
         *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(OnceCell::new());
         *self.api.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
@@ -691,6 +719,12 @@ impl Executor {
                     result,
                 });
             }
+            other => self.execute_reads(other).await,
+        }
+    }
+
+    async fn execute_reads(&self, cmd: Cmd) {
+        match cmd {
             Cmd::ReadPeople {
                 epoch,
                 project,
@@ -703,6 +737,25 @@ impl Executor {
                 self.send(Msg::PeopleRead {
                     epoch,
                     project,
+                    generation,
+                    result,
+                });
+            }
+            Cmd::ReadValues {
+                epoch,
+                project,
+                project_id,
+                pill,
+                epic_types,
+                generation,
+            } => {
+                let result = self
+                    .read_values(pill, &project, &project_id, epic_types)
+                    .await;
+                self.send(Msg::ValuesRead {
+                    epoch,
+                    project,
+                    pill,
                     generation,
                     result,
                 });
@@ -1899,7 +1952,7 @@ impl Executor {
         &self,
         api: &Arc<dyn JiraApi>,
         project: &str,
-    ) -> Result<PeopleAnswer, JiraError> {
+    ) -> Result<ReadAnswer<Person>, JiraError> {
         read_people(|start| async move {
             let read = || api.assignable_people(AssignableIn::Project(project), None, start);
             self.with_wait(Backoff::Growing, read).await
@@ -1908,19 +1961,120 @@ impl Executor {
     }
 
     async fn all_labels(&self, api: &Arc<dyn JiraApi>) -> Result<Vec<String>, JiraError> {
+        Ok(self.labels_by_offset(api, LABEL_PAGES).await?.0)
+    }
+
+    async fn labels_by_offset(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        pages: usize,
+    ) -> Result<(Vec<String>, bool), JiraError> {
         let size = usize::try_from(LABEL_PAGE_SIZE).unwrap_or(usize::MAX);
-        let mut labels = Vec::new();
-        for _ in 0..LABEL_PAGES {
-            let start = u32::try_from(labels.len()).unwrap_or(u32::MAX);
+        read_by_offset(pages, Clone::clone, |start| async move {
             let read = || api.labels_page(start);
             let page = self.with_wait(Backoff::Growing, read).await?;
             let last = page.is_final(size);
-            labels.extend(page.values);
-            if last {
-                break;
+            Ok((page.values, last))
+        })
+        .await
+    }
+
+    async fn all_priorities(
+        &self,
+        api: &Arc<dyn JiraApi>,
+    ) -> Result<(Vec<Priority>, bool), JiraError> {
+        read_by_offset(
+            VALUE_PAGES,
+            |priority: &Priority| priority.id.clone(),
+            |start| async move {
+                let read = || api.priorities_page(start);
+                let page = self.with_wait(Backoff::Growing, read).await?;
+                let last = page.is_final();
+                Ok((page.values, last))
+            },
+        )
+        .await
+    }
+
+    async fn epic_chain(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &IssueQuery,
+    ) -> Result<(Vec<IssueRow>, bool), JiraError> {
+        let mut rows = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..VALUE_PAGES {
+            let page = self
+                .with_wait(Backoff::Growing, || {
+                    api.search_page(query, token.as_deref())
+                })
+                .await?;
+            let (found, next) = token_page(page);
+            rows.extend(found);
+            match next {
+                Some(next) => token = Some(next),
+                None => return Ok((rows, true)),
             }
         }
-        Ok(labels)
+        Ok((rows, false))
+    }
+
+    async fn all_epics(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+        project_id: &str,
+        known: Option<Vec<String>>,
+    ) -> Result<ReadAnswer<OfferedValue>, JiraError> {
+        let type_ids = if let Some(known) = known {
+            known
+        } else {
+            let (creatable, levels) = self.levelled_read(api, project, project_id).await?;
+            ids_of(&levelled_epic_types(&creatable, levels.as_deref()))
+        };
+        if type_ids.is_empty() {
+            return Ok(ReadAnswer::Listed(Vec::new()));
+        }
+        let open = IssueQuery::new(project, &type_ids, PortScope::OpenEpics);
+        let (open, open_whole) = self.epic_chain(api, &open).await?;
+        if !open_whole {
+            return Ok(ReadAnswer::PastTheLimit);
+        }
+        let done = IssueQuery::new(project, &type_ids, PortScope::DoneEpics);
+        let (done, done_whole) = self.epic_chain(api, &done).await?;
+        Ok(if done_whole {
+            ReadAnswer::Listed(issue_values::epics(open, done))
+        } else {
+            ReadAnswer::PastTheLimit
+        })
+    }
+
+    async fn read_values(
+        &self,
+        pill: Pill,
+        project: &str,
+        project_id: &str,
+        epic_types: Option<Vec<String>>,
+    ) -> Result<ReadAnswer<OfferedValue>, JiraError> {
+        let api = self.api()?;
+        let answer = match pill {
+            Pill::Epic => return self.all_epics(&api, project, project_id, epic_types).await,
+            Pill::Label => {
+                let (labels, whole) = self.labels_by_offset(&api, VALUE_PAGES).await?;
+                whole.then(|| issue_values::labels(labels))
+            }
+            Pill::Priority => {
+                let (found, whole) = self.all_priorities(&api).await?;
+                whole.then(|| issue_values::priorities(found))
+            }
+            Pill::Status => {
+                let read = || api.project_statuses(project);
+                let types = self.with_wait(Backoff::Growing, read).await?;
+                Some(issue_values::statuses(&types))
+            }
+            Pill::Assignee => Some(Vec::new()),
+        };
+        Ok(answer.map_or(ReadAnswer::PastTheLimit, ReadAnswer::Listed))
     }
 
     async fn all_sprints(
@@ -2060,26 +2214,54 @@ fn keyless_retry<'a>(
     plain.filter(|_| cursor.is_none() && error.status_code() == Some(400))
 }
 
-async fn read_people<F, Fut>(mut read: F) -> Result<PeopleAnswer, JiraError>
+async fn read_by_offset<T, F, Fut>(
+    pages: usize,
+    identity: impl Fn(&T) -> String,
+    mut read: F,
+) -> Result<(Vec<T>, bool), JiraError>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<(Vec<T>, bool), JiraError>>,
+{
+    let mut found: Vec<T> = Vec::new();
+    let mut listed = HashSet::new();
+    let mut start = 0_u32;
+    for _ in 0..pages {
+        let (page, last) = read(start).await?;
+        if page.is_empty() {
+            return Ok((found, true));
+        }
+        start = start.saturating_add(u32::try_from(page.len()).unwrap_or(u32::MAX));
+        found.extend(
+            page.into_iter()
+                .filter(|value| listed.insert(identity(value))),
+        );
+        if last {
+            return Ok((found, true));
+        }
+    }
+    Ok((found, false))
+}
+
+async fn read_people<F, Fut>(mut read: F) -> Result<ReadAnswer<Person>, JiraError>
 where
     F: FnMut(u32) -> Fut,
     Fut: Future<Output = Result<Vec<Person>, JiraError>>,
 {
-    let mut people: Vec<Person> = Vec::new();
-    let mut listed = HashSet::new();
-    let mut start = 0_u32;
-    for _ in 0..=PEOPLE_PAGES {
-        let page = read(start).await?;
-        if page.is_empty() {
-            return Ok(PeopleAnswer::Listed(people));
-        }
-        start = start.saturating_add(u32::try_from(page.len()).unwrap_or(u32::MAX));
-        people.extend(
-            page.into_iter()
-                .filter(|person| listed.insert(person.account_id.clone())),
-        );
-    }
-    Ok(PeopleAnswer::PastTheLimit)
+    let (people, whole) = read_by_offset(
+        PEOPLE_PAGES + 1,
+        |person: &Person| person.account_id.clone(),
+        |start| {
+            let page = read(start);
+            async move { Ok((page.await?, false)) }
+        },
+    )
+    .await?;
+    Ok(if whole {
+        ReadAnswer::Listed(people)
+    } else {
+        ReadAnswer::PastTheLimit
+    })
 }
 
 fn tolerated<T>(read: Result<T, JiraError>) -> Result<Option<T>, JiraError> {
@@ -2134,14 +2316,14 @@ mod tests {
     use jira_api::{JiraError, Person};
 
     use super::{
-        Backoff, ConfigWrites, PEOPLE_PAGES, growing_wait, jitter, keyless_retry, read_people,
-        write_in_order,
+        Backoff, ConfigWrites, PEOPLE_PAGES, growing_wait, jitter, keyless_retry, read_by_offset,
+        read_people, write_in_order,
     };
     use crate::config_store::{Config, ConfigError, ConfigStore};
     use crate::jql::ListQuery;
     use crate::state::groups::ListKind;
     use crate::state::issue_filter::IssueFilter;
-    use crate::state::people::PeopleAnswer;
+    use crate::state::read_list::ReadAnswer;
     use crate::state::search_text::SearchText;
     use crate::test_support::MemoryConfig;
 
@@ -2153,7 +2335,9 @@ mod tests {
         }
     }
 
-    fn read_pages(pages: &[(u32, Vec<Person>)]) -> (Vec<u32>, Result<PeopleAnswer, JiraError>) {
+    fn read_pages(
+        pages: &[(u32, Vec<Person>)],
+    ) -> (Vec<u32>, Result<ReadAnswer<Person>, JiraError>) {
         let asked = Mutex::new(Vec::new());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -2170,6 +2354,35 @@ mod tests {
         (asked.into_inner().unwrap(), answer)
     }
 
+    fn read_numbers(pages: usize, answers: &[(Vec<u32>, bool)]) -> (Vec<u32>, (Vec<u32>, bool)) {
+        let asked = Mutex::new(Vec::new());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let answer = runtime.block_on(read_by_offset(pages, u32::to_string, |start| {
+            let mut asked = asked.lock().unwrap();
+            let page = answers.get(asked.len()).cloned().unwrap_or_default();
+            asked.push(start);
+            async move { Ok(page) }
+        }));
+        (asked.into_inner().unwrap(), answer.unwrap())
+    }
+
+    #[test]
+    fn a_page_marked_last_ends_the_read_whole_and_a_cap_reached_first_says_it_was_not() {
+        let more = [(vec![1, 2], false), (vec![3], false), (vec![4], false)];
+        let last = [(vec![1, 2], false), (vec![3], true), (vec![4], false)];
+
+        let (asked, (found, whole)) = read_numbers(3, &last);
+        assert_eq!((asked, found, whole), (vec![0, 2], vec![1, 2, 3], true));
+
+        let (asked, (found, whole)) = read_numbers(3, &more);
+        assert_eq!(
+            (asked, found, whole),
+            (vec![0, 2, 3], vec![1, 2, 3, 4], false)
+        );
+    }
+
     #[test]
     fn a_page_of_repeated_rows_moves_the_offset_by_its_rows_and_ends_nothing() {
         let pages = [
@@ -2181,7 +2394,7 @@ mod tests {
         let (asked, answer) = read_pages(&pages);
 
         assert_eq!(asked, [0, 2, 4, 5]);
-        let Ok(PeopleAnswer::Listed(people)) = answer else {
+        let Ok(ReadAnswer::Listed(people)) = answer else {
             panic!("expected a list, found {answer:?}");
         };
         let ids: Vec<&str> = people.iter().map(|p| p.account_id.as_str()).collect();
@@ -2195,7 +2408,7 @@ mod tests {
         let (asked, answer) = read_pages(&pages);
 
         assert_eq!(asked, [0, 1, 3]);
-        assert!(matches!(answer, Ok(PeopleAnswer::Listed(people)) if people.len() == 3));
+        assert!(matches!(answer, Ok(ReadAnswer::Listed(people)) if people.len() == 3));
     }
 
     #[test]
@@ -2207,7 +2420,7 @@ mod tests {
         let (asked, answer) = read_pages(&pages);
 
         assert_eq!(asked.len(), PEOPLE_PAGES + 1);
-        assert!(matches!(answer, Ok(PeopleAnswer::PastTheLimit)));
+        assert!(matches!(answer, Ok(ReadAnswer::PastTheLimit)));
     }
 
     fn refused() -> JiraError {

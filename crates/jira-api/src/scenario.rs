@@ -5,8 +5,8 @@ use crate::local_jira::{
 };
 use crate::time::civil_from_days;
 use crate::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer, Profile,
-    ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer, PickerRead,
+    Profile, ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
 };
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -26,7 +26,10 @@ large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=
 where <group> is open or done, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
 empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
-phantom-person=<project>:<name>, people-page-fail=<project>:<page>";
+phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
+picker-values=<project>, phantom-epic=<project>:<name>, \
+epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
+priorities-read-fail=<project>:<times>, statuses-read-fail=<project>:<times>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -59,6 +62,16 @@ pub const LARGE_STALL: &str = "Gateway queue stalls";
 const LARGE_TYPES: [&str; 3] = ["Bug", "Story", "Task"];
 
 #[must_use]
+fn oldest_open_update(world: &World, key: &str, now: i64) -> i64 {
+    world
+        .issues
+        .iter()
+        .filter(|issue| issue.project == key && issue.status != "Done")
+        .map(|issue| issue.updated)
+        .min()
+        .unwrap_or(now)
+}
+
 pub fn large_todo(open: usize) -> usize {
     (open * 3_980 + 2_500) / 5_000
 }
@@ -256,13 +269,7 @@ pub fn assignable_people(
         );
         world.renumber(&follow_up, &format!("{key}-{LARGE_FOLLOW_UP_NUMBER}"));
 
-        let oldest_open = world
-            .issues
-            .iter()
-            .filter(|issue| issue.project == key && issue.status != "Done")
-            .map(|issue| issue.updated)
-            .min()
-            .unwrap_or(now);
+        let oldest_open = oldest_open_update(world, key, now);
         for (summary, status, priority, updated) in [
             (CAROL_OPEN, "To Do", "Lowest", oldest_open - 60),
             (CAROL_DONE, "Done", "Medium", now - 45),
@@ -274,6 +281,216 @@ pub fn assignable_people(
         }
         Ok(())
     })
+}
+
+pub const PHANTOM_EPIC_NUMBER: u32 = 9_099;
+
+struct PickerRow {
+    number: u32,
+    kind: &'static str,
+    summary: &'static str,
+    status: &'static str,
+    parent: Option<u32>,
+    priority: &'static str,
+    labels: &'static [&'static str],
+}
+
+const fn picker_row(
+    number: u32,
+    kind: &'static str,
+    summary: &'static str,
+    status: &'static str,
+    parent: Option<u32>,
+    priority: &'static str,
+    labels: &'static [&'static str],
+) -> PickerRow {
+    PickerRow {
+        number,
+        kind,
+        summary,
+        status,
+        parent,
+        priority,
+        labels,
+    }
+}
+
+const PICKER_ROWS: [PickerRow; 9] = [
+    picker_row(
+        9_001,
+        "Epic",
+        "Intake form v3",
+        "To Do",
+        None,
+        "Medium",
+        &[],
+    ),
+    picker_row(
+        9_002,
+        "Epic",
+        "Claims ledger cleanup",
+        "To Do",
+        None,
+        "Medium",
+        &[],
+    ),
+    picker_row(
+        9_003,
+        "Epic",
+        "Billing export",
+        "To Do",
+        None,
+        "Medium",
+        &[],
+    ),
+    picker_row(
+        9_004,
+        "Epic",
+        "Abandoned import",
+        "Done",
+        None,
+        "Medium",
+        &[],
+    ),
+    picker_row(
+        9_005,
+        "Epic",
+        "Archive cleanup",
+        "To Do",
+        None,
+        "Medium",
+        &[],
+    ),
+    picker_row(
+        9_011,
+        "Task",
+        "Revise the intake form fields",
+        "To Do",
+        Some(9_001),
+        "Lowest",
+        &["urgent", "customer-facing"],
+    ),
+    picker_row(
+        9_012,
+        "Bug",
+        "Fix the ledger rounding",
+        "Blocked",
+        Some(9_002),
+        "Lowest",
+        &["urgent"],
+    ),
+    picker_row(
+        9_013,
+        "Task",
+        "Import the 2019 case files",
+        "Done",
+        Some(9_004),
+        "Medium",
+        &["legacy"],
+    ),
+    picker_row(
+        9_014,
+        "Story",
+        "Export invoices as CSV",
+        "To Do",
+        Some(9_003),
+        "Lowest",
+        &["customer-facing"],
+    ),
+];
+
+pub fn picker_values(fake: &FakeJira, key: &str) -> Result<(), String> {
+    fake.with_world(|world| {
+        if !world
+            .issues
+            .iter()
+            .any(|issue| issue.project == key && issue.summary == LARGE_MATCH)
+        {
+            return Err(format!(
+                "scenario picker-values: give large-project={key} first"
+            ));
+        }
+        let epics: Vec<String> = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == key && issue.issue_type == "Epic")
+            .map(|issue| issue.key.clone())
+            .collect();
+        for epic in epics {
+            world.forget_issue(&epic);
+        }
+        for issue in &mut world.issues {
+            issue.labels.clear();
+            if issue.project == key {
+                issue.parent = None;
+            }
+        }
+        world.add_status(key, "Blocked", "indeterminate");
+        world.add_status(key, "Won't do", "done");
+        world.offer_every_priority();
+
+        let now = world.now();
+        let oldest_open = oldest_open_update(world, key, now);
+        for (at, row) in PICKER_ROWS.iter().enumerate() {
+            let step = i64::try_from(at + 1).unwrap_or_default();
+            let updated = if row.status == "Done" && row.kind != "Epic" {
+                now - 50
+            } else {
+                oldest_open - 60 * step
+            };
+            let made = world.put_issue(
+                key,
+                row.kind,
+                row.summary,
+                row.status,
+                row.priority,
+                updated,
+            );
+            let wanted = format!("{key}-{}", row.number);
+            world.renumber(&made, &wanted);
+            let parent = row.parent.map(|number| format!("{key}-{number}"));
+            if let Some(issue) = world.issue_mut(&wanted) {
+                issue.parent = parent;
+                issue.labels = row.labels.iter().map(|label| (*label).to_owned()).collect();
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn phantom_epic(fake: &FakeJira, key: &str, name: &str) {
+    fake.with_world(|world| world.add_phantom_epic(key, name, PHANTOM_EPIC_NUMBER));
+}
+
+pub fn picker_read_fails(fake: &FakeJira, read: PickerRead, key: &str, times: usize) {
+    fake.with_world(|world| world.add_read_fault(read, key, times));
+}
+
+fn picker_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, rest) = match text.split_once(':') {
+        Some((key, rest)) => (key, Some(rest)),
+        None => (text, None),
+    };
+    let key = project(fake, name, Some(key))?;
+    let wanted = || rest.ok_or_else(|| format!("scenario {name} needs <project>:<value>"));
+    match name {
+        "picker-values" => picker_values(fake, key),
+        "phantom-epic" => {
+            phantom_epic(fake, key, wanted()?);
+            Ok(())
+        }
+        _ => {
+            let read = match name {
+                "epics-read-fail" => PickerRead::Epics,
+                "labels-read-fail" => PickerRead::Labels,
+                "priorities-read-fail" => PickerRead::Priorities,
+                _ => PickerRead::Statuses,
+            };
+            picker_read_fails(fake, read, key, number(name, Some(wanted()?))?);
+            Ok(())
+        }
+    }
 }
 
 pub fn phantom_person(fake: &FakeJira, key: &str, name: &str) {
@@ -2741,6 +2958,12 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "assignable-people" | "phantom-person" | "people-page-fail" => {
             people_setting(fake, name, arg)?;
         }
+        "picker-values"
+        | "phantom-epic"
+        | "epics-read-fail"
+        | "labels-read-fail"
+        | "priorities-read-fail"
+        | "statuses-read-fail" => picker_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;

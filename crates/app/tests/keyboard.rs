@@ -25,7 +25,11 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
             "issues-new-issue",
             "issues-filter-text",
             "issues-type",
+            "issues-epic",
+            "issues-label",
             "issues-assignee",
+            "issues-priority",
+            "issues-status",
             "issues-show-done",
             "issue-list",
         ]

@@ -5,8 +5,8 @@ use adf::is_web_address;
 use jira_api::{
     AllowedValue, Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail,
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
-    NewIssue, Project, Site, SiteError, Status, Token, Transition, TypeStatuses, format_jira_time,
-    parse_jira_time,
+    NewIssue, Person, Project, Site, SiteError, Status, Token, Transition, TypeStatuses,
+    format_jira_time, parse_jira_time,
 };
 
 use crate::check::CheckFailure;
@@ -37,6 +37,7 @@ use crate::state::in_flight::InFlight;
 use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
+use crate::state::issue_values::{IssueValues, OfferedValue};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::message::{Messages as Toasts, Timer, Toast};
@@ -44,16 +45,18 @@ use crate::state::navigation::Navigation;
 use crate::state::paged_list::PageAnswer;
 use crate::state::palette::{Palette, PendingPick, Recent};
 use crate::state::pause::Pause;
-use crate::state::people::{People, PeopleAnswer};
+use crate::state::people::People;
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::project::ProjectsState;
 use crate::state::properties::KeptScreens;
 use crate::state::property_edit::PropertySave;
+use crate::state::read_list::ReadAnswer;
 use crate::state::selection::Selection;
 use crate::state::session::{Form, Mark, Session};
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
+use crate::state::value_filters::Pill;
 use crate::state::when::Zone;
 use navigate::LineShown;
 
@@ -250,7 +253,14 @@ pub enum Msg {
         epoch: u64,
         project: String,
         generation: u64,
-        result: Result<PeopleAnswer, JiraError>,
+        result: Result<ReadAnswer<Person>, JiraError>,
+    },
+    ValuesRead {
+        epoch: u64,
+        project: String,
+        pill: Pill,
+        generation: u64,
+        result: Result<ReadAnswer<OfferedValue>, JiraError>,
     },
     LandingLoaded {
         epoch: u64,
@@ -582,6 +592,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::ValuesRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::IssueCreated {
             epoch,
             result: Err(error),
@@ -639,6 +654,7 @@ impl Msg {
             | Self::ChildScreensLoaded { .. }
             | Self::PicksLoaded { .. }
             | Self::PeopleRead { .. }
+            | Self::ValuesRead { .. }
             | Self::IssueCreated { .. }
             | Self::BoardLoaded { .. }
             | Self::BacklogLoaded { .. } => self
@@ -827,6 +843,14 @@ pub enum Cmd {
         project: String,
         generation: u64,
     },
+    ReadValues {
+        epoch: u64,
+        project: String,
+        project_id: String,
+        pill: Pill,
+        epic_types: Option<Vec<String>>,
+        generation: u64,
+    },
     CreateIssue {
         epoch: u64,
         generation: u64,
@@ -950,6 +974,7 @@ impl Cmd {
             | Self::LoadLanding { .. }
             | Self::LoadPicks { .. }
             | Self::ReadPeople { .. }
+            | Self::ReadValues { .. }
             | Self::SaveProperty { .. }
             | Self::MoveIssues { .. }
             | Self::RereadSections { .. }
@@ -1064,6 +1089,7 @@ pub struct AppModel {
     palette_serial: u64,
     pause: Pause,
     people: People,
+    values: IssueValues,
     recent: Recent,
     kept_screens: KeptScreens,
     pending_pick: Option<PendingPick>,
@@ -1137,7 +1163,8 @@ impl AppModel {
             palette: None,
             palette_serial: 0,
             pause: Pause::default(),
-            people: People::default(),
+            people: People::Unread,
+            values: IssueValues::default(),
             recent: Recent::default(),
             kept_screens: KeptScreens::default(),
             pending_pick: None,
@@ -1216,6 +1243,13 @@ impl AppModel {
                 generation,
                 result,
             } => self.people_read(epoch, &project, generation, result),
+            Msg::ValuesRead {
+                epoch,
+                project,
+                pill,
+                generation,
+                result,
+            } => self.values_read(epoch, &project, pill, generation, result),
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -1416,6 +1450,7 @@ impl AppModel {
         self.memories.clear();
         self.filters.reset();
         self.forget_people();
+        self.forget_values();
         self.board_filters = BoardFilters::default();
         self.pane = None;
         self.create = None;
@@ -1775,6 +1810,7 @@ impl AppModel {
             Intent::SetLabelMode { mode } => self.set_label_mode(mode),
             Intent::ClearPill { pill } => self.clear_pill(pill),
             Intent::RemovePill { pill } => self.remove_pill(pill),
+            Intent::TryPillAgain { pill } => self.try_pill_again(pill),
             Intent::TickLabel { label } => self.tick_label(&label),
             Intent::ToggleGroup { id } => self.toggle_group(&id),
             Intent::SelectIssue { key } => self.select_issue(&key),
@@ -2638,6 +2674,7 @@ mod epic_list;
 mod go_to_issue;
 mod issue_list;
 mod issue_lists;
+mod issue_values;
 mod membership;
 mod navigate;
 mod option_list;

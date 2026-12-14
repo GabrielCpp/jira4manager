@@ -8,7 +8,7 @@ use crate::error::JiraError;
 use crate::model::{
     BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
+    PriorityPage, ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
 };
 use crate::port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, IssueQuery, JiraApi, SectionQuery, SprintStates,
@@ -181,6 +181,11 @@ impl JiraApi for Queued {
     async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError> {
         let _turn = self.turn().await;
         self.inner.labels_page(start_at).await
+    }
+
+    async fn priorities_page(&self, start_at: u32) -> Result<PriorityPage, JiraError> {
+        let _turn = self.turn().await;
+        self.inner.priorities_page(start_at).await
     }
 
     async fn board_sprints(

@@ -47,13 +47,16 @@ pub const PHANTOM_ACCOUNT: &str = "phantom-account";
 const TODO_LIMITED: &str = "Rate limit exceeded.";
 pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
-const PRIORITIES: [(&str, &str); 5] = [
+const PRIORITIES: [(&str, &str); 6] = [
     ("1", "Highest"),
     ("2", "High"),
     ("3", "Medium"),
     ("4", "Low"),
     ("5", "Lowest"),
+    ("6", "Trivial"),
 ];
+const STANDARD_PRIORITIES: usize = 5;
+const PICKER_BUSY: &str = "Jira is still busy.";
 
 const TYPES: [(&str, i32); 5] = [
     ("Bug", 0),
@@ -953,6 +956,24 @@ struct PeopleFault {
     armed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerRead {
+    Epics,
+    Labels,
+    Priorities,
+    Statuses,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadFault {
+    read: PickerRead,
+    project: String,
+    times: usize,
+    asked: usize,
+    armed: bool,
+    passed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Assignable {
     accounts: Vec<String>,
@@ -1267,6 +1288,9 @@ pub struct World {
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
     filter_faults: Vec<FilterFault>,
     people_faults: Vec<PeopleFault>,
+    read_faults: Vec<ReadFault>,
+    phantom_epics: BTreeSet<String>,
+    every_priority: bool,
     assignable: BTreeMap<String, Assignable>,
     phantom_people: BTreeSet<String>,
     phantoms: Vec<PhantomType>,
@@ -1308,8 +1332,12 @@ fn leaves_of(query: &Query, field: Field) -> impl Iterator<Item = &jql::Filter> 
     query
         .filters
         .iter()
-        .chain(query.either.iter().flatten())
+        .chain(query.group_leaves())
         .filter(move |f| f.field == field)
+}
+
+fn is_an_id(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn names_account(account_id: &str) -> bool {
@@ -1361,10 +1389,10 @@ fn priority_value(name: &str) -> Value {
     json!({"id": id, "name": name})
 }
 
-fn priority_named(value: &Value) -> Option<&'static str> {
+fn priority_named(offered: &[(&'static str, &'static str)], value: &Value) -> Option<&'static str> {
     let id = value.get("id").and_then(text_of);
     let name = value.get("name").and_then(text_of);
-    PRIORITIES
+    offered
         .iter()
         .find(|(pid, pname)| {
             Some(*pid) == id || name.is_some_and(|n| n.eq_ignore_ascii_case(pname))
@@ -1727,6 +1755,15 @@ impl World {
         }
     }
 
+    pub fn add_phantom_epic(&mut self, project: &str, name: &str, number: u32) -> String {
+        let now = self.now();
+        let made = self.put_issue(project, "Epic", name, "To Do", "Medium", now - 600);
+        let key = format!("{project}-{number}");
+        self.renumber(&made, &key);
+        self.phantom_epics.insert(key.clone());
+        key
+    }
+
     pub fn add_phantom_person(&mut self, project: &str, name: &str) {
         self.add_person(PHANTOM_ACCOUNT, name);
         self.phantom_people.insert(PHANTOM_ACCOUNT.to_owned());
@@ -1754,7 +1791,107 @@ impl World {
         ok(Value::Array(self.matching_people(query)))
     }
 
-    pub fn labels(&self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
+    #[must_use]
+    pub fn offered_priorities(&self) -> &'static [(&'static str, &'static str)] {
+        let count = if self.every_priority {
+            PRIORITIES.len()
+        } else {
+            STANDARD_PRIORITIES
+        };
+        &PRIORITIES[..count]
+    }
+
+    pub fn offer_every_priority(&mut self) {
+        self.every_priority = true;
+    }
+
+    pub fn priorities(&mut self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
+        self.meet_read_fault(PickerRead::Priorities, None)?;
+        let offered = self.offered_priorities();
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, DEFAULT_PAGE, DEFAULT_PAGE);
+        let values: Vec<Value> = paged(offered, start, size)
+            .iter()
+            .map(|(id, name)| json!({"id": id, "name": name}))
+            .collect();
+        ok(json!({
+            "values": values,
+            "startAt": start,
+            "maxResults": size,
+            "total": offered.len(),
+            "isLast": start.saturating_add(size) >= offered.len(),
+        }))
+    }
+
+    pub fn add_read_fault(&mut self, read: PickerRead, project: &str, times: usize) {
+        self.read_faults.push(ReadFault {
+            read,
+            project: project.to_owned(),
+            times,
+            asked: 0,
+            armed: false,
+            passed: false,
+        });
+    }
+
+    fn meet_read_fault(&mut self, read: PickerRead, project: Option<&str>) -> Result<(), Refusal> {
+        for fault in &mut self.read_faults {
+            let held = project.is_none_or(|key| fault.project.eq_ignore_ascii_case(key));
+            if fault.read != read || !fault.armed || !held {
+                continue;
+            }
+            if read == PickerRead::Statuses && !fault.passed {
+                fault.passed = true;
+                continue;
+            }
+            if fault.asked < fault.times {
+                fault.asked += 1;
+                let message = if fault.asked == 1 {
+                    PEOPLE_TIMEOUT
+                } else {
+                    PICKER_BUSY
+                };
+                return Err(Refusal::new(503, message));
+            }
+        }
+        Ok(())
+    }
+
+    fn meet_epic_read_fault(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
+        let Some(project) = single(query, Field::Project) else {
+            return Ok(());
+        };
+        let Some(def) = self.project(&project) else {
+            return Ok(());
+        };
+        let types: Vec<&jql::Filter> = query
+            .filters
+            .iter()
+            .filter(|f| f.field == Field::IssueType)
+            .collect();
+        let epic_types = !types.is_empty()
+            && types.iter().flat_map(|f| &f.values).all(|id| {
+                def.type_with_id(id)
+                    .and_then(|name| TYPES.iter().find(|(held, _)| *held == name))
+                    .is_some_and(|(_, level)| *level == 1)
+            });
+        let open = query.filters.iter().any(|f| {
+            f.field == Field::StatusCategory
+                && f.cmp == jql::Cmp::Ne
+                && f.values.iter().any(|v| category_matches(v, "done"))
+        });
+        let by_key = query
+            .order
+            .first()
+            .is_some_and(|order| order.field == OrderField::Key);
+        if token.is_none() && epic_types && open && by_key {
+            return self.meet_read_fault(PickerRead::Epics, Some(&project));
+        }
+        Ok(())
+    }
+
+    pub fn labels(&mut self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
+        self.meet_read_fault(PickerRead::Labels, None)?;
         let mut found: Vec<&str> = self
             .issues
             .iter()
@@ -2044,6 +2181,11 @@ impl World {
         for fault in &mut self.people_faults {
             fault.armed = true;
         }
+        for fault in &mut self.read_faults {
+            fault.armed = true;
+            fault.asked = 0;
+            fault.passed = false;
+        }
         ok(json!({
             "accountId": MANAGER_ID,
             "displayName": MANAGER_NAME,
@@ -2165,7 +2307,8 @@ impl World {
         ok(Value::Array(types))
     }
 
-    pub fn project_statuses(&self, key: &str) -> Outcome {
+    pub fn project_statuses(&mut self, key: &str) -> Outcome {
+        self.meet_read_fault(PickerRead::Statuses, Some(key))?;
         let def = self.project(key).ok_or_else(|| missing_project(key))?;
         let statuses: Vec<Value> = def
             .flow()
@@ -2193,6 +2336,7 @@ impl World {
             .projects
             .iter_mut()
             .find(|p| p.key.eq_ignore_ascii_case(project))
+            && !def.flow().iter().any(|(held, _)| *held == name)
         {
             def.extra_statuses
                 .push((name.to_owned(), category.to_owned()));
@@ -2224,7 +2368,7 @@ impl World {
         };
         match label {
             "priority" => Some(
-                PRIORITIES
+                PRIORITIES[..STANDARD_PRIORITIES]
                     .iter()
                     .map(|(id, name)| json!({"id": id, "name": name}))
                     .collect(),
@@ -2346,9 +2490,10 @@ impl World {
             .iter()
             .all(|filter| Self::holds(issue, def, filter, now))
             && query.either.iter().all(|group| {
-                group
-                    .iter()
-                    .any(|filter| Self::holds(issue, def, filter, now))
+                group.iter().any(|part| {
+                    part.iter()
+                        .all(|filter| Self::holds(issue, def, filter, now))
+                })
             })
     }
 
@@ -2466,6 +2611,10 @@ impl World {
         self.refuse_unknown_types(&query)?;
         self.refuse_unknown_people(&query)?;
         self.refuse_unknown_keys(&query)?;
+        self.refuse_unknown_parents(&query)?;
+        self.refuse_unknown_priorities(&query)?;
+        self.refuse_unknown_statuses(&query)?;
+        self.meet_epic_read_fault(&query, next_page_token)?;
         self.meet_group_search(&query, next_page_token)?;
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
@@ -2544,16 +2693,75 @@ impl World {
                 .any(|issue| issue.assignee.as_deref() == Some(account))
     }
 
-    fn refuse_unknown_people(&self, query: &Query) -> Result<(), Refusal> {
-        let unknown = leaves_of(query, Field::Assignee)
+    fn unknown_value(query: &Query, field: Field, known: impl Fn(&str) -> bool) -> Option<&String> {
+        leaves_of(query, field)
             .filter(|f| !f.cmp.is_negative())
             .flat_map(|f| &f.values)
             .filter(|value| !value.eq_ignore_ascii_case("empty"))
-            .find(|value| !self.holds_person(value));
-        match unknown {
+            .find(|value| !known(value))
+    }
+
+    fn refuse_unknown_people(&self, query: &Query) -> Result<(), Refusal> {
+        match Self::unknown_value(query, Field::Assignee, |value| self.holds_person(value)) {
             Some(account) => Err(Refusal::new(
                 400,
                 &format!("The value '{account}' does not exist for the field 'assignee'."),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn refuse_unknown_parents(&self, query: &Query) -> Result<(), Refusal> {
+        let held = |key: &str| {
+            !self.phantom_epics.contains(key)
+                && self
+                    .issues
+                    .iter()
+                    .any(|issue| issue.key.eq_ignore_ascii_case(key))
+        };
+        match Self::unknown_value(query, Field::Parent, held) {
+            Some(key) => Err(Refusal::new(
+                400,
+                &format!("An issue with key '{key}' does not exist for field 'parent'."),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn refuse_unknown_priorities(&self, query: &Query) -> Result<(), Refusal> {
+        let offered = self.offered_priorities();
+        let known = |value: &str| {
+            is_an_id(value)
+                || offered
+                    .iter()
+                    .any(|(_, name)| name.eq_ignore_ascii_case(value))
+        };
+        match Self::unknown_value(query, Field::Priority, known) {
+            Some(name) => Err(Refusal::new(
+                400,
+                &format!("The value '{name}' does not exist for the field 'priority'."),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn refuse_unknown_statuses(&self, query: &Query) -> Result<(), Refusal> {
+        let known = |value: &str| {
+            is_an_id(value)
+                || self.projects.iter().any(|def| {
+                    def.flow()
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case(value))
+                })
+                || self
+                    .issues
+                    .iter()
+                    .any(|issue| issue.status.eq_ignore_ascii_case(value))
+        };
+        match Self::unknown_value(query, Field::Status, known) {
+            Some(name) => Err(Refusal::new(
+                400,
+                &format!("The value '{name}' does not exist for the field 'status'."),
             )),
             None => Ok(()),
         }
@@ -2671,12 +2879,10 @@ impl World {
             text: query
                 .filters
                 .iter()
-                .chain(query.either.iter().flatten())
+                .chain(query.group_leaves())
                 .any(|f| f.field == Field::Text),
             picks: query
-                .either
-                .iter()
-                .flatten()
+                .group_leaves()
                 .any(|f| !matches!(f.field, Field::Key | Field::Text))
                 || query.filters.iter().any(|f| {
                     matches!(
@@ -3348,9 +3554,10 @@ impl World {
                 issue.priority = if value.is_null() {
                     None
                 } else {
-                    let name = priority_named(value).ok_or_else(|| {
-                        field_error("priority", "The priority selected is invalid.")
-                    })?;
+                    let name =
+                        priority_named(self.offered_priorities(), value).ok_or_else(|| {
+                            field_error("priority", "The priority selected is invalid.")
+                        })?;
                     Some(name.to_owned())
                 };
             }

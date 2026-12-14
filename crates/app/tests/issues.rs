@@ -153,13 +153,17 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         [
             "issue-list",
             "issues-assignee",
+            "issues-epic",
             "issues-filter-text",
             "issues-filters",
             "issues-indicator",
+            "issues-label",
             "issues-lists",
             "issues-loading",
             "issues-new-issue",
+            "issues-priority",
             "issues-show-done",
+            "issues-status",
             "issues-type"
         ]
     );
@@ -262,6 +266,9 @@ fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppCon
                 && node.id != "issues-new-issue"
                 && node.id != "issues-type"
                 && node.id != "issues-assignee"
+                && !["epic", "label", "priority", "status"]
+                    .iter()
+                    .any(|slug| node.id == format!("issues-{slug}"))
         })
         .collect();
     assert_eq!(

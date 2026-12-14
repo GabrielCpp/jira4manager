@@ -7,18 +7,9 @@ use std::time::Duration;
 use j4m_core::Intent;
 use j4m_core::test_support::CoreHarness;
 use jira_api::local_jira::{Call, FakeJira};
-use support::create::dialog;
+use support::create::{dialog, open_dialog_labels};
 use support::property::{details, list_labels, open_field, pairs};
 use support::{ready_with, select, signed_in_to};
-
-fn open_dialog_labels(harness: &CoreHarness) {
-    harness.send(Intent::OpenCreate);
-    harness.settle_until(|_| dialog(harness).can_create());
-    harness.send(Intent::OpenCreateList {
-        id: "labels".to_owned(),
-    });
-    harness.settle();
-}
 
 fn dialog_rows(harness: &CoreHarness) -> Vec<String> {
     dialog(harness)

@@ -24,7 +24,7 @@ fn options(ui: &mut Ui<'_>) -> Vec<(String, bool)> {
 }
 
 #[gpui::test]
-fn the_bar_offers_the_text_box_both_pickers_and_the_switch_and_nothing_else(
+fn the_bar_offers_the_text_box_the_six_pickers_and_the_switch_and_nothing_else(
     cx: &mut TestAppContext,
 ) {
     let mut ui = Ui::signed_in(cx);
@@ -40,9 +40,13 @@ fn the_bar_offers_the_text_box_both_pickers_and_the_switch_and_nothing_else(
         ids,
         [
             "issues-assignee",
+            "issues-epic",
             "issues-filter-text",
             "issues-filters",
+            "issues-label",
+            "issues-priority",
             "issues-show-done",
+            "issues-status",
             "issues-type"
         ]
     );

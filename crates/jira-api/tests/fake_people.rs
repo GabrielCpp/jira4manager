@@ -10,7 +10,7 @@ use jira_api::scenario::{self, CAROL_ACCOUNT, CAROL_DONE, CAROL_OPEN, LARGE_MATC
 use jira_api::world::{MANAGER_ID, PHANTOM_ACCOUNT, World};
 use jira_api::{AssignableIn, JiraApi};
 use serde_json::Value;
-use support::{account_ids, count, get_as_manager, keys};
+use support::{account_ids, assert_no_key_twice, count, get_as_manager, keys};
 
 const OPEN: &str = "project = CASE AND statusCategory != Done";
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
@@ -338,11 +338,7 @@ fn the_large_site_holds_what_the_book_reads() {
         let open = count(world, OPEN);
         assert!((2_001..=3_000).contains(&open), "{open} open issues");
 
-        let mut all: Vec<String> = world.issues.iter().map(|issue| issue.key.clone()).collect();
-        let held = all.len();
-        all.sort();
-        all.dedup();
-        assert_eq!(all.len(), held, "a key is held twice");
+        assert_no_key_twice(world);
         let last = world
             .issues
             .iter()

@@ -148,6 +148,9 @@ fn grouped_show_done_is_off_and_disabled_while_the_skeleton_shows(cx: &mut TestA
     ui.await_has("issue-CASE-2");
     assert!(!ui.node("issues-show-done").disabled);
     assert!(!ui.node("issues-show-done").selected);
+    assert_eq!(ui.node("issues-show-done").toggled, Some(false));
+    ui.click("issues-show-done");
+    assert_eq!(ui.node("issues-show-done").toggled, Some(true));
 }
 
 #[gpui::test]

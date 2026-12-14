@@ -63,8 +63,14 @@ pub struct Order {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     pub filters: Vec<Filter>,
-    pub either: Vec<Vec<Filter>>,
+    pub either: Vec<Vec<Vec<Filter>>>,
     pub order: Vec<Order>,
+}
+
+impl Query {
+    pub fn group_leaves(&self) -> impl Iterator<Item = &Filter> {
+        self.either.iter().flatten().flatten()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,7 +192,7 @@ pub fn parse(text: &str) -> Result<Query, JqlError> {
 
 const ONE_FIELD_OR: &str = "The fake Jira takes OR only between clauses of one field.";
 
-type Parsed = (Vec<Filter>, Vec<Vec<Filter>>);
+type Parsed = (Vec<Filter>, Vec<Vec<Vec<Filter>>>);
 
 fn parse_filters(tokens: &[Token]) -> Result<Parsed, JqlError> {
     let mut filters = Vec::new();
@@ -218,25 +224,39 @@ fn parse_group(tokens: &[Token]) -> Result<Parsed, JqlError> {
     if parts.len() == 1 {
         return parse_filters(tokens);
     }
-    let mut leaves = Vec::new();
+    let mut conjunctions = Vec::new();
     for part in parts {
-        let (leaf, used) = match part.first() {
-            Some(Token::Word(_)) => parse_filter(part)?,
+        conjunctions.push(match part.first() {
+            Some(Token::Word(_)) => conjunction(part)?,
+            Some(Token::Op("(")) => wrapped_conjunction(part)?,
             _ => return Err(invalid(ONE_FIELD_OR)),
-        };
-        if used != part.len() {
-            return Err(invalid(ONE_FIELD_OR));
-        }
-        leaves.push(leaf);
+        });
     }
-    let field = leaves[0].field;
-    let only_key_and_text = leaves
-        .iter()
-        .all(|leaf| matches!(leaf.field, Field::Key | Field::Text));
-    if !only_key_and_text && leaves.iter().any(|leaf| leaf.field != field) {
+    let leaves = || conjunctions.iter().flatten();
+    let field = leaves().next().map(|leaf| leaf.field);
+    let only_key_and_text = leaves().all(|leaf| matches!(leaf.field, Field::Key | Field::Text));
+    if !only_key_and_text && leaves().any(|leaf| Some(leaf.field) != field) {
         return Err(invalid(ONE_FIELD_OR));
     }
-    Ok((Vec::new(), vec![leaves]))
+    Ok((Vec::new(), vec![conjunctions]))
+}
+
+fn conjunction(part: &[Token]) -> Result<Vec<Filter>, JqlError> {
+    match parse_filters(part)? {
+        (filters, groups) if groups.is_empty() => Ok(filters),
+        _ => Err(invalid(ONE_FIELD_OR)),
+    }
+}
+
+fn wrapped_conjunction(part: &[Token]) -> Result<Vec<Filter>, JqlError> {
+    if closing(part, 0)? + 1 != part.len() {
+        return Err(invalid(ONE_FIELD_OR));
+    }
+    let leaves = conjunction(&part[1..part.len() - 1])?;
+    if leaves.len() < 2 {
+        return Err(invalid(ONE_FIELD_OR));
+    }
+    Ok(leaves)
 }
 
 fn split_or(tokens: &[Token]) -> Vec<&[Token]> {
@@ -660,7 +680,13 @@ mod tests {
             .unwrap()
             .either
             .into_iter()
-            .map(|group| group.into_iter().map(|f| (f.field, f.cmp)).collect())
+            .map(|group| {
+                group
+                    .into_iter()
+                    .flatten()
+                    .map(|f| (f.field, f.cmp))
+                    .collect()
+            })
             .collect()
     }
 
@@ -692,6 +718,74 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    fn shape(text: &str) -> Vec<Vec<usize>> {
+        parse(text)
+            .unwrap()
+            .either
+            .iter()
+            .map(|group| group.iter().map(Vec::len).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_part_of_an_or_may_be_a_conjunction_with_or_without_its_own_parentheses() {
+        let bare = "project = CASE AND (labels = \"a\" AND labels = \"b\" OR labels is EMPTY)";
+        let wrapped = "project = CASE AND ((labels = \"a\" AND labels = \"b\") OR labels is EMPTY)";
+
+        assert_eq!(shape(bare), [[2, 1]]);
+        assert_eq!(shape(wrapped), [[2, 1]]);
+        assert_eq!(parse(bare), parse(wrapped));
+        assert_eq!(parse(bare).unwrap().filters.len(), 1);
+        assert_eq!(
+            groups(bare),
+            [[
+                (Field::Labels, Cmp::Eq),
+                (Field::Labels, Cmp::Eq),
+                (Field::Labels, Cmp::Is)
+            ]]
+        );
+    }
+
+    #[test]
+    fn a_wrapped_conjunction_may_stand_on_either_side_of_the_or() {
+        assert_eq!(
+            shape("((labels = \"a\" AND labels = \"b\") OR (labels = \"c\" AND labels = \"d\"))"),
+            [[2, 2]]
+        );
+        assert_eq!(
+            shape("(labels is EMPTY OR (labels = \"a\" AND labels = \"b\"))"),
+            [[1, 2]]
+        );
+    }
+
+    #[test]
+    fn a_part_that_mixes_fields_or_holds_an_or_of_its_own_is_refused_with_the_one_field_message() {
+        let message =
+            "Error in the JQL Query: The fake Jira takes OR only between clauses of one field.";
+        for text in [
+            "(labels = \"a\" OR assignee is EMPTY)",
+            "(labels = \"a\" AND assignee is EMPTY OR labels is EMPTY)",
+            "((labels = \"a\" OR labels = \"b\") OR labels is EMPTY)",
+            "(labels = \"a\" AND (labels = \"b\" OR labels = \"c\") OR labels is EMPTY)",
+            "((labels = \"a\" AND labels = \"b\") AND labels = \"c\" OR labels is EMPTY)",
+            "((labels = \"a\" AND labels = \"b\") OR labels is EMPTY) OR labels = \"c\"",
+        ] {
+            assert_eq!(
+                refusal(&format!("project = CASE AND {text}")),
+                message,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_parenthesised_part_of_one_leaf_stays_refused() {
+        assert_eq!(
+            refusal("project = CASE AND (labels = \"a\" OR (labels is EMPTY))"),
+            "Error in the JQL Query: The fake Jira takes OR only between clauses of one field."
+        );
     }
 
     #[test]

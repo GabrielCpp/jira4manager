@@ -998,7 +998,7 @@ pub fn pill_empty(pill: Pill) -> &'static str {
 #[must_use]
 pub fn pill_search(pill: Pill) -> &'static str {
     match pill {
-        Pill::Epic => "Find an epic by key or name",
+        Pill::Epic => "Find an epic",
         Pill::Label => "Find a label",
         Pill::Assignee => "Find a person",
         Pill::Priority => "Find a priority",
@@ -1101,19 +1101,109 @@ pub fn value_label(text: &str, count: usize) -> String {
     format!("{text}, {}", issue_count(count))
 }
 
-#[must_use]
-pub fn pill_count(pill: Pill, count: usize, mode: LabelMode) -> String {
-    let noun = match pill {
+fn pill_nouns(pill: Pill) -> &'static str {
+    match pill {
         Pill::Epic => "epics",
         Pill::Label => "labels",
         Pill::Assignee => "people",
         Pill::Priority => "priorities",
         Pill::Status => "statuses",
-    };
+    }
+}
+
+#[must_use]
+pub fn pill_count(pill: Pill, count: usize, mode: LabelMode) -> String {
+    let noun = pill_nouns(pill);
     match (pill, mode) {
-        (Pill::Label, LabelMode::Any) => format!("{count} {noun}, any"),
         (Pill::Label, LabelMode::All) => format!("{count} {noun}, all"),
         _ => format!("{count} {noun}"),
+    }
+}
+
+pub const DONE_TAG: &str = "Done";
+pub const ISSUES_PILL_HINT: &str = "↑↓ move · Enter tick · Esc close";
+pub const VALUES_PAST_THE_LIMIT: &str = "there are more than the app can list.";
+const ANSWER_NOT_READ: &str = "its answer could not be read.";
+
+#[must_use]
+pub fn values_loading(pill: Pill) -> String {
+    format!("Reading the {} from Jira…", pill_nouns(pill))
+}
+
+#[must_use]
+pub fn no_epics_yet(project: &str) -> String {
+    format!("{project} has no epics yet.")
+}
+
+#[must_use]
+pub fn no_values_yet(pill: Pill, project: &str) -> String {
+    match pill {
+        Pill::Epic => no_epics_yet(project),
+        Pill::Label => "Jira lists no labels yet.".to_owned(),
+        Pill::Assignee => "Nobody can be assigned yet.".to_owned(),
+        Pill::Priority => "Jira lists no priorities.".to_owned(),
+        Pill::Status => format!("{project} has no statuses yet."),
+    }
+}
+
+#[must_use]
+pub fn no_value_matches(pill: Pill, text: &str) -> String {
+    let noun = match pill {
+        Pill::Epic => "epic",
+        Pill::Label => "label",
+        Pill::Assignee => "person",
+        Pill::Priority => "priority",
+        Pill::Status => "status",
+    };
+    format!("No {noun} matches \"{text}\".")
+}
+
+#[must_use]
+pub fn values_heading(pill: Pill, project: &str, site: &str) -> Option<String> {
+    match pill {
+        Pill::Epic => Some(format!("Epics of {project}")),
+        Pill::Label => Some(format!("Labels of {site}")),
+        Pill::Assignee | Pill::Priority | Pill::Status => None,
+    }
+}
+
+fn values_named(pill: Pill, project: &str, site: &str) -> String {
+    match pill {
+        Pill::Epic => format!("the epics of {project}"),
+        Pill::Label => format!("the labels of {site}"),
+        Pill::Assignee => "the people".to_owned(),
+        Pill::Priority => "the priorities".to_owned(),
+        Pill::Status => format!("the statuses of {project}"),
+    }
+}
+
+#[must_use]
+pub fn values_not_listed(pill: Pill, project: &str, site: &str, reason: &str) -> String {
+    format!(
+        "Jira could not list {}: {reason}",
+        values_named(pill, project, site)
+    )
+}
+
+#[must_use]
+pub fn value_reason(error: &JiraError) -> String {
+    let said = |messages: &[String]| {
+        messages
+            .iter()
+            .map(|message| message.trim())
+            .find(|message| !message.is_empty())
+            .map(str::to_owned)
+    };
+    match error {
+        JiraError::Status { code, messages, .. } => {
+            said(messages).unwrap_or_else(|| format!("it answered {code}."))
+        }
+        JiraError::Plain { code, .. } => format!("it answered {code}."),
+        JiraError::RateLimited { messages, .. } => {
+            said(messages).unwrap_or_else(|| FILTER_THROTTLED.to_owned())
+        }
+        JiraError::Unreachable | JiraError::NoSuchHost => NO_RESPONSE.to_owned(),
+        JiraError::Decode(_) => ANSWER_NOT_READ.to_owned(),
     }
 }
 

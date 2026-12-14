@@ -212,8 +212,9 @@ impl Picks {
         let named = picks
             .ticked(Pill::Label)
             .iter()
-            .any(|key| *key != ValueKey::None);
-        if !named {
+            .filter(|key| **key != ValueKey::None)
+            .count();
+        if named < 2 {
             picks.label_mode = LabelMode::Any;
         }
         picks
@@ -240,9 +241,20 @@ impl Picks {
                         )
                     }
                 }
-                LabelMode::All => ticked.iter().all(
-                    |key| matches!(key, ValueKey::Label(text) if fields.labels.contains(text)),
-                ),
+                LabelMode::All => {
+                    if fields.labels.is_empty() {
+                        none
+                    } else {
+                        let named: Vec<&String> = ticked
+                            .iter()
+                            .filter_map(|key| match key {
+                                ValueKey::Label(text) => Some(text),
+                                _ => None,
+                            })
+                            .collect();
+                        !named.is_empty() && named.iter().all(|text| fields.labels.contains(*text))
+                    }
+                }
             },
             Pill::Assignee => match &fields.assignee {
                 Some(person) => ticked.iter().any(
@@ -317,6 +329,19 @@ impl ValueFilters {
         !self.picks.is_empty()
     }
 
+    pub fn retitle_epic(&mut self, key: &str, summary: &str) {
+        for ticked in &mut self.picks.ticks[Pill::Epic.index()] {
+            if let ValueKey::Epic {
+                key: own,
+                summary: own_summary,
+            } = ticked
+                && own == key
+            {
+                summary.clone_into(own_summary);
+            }
+        }
+    }
+
     pub fn reset(&mut self) {
         let revision = self.search_revision + 1;
         *self = ValueFilters {
@@ -350,9 +375,6 @@ impl ValueFilters {
     }
 
     pub fn toggle(&mut self, pill: Pill, key: ValueKey) {
-        if pill == Pill::Label && self.picks.label_mode == LabelMode::All && key == ValueKey::None {
-            return;
-        }
         let token = key.token();
         let ticked = &mut self.picks.ticks[pill.index()];
         match ticked.iter().position(|own| own.token() == token) {
@@ -374,9 +396,6 @@ impl ValueFilters {
 
     pub fn set_mode(&mut self, mode: LabelMode) {
         self.picks.label_mode = mode;
-        if mode == LabelMode::All {
-            self.picks.ticks[Pill::Label.index()].retain(|key| *key != ValueKey::None);
-        }
     }
 
     pub fn clear_pill(&mut self, pill: Pill) {
@@ -550,25 +569,61 @@ mod tests {
     }
 
     #[test]
-    fn choosing_all_unticks_no_label_and_choosing_any_does_not_bring_it_back() {
+    fn no_label_stays_ticked_when_the_match_changes_either_way() {
         let mut values = ValueFilters::default();
         values.toggle(Pill::Label, ValueKey::None);
         values.tick_label("ui");
 
         values.set_mode(LabelMode::All);
+        assert_eq!(values.ticked(Pill::Label), &[ValueKey::None, label("ui")]);
         values.set_mode(LabelMode::Any);
 
-        assert_eq!(values.ticked(Pill::Label), &[label("ui")]);
+        assert_eq!(values.ticked(Pill::Label), &[ValueKey::None, label("ui")]);
     }
 
     #[test]
-    fn no_label_cannot_be_ticked_under_all() {
+    fn no_label_can_be_ticked_under_all() {
         let mut values = ValueFilters::default();
         values.set_mode(LabelMode::All);
 
         values.toggle(Pill::Label, ValueKey::None);
 
-        assert!(!values.active());
+        assert!(values.active());
+        assert_eq!(values.ticked(Pill::Label), &[ValueKey::None]);
+    }
+
+    fn label_row_passes(values: &ValueFilters, labels: &[&str]) -> bool {
+        values.passes(&labelled("A-1", labels))
+    }
+
+    #[test]
+    fn no_label_joins_with_or_under_both_matches_and_the_named_labels_follow_the_match() {
+        let mut values = ValueFilters::default();
+        values.tick_label("a");
+        values.tick_label("b");
+        values.toggle(Pill::Label, ValueKey::None);
+
+        values.set_mode(LabelMode::Any);
+        let any = [&["a"][..], &["b"], &["a", "b"], &[], &["c"]]
+            .map(|row| label_row_passes(&values, row));
+        values.set_mode(LabelMode::All);
+        let all = [&["a"][..], &["b"], &["a", "b"], &[], &["c"]]
+            .map(|row| label_row_passes(&values, row));
+
+        assert_eq!(any, [true, true, true, true, false]);
+        assert_eq!(all, [false, false, true, true, false]);
+    }
+
+    #[test]
+    fn no_label_alone_passes_the_unlabelled_rows_under_both_matches() {
+        let mut values = ValueFilters::default();
+        values.toggle(Pill::Label, ValueKey::None);
+
+        for mode in [LabelMode::Any, LabelMode::All] {
+            values.set_mode(mode);
+            assert!(label_row_passes(&values, &[]));
+            assert!(!label_row_passes(&values, &["a"]));
+        }
     }
 
     #[test]
@@ -857,6 +912,8 @@ mod tests {
         empty.set_mode(LabelMode::All);
         assert_eq!(empty.picks(), before);
         empty.tick_label("ui");
+        assert_eq!(empty.picks().label_mode(), LabelMode::Any);
+        empty.tick_label("urgent");
         assert_ne!(empty.picks(), {
             let mut any = empty.clone();
             any.set_mode(LabelMode::Any);

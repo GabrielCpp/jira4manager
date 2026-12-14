@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 208] = [
+const STATES: [&str; 218] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -72,6 +72,16 @@ const STATES: [&str; 208] = [
     "issues-assignee-ticked",
     "issues-assignee-no-name",
     "issues-people-refused",
+    "issues-epic-loading",
+    "issues-epic-picker",
+    "issues-epic-narrowed",
+    "issues-epic-no-match",
+    "issues-epic-failed",
+    "issues-label-all",
+    "issues-priority-picker",
+    "issues-status-picker",
+    "issues-no-epics",
+    "issues-pills-ticked-720",
     "issues-count-tip",
     "list-focused",
     "create-required",
@@ -463,8 +473,95 @@ fn issues_flow(rig: &support::Rig, state: &str) -> Option<Held> {
             tick_named(rig, "Bug");
             None
         }
-        _ => people_flow(rig, state),
+        _ => pill_flow(rig, state),
     }
+}
+
+fn issue_pills(rig: &support::Rig) -> Vec<j4m_core::snapshot::PillView> {
+    let Screen::Main(main) = rig.handle.latest().screen else {
+        panic!("expected the main screen");
+    };
+    main.issues.unwrap().toolbar.pills
+}
+
+fn open_issue_pill(rig: &support::Rig, pill: Pill) {
+    rig.handle.send(Intent::TogglePill { pill });
+    rig.quiet();
+}
+
+fn tick_issue_value(rig: &support::Rig, pill: Pill, text: &str) {
+    let token = issue_pills(rig)
+        .into_iter()
+        .find(|view| view.pill == pill)
+        .and_then(|view| view.list)
+        .and_then(|list| {
+            list.values
+                .into_iter()
+                .find(|value| value.text.contains(text))
+        })
+        .unwrap_or_else(|| panic!("no {pill:?} value shows {text}"))
+        .token;
+    rig.handle.send(Intent::ToggleValue { pill, token });
+    rig.quiet();
+}
+
+fn pill_flow(rig: &support::Rig, state: &str) -> Option<Held> {
+    match state {
+        "issues-epic-loading" => {
+            let held = rig.hold(Call::SearchDoneEpics);
+            open_issue_pill(rig, Pill::Epic);
+            return Some(held);
+        }
+        "issues-epic-picker" | "issues-epic-failed" | "issues-no-epics" => {
+            open_issue_pill(rig, Pill::Epic);
+            if state == "issues-epic-picker" {
+                tick_issue_value(rig, Pill::Epic, "Intake form v3");
+                tick_issue_value(rig, Pill::Epic, "Abandoned import");
+                rig.clock.advance(j4m_core::PAUSE);
+                rig.quiet();
+            }
+        }
+        "issues-epic-narrowed" | "issues-epic-no-match" => {
+            open_issue_pill(rig, Pill::Epic);
+            let text = if state == "issues-epic-narrowed" {
+                "billing"
+            } else {
+                "zzq"
+            };
+            rig.handle.send(Intent::SetPillSearch {
+                text: text.to_owned(),
+            });
+            rig.quiet();
+        }
+        "issues-label-all" => {
+            open_issue_pill(rig, Pill::Label);
+            tick_issue_value(rig, Pill::Label, "urgent");
+            tick_issue_value(rig, Pill::Label, "customer-facing");
+            rig.handle.send(Intent::SetLabelMode {
+                mode: j4m_core::snapshot::LabelMode::All,
+            });
+            rig.clock.advance(j4m_core::PAUSE);
+            rig.quiet();
+        }
+        "issues-priority-picker" => open_issue_pill(rig, Pill::Priority),
+        "issues-status-picker" => open_issue_pill(rig, Pill::Status),
+        "issues-pills-ticked-720" => {
+            for (pill, text) in [
+                (Pill::Epic, "Intake form v3"),
+                (Pill::Label, "urgent"),
+                (Pill::Status, "Blocked"),
+            ] {
+                open_issue_pill(rig, pill);
+                tick_issue_value(rig, pill, text);
+                rig.handle.send(Intent::ClosePill);
+                rig.quiet();
+            }
+            rig.clock.advance(j4m_core::PAUSE);
+            rig.quiet();
+        }
+        _ => return people_flow(rig, state),
+    }
+    None
 }
 
 fn type_text(rig: &support::Rig, text: &str) {
@@ -537,6 +634,16 @@ fn is_issues_flow(state: &str) -> bool {
             | "issues-assignee-ticked"
             | "issues-assignee-no-name"
             | "issues-people-refused"
+            | "issues-epic-loading"
+            | "issues-epic-picker"
+            | "issues-epic-narrowed"
+            | "issues-epic-no-match"
+            | "issues-epic-failed"
+            | "issues-label-all"
+            | "issues-priority-picker"
+            | "issues-status-picker"
+            | "issues-no-epics"
+            | "issues-pills-ticked-720"
             | "issues-count-tip"
     )
 }
@@ -2090,6 +2197,16 @@ fn people_world(fake: &FakeJira, people: &str) {
     scenario::apply(fake, people).unwrap();
 }
 
+fn picker_world(fake: &FakeJira) {
+    for setting in [
+        "large-project=CASE:2300:4400",
+        "assignable-people=CASE:120:40",
+        "picker-values=CASE",
+    ] {
+        scenario::apply(fake, setting).unwrap();
+    }
+}
+
 fn world_for(fake: &FakeJira, state: &str) {
     match state {
         "issues-empty" => scenario::with_project_without_open_issues(fake),
@@ -2109,6 +2226,32 @@ fn world_for(fake: &FakeJira, state: &str) {
             people_world(fake, "assignable-people=CASE:120:40");
             scenario::apply(fake, "people-page-fail=CASE:2").unwrap();
         }
+        "issues-no-epics" => {
+            picker_world(fake);
+            fake.with_world(|world| {
+                let epics: Vec<String> = world
+                    .issues
+                    .iter()
+                    .filter(|issue| issue.issue_type == "Epic")
+                    .map(|issue| issue.key.clone())
+                    .collect();
+                for key in epics {
+                    world.forget_issue(&key);
+                }
+            });
+        }
+        "issues-epic-failed" => {
+            picker_world(fake);
+            scenario::apply(fake, "epics-read-fail=CASE:2").unwrap();
+        }
+        "issues-epic-loading"
+        | "issues-epic-picker"
+        | "issues-epic-narrowed"
+        | "issues-epic-no-match"
+        | "issues-label-all"
+        | "issues-priority-picker"
+        | "issues-status-picker"
+        | "issues-pills-ticked-720" => picker_world(fake),
         goto if goto.starts_with("goto-") => goto_world(fake, goto),
         "properties-revealed" => bug_with_root_cause(fake),
         epics if shows_epics(epics) => epic_world(fake, epics),
