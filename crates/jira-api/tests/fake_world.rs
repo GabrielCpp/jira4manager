@@ -1376,7 +1376,7 @@ async fn a_refused_search_with_status_429_is_a_rate_limit_without_a_wait() {
 
 #[test]
 fn the_statuses_read_matches_the_checked_in_fixture() {
-    let world = World::mockup();
+    let mut world = World::mockup();
     let fixture: Value = serde_json::from_str(
         &std::fs::read_to_string(format!(
             "{}/fixtures/jira/configuration/project-statuses-categories.json",
@@ -1392,7 +1392,7 @@ fn the_statuses_read_matches_the_checked_in_fixture() {
 #[test]
 fn the_statuses_read_has_one_entry_per_type_and_leaves_sub_tasks_out_until_enabled() {
     let mut world = World::mockup();
-    let names = |world: &World| -> Vec<String> {
+    let names = |world: &mut World| -> Vec<String> {
         body(world.project_statuses("CASE"))
             .as_array()
             .unwrap()
@@ -1401,9 +1401,12 @@ fn the_statuses_read_has_one_entry_per_type_and_leaves_sub_tasks_out_until_enabl
             .collect()
     };
 
-    assert_eq!(names(&world), ["Bug", "Story", "Task", "Epic"]);
+    assert_eq!(names(&mut world), ["Bug", "Story", "Task", "Epic"]);
     world.subtasks = true;
-    assert_eq!(names(&world), ["Bug", "Story", "Task", "Epic", "Sub-task"]);
+    assert_eq!(
+        names(&mut world),
+        ["Bug", "Story", "Task", "Epic", "Sub-task"]
+    );
 }
 
 #[test]
@@ -2845,6 +2848,42 @@ async fn the_port_reads_labels_sprints_and_open_epics() {
         fake.labels_page(0).await.unwrap().values,
         Vec::<String>::new()
     );
+}
+
+#[tokio::test]
+async fn the_done_epics_search_finds_a_done_epic_older_than_thirty_days_and_is_logged_on_its_own() {
+    let fake = FakeJira::mockup_world();
+    let (old, open) = fake.with_world(|world| {
+        let long_ago = world.now() - 40 * 86_400;
+        (
+            world.put_issue(
+                "CASE",
+                "Epic",
+                "Abandoned import",
+                "Done",
+                "Medium",
+                long_ago,
+            ),
+            world.put_issue("CASE", "Epic", "Still open", "To Do", "Medium", long_ago),
+        )
+    });
+    let types = fake.creatable_types("CASE").await.unwrap();
+    let epic = types.iter().find(|kind| kind.name == "Epic").unwrap();
+    let query = IssueQuery::new("CASE", std::slice::from_ref(&epic.id), PortScope::DoneEpics);
+    fake.clear_requests();
+
+    let page = fake.search_page(&query, None).await.unwrap();
+
+    let found: Vec<&str> = page.issues.iter().map(|row| row.key.as_str()).collect();
+    assert!(found.contains(&old.as_str()), "{found:?}");
+    assert!(!found.contains(&open.as_str()), "{found:?}");
+    assert!(
+        page.issues
+            .iter()
+            .all(|row| row.fields.status.name == "Done")
+    );
+    let calls: Vec<Call> = fake.requests().iter().map(|seen| seen.call).collect();
+    assert_eq!(calls, [Call::SearchDoneEpics]);
 }
 
 #[tokio::test]

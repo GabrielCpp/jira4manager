@@ -494,6 +494,7 @@ pub struct ToolbarView {
     pub text: TextBoxView,
     pub types: TypePickerView,
     pub assignee: AssigneePickerView,
+    pub pills: Vec<PillView>,
     pub jql: Option<String>,
 }
 
@@ -563,7 +564,17 @@ pub struct PillView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PillRead {
+    Ready,
+    Loading { line: String },
+    Failed { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PillList {
+    pub read: PillRead,
+    pub heading: Option<String>,
+    pub hint: &'static str,
     pub mode: Option<LabelMode>,
     pub values: Vec<ValueView>,
     pub footer: PillFooter,
@@ -588,6 +599,8 @@ pub struct ValueView {
     pub count: Option<usize>,
     pub label: String,
     pub group: Option<EpicGroup>,
+    pub tag: Option<String>,
+    pub category: Option<Category>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1330,6 +1343,9 @@ pub enum Intent {
         pill: Pill,
     },
     RemovePill {
+        pill: Pill,
+    },
+    TryPillAgain {
         pill: Pill,
     },
     TickLabel {

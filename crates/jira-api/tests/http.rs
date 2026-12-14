@@ -8,8 +8,8 @@ use base64::engine::general_purpose::STANDARD;
 use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardColumn, BoardIssueQuery, CardList, Credentials,
     EPIC_ROW_FIELDS, FieldError, HttpJira, IssueEdit, IssueQuery, JiraApi, JiraError, LabelPage,
-    LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, PortScope, ROW_FIELDS, SectionList, SectionQuery,
-    Site, SprintStates, Token, client_resolving_with, default_client,
+    LoopbackHttp, MEMBERSHIP_FIELDS, NoSuchHost, PortScope, PriorityPage, ROW_FIELDS, SectionList,
+    SectionQuery, Site, SprintStates, Token, client_resolving_with, default_client,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{Value, json};
@@ -2105,6 +2105,69 @@ async fn a_label_page_asks_for_a_thousand_from_its_start_and_never_sends_a_query
     assert!(page.is_final(1000));
     let sent = server.received_requests().await.unwrap();
     assert!(!sent[0].url.query().unwrap().contains("query"));
+}
+
+#[tokio::test]
+async fn a_priority_page_asks_for_fifty_from_its_start_and_reads_each_id_and_name() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/priority/search"))
+        .and(query_param("startAt", "0"))
+        .and(query_param("maxResults", "50"))
+        .respond_with(json_answer("configuration/priorities.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/priority/search"))
+        .and(query_param("startAt", "50"))
+        .and(query_param("maxResults", "50"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "values": [{"id": "9", "name": "Later"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    let first = jira.priorities_page(0).await.unwrap();
+    let second = jira.priorities_page(50).await.unwrap();
+
+    let listed: Vec<(&str, &str)> = first
+        .values
+        .iter()
+        .map(|priority| (priority.id.as_str(), priority.name.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("1", "Highest"),
+            ("2", "High"),
+            ("3", "Medium"),
+            ("4", "Low"),
+            ("5", "Lowest")
+        ]
+    );
+    assert_eq!(first.is_last, Some(true));
+    assert!(first.is_final());
+    assert_eq!(second.values.len(), 1);
+    assert_eq!(second.is_last, None);
+    assert!(!second.is_final());
+}
+
+#[test]
+fn a_priority_page_is_final_on_is_last_or_when_empty_and_never_on_a_short_page() {
+    let page = |count: usize, is_last| PriorityPage {
+        values: (0..count)
+            .map(|at| serde_json::from_value(json!({"id": at.to_string(), "name": "x"})).unwrap())
+            .collect(),
+        is_last,
+    };
+    assert!(page(2, Some(true)).is_final());
+    assert!(page(0, Some(false)).is_final());
+    assert!(page(0, None).is_final());
+    assert!(!page(1, Some(false)).is_final());
+    assert!(!page(1, None).is_final());
 }
 
 #[test]

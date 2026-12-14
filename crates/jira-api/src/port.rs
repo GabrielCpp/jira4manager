@@ -4,11 +4,12 @@ use crate::error::JiraError;
 use crate::model::{
     BoardConfiguration, BoardsPage, CommentPage, CreateField, Created, IssueContent, IssueDetail,
     IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, LabelPage, Myself, NewIssue, Person,
-    ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
+    PriorityPage, ProjectPage, SearchPage, SprintPage, Transition, TypeStatuses,
 };
 
 pub const PAGE_SIZE: u32 = 100;
 pub const LABEL_PAGE_SIZE: u32 = 1000;
+pub const PRIORITY_PAGE_SIZE: u32 = 50;
 pub const MOVE_LIMIT: usize = 50;
 
 fn sprint_issue_path(sprint_id: u64) -> String {
@@ -240,6 +241,7 @@ pub enum Scope {
     DoneRecent,
     Epics,
     OpenEpics,
+    DoneEpics,
     OpenEpicRows,
     DoneEpicRows,
     Progress,
@@ -251,6 +253,7 @@ pub enum Scope {
 pub enum PortScope {
     Epics,
     OpenEpics,
+    DoneEpics,
     OpenEpicRows,
     DoneEpicRows,
     Progress,
@@ -263,6 +266,7 @@ impl From<PortScope> for Scope {
         match scope {
             PortScope::Epics => Self::Epics,
             PortScope::OpenEpics => Self::OpenEpics,
+            PortScope::DoneEpics => Self::DoneEpics,
             PortScope::OpenEpicRows => Self::OpenEpicRows,
             PortScope::DoneEpicRows => Self::DoneEpicRows,
             PortScope::Progress => Self::Progress,
@@ -360,6 +364,9 @@ impl IssueQuery {
             PortScope::OpenEpics | PortScope::Candidates => {
                 format!("{head} AND statusCategory != Done ORDER BY key ASC")
             }
+            PortScope::DoneEpics => {
+                format!("{head} AND statusCategory = Done ORDER BY key ASC")
+            }
             PortScope::OpenEpicRows => {
                 format!("{head} AND statusCategory != Done ORDER BY updated DESC")
             }
@@ -379,7 +386,7 @@ impl IssueQuery {
     pub fn fields(&self) -> &'static [&'static str] {
         match self.scope {
             Scope::Open | Scope::DoneRecent => &ROW_FIELDS,
-            Scope::Epics | Scope::OpenEpics => &EPIC_FIELDS,
+            Scope::Epics | Scope::OpenEpics | Scope::DoneEpics => &EPIC_FIELDS,
             Scope::OpenEpicRows | Scope::DoneEpicRows => &EPIC_ROW_FIELDS,
             Scope::Progress => &PROGRESS_FIELDS,
             Scope::Children => &CHILD_FIELDS,
@@ -413,6 +420,7 @@ pub trait JiraApi: Send + Sync {
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
     async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError>;
+    async fn priorities_page(&self, start_at: u32) -> Result<PriorityPage, JiraError>;
     async fn board_sprints(
         &self,
         board_id: u64,
@@ -653,6 +661,20 @@ mod tests {
             "project = CASE AND issuetype in (10100, 10101) AND statusCategory != Done ORDER BY key ASC"
         );
         assert_eq!(query(PortScope::OpenEpics).fields(), &EPIC_FIELDS);
+    }
+
+    #[test]
+    fn the_done_epics_search_takes_the_done_ones_by_key_and_asks_the_chip_fields() {
+        let done = query(PortScope::DoneEpics);
+
+        assert_eq!(
+            done.jql(),
+            "project = CASE AND issuetype in (10100, 10101) AND statusCategory = Done ORDER BY key ASC"
+        );
+        assert_eq!(done.fields(), &EPIC_FIELDS);
+        assert_eq!(done.fields(), ["summary", "status"]);
+        assert_eq!(done.scope, Scope::DoneEpics);
+        assert_ne!(done.jql(), query(PortScope::DoneEpicRows).jql());
     }
 
     #[test]

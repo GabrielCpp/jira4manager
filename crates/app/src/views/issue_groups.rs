@@ -188,6 +188,21 @@ pub fn chip_owner(control: &str) -> &str {
         .unwrap_or(control)
 }
 
+pub fn category_dot(category: Category, cx: &App) -> Div {
+    let theme = cx.theme();
+    let color = match category {
+        Category::ToDo | Category::Unknown => theme.muted_foreground,
+        Category::InProgress => theme.warning,
+        Category::Done => theme.primary,
+    };
+    div()
+        .w(px(8.))
+        .h(px(8.))
+        .flex_none()
+        .rounded_full()
+        .bg(color)
+}
+
 pub fn category_icon(id: &str, category: Category, cx: &App) -> Stateful<Div> {
     let label = copy::category_label(category);
     let theme = cx.theme();

@@ -21,7 +21,7 @@ pub fn type_names(types: &Value) -> Vec<&str> {
         .collect()
 }
 
-pub fn status_names(world: &World, project: &str, type_at: usize) -> Vec<(String, String)> {
+pub fn status_names(world: &mut World, project: &str, type_at: usize) -> Vec<(String, String)> {
     let body = world.project_statuses(project).unwrap().body;
     body[type_at]["statuses"]
         .as_array()
@@ -108,4 +108,25 @@ pub async fn get_as_manager(app: &axum::Router, uri: &str) -> (axum::http::Statu
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+pub fn epic_type_id(world: &World) -> String {
+    let types = world.creatable_types("CASE", None, None).unwrap().body;
+    types["issueTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["name"] == "Epic")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub fn assert_no_key_twice(world: &World) {
+    let mut all: Vec<String> = world.issues.iter().map(|issue| issue.key.clone()).collect();
+    let held = all.len();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), held, "a key is held twice");
 }

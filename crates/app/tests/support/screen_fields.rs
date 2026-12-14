@@ -9,8 +9,8 @@ use jira_api::{
     AllowedValue, AssignableIn, BacklogSearch, BoardConfiguration, BoardIssueQuery, BoardsPage,
     CommentPage, CreateField, Created, Credentials, EditField, FieldSchema, IssueContent,
     IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraApi,
-    JiraError, LabelPage, Myself, NewIssue, Person, ProjectPage, SearchPage, SectionQuery,
-    SprintPage, SprintStates, Transition, TypeStatuses,
+    JiraError, LabelPage, Myself, NewIssue, Person, PriorityPage, ProjectPage, SearchPage,
+    SectionQuery, SprintPage, SprintStates, Transition, TypeStatuses,
 };
 use serde_json::{Value, json};
 
@@ -244,6 +244,10 @@ impl JiraApi for ExtendedJira {
 
     async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError> {
         self.inner.labels_page(start_at).await
+    }
+
+    async fn priorities_page(&self, start_at: u32) -> Result<PriorityPage, JiraError> {
+        self.inner.priorities_page(start_at).await
     }
 
     async fn board_sprints(

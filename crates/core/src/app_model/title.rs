@@ -230,6 +230,9 @@ impl AppModel {
             .filter_map(|end| end.patch.updated.clone())
             .max();
         self.write_row(key, &written);
+        if written.summary.is_some() || written.status.is_some() {
+            self.epic_changed(key, written.summary.as_deref());
+        }
     }
 
     fn write_row(&mut self, key: &str, patch: &RowPatch) {

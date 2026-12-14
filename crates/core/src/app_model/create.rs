@@ -151,6 +151,7 @@ impl AppModel {
             copy::created_in_project(&key, &project)
         };
         let toast = Toast::created_epic(text, &project, &key);
+        self.epic_added_to(&project);
         let mut cmds = vec![Cmd::ReadNewRow {
             epoch: self.epoch,
             project,

@@ -114,6 +114,7 @@ fn filter_on(main: &MainView) -> bool {
     let issues = main.issues.as_ref().is_some_and(|issues| {
         issues.toolbar.types.ticked
             || issues.toolbar.assignee.ticked
+            || issues.toolbar.pills.iter().any(|pill| pill.applied)
             || !issues.toolbar.text.text.trim().is_empty()
     });
     let board = main

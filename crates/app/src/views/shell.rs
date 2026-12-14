@@ -958,8 +958,8 @@ impl Shell {
     }
 
     fn open_list(&self) -> Option<(Pill, &PillList)> {
-        self.filters()?
-            .pills
+        pills_of(&self.snapshot)?
+            .1
             .iter()
             .find_map(|view| view.list.as_ref().map(|list| (view.pill, list)))
     }
@@ -1314,7 +1314,7 @@ impl Shell {
 
     fn resolve_pending_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_due.set(false);
-        let pills = self.filters().map_or(&[][..], |filters| &filters.pills[..]);
+        let pills = pills_of(&self.snapshot).map_or(&[][..], |(_, pills)| pills);
         let Some(target) = self
             .pending_focus
             .get()
@@ -1477,6 +1477,21 @@ impl Shell {
         }
     }
 
+    fn focus_after_failed_read(&self, before: &Snapshot, held: Option<&str>) {
+        if let (Some((bar, held_pills)), Some((_, now_pills))) =
+            (pills_of(before), pills_of(&self.snapshot))
+            && let Some(pill) = value_pills::newly_failed(held_pills, now_pills)
+            && held.is_none_or(|held| value_pills::in_pill(bar, pill, held))
+        {
+            self.pending_focus.set(Some(FocusTarget::Retry(pill)));
+        }
+        if people_read_failed(main_of(before), main_of(&self.snapshot))
+            && held.is_none_or(in_assignee_group)
+        {
+            self.pending_focus.set(Some(FocusTarget::AssigneeButton));
+        }
+    }
+
     pub fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let entering_main = matches!(snapshot.screen, Screen::Main(_))
             && !matches!(self.snapshot.screen, Screen::Main(_));
@@ -1513,11 +1528,7 @@ impl Shell {
                 self.refused_focus.owe(target.to_owned(), window, cx);
             }
         }
-        if people_read_failed(main_of(&before), main_of(&self.snapshot))
-            && held.as_deref().is_none_or(in_assignee_group)
-        {
-            self.pending_focus.set(Some(FocusTarget::AssigneeButton));
-        }
+        self.focus_after_failed_read(&before, held.as_deref());
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
         self.drawer
@@ -1798,6 +1809,7 @@ impl Shell {
                         inputs: Inputs {
                             text: &self.filter,
                             people: &self.people_search,
+                            pills: self.pill_controls(Bar::Issues),
                         },
                         list_focused: self.list_focus.is_focused(window),
                         count: self.count_controls(window),
@@ -2086,7 +2098,11 @@ fn filter_bar_of(snapshot: &Snapshot) -> Option<(Bar, &FilterBarView)> {
 }
 
 fn pills_of(snapshot: &Snapshot) -> Option<(Bar, &[PillView])> {
-    filter_bar_of(snapshot).map(|(bar, filters)| (bar, &filters.pills[..]))
+    if let Some((bar, filters)) = filter_bar_of(snapshot) {
+        return Some((bar, &filters.pills[..]));
+    }
+    let issues = main_of(snapshot)?.issues.as_ref()?;
+    Some((Bar::Issues, &issues.toolbar.pills[..]))
 }
 
 fn main_of(snapshot: &Snapshot) -> Option<&MainView> {

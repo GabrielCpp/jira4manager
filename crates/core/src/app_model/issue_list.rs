@@ -22,6 +22,7 @@ impl AppModel {
             memory.lists.refused.forget();
         }
         self.forget_people();
+        self.forget_values();
         self.leave_epics();
         self.leave_board();
         self.current = Some(key.to_string());
@@ -128,6 +129,7 @@ impl AppModel {
         match self.issues.as_ref().map(|load| &load.state) {
             Some(IssuesState::Listing(listing)) if !listing.reading => {
                 let mut cmds = self.refresh_people();
+                cmds.extend(self.refresh_values());
                 cmds.extend(self.reread_issues());
                 cmds
             }
@@ -259,15 +261,16 @@ impl AppModel {
     }
 
     pub(super) fn set_filter_text(&mut self, text: &str) -> Vec<Cmd> {
-        if let Some(scope) = self.filter_scope() {
-            self.filters_mut(scope).text = text.replace(['\r', '\n'], " ");
-            self.retain_highlight();
-            return Vec::new();
+        match self.filter_scope() {
+            Some(FilterScope::Board) => {
+                self.filters_mut(FilterScope::Board).text = text.replace(['\r', '\n'], " ");
+                self.retain_highlight();
+                Vec::new()
+            }
+            Some(FilterScope::Issues) => self.set_issues_text(text),
+            None if self.view == ViewKind::Issues => self.set_issues_text(text),
+            None => Vec::new(),
         }
-        if self.view == ViewKind::Issues {
-            return self.set_issues_text(text);
-        }
-        Vec::new()
     }
 
     pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
@@ -277,6 +280,7 @@ impl AppModel {
                 self.retain_highlight();
                 Vec::new()
             }
+            Some(FilterScope::Issues) => self.clear_issue_filters(),
             None if self.view == ViewKind::Issues => self.clear_issue_filters(),
             None => Vec::new(),
         }
@@ -425,6 +429,7 @@ impl AppModel {
                     text: self.text_box(false),
                     types: Self::idle_type_picker(),
                     assignee: Self::idle_assignee_picker(),
+                    pills: self.issue_pills(false),
                     jql: None,
                 },
                 Shown::Failed(text.clone()),
@@ -441,6 +446,7 @@ impl AppModel {
                     text: self.text_box(false),
                     types: Self::idle_type_picker(),
                     assignee: Self::idle_assignee_picker(),
+                    pills: self.issue_pills(false),
                     jql: None,
                 },
                 Shown::Loading,
@@ -502,6 +508,7 @@ impl AppModel {
             text: self.text_box(true),
             types: self.type_picker(memory, true),
             assignee: self.assignee_picker(true),
+            pills: self.issue_pills(true),
             jql: Some(jql::issues_echo(project, &names, on, lists.answered())),
         };
         let banner = listing.banner.as_deref().map(copy::refresh_banner);

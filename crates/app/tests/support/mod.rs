@@ -7,6 +7,7 @@ pub mod epics;
 pub mod large;
 pub mod people;
 pub mod screen_fields;
+pub mod values;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -1906,7 +1907,19 @@ pub fn pill_id(slug: &str) -> String {
 }
 
 pub fn pill_in(bar: &str, slug: &str) -> String {
-    format!("{bar}-pill-{slug}")
+    if bar == "issues" {
+        format!("issues-{slug}")
+    } else {
+        format!("{bar}-pill-{slug}")
+    }
+}
+
+pub fn value_prefix(bar: &str, slug: &str) -> String {
+    if bar == "issues" {
+        format!("issues-{slug}-option-")
+    } else {
+        format!("{bar}-pill-{slug}-value-")
+    }
 }
 
 pub fn open_pill(ui: &mut Ui<'_>, slug: &str) {
@@ -1922,10 +1935,18 @@ pub fn value_id(ui: &mut Ui<'_>, slug: &str, text: &str) -> String {
 }
 
 pub fn value_in(ui: &mut Ui<'_>, bar: &str, slug: &str, text: &str) -> String {
-    let prefix = format!("{bar}-pill-{slug}-value-");
+    let prefix = value_prefix(bar, slug);
+    let counted = format!("{text}, ");
     ui.within(&format!("{bar}-filters"))
         .into_iter()
-        .find(|node| node.id.starts_with(&prefix) && node.label.starts_with(&format!("{text}, ")))
+        .find(|node| {
+            node.id.starts_with(&prefix)
+                && if bar == "issues" {
+                    node.label == text
+                } else {
+                    node.label.starts_with(&counted)
+                }
+        })
         .unwrap_or_else(|| panic!("expected a {slug} value named {text}"))
         .id
 }
@@ -1943,8 +1964,8 @@ pub fn tick_value(ui: &mut Ui<'_>, slug: &str, text: &str) {
 }
 
 pub fn value_nodes(ui: &mut Ui<'_>, slug: &str) -> Vec<Node> {
-    let prefix = format!("issues-pill-{slug}-value-");
-    ui.by_role("issues-filters", Role::CheckBox)
+    let prefix = value_prefix("issues", slug);
+    ui.by_role("issues-filters", Role::ListBoxOption)
         .into_iter()
         .filter(|node| node.id.starts_with(&prefix))
         .collect()

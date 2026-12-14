@@ -5,13 +5,13 @@ use crate::state::value_filters::Picks;
 pub struct IssueFilter {
     pub types: Vec<String>,
     pub text: Option<SearchText>,
-    pub people: Picks,
+    pub picks: Picks,
 }
 
 impl IssueFilter {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.types.is_empty() && self.text.is_none() && self.people.is_empty()
+        self.types.is_empty() && self.text.is_none() && self.picks.is_empty()
     }
 
     #[must_use]

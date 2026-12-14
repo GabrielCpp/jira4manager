@@ -40,7 +40,7 @@ impl ListQuery {
             project: project.to_owned(),
             type_ids,
             text: filter.text.clone(),
-            picks: filter.people.clone(),
+            picks: filter.picks.clone(),
         }
     }
 
@@ -106,7 +106,7 @@ pub fn issues_echo(
                 .join(", ")
         ),
     });
-    clauses.extend(value_clauses(&filter.people));
+    clauses.extend(value_clauses(&filter.picks));
     clauses.extend(filter.text.as_ref().map(SearchText::clause));
     clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
     format!("{} {ORDER}", clauses.join(" AND "))
@@ -130,7 +130,7 @@ pub fn board_echo(
 pub fn value_clauses(values: &Picks) -> Vec<String> {
     let mut clauses = Vec::new();
     clauses.extend(epic_clause(values));
-    clauses.extend(label_clauses(values));
+    clauses.extend(label_clause(values));
     clauses.extend(assignee_clause(values));
     clauses.extend(priority_clause(values));
     clauses.extend(status_clause(values));
@@ -185,7 +185,7 @@ fn epic_clause(values: &Picks) -> Option<String> {
     either(listed, none)
 }
 
-fn label_clauses(values: &Picks) -> Vec<String> {
+fn label_clause(values: &Picks) -> Option<String> {
     let labels: Vec<String> = values
         .ticked(Pill::Label)
         .iter()
@@ -194,20 +194,27 @@ fn label_clauses(values: &Picks) -> Vec<String> {
             _ => None,
         })
         .collect();
-    match values.label_mode() {
-        LabelMode::All => labels
+    let none = values
+        .ticked(Pill::Label)
+        .contains(&ValueKey::None)
+        .then(|| "labels is EMPTY".to_string());
+    let listed = if labels.is_empty() {
+        None
+    } else if values.label_mode() == LabelMode::All && labels.len() > 1 {
+        let all = labels
             .iter()
             .map(|label| format!("labels = {label}"))
-            .collect(),
-        LabelMode::Any => {
-            let listed = (!labels.is_empty()).then(|| format!("labels in ({})", labels.join(", ")));
-            let none = values
-                .ticked(Pill::Label)
-                .contains(&ValueKey::None)
-                .then(|| "labels is EMPTY".to_string());
-            either(listed, none).into_iter().collect()
-        }
-    }
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        Some(if none.is_some() {
+            format!("({all})")
+        } else {
+            all
+        })
+    } else {
+        Some(format!("labels in ({})", labels.join(", ")))
+    };
+    either(listed, none)
 }
 
 fn assignee_clause(values: &Picks) -> Option<String> {
@@ -416,19 +423,80 @@ mod tests {
         );
     }
 
-    #[test]
-    fn labels_under_all_write_one_equality_each_and_none_when_nothing_is_ticked() {
+    fn label_clause_of(labels: &[&str], none: bool, mode: LabelMode) -> Vec<String> {
         let mut values = ValueFilters::default();
-        values.set_mode(LabelMode::All);
+        for label in labels {
+            values.tick_label(label);
+        }
+        if none {
+            values.toggle(Pill::Label, ValueKey::None);
+        }
+        values.set_mode(mode);
+        value_clauses(&values.picks())
+    }
 
-        assert_eq!(value_clauses(&values.picks()), Vec::<String>::new());
-
-        values.tick_label("urgent");
-        values.tick_label("ui");
-
+    #[test]
+    fn labels_under_all_write_one_equality_each_from_two_labels_up_and_nothing_when_none_is_ticked()
+    {
         assert_eq!(
-            value_clauses(&values.picks()),
-            vec!["labels = \"ui\"", "labels = \"urgent\""]
+            label_clause_of(&[], false, LabelMode::All),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            label_clause_of(&["urgent", "ui"], false, LabelMode::All),
+            vec!["labels = \"ui\" AND labels = \"urgent\""]
+        );
+    }
+
+    #[test]
+    fn each_label_pick_writes_the_clause_of_the_plan_table_under_both_matches() {
+        let cases: [(&[&str], bool, LabelMode, &str); 9] = [
+            (&["urgent"], false, LabelMode::Any, "labels in (\"urgent\")"),
+            (&["urgent"], false, LabelMode::All, "labels in (\"urgent\")"),
+            (&[], true, LabelMode::Any, "labels is EMPTY"),
+            (&[], true, LabelMode::All, "labels is EMPTY"),
+            (
+                &["customer-facing", "urgent"],
+                false,
+                LabelMode::Any,
+                "labels in (\"customer-facing\", \"urgent\")",
+            ),
+            (
+                &["customer-facing", "urgent"],
+                false,
+                LabelMode::All,
+                "labels = \"customer-facing\" AND labels = \"urgent\"",
+            ),
+            (
+                &["customer-facing", "urgent"],
+                true,
+                LabelMode::Any,
+                "(labels in (\"customer-facing\", \"urgent\") OR labels is EMPTY)",
+            ),
+            (
+                &["customer-facing", "urgent"],
+                true,
+                LabelMode::All,
+                "((labels = \"customer-facing\" AND labels = \"urgent\") OR labels is EMPTY)",
+            ),
+            (
+                &["urgent"],
+                true,
+                LabelMode::All,
+                "(labels in (\"urgent\") OR labels is EMPTY)",
+            ),
+        ];
+
+        for (labels, none, mode, clause) in cases {
+            assert_eq!(label_clause_of(labels, none, mode), vec![clause]);
+        }
+    }
+
+    #[test]
+    fn a_label_with_a_quote_and_a_backslash_is_escaped_in_its_clause() {
+        assert_eq!(
+            label_clause_of(&["a\"b\\c"], false, LabelMode::Any),
+            vec!["labels in (\"a\\\"b\\\\c\")"]
         );
     }
 
@@ -436,7 +504,7 @@ mod tests {
         IssueFilter {
             types: types.iter().map(|id| (*id).to_owned()).collect(),
             text: SearchText::read(text),
-            people: Picks::default(),
+            picks: Picks::default(),
         }
     }
 
@@ -569,7 +637,7 @@ mod tests {
             &IssueFilter {
                 types: vec!["10001".to_owned()],
                 text: SearchText::read(" x"),
-                people: every_pick().picks(),
+                picks: every_pick().picks(),
             },
         );
 
@@ -588,7 +656,7 @@ mod tests {
             "CASE",
             &scope(),
             &IssueFilter {
-                people: values.picks(),
+                picks: values.picks(),
                 ..IssueFilter::default()
             },
         );
@@ -614,7 +682,7 @@ mod tests {
         let answered = IssueFilter {
             types: Vec::new(),
             text: SearchText::read("export"),
-            people: people.picks(),
+            picks: people.picks(),
         };
 
         assert_eq!(

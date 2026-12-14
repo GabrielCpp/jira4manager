@@ -360,7 +360,7 @@ fn values_of_one_pill_union_pills_intersect_and_has_all_of_requires_every_label(
         std::slice::from_ref(working)
     );
     assert_eq!(tally(&harness), "2 of 8 issues");
-    assert_eq!(pill_labels(&harness)[1], "Label: 2 labels, any");
+    assert_eq!(pill_labels(&harness)[1], "Label: 2 labels");
 
     tick(&harness, Pill::Priority, "Low");
 
@@ -382,7 +382,7 @@ fn values_of_one_pill_union_pills_intersect_and_has_all_of_requires_every_label(
             .iter()
             .map(|value| value.text.as_str())
             .collect::<Vec<_>>(),
-        ["audit", "intake", "urgent"]
+        ["No label", "audit", "intake", "urgent"]
     );
     let token = value_token(list, "urgent");
     harness.send(Intent::ToggleValue {

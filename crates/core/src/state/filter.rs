@@ -136,7 +136,7 @@ impl Filters {
         IssueFilter {
             types: self.type_ids.clone(),
             text: SearchText::read(&self.text),
-            people: self.values.picks(),
+            picks: self.values.picks(),
         }
     }
 
@@ -378,7 +378,7 @@ mod tests {
 
         assert_eq!(sent.types, ["2"]);
         assert_eq!(sent.text, SearchText::read("export "));
-        assert!(!sent.people.is_empty());
+        assert!(!sent.picks.is_empty());
         assert!(
             Filters {
                 text: "\"".to_owned(),
