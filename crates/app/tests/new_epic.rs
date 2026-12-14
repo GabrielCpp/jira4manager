@@ -205,7 +205,7 @@ fn new_epic_waits_for_the_types_read_and_survives_a_failed_search(cx: &mut TestA
 
     search.release();
     ui.settle();
-    some(ui.find("epics-error"));
+    some(ui.find("epics-open-end"));
     assert!(!ui.node(NEW_EPIC).disabled);
     ui.press("c");
     some(ui.find("create-dialog"));
@@ -220,11 +220,11 @@ fn a_failed_types_read_keeps_new_epic_disabled_until_try_again(cx: &mut TestAppC
     ui.show_epics("CASE");
     ui.press("c");
 
-    some(ui.find("epics-error"));
+    some(ui.find("epics-open-end"));
     assert!(ui.node(NEW_EPIC).disabled);
     none(ui.find("create-dialog"));
 
-    ui.click("epics-retry");
+    ui.click("epics-open-more");
 
     assert!(!ui.node(NEW_EPIC).disabled);
     ui.press("c");

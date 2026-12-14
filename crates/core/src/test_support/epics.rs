@@ -2,7 +2,7 @@ use jira_api::local_jira::FakeJira;
 
 use super::CoreHarness;
 use crate::Intent;
-use crate::snapshot::ViewKind;
+use crate::snapshot::{EpicsContent, Screen, Snapshot, ViewKind};
 
 #[must_use]
 pub fn project_open(jira: &FakeJira, project: &str) -> CoreHarness {
@@ -21,4 +21,17 @@ pub fn epics_open(jira: &FakeJira, project: &str) -> CoreHarness {
         view: ViewKind::Epics,
     });
     harness
+}
+
+#[must_use]
+pub fn epics_listed(snapshot: &Snapshot) -> usize {
+    let Screen::Main(main) = &snapshot.screen else {
+        return 0;
+    };
+    match main.epics.as_ref().map(|epics| &epics.content) {
+        Some(EpicsContent::Groups { groups, .. }) => {
+            groups.iter().map(|group| group.rows.len()).sum()
+        }
+        _ => 0,
+    }
 }

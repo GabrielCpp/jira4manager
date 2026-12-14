@@ -1,31 +1,51 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use jira_api::{IssueRow, JiraError, format_jira_time};
+use jira_api::{IssueQuery, IssueRow, JiraError, ParentRef, PortScope, format_jira_time};
 
 use super::issue_list::assignee_of;
-use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, Place, timer};
+use super::list_end::{added, end_view, page_cmds};
+use super::membership::under;
+use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, PageQuery, Place, timer};
 use crate::copy;
 use crate::snapshot::{
-    BoardTab, ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView,
-    EpicsContent, EpicsView, GroupHead, Indicator, Intent, KeyHint, NewEpic, ProgressView,
-    RemoveView, ToggleView, ViewKind,
+    Added, BoardTab, ChildRowView, ChildrenView, EpicGroupView, EpicParts, EpicRowView,
+    EpicsContent, EpicsView, GroupHead, Indicator, Intent, KeyHint, ListEnd, ListEndView, ListId,
+    NewEpic, ProgressView, RemoveView, ToggleView, ViewKind,
 };
 use crate::state::detail_pane::{Loaded, Pane, ReadState};
 use crate::state::epic_list::{
-    Activity, Children, DoneRead, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery,
-    RowProgress, TypeSet,
+    Activity, EpicList, EpicPane, EpicsLoad, EpicsMemory, EpicsState, ProgressQuery, RowProgress,
+    TypeSet,
 };
-use crate::state::groups::{Category, Group, epic_groups, shown_keys};
+use crate::state::groups::{Category, Group, ListKind, epic_groups, shown_keys};
 use crate::state::highlight;
 use crate::state::issue_list::{ISSUE_CAP, ShowDone};
+use crate::state::kept_list::Paged;
 use crate::state::membership::{
     replay_children, replay_progress, section_count, settle_children, settle_progress,
 };
 use crate::state::navigation::Start;
+use crate::state::paged_list::{Ask, PageAnswer, PagedList, Phase};
 use crate::state::progress::{Tally, batches, order_children, tally, tally_of};
 use crate::state::properties::Lead;
 use crate::state::title_save::Kept;
+
+fn epic_query(kind: ListKind, project: &str, type_ids: &[String]) -> IssueQuery {
+    let scope = match kind {
+        ListKind::Open => PortScope::OpenEpicRows,
+        ListKind::Done => PortScope::DoneEpicRows,
+    };
+    IssueQuery::new(project, type_ids, scope)
+}
+
+fn children_query(project: &str, epic: &str) -> IssueQuery {
+    IssueQuery::under(
+        project,
+        std::slice::from_ref(&epic.to_owned()),
+        PortScope::Children,
+    )
+}
 
 struct LiveEpics<'a> {
     epoch: u64,
@@ -74,10 +94,7 @@ impl AppModel {
         match intent {
             Intent::ShowView { view } => self.choose_view(view),
             Intent::Refresh => self.refresh_view(),
-            Intent::RetryEpics => self.retry_epics(),
-            Intent::RetryDoneEpics => self.retry_done_epics(),
             Intent::RetryEpicProgress => self.retry_epic_progress(),
-            Intent::RetryEpicChildren => self.retry_epic_children(),
             Intent::SelectEpic { key } => self.select_epic(&key),
             Intent::ToggleShowDone => self.toggle_epics_done(),
             Intent::ToggleGroup { id } => {
@@ -110,15 +127,6 @@ impl AppModel {
             } if self.answers_epics(epoch, &project, generation) => {
                 self.epics_opened(self.explained(result))
             }
-            Msg::DoneEpicsLoaded {
-                epoch,
-                project,
-                generation,
-                serial,
-                result,
-            } if self.answers_epics(epoch, &project, generation) => {
-                self.done_epics_loaded(serial, self.explained(result))
-            }
             Msg::ProgressCounted {
                 epoch,
                 project,
@@ -127,16 +135,6 @@ impl AppModel {
                 result,
             } if self.answers_epics(epoch, &project, generation) => {
                 self.progress_counted(serial, self.explained(result))
-            }
-            Msg::ChildrenLoaded {
-                epoch,
-                project,
-                key,
-                generation,
-                result,
-            } if self.current.as_deref() == Some(project.as_str()) => {
-                self.children_loaded(epoch, &key, generation, self.explained(result));
-                Vec::new()
             }
             Msg::EpicTypesRead {
                 epoch,
@@ -206,7 +204,7 @@ impl AppModel {
                 self.held_epics.remove(project);
                 Vec::new()
             }
-            Some(EpicsState::Failed(_)) => self.retry_epics(),
+            Some(EpicsState::Failed) => self.retry_epics(),
             Some(EpicsState::Shown(_) | EpicsState::FirstLoad) | None => Vec::new(),
         }
     }
@@ -224,7 +222,7 @@ impl AppModel {
             Err(error) => {
                 tracing::warn!(%key, %error, "the new child was not read");
                 let mut cmds = if self.pane_shows(epic) {
-                    self.reread_children()
+                    self.restart_children()
                 } else {
                     Vec::new()
                 };
@@ -232,41 +230,21 @@ impl AppModel {
                 return cmds;
             }
         };
-        let (reread, placed) = self.place_child(epic, &row);
+        let placed = self.place_child(epic, &row);
         self.count_child(project, epic, &row);
-        let mut cmds = if reread {
-            self.reread_children()
-        } else {
-            Vec::new()
-        };
         self.insert_created(project, &row);
-        cmds.extend(self.recount_epic(project, epic, placed || reread));
-        cmds
+        self.recount_epic(project, epic, placed)
     }
 
     pub(super) fn pane_shows(&self, epic: &str) -> bool {
         self.epic_pane.as_ref().is_some_and(|pane| pane.key == epic)
     }
 
-    fn place_child(&mut self, epic: &str, row: &IssueRow) -> (bool, bool) {
-        let Some(pane) = self.epic_pane.as_mut().filter(|pane| pane.key == epic) else {
-            return (false, false);
-        };
-        match &mut pane.children {
-            Children::Loading => {
-                pane.held.push(row.clone());
-                (false, false)
-            }
-            Children::Failed(_) | Children::Listed { capped: true, .. } => (false, false),
-            Children::Listed { list, .. } if list.rows().len() >= ISSUE_CAP => (true, false),
-            Children::Listed { list, .. } => {
-                list.keep(row.clone());
-                if pane.rereading {
-                    pane.held.push(row.clone());
-                }
-                (false, true)
-            }
-        }
+    fn place_child(&mut self, epic: &str, row: &IssueRow) -> bool {
+        self.epic_pane
+            .as_mut()
+            .filter(|pane| pane.key == epic)
+            .is_some_and(|pane| pane.children.append_local(row, None))
     }
 
     fn count_child(&mut self, project: &str, epic: &str, row: &IssueRow) {
@@ -279,24 +257,19 @@ impl AppModel {
             return;
         };
         match section {
-            Some(section) => counted.agree_with(section),
+            Some(section) => *counted = section,
             None => counted.add(&row.fields.status),
         }
     }
 
     fn section_tally(&self, epic: &str) -> Option<Tally> {
-        match &self
+        let children = &self
             .epic_pane
             .as_ref()
             .filter(|pane| pane.key == epic)?
-            .children
-        {
-            Children::Listed {
-                list,
-                capped: false,
-            } => Some(section_count(epic, list, &self.parent_moves)),
-            Children::Loading | Children::Failed(_) | Children::Listed { .. } => None,
-        }
+            .children;
+        (children.shown.is_whole() && children.restart.is_none())
+            .then(|| section_count(epic, &children.shown.rows, &self.parent_moves))
     }
 
     pub(super) fn forget_running_count(&mut self, project: &str, epic: &str) {
@@ -321,7 +294,7 @@ impl AppModel {
             .is_some_and(|memory| match memory.progress_of(epic) {
                 RowProgress::Loading => true,
                 RowProgress::Counted(_) => !settled,
-                RowProgress::Unavailable | RowProgress::Failed => false,
+                RowProgress::CutOff(_) | RowProgress::Failed => false,
             });
         if due {
             self.ask_progress(vec![epic.to_owned()])
@@ -337,10 +310,14 @@ impl AppModel {
         let Some(section) = self.section_tally(&epic) else {
             return;
         };
-        if let Some((_, memory)) = self.live_epics()
-            && let Some(RowProgress::Counted(counted)) = memory.progress.get_mut(&epic)
+        if let Some((activity, memory)) = self.live_epics()
+            && memory.held_row(&epic).is_some()
         {
-            counted.agree_with(section);
+            memory
+                .progress
+                .insert(epic.clone(), RowProgress::Counted(section));
+            memory.owed.remove(&epic);
+            activity.forget_count(&epic);
         }
     }
 
@@ -348,7 +325,7 @@ impl AppModel {
         let epic = self.epic_pane.as_ref()?;
         let pane = self.pane.as_ref().filter(|pane| pane.key == epic.key)?;
         let offered = self.in_selected_project(&epic.key)
-            && matches!(epic.children, Children::Listed { .. })
+            && epic.children.shown.first_landed
             && !self.withheld(pane);
         offered.then(|| (epic.key.clone(), self.shown_title(pane).unwrap_or_default()))
     }
@@ -432,44 +409,67 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn leave_view(&mut self) -> Option<Cmd> {
+    pub(super) fn leave_view(&mut self) -> Vec<Cmd> {
         match self.view {
             ViewKind::Issues => {
                 let keep = self.leave_issues_view();
                 self.filters.values.close_list();
                 self.highlight = None;
                 self.issues = None;
-                return Some(Cmd::StopIssues { keep });
+                vec![Cmd::StopIssues { keep }]
             }
             ViewKind::Epics => self.leave_epics(),
-            ViewKind::Board => self.leave_board(),
+            ViewKind::Board => {
+                self.leave_board();
+                Vec::new()
+            }
         }
-        None
     }
 
-    pub(super) fn leave_epics(&mut self) {
-        if let Some(load) = self.epics.take()
-            && let Some(memory) = self.epic_memories.get_mut(&load.project)
-            && !memory.done_loaded
-        {
-            memory.show_done = ShowDone::Off;
-        }
+    pub(super) fn leave_epics(&mut self) -> Vec<Cmd> {
         self.epic_highlight = None;
+        let Some(load) = self.epics.take() else {
+            return Vec::new();
+        };
+        let mut cmds = Vec::new();
+        if let Some(memory) = self.epic_memories.get_mut(&load.project) {
+            for kind in ListKind::ALL {
+                let Some(kept) = memory.kept_mut(kind) else {
+                    continue;
+                };
+                if !kept.leave() {
+                    *memory.slot(kind) = None;
+                }
+                cmds.push(Cmd::StopList {
+                    list: ListId::Epics(kind),
+                });
+            }
+        }
+        cmds
+    }
+
+    pub(super) fn epic_stops() -> Vec<Cmd> {
+        [
+            ListId::Epics(ListKind::Open),
+            ListId::Epics(ListKind::Done),
+            ListId::Children,
+        ]
+        .into_iter()
+        .map(|list| Cmd::StopList { list })
+        .collect()
     }
 
     pub(super) fn open_epics_view(&mut self, project: &str) -> Vec<Cmd> {
         let state = match self.epic_memories.get_mut(project) {
             Some(memory) => {
-                memory.forget_unfinished_progress();
-                let mut activity = Activity::reading();
-                if memory.show_done == ShowDone::Pending {
-                    activity.done = DoneRead::Loading;
-                }
-                EpicsState::Shown(activity)
+                memory.owe_progress();
+                EpicsState::Shown(Activity::reading())
             }
             None => EpicsState::FirstLoad,
         };
-        self.load_epics(project.to_string(), state)
+        let mut cmds = self.load_epics(project.to_string(), state);
+        cmds.extend(self.restart_epic_lists(project, &ListKind::ALL));
+        cmds
     }
 
     fn load_epics(&mut self, project: String, state: EpicsState) -> Vec<Cmd> {
@@ -494,7 +494,7 @@ impl AppModel {
         match &self.epics {
             Some(EpicsLoad {
                 project,
-                state: EpicsState::Failed(_),
+                state: EpicsState::Failed,
                 ..
             }) => {
                 let project = project.clone();
@@ -518,49 +518,187 @@ impl AppModel {
         }
     }
 
-    fn refresh_epics(&mut self) -> Vec<Cmd> {
+    fn shown_load(&self) -> Result<String, Option<String>> {
         let Some(load) = &self.epics else {
+            return Err(None);
+        };
+        match &load.state {
+            EpicsState::Shown(_) => Ok(load.project.clone()),
+            EpicsState::FirstLoad => Err(None),
+            EpicsState::Failed => Err(Some(load.project.clone())),
+        }
+    }
+
+    fn refresh_epics(&mut self) -> Vec<Cmd> {
+        let project = match self.shown_load() {
+            Ok(project) => project,
+            Err(Some(_)) => return self.retry_epics(),
+            Err(None) => return Vec::new(),
+        };
+        let first_run = self.epic_memories.get(&project).is_some_and(|memory| {
+            memory
+                .kept(ListKind::Open)
+                .is_some_and(|kept| kept.restart.is_none() && kept.shown.first_run())
+        });
+        if first_run {
             return Vec::new();
-        };
-        let project = load.project.clone();
-        let done_failed = match &load.state {
-            EpicsState::FirstLoad => return Vec::new(),
-            EpicsState::Failed(_) => return self.retry_epics(),
-            EpicsState::Shown(activity) => matches!(activity.done, DoneRead::Failed(_)),
-        };
-        if done_failed
-            && let Some(memory) = self.epic_memories.get_mut(&project)
-            && !memory.done_loaded
-        {
-            memory.show_done = ShowDone::Pending;
         }
         let mut cmds = self.open_epics_view(&project);
-        cmds.extend(self.reread_epic_pane());
+        cmds.extend(self.refresh_children());
         cmds
     }
 
-    fn reread_epic_pane(&mut self) -> Vec<Cmd> {
-        let open = self.epic_pane.as_ref().is_some_and(|pane| {
-            !matches!(pane.children, Children::Loading) && self.listed_epic(&pane.key)
+    fn refresh_children(&mut self) -> Vec<Cmd> {
+        let restarts = self.epic_pane.as_ref().is_some_and(|pane| {
+            self.listed_epic(&pane.key)
+                && !(pane.children.restart.is_none() && pane.children.shown.first_run())
         });
-        if !open {
-            return Vec::new();
+        if restarts {
+            self.restart_children()
+        } else {
+            Vec::new()
         }
-        self.reread_children()
     }
 
-    pub(super) fn reread_children(&mut self) -> Vec<Cmd> {
-        let generation = self.next_generation();
+    pub(super) fn parent_written(&mut self, key: &str, parent: Option<&ParentRef>) -> Vec<Cmd> {
         let Some(pane) = self.epic_pane.as_mut() else {
             return Vec::new();
         };
-        pane.generation = generation;
-        pane.rereading = matches!(pane.children, Children::Listed { .. });
-        if !pane.rereading {
-            pane.children = Children::Loading;
+        let arrives = parent.is_some_and(|parent| parent.key == pane.key);
+        let held = pane
+            .children
+            .lists()
+            .any(|list| list.rows.rows().iter().any(|row| row.key == key));
+        if !arrives {
+            for list in pane.children.lists_mut() {
+                list.rows.remove(key);
+            }
+            self.agree_with_section();
+            return Vec::new();
         }
-        let key = pane.key.clone();
-        self.load_children(key, generation).into_iter().collect()
+        if held || self.parent_moves.contains_key(key) {
+            return Vec::new();
+        }
+        let known = self
+            .loaded_issues()
+            .into_iter()
+            .find(|row| row.key == key)
+            .cloned();
+        let Some(row) = known else {
+            return self.restart_children();
+        };
+        let moved = under(&row, parent.cloned());
+        if let Some(pane) = self.epic_pane.as_mut() {
+            pane.children.append_local(&moved, None);
+        }
+        self.agree_with_section();
+        Vec::new()
+    }
+
+    pub(super) fn restart_children(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.current.clone() else {
+            return Vec::new();
+        };
+        let mut counter = self.generation;
+        let mut next = || {
+            counter += 1;
+            counter
+        };
+        let generation = next();
+        let Some(pane) = self.epic_pane.as_mut() else {
+            return Vec::new();
+        };
+        let query = children_query(&project, &pane.key);
+        let asks = pane.children.restart(query, generation, &mut next);
+        self.generation = counter;
+        self.children_cmds(asks)
+    }
+
+    pub(super) fn children_cmds(&self, asks: Vec<Ask>) -> Vec<Cmd> {
+        let (Some(project), Some(pane)) = (self.current.as_deref(), self.epic_pane.as_ref()) else {
+            return Vec::new();
+        };
+        page_cmds(
+            (self.epoch, project),
+            ListId::Children,
+            self.generation,
+            asks,
+            |generation| {
+                pane.children
+                    .query_of(generation)
+                    .cloned()
+                    .map(PageQuery::Rows)
+            },
+        )
+    }
+
+    fn epic_page_cmds(&self, project: &str, kind: ListKind, asks: Vec<Ask>) -> Vec<Cmd> {
+        let Some(memory) = self.epic_memories.get(project) else {
+            return Vec::new();
+        };
+        page_cmds(
+            (self.epoch, project),
+            ListId::Epics(kind),
+            self.generation,
+            asks,
+            |generation| {
+                memory
+                    .kept(kind)?
+                    .query_of(generation)
+                    .cloned()
+                    .map(PageQuery::Rows)
+            },
+        )
+    }
+
+    fn restart_epic_lists(&mut self, project: &str, kinds: &[ListKind]) -> Vec<Cmd> {
+        let Some(memory) = self.epic_memories.get_mut(project) else {
+            return Vec::new();
+        };
+        let TypeSet::Found(type_ids) = memory.types.clone() else {
+            return Vec::new();
+        };
+        let mut counter = self.generation;
+        let mut next = || {
+            counter += 1;
+            counter
+        };
+        let mut asked = Vec::new();
+        let mut stopped = Vec::new();
+        for kind in kinds {
+            let kind = *kind;
+            let hidden = kind == ListKind::Done && !memory.done_visible();
+            let loading_first = memory
+                .kept(kind)
+                .is_some_and(|kept| kept.restart.is_none() && kept.shown.first_run());
+            if hidden {
+                if memory.slot(kind).take().is_some() {
+                    stopped.push(Cmd::StopList {
+                        list: ListId::Epics(kind),
+                    });
+                }
+                continue;
+            }
+            if loading_first {
+                continue;
+            }
+            let generation = next();
+            let asks = EpicList::restart_in(
+                memory.slot(kind),
+                epic_query(kind, project, &type_ids),
+                generation,
+                &mut next,
+            );
+            asked.push((kind, asks));
+        }
+        self.generation = counter;
+        let mut cmds = stopped;
+        cmds.extend(
+            asked
+                .into_iter()
+                .flat_map(|(kind, asks)| self.epic_page_cmds(project, kind, asks)),
+        );
+        cmds
     }
 
     fn answers_epics(&self, epoch: u64, project: &str, generation: u64) -> bool {
@@ -583,7 +721,7 @@ impl AppModel {
                 activity,
                 memory,
             }),
-            EpicsState::FirstLoad | EpicsState::Failed(_) => None,
+            EpicsState::FirstLoad | EpicsState::Failed => None,
         }
     }
 
@@ -595,18 +733,17 @@ impl AppModel {
         let load = self.epics.as_ref()?;
         match load.state {
             EpicsState::Shown(_) => self.epic_memories.get(&load.project),
-            EpicsState::FirstLoad | EpicsState::Failed(_) => None,
+            EpicsState::FirstLoad | EpicsState::Failed => None,
         }
     }
 
     fn shown_epic_rows<'a>(&self, memory: &'a EpicsMemory) -> ShownEpics<'a> {
         let show_done = memory.show_done == ShowDone::On;
         let rows = memory
-            .open
-            .rows()
+            .rows(ListKind::Open)
             .iter()
             .map(|row| (row, false))
-            .chain(memory.done.rows().iter().map(|row| (row, true)));
+            .chain(memory.rows(ListKind::Done).iter().map(|row| (row, true)));
         let mut seen = HashSet::new();
         let mut shown = ShownEpics::default();
         for (row, mut done) in rows {
@@ -674,95 +811,63 @@ impl AppModel {
     }
 
     fn epics_opened(&mut self, result: Result<EpicsOpened, String>) -> Vec<Cmd> {
-        let Some((project, asked)) = self.shown_load() else {
-            return Vec::new();
-        };
-        let before = self.kept_epic_rows(&project);
         let Some(load) = self.epics.as_mut() else {
             return Vec::new();
         };
-        let opened = match result {
-            Ok(opened) => opened,
-            Err(line) => {
-                let done_waits = match &mut load.state {
-                    EpicsState::Shown(activity) => {
-                        activity.refreshing = false;
-                        activity.failed_since_start = true;
-                        activity.done == DoneRead::Loading
-                    }
-                    EpicsState::FirstLoad | EpicsState::Failed(_) => {
-                        load.state = EpicsState::Failed(line);
-                        return Vec::new();
-                    }
-                };
-                let mut cmds = if done_waits {
-                    self.load_done_epics()
-                } else {
-                    Vec::new()
-                };
-                cmds.extend(self.ask_missing_progress());
-                return cmds;
+        let project = load.project.clone();
+        let Ok(opened) = result else {
+            match &mut load.state {
+                EpicsState::Shown(activity) => {
+                    activity.refreshing = false;
+                    activity.failed_since_start = true;
+                }
+                EpicsState::FirstLoad | EpicsState::Failed => {
+                    load.state = EpicsState::Failed;
+                }
             }
+            return Vec::new();
         };
         let mut activity = match std::mem::replace(&mut load.state, EpicsState::FirstLoad) {
             EpicsState::Shown(activity) => activity,
-            EpicsState::FirstLoad | EpicsState::Failed(_) => Activity::reading(),
+            EpicsState::FirstLoad | EpicsState::Failed => Activity::reading(),
         };
         activity.refreshing = false;
+        load.state = EpicsState::Shown(activity);
         let mut cmds = match opened {
             EpicsOpened::NoType => {
-                load.state = EpicsState::Shown(Activity {
-                    refreshing: false,
-                    ..Activity::reading()
-                });
                 self.epic_memories
                     .insert(project.clone(), EpicsMemory::new(TypeSet::None));
-                let cmds = if self.epic_pane.is_some() {
-                    self.clear_detail()
-                } else {
-                    Vec::new()
-                };
+                let mut cmds = Self::epic_stops();
+                if self.epic_pane.is_some() {
+                    cmds.extend(self.clear_detail());
+                }
                 self.epic_highlight = None;
                 cmds
             }
-            EpicsOpened::Listed { type_ids, gathered } => {
+            EpicsOpened::Listed { type_ids } => {
                 let memory = self
                     .epic_memories
                     .entry(project.clone())
                     .or_insert_with(|| EpicsMemory::new(TypeSet::None));
+                let changed = memory.types != TypeSet::Found(type_ids.clone());
+                let missing = memory.kept(ListKind::Open).is_none();
                 memory.types = TypeSet::Found(type_ids);
-                memory.open = gathered.list;
-                memory.open_capped = gathered.capped;
-                for row in self.held_epics.remove(&project).unwrap_or_default() {
-                    memory.insert_created(row);
-                }
-                let done_wanted = memory.show_done != ShowDone::Off;
-                if done_wanted {
-                    activity.done = DoneRead::Loading;
-                    activity.owes_open = true;
-                }
-                load.state = EpicsState::Shown(activity);
-                self.replay_kept_on_epics(&project, asked, &before);
-                self.list_summary_on_pane(&project);
-                let keys = self
-                    .shown_epics()
-                    .map(EpicsMemory::listed_keys)
-                    .unwrap_or_default();
-                if done_wanted {
-                    self.load_done_epics()
+                let cmds = if changed || missing {
+                    self.restart_epic_lists(&project, &ListKind::ALL)
                 } else {
-                    self.ask_progress(keys)
+                    Vec::new()
+                };
+                if let Some(memory) = self.epic_memories.get_mut(&project) {
+                    for row in self.held_epics.remove(&project).unwrap_or_default() {
+                        memory.insert_created(row);
+                    }
                 }
+                self.list_summary_on_pane(&project);
+                cmds
             }
         };
         cmds.extend(self.persist_choice(&project));
         cmds
-    }
-
-    fn shown_load(&self) -> Option<(String, u64)> {
-        self.epics
-            .as_ref()
-            .map(|load| (load.project.clone(), load.generation))
     }
 
     fn list_summary_on_pane(&mut self, project: &str) {
@@ -782,120 +887,32 @@ impl AppModel {
         }
     }
 
-    fn load_done_epics(&mut self) -> Vec<Cmd> {
-        let asked = self.next_generation();
-        let Some(live) = self.live_load() else {
-            return Vec::new();
-        };
-        let TypeSet::Found(type_ids) = &live.memory.types else {
-            return Vec::new();
-        };
-        vec![Cmd::LoadDoneEpics {
-            epoch: live.epoch,
-            project: live.project.to_owned(),
-            generation: live.generation,
-            serial: live.activity.start_done_read(asked),
-            type_ids: type_ids.clone(),
-            taken: live.memory.open.len(),
-        }]
-    }
-
     fn toggle_epics_done(&mut self) -> Vec<Cmd> {
-        let Some((activity, memory)) = self.live_epics() else {
+        let Some((_, memory)) = self.live_epics() else {
             return Vec::new();
         };
         if memory.types == TypeSet::None {
             return Vec::new();
         }
-        if memory.show_done != ShowDone::Off {
+        if memory.done_visible() {
             memory.show_done = ShowDone::Off;
-            activity.done = DoneRead::Idle;
-            if !std::mem::take(&mut activity.owes_open) {
-                return Vec::new();
-            }
-            let keys = memory.listed_keys();
-            return self.ask_progress(keys);
-        }
-        let refreshing = activity.refreshing;
-        if memory.done_loaded {
-            memory.show_done = ShowDone::On;
-            return if refreshing {
-                Vec::new()
-            } else {
-                self.ask_missing_progress()
-            };
-        }
-        memory.show_done = ShowDone::Pending;
-        activity.done = DoneRead::Loading;
-        if refreshing {
-            Vec::new()
-        } else {
-            self.load_done_epics()
-        }
-    }
-
-    fn retry_done_epics(&mut self) -> Vec<Cmd> {
-        let Some((activity, memory)) = self.live_epics() else {
-            return Vec::new();
-        };
-        if !matches!(activity.done, DoneRead::Failed(_)) {
-            return Vec::new();
-        }
-        if !memory.done_loaded {
-            memory.show_done = ShowDone::Pending;
-        }
-        activity.done = DoneRead::Loading;
-        if activity.refreshing {
-            Vec::new()
-        } else {
-            self.load_done_epics()
-        }
-    }
-
-    fn done_epics_loaded(&mut self, serial: u64, result: Result<Gathered, String>) -> Vec<Cmd> {
-        let Some((project, _)) = self.shown_load() else {
-            return Vec::new();
-        };
-        let before = self.kept_epic_rows(&project);
-        let Some((activity, memory)) = self.live_epics() else {
-            return Vec::new();
-        };
-        let awaited = activity.done == DoneRead::Loading && activity.awaited_done == serial;
-        if !awaited || memory.show_done == ShowDone::Off {
             return Vec::new();
         }
         memory.show_done = ShowDone::On;
-        let asked = activity.done_asked;
-        let owes_open = std::mem::take(&mut activity.owes_open);
-        let loaded = match result {
-            Ok(gathered) => {
-                activity.done = DoneRead::Idle;
-                memory.done = gathered.list;
-                memory.done_capped = gathered.capped;
-                memory.done_loaded = true;
-                true
-            }
-            Err(line) => {
-                activity.done = DoneRead::Failed(line);
-                activity.failed_since_start = true;
-                false
-            }
-        };
-        if loaded {
-            self.replay_kept_on_epics(&project, asked, &before);
-        }
-        let Some(memory) = self.shown_epics() else {
+        let missing = memory.kept(ListKind::Done).is_none();
+        let Some(project) = self.epics.as_ref().map(|load| load.project.clone()) else {
             return Vec::new();
         };
-        let mut keys = memory.listed_keys();
-        let keys = if owes_open {
-            keys
-        } else if loaded {
-            keys.split_off(memory.open.len().min(keys.len()))
+        let mut cmds = if missing {
+            self.restart_epic_lists(&project, &[ListKind::Done])
         } else {
             Vec::new()
         };
-        self.ask_progress(keys)
+        if let Some(memory) = self.epic_memories.get_mut(&project) {
+            memory.park_for_done();
+        }
+        cmds.extend(self.ask_missing_progress());
+        cmds
     }
 
     fn ask_progress(&mut self, mut keys: Vec<String>) -> Vec<Cmd> {
@@ -904,6 +921,9 @@ impl AppModel {
             return Vec::new();
         };
         keys.retain(|key| !live.activity.counting(key));
+        for key in &keys {
+            live.memory.take_owed(key);
+        }
         live.memory.start_progress(&keys);
         batches(&keys)
             .into_iter()
@@ -922,7 +942,9 @@ impl AppModel {
             return Vec::new();
         };
         let mut keys = memory.listed_keys();
-        keys.retain(|key| memory.progress_of(key) == RowProgress::Loading);
+        keys.retain(|key| {
+            memory.progress_of(key) == RowProgress::Loading || memory.owed.contains(key)
+        });
         self.ask_progress(keys)
     }
 
@@ -960,10 +982,11 @@ impl AppModel {
                 .into_iter()
                 .flat_map(|key| self.ask_progress(vec![key]))
                 .collect(),
-            Ok(_) => {
-                for key in keys {
-                    memory.progress.insert(key, RowProgress::Unavailable);
+            Ok(gathered) => {
+                for (key, counted) in tally(gathered.list.rows(), &keys) {
+                    memory.cut_progress(key, counted);
                 }
+                self.agree_with_section();
                 Vec::new()
             }
         }
@@ -1017,102 +1040,174 @@ impl AppModel {
         self.open_epic_pane(key, Some(summary), Start::EpicRow(key.to_owned()), false)
     }
 
-    pub(super) fn load_children(&mut self, key: String, generation: u64) -> Option<Cmd> {
-        let asked = self.next_generation();
-        if let Some(pane) = self.epic_pane.as_mut() {
-            pane.asked = asked;
+    pub(super) fn retry_epic_children(&mut self) -> Vec<Cmd> {
+        let failed = self.epic_pane.as_ref().is_some_and(|pane| {
+            pane.children.restart.is_none()
+                && matches!(pane.children.shown.phase, Phase::FailedEmpty { .. })
+        });
+        if failed {
+            self.restart_children()
+        } else {
+            Vec::new()
         }
-        Some(Cmd::LoadChildren {
-            epoch: self.epoch,
-            project: self.current.clone()?,
-            key,
-            generation,
-        })
     }
 
-    pub(super) fn retry_epic_children(&mut self) -> Vec<Cmd> {
-        let Some(pane) = self
-            .epic_pane
-            .as_mut()
-            .filter(|pane| matches!(pane.children, Children::Failed(_)))
+    pub(super) fn start_children(&mut self, project: &str, epic: &str) -> (EpicList, Vec<Ask>) {
+        let generation = self.next_generation();
+        EpicList::started(children_query(project, epic), generation)
+    }
+
+    pub(super) fn press_epics_end(&mut self, kind: ListKind) -> Vec<Cmd> {
+        if self.place != Place::Main || self.view != ViewKind::Epics {
+            return Vec::new();
+        }
+        let project = match self.shown_load() {
+            Ok(project) => project,
+            Err(Some(project)) => {
+                return if kind == ListKind::Open {
+                    self.load_epics(project, EpicsState::FirstLoad)
+                } else {
+                    Vec::new()
+                };
+            }
+            Err(None) => return Vec::new(),
+        };
+        let Some(memory) = self.epic_memories.get_mut(&project) else {
+            return Vec::new();
+        };
+        if memory.types == TypeSet::None {
+            return Vec::new();
+        }
+        let Some(kept) = memory.kept_mut(kind) else {
+            return if kind == ListKind::Open {
+                self.load_epics(project, EpicsState::Shown(Activity::reading()))
+            } else {
+                Vec::new()
+            };
+        };
+        if kept.restart.is_none() && matches!(kept.shown.phase, Phase::FailedEmpty { .. }) {
+            return self.restart_epic_lists(&project, &[kind]);
+        }
+        let asks = kept.press();
+        self.epic_page_cmds(&project, kind, asks)
+    }
+
+    pub(super) fn press_children_end(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        let Some(pane) = self.epic_pane.as_mut() else {
+            return Vec::new();
+        };
+        if pane.children.restart.is_none()
+            && matches!(pane.children.shown.phase, Phase::FailedEmpty { .. })
+        {
+            return self.restart_children();
+        }
+        let asks = pane.children.press();
+        self.children_cmds(asks)
+    }
+
+    pub(super) fn epics_page(
+        &mut self,
+        list: ListId,
+        epoch: u64,
+        project: &str,
+        (generation, asked): (u64, u64),
+        token: Option<&str>,
+        result: PageAnswer,
+    ) -> Vec<Cmd> {
+        if !self.in_project(epoch, project) {
+            return Vec::new();
+        }
+        match list {
+            ListId::Epics(kind) => {
+                self.epics_list_page(kind, project, (generation, asked), token, result)
+            }
+            ListId::Children => self.children_page((generation, asked), token, result),
+            ListId::Issues(_) => Vec::new(),
+        }
+    }
+
+    fn epics_list_page(
+        &mut self,
+        kind: ListKind,
+        project: &str,
+        (generation, asked): (u64, u64),
+        token: Option<&str>,
+        result: PageAnswer,
+    ) -> Vec<Cmd> {
+        let before = self.kept_epic_rows(project);
+        let next = self.generation + 1;
+        let Some(kept) = self
+            .epic_memories
+            .get_mut(project)
+            .and_then(|memory| memory.kept_mut(kind))
         else {
             return Vec::new();
         };
-        pane.children = Children::Loading;
-        let (key, generation) = (pane.key.clone(), pane.generation);
-        self.load_children(key, generation).into_iter().collect()
-    }
-
-    fn live_epic_pane(&mut self, epoch: u64, key: &str, generation: u64) -> Option<&mut EpicPane> {
-        if !self.in_main(epoch) {
-            return None;
-        }
-        self.epic_pane
-            .as_mut()
-            .filter(|pane| pane.key == key && pane.generation == generation)
-    }
-
-    fn children_loaded(
-        &mut self,
-        epoch: u64,
-        key: &str,
-        generation: u64,
-        result: Result<Gathered, String>,
-    ) {
-        let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
-            return;
+        let Some(paged) = kept.page(generation, token, result) else {
+            return Vec::new();
         };
-        let rereading = std::mem::take(&mut pane.rereading);
-        let held = std::mem::take(&mut pane.held);
-        let asked = pane.asked;
-        match result {
-            Err(line) if !rereading => {
-                pane.children = Children::Failed(line);
+        let (asks, landed, failed) = match paged {
+            Paged::Shown(asks) => (asks, true, false),
+            Paged::Restart(asks) => {
+                let landed = kept.restart_landed() && kept.land();
+                (asks, landed, false)
             }
-            Err(_) => {
-                if let Some((activity, _)) = self.live_epics() {
-                    activity.failed_since_start = true;
-                }
-            }
-            Ok(gathered) => {
-                let Gathered { mut list, capped } = gathered;
-                if !capped {
-                    for row in held {
-                        if list.rows().len() < ISSUE_CAP {
-                            list.keep(row);
-                        }
-                    }
-                }
-                replay_children(key, &mut list, &self.kept, asked);
-                settle_children(key, &mut list, capped, &self.parent_moves);
-                let counted = (!capped).then(|| section_count(key, &list, &self.parent_moves));
-                let Some(pane) = self.live_epic_pane(epoch, key, generation) else {
-                    return;
-                };
-                pane.children = Children::Listed { list, capped };
-                match counted {
-                    Some(counted) => {
-                        if let Some((_, memory)) = self.live_epics() {
-                            memory.count_progress([(key.to_string(), counted)].into());
-                        }
-                    }
-                    None => self.mark_uncountable(key),
-                }
+            Paged::RestartFailed { .. } => (kept.drop_restart(next), false, true),
+        };
+        if failed {
+            self.generation = next;
+            if let Some((activity, _)) = self.live_epics() {
+                activity.failed_since_start = true;
             }
         }
+        let mut cmds = self.epic_page_cmds(project, kind, asks);
+        if landed {
+            self.replay_kept_on_epics(project, asked, &before);
+            self.list_summary_on_pane(project);
+            cmds.extend(self.ask_missing_progress());
+        }
+        cmds
     }
 
-    fn mark_uncountable(&mut self, epic: &str) {
-        if let Some(memory) = self
-            .current
-            .as_ref()
-            .and_then(|project| self.epic_memories.get_mut(project))
-            && memory.lists(epic)
-        {
-            memory
-                .progress
-                .insert(epic.to_owned(), RowProgress::Unavailable);
+    fn children_page(
+        &mut self,
+        (generation, asked): (u64, u64),
+        token: Option<&str>,
+        result: PageAnswer,
+    ) -> Vec<Cmd> {
+        let next = self.generation + 1;
+        let Some(pane) = self.epic_pane.as_mut() else {
+            return Vec::new();
+        };
+        let Some(paged) = pane.children.page(generation, token, result) else {
+            return Vec::new();
+        };
+        let (asks, failed) = match paged {
+            Paged::Shown(asks) => (asks, false),
+            Paged::Restart(asks) => {
+                if pane.children.restart_landed() {
+                    pane.children.land();
+                }
+                (asks, false)
+            }
+            Paged::RestartFailed { .. } => (pane.children.drop_restart(next), true),
+        };
+        let epic = pane.key.clone();
+        for list in pane.children.lists_mut() {
+            settle_children(&epic, &mut list.rows, &self.parent_moves);
+            replay_children(&epic, &mut list.rows, &self.kept, asked);
         }
+        if failed {
+            self.generation = next;
+            if let Some((activity, _)) = self.live_epics() {
+                activity.failed_since_start = true;
+            }
+        }
+        self.agree_with_section();
+        self.children_cmds(asks)
     }
 
     fn visible_epic_keys(&self) -> Vec<String> {
@@ -1176,9 +1271,19 @@ impl AppModel {
         let load = self.epics.as_ref()?;
         Some(match &load.state {
             EpicsState::FirstLoad => Indicator::Refreshing,
-            EpicsState::Failed(_) => Indicator::RefreshFailed,
+            EpicsState::Failed => Indicator::RefreshFailed,
             EpicsState::Shown(activity) => {
-                if activity.busy() || self.epic_pane.as_ref().is_some_and(|pane| pane.rereading) {
+                let paging = self.epic_memories.get(&load.project).is_some_and(|memory| {
+                    memory.visible_kinds().into_iter().any(|kind| {
+                        memory
+                            .kept(kind)
+                            .is_some_and(|kept| kept.lists().any(PagedList::loading))
+                    })
+                }) || self
+                    .epic_pane
+                    .as_ref()
+                    .is_some_and(|pane| pane.children.lists().any(PagedList::loading));
+                if activity.busy() || paging {
                     Indicator::Refreshing
                 } else if activity.failed_since_start {
                     Indicator::RefreshFailed
@@ -1196,19 +1301,29 @@ impl AppModel {
             pending: false,
             enabled: false,
         };
-        let (show_done, count, content) = match (&load.state, self.epic_memories.get(&load.project))
-        {
-            (EpicsState::Failed(text), _) => (idle, None, EpicsContent::Failed(text.clone())),
-            (EpicsState::Shown(_), Some(memory)) if memory.types == TypeSet::None => {
-                (idle, None, EpicsContent::NoType)
-            }
-            (EpicsState::Shown(activity), Some(memory)) => {
-                self.epic_listing(&load.project, activity, memory)
-            }
-            (EpicsState::FirstLoad | EpicsState::Shown(_), _) => {
-                (idle, None, EpicsContent::Loading)
-            }
-        };
+        let (show_done, count, count_quiet, content) =
+            match (&load.state, self.epic_memories.get(&load.project)) {
+                (EpicsState::Failed, _) => (
+                    idle,
+                    Some(copy::NO_COUNT.to_owned()),
+                    false,
+                    EpicsContent::Groups {
+                        groups: Vec::new(),
+                        ends: vec![failed_first_page(ListKind::Open)],
+                        added: Vec::new(),
+                        progress_failure: None,
+                    },
+                ),
+                (EpicsState::Shown(_), Some(memory)) if memory.types == TypeSet::None => {
+                    (idle, None, false, EpicsContent::NoType)
+                }
+                (EpicsState::Shown(activity), Some(memory)) => {
+                    self.epic_listing(&load.project, activity, memory)
+                }
+                (EpicsState::FirstLoad | EpicsState::Shown(_), _) => {
+                    (idle, None, false, EpicsContent::Loading)
+                }
+            };
         let new_epic = match self.epic_kinds.get(&load.project) {
             Some(Some(_)) => NewEpic::Enabled,
             Some(None) => NewEpic::Absent,
@@ -1220,6 +1335,7 @@ impl AppModel {
             project_name: self.project_name(&load.project),
             show_done,
             count,
+            count_quiet,
             content,
         }
     }
@@ -1229,58 +1345,84 @@ impl AppModel {
         project: &str,
         activity: &Activity,
         memory: &EpicsMemory,
-    ) -> (ToggleView, Option<String>, EpicsContent) {
-        let on = memory.show_done == ShowDone::On;
+    ) -> (ToggleView, Option<String>, bool, EpicsContent) {
+        let on = memory.done_visible();
+        let kinds = memory.visible_kinds();
+        let open = memory.shown(ListKind::Open);
         let toggle = ToggleView {
-            label: if on {
-                copy::SHOWING_DONE_EPICS
-            } else {
-                copy::SHOW_DONE_EPICS
-            }
-            .to_string(),
+            label: copy::SHOW_DONE_EPICS.to_string(),
             on,
-            pending: memory.show_done == ShowDone::Pending,
+            pending: memory
+                .shown(ListKind::Done)
+                .is_some_and(|list| on && list.awaits_first_page()),
             enabled: true,
         };
-        let done = match &activity.done {
-            _ if memory.show_done == ShowDone::Pending => DoneLine::Loading,
-            DoneRead::Failed(text) => DoneLine::Failed(text.clone()),
-            DoneRead::Idle | DoneRead::Loading => DoneLine::None,
-        };
         let shown = self.shown_epic_rows(memory);
-        let keys: Vec<&str> = shown.rows().map(|row| row.key.as_str()).collect();
-        let listed = if memory.capped() {
-            keys.len().min(ISSUE_CAP)
+        let total = shown.rows().count();
+        let missing_open = open.is_none();
+        let cut = kinds
+            .iter()
+            .any(|kind| memory.shown(*kind).is_some_and(|list| !list.is_whole()));
+        let quiet = kinds
+            .iter()
+            .any(|kind| memory.shown(*kind).is_some_and(PagedList::loading));
+        let first_failed = missing_open
+            || open.is_some_and(|list| matches!(list.phase, Phase::FailedEmpty { .. }));
+        let mut ends: Vec<ListEndView> = kinds
+            .iter()
+            .filter_map(|kind| end_view(ListId::Epics(*kind), memory.kept(*kind)?))
+            .collect();
+        if missing_open {
+            ends.insert(0, failed_first_page(ListKind::Open));
+        }
+        if open.is_some_and(PagedList::awaits_first_page) && shown.done.is_empty() {
+            return (toggle, None, quiet, EpicsContent::Loading);
+        }
+        let count = if total == 0 && first_failed {
+            copy::NO_COUNT.to_owned()
         } else {
-            keys.len()
+            copy::epic_count(total, cut)
         };
-        let count = copy::epic_count(listed, memory.capped());
-        if keys.is_empty() {
-            let every = on && memory.done_loaded && !matches!(done, DoneLine::Failed(_));
+        if total == 0 && open.is_some_and(PagedList::is_whole) {
+            let every = on
+                && memory
+                    .shown(ListKind::Done)
+                    .is_some_and(PagedList::is_whole);
             let name = self.project_name(project);
             let heading = if every {
                 copy::no_epics(&name)
             } else {
                 copy::no_open_epics(&name)
             };
-            return (toggle, Some(count), EpicsContent::Empty { heading, done });
+            return (
+                toggle,
+                Some(count),
+                quiet,
+                EpicsContent::Empty { heading, ends },
+            );
         }
         let groups = shown
             .groups()
             .into_iter()
             .map(|group| self.epic_group_view(group, memory))
             .collect();
+        let added: Vec<Added> = kinds
+            .iter()
+            .filter_map(|kind| added(ListId::Epics(*kind), memory.kept(*kind)?))
+            .collect();
         let progress_failure = activity.failure.clone().filter(|_| {
-            keys.iter()
-                .any(|key| memory.progress_of(key) == RowProgress::Failed)
+            shown
+                .rows()
+                .any(|row| memory.progress_of(&row.key) == RowProgress::Failed)
         });
         (
             toggle,
             Some(count),
+            quiet,
             EpicsContent::Groups {
                 groups,
-                cap_notice: memory.capped(),
-                done,
+                ends,
+                added,
                 progress_failure,
             },
         )
@@ -1288,6 +1430,8 @@ impl AppModel {
 
     fn epic_group_view(&self, group: Group<'_>, memory: &EpicsMemory) -> EpicGroupView {
         let expanded = !memory.collapsed.contains(&group.id);
+        let kind = ListKind::of(group.category);
+        let cut = memory.shown(kind).is_some_and(|list| !list.is_whole());
         let rows = if expanded {
             group
                 .rows
@@ -1298,9 +1442,10 @@ impl AppModel {
             Vec::new()
         };
         EpicGroupView {
+            list: ListId::Epics(kind),
             head: GroupHead {
-                count_text: group.rows.len().to_string(),
-                count_label: copy::epic_count(group.rows.len(), false),
+                count_text: copy::counted(group.rows.len(), cut),
+                count_label: copy::epic_count(group.rows.len(), cut),
                 id: group.id,
                 name: group.name,
                 category: group.category,
@@ -1356,25 +1501,40 @@ impl AppModel {
         }
     }
 
-    fn children_view(&self, epic: &str, children: &Children, offered: bool) -> ChildrenView {
-        match children {
-            Children::Loading => ChildrenView::Loading,
-            Children::Failed(text) => ChildrenView::Failed(text.clone()),
-            Children::Listed { list, capped } if list.is_empty() && !capped => {
+    fn children_view(&self, epic: &str, children: &EpicList, offered: bool) -> ChildrenView {
+        let shown = &children.shown;
+        let rows = shown.rows.rows();
+        let end = end_view(ListId::Children, children);
+        let added = added(ListId::Children, children);
+        if matches!(shown.phase, Phase::FailedEmpty { .. }) {
+            return ChildrenView::Listed {
+                label: copy::PROGRESS_UNAVAILABLE.to_owned(),
+                progress: ProgressView::Failed,
+                rows: Vec::new(),
+                end,
+                added,
+            };
+        }
+        if rows.is_empty() {
+            return if shown.is_whole() {
                 ChildrenView::Empty(copy::NO_CHILDREN.to_string())
-            }
-            Children::Listed { list, capped } => {
-                let mut rows: Vec<&IssueRow> = list.rows().iter().collect();
-                order_children(&mut rows);
-                ChildrenView::Listed {
-                    progress: (!capped).then(|| counted_view(tally_of(list.rows()))),
-                    rows: rows
-                        .into_iter()
-                        .map(|row| self.child_view(epic, row, offered))
-                        .collect(),
-                    notice: capped.then(|| copy::CHILDREN_CAP_NOTICE.to_string()),
-                }
-            }
+            } else {
+                ChildrenView::Loading
+            };
+        }
+        let cut = !shown.is_whole();
+        let counted = tally_of(rows);
+        let mut ordered: Vec<&IssueRow> = rows.iter().collect();
+        order_children(&mut ordered);
+        ChildrenView::Listed {
+            label: copy::children_label(counted.done, counted.total, cut),
+            progress: counted_view(counted, cut),
+            rows: ordered
+                .into_iter()
+                .map(|row| self.child_view(epic, row, offered))
+                .collect(),
+            end,
+            added,
         }
     }
 
@@ -1407,11 +1567,21 @@ fn key_hints(loaded: &Loaded) -> Vec<KeyHint> {
     std::iter::once(copy::STATUS_HINT).chain(held).collect()
 }
 
+fn failed_first_page(kind: ListKind) -> ListEndView {
+    ListEndView {
+        list: ListId::Epics(kind),
+        end: ListEnd::PageFailed {
+            line: copy::page_failed_line(0),
+            name: copy::TRY_AGAIN.to_owned(),
+        },
+    }
+}
+
 fn progress_view(progress: RowProgress) -> ProgressView {
     match progress {
         RowProgress::Loading => ProgressView::Loading,
-        RowProgress::Counted(counted) => counted_view(counted),
-        RowProgress::Unavailable => ProgressView::CountUnavailable,
+        RowProgress::Counted(counted) => counted_view(counted, false),
+        RowProgress::CutOff(counted) => counted_view(counted, true),
         RowProgress::Failed => ProgressView::Failed,
     }
 }
@@ -1422,15 +1592,21 @@ fn counted_view(
         in_progress,
         total,
     }: Tally,
+    cut: bool,
 ) -> ProgressView {
     if total == 0 {
-        ProgressView::NoIssues
+        return ProgressView::NoIssues;
+    }
+    let name = if cut || total > ISSUE_CAP {
+        copy::children_done(done, total, cut)
     } else {
-        ProgressView::Counted {
-            done,
-            in_progress,
-            total,
-            text: copy::progress_text(done, total),
-        }
+        copy::progress_label(done, in_progress, total)
+    };
+    ProgressView::Counted {
+        done,
+        in_progress,
+        total,
+        text: copy::progress_text(done, total, cut),
+        name,
     }
 }

@@ -3,6 +3,7 @@ use j4m_core::snapshot::{CreateReturn, MainView, ViewKind};
 
 use crate::a11y;
 use crate::views::child_row::ChildRowFocus;
+use crate::views::child_rows::ChildRows;
 use crate::views::description::Reveal;
 use crate::views::pane_focus::{FOCUS_TRIES, Homes, keep_focus, return_to};
 use crate::views::{epic_list, windowed};
@@ -47,6 +48,7 @@ pub struct EpicsScreen {
     pub main_focus: FocusHandle,
     pub reveal: Reveal,
     pub child_focus: ChildRowFocus,
+    pub child_rows: ChildRows,
     highlighted: Option<String>,
     pane_key: Option<String>,
     returning: Option<(String, u8)>,
@@ -63,6 +65,7 @@ impl EpicsScreen {
             main_focus,
             reveal: Reveal::default(),
             child_focus: ChildRowFocus::default(),
+            child_rows: ChildRows::default(),
             highlighted: None,
             pane_key: None,
             returning: None,
@@ -95,12 +98,16 @@ impl EpicsScreen {
         held: Option<String>,
     ) {
         self.child_focus.apply(after);
+        if let Some(key) = self.child_focus.due_key() {
+            self.child_rows.want(&key);
+        }
         let pane_key = after
             .and_then(|main| main.pane.as_ref())
             .filter(|pane| pane.epic_parts.is_some())
             .map(|pane| pane.key.clone());
         if pane_key != self.pane_key {
             self.reveal.scroll.set_offset(point(px(0.), px(0.)));
+            self.child_rows.forget();
             self.pane_key = pane_key;
         }
         let Some(after) = after.filter(|main| main.view == ViewKind::Epics) else {

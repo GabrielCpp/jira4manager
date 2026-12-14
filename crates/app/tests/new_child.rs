@@ -17,8 +17,9 @@ use support::{
 };
 
 use support::epics::{
-    assert_role, case_world, child_keys, counted, epics_of, focus_is, go_epics, open_dialog,
-    open_epic, open_project_epic, progress, row,
+    assert_role, case_world, child_keys, children_end, children_shown, counted, end_text, epics_of,
+    focus_is, go_epics, intake_key, intake_world, label, open_dialog, open_epic, open_project_epic,
+    pane_counted, pane_progress, progress, row,
 };
 
 mod support;
@@ -27,7 +28,6 @@ const NEW_CHILD: &str = "epic-new-child";
 const EPIC_VALUE: &str = "create-field-parent-value";
 const SUMMARY: &str = "Checkout in one step";
 const CASE_EPIC: &str = "Intake form v3";
-const CAP_NOTICE: &str = "Showing the first 1,000 children. Open Jira to see the rest.";
 const NO_CHILDREN: &str = "No issues in this epic yet.";
 const READ_ROW_FIELDS: &str = "summary,status,issuetype,priority,assignee,parent,labels,updated";
 
@@ -110,7 +110,7 @@ fn last_screen_read(ui: &Ui<'_>) -> String {
 }
 
 #[gpui::test]
-fn new_child_issue_is_offered_beside_rows_the_empty_text_and_the_cap_line_only(
+fn new_child_issue_is_offered_beside_rows_the_empty_text_and_the_load_more_end(
     cx: &mut TestAppContext,
 ) {
     let (fake, epics) = case_world();
@@ -132,28 +132,29 @@ fn new_child_issue_is_offered_beside_rows_the_empty_text_and_the_cap_line_only(
     assert_role(&mut ui, NEW_CHILD, Role::Button, "New child issue");
 
     ui.click(&row(&capped));
-    ui.await_has("epic-children-list");
-    assert_eq!(ui.label("epic-children-notice"), CAP_NOTICE);
+    ui.await_has("epic-children-end");
+    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
     assert_role(&mut ui, NEW_CHILD, Role::Button, "New child issue");
 }
 
 #[gpui::test]
-fn a_failed_children_read_hides_new_child_issue_until_try_again_answers(cx: &mut TestAppContext) {
+fn a_failed_first_children_page_hides_new_child_issue_until_try_again_answers(
+    cx: &mut TestAppContext,
+) {
     let (fake, epics) = case_world();
     let mut ui = epics_of(cx, &fake);
     fake.refuse_next(Call::SearchChildren, 500);
 
     ui.click(&row(&epics.with_children));
 
-    some(ui.find("epic-children-error"));
-    some(ui.find("epic-children-retry"));
+    assert_eq!(children_end(&mut ui), Some(end_text(0, false)));
     none(ui.find(NEW_CHILD));
     let held = fake.hold(Call::SearchChildren);
-    ui.click("epic-children-retry");
+    ui.click("epic-children-more");
     none(ui.find(NEW_CHILD));
     held.release();
     ui.settle();
-    none(ui.find("epic-children-error"));
+    none(ui.find("epic-children-end"));
     some(child_keys(&mut ui));
     some(ui.find(NEW_CHILD));
 }
@@ -286,9 +287,9 @@ fn the_section_and_the_row_do_not_move_while_the_create_is_in_flight(cx: &mut Te
     let (fake, epics, mut ui) = open_case_epic(cx);
     let prefix = row(&epics.with_children);
     let rows = child_keys(&mut ui);
-    let section = progress(&mut ui, "epic-children");
+    let section = pane_progress(&mut ui);
     let listed = progress(&mut ui, &prefix);
-    assert_eq!(section, counted(1, 1, 3));
+    assert_eq!(section, pane_counted(1, 1, 3));
     assert_eq!(listed, counted(1, 1, 3));
     open_on(&mut ui, "Task");
     ui.type_summary(SUMMARY);
@@ -299,7 +300,7 @@ fn the_section_and_the_row_do_not_move_while_the_create_is_in_flight(cx: &mut Te
     for _ in 0..2 {
         assert_eq!(ui.label("create-submit"), strings::CREATING);
         assert_eq!(child_keys(&mut ui), rows);
-        assert_eq!(progress(&mut ui, "epic-children"), section);
+        assert_eq!(pane_progress(&mut ui), section);
         assert_eq!(progress(&mut ui, &prefix), listed);
         ui.advance(Duration::from_secs(5));
     }
@@ -621,13 +622,13 @@ fn the_new_child_takes_its_place_in_the_section(cx: &mut TestAppContext) {
 fn the_section_and_the_row_count_the_new_child_with_no_refresh(cx: &mut TestAppContext) {
     let (_, epics, mut ui) = open_case_epic(cx);
     let prefix = row(&epics.with_children);
-    assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 3));
+    assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 3));
     assert_eq!(progress(&mut ui, &prefix), counted(1, 1, 3));
     let listed = ui.rig.requests_of(Call::SearchEpicRows).len();
 
     create_task(&mut ui);
 
-    assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 4));
+    assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 4));
     assert_eq!(progress(&mut ui, &prefix), counted(1, 1, 4));
     for bar in ["epic-children", prefix.as_str()] {
         let share = done_share(&mut ui, bar);
@@ -690,33 +691,33 @@ fn the_first_child_replaces_the_empty_text(cx: &mut TestAppContext) {
 
     none(ui.find("epic-children-empty"));
     assert_eq!(child_keys(&mut ui), [key]);
-    assert_eq!(progress(&mut ui, "epic-children"), counted(0, 0, 1));
+    assert_eq!(pane_progress(&mut ui), pane_counted(0, 0, 1));
     assert_eq!(progress(&mut ui, &prefix), counted(0, 0, 1));
 }
 
 #[gpui::test]
-fn a_capped_section_adds_no_row_and_keeps_no_count(cx: &mut TestAppContext) {
-    let (fake, _) = case_world();
-    let capped = scenario::epic_with_children(&fake, "CASE", 1001);
-    let mut ui = open_epic(cx, &fake, &capped);
-    ui.await_has("epic-children-list");
-    let prefix = row(&capped);
-    let unavailable = format!("{prefix}-progress");
-    ui.await_has(&format!("{unavailable}-text"));
-    assert_eq!(ui.label(&unavailable), copy::COUNT_UNAVAILABLE);
-    let rows = child_keys(&mut ui);
-    assert_eq!(rows.len(), 1000);
+fn a_child_made_in_a_cut_off_epic_joins_its_rows_and_keeps_the_end_and_the_cut_off_row_count(
+    cx: &mut TestAppContext,
+) {
+    let fake = intake_world(1001, 250, 250);
+    let epic = intake_key(&fake);
+    let mut ui = open_epic(cx, &fake, &epic);
+    ui.await_has("epic-children-end");
+    let row_progress = format!("{}-progress", row(&epic));
+    assert_eq!(children_shown(&ui), 1000);
+    assert_eq!(label(&mut ui), "250 of 1,000+ done");
+    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
+    assert_eq!(ui.label(&row_progress), "250 of 1,000+ children done");
     let searches = ui.rig.requests_of(Call::SearchChildren).len();
 
     let key = create_task(&mut ui);
 
     assert_eq!(ui.message(), Some(format!("Created {key}.")));
     assert_eq!(ui.rig.requests_of(Call::ReadRow).len(), 1);
-    assert_eq!(ui.label("epic-children-notice"), CAP_NOTICE);
-    none(ui.find("epic-children-progress"));
-    none(ui.find("epic-children-progress-text"));
-    assert_eq!(child_keys(&mut ui), rows);
-    assert_eq!(ui.label(&unavailable), copy::COUNT_UNAVAILABLE);
+    assert_eq!(children_shown(&ui), 1001);
+    assert_eq!(label(&mut ui), "250 of 1,001+ done");
+    assert_eq!(children_end(&mut ui), Some(end_text(1001, true)));
+    assert_eq!(ui.label(&row_progress), "250 of 1,000+ children done");
     assert_eq!(ui.rig.requests_of(Call::SearchChildren).len(), searches);
 }
 
@@ -842,7 +843,7 @@ fn a_refused_child_create_keeps_the_dialog_and_changes_no_count(cx: &mut TestApp
             }
         }
         assert_eq!(child_keys(&mut ui), rows, "case {at}");
-        assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 3));
+        assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 3));
         assert_eq!(progress(&mut ui, &prefix), counted(1, 1, 3));
         none(ui.message());
         assert_eq!(ui.rig.requests_of(Call::ReadRow).len(), 0);
@@ -879,7 +880,7 @@ fn leaving_the_dialog_in_epics_changes_nothing(cx: &mut TestAppContext) {
         leave_typed_dialog(&mut ui, way);
 
         assert_eq!(child_keys(&mut ui), rows, "{way}");
-        assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 3));
+        assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 3));
         assert_eq!(progress(&mut ui, &prefix), counted(1, 1, 3));
     }
 }
@@ -895,7 +896,7 @@ fn leaving_the_dialog_in_an_issues_epic_pane_changes_nothing(cx: &mut TestAppCon
         leave_typed_dialog(&mut ui, way);
 
         assert_eq!(child_keys(&mut ui), rows, "{way}");
-        assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 3));
+        assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 3));
         assert_eq!(ui.rows(), issues, "{way}");
     }
 }

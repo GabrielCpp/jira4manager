@@ -4,8 +4,8 @@ use std::time::Duration;
 use adf::is_web_address;
 use jira_api::{
     AllowedValue, Board, CreateField, Created, Credentials, FieldError, IssueContent, IssueDetail,
-    IssueEdit, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp, Myself,
-    NewIssue, Person, Project, Site, SiteError, Status, Token, Transition, TypeStatuses,
+    IssueEdit, IssueQuery, IssueRow, IssueStatus, IssueSummary, IssueType, JiraError, LoopbackHttp,
+    Myself, NewIssue, Person, Project, Site, SiteError, Status, Token, Transition, TypeStatuses,
     format_jira_time, parse_jira_time,
 };
 
@@ -84,10 +84,13 @@ pub struct Gathered {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EpicsOpened {
     NoType,
-    Listed {
-        type_ids: Vec<String>,
-        gathered: Gathered,
-    },
+    Listed { type_ids: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageQuery {
+    Issues(ListQuery),
+    Rows(IssueQuery),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,25 +282,11 @@ pub enum Msg {
         generation: u64,
         result: Result<EpicsOpened, JiraError>,
     },
-    DoneEpicsLoaded {
-        epoch: u64,
-        project: String,
-        generation: u64,
-        serial: u64,
-        result: Result<Gathered, JiraError>,
-    },
     ProgressCounted {
         epoch: u64,
         project: String,
         generation: u64,
         serial: u64,
-        result: Result<Gathered, JiraError>,
-    },
-    ChildrenLoaded {
-        epoch: u64,
-        project: String,
-        key: String,
-        generation: u64,
         result: Result<Gathered, JiraError>,
     },
     EpicTypesRead {
@@ -454,17 +443,7 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::DoneEpicsLoaded {
-            epoch,
-            result: Err(error),
-            ..
-        }
         | Self::ProgressCounted {
-            epoch,
-            result: Err(error),
-            ..
-        }
-        | Self::ChildrenLoaded {
             epoch,
             result: Err(error),
             ..
@@ -633,9 +612,7 @@ impl Msg {
             | Self::IssuesMoved { .. }
             | Self::SectionsReread { .. }
             | Self::EpicsOpened { .. }
-            | Self::DoneEpicsLoaded { .. }
             | Self::ProgressCounted { .. }
-            | Self::ChildrenLoaded { .. }
             | Self::NewRowRead { .. }
             | Self::IssueLookedUp { .. }
             | Self::CandidatesLoaded { .. }
@@ -725,7 +702,7 @@ pub enum Cmd {
         list: ListId,
         generation: u64,
         asked: u64,
-        query: ListQuery,
+        query: PageQuery,
         token: Option<String>,
     },
     StopList {
@@ -894,26 +871,12 @@ pub enum Cmd {
         types_held: bool,
         statuses_held: bool,
     },
-    LoadDoneEpics {
-        epoch: u64,
-        project: String,
-        generation: u64,
-        serial: u64,
-        type_ids: Vec<String>,
-        taken: usize,
-    },
     CountProgress {
         epoch: u64,
         project: String,
         generation: u64,
         serial: u64,
         keys: Vec<String>,
-    },
-    LoadChildren {
-        epoch: u64,
-        project: String,
-        key: String,
-        generation: u64,
     },
     LoadCandidates {
         epoch: u64,
@@ -981,9 +944,7 @@ impl Cmd {
             | Self::ReadProperty { .. }
             | Self::CreateIssue { .. }
             | Self::LoadEpics { .. }
-            | Self::LoadDoneEpics { .. }
             | Self::CountProgress { .. }
-            | Self::LoadChildren { .. }
             | Self::ReadNewRow { .. }
             | Self::LoadChildScreens { .. }
             | Self::LoadCandidates { .. }
@@ -1199,6 +1160,7 @@ impl AppModel {
             self.kept_screens.clear();
             self.pending_pick = None;
             cmds.push(Cmd::StopIssues { keep: Vec::new() });
+            cmds.extend(Self::epic_stops());
         }
         cmds
     }
@@ -1279,9 +1241,7 @@ impl AppModel {
                 self.backlog_move_answered(moved)
             }
             epic @ (Msg::EpicsOpened { .. }
-            | Msg::DoneEpicsLoaded { .. }
             | Msg::ProgressCounted { .. }
-            | Msg::ChildrenLoaded { .. }
             | Msg::EpicTypesRead { .. }
             | Msg::NewRowRead { .. }) => self.epics_answered(epic),
             board @ (Msg::BoardListed { .. }
@@ -1374,6 +1334,10 @@ impl AppModel {
 
     fn in_main(&self, epoch: u64) -> bool {
         self.place == Place::Main && epoch == self.epoch
+    }
+
+    fn in_project(&self, epoch: u64, project: &str) -> bool {
+        self.in_main(epoch) && self.current.as_deref() == Some(project)
     }
 
     fn open_pane(&mut self) -> Option<(u64, &mut Pane)> {
@@ -1758,11 +1722,8 @@ impl AppModel {
             intent if self.epics_view_takes(&intent) => self.epics_intent(intent),
             intent @ (Intent::ShowView { .. }
             | Intent::Refresh
-            | Intent::RetryEpics
-            | Intent::RetryDoneEpics
             | Intent::RetryEpicProgress
             | Intent::SelectEpic { .. }
-            | Intent::RetryEpicChildren
             | Intent::OpenEpicCreate { .. }
             | Intent::OpenCreatedEpic { .. }
             | Intent::OpenChildCreate { .. }
@@ -2675,6 +2636,7 @@ mod go_to_issue;
 mod issue_list;
 mod issue_lists;
 mod issue_values;
+mod list_end;
 mod membership;
 mod navigate;
 mod option_list;

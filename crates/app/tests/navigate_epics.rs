@@ -6,6 +6,7 @@ mod support;
 
 use gpui::{Bounds, Pixels, Role, TestAppContext, px};
 use j4m_app::strings;
+use j4m_app::views::child_row::HEADING_ID;
 use j4m_core::copy;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{self, NavigationKeys};
@@ -940,18 +941,18 @@ fn a_child_retry_in_issues_keeps_focus_in_the_pane(cx: &mut TestAppContext) {
         let mut open = open_with(cx, |fake, _| fake.refuse_next(Call::SearchChildren, 503));
         open.ui.resize(width, 800.);
         open.open_epic();
-        open.ui.tab_to("epic-children-retry");
+        open.ui.tab_to("epic-children-more");
         let held = open.fake.hold_on(Call::SearchChildren, "CASE");
 
         open.ui.activate("enter");
 
         some(open.ui.find("epic-children-loading"));
-        focus_is(&mut open.ui, "epic-pane");
+        focus_is(&mut open.ui, HEADING_ID);
         held.release();
         let row = open.child_row();
         open.ui.await_has(&row);
         open.ui.settle();
-        focus_is(&mut open.ui, "epic-pane");
+        focus_is(&mut open.ui, HEADING_ID);
     }
 }
 

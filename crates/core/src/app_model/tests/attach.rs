@@ -1,17 +1,17 @@
 use jira_api::{FieldError, IssueRow, IssueType, JiraError};
 
 use super::create_child::{
-    EPIC, answer_children, answer_progress, children_of, counted, epic_parts, epics_listed,
-    gathered, offered, offering_sections, pane_generation, pane_open, pane_with, progress_of,
-    queried, query_of, refresh_children, section, section_keys, section_progress, selected,
+    EPIC, answer_children, answer_children_asked, answer_progress, children_of, counted,
+    cut_off_count, cut_off_epics, epic_parts, epics_listed, gathered, offered, offering_sections,
+    open_section, pane_generation, pane_open, pane_with, progress_of, queried, query_of,
+    refresh_children, refresh_children_asked, section, section_keys, section_progress, selected,
 };
-use super::create_epic::{listing as epics_answer, load_of as epics_load};
+use super::create_epic::{listing as epics_answer, load_answered, load_of as epics_load};
 use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Candidates, Cmd, Msg};
 use crate::copy;
-use crate::snapshot::{ChildrenView, Intent, ListView, MessageKind, ProgressView, Screen};
-use crate::state::issue_list::ISSUE_CAP;
+use crate::snapshot::{ChildrenView, Intent, ListId, ListView, MessageKind, ProgressView, Screen};
 use crate::test_rows::status;
 
 const LOOSE: &str = "A-12";
@@ -436,7 +436,13 @@ fn the_toast_waits_for_the_read_back_and_the_counts_are_read_again() {
         Some(("A-12 added to A-1".to_owned(), MessageKind::Confirmation))
     );
     assert_eq!(queried(&cmds), [[EPIC, OTHER]]);
-    pane_generation(&cmds);
+    assert!(!cmds.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Children,
+            ..
+        }
+    )));
     assert_eq!(marked(&model), Vec::<String>::new());
     assert_eq!(marked_epics(&model), Vec::<String>::new());
     assert_eq!(section_progress(&model), Some(counted(1, 1, 4)));
@@ -634,6 +640,7 @@ fn an_issue_in_flight_is_left_out_of_the_next_picker() {
 fn answers_asked_before_jira_took_the_edit_show_the_issue_once_in_its_new_epic() {
     for former_counted in [true, false] {
         let mut model = opened();
+        let again = refresh_children_asked(&mut model);
         pick(&mut model, LOOSE);
         let asked = confirm(&mut model, LOOSE, "new", Some(EPIC));
         let held = membership(&model);
@@ -642,8 +649,7 @@ fn answers_asked_before_jira_took_the_edit_show_the_issue_once_in_its_new_epic()
         let mut section_rows = target_rows();
         section_rows.push(under(LOOSE, "new", Some(EPIC)));
 
-        let again = pane_generation(&asked);
-        answer_children(
+        answer_children_asked(
             &mut model,
             EPIC,
             again,
@@ -697,12 +703,14 @@ fn a_late_attach_lands_on_the_cached_counts_while_another_epic_is_shown() {
 }
 
 #[test]
-fn a_target_counted_at_the_cap_turns_unavailable_until_it_is_read_again() {
-    let mut model = pane_open(children_of(ISSUE_CAP), false);
+fn a_pick_into_a_cut_off_epic_leaves_the_count_of_its_row_as_it_was() {
+    let mut model = cut_off_epics(&children_of(20));
+    open_section(&mut model, children_of(20), true);
+
     pick(&mut model, LOOSE);
 
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
-    assert_eq!(section_keys(&model).len(), ISSUE_CAP);
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
+    assert_eq!(section_keys(&model).len(), 21);
 }
 
 struct Asked {
@@ -712,17 +720,17 @@ struct Asked {
 
 fn refreshed(model: &mut AppModel) -> Asked {
     let cmds = send(model, Intent::Refresh);
-    let listed = model.update(Msg::EpicsOpened {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        generation: epics_load(&cmds).unwrap(),
-        result: Ok(epics_answer(
+    let listed = load_answered(
+        model,
+        "A",
+        epics_load(&cmds).unwrap(),
+        Ok(epics_answer(
             [EPIC, OTHER]
                 .map(|key| crate::test_rows::row_with(key, key, "To Do"))
                 .to_vec(),
             false,
         )),
-    });
+    );
     Asked {
         section: pane_generation(&cmds),
         progress: query_of(&listed),
@@ -739,19 +747,15 @@ fn leave_for_the_other_epic(model: &mut AppModel) {
 }
 
 #[test]
-fn a_refused_pick_into_a_full_epic_gives_its_count_back() {
-    for held in [ISSUE_CAP - 1, ISSUE_CAP] {
+fn a_refused_pick_gives_the_count_of_its_epic_back() {
+    for held in [1, 20] {
         for reads in ["none", "section", "progress", "both"] {
             for left in [false, true] {
                 let case = format!("{held} {reads} {left}");
                 let mut model = pane_open(children_of(held), false);
                 let asked = refreshed(&mut model);
                 pick(&mut model, LOOSE);
-                let pending = if held < ISSUE_CAP {
-                    counted(0, 0, held + 1)
-                } else {
-                    ProgressView::CountUnavailable
-                };
+                let pending = counted(0, 0, held + 1);
                 assert_eq!(progress_of(&model, EPIC), pending, "{case}");
 
                 if ["section", "both"].contains(&reads) {
@@ -780,8 +784,8 @@ fn a_refused_pick_into_a_full_epic_gives_its_count_back() {
 }
 
 #[test]
-fn two_picks_into_a_full_epic_refused_in_either_order_give_its_count_back() {
-    for held in [ISSUE_CAP - 1, ISSUE_CAP] {
+fn two_refused_picks_in_either_order_give_the_count_of_the_epic_back() {
+    for held in [1, 20] {
         for order in [[LOOSE, MOVED], [MOVED, LOOSE]] {
             let case = format!("{held} {order:?}");
             let mut model = pane_open(children_of(held), false);
@@ -798,22 +802,24 @@ fn two_picks_into_a_full_epic_refused_in_either_order_give_its_count_back() {
 }
 
 #[test]
-fn a_confirmed_pick_into_a_full_epic_stays_uncounted_until_a_read_says_otherwise() {
-    let mut model = pane_open(children_of(ISSUE_CAP), false);
+fn a_confirmed_pick_into_a_cut_off_epic_reads_no_children_and_leaves_its_row_count() {
+    let mut model = cut_off_epics(&children_of(20));
+    open_section(&mut model, children_of(20), true);
     pick(&mut model, LOOSE);
-    let asked = confirm(&mut model, LOOSE, "new", Some(EPIC));
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
 
+    let cmds = confirm(&mut model, LOOSE, "new", Some(EPIC));
+
+    assert!(!cmds.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Children,
+            ..
+        }
+    )));
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
     pick(&mut model, MOVED);
     edit_answered(&mut model, MOVED, Err(server_error()));
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
-    answer_children(
-        &mut model,
-        EPIC,
-        pane_generation(&asked),
-        Err(server_error()),
-    );
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
 }
 
 #[test]

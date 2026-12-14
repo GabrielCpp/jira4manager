@@ -239,6 +239,16 @@ impl AppModel {
         for memory in self.epic_memories.values_mut() {
             memory.set_saved(key, patch);
         }
+        if let Some(pane) = self.epic_pane.as_mut() {
+            let mut children = patch.clone();
+            children
+                .values
+                .retain(|value| !matches!(value, RowValue::Parent(_)));
+            for list in pane.children.lists_mut() {
+                list.rows.set_saved(key, &children);
+            }
+        }
+        self.agree_with_section();
         for memory in self.board_memories.values_mut() {
             memory.set_saved(key, patch);
         }

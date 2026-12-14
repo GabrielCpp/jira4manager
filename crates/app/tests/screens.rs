@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 218] = [
+const STATES: [&str; 225] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -119,7 +119,14 @@ const STATES: [&str; 218] = [
     "epic-children-loading",
     "epic-no-children",
     "epic-children-failed",
-    "epic-children-capped",
+    "epic-children-cut-off",
+    "epic-children-whole",
+    "epic-children-page-failed",
+    "epics-cut-off",
+    "epics-both-lists",
+    "epics-loading-more",
+    "epics-page-failed",
+    "epics-first-page-failed",
     "issues-epic-chip",
     "issues-epic-chip-focused",
     "nav-child-row-focused",
@@ -651,7 +658,13 @@ fn is_issues_flow(state: &str) -> bool {
 fn scrolls_to_the_end(state: &str) -> bool {
     matches!(
         state,
-        "issues-cut-off" | "issues-load-failed" | "issues-both-lists"
+        "issues-cut-off"
+            | "issues-load-failed"
+            | "issues-both-lists"
+            | "epics-cut-off"
+            | "epics-both-lists"
+            | "epics-loading-more"
+            | "epics-page-failed"
     )
 }
 
@@ -659,10 +672,15 @@ fn scroll_to_end(
     cx: &mut HeadlessAppContext,
     window: gpui::AnyWindowHandle,
     shell: &gpui::Entity<Shell>,
+    state: &str,
 ) {
     draw(cx, window);
     cx.update(|app| {
-        let rows = shell.read(app).rows().clone();
+        let rows = if state.starts_with("epics-") {
+            shell.read(app).epic_rows().clone()
+        } else {
+            shell.read(app).rows().clone()
+        };
         let count = rows.item_count();
         if count > 0 {
             rows.scroll_to(gpui::ListOffset {
@@ -956,8 +974,25 @@ fn epic_world(fake: &FakeJira, state: &str) {
         "epics-failed" => fake.refuse_next(Call::SearchEpicRows, 503),
         "epics-progress-failed" => fake.refuse_next(Call::SearchProgress, 503),
         "epic-children-failed" => fake.refuse_next(Call::SearchChildren, 503),
-        "epic-children-capped" => {
-            let _ = scenario::epic_with_children(fake, "CASE", 1200);
+        "epics-cut-off" | "epics-both-lists" | "epics-loading-more" | "epics-page-failed" => {
+            scenario::apply(fake, "large-epics=CASE:2300:2100").unwrap();
+        }
+        "epics-first-page-failed" => {
+            scenario::apply(fake, "large-epics=CASE:2300:2100").unwrap();
+            fake.refuse_next(Call::SearchEpicRows, 503);
+        }
+        "epic-children-cut-off" | "epic-children-whole" | "epic-children-page-failed" => {
+            scenario::large_epics(fake, "CASE", 3, 2);
+            scenario::large_epic(
+                fake,
+                "CASE",
+                "Intake form v3",
+                scenario::EpicShape {
+                    children: 1300,
+                    done_first: 412,
+                    done_all: 538,
+                },
+            );
         }
         _ => {}
     }
@@ -1369,6 +1404,9 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
     if let Some(summary) = edited_epic(state) {
         return edit_epic(rig, state, summary);
     }
+    if is_paged_epics(state) {
+        return paged_epics(rig, state);
+    }
     if matches!(state, "epics-empty-all" | "epics-done-loading") {
         let held = (state == "epics-done-loading").then(|| rig.hold(Call::SearchDoneEpics));
         rig.handle.send(Intent::ToggleShowDone);
@@ -1379,18 +1417,71 @@ fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
         "epic-children"
         | "epic-children-loading"
         | "epic-children-failed"
+        | "epic-children-cut-off"
+        | "epic-children-whole"
+        | "epic-children-page-failed"
         | "epic-children-new-child"
         | "epic-pane-720"
         | "epic-pane-1440" => "Intake form v3",
         "epic-no-children" => "Attachments",
-        "epic-children-capped" => "Bulk migration",
         _ => return loading,
     };
     let key = epic_named(rig, summary);
     let held = (state == "epic-children-loading").then(|| rig.hold(Call::SearchChildren));
     rig.handle.send(Intent::SelectEpic { key });
     rig.quiet();
+    paged_children(rig, state);
     held
+}
+
+fn press_end(rig: &support::Rig, list: j4m_core::snapshot::ListId) {
+    rig.handle.send(Intent::LoadMore { list });
+    rig.quiet();
+}
+
+fn is_paged_epics(state: &str) -> bool {
+    matches!(
+        state,
+        "epics-cut-off"
+            | "epics-both-lists"
+            | "epics-loading-more"
+            | "epics-page-failed"
+            | "epics-first-page-failed"
+    )
+}
+
+fn paged_epics(rig: &support::Rig, state: &str) -> Option<Held> {
+    let open = j4m_core::snapshot::ListId::Epics(j4m_core::snapshot::ListKind::Open);
+    match state {
+        "epics-both-lists" => {
+            rig.handle.send(Intent::ToggleShowDone);
+            rig.quiet();
+            None
+        }
+        "epics-loading-more" => {
+            let held = rig.hold(Call::SearchEpicRows);
+            rig.handle.send(Intent::LoadMore { list: open });
+            Some(held)
+        }
+        "epics-page-failed" => {
+            rig.jira.refuse_next(Call::SearchEpicRows, 503);
+            press_end(rig, open);
+            None
+        }
+        _ => None,
+    }
+}
+
+fn paged_children(rig: &support::Rig, state: &str) {
+    let children = j4m_core::snapshot::ListId::Children;
+    match state {
+        "epic-children-whole" => press_end(rig, children),
+        "epic-children-page-failed" => {
+            rig.jira.refuse_next(Call::SearchChildren, 503);
+            press_end(rig, children);
+        }
+        _ => {}
+    }
 }
 
 fn navigate(rig: &support::Rig, state: &str, keys: &NavigationKeys) -> Option<Held> {
@@ -2313,7 +2404,7 @@ fn capture_then<T>(
         show_search(&mut cx, window.into(), &shell, &rig, text);
     }
     if scrolls_to_the_end(state) {
-        scroll_to_end(&mut cx, window.into(), &shell);
+        scroll_to_end(&mut cx, window.into(), &shell, state);
     }
     if state == "issues-count-tip" {
         focus_count(&mut cx, window.into(), "issues-count-jql");

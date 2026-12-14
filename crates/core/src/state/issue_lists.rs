@@ -6,6 +6,7 @@ use crate::jql::ListQuery;
 use crate::state::groups::{Category, ListKind};
 use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{IssueList, PriorityOrder, RowPatch};
+use crate::state::kept_list::Paged;
 use crate::state::paged_list::{Ask, Departure, PageAnswer, PagedList, Phase};
 use crate::state::refused_filter::{LineSource, RefusedLine};
 
@@ -19,87 +20,7 @@ pub enum FilterState {
     Filtering,
 }
 
-#[derive(Debug, Clone)]
-pub struct KeptList {
-    pub shown: PagedList,
-    pub restart: Option<PagedList>,
-}
-
-impl KeptList {
-    fn lists_mut(&mut self) -> impl Iterator<Item = &mut PagedList> {
-        std::iter::once(&mut self.shown).chain(self.restart.as_mut())
-    }
-
-    fn lists(&self) -> impl Iterator<Item = &PagedList> {
-        std::iter::once(&self.shown).chain(self.restart.as_ref())
-    }
-
-    #[must_use]
-    pub fn query_of(&self, generation: u64) -> Option<&ListQuery> {
-        self.lists()
-            .find(|list| list.generation == generation)
-            .map(|list| &list.query)
-    }
-
-    fn holds(&self, key: &str) -> bool {
-        self.lists()
-            .any(|list| list.rows.rows().iter().any(|row| row.key == key))
-    }
-
-    fn shows(&self, key: &str) -> bool {
-        self.shown.rows.rows().iter().any(|row| row.key == key)
-    }
-
-    fn take_local(
-        &mut self,
-        row: &IssueRow,
-        stamp: Option<i64>,
-        order: &PriorityOrder,
-        judge_text: bool,
-    ) -> Taken {
-        let mut shown = false;
-        let shown_generation = self.shown.generation;
-        for list in self.lists_mut() {
-            if list.query.admits(row, judge_text)
-                && list.take_local(row.clone(), stamp, order)
-                && list.generation == shown_generation
-            {
-                shown = true;
-            }
-        }
-        let current = self.restart.as_ref().unwrap_or(&self.shown);
-        if shown {
-            Taken::Shown
-        } else if current.query.admits(row, judge_text) {
-            Taken::Waiting
-        } else {
-            Taken::Excluded
-        }
-    }
-
-    fn drop_local(&mut self, key: &str, departure: &Departure) -> Option<(IssueRow, Option<i64>)> {
-        let mut dropped = None;
-        for list in self.lists_mut() {
-            if let Some(row) = list.drop_local(key, departure) {
-                dropped.get_or_insert(row);
-            }
-        }
-        dropped
-    }
-
-    fn returned(&mut self, key: &str) {
-        for list in self.lists_mut() {
-            list.returned(key);
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Taken {
-    Shown,
-    Excluded,
-    Waiting,
-}
+pub use crate::state::kept_list::{KeptList, Taken};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -278,19 +199,13 @@ impl IssueLists {
     }
 
     pub fn start(&mut self, kind: ListKind, query: ListQuery, generation: u64) -> Vec<Ask> {
-        let (shown, asks) = PagedList::start(query, generation);
-        self.held[kind.index()] = Some(KeptList {
-            shown,
-            restart: None,
-        });
+        let (kept, asks) = KeptList::started(query, generation);
+        self.held[kind.index()] = Some(kept);
         asks
     }
 
     pub fn settled(&mut self, kind: ListKind, query: ListQuery, generation: u64) {
-        self.held[kind.index()] = Some(KeptList {
-            shown: PagedList::empty(query, generation),
-            restart: None,
-        });
+        self.held[kind.index()] = Some(KeptList::settled(query, generation));
     }
 
     pub fn settle_answer(&mut self, answered: &IssueFilter) {
@@ -344,20 +259,10 @@ impl IssueLists {
         let mut asks = Vec::new();
         for (kind, query) in queries {
             let generation = next();
-            let fresh = self
-                .kept(kind)
-                .is_none_or(|kept| kept.shown.rows.is_empty() && !kept.shown.is_whole());
-            if fresh {
-                asks.extend(tagged(kind, self.start(kind, query, generation)));
-                continue;
-            }
-            let suspended = next();
-            if let Some(kept) = self.kept_mut(kind) {
-                kept.shown.restamp(suspended);
-                let (restart, first) = PagedList::start(query, generation);
-                kept.restart = Some(restart);
-                asks.extend(tagged(kind, first));
-            }
+            asks.extend(tagged(
+                kind,
+                KeptList::restart_in(&mut self.held[kind.index()], query, generation, next),
+            ));
         }
         asks
     }
@@ -366,14 +271,7 @@ impl IssueLists {
         if self.dimmed() || self.restarting() {
             return Vec::new();
         }
-        let Some(kept) = self.kept_mut(kind) else {
-            return Vec::new();
-        };
-        match kept.shown.phase {
-            Phase::CutOff { .. } => kept.shown.load_more(),
-            Phase::PageFailed { .. } => kept.shown.try_again_page(),
-            _ => Vec::new(),
-        }
+        self.kept_mut(kind).map(KeptList::press).unwrap_or_default()
     }
 
     pub fn ask_again(&mut self, kind: ListKind, query: ListQuery, generation: u64) -> Vec<Ask> {
@@ -448,9 +346,7 @@ impl IssueLists {
 
     fn land_all(&mut self) {
         for kept in self.held.iter_mut().flatten() {
-            if let Some(restart) = kept.restart.take() {
-                kept.shown = restart;
-            }
+            kept.land();
         }
         self.answered.clone_from(&self.pending_ticks);
         self.state = FilterState::Idle;
@@ -463,8 +359,7 @@ impl IssueLists {
             let Some(kept) = self.kept_mut(kind) else {
                 continue;
             };
-            kept.restart = None;
-            if !kept.shown.stop() {
+            if !kept.leave() {
                 self.held[kind.index()] = None;
             }
             stopped.push(kind);
@@ -483,30 +378,23 @@ impl IssueLists {
         let error = answer.as_ref().err().cloned();
         let grouped = self.state == FilterState::Filtering;
         let kept = self.kept_mut(kind)?;
-        if let Some(restart) = kept
-            .restart
-            .as_mut()
-            .filter(|restart| restart.generation == generation)
-        {
-            let asks = tagged(kind, restart.on_page(token, answer));
-            if let Phase::FailedEmpty { line } = &restart.phase {
-                let line = line.clone();
-                return Some(self.restart_failed(kind, error, line, grouped, next));
+        match kept.page(generation, token, answer)? {
+            Paged::RestartFailed { line } => {
+                Some(self.restart_failed(kind, error, line, grouped, next))
             }
-            return Some(self.land(kind, asks, grouped));
+            Paged::Restart(asks) => Some(self.land(kind, tagged(kind, asks), grouped)),
+            Paged::Shown(asks) => {
+                let asks = tagged(kind, asks);
+                if !grouped {
+                    return Some(Routed::paged(asks));
+                }
+                if let Phase::FailedEmpty { line } = &kept.shown.phase {
+                    let line = line.clone();
+                    return Some(self.restart_failed(kind, error, line, grouped, next));
+                }
+                Some(self.land(kind, asks, grouped))
+            }
         }
-        if kept.shown.generation == generation && kept.restart.is_none() {
-            let asks = tagged(kind, kept.shown.on_page(token, answer));
-            if !grouped {
-                return Some(Routed::paged(asks));
-            }
-            if let Phase::FailedEmpty { line } = &kept.shown.phase {
-                let line = line.clone();
-                return Some(self.restart_failed(kind, error, line, grouped, next));
-            }
-            return Some(self.land(kind, asks, grouped));
-        }
-        None
     }
 
     fn restart_failed(
@@ -562,17 +450,11 @@ impl IssueLists {
             }
             return Routed::paged(asks);
         }
-        let landed = self
-            .kept(kind)
-            .and_then(|kept| kept.restart.as_ref())
-            .is_some_and(|restart| restart.first_landed);
-        if !landed {
+        if !self.kept(kind).is_some_and(KeptList::restart_landed) {
             return Routed::paged(asks);
         }
-        if let Some(kept) = self.kept_mut(kind)
-            && let Some(restart) = kept.restart.take()
-        {
-            kept.shown = restart;
+        if let Some(kept) = self.kept_mut(kind) {
+            kept.land();
         }
         self.answered.clone_from(&self.pending_ticks);
         Routed {

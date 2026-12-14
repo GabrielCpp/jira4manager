@@ -525,6 +525,9 @@ impl FakeJira {
         let call = match group {
             FakeGroup::Done => Call::Search,
             FakeGroup::Open => Call::SearchOpen,
+            FakeGroup::OpenEpics => Call::SearchEpicRows,
+            FakeGroup::DoneEpics => Call::SearchDoneEpics,
+            FakeGroup::Children => Call::SearchChildren,
         };
         self.lock().holds.push(Hold {
             call,
@@ -649,7 +652,16 @@ impl FakeJira {
             };
             state.holds.retain(|h| !*h.gate.borrow());
             let searched = call
-                .filter(|c| matches!(c, Call::Search | Call::SearchOpen))
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Call::Search
+                            | Call::SearchOpen
+                            | Call::SearchEpicRows
+                            | Call::SearchDoneEpics
+                            | Call::SearchChildren
+                    )
+                })
                 .and_then(|_| state.world.group_search(detail, token));
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds

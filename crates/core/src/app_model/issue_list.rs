@@ -1,7 +1,7 @@
 use jira_api::{IssueRow, JiraError};
 
 use super::board_filters::FilterScope;
-use super::issue_lists::{end_views, refused_view, type_names, view_count};
+use super::issue_lists::{added_views, end_views, refused_view, type_names, view_count};
 use super::pills::epic_summary;
 use super::{AppModel, Cmd, Opened, Place};
 use crate::copy;
@@ -23,7 +23,7 @@ impl AppModel {
         }
         self.forget_people();
         self.forget_values();
-        self.leave_epics();
+        cmds.extend(self.leave_epics());
         self.leave_board();
         self.current = Some(key.to_string());
         self.filters.reset();
@@ -533,6 +533,7 @@ impl AppModel {
             Shown::Groups {
                 groups: views,
                 ends: end_views(lists),
+                added: added_views(lists),
                 banner,
             },
         )

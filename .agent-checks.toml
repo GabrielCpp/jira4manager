@@ -67,3 +67,17 @@ reasons = [
   "the Assignee picker's import block names the people snapshot types and the search box it draws above its options, so it changes when the people list gains or drops a part",
   "the Type picker's import block names the type picker snapshot and the copy of its empty note, so it changes when the type list gains or drops a part",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/core/src/app_model/epic_list.rs", "crates/core/src/app_model/issue_lists.rs"]
+reasons = [
+  "the epics page handler takes the answer of one epics list or of the children, so its parameters change when the epics lists change",
+  "the issues page handler takes the answer of one issues list, so its parameters change when the issues lists change",
+]
+
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/epic_list.rs", "crates/app/src/views/issue_list.rs"]
+reasons = [
+  "the epic list names the node of one epic row with its progress, so it changes when the epic row changes",
+  "the issue list names the node of one issue row with its summary, so it changes when the issue row changes",
+]

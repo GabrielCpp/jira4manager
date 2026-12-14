@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::snapshot::ChildFocus;
 use crate::state::detail_pane::PARENT_ID;
-use crate::state::issue_list::{ISSUE_CAP, IssueList, RowPatch, RowValue};
+use crate::state::issue_list::{IssueList, RowPatch, RowValue};
 use crate::state::progress::{Tally, tally_of};
 use crate::state::title_save::Kept;
 
@@ -34,15 +34,10 @@ impl ParentMove {
     }
 }
 
-pub fn settle_children(
-    epic: &str,
-    list: &mut IssueList,
-    capped: bool,
-    moves: &HashMap<String, ParentMove>,
-) {
+pub fn settle_children(epic: &str, list: &mut IssueList, moves: &HashMap<String, ParentMove>) {
     for (key, moving) in moves {
         list.remove(key);
-        if moving.arrives_in(epic) && !capped && list.len() < ISSUE_CAP {
+        if moving.arrives_in(epic) {
             list.keep(moving.row.clone());
         }
     }
@@ -87,6 +82,13 @@ pub fn replay_children(
             && parent.is_none_or(|parent| parent.key != epic)
         {
             list.remove(key);
+            continue;
+        }
+        if let Some(mut patch) = Kept::merged_since(ends, asked) {
+            patch
+                .values
+                .retain(|value| !matches!(value, RowValue::Parent(_)));
+            list.set_saved(key, &patch);
         }
     }
 }
@@ -166,10 +168,10 @@ mod tests {
         let mut source = listed(vec![row_under("CASE-31", Some("CASE-90"))]);
 
         for list in [&mut target, &mut target_with_it] {
-            settle_children("CASE-1", list, false, &pending);
-            settle_children("CASE-1", list, false, &pending);
+            settle_children("CASE-1", list, &pending);
+            settle_children("CASE-1", list, &pending);
         }
-        settle_children("CASE-90", &mut source, false, &pending);
+        settle_children("CASE-90", &mut source, &pending);
 
         assert_eq!(
             parents(&target),
@@ -177,9 +179,6 @@ mod tests {
         );
         assert_eq!(parents(&target_with_it), [held("CASE-31", "CASE-1")]);
         assert_eq!(parents(&source), []);
-        let mut capped = listed(Vec::new());
-        settle_children("CASE-1", &mut capped, true, &pending);
-        assert_eq!(parents(&capped), []);
     }
 
     #[test]
@@ -208,14 +207,12 @@ mod tests {
             row_under("CASE-31", Some("CASE-1")),
         ];
         let mut section = listed(answered.clone());
-        let mut capped = listed(answered.clone());
         let mut progress = listed(answered);
 
-        settle_children("CASE-1", &mut section, false, &pending);
-        settle_children("CASE-1", &mut capped, true, &pending);
+        settle_children("CASE-1", &mut section, &pending);
         settle_progress(&mut progress, &["CASE-1".to_owned()], &pending);
 
-        for list in [&section, &capped, &progress] {
+        for list in [&section, &progress] {
             assert_eq!(parents(list), [held("CASE-2", "CASE-1")]);
         }
         assert_eq!(section_count("CASE-1", &section, &pending).total, 1);

@@ -93,6 +93,7 @@ fn line(id: &str, label: &str, role: Role) -> Stateful<Div> {
 pub struct Look {
     pub selected: bool,
     pub counted_text: bool,
+    pub track_only: bool,
     pub text: Hsla,
     pub text_width: Option<Pixels>,
 }
@@ -109,6 +110,14 @@ impl Look {
 pub fn render(prefix: &str, view: &ProgressView, look: &Look, cx: &App) -> AnyElement {
     let id = format!("{prefix}-progress");
     match view {
+        ProgressView::Loading if look.track_only => line(&id, copy::PROGRESS_LOADING, Role::Status)
+            .child(track(&id, 0., 0., look.selected, cx))
+            .into_any_element(),
+        ProgressView::Failed if look.track_only => {
+            line(&id, copy::PROGRESS_UNAVAILABLE, Role::Status)
+                .child(track(&id, 0., 0., look.selected, cx))
+                .into_any_element()
+        }
         ProgressView::Loading => line(&id, copy::PROGRESS_LOADING, Role::Status)
             .child(
                 Spinner::new()
@@ -121,9 +130,9 @@ pub fn render(prefix: &str, view: &ProgressView, look: &Look, cx: &App) -> AnyEl
             in_progress,
             total,
             text,
+            name,
         } => {
-            let label = copy::progress_label(*done, *in_progress, *total);
-            let mut bar = line(&id, &label, Role::ProgressIndicator).child(track(
+            let mut bar = line(&id, name, Role::ProgressIndicator).child(track(
                 &id,
                 share(*done, *total),
                 share(*in_progress, *total),
@@ -139,11 +148,29 @@ pub fn render(prefix: &str, view: &ProgressView, look: &Look, cx: &App) -> AnyEl
             .child(track(&id, 0., 0., look.selected, cx))
             .child(look.column(words(&id, copy::NO_ISSUES, look.text)))
             .into_any_element(),
-        ProgressView::CountUnavailable => line(&id, copy::COUNT_UNAVAILABLE, Role::Status)
-            .child(words(&id, copy::COUNT_UNAVAILABLE, look.text))
-            .into_any_element(),
         ProgressView::Failed => line(&id, copy::PROGRESS_UNAVAILABLE, Role::Status)
             .child(words(&id, copy::PROGRESS_UNAVAILABLE, look.text))
             .into_any_element(),
     }
+}
+
+#[must_use]
+pub fn name_of(view: &ProgressView) -> (String, Role) {
+    match view {
+        ProgressView::Loading => (copy::PROGRESS_LOADING.to_owned(), Role::Status),
+        ProgressView::Counted { name, .. } => (name.clone(), Role::ProgressIndicator),
+        ProgressView::NoIssues => (copy::NO_ISSUES.to_owned(), Role::ProgressIndicator),
+        ProgressView::Failed => (copy::PROGRESS_UNAVAILABLE.to_owned(), Role::Status),
+    }
+}
+
+#[must_use]
+pub fn named(prefix: &str, view: &ProgressView) -> AnyElement {
+    let id = format!("{prefix}-progress");
+    let (name, role) = name_of(view);
+    region(&id, &name, role)
+        .w(px(1.))
+        .h(px(1.))
+        .flex_none()
+        .into_any_element()
 }

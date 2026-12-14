@@ -9,7 +9,7 @@ use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{self, AttachProject, AttachRecords, parent_of};
 use support::epics::{
     assert_role, await_gone, child_keys, counted, epics_of, focus_is, open_epic, open_project_epic,
-    progress, row, row_mark,
+    pane_counted, pane_progress, progress, row, row_mark,
 };
 use support::{
     TOKEN, Ui, assert_named, assert_no_token, assert_toast_clears_at_four_seconds, none, open_as,
@@ -418,9 +418,9 @@ fn add_existing_sits_before_new_child_issue_only_where_the_section_shows(cx: &mu
 
     fake.refuse_next(Call::SearchChildren, 500);
     ui.click(&row(&records.case.second));
-    some(ui.find("epic-children-error"));
+    some(ui.find("epic-children-end"));
     none(ui.find(ADD));
-    ui.click("epic-children-retry");
+    ui.click("epic-children-more");
     assert_role(&mut ui, ADD, Role::Button, "Add existing");
 }
 
@@ -454,7 +454,7 @@ fn enter_and_space_open_a_titled_picker_with_the_search_focused(cx: &mut TestApp
 fn escape_and_a_press_outside_close_the_picker_and_change_nothing(cx: &mut TestAppContext) {
     let (fake, records, mut ui) = open_first(cx);
     let children = child_keys(&mut ui);
-    let section = progress(&mut ui, "epic-children");
+    let section = pane_progress(&mut ui);
 
     open_picker(&mut ui);
     ui.press("escape");
@@ -469,7 +469,7 @@ fn escape_and_a_press_outside_close_the_picker_and_change_nothing(cx: &mut TestA
     focus_is(&mut ui, ADD);
     assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
     assert_eq!(child_keys(&mut ui), children);
-    assert_eq!(progress(&mut ui, "epic-children"), section);
+    assert_eq!(pane_progress(&mut ui), section);
     assert_eq!(parent_of(&fake, &records.loose[0]), None);
 }
 
@@ -672,7 +672,7 @@ fn a_loose_task_joins_at_once_and_the_toast_waits_for_the_read_back(cx: &mut Tes
         (Role::Status, strings::SAVING)
     );
     some(ui.find(&row_mark(&records.first)));
-    assert_eq!(progress(&mut ui, "epic-children"), counted(1, 1, 4));
+    assert_eq!(pane_progress(&mut ui), pane_counted(1, 1, 4));
     assert_eq!(progress(&mut ui, &row(&records.first)), counted(1, 1, 4));
     assert_eq!(ui.message(), None);
     held.release();
@@ -707,7 +707,7 @@ fn a_move_updates_both_epics_and_a_done_epic_shows_its_count_later(cx: &mut Test
 
     pick(&mut ui, &moved);
 
-    assert_eq!(progress(&mut ui, "epic-children"), counted(1, 2, 4));
+    assert_eq!(pane_progress(&mut ui), pane_counted(1, 2, 4));
     assert_eq!(progress(&mut ui, &row(&case.first)), counted(1, 2, 4));
     ui.click("epics-show-done");
     ui.await_has(&row(&case.second));
@@ -739,7 +739,7 @@ fn a_refused_attach_restores_both_epics_and_leaves_in_four_seconds(cx: &mut Test
     let case = records.case;
     let only = leave_one_child(&fake, &case);
     let mut ui = open_epic(cx, &fake, &case.second);
-    let before = progress(&mut ui, "epic-children");
+    let before = pane_progress(&mut ui);
     ui.click(&row(&case.empty));
     fake.refuse_next_on(Call::EditIssue, &only, 403);
 
@@ -763,7 +763,7 @@ fn a_refused_attach_restores_both_epics_and_leaves_in_four_seconds(cx: &mut Test
     assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
     ui.click(&row(&case.second));
     assert_eq!(child_keys(&mut ui), [only]);
-    assert_eq!(progress(&mut ui, "epic-children"), before);
+    assert_eq!(pane_progress(&mut ui), before);
 }
 
 #[gpui::test]

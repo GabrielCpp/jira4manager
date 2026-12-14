@@ -15,7 +15,7 @@ A call marked UNCONFIRMED rests on a fact no official page states. The first sto
 - **Base URL.** `https://<site>.atlassian.net`. In tests, `jira-api` takes any base URL, so wiremock and the local fake Jira answer on `http://127.0.0.1:<port>`.
 - **Auth.** HTTP Basic with the email and API token, and `Accept: application/json` on every request. The token never reaches a log.
 - **Two paging styles.** Token paging sends `nextPageToken` and stops when the answer has `isLast` set to true or holds no token. It applies to `POST /rest/api/3/search/jql` and the `/rest/software/1.0/` issue lists. Offset paging sends `startAt` and `maxResults` and stops on `isLast` or when `startAt + values` reaches `total`. It applies to every other list.
-- **Page size.** Issue lists ask for 100 issues a page and stop at 1,000. The Issues view stops at 1,000 as well, and its Load more button asks the next 1,000 of the same chain. createmeta asks for 200 fields a page, its maximum. User searches ask for 50. The label list asks for 1,000 a page and reads every page once a session. The Issues view reads them again after a Refresh.
+- **Page size.** Issue lists ask for 100 issues a page and stop at 1,000. The Issues view, the open epics, the done epics and an epic's children each stop at 1,000 too, and the Load more button of each asks the next 1,000 of the same chain. The progress read of the epic rows still stops at 1,000 children an epic. createmeta asks for 200 fields a page, its maximum. User searches ask for 50. The label list asks for 1,000 a page and reads every page once a session. The Issues view reads them again after a Refresh.
 - **Issue fields.** A list requests only the fields its rows or cards show. These are the row fields: `summary`, `status`, `issuetype`, `priority`, `assignee`, `parent`, `labels` and `updated`. A list of sprint or backlog issues adds the Sprint field's id.
 - **Batches.** A sprint move or a backlog move sends at most 50 issues a call. A `parent in (...)` search sends at most 100 keys a query.
 - **Retries.** On 429 with a whole-number `Retry-After` of 30 seconds or less, `HttpJira` retries its other GET requests up to 4 attempts. Any other `Retry-After` fails at once with HTTP 429. The core retries each search page, issue read, picker read, board read and PUT edit itself, up to 4 attempts. A search page repeats on the same token. `HttpJira` never retries a create, a transition or a move.
@@ -62,16 +62,16 @@ The Issues view sends no count request.
 
 | When | Request | What it gives |
 | --- | --- | --- |
-| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND issuetype in (<level 1 type ids>) AND statusCategory != Done ORDER BY updated DESC` and the row fields | The epic rows. |
-| Open | `POST /rest/api/3/search/jql` with `jql: parent in (<epic keys>)` and `status` only | The progress bars, counted by status category. Up to 100 keys per query. |
-| Show done epics | The first search with `statusCategory = Done` | Done epics, with their children counted the same way. |
+| Open | `POST /rest/api/3/search/jql` with `jql: project = CASE AND issuetype in (<level 1 type ids>) AND statusCategory != Done ORDER BY updated DESC` and the row fields, a page of 100 and then by token to 1,000 rows | The open epic rows. Load more continues the same chain 1,000 rows at a time. |
+| Each page of epics lands | `POST /rest/api/3/search/jql` with `jql: parent in (<epic keys>)` and `status` only | The progress bars of the epics that page added, counted by status category. Up to 100 keys per query. |
+| Show done epics | The same search with `statusCategory = Done`, as its own chain | Done epics, with their children counted the same way. The done list ends and loads more apart from the open list. |
 
 ## Detail pane
 
 | When | Request | What it gives |
 | --- | --- | --- |
 | Open an issue | `GET /rest/api/3/issue/{key}?fields=*all&expand=names,schema,editmeta` | The values of every field, each field's display name and schema, and the edit screen's fields with their `allowedValues` and `operations`. This one call draws the title, description, paragraph fields and the properties column. |
-| Open an epic | `POST /rest/api/3/search/jql` with `jql: parent = KEY ORDER BY status` and the row fields | The Child issues section and its progress bar. |
+| Open an epic | `POST /rest/api/3/search/jql` with `jql: parent = KEY ORDER BY status` and the row fields, a page of 100 and then by token to 1,000 rows | The Child issues section and its progress label. Load more continues the same chain 1,000 rows at a time. |
 | Open an issue, beside the issue read | `GET /rest/api/3/issue/{key}/comment?orderBy=created&startAt=<n>&maxResults=100`, paged from `startAt` equal to the comments received so far, until a page comes back empty or the comments received reach `total` | The Comments section: each comment's `author`, `created`, `updated` and ADF `body`. The header reads `total`. The pane draws without waiting for it, and a failed page fails the whole read. The app sends no comment write. |
 | Status picker opens, or S | `GET /rest/api/3/issue/{key}/transitions?expand=transitions.fields` | The statuses the workflow allows from here, and each transition's required screen fields. |
 | Assignee picker, typing | `GET /rest/api/3/user/assignable/search?issueKey={key}&query=<text>&maxResults=50` | People who can be assigned this issue. |

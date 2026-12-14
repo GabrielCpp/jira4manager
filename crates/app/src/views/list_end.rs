@@ -5,18 +5,47 @@ use gpui::{
     ParentElement as _, Role, Styled as _, canvas, div, point, size,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{ListEnd, ListEndView, ListId};
+use j4m_core::snapshot::{ListEnd, ListEndView, ListId, ListKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::strings;
 use crate::views::list_states::{self, Failure};
 use crate::views::send;
 use crate::widget::{button, note};
+
+const LISTS: [ListId; 5] = [
+    ListId::Issues(ListKind::Open),
+    ListId::Issues(ListKind::Done),
+    ListId::Epics(ListKind::Open),
+    ListId::Epics(ListKind::Done),
+    ListId::Children,
+];
 
 #[must_use]
 pub fn prefix(list: ListId) -> String {
     match list {
         ListId::Issues(kind) => format!("issues-{}", kind.slug()),
+        ListId::Epics(kind) => format!("epics-{}", kind.slug()),
+        ListId::Children => "epic-children".to_owned(),
+    }
+}
+
+#[must_use]
+pub fn loading_id(list: ListId) -> String {
+    match list {
+        ListId::Epics(ListKind::Open) => "epics-loading".to_owned(),
+        other => format!("{}-loading", prefix(other)),
+    }
+}
+
+#[must_use]
+pub fn loading_text(list: ListId) -> &'static str {
+    match list {
+        ListId::Issues(_) => copy::LOADING_MORE_ISSUES,
+        ListId::Epics(ListKind::Open) => strings::LOADING_EPICS,
+        ListId::Epics(ListKind::Done) => strings::LOADING_DONE_EPICS,
+        ListId::Children => strings::LOADING_CHILDREN,
     }
 }
 
@@ -27,8 +56,7 @@ pub fn end_id(list: ListId) -> String {
 
 #[must_use]
 pub fn is_end_button(id: &str) -> bool {
-    id.strip_prefix("issues-")
-        .is_some_and(|rest| rest.ends_with("-more"))
+    LISTS.iter().any(|list| more_id(*list) == id)
 }
 
 #[must_use]
@@ -41,14 +69,16 @@ pub fn render(end: &ListEndView, handle: &Rc<CoreHandle>, cx: &App) -> AnyElemen
     let list = end.list;
     let prefix = prefix(list);
     match &end.end {
-        ListEnd::Loading => note(
-            &format!("{prefix}-loading"),
-            Role::Status,
-            copy::LOADING_MORE_ISSUES,
-        )
-        .pt_1()
-        .text_color(muted)
-        .into_any_element(),
+        ListEnd::Loading if matches!(list, ListId::Issues(_)) => {
+            note(&loading_id(list), Role::Status, loading_text(list))
+                .pt_1()
+                .text_color(muted)
+                .into_any_element()
+        }
+        ListEnd::Loading => list_states::loading(&loading_id(list), loading_text(list), cx)
+            .justify_center()
+            .py_2()
+            .into_any_element(),
         ListEnd::More { line, name, busy } => {
             let text = if *busy {
                 copy::LOADING
@@ -93,19 +123,23 @@ pub fn render(end: &ListEndView, handle: &Rc<CoreHandle>, cx: &App) -> AnyElemen
 }
 
 fn end_line() -> gpui::Div {
-    h_flex().pt_1().gap_2().items_center()
+    h_flex().pt_1().gap_2().flex_wrap().items_center()
 }
 
 fn has_button(end: &ListEndView) -> bool {
     matches!(end.end, ListEnd::More { .. } | ListEnd::PageFailed { .. })
 }
 
-pub fn layer(ends: &[ListEndView], handle: &Rc<CoreHandle>) -> impl IntoElement {
+pub fn layer(
+    scope: &'static str,
+    ends: &[ListEndView],
+    handle: &Rc<CoreHandle>,
+) -> impl IntoElement {
     let wanted: Vec<ListEndView> = ends.iter().filter(|end| has_button(end)).cloned().collect();
     let handle = Rc::clone(handle);
     canvas(
         move |bounds, window, cx| {
-            let _scope = a11y::enter("issues");
+            let _scope = a11y::enter(scope);
             let mask = ContentMask { bounds };
             let below = point(bounds.origin.x, bounds.origin.y + bounds.size.height);
             let space = size(

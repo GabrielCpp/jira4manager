@@ -21,6 +21,7 @@ use tokio::task::JoinError;
 use crate::activity::{Busy, counted};
 use crate::app_model::{
     AppModel, Candidates, Cmd, DeleteReason, EpicsOpened, Gathered, Msg, NewRow, Opened, Origin,
+    PageQuery,
 };
 use crate::clock::Clock;
 use crate::config::DebugOverrides;
@@ -454,7 +455,7 @@ impl Executor {
     fn stop_lists_except(&self, keep: &[ListId]) {
         let mut held = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
         held.retain(|list, task| {
-            let kept = keep.contains(list);
+            let kept = !matches!(list, ListId::Issues(_)) || keep.contains(list);
             if !kept {
                 task.abort();
             }
@@ -945,24 +946,6 @@ impl Executor {
                     result,
                 });
             }
-            Cmd::LoadDoneEpics {
-                epoch,
-                project,
-                generation,
-                serial,
-                type_ids,
-                taken,
-            } => {
-                let query = IssueQuery::new(&project, &type_ids, PortScope::DoneEpicRows);
-                let result = self.gathered(&query, taken).await;
-                self.send(Msg::DoneEpicsLoaded {
-                    epoch,
-                    project,
-                    generation,
-                    serial,
-                    result,
-                });
-            }
             Cmd::CountProgress {
                 epoch,
                 project,
@@ -977,23 +960,6 @@ impl Executor {
                     project,
                     generation,
                     serial,
-                    result,
-                });
-            }
-            Cmd::LoadChildren {
-                epoch,
-                project,
-                key,
-                generation,
-            } => {
-                let parents = std::slice::from_ref(&key);
-                let query = IssueQuery::under(&project, parents, PortScope::Children);
-                let result = self.gathered(&query, 0).await;
-                self.send(Msg::ChildrenLoaded {
-                    epoch,
-                    project,
-                    key,
-                    generation,
                     result,
                 });
             }
@@ -1765,11 +1731,7 @@ impl Executor {
         if type_ids.is_empty() {
             return Ok(EpicsOpened::NoType);
         }
-        let query = IssueQuery::new(project, &type_ids, PortScope::OpenEpicRows);
-        let gathered = self
-            .gather_search(&api, &query, 0, Backoff::AsAsked)
-            .await?;
-        Ok(EpicsOpened::Listed { type_ids, gathered })
+        Ok(EpicsOpened::Listed { type_ids })
     }
 
     async fn levelled_read(
@@ -2114,7 +2076,10 @@ impl Executor {
             token,
         } = cmd
         {
-            let result = self.list_page(&query, token.as_deref()).await;
+            let result = match &query {
+                PageQuery::Issues(query) => self.list_page(query, token.as_deref()).await,
+                PageQuery::Rows(query) => self.rows_page(query, token.as_deref()).await,
+            };
             self.send(Msg::ListPage {
                 epoch,
                 project,
@@ -2125,6 +2090,14 @@ impl Executor {
                 result,
             });
         }
+    }
+
+    async fn rows_page(&self, query: &IssueQuery, token: Option<&str>) -> PageAnswer {
+        let api = self.api()?;
+        let page = self
+            .with_wait(Backoff::AsAsked, || api.search_page(query, token))
+            .await?;
+        Ok(searched_page(page, query))
     }
 
     async fn list_page(&self, query: &ListQuery, token: Option<&str>) -> PageAnswer {

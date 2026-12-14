@@ -1,16 +1,16 @@
 use jira_api::{AllowedValue, IssueType};
 
-use super::{AppModel, Cmd, Msg, Place, timer};
+use super::list_end::{added, end_view, page_cmds};
+use super::{AppModel, Cmd, Msg, PageQuery, Place, timer};
 use crate::copy;
 use crate::jql::ListQuery;
 use crate::snapshot::{
-    Intent, ListEnd, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView,
-    TypePickerView,
+    Added, Intent, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView, TypePickerView,
 };
 use crate::state::groups::ListKind;
 use crate::state::issue_list::{IssuesState, ProjectMemory, ShowDone};
 use crate::state::issue_lists::{FilterState, IssueLists, Outcome, Routed};
-use crate::state::paged_list::{Ask, PageAnswer, Phase};
+use crate::state::paged_list::{Ask, PageAnswer};
 use crate::state::pause;
 use crate::state::refused_filter::LineSource;
 
@@ -40,44 +40,16 @@ pub(super) fn end_views(lists: &IssueLists) -> Vec<ListEndView> {
     lists
         .visible_kinds()
         .into_iter()
-        .filter_map(|kind| end_view(lists, kind))
+        .filter_map(|kind| end_view(ListId::Issues(kind), lists.kept(kind)?))
         .collect()
 }
 
-fn end_view(lists: &IssueLists, kind: ListKind) -> Option<ListEndView> {
-    let kept = lists.kept(kind)?;
-    if kept.restart.is_some() {
-        return None;
-    }
-    let list = &kept.shown;
-    let rows = list.rows.len();
-    let end = match &list.phase {
-        Phase::Running { .. } if rows == 0 => ListEnd::Loading,
-        Phase::Running { .. } => ListEnd::More {
-            line: copy::cut_off_line(rows),
-            name: copy::LOADING.to_owned(),
-            busy: true,
-        },
-        Phase::CutOff { .. } => ListEnd::More {
-            line: copy::cut_off_line(rows),
-            name: copy::load_more_name(rows),
-            busy: false,
-        },
-        Phase::PageFailed { .. } => ListEnd::PageFailed {
-            line: copy::page_failed_line(rows),
-            name: copy::TRY_AGAIN.to_owned(),
-        },
-        Phase::FailedEmpty { line } => ListEnd::Unreadable {
-            line: line.clone(),
-            name: copy::TRY_AGAIN.to_owned(),
-        },
-        Phase::Whole => return None,
-    };
-    Some(ListEndView {
-        list: ListId::Issues(kind),
-        end,
-        first_added: list.first_added.clone(),
-    })
+pub(super) fn added_views(lists: &IssueLists) -> Vec<Added> {
+    lists
+        .visible_kinds()
+        .into_iter()
+        .filter_map(|kind| added(ListId::Issues(kind), lists.kept(kind)?))
+        .collect()
 }
 
 pub(super) fn type_names<'a>(offered: &'a [IssueType], ids: &[String]) -> Vec<&'a str> {
@@ -138,6 +110,22 @@ impl AppModel {
                 token.as_deref(),
                 result,
             ),
+            Msg::ListPage {
+                list,
+                epoch,
+                project,
+                generation,
+                asked,
+                token,
+                result,
+            } => self.epics_page(
+                list,
+                epoch,
+                &project,
+                (generation, asked),
+                token.as_deref(),
+                result,
+            ),
             _ => Vec::new(),
         }
     }
@@ -147,6 +135,12 @@ impl AppModel {
             Intent::LoadMore {
                 list: ListId::Issues(kind),
             } => self.press_end(*kind),
+            Intent::LoadMore {
+                list: ListId::Epics(kind),
+            } => self.press_epics_end(*kind),
+            Intent::LoadMore {
+                list: ListId::Children,
+            } => self.press_children_end(),
             Intent::RetryList {
                 list: ListId::Issues(kind),
             } => self.ask_list_again(*kind),
@@ -225,17 +219,20 @@ impl AppModel {
             return Vec::new();
         };
         asks.into_iter()
-            .filter_map(|(kind, ask)| {
-                let query = memory.lists.query_of(kind, ask.generation)?.clone();
-                Some(Cmd::ListPage {
-                    epoch: self.epoch,
-                    project: project.to_owned(),
-                    list: ListId::Issues(kind),
-                    generation: ask.generation,
+            .flat_map(|(kind, ask)| {
+                page_cmds(
+                    (self.epoch, project),
+                    ListId::Issues(kind),
                     asked,
-                    query,
-                    token: ask.token,
-                })
+                    vec![ask],
+                    |generation| {
+                        memory
+                            .lists
+                            .query_of(kind, generation)
+                            .cloned()
+                            .map(PageQuery::Issues)
+                    },
+                )
             })
             .collect()
     }
@@ -569,7 +566,7 @@ impl AppModel {
         token: Option<&str>,
         result: PageAnswer,
     ) -> Vec<Cmd> {
-        if !self.in_main(epoch) || self.current.as_deref() != Some(project) {
+        if !self.in_project(epoch, project) {
             return Vec::new();
         }
         let routed = self.with_generations(project, |lists, next| {

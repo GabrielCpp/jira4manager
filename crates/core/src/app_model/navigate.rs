@@ -2,11 +2,11 @@ use jira_api::{IssueRow, JiraError, ParentRef, Status};
 
 use super::{AppModel, Cmd, Place, STATUS_ID, timer};
 use crate::copy::{self, Messages};
-use crate::snapshot::{EpicChip, NavView, ViewKind};
+use crate::snapshot::{EpicChip, ListId, NavView, ViewKind};
 use crate::state::comment::{Comments, CommentsState};
 use crate::state::content_edit::SaveKey;
 use crate::state::detail_pane::{Crumb, Loaded, PARENT_ID, Pane, ReadState};
-use crate::state::epic_list::{Children, EpicPane};
+use crate::state::epic_list::EpicPane;
 use crate::state::issue_list::read_as;
 use crate::state::left_saves::LeftFailure;
 use crate::state::navigation::{Navigation, Start, project_of};
@@ -31,7 +31,11 @@ impl AppModel {
                 cmds.push(Cmd::StopRead);
             }
         }
-        self.epic_pane = None;
+        if self.epic_pane.take().is_some() {
+            cmds.push(Cmd::StopList {
+                list: ListId::Children,
+            });
+        }
         self.nav = None;
         cmds
     }
@@ -75,8 +79,12 @@ impl AppModel {
 
     fn lists_child(&self, key: &str) -> bool {
         self.epic_pane.as_ref().is_some_and(|pane| {
-            matches!(&pane.children, Children::Listed { list, .. }
-                if list.rows().iter().any(|row| row.key == key))
+            pane.children
+                .shown
+                .rows
+                .rows()
+                .iter()
+                .any(|row| row.key == key)
         })
     }
 
@@ -214,18 +222,16 @@ impl AppModel {
             .map(|row| row.fields.status.clone())
             .unwrap_or_default();
         let generation = self.new_pane(key, None, summary, status);
+        let project = self.current.clone().unwrap_or_default();
+        let (children, asks) = self.start_children(&project, key);
         self.epic_pane = Some(EpicPane {
             key: key.to_owned(),
-            generation,
-            asked: generation,
-            children: Children::Loading,
-            rereading: false,
-            held: Vec::new(),
+            children,
             picker: None,
         });
         self.set_nav(start, navigated);
         cmds.extend(self.pane_reads(key, generation));
-        cmds.extend(self.load_children(key.to_owned(), generation));
+        cmds.extend(self.children_cmds(asks));
         cmds
     }
 
@@ -360,18 +366,7 @@ impl AppModel {
         } else {
             Vec::new()
         };
-        let stale = self
-            .epic_pane
-            .as_ref()
-            .is_some_and(|pane| match &pane.children {
-                Children::Listed { list, .. } => {
-                    field == PARENT_ID || list.rows().iter().any(|row| row.key == key)
-                }
-                Children::Loading | Children::Failed(_) => true,
-            });
-        if stale {
-            cmds.extend(self.reread_children());
-        }
+        cmds.extend(self.retry_epic_children());
         cmds
     }
 }

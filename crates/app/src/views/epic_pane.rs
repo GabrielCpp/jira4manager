@@ -6,11 +6,14 @@ use gpui::{
     Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{ChildrenView, EpicParts, ListView, PaneBody, PaneView};
+use j4m_core::snapshot::{
+    ChildRowView, ChildrenView, EpicParts, ListView, PaneBody, PaneView, ProgressView,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::attach_picker::{ADD_ID, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::child_row::{ChildRow, HEADING_ID};
+use crate::views::child_rows::{self, ChildRows};
 use crate::views::description::Reveal;
 use crate::views::detail_pane::{
     MAIN_MIN_WIDTH, PaneFields, PaneFit, browser_button, closing, content_blocks, header_crumb,
@@ -18,9 +21,10 @@ use crate::views::detail_pane::{
 };
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, comment, option_list, progress_bar, send};
+use crate::views::undrawn;
+use crate::views::{PLUS_ICON, comment, list_end, option_list, progress_bar, send};
 use crate::widget::{
-    Btn, Row, button, danger_text, focus_ring, focus_stop, note, region, region_of, ring_color,
+    Btn, Row, button, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
 use crate::{a11y, strings};
 
@@ -36,6 +40,7 @@ pub struct Controls<'a> {
     pub attach: &'a AttachControls,
     pub fit: PaneFit<'a>,
     pub held: Option<&'a str>,
+    pub child_rows: &'a ChildRows,
 }
 
 fn tracked(
@@ -84,7 +89,19 @@ fn children_title(holder: &FocusHandle) -> Row {
         .child(copy::CHILD_ISSUES)
 }
 
-fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreHandle>) -> Div {
+fn children_label(label: &str, cx: &App) -> Stateful<Div> {
+    note("epic-children-label", Role::Label, label)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
+fn children_heading(
+    offers_actions: bool,
+    label: Option<&str>,
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Div {
     let actions = offers_actions.then(|| {
         h_flex()
             .flex_wrap()
@@ -114,9 +131,16 @@ fn children_heading(offers_actions: bool, controls: &Controls, handle: &Rc<CoreH
         .items_center()
         .justify_between()
         .child(
-            controls
-                .reveal
-                .track(HEADING_ID.to_owned(), children_title(controls.main_focus)),
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .items_center()
+                .child(
+                    controls
+                        .reveal
+                        .track(HEADING_ID.to_owned(), children_title(controls.main_focus)),
+                )
+                .children(label.map(|label| children_label(label, cx))),
         )
         .children(actions)
 }
@@ -146,6 +170,70 @@ fn picker(list: &ListView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &Ap
     )
 }
 
+fn bar(view: &ProgressView, track_only: bool, cx: &App) -> Div {
+    let look = Look {
+        selected: false,
+        counted_text: false,
+        track_only,
+        text: cx.theme().muted_foreground,
+        text_width: None,
+    };
+    div()
+        .max_w(px(360.))
+        .child(progress_bar::render("epic-children", view, &look, cx))
+}
+
+fn child_list(
+    rows: &[ChildRowView],
+    controls: &Controls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Stateful<Div> {
+    let mut list = region("epic-children-list", copy::CHILD_ISSUES, Role::List)
+        .relative()
+        .flex()
+        .flex_col()
+        .child(controls.child_rows.list_probe());
+    let ranges = controls
+        .child_rows
+        .plan(&controls.reveal.scroll, rows, controls.held);
+    let height = controls.child_rows.height().unwrap_or_default();
+    let mut next = 0;
+    for range in ranges {
+        if range.start > next {
+            list = list.child(gap(&rows[next..range.start], next, height));
+        }
+        for (at, child) in rows[range.clone()].iter().enumerate() {
+            let measured = (range.start + at == 0).then_some(controls.child_rows);
+            list = list.child(ChildRow::new(
+                child,
+                controls.held,
+                controls.reveal,
+                measured,
+                handle,
+                cx,
+            ));
+        }
+        next = range.end;
+    }
+    list
+}
+
+fn gap(rows: &[ChildRowView], first: usize, height: f32) -> Stateful<Div> {
+    #[allow(clippy::cast_precision_loss)]
+    let block = px(height * rows.len() as f32);
+    let nodes = child_rows::gap_nodes(rows);
+    region(
+        &format!("epic-children-gap-{first}"),
+        copy::CHILD_ISSUES,
+        Role::Group,
+    )
+    .w_full()
+    .h(block)
+    .flex_none()
+    .a11y_synthetic_children(move |tree| undrawn::expose(&nodes, tree))
+}
+
 fn children(
     view: &ChildrenView,
     parts: &EpicParts,
@@ -153,11 +241,22 @@ fn children(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Stateful<Div> {
+    let label = match view {
+        ChildrenView::Loading => Some(copy::PROGRESS_LOADING),
+        ChildrenView::Empty(_) => None,
+        ChildrenView::Listed { label, .. } => Some(label.as_str()),
+    };
     let mut section = region("epic-children", copy::CHILD_ISSUES, Role::Group)
         .flex()
         .flex_col()
         .gap_2()
-        .child(children_heading(parts.child_actions, controls, handle))
+        .child(children_heading(
+            parts.child_actions,
+            label,
+            controls,
+            handle,
+            cx,
+        ))
         .children(
             parts
                 .picker
@@ -166,24 +265,13 @@ fn children(
         );
     match view {
         ChildrenView::Loading => {
-            section = section.child(loading(
-                "epic-children-loading",
-                strings::LOADING_CHILDREN,
-                cx,
-            ));
-        }
-        ChildrenView::Failed(line) => {
-            let text = format!("{}. {line}", copy::CHILDREN_FAILED);
             section = section
-                .child(note("epic-children-error", Role::Alert, &text).text_color(danger_text(cx)))
-                .child(h_flex().child(tracked(
-                    "epic-children-retry",
-                    strings::TRY_AGAIN,
-                    Intent::RetryEpicChildren,
-                    std::convert::identity,
-                    controls,
-                    handle,
-                )));
+                .child(bar(&ProgressView::Loading, true, cx))
+                .child(loading(
+                    "epic-children-loading",
+                    strings::LOADING_CHILDREN,
+                    cx,
+                ));
         }
         ChildrenView::Empty(text) => {
             section = section.child(
@@ -194,41 +282,14 @@ fn children(
         ChildrenView::Listed {
             progress,
             rows,
-            notice,
+            end,
+            ..
         } => {
-            if let Some(progress) = progress {
-                let look = Look {
-                    selected: false,
-                    counted_text: true,
-                    text: cx.theme().muted_foreground,
-                    text_width: None,
-                };
-                section = section.child(div().max_w(px(360.)).child(progress_bar::render(
-                    "epic-children",
-                    progress,
-                    &look,
-                    cx,
-                )));
+            section = section.child(bar(progress, matches!(progress, ProgressView::Failed), cx));
+            section = section.child(child_list(rows, controls, handle, cx));
+            if let Some(end) = end {
+                section = section.child(list_end::render(end, handle, cx));
             }
-            if let Some(notice) = notice {
-                section = section.child(
-                    note("epic-children-notice", Role::Status, notice)
-                        .text_color(cx.theme().muted_foreground),
-                );
-            }
-            let mut list = region("epic-children-list", copy::CHILD_ISSUES, Role::List)
-                .flex()
-                .flex_col();
-            for child in rows {
-                list = list.child(ChildRow::new(
-                    child,
-                    controls.held,
-                    controls.reveal,
-                    handle,
-                    cx,
-                ));
-            }
-            section = section.child(list);
         }
     }
     section

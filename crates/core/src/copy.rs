@@ -44,7 +44,6 @@ pub const LOADING_MORE_ISSUES: &str = "Loading more issues…";
 pub const SHOW_DONE: &str = "Show done issues";
 pub const SHOWING_DONE: &str = "Showing done issues";
 pub const SHOW_DONE_EPICS: &str = "Show done epics";
-pub const SHOWING_DONE_EPICS: &str = "Showing done epics";
 pub const REFRESHING: &str = "Refreshing";
 pub const REFRESH_FAILED: &str = "Refresh failed";
 pub const UPDATED_JUST_NOW: &str = "Updated just now";
@@ -102,23 +101,17 @@ pub const SPRINT_ACTIVE: &str = "Active";
 pub const SPRINT_FUTURE: &str = "Future";
 pub const SECTION_CAPPED: &str = "This section shows the first 1,000 issues.";
 pub const JIRA_SPRINTS_NOTE: &str = "Sprints are created, started and completed in Jira.";
-pub const EPICS_FAILED: &str = "Couldn't load epics";
 pub const NO_EPIC_TYPE: &str = "No epic type available";
 pub const NO_EPIC_TYPE_LINE: &str = "This project has no epic type the signed-in account can use.";
 pub const EPICS_EXPLAIN: &str =
     "An epic groups the Bugs, Stories and Tasks that deliver one larger piece of work.";
-pub const EPICS_CAP_NOTICE: &str = "Showing the first 1,000 epics. Open Jira to see the rest.";
-pub const CHILDREN_CAP_NOTICE: &str =
-    "Showing the first 1,000 children. Open Jira to see the rest.";
 pub const CHILD_ISSUES: &str = "Child issues";
 pub const NO_CHILDREN: &str = "No issues in this epic yet.";
 pub const NO_ISSUES: &str = "No issues";
-pub const COUNT_UNAVAILABLE: &str = "Count unavailable";
 pub const PROGRESS_UNAVAILABLE: &str = "Progress unavailable";
 pub const PROGRESS_LOADING: &str = "Loading progress";
+pub const NO_COUNT: &str = "—";
 pub const SYNC_REFRESHING: &str = "Refreshing…";
-pub const CHILDREN_FAILED: &str = "Couldn't load child issues";
-pub const DONE_EPICS_FAILED: &str = "Couldn't load done epics";
 pub const BACK_TO_EPICS: &str = "Back to epics";
 pub const BACK_TO_ISSUES: &str = "Back to issues";
 pub const BACK_TO_BOARD: &str = "Back to board";
@@ -641,8 +634,18 @@ pub fn epic_count(count: usize, capped: bool) -> String {
 }
 
 #[must_use]
-pub fn progress_text(done: usize, total: usize) -> String {
-    format!("{done} of {total}")
+pub fn progress_text(done: usize, total: usize, cut: bool) -> String {
+    format!("{} of {}", grouped(done), counted(total, cut))
+}
+
+#[must_use]
+pub fn children_done(done: usize, total: usize, cut: bool) -> String {
+    format!("{} children done", progress_text(done, total, cut))
+}
+
+#[must_use]
+pub fn children_label(done: usize, total: usize, cut: bool) -> String {
+    format!("{} done", progress_text(done, total, cut))
 }
 
 #[must_use]
@@ -1891,7 +1894,14 @@ mod tests {
 
     #[test]
     fn the_progress_texts_count_done_out_of_all() {
-        assert_eq!(super::progress_text(1, 3), "1 of 3");
+        assert_eq!(super::progress_text(1, 3, false), "1 of 3");
+        assert_eq!(super::progress_text(412, 1000, true), "412 of 1,000+");
+        assert_eq!(super::progress_text(538, 1300, false), "538 of 1,300");
+        assert_eq!(
+            super::children_done(412, 1000, true),
+            "412 of 1,000+ children done"
+        );
+        assert_eq!(super::children_label(9, 12, false), "9 of 12 done");
         assert_eq!(
             super::progress_label(1, 1, 4),
             "1 done, 1 in progress, 2 to do"

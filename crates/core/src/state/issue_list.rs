@@ -324,7 +324,6 @@ impl RowPatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowDone {
     Off,
-    Pending,
     On,
 }
 
