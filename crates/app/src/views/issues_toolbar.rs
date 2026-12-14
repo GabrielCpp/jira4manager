@@ -1,19 +1,30 @@
 use std::rc::Rc;
 
-use gpui::{App, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div};
+use gpui::{
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, div,
+};
+use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::snapshot::{Indicator, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
-use crate::views::send;
-use crate::views::type_picker::{self, TypeControls};
+use crate::views::tick_picker::PickerControls;
+use crate::views::{assignee_picker, filter, send, type_picker};
 use crate::widget::{Btn, button, region};
+use crate::{a11y, strings};
+
+#[derive(Clone, Copy)]
+pub struct Inputs<'a> {
+    pub text: &'a Entity<InputState>,
+    pub people: &'a Entity<InputState>,
+}
 
 pub fn render(
     toolbar: &ToolbarView,
-    types: TypeControls,
+    pickers: PickerControls,
+    inputs: Inputs,
     count: &CountControls,
     handle: &Rc<CoreHandle>,
     cx: &App,
@@ -43,7 +54,42 @@ pub fn render(
     v_flex()
         .gap_2()
         .child(bar)
-        .child(type_picker::render(toolbar, types, handle, cx))
+        .child(filters(toolbar, pickers, inputs, handle, cx))
+}
+
+fn filters(
+    toolbar: &ToolbarView,
+    pickers: PickerControls,
+    inputs: Inputs,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
+    let _scope = a11y::enter("issues-filters");
+    region("issues-filters", strings::FILTERS, Role::Group)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .gap_3()
+        .child(filter::boxed(filter::text_box(
+            "issues-filter-text",
+            copy::SEARCH_ISSUES,
+            inputs.text,
+            toolbar.text.enabled,
+        )))
+        .child(type_picker::render(&toolbar.types, pickers, handle, cx))
+        .child(assignee_picker::render(
+            &toolbar.assignee,
+            inputs.people,
+            pickers,
+            handle,
+            cx,
+        ))
+        .child(show_done_toggle(
+            "issues-show-done",
+            &toolbar.show_done,
+            handle,
+        ))
 }
 
 pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) -> Btn {

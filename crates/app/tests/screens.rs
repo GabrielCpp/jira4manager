@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 201] = [
+const STATES: [&str; 208] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -65,6 +65,13 @@ const STATES: [&str; 201] = [
     "issues-filtering",
     "issues-no-match",
     "issues-refused",
+    "issues-text-matches",
+    "issues-text-no-match",
+    "issues-assignee-loading",
+    "issues-assignee-picker",
+    "issues-assignee-ticked",
+    "issues-assignee-no-name",
+    "issues-people-refused",
     "issues-count-tip",
     "list-focused",
     "create-required",
@@ -456,8 +463,61 @@ fn issues_flow(rig: &support::Rig, state: &str) -> Option<Held> {
             tick_named(rig, "Bug");
             None
         }
-        _ => None,
+        _ => people_flow(rig, state),
     }
+}
+
+fn type_text(rig: &support::Rig, text: &str) {
+    rig.handle.send(Intent::SetFilterText {
+        text: text.to_owned(),
+    });
+    rig.clock.advance(j4m_core::PAUSE);
+    rig.quiet();
+}
+
+fn first_person(rig: &support::Rig) -> String {
+    let Screen::Main(main) = rig.handle.latest().screen else {
+        panic!("expected the main screen");
+    };
+    match main.issues.unwrap().toolbar.assignee.list {
+        j4m_core::snapshot::PeopleView::Listed { people, .. } => people[1].id.clone(),
+        other => panic!("expected a list of people, got {other:?}"),
+    }
+}
+
+fn people_flow(rig: &support::Rig, state: &str) -> Option<Held> {
+    match state {
+        "issues-text-matches" => type_text(rig, "export"),
+        "issues-text-no-match" => type_text(rig, "zzzzqqqq"),
+        "issues-assignee-loading" => {
+            let held = rig.hold(Call::AssignablePeople);
+            rig.handle.send(Intent::ToggleAssigneeList);
+            rig.quiet();
+            return Some(held);
+        }
+        "issues-assignee-picker" | "issues-people-refused" => {
+            rig.handle.send(Intent::ToggleAssigneeList);
+            rig.quiet();
+        }
+        "issues-assignee-ticked" => {
+            rig.handle.send(Intent::ToggleAssigneeList);
+            rig.quiet();
+            let id = first_person(rig);
+            rig.handle.send(Intent::TickPerson { id });
+            rig.clock.advance(j4m_core::PAUSE);
+            rig.quiet();
+        }
+        "issues-assignee-no-name" => {
+            rig.handle.send(Intent::ToggleAssigneeList);
+            rig.quiet();
+            rig.handle.send(Intent::FindPerson {
+                text: "zzzzqqqq".to_owned(),
+            });
+            rig.quiet();
+        }
+        _ => {}
+    }
+    None
 }
 
 fn is_issues_flow(state: &str) -> bool {
@@ -470,6 +530,13 @@ fn is_issues_flow(state: &str) -> bool {
             | "issues-filtering"
             | "issues-no-match"
             | "issues-refused"
+            | "issues-text-matches"
+            | "issues-text-no-match"
+            | "issues-assignee-loading"
+            | "issues-assignee-picker"
+            | "issues-assignee-ticked"
+            | "issues-assignee-no-name"
+            | "issues-people-refused"
             | "issues-count-tip"
     )
 }
@@ -2018,6 +2085,11 @@ fn capture_with(assets: Arc<dyn AssetSource>, state: &str, theme: (&str, ThemeMo
     capture_then(assets, state, theme, |_, _| ()).0
 }
 
+fn people_world(fake: &FakeJira, people: &str) {
+    scenario::apply(fake, "large-project=CASE:2300:4400").unwrap();
+    scenario::apply(fake, people).unwrap();
+}
+
 fn world_for(fake: &FakeJira, state: &str) {
     match state {
         "issues-empty" => scenario::with_project_without_open_issues(fake),
@@ -2029,6 +2101,14 @@ fn world_for(fake: &FakeJira, state: &str) {
         }
         "issues-no-match" => scenario::apply(fake, "empty-type=CASE:Story").unwrap(),
         "issues-refused" => scenario::apply(fake, "phantom-type=CASE:Spike").unwrap(),
+        "issues-assignee-picker"
+        | "issues-assignee-loading"
+        | "issues-assignee-ticked"
+        | "issues-assignee-no-name" => people_world(fake, "assignable-people=CASE:30:40"),
+        "issues-people-refused" => {
+            people_world(fake, "assignable-people=CASE:120:40");
+            scenario::apply(fake, "people-page-fail=CASE:2").unwrap();
+        }
         goto if goto.starts_with("goto-") => goto_world(fake, goto),
         "properties-revealed" => bug_with_root_cause(fake),
         epics if shows_epics(epics) => epic_world(fake, epics),

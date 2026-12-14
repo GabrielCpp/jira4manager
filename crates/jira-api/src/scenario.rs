@@ -5,8 +5,8 @@ use crate::local_jira::{
 };
 use crate::time::civil_from_days;
 use crate::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, Offer, Profile, ProjectDef,
-    RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer, Profile,
+    ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
 };
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -25,7 +25,8 @@ large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
 where <group> is open or done, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
-empty-type=<project>:<type>";
+empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
+phantom-person=<project>:<name>, people-page-fail=<project>:<page>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -184,6 +185,133 @@ pub fn large_picks(fake: &FakeJira, key: &str) {
             };
         }
     });
+}
+
+pub const LARGE_BUG_NUMBER: u32 = 812;
+pub const LARGE_FOLLOW_UP_NUMBER: u32 = 2_610;
+pub const CAROL_ACCOUNT: &str = "carol-diaz";
+pub const CAROL_NAME: &str = "Carol Diaz";
+pub const CAROL_OPEN: &str = "Reconcile the claims ledger";
+pub const CAROL_DONE: &str = "Close the 2025 claims ledger";
+const LARGE_SUMMARY: &str = "Large issue";
+
+pub fn assignable_people(
+    fake: &FakeJira,
+    key: &str,
+    others: usize,
+    page: usize,
+) -> Result<(), String> {
+    fake.with_world(|world| {
+        let bug = world
+            .issues
+            .iter()
+            .find(|issue| issue.project == key && issue.summary == LARGE_MATCH)
+            .map(|issue| issue.key.clone())
+            .ok_or_else(|| format!("scenario assignable-people: give large-project={key} first"))?;
+        if others == 0 || page == 0 {
+            return Err("scenario assignable-people needs an others and a page above 0".to_owned());
+        }
+        if !world.people.contains_key(MANAGER_ID) {
+            world.add_person(MANAGER_ID, MANAGER_NAME);
+        }
+        let mut accounts = vec![MANAGER_ID.to_owned()];
+        for member in 1..others {
+            let account = format!("member-{member:03}");
+            world.add_person(&account, &format!("Member {member:03}"));
+            accounts.push(account);
+        }
+        world.add_person(CAROL_ACCOUNT, CAROL_NAME);
+        accounts.push(CAROL_ACCOUNT.to_owned());
+        world.list_assignable(key, accounts, page);
+
+        for issue in world.issues.iter_mut().filter(|issue| issue.project == key) {
+            issue.assignee = None;
+            if issue.summary != LARGE_MATCH && !issue.summary.starts_with(LARGE_SUMMARY) {
+                issue.summary = format!("{LARGE_SUMMARY} {}", issue.id);
+            }
+        }
+        if let Some(issue) = world.issue_mut(&bug) {
+            issue.assignee = Some(MANAGER_ID.to_owned());
+        }
+        let bug_number = format!("{key}-{LARGE_BUG_NUMBER}");
+        world.renumber(&bug, &bug_number);
+
+        let now = world.now();
+        let kind = if world
+            .issues
+            .iter()
+            .any(|issue| issue.project == key && issue.issue_type == "Story")
+        {
+            "Story"
+        } else {
+            "Task"
+        };
+        let follow_up = world.put_issue(
+            key,
+            kind,
+            &format!("Follow-up to {bug_number}: raise the export row limit"),
+            "To Do",
+            "Highest",
+            now - 30,
+        );
+        world.renumber(&follow_up, &format!("{key}-{LARGE_FOLLOW_UP_NUMBER}"));
+
+        let oldest_open = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == key && issue.status != "Done")
+            .map(|issue| issue.updated)
+            .min()
+            .unwrap_or(now);
+        for (summary, status, priority, updated) in [
+            (CAROL_OPEN, "To Do", "Lowest", oldest_open - 60),
+            (CAROL_DONE, "Done", "Medium", now - 45),
+        ] {
+            let carol = world.put_issue(key, "Task", summary, status, priority, updated);
+            if let Some(issue) = world.issue_mut(&carol) {
+                issue.assignee = Some(CAROL_ACCOUNT.to_owned());
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn phantom_person(fake: &FakeJira, key: &str, name: &str) {
+    fake.with_world(|world| world.add_phantom_person(key, name));
+}
+
+pub fn people_page_fails(fake: &FakeJira, key: &str, page: u32) {
+    fake.with_world(|world| world.add_people_fault(key, page));
+}
+
+fn people_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let mut parts = text.split(':');
+    let key = parts.next().filter(|key| !key.is_empty());
+    let key = key.ok_or_else(|| format!("{name} needs <project>:<value>"))?;
+    let key = project(fake, name, Some(key))?;
+    let mut next = || {
+        parts
+            .next()
+            .ok_or_else(|| format!("{name} needs more after {key}"))
+    };
+    match name {
+        "assignable-people" => {
+            let others = number(name, Some(next()?))?;
+            let page = number(name, Some(next()?))?;
+            assignable_people(fake, key, others, page)
+        }
+        "phantom-person" => {
+            phantom_person(fake, key, next()?);
+            Ok(())
+        }
+        _ => {
+            let page = number(name, Some(next()?))?;
+            let page = u32::try_from(page).map_err(|_| format!("{name}: bad page {page}"))?;
+            people_page_fails(fake, key, page);
+            Ok(())
+        }
+    }
 }
 
 const WHOLE_OPEN: usize = 300;
@@ -2609,6 +2737,9 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {
             type_setting(fake, name, arg)?;
+        }
+        "assignable-people" | "phantom-person" | "people-page-fail" => {
+            people_setting(fake, name, arg)?;
         }
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {

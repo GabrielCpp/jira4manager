@@ -53,6 +53,7 @@ pub const COLLAPSED: &str = "collapsed";
 pub const FILTERS: &str = "Filters";
 pub const ISSUE_TYPES: &str = "Type";
 pub const REMOVE_TYPE_FILTER: &str = "Remove Type filter";
+pub const REMOVE_ASSIGNEE_FILTER: &str = "Remove Assignee filter";
 pub const FILTERS_UNAVAILABLE: &str = "Filters, unavailable while the board loads";
 pub const FILTER_KEY_HINT: &str = "/";
 pub const LABEL_MODE: &str = "Label match";

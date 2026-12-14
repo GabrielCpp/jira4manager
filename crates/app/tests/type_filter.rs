@@ -24,7 +24,9 @@ fn options(ui: &mut Ui<'_>) -> Vec<(String, bool)> {
 }
 
 #[gpui::test]
-fn the_bar_offers_the_type_button_and_the_switch_and_nothing_else(cx: &mut TestAppContext) {
+fn the_bar_offers_the_text_box_both_pickers_and_the_switch_and_nothing_else(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::signed_in(cx);
 
     let mut ids: Vec<String> = ui
@@ -34,12 +36,21 @@ fn the_bar_offers_the_type_button_and_the_switch_and_nothing_else(cx: &mut TestA
         .collect();
     ids.sort();
 
-    assert_eq!(ids, ["issues-filters", "issues-show-done", "issues-type"]);
+    assert_eq!(
+        ids,
+        [
+            "issues-assignee",
+            "issues-filter-text",
+            "issues-filters",
+            "issues-show-done",
+            "issues-type"
+        ]
+    );
     assert_eq!(ui.label("issues-type"), copy::TYPE_BUTTON);
     assert_eq!(ui.node("issues-type").role, Role::Button);
     assert_eq!(ui.node("issues-type").expanded, Some(false));
     assert_eq!(ui.label("issues-show-done"), "Show done issues");
-    for gone in ["issues-filter-text", "issues-pill-epic", "issues-type-all"] {
+    for gone in ["issues-pill-epic", "issues-type-all"] {
         none(ui.find(gone));
     }
 }
@@ -189,12 +200,12 @@ fn the_button_is_disabled_under_the_skeleton_and_slash_does_nothing(cx: &mut Tes
 }
 
 #[gpui::test]
-fn slash_focuses_the_type_button(cx: &mut TestAppContext) {
+fn slash_focuses_the_text_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
 
     ui.press("/");
 
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
 }
 
 #[gpui::test]
@@ -282,12 +293,12 @@ fn the_tooltip_closes_when_focus_leaves_the_count(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn slash_from_the_count_closes_the_tooltip_and_focuses_the_type_button(cx: &mut TestAppContext) {
+fn slash_from_the_count_closes_the_tooltip_and_focuses_the_text_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.tab_to("issues-count");
     assert!(ui.has("issues-count-jql"));
     ui.press("/");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
     assert!(!ui.has("issues-count-jql"));
 }
 

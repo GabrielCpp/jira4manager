@@ -315,7 +315,12 @@ mod tests {
     use crate::test_rows::{to_do_rows as rows, token_of};
 
     fn query() -> ListQuery {
-        ListQuery::of(ListKind::Open, "ACME", &["1".to_owned()], &[], "")
+        ListQuery::of(
+            ListKind::Open,
+            "ACME",
+            &["1".to_owned()],
+            &crate::state::issue_filter::IssueFilter::default(),
+        )
     }
 
     fn page(from: usize, to: usize, next: Option<&str>) -> PageAnswer {

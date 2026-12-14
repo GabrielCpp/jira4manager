@@ -428,6 +428,7 @@ impl JiraApi for HttpJira {
         &self,
         scope: AssignableIn<'_>,
         query: Option<&str>,
+        start_at: u32,
     ) -> Result<Vec<Person>, JiraError> {
         let (name, key) = match scope {
             AssignableIn::Project(key) => ("project", key),
@@ -439,6 +440,9 @@ impl JiraApi for HttpJira {
         ];
         if let Some(text) = query {
             params.push(("query", text.to_owned()));
+        }
+        if start_at > 0 {
+            params.push(("startAt", start_at.to_string()));
         }
         self.read_once("/rest/api/3/user/assignable/search", &params)
             .await

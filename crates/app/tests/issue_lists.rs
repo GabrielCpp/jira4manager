@@ -86,7 +86,7 @@ fn an_open_list_with_a_done_list_draws_each_end_after_its_own_groups(cx: &mut Te
 }
 
 #[gpui::test]
-fn no_match_names_itself_and_clear_filters_restores_the_list_and_focuses_the_type_button(
+fn no_match_names_itself_and_clear_filters_restores_the_list_and_focuses_the_text_box(
     cx: &mut TestAppContext,
 ) {
     let fake = FakeJira::mockup_world();
@@ -102,13 +102,13 @@ fn no_match_names_itself_and_clear_filters_restores_the_list_and_focuses_the_typ
     none(ui.rows());
     none(ui.find("issues-no-match-search"));
     assert!(ui.has("issues-lists"));
-    ui.click("issues-no-match-clear");
+    ui.click("issues-clear-filters");
     ui.advance(j4m_core::PAUSE);
     ui.settle();
 
     assert_eq!(ui.rows(), all);
     assert_eq!(ui.label("issues-type"), copy::TYPE_BUTTON);
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
 }
 
 #[gpui::test]

@@ -6,8 +6,8 @@ use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListOffset, ListState, ParentElement as _, Render, Role, Styled as _,
-    Subscription, WeakEntity, Window, canvas, deferred, div, px,
+    IntoElement, ListOffset, ListState, ParentElement as _, Render, Role, ScrollHandle,
+    Styled as _, Subscription, WeakEntity, Window, canvas, deferred, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
@@ -16,12 +16,13 @@ use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
     CreateView, EditorView, FilterBarView, IssuesState, IssuesView, Lead, ListEndView, ListView,
     MainView, MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent,
-    PaneBody, PaneView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab,
-    TitleControl, ViewKind,
+    PaneBody, PaneView, PeopleView, PickerView, Pill, PillList, PillView, ProjectsView, Screen,
+    Tab, TitleControl, ViewKind,
 };
-use j4m_core::{CoreEvent, CoreHandle, Intent, Snapshot, copy};
+use j4m_core::{CoreEvent, CoreHandle, Intent, LineSource, Snapshot, copy};
 
 use crate::opener::Opener;
+use crate::views::assignee_picker;
 use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
 use crate::views::backlog;
 use crate::views::backlog_menu;
@@ -41,6 +42,7 @@ use crate::views::epics_screen::{self, EpicsScreen};
 use crate::views::header::Menu;
 use crate::views::highlight_scroll::HighlightScroll;
 use crate::views::inline_input::InlineInput;
+use crate::views::issues_toolbar::Inputs;
 use crate::views::layout::{Band, Layout};
 use crate::views::option_list::{self, ListActions};
 use crate::views::palette;
@@ -49,7 +51,7 @@ use crate::views::property_edit::{self, PropertyControls};
 use crate::views::refused_filter;
 use crate::views::session::Form;
 use crate::views::sidebar::Sidebar;
-use crate::views::type_picker::{self, TypeControls};
+use crate::views::tick_picker::PickerControls as TickControls;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::windowed;
 use crate::views::{
@@ -75,6 +77,9 @@ pub struct Shell {
     filter_revision: Option<(Bar, u64)>,
     pill_search: Entity<InputState>,
     pill_search_revision: Option<(Bar, u64)>,
+    people_search: Entity<InputState>,
+    people_search_revision: Option<u64>,
+    tick_scroll: ScrollHandle,
     palette: PaletteState,
     status_asked: u64,
     create_summary: Entity<InputState>,
@@ -129,13 +134,8 @@ impl Shell {
         }
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(copy::FILTER_PLACEHOLDER));
         subscriptions.push(Self::subscribe_filter(&filter, &handle, window, cx));
-        let pill_search = cx.new(|cx| InputState::new(window, cx));
-        subscriptions.push(Self::subscribe_pill_search(
-            &pill_search,
-            &handle,
-            window,
-            cx,
-        ));
+        let (pill_search, people_search) =
+            Self::search_inputs(&handle, &mut subscriptions, window, cx);
         let palette = PaletteState::new(&handle, &mut subscriptions, window, cx);
         let create_summary = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SUMMARY));
         let create_description = cx.new(|cx| {
@@ -180,6 +180,9 @@ impl Shell {
             filter_revision: None,
             pill_search,
             pill_search_revision: None,
+            people_search,
+            people_search_revision: None,
+            tick_scroll: ScrollHandle::new(),
             palette,
             status_asked: 0,
             create_summary,
@@ -249,6 +252,30 @@ impl Shell {
                 handle.send(form.intent(cx));
             }
         })
+    }
+
+    fn search_inputs(
+        handle: &Rc<CoreHandle>,
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>) {
+        let pill_search = cx.new(|cx| InputState::new(window, cx));
+        subscriptions.push(Self::subscribe_pill_search(
+            &pill_search,
+            handle,
+            window,
+            cx,
+        ));
+        let people_search = cx.new(|cx| InputState::new(window, cx));
+        subscriptions.push(Self::subscribe_text(
+            &people_search,
+            handle,
+            window,
+            cx,
+            |text| Intent::FindPerson { text },
+        ));
+        (pill_search, people_search)
     }
 
     fn subscribe_filter(
@@ -455,11 +482,8 @@ impl Shell {
 
     fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.count_tip.dismiss();
-        let on_issues = main_of(&self.snapshot).is_some_and(|main| main.issues.is_some());
-        if !on_issues || !a11y::focus(type_picker::BUTTON_ID, window, cx) {
-            let filter = self.filter.read(cx).focus_handle(cx);
-            window.focus(&filter, cx);
-        }
+        let filter = self.filter.read(cx).focus_handle(cx);
+        window.focus(&filter, cx);
         cx.notify();
     }
 
@@ -468,7 +492,7 @@ impl Shell {
             return false;
         }
         match main_of(&self.snapshot).and_then(|main| main.issues.as_ref()) {
-            Some(issues) => issues.toolbar.types.enabled,
+            Some(issues) => issues.toolbar.text.enabled,
             None => self.filters().is_some_and(|filters| filters.enabled),
         }
     }
@@ -615,15 +639,26 @@ impl Shell {
         &self.pill_search
     }
 
-    fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((source, revision, text, enabled)) = self.filter_bar().map(|(source, filters)| {
-            (
-                source,
+    #[must_use]
+    pub fn people_search(&self) -> &Entity<InputState> {
+        &self.people_search
+    }
+
+    fn text_box(&self) -> Option<(Bar, u64, String, bool)> {
+        if let Some((bar, filters)) = self.filter_bar() {
+            return Some((
+                bar,
                 filters.text_revision,
                 filters.text.clone(),
                 filters.enabled,
-            )
-        }) else {
+            ));
+        }
+        let text = &main_of(&self.snapshot)?.issues.as_ref()?.toolbar.text;
+        Some((Bar::Issues, text.revision, text.text.clone(), text.enabled))
+    }
+
+    fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((source, revision, text, enabled)) = self.text_box() else {
             if self.filter.read(cx).focus_handle(cx).is_focused(window) {
                 window.focus(&self.list_focus, cx);
             }
@@ -631,6 +666,15 @@ impl Shell {
         };
         if self.filter_revision.is_some_and(|(held, _)| held != source) {
             self.count_tip.dismiss();
+        }
+        if self.filter_revision.is_none_or(|(held, _)| held != source) {
+            let placeholder = match source {
+                Bar::Board => copy::FILTER_PLACEHOLDER,
+                Bar::Issues => copy::SEARCH_PLACEHOLDER,
+            };
+            self.filter.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx);
+            });
         }
         if self.filter_revision != Some((source, revision)) {
             self.filter_revision = Some((source, revision));
@@ -921,19 +965,32 @@ impl Shell {
     }
 
     fn sync_pill_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((revision, text)) = self
+        let wanted = self
             .open_list()
-            .map(|(_, list)| (list.search.revision, list.search.text.clone()))
-        else {
-            self.pill_search_revision = None;
-            return;
-        };
-        let revision = (self.bar(), revision);
-        if self.pill_search_revision != Some(revision) {
-            self.pill_search_revision = Some(revision);
-            self.pill_search
-                .update(cx, |state, cx| state.set_value(text, window, cx));
-        }
+            .map(|(_, list)| ((self.bar(), list.search.revision), list.search.text.clone()));
+        follow_search(
+            &self.pill_search,
+            &mut self.pill_search_revision,
+            wanted,
+            window,
+            cx,
+        );
+    }
+
+    fn sync_people_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = main_of(&self.snapshot)
+            .and_then(|main| main.issues.as_ref())
+            .and_then(|issues| match &issues.toolbar.assignee.list {
+                PeopleView::Listed { search, .. } => Some((search.revision, search.text.clone())),
+                _ => None,
+            });
+        follow_search(
+            &self.people_search,
+            &mut self.people_search_revision,
+            wanted,
+            window,
+            cx,
+        );
     }
 
     fn follow_list_highlights(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -1179,14 +1236,16 @@ impl Shell {
 
     fn list_open(&self) -> bool {
         self.open_list().is_some()
-            || self.type_list_open()
+            || self.tick_list_open()
             || self.picker().is_some_and(|picker| picker.open)
     }
 
-    fn type_list_open(&self) -> bool {
+    fn tick_list_open(&self) -> bool {
         main_of(&self.snapshot)
             .and_then(|main| main.issues.as_ref())
-            .is_some_and(|issues| issues.toolbar.types.open)
+            .is_some_and(|issues| {
+                issues.toolbar.types.open || issues.toolbar.assignee.list != PeopleView::Closed
+            })
     }
 
     fn follow_held(&mut self, focused: Option<String>, window: &Window) -> bool {
@@ -1446,9 +1505,18 @@ impl Shell {
         if let Some(held) = held.as_deref() {
             let issues = main_of(&self.snapshot).and_then(|main| main.issues.as_ref());
             let shown = issues.is_some_and(|issues| issues.refused.is_some());
-            if let Some(target) = refused_filter::returns_to(held, shown) {
+            let source = main_of(&before)
+                .and_then(|main| main.issues.as_ref())
+                .and_then(|issues| issues.refused.as_ref())
+                .map(|line| line.source);
+            if let Some(target) = refused_filter::returns_to(held, shown, source) {
                 self.refused_focus.owe(target.to_owned(), window, cx);
             }
+        }
+        if people_read_failed(main_of(&before), main_of(&self.snapshot))
+            && held.as_deref().is_none_or(in_assignee_group)
+        {
+            self.pending_focus.set(Some(FocusTarget::AssigneeButton));
         }
         self.epics
             .apply(main_of(&before), main_of(&self.snapshot), held.clone());
@@ -1486,6 +1554,7 @@ impl Shell {
         self.sync_form(window, cx);
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
+        self.sync_people_search(window, cx);
         self.sync_palette(palette_before, window, cx);
         self.sync_create(main_of(&before), window, cx);
         self.sync_title(window, cx);
@@ -1683,7 +1752,7 @@ impl Shell {
     fn blocks_palette(&self) -> bool {
         self.create().is_some()
             || self.open_list().is_some()
-            || self.type_list_open()
+            || self.tick_list_open()
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
             || self.pane_list().is_some()
@@ -1721,9 +1790,14 @@ impl Shell {
                         row_fit: layout.row_fit(),
                         rows: &self.rows,
                         list_focus: &self.list_focus,
-                        types: TypeControls {
+                        pickers: TickControls {
                             pending: &self.pending_focus,
                             press: &self.label_press,
+                            scroll: &self.tick_scroll,
+                        },
+                        inputs: Inputs {
+                            text: &self.filter,
+                            people: &self.people_search,
                         },
                         list_focused: self.list_focus.is_focused(window),
                         count: self.count_controls(window),
@@ -2848,4 +2922,39 @@ impl Render for Shell {
 
 fn pane_would_cover(window: &Window) -> bool {
     Layout::of(window.viewport_size().width, true).covering()
+}
+
+fn follow_search<R: PartialEq + Copy>(
+    state: &Entity<InputState>,
+    held: &mut Option<R>,
+    wanted: Option<(R, String)>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let Some((revision, text)) = wanted else {
+        *held = None;
+        return;
+    };
+    if *held != Some(revision) {
+        *held = Some(revision);
+        state.update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+}
+
+fn people_read_failed(before: Option<&MainView>, now: Option<&MainView>) -> bool {
+    fn issues(main: Option<&MainView>) -> Option<&IssuesView> {
+        main.and_then(|main| main.issues.as_ref())
+    }
+    issues(before).is_some_and(|issues| issues.toolbar.assignee.list == PeopleView::Loading)
+        && issues(now).is_some_and(|issues| {
+            issues.toolbar.assignee.list == PeopleView::Closed
+                && issues
+                    .refused
+                    .as_ref()
+                    .is_some_and(|line| line.source == LineSource::People)
+        })
+}
+
+fn in_assignee_group(held: &str) -> bool {
+    held == refused_filter::RETRY_ID || held.starts_with(assignee_picker::BUTTON_ID)
 }

@@ -19,8 +19,9 @@ impl AppModel {
         let mut cmds = self.clear_detail();
         cmds.extend(self.leave_project());
         for memory in self.memories.values_mut() {
-            memory.lists.refused.clear();
+            memory.lists.refused.forget();
         }
+        self.forget_people();
         self.leave_epics();
         self.leave_board();
         self.current = Some(key.to_string());
@@ -125,7 +126,11 @@ impl AppModel {
             return Vec::new();
         }
         match self.issues.as_ref().map(|load| &load.state) {
-            Some(IssuesState::Listing(listing)) if !listing.reading => self.reread_issues(),
+            Some(IssuesState::Listing(listing)) if !listing.reading => {
+                let mut cmds = self.refresh_people();
+                cmds.extend(self.reread_issues());
+                cmds
+            }
             Some(IssuesState::Failed(_)) => self.retry_issues(),
             Some(IssuesState::Listing(_) | IssuesState::Skeleton) | None => Vec::new(),
         }
@@ -257,6 +262,10 @@ impl AppModel {
         if let Some(scope) = self.filter_scope() {
             self.filters_mut(scope).text = text.replace(['\r', '\n'], " ");
             self.retain_highlight();
+            return Vec::new();
+        }
+        if self.view == ViewKind::Issues {
+            return self.set_issues_text(text);
         }
         Vec::new()
     }
@@ -268,7 +277,7 @@ impl AppModel {
                 self.retain_highlight();
                 Vec::new()
             }
-            None if self.view == ViewKind::Issues => self.clear_types(),
+            None if self.view == ViewKind::Issues => self.clear_issue_filters(),
             None => Vec::new(),
         }
     }
@@ -413,7 +422,9 @@ impl AppModel {
                     count: None,
                     count_quiet: false,
                     indicator: Indicator::RefreshFailed,
+                    text: self.text_box(false),
                     types: Self::idle_type_picker(),
+                    assignee: Self::idle_assignee_picker(),
                     jql: None,
                 },
                 Shown::Failed(text.clone()),
@@ -427,7 +438,9 @@ impl AppModel {
                     count: None,
                     count_quiet: false,
                     indicator: Indicator::Refreshing,
+                    text: self.text_box(false),
                     types: Self::idle_type_picker(),
+                    assignee: Self::idle_assignee_picker(),
                     jql: None,
                 },
                 Shown::Loading,
@@ -443,7 +456,7 @@ impl AppModel {
             toolbar,
             state,
             dimmed: listed.is_some_and(|memory| memory.lists.dimmed()),
-            refused: listed.and_then(|memory| refused_view(&memory.lists)),
+            refused: listed.and_then(|memory| refused_view(&memory.lists, self.people_loading())),
         }
     }
 
@@ -470,7 +483,7 @@ impl AppModel {
         });
         let (count, count_quiet) = view_count(lists);
         let offered = memory.types.as_deref().unwrap_or_default();
-        let names = type_names(offered, lists.answered());
+        let names = type_names(offered, &lists.answered().types);
         let project = self
             .issues
             .as_ref()
@@ -486,8 +499,10 @@ impl AppModel {
             count: Some(count),
             count_quiet,
             indicator,
+            text: self.text_box(true),
             types: self.type_picker(memory, true),
-            jql: Some(jql::issues_echo(project, &names, on)),
+            assignee: self.assignee_picker(true),
+            jql: Some(jql::issues_echo(project, &names, on, lists.answered())),
         };
         let banner = listing.banner.as_deref().map(copy::refresh_banner);
         if displayed == 0 && lists.empty_and_whole() && !lists.restarting() {
@@ -571,6 +586,7 @@ impl AppModel {
                         .is_some_and(|list| list.rows.listed_unranked(key))
                 })
             },
+            lists.answered().key(),
         )
     }
 

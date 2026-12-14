@@ -2572,14 +2572,6 @@ fn the_read_names_and_schema_of_a_new_field_come_with_the_expand() {
     assert_eq!(read["schema"]["customfield_10014"]["type"], json!("string"));
 }
 
-fn ids_of(page: &Value) -> Vec<String> {
-    page.as_array()
-        .unwrap()
-        .iter()
-        .map(|person| person["accountId"].as_str().unwrap().to_owned())
-        .collect()
-}
-
 #[test]
 fn the_people_and_reference_fields_sit_where_the_book_puts_them() {
     let world = World::mockup();
@@ -2760,13 +2752,16 @@ fn the_label_read_lists_a_label_once_a_create_carries_it_and_pages_by_start_and_
 fn the_people_reads_narrow_by_text_and_the_site_read_needs_text() {
     let world = World::mockup();
     let everyone = body(world.assignable_people("CASE", None));
-    assert_eq!(ids_of(&everyone), [jira_api::world::MANAGER_ID]);
     assert_eq!(
-        ids_of(&body(world.assignable_people("CASE", Some("ruiz")))),
+        support::account_ids(&everyone),
         [jira_api::world::MANAGER_ID]
     );
     assert_eq!(
-        ids_of(&body(
+        support::account_ids(&body(world.assignable_people("CASE", Some("ruiz")))),
+        [jira_api::world::MANAGER_ID]
+    );
+    assert_eq!(
+        support::account_ids(&body(
             world.assignable_people("CASE", Some("zzz-nobody-has-this-name"))
         )),
         Vec::<String>::new()
@@ -2782,7 +2777,7 @@ fn the_people_reads_narrow_by_text_and_the_site_read_needs_text() {
         ["One of the following query parameters must be provided: query, accountId, property."]
     );
     assert_eq!(
-        ids_of(&body(world.find_people(Some("ana")))),
+        support::account_ids(&body(world.find_people(Some("ana")))),
         [jira_api::world::MANAGER_ID]
     );
 }
@@ -2893,23 +2888,37 @@ fn an_issues_sprint_field_carries_what_jira_gives_it_and_the_board_list_keeps_it
 
 #[test]
 fn assignable_people_resolve_the_project_from_an_issue_and_refuse_one_nobody_holds() {
-    let world = World::mockup();
-    let everyone = ids_of(&body(world.assignable_people("CASE", None)));
+    let mut world = World::mockup();
+    let everyone = support::account_ids(&body(world.assignable_people("CASE", None)));
 
-    let by_issue = ids_of(&body(world.assignable_for(None, Some("CASE-1"), None)));
-    let both = ids_of(&body(world.assignable_for(
+    let by_issue = support::account_ids(&body(world.assignable_for(
+        None,
+        Some("CASE-1"),
+        None,
+        None,
+        None,
+    )));
+    let both = support::account_ids(&body(world.assignable_for(
         Some("OPS"),
         Some("CASE-1"),
         None,
+        None,
+        None,
     )));
-    let spaced = ids_of(&body(world.assignable_for(Some(" CASE "), None, None)));
+    let spaced = support::account_ids(&body(world.assignable_for(
+        Some(" CASE "),
+        None,
+        None,
+        None,
+        None,
+    )));
 
     assert_eq!(by_issue, everyone);
     assert_eq!(both, everyone);
     assert_eq!(spaced, everyone);
     for refusal in [
-        world.assignable_for(None, Some("NOPE-1"), None),
-        world.assignable_for(Some("CASE"), Some("NOPE-1"), None),
+        world.assignable_for(None, Some("NOPE-1"), None, None, None),
+        world.assignable_for(Some("CASE"), Some("NOPE-1"), None, None, None),
     ] {
         let refusal = refusal.unwrap_err();
         assert_eq!(refusal.status, 404);
@@ -2920,7 +2929,9 @@ fn assignable_people_resolve_the_project_from_an_issue_and_refuse_one_nobody_hol
                 .contains("Issue does not exist or you do not have permission to see it.")
         );
     }
-    let neither = world.assignable_for(None, None, None).unwrap_err();
+    let neither = world
+        .assignable_for(None, None, None, None, None)
+        .unwrap_err();
     assert_eq!(neither.status, 404);
 }
 

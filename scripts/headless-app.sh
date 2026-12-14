@@ -862,10 +862,10 @@ click_id project-LARGE2
 sleep 4
 tick_type LARGE2 Story
 sleep 4
-shows issues-no-match-clear
+shows issues-clear-filters
 shot 20g-open-no-match
-click_id issues-no-match-clear
-shows --gone issues-no-match-clear
+click_id issues-clear-filters
+shows --gone issues-clear-filters
 
 click_id project-LARGE4
 sleep 4

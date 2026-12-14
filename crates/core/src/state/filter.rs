@@ -1,5 +1,7 @@
 use jira_api::{IssueRow, IssueType, ParentType};
 
+use super::issue_filter::IssueFilter;
+use super::search_text::SearchText;
 use super::value_filters::{Pill, ValueFilters};
 use crate::copy;
 use crate::snapshot::TypeChip;
@@ -127,6 +129,15 @@ impl Filters {
             || !self.type_ids.is_empty()
             || !self.text.trim().is_empty()
             || self.values.active()
+    }
+
+    #[must_use]
+    pub fn sent(&self) -> IssueFilter {
+        IssueFilter {
+            types: self.type_ids.clone(),
+            text: SearchText::read(&self.text),
+            people: self.values.picks(),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -352,6 +363,30 @@ mod tests {
         let rows = vec![row_with("CASE-1", "Été", "To Do")];
 
         assert_eq!(shown(&with_text("ÉTÉ"), &rows), ["CASE-1"]);
+    }
+
+    #[test]
+    fn what_is_sent_holds_the_types_the_text_clause_and_the_people() {
+        let mut filters = Filters {
+            type_ids: vec!["2".to_owned()],
+            text: " export ".to_owned(),
+            ..Filters::default()
+        };
+        filters.values.toggle(Pill::Assignee, ValueKey::None);
+
+        let sent = filters.sent();
+
+        assert_eq!(sent.types, ["2"]);
+        assert_eq!(sent.text, SearchText::read("export "));
+        assert!(!sent.people.is_empty());
+        assert!(
+            Filters {
+                text: "\"".to_owned(),
+                ..Filters::default()
+            }
+            .sent()
+            .is_empty()
+        );
     }
 
     #[test]

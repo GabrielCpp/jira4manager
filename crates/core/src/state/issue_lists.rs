@@ -4,9 +4,10 @@ use jira_api::{IssueRow, JiraError, Status};
 
 use crate::jql::ListQuery;
 use crate::state::groups::{Category, ListKind};
+use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{IssueList, PriorityOrder, RowPatch};
 use crate::state::paged_list::{Ask, Departure, PageAnswer, PagedList, Phase};
-use crate::state::refused_filter::RefusedLine;
+use crate::state::refused_filter::{LineSource, RefusedLine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterState {
@@ -49,11 +50,17 @@ impl KeptList {
         self.shown.rows.rows().iter().any(|row| row.key == key)
     }
 
-    fn take_local(&mut self, row: &IssueRow, stamp: Option<i64>, order: &PriorityOrder) -> Taken {
+    fn take_local(
+        &mut self,
+        row: &IssueRow,
+        stamp: Option<i64>,
+        order: &PriorityOrder,
+        judge_text: bool,
+    ) -> Taken {
         let mut shown = false;
         let shown_generation = self.shown.generation;
         for list in self.lists_mut() {
-            if list.query.admits(row)
+            if list.query.admits(row, judge_text)
                 && list.take_local(row.clone(), stamp, order)
                 && list.generation == shown_generation
             {
@@ -63,7 +70,7 @@ impl KeptList {
         let current = self.restart.as_ref().unwrap_or(&self.shown);
         if shown {
             Taken::Shown
-        } else if current.query.admits(row) {
+        } else if current.query.admits(row, judge_text) {
             Taken::Waiting
         } else {
             Taken::Excluded
@@ -148,8 +155,8 @@ pub struct IssueLists {
     held: [Option<KeptList>; 2],
     done_visible: bool,
     state: FilterState,
-    answered: Vec<String>,
-    pending_ticks: Vec<String>,
+    answered: IssueFilter,
+    pending_ticks: IssueFilter,
     priorities: Vec<String>,
     parked: HashMap<String, Parked>,
     pub refused: RefusedLine,
@@ -179,7 +186,7 @@ impl IssueLists {
     }
 
     #[must_use]
-    pub fn answered(&self) -> &[String] {
+    pub fn answered(&self) -> &IssueFilter {
         &self.answered
     }
 
@@ -286,6 +293,11 @@ impl IssueLists {
         });
     }
 
+    pub fn settle_answer(&mut self, answered: &IssueFilter) {
+        self.answered.clone_from(answered);
+        self.pending_ticks.clone_from(answered);
+    }
+
     pub fn discard_hidden_done(&mut self) {
         if !self.done_visible {
             self.held[ListKind::Done.index()] = None;
@@ -315,20 +327,20 @@ impl IssueLists {
         self.drop_restarts()
     }
 
-    pub fn send(&mut self, queries: Queries, ticked: &[String], next: Next) -> Asks {
+    pub fn send(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
         self.state = FilterState::Filtering;
         self.restart_all(queries, ticked, next)
     }
 
-    pub fn refresh(&mut self, queries: Queries, ticked: &[String], next: Next) -> Asks {
+    pub fn refresh(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
         if !self.idle() || self.refused.message().is_some() {
             self.state = FilterState::Filtering;
         }
         self.restart_all(queries, ticked, next)
     }
 
-    fn restart_all(&mut self, queries: Queries, ticked: &[String], next: Next) -> Asks {
-        self.pending_ticks = ticked.to_vec();
+    fn restart_all(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
+        self.pending_ticks = ticked.clone();
         let mut asks = Vec::new();
         for (kind, query) in queries {
             let generation = next();
@@ -570,8 +582,8 @@ impl IssueLists {
         }
     }
 
-    pub fn send_again(&mut self, queries: Queries, ticked: &[String], next: Next) -> Asks {
-        if !self.idle() || self.refused.message().is_none() {
+    pub fn send_again(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
+        if !self.idle() || self.refused.source() != Some(LineSource::Filters) {
             return Vec::new();
         }
         self.send(queries, ticked, next)
@@ -594,7 +606,7 @@ impl IssueLists {
     pub fn place(&mut self, row: &IssueRow, category: Category) -> Option<Taken> {
         let order = self.priority_order();
         let kind = ListKind::of(category);
-        Some(self.kept_mut(kind)?.take_local(row, None, &order))
+        Some(self.kept_mut(kind)?.take_local(row, None, &order, true))
     }
 
     #[must_use]
@@ -680,7 +692,7 @@ impl IssueLists {
         }
         let taken = self
             .kept_mut(target)
-            .map(|kept| kept.take_local(&parked.row, parked.seen, &order));
+            .map(|kept| kept.take_local(&parked.row, parked.seen, &order, false));
         if taken != Some(Taken::Shown) {
             self.parked.insert(key.to_owned(), parked);
         }
@@ -705,21 +717,23 @@ mod tests {
     use crate::test_rows::{to_do_rows, token_of};
 
     fn query(kind: ListKind) -> ListQuery {
-        ListQuery::of(kind, "ACME", &["1".to_owned(), "2".to_owned()], &[], "")
-    }
-
-    fn ticked(id: &str) -> Vec<String> {
-        vec![id.to_owned()]
-    }
-
-    fn filtered(kind: ListKind, id: &str) -> ListQuery {
         ListQuery::of(
             kind,
             "ACME",
             &["1".to_owned(), "2".to_owned()],
-            &ticked(id),
-            "",
+            &IssueFilter::default(),
         )
+    }
+
+    fn ticked(id: &str) -> IssueFilter {
+        IssueFilter {
+            types: vec![id.to_owned()],
+            ..IssueFilter::default()
+        }
+    }
+
+    fn filtered(kind: ListKind, id: &str) -> ListQuery {
+        ListQuery::of(kind, "ACME", &["1".to_owned(), "2".to_owned()], &ticked(id))
     }
 
     fn send_filtered(
@@ -834,7 +848,7 @@ mod tests {
 
         assert_eq!(routed[0].outcome, Outcome::Landed);
         assert_eq!(lists.state(), FilterState::Idle);
-        assert_eq!(lists.answered(), ticked("2"));
+        assert_eq!(lists.answered(), &ticked("2"));
     }
 
     #[test]
@@ -902,7 +916,7 @@ mod tests {
 
         let asks = lists.send(
             vec![(ListKind::Open, query(ListKind::Open))],
-            &[],
+            &IssueFilter::default(),
             &mut counter(),
         );
 
@@ -929,7 +943,7 @@ mod tests {
 
         assert_eq!(routed.outcome, Outcome::Landed);
         assert_eq!(lists.state(), FilterState::Idle);
-        assert_eq!(lists.answered(), ticked("2"));
+        assert_eq!(lists.answered(), &ticked("2"));
         assert_eq!(lists.counts(), (2, false));
     }
 
@@ -1065,7 +1079,7 @@ mod tests {
 
         let asks = lists.refresh(
             vec![(ListKind::Open, query(ListKind::Open))],
-            &[],
+            &IssueFilter::default(),
             &mut next,
         );
 
@@ -1089,7 +1103,7 @@ mod tests {
         let mut next = counter();
         let asks = lists.refresh(
             vec![(ListKind::Open, query(ListKind::Open))],
-            &[],
+            &IssueFilter::default(),
             &mut next,
         );
         let generation = generation_of(&asks, ListKind::Open);
@@ -1109,11 +1123,11 @@ mod tests {
     #[test]
     fn a_refresh_while_refused_goes_to_filtering_at_once() {
         let mut lists = open_with_rows(5, None);
-        lists.refused.raise("no".to_owned());
+        lists.refused.raise(LineSource::Filters, "no".to_owned());
 
         lists.refresh(
             vec![(ListKind::Open, query(ListKind::Open))],
-            &[],
+            &IssueFilter::default(),
             &mut counter(),
         );
 
@@ -1198,7 +1212,7 @@ mod tests {
 
         assert_eq!(routed.outcome, Outcome::Landed);
         assert_eq!(lists.state(), FilterState::Idle);
-        assert_eq!(lists.answered(), ticked("2"));
+        assert_eq!(lists.answered(), &ticked("2"));
         assert!(!lists.dimmed());
     }
 
@@ -1230,10 +1244,21 @@ mod tests {
     fn the_filter_is_sent_again_only_while_idle_with_a_line_up() {
         let mut lists = open_with_rows(5, None);
         let queries = || vec![(ListKind::Open, query(ListKind::Open))];
-        assert_eq!(lists.send_again(queries(), &[], &mut counter()), Vec::new());
+        assert_eq!(
+            lists.send_again(queries(), &IssueFilter::default(), &mut counter()),
+            Vec::new()
+        );
 
-        lists.refused.raise("no".to_owned());
-        assert_eq!(lists.send_again(queries(), &[], &mut counter()).len(), 1);
-        assert_eq!(lists.send_again(queries(), &[], &mut counter()), Vec::new());
+        lists.refused.raise(LineSource::Filters, "no".to_owned());
+        assert_eq!(
+            lists
+                .send_again(queries(), &IssueFilter::default(), &mut counter())
+                .len(),
+            1
+        );
+        assert_eq!(
+            lists.send_again(queries(), &IssueFilter::default(), &mut counter()),
+            Vec::new()
+        );
     }
 }

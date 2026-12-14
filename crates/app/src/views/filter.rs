@@ -14,6 +14,23 @@ use crate::widget::{button, note, quiet_line, region, text_input};
 const TEXT_FILTER_WIDTH: f32 = 232.;
 const TEXT_FILTER_MIN_WIDTH: f32 = 172.;
 
+pub fn text_box(id: &str, label: &str, input: &Entity<InputState>, enabled: bool) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(text_input(id, label, input).disabled(!enabled))
+}
+
+pub fn boxed(content: Div) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w(px(TEXT_FILTER_MIN_WIDTH))
+        .max_w(px(TEXT_FILTER_WIDTH))
+        .gap_1()
+        .items_center()
+        .child(content)
+}
+
 pub(crate) fn send_and_focus(
     handle: &Rc<CoreHandle>,
     pending: &Pending,
@@ -128,31 +145,21 @@ pub fn render(
         bar = bar.child(pill);
     }
     bar = bar.child(
-        h_flex()
-            .flex_1()
-            .min_w(px(TEXT_FILTER_MIN_WIDTH))
-            .max_w(px(TEXT_FILTER_WIDTH))
-            .gap_1()
-            .items_center()
-            .child(
-                div().flex_1().min_w_0().child(
-                    text_input(
-                        &format!("{prefix}-filter-text"),
-                        copy::FILTER_PLACEHOLDER,
-                        input,
-                    )
-                    .disabled(!filters.enabled),
-                ),
+        boxed(text_box(
+            &format!("{prefix}-filter-text"),
+            copy::FILTER_PLACEHOLDER,
+            input,
+            filters.enabled,
+        ))
+        .child(
+            note(
+                &format!("{prefix}-filter-hint"),
+                Role::Label,
+                strings::FILTER_KEY_HINT,
             )
-            .child(
-                note(
-                    &format!("{prefix}-filter-hint"),
-                    Role::Label,
-                    strings::FILTER_KEY_HINT,
-                )
-                .text_xs()
-                .text_color(crate::widget::quiet_text(false, cx)),
-            ),
+            .text_xs()
+            .text_color(crate::widget::quiet_text(false, cx)),
+        ),
     );
     if let Some(clear) = filters.clear {
         bar = bar.child(

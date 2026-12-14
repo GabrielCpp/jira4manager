@@ -11,8 +11,8 @@ use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, BacklogSearch, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
     EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
-    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, PortScope, ROW_FIELDS,
-    Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
+    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, Person, PortScope,
+    ROW_FIELDS, Scope, SearchPage, SectionList, SectionQuery, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -46,6 +46,7 @@ use crate::state::filter::{
 use crate::state::groups::StatusBook;
 use crate::state::issue_list::{Appended, IssueList, PageSink};
 use crate::state::paged_list::PageAnswer;
+use crate::state::people::PeopleAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::when::Zone;
 
@@ -127,6 +128,8 @@ const WAIT_ATTEMPTS: u32 = 4;
 const JITTER_MILLIS: u64 = 1000;
 const SPRINT_PAGES: usize = 20;
 const LABEL_PAGES: usize = 100;
+const PEOPLE_PAGES: usize = 400;
+const KEYLESS: &str = "keyless:";
 
 #[derive(Debug, Clone, Copy)]
 enum Backoff {
@@ -168,6 +171,7 @@ struct Executor {
     lists: Mutex<HashMap<ListId, tokio::task::AbortHandle>>,
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     commenting: Mutex<Option<tokio::task::AbortHandle>>,
+    people: Mutex<Option<tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
     messages: Sender<Msg>,
@@ -231,6 +235,7 @@ impl Core {
             lists: Mutex::new(HashMap::new()),
             reading: Mutex::new(None),
             commenting: Mutex::new(None),
+            people: Mutex::new(None),
             session: Mutex::new(Vec::new()),
             labels: Mutex::new(Arc::new(OnceCell::new())),
             messages: messages.clone(),
@@ -294,6 +299,7 @@ impl Executor {
         };
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
         let commenting = matches!(cmd, Cmd::ReadComments { .. });
+        let people = matches!(cmd, Cmd::ReadPeople { .. });
         match cmd {
             Cmd::StopIssues { keep } => {
                 self.stop_paging();
@@ -359,6 +365,8 @@ impl Executor {
             Some(&self.reading)
         } else if commenting {
             Some(&self.commenting)
+        } else if people {
+            Some(&self.people)
         } else {
             None
         };
@@ -680,6 +688,22 @@ impl Executor {
                     epoch,
                     key,
                     field,
+                    result,
+                });
+            }
+            Cmd::ReadPeople {
+                epoch,
+                project,
+                generation,
+            } => {
+                let result = match self.api() {
+                    Ok(api) => self.all_people(&api, &project).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::PeopleRead {
+                    epoch,
+                    project,
+                    generation,
                     result,
                 });
             }
@@ -1789,7 +1813,7 @@ impl Executor {
                 let scope = issue
                     .as_deref()
                     .map_or(AssignableIn::Project(&project), AssignableIn::Issue);
-                let read = || api.assignable_people(scope, text.as_deref());
+                let read = || api.assignable_people(scope, text.as_deref(), 0);
                 people_picks(&self.with_wait(Backoff::Growing, read).await?)
             }
             PickWhat::People { text } => {
@@ -1871,6 +1895,18 @@ impl Executor {
         }
     }
 
+    async fn all_people(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        project: &str,
+    ) -> Result<PeopleAnswer, JiraError> {
+        read_people(|start| async move {
+            let read = || api.assignable_people(AssignableIn::Project(project), None, start);
+            self.with_wait(Backoff::Growing, read).await
+        })
+        .await
+    }
+
     async fn all_labels(&self, api: &Arc<dyn JiraApi>) -> Result<Vec<String>, JiraError> {
         let size = usize::try_from(LABEL_PAGE_SIZE).unwrap_or(usize::MAX);
         let mut labels = Vec::new();
@@ -1939,15 +1975,49 @@ impl Executor {
 
     async fn list_page(&self, query: &ListQuery, token: Option<&str>) -> PageAnswer {
         let api = self.api()?;
-        let jql = query.jql();
-        let page = self
-            .with_wait(Backoff::AsAsked, || {
-                api.search_jql(&jql, &ROW_FIELDS, token)
-            })
-            .await?;
+        let plain = query.without_key();
+        let (cursor, keyless) = match token.and_then(|held| held.strip_prefix(KEYLESS)) {
+            Some(rest) => (Some(rest), true),
+            None => (token, false),
+        };
+        let (page, fell_back) = if keyless {
+            (
+                self.list_search(&api, plain.as_ref().unwrap_or(query), cursor)
+                    .await?,
+                true,
+            )
+        } else {
+            match self.list_search(&api, query, cursor).await {
+                Err(error) => match keyless_retry(plain.as_ref(), cursor, &error) {
+                    Some(plain) => (self.list_search(&api, plain, None).await?, true),
+                    None => return Err(error),
+                },
+                Ok(page) => (page, false),
+            }
+        };
         let (mut rows, next) = token_page(page);
         standard_only(&query.type_ids, &mut rows);
+        let next = next.map(|held| {
+            if fell_back {
+                format!("{KEYLESS}{held}")
+            } else {
+                held
+            }
+        });
         Ok((rows, next))
+    }
+
+    async fn list_search(
+        &self,
+        api: &Arc<dyn JiraApi>,
+        query: &ListQuery,
+        token: Option<&str>,
+    ) -> Result<SearchPage, JiraError> {
+        let jql = query.jql();
+        self.with_wait(Backoff::AsAsked, || {
+            api.search_jql(&jql, &ROW_FIELDS, token)
+        })
+        .await
     }
 
     async fn with_wait<T, F, Fut>(&self, backoff: Backoff, mut op: F) -> Result<T, JiraError>
@@ -1980,6 +2050,36 @@ impl PageSink for Listed {
     fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String> {
         self.list.append_rows(rows, next, self.before)
     }
+}
+
+fn keyless_retry<'a>(
+    plain: Option<&'a ListQuery>,
+    cursor: Option<&str>,
+    error: &JiraError,
+) -> Option<&'a ListQuery> {
+    plain.filter(|_| cursor.is_none() && error.status_code() == Some(400))
+}
+
+async fn read_people<F, Fut>(mut read: F) -> Result<PeopleAnswer, JiraError>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<Vec<Person>, JiraError>>,
+{
+    let mut people: Vec<Person> = Vec::new();
+    let mut listed = HashSet::new();
+    let mut start = 0_u32;
+    for _ in 0..=PEOPLE_PAGES {
+        let page = read(start).await?;
+        if page.is_empty() {
+            return Ok(PeopleAnswer::Listed(people));
+        }
+        start = start.saturating_add(u32::try_from(page.len()).unwrap_or(u32::MAX));
+        people.extend(
+            page.into_iter()
+                .filter(|person| listed.insert(person.account_id.clone())),
+        );
+    }
+    Ok(PeopleAnswer::PastTheLimit)
 }
 
 fn tolerated<T>(read: Result<T, JiraError>) -> Result<Option<T>, JiraError> {
@@ -2031,9 +2131,117 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use super::{Backoff, ConfigWrites, growing_wait, jitter, write_in_order};
+    use jira_api::{JiraError, Person};
+
+    use super::{
+        Backoff, ConfigWrites, PEOPLE_PAGES, growing_wait, jitter, keyless_retry, read_people,
+        write_in_order,
+    };
     use crate::config_store::{Config, ConfigError, ConfigStore};
+    use crate::jql::ListQuery;
+    use crate::state::groups::ListKind;
+    use crate::state::issue_filter::IssueFilter;
+    use crate::state::people::PeopleAnswer;
+    use crate::state::search_text::SearchText;
     use crate::test_support::MemoryConfig;
+
+    fn person(id: &str) -> Person {
+        Person {
+            account_id: id.to_owned(),
+            display_name: id.to_owned(),
+            email_address: None,
+        }
+    }
+
+    fn read_pages(pages: &[(u32, Vec<Person>)]) -> (Vec<u32>, Result<PeopleAnswer, JiraError>) {
+        let asked = Mutex::new(Vec::new());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let answer = runtime.block_on(read_people(|start| {
+            asked.lock().unwrap().push(start);
+            let page = pages
+                .iter()
+                .find(|(at, _)| *at == start)
+                .map(|(_, page)| page.clone())
+                .unwrap_or_default();
+            async move { Ok(page) }
+        }));
+        (asked.into_inner().unwrap(), answer)
+    }
+
+    #[test]
+    fn a_page_of_repeated_rows_moves_the_offset_by_its_rows_and_ends_nothing() {
+        let pages = [
+            (0, vec![person("a"), person("b")]),
+            (2, vec![person("a"), person("b")]),
+            (4, vec![person("carol")]),
+        ];
+
+        let (asked, answer) = read_pages(&pages);
+
+        assert_eq!(asked, [0, 2, 4, 5]);
+        let Ok(PeopleAnswer::Listed(people)) = answer else {
+            panic!("expected a list, found {answer:?}");
+        };
+        let ids: Vec<&str> = people.iter().map(|p| p.account_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "carol"]);
+    }
+
+    #[test]
+    fn a_short_page_moves_the_offset_by_the_rows_it_holds_and_the_read_ends_on_an_empty_page() {
+        let pages = [(0, vec![person("a")]), (1, vec![person("b"), person("c")])];
+
+        let (asked, answer) = read_pages(&pages);
+
+        assert_eq!(asked, [0, 1, 3]);
+        assert!(matches!(answer, Ok(PeopleAnswer::Listed(people)) if people.len() == 3));
+    }
+
+    #[test]
+    fn a_list_that_never_ends_stops_past_the_page_limit() {
+        let pages: Vec<(u32, Vec<Person>)> = (0..=u32::try_from(PEOPLE_PAGES).unwrap())
+            .map(|at| (at, vec![person(&format!("p{at}"))]))
+            .collect();
+
+        let (asked, answer) = read_pages(&pages);
+
+        assert_eq!(asked.len(), PEOPLE_PAGES + 1);
+        assert!(matches!(answer, Ok(PeopleAnswer::PastTheLimit)));
+    }
+
+    fn refused() -> JiraError {
+        JiraError::status(400, vec!["Error in the JQL Query".to_owned()])
+    }
+
+    fn query_for(text: &str) -> ListQuery {
+        let filter = IssueFilter {
+            text: SearchText::read(text),
+            ..IssueFilter::default()
+        };
+        ListQuery::of(ListKind::Open, "CASE", &[], &filter)
+    }
+
+    #[test]
+    fn only_the_first_page_of_a_keyed_list_asks_again_without_the_key_and_on_a_400_alone() {
+        let keyed = query_for("case-9");
+        let plain = keyed.without_key();
+
+        assert_eq!(
+            keyless_retry(plain.as_ref(), None, &refused()),
+            plain.as_ref()
+        );
+        assert_eq!(
+            keyless_retry(plain.as_ref(), Some("keyed-token"), &refused()),
+            None
+        );
+        assert_eq!(
+            keyless_retry(plain.as_ref(), None, &JiraError::status(500, Vec::new())),
+            None
+        );
+        assert_eq!(keyless_retry(None, None, &refused()), None);
+        assert_eq!(query_for("export").without_key(), None);
+    }
 
     fn choosing(board: u64) -> Config {
         Config {

@@ -349,7 +349,7 @@ fn the_issues_shortcuts_take_the_keyboard_from_the_picker(cx: &mut TestAppContex
         assert_shortcuts_that_leave_the_picker_open(&mut ui, &case, &focused, &SCROLL_KEYS);
         ui.press("/");
         closed(&mut ui);
-        focus_is(&mut ui, "issues-type");
+        focus_is(&mut ui, "issues-filter-text");
         ui.focus_node("issue-list");
 
         open_on(&mut ui, &fake, &case, control);

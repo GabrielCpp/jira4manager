@@ -6,6 +6,7 @@ mod model;
 mod ordered;
 mod port;
 mod queue;
+mod text;
 mod time;
 
 #[cfg(feature = "fake")]
@@ -34,6 +35,7 @@ pub use port::{
     Scope, SectionList, SectionQuery, SprintStates,
 };
 pub use queue::Queued;
+pub use text::words;
 pub use time::{
     civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,
 };

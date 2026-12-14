@@ -820,7 +820,7 @@ fn into_error(refusal: &Refusal) -> JiraError {
 #[async_trait]
 impl JiraApi for FakeJira {
     async fn myself(&self) -> Result<Myself, JiraError> {
-        self.typed(Call::Myself, "", "", |w| w.myself()).await
+        self.typed(Call::Myself, "", "", World::myself).await
     }
 
     async fn projects_page(&self, start_at: u32) -> Result<ProjectPage, JiraError> {
@@ -913,17 +913,21 @@ impl JiraApi for FakeJira {
         &self,
         scope: AssignableIn<'_>,
         query: Option<&str>,
+        start_at: u32,
     ) -> Result<Vec<Person>, JiraError> {
         let (project, issue, target) = match scope {
             AssignableIn::Project(key) => (Some(key), None, key),
             AssignableIn::Issue(key) => (None, Some(key), key),
         };
-        self.typed(
-            Call::AssignablePeople,
-            target,
-            query.unwrap_or_default(),
-            |w| w.assignable_for(project, issue, query),
-        )
+        let text = query.unwrap_or_default();
+        let detail = match (start_at, text.is_empty()) {
+            (0, _) => text.to_owned(),
+            (_, true) => format!("startAt={start_at}"),
+            (_, false) => format!("{text} startAt={start_at}"),
+        };
+        self.typed(Call::AssignablePeople, target, &detail, |w| {
+            w.assignable_for(project, issue, query, Some(start_at), None)
+        })
         .await
     }
 

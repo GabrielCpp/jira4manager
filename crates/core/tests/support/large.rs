@@ -72,6 +72,7 @@ pub fn refused(harness: &CoreHarness) -> Option<RefusedFilterView> {
 
 pub fn line(message: &str, enabled: bool, announcement: u64) -> RefusedFilterView {
     RefusedFilterView {
+        source: j4m_core::LineSource::Filters,
         message: message.to_owned(),
         retry_enabled: enabled,
         announcement,
@@ -89,4 +90,9 @@ pub fn answered(harness: &CoreHarness) {
 
 pub fn try_again(harness: &CoreHarness) {
     harness.send(Intent::TryFilterAgain);
+}
+
+pub fn assert_filtering(harness: &CoreHarness) {
+    assert_eq!(view_count(harness).as_deref(), Some(copy::FILTERING));
+    assert!(issues_view(harness).dimmed);
 }

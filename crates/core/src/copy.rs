@@ -337,16 +337,25 @@ pub fn issues_failure_line(error: &JiraError) -> String {
 
 #[must_use]
 pub fn filter_refusal_line(error: &JiraError) -> String {
+    refusal_line(error, SEARCH_NOT_ANSWERED)
+}
+
+#[must_use]
+pub fn people_refusal_line(error: &JiraError) -> String {
+    refusal_line(error, PEOPLE_NOT_LISTED)
+}
+
+fn refusal_line(error: &JiraError, plain: &str) -> String {
     match error {
         JiraError::Status { messages, .. } => messages
             .first()
             .filter(|message| !message.trim().is_empty())
-            .map_or_else(|| SEARCH_NOT_ANSWERED.to_owned(), Clone::clone),
+            .map_or_else(|| plain.to_owned(), Clone::clone),
         JiraError::RateLimited { .. } => FILTER_THROTTLED.to_owned(),
         JiraError::Plain { .. }
         | JiraError::Unreachable
         | JiraError::NoSuchHost
-        | JiraError::Decode(_) => SEARCH_NOT_ANSWERED.to_owned(),
+        | JiraError::Decode(_) => plain.to_owned(),
     }
 }
 
@@ -648,6 +657,13 @@ pub const FILTER_THROTTLED: &str = "Jira answered 429.";
 pub const LOAD_MORE: &str = "Load more";
 pub const TRY_AGAIN: &str = "Try again";
 pub const TYPE_BUTTON: &str = "Type";
+pub const ASSIGNEE_BUTTON: &str = "Assignee";
+pub const LOADING_PEOPLE: &str = "Loading people…";
+pub const NO_PERSON_MATCHES: &str = "No person matches.";
+pub const PEOPLE_NOT_LISTED: &str = "Jira could not list the people.";
+pub const PEOPLE_PAST_THE_LIMIT: &str = "This project has more people than the app can list.";
+pub const SEARCH_ISSUES: &str = "Search issues";
+pub const SEARCH_PLACEHOLDER: &str = "Search";
 
 #[must_use]
 pub fn exact_issues(count: usize) -> String {
@@ -693,10 +709,19 @@ pub fn load_more_name(rows: usize) -> String {
 
 #[must_use]
 pub fn type_button(names: &[&str]) -> String {
+    picker_button(TYPE_BUTTON, names)
+}
+
+#[must_use]
+pub fn assignee_button(names: &[&str]) -> String {
+    picker_button(ASSIGNEE_BUTTON, names)
+}
+
+fn picker_button(label: &str, names: &[&str]) -> String {
     if names.is_empty() {
-        TYPE_BUTTON.to_owned()
+        label.to_owned()
     } else {
-        format!("{TYPE_BUTTON}: {}", names.join(", "))
+        format!("{label}: {}", names.join(", "))
     }
 }
 

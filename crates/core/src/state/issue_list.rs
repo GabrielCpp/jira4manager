@@ -665,7 +665,12 @@ mod tests {
     }
 
     fn listed(memory: &mut ProjectMemory, rows: Vec<IssueRow>) {
-        let query = crate::jql::ListQuery::of(ListKind::Open, "ACME", &[], &[], "");
+        let query = crate::jql::ListQuery::of(
+            ListKind::Open,
+            "ACME",
+            &[],
+            &crate::state::issue_filter::IssueFilter::default(),
+        );
         memory.lists.start(ListKind::Open, query, 1);
         memory
             .lists

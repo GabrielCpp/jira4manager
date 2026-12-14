@@ -152,6 +152,8 @@ fn issues_progress_shows_while_the_first_page_loads(cx: &mut TestAppContext) {
         ids,
         [
             "issue-list",
+            "issues-assignee",
+            "issues-filter-text",
             "issues-filters",
             "issues-indicator",
             "issues-lists",
@@ -259,6 +261,7 @@ fn issues_empty_state_names_the_project_and_offers_new_issue(cx: &mut TestAppCon
                 && !node.id.starts_with("issues-pill-")
                 && node.id != "issues-new-issue"
                 && node.id != "issues-type"
+                && node.id != "issues-assignee"
         })
         .collect();
     assert_eq!(

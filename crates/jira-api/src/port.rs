@@ -409,6 +409,7 @@ pub trait JiraApi: Send + Sync {
         &self,
         scope: AssignableIn<'_>,
         query: Option<&str>,
+        start_at: u32,
     ) -> Result<Vec<Person>, JiraError>;
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError>;
     async fn labels_page(&self, start_at: u32) -> Result<LabelPage, JiraError>;

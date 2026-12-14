@@ -15,6 +15,7 @@ use crate::snapshot::{
 };
 use crate::snapshot::{ListId, ViewKind};
 use crate::state::groups::{Category, ListKind};
+use crate::state::issue_filter::IssueFilter;
 use crate::test_rows::{row_with, status};
 
 fn head_count(head: &crate::snapshot::GroupHead) -> usize {
@@ -177,12 +178,10 @@ fn jira_takes(model: &AppModel, project: &str, query: &ListQuery, row: &IssueRow
     let type_id = row.fields.issuetype.as_ref().map(|kind| kind.id.as_str());
     let typed = model.filters.type_ids.is_empty()
         || type_id.is_none_or(|id| query.type_ids.iter().any(|taken| taken == id));
-    let summary = row.fields.summary.to_lowercase();
-    let worded = query.text.as_ref().is_none_or(|text| {
-        text.to_lowercase()
-            .split_whitespace()
-            .all(|word| summary.contains(word))
-    });
+    let worded = query
+        .text
+        .as_ref()
+        .is_none_or(|text| text.matches(&row.key, &row.fields.summary));
     in_kind && typed && worded && query.picks.passes(row)
 }
 
@@ -1137,7 +1136,7 @@ fn only_commands_that_reach_jira_report_it() {
             list: ListId::Issues(ListKind::Open),
             generation: 1,
             asked: 1,
-            query: ListQuery::of(ListKind::Open, "A", &[], &[], ""),
+            query: ListQuery::of(ListKind::Open, "A", &[], &IssueFilter::default()),
             token: None,
         },
         Cmd::ReadIssue {

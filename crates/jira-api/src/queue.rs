@@ -167,9 +167,10 @@ impl JiraApi for Queued {
         &self,
         scope: AssignableIn<'_>,
         query: Option<&str>,
+        start_at: u32,
     ) -> Result<Vec<Person>, JiraError> {
         let _turn = self.turn().await;
-        self.inner.assignable_people(scope, query).await
+        self.inner.assignable_people(scope, query, start_at).await
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {

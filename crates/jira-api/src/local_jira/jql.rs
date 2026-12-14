@@ -160,21 +160,6 @@ fn is_word(token: &Token, expected: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Query, JqlError> {
-    let query = parse_unterminated(text)?;
-    let unterminated = query.filters.iter().any(|filter| {
-        filter.field == Field::Text
-            && filter
-                .values
-                .iter()
-                .any(|value| value.matches('"').count() % 2 == 1)
-    });
-    if unterminated {
-        return Err(invalid("The quoted string is not terminated."));
-    }
-    Ok(query)
-}
-
-pub fn parse_unterminated(text: &str) -> Result<Query, JqlError> {
     let tokens = tokenize(text)?;
     let split = tokens
         .windows(2)
@@ -245,7 +230,10 @@ fn parse_group(tokens: &[Token]) -> Result<Parsed, JqlError> {
         leaves.push(leaf);
     }
     let field = leaves[0].field;
-    if leaves.iter().any(|leaf| leaf.field != field) {
+    let only_key_and_text = leaves
+        .iter()
+        .all(|leaf| matches!(leaf.field, Field::Key | Field::Text));
+    if !only_key_and_text && leaves.iter().any(|leaf| leaf.field != field) {
         return Err(invalid(ONE_FIELD_OR));
     }
     Ok((Vec::new(), vec![leaves]))
@@ -545,10 +533,10 @@ mod tests {
     }
 
     #[test]
-    fn a_text_with_one_double_quote_is_refused_as_an_unterminated_string() {
+    fn a_text_with_one_double_quote_parses_to_its_value() {
         assert_eq!(
-            refusal("project = CASE AND text ~ \"export \\\"timeout\""),
-            "Error in the JQL Query: The quoted string is not terminated."
+            only_filter("text ~ \"export \\\"timeout\"").values,
+            ["export \"timeout"]
         );
         assert!(parse("project = CASE AND text ~ \"export timeout\"").is_ok());
         assert!(parse("project = CASE AND text ~ \"export \\\"a\\\" timeout\"").is_ok());
@@ -704,6 +692,29 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_key_and_a_text_may_share_one_group_and_no_other_pair_may() {
+        assert_eq!(
+            groups("project = CASE AND (key = CASE-812 OR text ~ \"CASE\\\\-812*\")"),
+            [[(Field::Key, Cmp::Eq), (Field::Text, Cmp::Contains)]]
+        );
+        for text in [
+            "(key = CASE-812 OR assignee in (\"x\"))",
+            "(text ~ \"a\" OR labels in (\"x\"))",
+        ] {
+            assert_eq!(
+                refusal(&format!("project = CASE AND {text}")),
+                "Error in the JQL Query: The fake Jira takes OR only between clauses of one field.",
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_escaped_operator_and_a_trailing_star_reach_the_text_value() {
+        assert_eq!(only_filter(r#"text ~ "a\\(b*""#).values, [r"a\(b*"]);
     }
 
     #[test]

@@ -79,3 +79,33 @@ pub fn count(world: &World, jql: &str) -> u64 {
         }
     }
 }
+
+pub fn account_ids(page: &Value) -> Vec<String> {
+    page.as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["accountId"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+pub async fn get_as_manager(app: &axum::Router, uri: &str) -> (axum::http::StatusCode, Value) {
+    use base64::Engine;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let token =
+        base64::engine::general_purpose::STANDARD.encode("ana.ruiz@acme-labs.test:fake-jira-token");
+    let request = axum::http::Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(axum::http::header::AUTHORIZATION, format!("Basic {token}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
