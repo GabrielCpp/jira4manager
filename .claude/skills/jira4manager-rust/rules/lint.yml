@@ -1,0 +1,92 @@
+id: rust-dbg-macro
+language: rust
+message: this dbg! call prints to stderr and stays in the build. Remove it, or log with tracing
+note: per `rust` "Language rules"
+rule:
+  pattern: dbg!($$$)
+metadata:
+  bad:
+    - |
+      fn total(items: &[u32]) -> u32 {
+          dbg!(items.iter().sum())
+      }
+  good:
+    - |
+      fn total(items: &[u32]) -> u32 {
+          items.iter().sum()
+      }
+    - |
+      fn total(items: &[u32]) -> u32 {
+          tracing::debug!(count = items.len(), "summing");
+          items.iter().sum()
+      }
+---
+id: rust-print-stdout
+language: rust
+message: println! and print! bypass the output handle and the lint set rejects them. Write through a Write handle, or log with tracing
+note: per `rust` "Language rules"
+ignores: ['**/tests/**', '**/build.rs', '**/examples/**', '**/benches/**']
+rule:
+  any:
+    - pattern: println!($$$)
+    - pattern: print!($$$)
+metadata:
+  bad:
+    - |
+      fn show(name: &str) {
+          println!("hello {name}");
+      }
+  good:
+    - |
+      fn show(out: &mut impl std::io::Write, name: &str) -> std::io::Result<()> {
+          writeln!(out, "hello {name}")
+      }
+    - |
+      fn fail(error: &anyhow::Error) {
+          eprintln!("error: {error:#}");
+      }
+---
+id: rust-blocking-call-in-async
+language: rust
+message: this blocking call stalls every task on the worker thread. Call the tokio form, or move it into tokio::task::spawn_blocking
+note: per `rust` "Language rules"
+rule:
+  any:
+    - pattern: std::thread::sleep($$$)
+    - pattern: thread::sleep($$$)
+    - pattern: std::fs::$F($$$)
+  inside:
+    kind: function_item
+    stopBy: end
+    has:
+      kind: function_modifiers
+      regex: '\basync\b'
+  not:
+    inside:
+      kind: closure_expression
+      stopBy: end
+metadata:
+  bad:
+    - |
+      async fn load(path: &str) -> String {
+          std::fs::read_to_string(path).unwrap_or_default()
+      }
+    - |
+      async fn wait() {
+          std::thread::sleep(std::time::Duration::from_secs(1));
+      }
+  good:
+    - |
+      async fn load(path: &str) -> String {
+          tokio::fs::read_to_string(path).await.unwrap_or_default()
+      }
+    - |
+      async fn load(path: String) -> String {
+          tokio::task::spawn_blocking(move || std::fs::read_to_string(path).unwrap_or_default())
+              .await
+              .unwrap_or_default()
+      }
+    - |
+      fn load(path: &str) -> String {
+          std::fs::read_to_string(path).unwrap_or_default()
+      }

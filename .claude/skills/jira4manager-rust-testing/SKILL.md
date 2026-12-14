@@ -59,7 +59,7 @@ mod tests {
 - Build the service through a helper that wires the fakes with the same `new` as production.
 - Name a test as a sentence about behaviour. The name is the failure message.
 - Assert on an error variant with `matches!`. Assert on values with `assert_eq!`, which prints both sides.
-- Inject a `FixedClock` and assert on the exact timestamp. Keep `sleep` and the wall clock out of tests.
+- Inject a `FixedClock` and assert on the exact timestamp. Never sleep in a test, for any reason. A fake never sleeps to act slow: it waits on a channel the test releases, or it reads the injected clock.
 
 ## Fakes
 

@@ -1,0 +1,60 @@
+id: rust-testing-mocking-crate
+language: rust
+message: a mocking crate records calls and breaks on a refactor. Write a fake that keeps the port's real behaviour
+note: per `rust-testing` "Fakes"
+rule:
+  any:
+    - kind: use_declaration
+      regex: '^use\s+(mockall|mockall_double|mocktopus|faux|unimock)\b'
+    - kind: attribute_item
+      regex: '^#\[(mockall::)?automock\b'
+metadata:
+  bad:
+    - |
+      use mockall::automock;
+    - |
+      #[automock]
+      trait Clock {
+          fn now(&self) -> u64;
+      }
+  good:
+    - |
+      #[derive(Default)]
+      struct FakeClock {
+          now: std::sync::Mutex<u64>,
+      }
+    - |
+      use std::sync::Mutex;
+---
+id: rust-testing-sleep
+language: rust
+message: this test sleeps. Wait on a channel or the event the work produces, and make a slow fake wait on a channel the test releases
+note: per `rust-testing` "Never sleep in a test, for any reason"
+files: ['**/tests/**/*.rs']
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^((std::)?thread::sleep|(tokio::)?time::sleep|sleep)$'
+metadata:
+  path: crates/core/tests/orders.rs
+  bad:
+    - |
+      #[test]
+      fn orders() {
+          start();
+          std::thread::sleep(Duration::from_millis(50));
+      }
+    - |
+      #[tokio::test]
+      async fn orders() {
+          tokio::time::sleep(Duration::from_millis(50)).await;
+      }
+  good:
+    - |
+      #[test]
+      fn orders() {
+          let (tx, rx) = std::sync::mpsc::channel();
+          start(tx);
+          rx.recv().unwrap();
+      }

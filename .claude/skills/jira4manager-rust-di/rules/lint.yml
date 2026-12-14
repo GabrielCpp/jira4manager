@@ -1,0 +1,19 @@
+id: rust-di-global-dependency
+language: rust
+message: this static holds a shared dependency. Build it in compose and pass it down as an Arc argument
+note: per `rust-di` "Composition root"
+rule:
+  kind: static_item
+  regex: '(OnceLock|LazyLock|OnceCell|Lazy|Mutex|RwLock)\s*<[^;=]*(Arc<dyn |Box<dyn )'
+metadata:
+  bad:
+    - |
+      static REPO: OnceLock<Arc<dyn TaskRepository>> = OnceLock::new();
+  good:
+    - |
+      static PATTERN: OnceLock<Regex> = OnceLock::new();
+    - |
+      pub fn compose(config: &Config) -> AppState {
+          let repo: Arc<dyn TaskRepository> = Arc::new(FileRepository::new(&config.data_file));
+          AppState { tasks: TaskService::new(repo) }
+      }

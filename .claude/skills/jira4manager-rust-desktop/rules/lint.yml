@@ -1,0 +1,64 @@
+id: rust-desktop-literal-colour
+language: rust
+message: a literal colour outside theme.rs bypasses the theme. Read it from cx.theme(), such as cx.theme().muted_foreground
+note: per `rust-desktop` "Theme"
+ignores: ['**/theme.rs', '**/tests/**']
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: identifier
+    regex: '^(rgb|rgba|hsla|hsl)$'
+metadata:
+  bad:
+    - |
+      fn row(cx: &App) -> Div {
+          div().bg(rgb(0xff0000))
+      }
+  good:
+    - |
+      fn row(cx: &App) -> Div {
+          div().bg(cx.theme().danger)
+      }
+    - |
+      fn row(cx: &App) -> Div {
+          div().gap_2().p_6()
+      }
+---
+id: rust-desktop-state-made-in-render
+language: rust
+message: an InputState or FocusHandle made in render is new each frame and loses the typed text or the focus. Create it once when the view is built and keep it in the view
+note: per `rust-desktop` "Text fields"
+rule:
+  any:
+    - pattern: InputState::new($$$)
+    - pattern: $CX.focus_handle()
+  inside:
+    kind: function_item
+    stopBy: end
+    has:
+      field: name
+      regex: '^render$'
+metadata:
+  bad:
+    - |
+      impl Render for Shell {
+          fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+              let site = cx.new(|cx| InputState::new(window, cx));
+              div()
+          }
+      }
+  good:
+    - |
+      impl Shell {
+          fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+              let site = cx.new(|cx| InputState::new(window, cx));
+              Self { site }
+          }
+      }
+    - |
+      impl Render for Shell {
+          fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+              div().track_focus(&self.focus)
+          }
+      }

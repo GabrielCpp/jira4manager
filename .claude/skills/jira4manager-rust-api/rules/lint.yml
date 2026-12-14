@@ -1,0 +1,55 @@
+id: rust-api-colon-path-parameter
+language: rust
+message: axum 0.8 panics at startup on a /:id or /*rest path. Write the parameter as {id} and the wildcard as {*rest}
+note: per `rust-api` "Router and state"
+rule:
+  pattern: $R.route($P, $$$)
+constraints:
+  P:
+    kind: string_literal
+    regex: '/[:*]'
+metadata:
+  bad:
+    - |
+      fn routes() -> Router {
+          Router::new().route("/tasks/:id", get(show))
+      }
+  good:
+    - |
+      fn routes() -> Router {
+          Router::new().route("/tasks/{id}", get(show))
+      }
+    - |
+      fn routes() -> Router {
+          Router::new().route("/tasks", get(list))
+      }
+---
+id: rust-api-bare-extractor
+language: rust
+message: axum's Json and Query answer a bad request with a plain text body. Take ApiJson or ApiQuery, which answer with problem+json
+note: per `rust-api` "Errors"
+rule:
+  kind: parameter
+  has:
+    field: type
+    kind: generic_type
+    regex: '^(axum::Json|axum::extract::Query|Json|Query)<'
+metadata:
+  bad:
+    - |
+      async fn create(State(state): State<AppState>, Json(body): Json<NewTask>) -> Result<StatusCode, ApiError> {
+          Ok(StatusCode::CREATED)
+      }
+    - |
+      async fn list(Query(params): Query<Params>) -> Result<StatusCode, ApiError> {
+          Ok(StatusCode::OK)
+      }
+  good:
+    - |
+      async fn create(State(state): State<AppState>, ApiJson(body): ApiJson<NewTask>) -> Result<StatusCode, ApiError> {
+          Ok(StatusCode::CREATED)
+      }
+    - |
+      async fn show(State(state): State<AppState>) -> Result<Json<TaskBody>, ApiError> {
+          Ok(Json(TaskBody::default()))
+      }
