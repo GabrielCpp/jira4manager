@@ -5,6 +5,7 @@ pub mod create;
 pub mod epics;
 pub mod large;
 pub mod property;
+pub mod search;
 
 use std::fs::File;
 use std::path::Path;

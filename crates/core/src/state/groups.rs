@@ -183,6 +183,7 @@ pub fn issue_groups<'a>(
     done: impl IntoIterator<Item = &'a IssueRow>,
     category_of: impl Fn(&IssueRow) -> Category,
     unranked: impl Fn(&str) -> bool,
+    first: Option<&str>,
 ) -> Vec<Group<'a>> {
     let rows = open_then_done(open, done).map(|(row, from_done)| {
         let category = if from_done {
@@ -194,7 +195,9 @@ pub fn issue_groups<'a>(
     });
     let mut groups = group_rows(rows);
     for group in &mut groups {
-        group.rows.sort_by_key(|row| unranked(&row.key));
+        group
+            .rows
+            .sort_by_key(|row| (first != Some(row.key.as_str()), unranked(&row.key)));
     }
     groups
 }
@@ -368,6 +371,7 @@ mod tests {
             &done,
             |row| book.category_of_status("1", &row.fields.status),
             |key| key == "A-1",
+            None,
         );
 
         assert_eq!(
@@ -377,6 +381,27 @@ mod tests {
         let to_do: Vec<&str> = groups[2].rows.iter().map(|row| row.key.as_str()).collect();
         assert_eq!(to_do, ["A-3", "A-1"]);
         assert_eq!(groups[4].category, Category::Done);
+    }
+
+    #[test]
+    fn the_row_of_the_key_sorts_first_in_its_group_and_the_rest_keep_their_order() {
+        let book = StatusBook::new(&[flow("1", vec![listed("To Do", Some("new"))])]);
+        let open = [
+            row_with("A-1", "one", "To Do"),
+            row_with("A-2", "two", "To Do"),
+            row_with("A-3", "three", "To Do"),
+        ];
+
+        let groups = issue_groups(
+            &open,
+            &[],
+            |row| book.category_of_status("1", &row.fields.status),
+            |key| key == "A-1",
+            Some("A-3"),
+        );
+
+        let keys: Vec<&str> = groups[0].rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["A-3", "A-2", "A-1"]);
     }
 
     #[test]

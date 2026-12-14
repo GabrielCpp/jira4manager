@@ -44,6 +44,7 @@ use crate::state::navigation::Navigation;
 use crate::state::paged_list::PageAnswer;
 use crate::state::palette::{Palette, PendingPick, Recent};
 use crate::state::pause::Pause;
+use crate::state::people::{People, PeopleAnswer};
 use crate::state::pick_list::{PickAnswer, PickRead};
 use crate::state::picker::{Offered, PickerState, options};
 use crate::state::project::ProjectsState;
@@ -244,6 +245,12 @@ pub enum Msg {
         owner: PickOwner,
         serial: u64,
         result: Result<PickAnswer, JiraError>,
+    },
+    PeopleRead {
+        epoch: u64,
+        project: String,
+        generation: u64,
+        result: Result<PeopleAnswer, JiraError>,
     },
     LandingLoaded {
         epoch: u64,
@@ -570,6 +577,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::PeopleRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::IssueCreated {
             epoch,
             result: Err(error),
@@ -626,6 +638,7 @@ impl Msg {
             | Self::CreateFieldsLoaded { .. }
             | Self::ChildScreensLoaded { .. }
             | Self::PicksLoaded { .. }
+            | Self::PeopleRead { .. }
             | Self::IssueCreated { .. }
             | Self::BoardLoaded { .. }
             | Self::BacklogLoaded { .. } => self
@@ -809,6 +822,11 @@ pub enum Cmd {
         owner: PickOwner,
         read: PickRead,
     },
+    ReadPeople {
+        epoch: u64,
+        project: String,
+        generation: u64,
+    },
     CreateIssue {
         epoch: u64,
         generation: u64,
@@ -931,6 +949,7 @@ impl Cmd {
             | Self::LoadCreateFields { .. }
             | Self::LoadLanding { .. }
             | Self::LoadPicks { .. }
+            | Self::ReadPeople { .. }
             | Self::SaveProperty { .. }
             | Self::MoveIssues { .. }
             | Self::RereadSections { .. }
@@ -1044,6 +1063,7 @@ pub struct AppModel {
     palette: Option<Palette>,
     palette_serial: u64,
     pause: Pause,
+    people: People,
     recent: Recent,
     kept_screens: KeptScreens,
     pending_pick: Option<PendingPick>,
@@ -1117,6 +1137,7 @@ impl AppModel {
             palette: None,
             palette_serial: 0,
             pause: Pause::default(),
+            people: People::default(),
             recent: Recent::default(),
             kept_screens: KeptScreens::default(),
             pending_pick: None,
@@ -1189,6 +1210,12 @@ impl AppModel {
                 result,
             } => self.issues_opened(epoch, &project, generation, result),
             msg @ Msg::ListPage { .. } => self.list_message(msg),
+            Msg::PeopleRead {
+                epoch,
+                project,
+                generation,
+                result,
+            } => self.people_read(epoch, &project, generation, result),
             Msg::IssueRead {
                 epoch,
                 generation,
@@ -1388,6 +1415,7 @@ impl AppModel {
         self.issues = None;
         self.memories.clear();
         self.filters.reset();
+        self.forget_people();
         self.board_filters = BoardFilters::default();
         self.pane = None;
         self.create = None;
@@ -1730,6 +1758,12 @@ impl AppModel {
             | Intent::TryFilterAgain
             | Intent::ToggleTypeList
             | Intent::CloseTypeList
+            | Intent::ClearTypes
+            | Intent::ToggleAssigneeList
+            | Intent::CloseAssigneeList
+            | Intent::TickPerson { .. }
+            | Intent::FindPerson { .. }
+            | Intent::ClearPeople
             | Intent::TickType { .. }) => self.list_intent(&intent),
             Intent::TogglePill { pill } => self.toggle_pill(pill),
             Intent::ToggleValue { pill, token } => self.toggle_value(pill, &token),
@@ -2608,6 +2642,7 @@ mod membership;
 mod navigate;
 mod option_list;
 mod palette;
+mod people;
 mod pills;
 mod properties;
 mod property_edit;

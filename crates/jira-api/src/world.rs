@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::local_jira::jql::{self, Field, JqlError, Order, OrderField, Query};
 use crate::model::Person;
 use crate::port::MOVE_LIMIT;
+use crate::text::words;
 use crate::time::{civil_from_days, days_from_civil};
 
 pub const MANAGER_ID: &str = "5b10ac8d82e05b22cc7d4ef5";
@@ -40,6 +41,9 @@ const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
 const GROUP_PAGE_FAILED: &str = "The page could not be read.";
+const PEOPLE_TIMEOUT: &str = "Jira did not answer in time.";
+const PEOPLE_PAGE: usize = 50;
+pub const PHANTOM_ACCOUNT: &str = "phantom-account";
 const TODO_LIMITED: &str = "Rate limit exceeded.";
 pub const FAKE_EPOCH: i64 = days_from_civil(2026, 11, 19) * 86_400 + 9 * 3_600;
 
@@ -943,6 +947,19 @@ impl FilterFault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct PeopleFault {
+    project: String,
+    page: usize,
+    armed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Assignable {
+    accounts: Vec<String>,
+    page: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PhantomType {
     project: String,
     name: String,
@@ -1249,6 +1266,9 @@ pub struct World {
     list_faults: Vec<ListFault>,
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
     filter_faults: Vec<FilterFault>,
+    people_faults: Vec<PeopleFault>,
+    assignable: BTreeMap<String, Assignable>,
+    phantom_people: BTreeSet<String>,
     phantoms: Vec<PhantomType>,
     closed_routes: BTreeSet<(String, String, String)>,
     unreachable: BTreeSet<(String, String)>,
@@ -1284,6 +1304,18 @@ fn text_of(value: &Value) -> Option<&str> {
     value.as_str()
 }
 
+fn leaves_of(query: &Query, field: Field) -> impl Iterator<Item = &jql::Filter> {
+    query
+        .filters
+        .iter()
+        .chain(query.either.iter().flatten())
+        .filter(move |f| f.field == field)
+}
+
+fn names_account(account_id: &str) -> bool {
+    matches!(account_id, MANAGER_ID | RILEY_ID | SAM_ID | BLANK_NAMED_ID)
+}
+
 fn user_value(account_id: &str) -> Value {
     let name = match account_id {
         MANAGER_ID => MANAGER_NAME,
@@ -1298,6 +1330,15 @@ fn user_value(account_id: &str) -> Value {
         "active": true,
         "accountType": "atlassian",
     })
+}
+
+fn person_matches(person: &Person, needle: &str) -> bool {
+    needle.is_empty()
+        || person.display_name.to_lowercase().contains(needle)
+        || person
+            .email_address
+            .as_deref()
+            .is_some_and(|email| email.to_lowercase().contains(needle))
 }
 
 fn person_value(person: &Person) -> Value {
@@ -1599,34 +1640,108 @@ impl World {
         let needle = query.unwrap_or_default().to_lowercase();
         self.people
             .values()
-            .filter(|person| {
-                needle.is_empty()
-                    || person.display_name.to_lowercase().contains(&needle)
-                    || person
-                        .email_address
-                        .as_deref()
-                        .is_some_and(|email| email.to_lowercase().contains(&needle))
-            })
+            .filter(|person| person_matches(person, &needle))
             .map(person_value)
             .collect()
     }
 
     pub fn assignable_people(&self, project: &str, query: Option<&str>) -> Outcome {
-        self.assignable_for(Some(project), None, query)
+        let key = self.assignable_project(Some(project), None)?;
+        self.people_page(&key, query, None, None)
     }
 
     pub fn assignable_for(
-        &self,
+        &mut self,
         project: Option<&str>,
         issue_key: Option<&str>,
         query: Option<&str>,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
     ) -> Outcome {
+        let key = self.assignable_project(project, issue_key)?;
+        if let Some(held) = self.assignable.get(&key) {
+            let page = clamp(start_at, 0, usize::MAX) / held.page.max(1) + 1;
+            for fault in &mut self.people_faults {
+                if fault.armed && fault.page == page && fault.project.eq_ignore_ascii_case(&key) {
+                    fault.armed = false;
+                    return Err(Refusal::new(503, PEOPLE_TIMEOUT));
+                }
+            }
+        }
+        self.people_page(&key, query, start_at, max_results)
+    }
+
+    fn assignable_project(
+        &self,
+        project: Option<&str>,
+        issue_key: Option<&str>,
+    ) -> Result<String, Refusal> {
         let key = match issue_key {
             Some(issue) => self.issue(issue).ok_or_else(missing_issue)?.project.clone(),
             None => project.unwrap_or_default().trim().to_owned(),
         };
-        self.project(&key).ok_or_else(|| missing_project(&key))?;
-        ok(Value::Array(self.matching_people(query)))
+        let def = self.project(&key).ok_or_else(|| missing_project(&key))?;
+        Ok(def.key.clone())
+    }
+
+    fn people_page(
+        &self,
+        key: &str,
+        query: Option<&str>,
+        start_at: Option<u32>,
+        max_results: Option<u32>,
+    ) -> Outcome {
+        let start = clamp(start_at, 0, usize::MAX);
+        let size = clamp(max_results, PEOPLE_PAGE, usize::MAX);
+        let Some(held) = self.assignable.get(key) else {
+            return ok(Value::Array(paged(
+                &self.matching_people(query),
+                start,
+                size,
+            )));
+        };
+        let size = size.min(held.page);
+        let needle = query.unwrap_or_default().to_lowercase();
+        let listed: Vec<Value> = held
+            .accounts
+            .iter()
+            .filter_map(|account| self.people.get(account))
+            .filter(|person| person_matches(person, &needle))
+            .map(person_value)
+            .collect();
+        ok(Value::Array(paged(&listed, start, size)))
+    }
+
+    pub fn add_people_fault(&mut self, project: &str, page: u32) {
+        self.people_faults.push(PeopleFault {
+            project: project.to_owned(),
+            page: usize::try_from(page).unwrap_or(usize::MAX),
+            armed: false,
+        });
+    }
+
+    pub fn list_assignable(&mut self, project: &str, accounts: Vec<String>, page: usize) {
+        if let Some(def) = self.project(project) {
+            let key = def.key.clone();
+            self.assignable.insert(key, Assignable { accounts, page });
+        }
+    }
+
+    pub fn add_phantom_person(&mut self, project: &str, name: &str) {
+        self.add_person(PHANTOM_ACCOUNT, name);
+        self.phantom_people.insert(PHANTOM_ACCOUNT.to_owned());
+        let Some(key) = self.project(project).map(|def| def.key.clone()) else {
+            return;
+        };
+        let held: Vec<String> = self.people.keys().cloned().collect();
+        let list = self.assignable.entry(key).or_insert_with(|| Assignable {
+            accounts: held,
+            page: usize::MAX,
+        });
+        list.accounts.retain(|account| account != PHANTOM_ACCOUNT);
+        let before_last = list.accounts.len().saturating_sub(1);
+        list.accounts
+            .insert(before_last, PHANTOM_ACCOUNT.to_owned());
     }
 
     pub fn find_people(&self, query: Option<&str>) -> Outcome {
@@ -1734,6 +1849,26 @@ impl World {
 
     pub fn number_after(&mut self, project: &str, last: u32) {
         self.counters.insert(project.to_owned(), last);
+    }
+
+    pub fn renumber(&mut self, from: &str, to: &str) {
+        let moved = self.issues.iter().position(|issue| issue.key == from);
+        let held = self.issues.iter().position(|issue| issue.key == to);
+        let Some(moved) = moved else {
+            return;
+        };
+        if let Some(held) = held {
+            from.clone_into(&mut self.issues[held].key);
+        }
+        to.clone_into(&mut self.issues[moved].key);
+        let project = self.issues[moved].project.clone();
+        let number = to
+            .rsplit_once('-')
+            .and_then(|(_, number)| number.parse::<u32>().ok());
+        if let Some(number) = number {
+            let counter = self.counters.entry(project).or_insert(0);
+            *counter = (*counter).max(number);
+        }
     }
 
     pub fn forget_issue(&mut self, key: &str) {
@@ -1905,7 +2040,10 @@ impl World {
         })
     }
 
-    pub fn myself(&self) -> Outcome {
+    pub fn myself(&mut self) -> Outcome {
+        for fault in &mut self.people_faults {
+            fault.armed = true;
+        }
         ok(json!({
             "accountId": MANAGER_ID,
             "displayName": MANAGER_NAME,
@@ -2326,6 +2464,8 @@ impl World {
     ) -> Outcome {
         let (query, hits) = self.found(text)?;
         self.refuse_unknown_types(&query)?;
+        self.refuse_unknown_people(&query)?;
+        self.refuse_unknown_keys(&query)?;
         self.meet_group_search(&query, next_page_token)?;
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
@@ -2394,12 +2534,51 @@ impl World {
             || self.phantoms.iter().any(|p| p.id == id)
     }
 
+    fn holds_person(&self, account: &str) -> bool {
+        let listed = self.people.contains_key(account) && !self.phantom_people.contains(account);
+        listed
+            || names_account(account)
+            || self
+                .issues
+                .iter()
+                .any(|issue| issue.assignee.as_deref() == Some(account))
+    }
+
+    fn refuse_unknown_people(&self, query: &Query) -> Result<(), Refusal> {
+        let unknown = leaves_of(query, Field::Assignee)
+            .filter(|f| !f.cmp.is_negative())
+            .flat_map(|f| &f.values)
+            .filter(|value| !value.eq_ignore_ascii_case("empty"))
+            .find(|value| !self.holds_person(value));
+        match unknown {
+            Some(account) => Err(Refusal::new(
+                400,
+                &format!("The value '{account}' does not exist for the field 'assignee'."),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn refuse_unknown_keys(&self, query: &Query) -> Result<(), Refusal> {
+        let unknown = leaves_of(query, Field::Key)
+            .flat_map(|f| &f.values)
+            .find(|value| {
+                !self
+                    .issues
+                    .iter()
+                    .any(|issue| issue.key.eq_ignore_ascii_case(value))
+            });
+        match unknown {
+            Some(key) => Err(Refusal::new(
+                400,
+                &format!("An issue with key '{key}' does not exist for field 'key'."),
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn refuse_unknown_types(&self, query: &Query) -> Result<(), Refusal> {
-        let unknown = query
-            .filters
-            .iter()
-            .chain(query.either.iter().flatten())
-            .filter(|f| f.field == Field::IssueType)
+        let unknown = leaves_of(query, Field::IssueType)
             .flat_map(|f| &f.values)
             .any(|value| {
                 !value.is_empty()
@@ -2447,7 +2626,7 @@ impl World {
 
     #[must_use]
     pub fn group_search(&self, text: &str, token: Option<&str>) -> Option<GroupSearch> {
-        let query = jql::parse_unterminated(text).ok()?;
+        let query = jql::parse(text).ok()?;
         self.group_of(&query, token)
     }
 
@@ -2489,8 +2668,16 @@ impl World {
             group,
             project,
             page,
-            text: query.filters.iter().any(|f| f.field == Field::Text),
-            picks: !query.either.is_empty()
+            text: query
+                .filters
+                .iter()
+                .chain(query.either.iter().flatten())
+                .any(|f| f.field == Field::Text),
+            picks: query
+                .either
+                .iter()
+                .flatten()
+                .any(|f| !matches!(f.field, Field::Key | Field::Text))
                 || query.filters.iter().any(|f| {
                     matches!(
                         f.field,
@@ -3691,15 +3878,15 @@ fn parse_query(text: &str) -> Result<Query, Refusal> {
     })
 }
 
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-}
-
 fn holds_words(summary: &str, wanted: &str) -> bool {
     let held: BTreeSet<String> = words(summary).collect();
-    words(wanted).all(|word| held.contains(&word))
+    let open = wanted
+        .strip_suffix('*')
+        .is_some_and(|rest| !rest.ends_with('\\'));
+    let mut asked: Vec<String> = words(wanted).collect();
+    let begun = if open { asked.pop() } else { None };
+    asked.iter().all(|word| held.contains(word))
+        && begun.is_none_or(|prefix| held.iter().any(|word| word.starts_with(&prefix)))
 }
 
 fn holds_sprint(issue: &IssueRec, sprint: u32) -> bool {

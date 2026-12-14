@@ -45,11 +45,13 @@ fn text_matches_every_word_of_the_summary_in_any_case_and_nothing_else() {
         &mut world,
         "project = CASE AND text ~ \"attachments vanish\"",
     );
+    let begun = keys(&mut world, "project = CASE AND text ~ \"attach*\"");
     let described = keys(&mut world, "project = CASE AND text ~ \"reported\"");
     let escaped = keys(&mut world, r#"project = CASE AND text ~ "\"intake\" form""#);
 
     assert_eq!(both, ["CASE-5"]);
     assert_eq!(part, Vec::<String>::new());
+    assert_eq!(begun, ["CASE-5"]);
     assert_eq!(one_missing, Vec::<String>::new());
     assert_eq!(described, Vec::<String>::new());
     assert_eq!(escaped, ["CASE-8"]);

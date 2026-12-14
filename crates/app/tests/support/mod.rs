@@ -5,6 +5,7 @@ pub mod board_filters;
 pub mod content;
 pub mod epics;
 pub mod large;
+pub mod people;
 pub mod screen_fields;
 
 use std::collections::BTreeMap;
@@ -1083,6 +1084,14 @@ impl Ui<'_> {
         let state = self
             .cx
             .read_entity(&self.shell, |shell, _| shell.pill_search().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
+    pub fn people_search_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.people_search().clone());
         self.cx
             .read_entity(&state, |state, _| state.value().to_string())
     }

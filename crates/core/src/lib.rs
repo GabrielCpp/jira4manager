@@ -29,3 +29,4 @@ pub use ports::JiraConnector;
 pub use runner::{Core, CoreHandle, Ports};
 pub use snapshot::{CoreEvent, Intent, Snapshot};
 pub use state::pause::PAUSE;
+pub use state::refused_filter::LineSource;

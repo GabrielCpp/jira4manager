@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use crate::state::field_kind::FieldKind;
+use crate::state::refused_filter::LineSource;
 use adf::DescriptionView;
 
 pub use crate::state::content_edit::{OpenedBy, Tab};
@@ -490,8 +491,35 @@ pub struct ToolbarView {
     pub count: Option<String>,
     pub count_quiet: bool,
     pub indicator: Indicator,
+    pub text: TextBoxView,
     pub types: TypePickerView,
+    pub assignee: AssigneePickerView,
     pub jql: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextBoxView {
+    pub text: String,
+    pub revision: u64,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssigneePickerView {
+    pub name: String,
+    pub enabled: bool,
+    pub ticked: bool,
+    pub list: PeopleView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeopleView {
+    Closed,
+    Loading,
+    Listed {
+        search: PillSearch,
+        people: Vec<PickerTick>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -500,11 +528,11 @@ pub struct TypePickerView {
     pub enabled: bool,
     pub open: bool,
     pub ticked: bool,
-    pub options: Vec<TypeTick>,
+    pub options: Vec<PickerTick>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypeTick {
+pub struct PickerTick {
     pub id: String,
     pub name: String,
     pub ticked: bool,
@@ -659,6 +687,7 @@ pub enum ListEnd {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedFilterView {
+    pub source: LineSource,
     pub message: String,
     pub retry_enabled: bool,
     pub announcement: u64,
@@ -1259,6 +1288,16 @@ pub enum Intent {
     },
     ToggleTypeList,
     CloseTypeList,
+    ClearTypes,
+    ToggleAssigneeList,
+    CloseAssigneeList,
+    TickPerson {
+        id: String,
+    },
+    FindPerson {
+        text: String,
+    },
+    ClearPeople,
     TickType {
         id: String,
     },

@@ -1,3 +1,4 @@
+pub mod assignee_picker;
 pub mod attach_picker;
 pub mod backlog;
 pub mod backlog_menu;
@@ -44,6 +45,7 @@ pub mod session;
 pub mod shell;
 pub mod sidebar;
 pub mod status_change;
+pub mod tick_picker;
 pub mod type_picker;
 pub mod value_pills;
 pub mod windowed;

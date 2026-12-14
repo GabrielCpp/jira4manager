@@ -23,7 +23,9 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
     expected.extend(
         [
             "issues-new-issue",
+            "issues-filter-text",
             "issues-type",
+            "issues-assignee",
             "issues-show-done",
             "issue-list",
         ]

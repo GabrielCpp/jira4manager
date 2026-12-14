@@ -233,8 +233,9 @@ impl JiraApi for ExtendedJira {
         &self,
         scope: AssignableIn<'_>,
         query: Option<&str>,
+        start_at: u32,
     ) -> Result<Vec<Person>, JiraError> {
-        self.inner.assignable_people(scope, query).await
+        self.inner.assignable_people(scope, query, start_at).await
     }
 
     async fn find_people(&self, query: &str) -> Result<Vec<Person>, JiraError> {

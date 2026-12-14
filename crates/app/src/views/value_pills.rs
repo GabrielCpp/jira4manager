@@ -14,7 +14,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::strings;
-use crate::views::{board_picker, send, type_picker};
+use crate::views::{assignee_picker, board_picker, send, type_picker};
 use crate::widget::{
     ListStep, button, highlight_frame, list_keys, list_moves, note, popover_panel, quiet_text,
     region, select_option, text_input, tick_glyph,
@@ -29,6 +29,7 @@ pub enum FocusTarget {
     BoardFocused,
     FilterText,
     TypeButton,
+    AssigneeButton,
 }
 
 pub type Pending = Rc<Cell<Option<FocusTarget>>>;
@@ -141,7 +142,8 @@ pub fn drawn(target: FocusTarget, pills: &[PillView]) -> bool {
         | FocusTarget::BoardLine
         | FocusTarget::BoardFocused
         | FocusTarget::FilterText
-        | FocusTarget::TypeButton => true,
+        | FocusTarget::TypeButton
+        | FocusTarget::AssigneeButton => true,
     }
 }
 
@@ -176,6 +178,7 @@ pub fn target_id(
             .map_or_else(|| board_picker::PICKER_ID.to_owned(), |(id, _)| id),
         FocusTarget::FilterText => format!("{}-filter-text", bar.prefix()),
         FocusTarget::TypeButton => type_picker::BUTTON_ID.to_owned(),
+        FocusTarget::AssigneeButton => assignee_picker::BUTTON_ID.to_owned(),
         FocusTarget::Pill(pill) => pill_id(bar, pill),
         FocusTarget::Search(pill) => search_id(bar, pill),
         FocusTarget::Highlighted(pill) => pills

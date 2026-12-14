@@ -12,12 +12,13 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::theme::DIMMED;
 use crate::views::count_tip::CountControls;
 use crate::views::issue_groups::{self, Entry as GroupEntry};
+use crate::views::issues_toolbar::Inputs;
 use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
-use crate::views::type_picker::TypeControls;
+use crate::views::tick_picker::PickerControls;
 use crate::views::value_pills::{FocusTarget, Pending};
 use crate::views::{filter, issues_toolbar, list_end, refused_filter, send};
-use crate::widget::{button, focus_ring, note, region, ring_color, select};
+use crate::widget::{busy, button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
 
 #[must_use]
@@ -218,7 +219,8 @@ fn render_entry(entry: &Entry, controls: &EntryControls, cx: &App) -> AnyElement
 pub struct Controls<'a> {
     pub rows: &'a ListState,
     pub list_focus: &'a FocusHandle,
-    pub types: TypeControls<'a>,
+    pub pickers: PickerControls<'a>,
+    pub inputs: Inputs<'a>,
     pub list_focused: bool,
     pub row_fit: RowFit,
     pub count: CountControls<'a>,
@@ -248,8 +250,14 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let _scope = a11y::enter("issues");
-    let toolbar =
-        issues_toolbar::render(&issues.toolbar, controls.types, &controls.count, handle, cx);
+    let toolbar = issues_toolbar::render(
+        &issues.toolbar,
+        controls.pickers,
+        controls.inputs,
+        &controls.count,
+        handle,
+        cx,
+    );
     let list_focus = controls.list_focus.clone().tab_index(0).tab_stop(true);
     let windowed = matches!(issues.state, IssuesState::Groups { .. });
     let mut list = select("issue-list", strings::ISSUE_LIST)
@@ -289,7 +297,7 @@ pub fn render(
             if let Some(message) = banner {
                 list = list.child(banner_line(message, handle, cx).mb_1());
             }
-            list = list.child(no_match(line, controls.types.pending, handle, cx));
+            list = list.child(no_match(line, controls.pickers.pending, handle, cx));
         }
         IssuesState::Failed(message) => {
             let failed = Failure {
@@ -311,14 +319,9 @@ pub fn render(
         .flex()
         .flex_col()
         .when(dimmed, |lists| lists.opacity(DIMMED))
-        .a11y_synthetic_children(move |tree| {
-            if dimmed {
-                tree.parent_node().set_busy();
-            }
-        })
         .child(list)
         .children(ring);
-    a11y::update(LISTS_ID, |node| node.pending = dimmed);
+    let lists = busy(lists, LISTS_ID, dimmed);
     v_flex()
         .flex_1()
         .min_h_0()
@@ -329,7 +332,7 @@ pub fn render(
             issues
                 .refused
                 .as_ref()
-                .map(|line| refused_filter::render(line, handle, cx)),
+                .map(|line| refused_filter::render(line, controls.pickers.pending, handle, cx)),
         )
         .child(lists)
 }
@@ -358,10 +361,10 @@ fn no_match(line: &str, pending: &Pending, handle: &Rc<CoreHandle>, cx: &App) ->
                 .text_color(cx.theme().muted_foreground),
         )
         .child(
-            button("issues-no-match-clear", copy::CLEAR_FILTERS).on_click(filter::send_and_focus(
+            button("issues-clear-filters", copy::CLEAR_FILTERS).on_click(filter::send_and_focus(
                 handle,
                 pending,
-                FocusTarget::TypeButton,
+                FocusTarget::FilterText,
                 Intent::ClearFilters,
             )),
         )

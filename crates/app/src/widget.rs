@@ -1117,6 +1117,16 @@ pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> 
 }
 
 #[must_use]
+pub fn busy(element: Stateful<Div>, id: &str, on: bool) -> Stateful<Div> {
+    a11y::update(id, |node| node.pending = on);
+    element.a11y_synthetic_children(move |tree| {
+        if on {
+            tree.parent_node().set_busy();
+        }
+    })
+}
+
+#[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     region(id, text, role).child(SharedString::from(text.to_owned()))
 }

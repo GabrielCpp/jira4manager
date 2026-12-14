@@ -60,3 +60,10 @@ reasons = [
 "crates/core/src" = "jira4manager"
 "crates/jira-api/src" = "jira4manager"
 "xtask/src" = "jira4manager"
+
+[[check-clones.coincidence]]
+files = ["crates/app/src/views/assignee_picker.rs", "crates/app/src/views/type_picker.rs"]
+reasons = [
+  "the Assignee picker's import block names the people snapshot types and the search box it draws above its options, so it changes when the people list gains or drops a part",
+  "the Type picker's import block names the type picker snapshot and the copy of its empty note, so it changes when the type list gains or drops a part",
+]

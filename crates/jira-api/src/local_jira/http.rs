@@ -294,7 +294,7 @@ async fn route(
 ) -> Option<Outcome> {
     let outcome = match (method.as_str(), segments) {
         ("GET", ["rest", "api", "3", "myself"]) => {
-            fake.run(Some(Call::Myself), "", raw_query, false, |w| w.myself())
+            fake.run(Some(Call::Myself), "", raw_query, false, World::myself)
                 .await
         }
         ("GET", ["rest", "api", "3", "project", "search"]) => {
@@ -509,7 +509,15 @@ async fn route(
                 target,
                 raw_query,
                 false,
-                |w| w.assignable_for(project, issue, param(query, "query")),
+                |w| {
+                    w.assignable_for(
+                        project,
+                        issue,
+                        param(query, "query"),
+                        number(query, "startAt"),
+                        number(query, "maxResults"),
+                    )
+                },
             )
             .await
         }

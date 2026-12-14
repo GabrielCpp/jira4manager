@@ -1979,7 +1979,7 @@ async fn assignable_people_ask_for_the_project_and_leave_out_text_when_none_is_t
         .await;
 
     let people = client_for(&server)
-        .assignable_people(AssignableIn::Project("CASE"), None)
+        .assignable_people(AssignableIn::Project("CASE"), None, 0)
         .await
         .unwrap();
 
@@ -1988,6 +1988,46 @@ async fn assignable_people_ask_for_the_project_and_leave_out_text_when_none_is_t
     assert_eq!(people[1].second_line(), "712020:8");
     let sent = server.received_requests().await.unwrap();
     assert!(!sent[0].url.query().unwrap().contains("query="));
+}
+
+#[tokio::test]
+async fn assignable_people_send_a_start_only_past_the_first_page() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/user/assignable/search"))
+        .respond_with(json_answer("session/assignable-people.json"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let jira = client_for(&server);
+
+    jira.assignable_people(AssignableIn::Project("CASE"), None, 0)
+        .await
+        .unwrap();
+    jira.assignable_people(AssignableIn::Project("CASE"), None, 40)
+        .await
+        .unwrap();
+
+    let sent = server.received_requests().await.unwrap();
+    let queries: Vec<Vec<(String, String)>> = sent
+        .iter()
+        .map(|request| {
+            request
+                .url
+                .query_pairs()
+                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                .collect()
+        })
+        .collect();
+    let first = [("project", "CASE"), ("maxResults", "50")];
+    let second = [("project", "CASE"), ("maxResults", "50"), ("startAt", "40")];
+    let expected = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    assert_eq!(queries, [expected(&first), expected(&second)]);
 }
 
 #[tokio::test]
@@ -2012,7 +2052,7 @@ async fn assignable_people_and_the_site_search_carry_the_typed_text() {
     let jira = client_for(&server);
 
     assert_eq!(
-        jira.assignable_people(AssignableIn::Project("CASE"), Some("da na"))
+        jira.assignable_people(AssignableIn::Project("CASE"), Some("da na"), 0)
             .await
             .unwrap()
             .len(),
@@ -2037,7 +2077,7 @@ async fn assignable_people_of_an_issue_name_the_issue_and_no_project() {
         .await;
 
     let people = client_for(&server)
-        .assignable_people(AssignableIn::Issue("CASE-3"), Some("an"))
+        .assignable_people(AssignableIn::Issue("CASE-3"), Some("an"), 0)
         .await
         .unwrap();
 
@@ -2587,7 +2627,7 @@ async fn the_picker_reads_send_a_429_once_and_return_its_wait() {
 
     let answers = [
         jira.project_boards("CASE", 0).await.map(|_| ()),
-        jira.assignable_people(AssignableIn::Issue("CASE-3"), None)
+        jira.assignable_people(AssignableIn::Issue("CASE-3"), None, 0)
             .await
             .map(|_| ()),
         jira.find_people("an").await.map(|_| ()),

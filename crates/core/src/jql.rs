@@ -1,7 +1,9 @@
 use jira_api::IssueRow;
 
-use crate::state::filter::{is_standard, matches_text, needle_of};
+use crate::state::filter::is_standard;
 use crate::state::groups::ListKind;
+use crate::state::issue_filter::IssueFilter;
+use crate::state::search_text::SearchText;
 use crate::state::value_filters::{LabelMode, Pill};
 pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};
 
@@ -16,7 +18,7 @@ pub struct ListQuery {
     pub kind: ListKind,
     pub project: String,
     pub type_ids: Vec<String>,
-    pub text: Option<String>,
+    pub text: Option<SearchText>,
     pub picks: Picks,
 }
 
@@ -26,28 +28,20 @@ impl ListQuery {
         kind: ListKind,
         project: &str,
         scope_type_ids: &[String],
-        ticked: &[String],
-        text: &str,
+        filter: &IssueFilter,
     ) -> Self {
-        let type_ids = if ticked.is_empty() {
+        let type_ids = if filter.types.is_empty() {
             scope_type_ids.to_vec()
         } else {
-            ticked.to_vec()
+            filter.types.clone()
         };
-        let trimmed = text.trim();
         Self {
             kind,
             project: project.to_owned(),
             type_ids,
-            text: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
-            picks: Picks::default(),
+            text: filter.text.clone(),
+            picks: filter.people.clone(),
         }
-    }
-
-    #[must_use]
-    pub fn with_picks(mut self, picks: Picks) -> Self {
-        self.picks = picks;
-        self
     }
 
     #[must_use]
@@ -61,16 +55,21 @@ impl ListQuery {
             clauses.push(format!("issuetype in ({})", self.type_ids.join(", ")));
         }
         clauses.extend(value_clauses(&self.picks));
-        clauses.extend(
-            self.text
-                .as_deref()
-                .map(|text| format!("text ~ {}", quote(text))),
-        );
+        clauses.extend(self.text.as_ref().map(SearchText::clause));
         format!("{} {ORDER}", clauses.join(" AND "))
     }
 
     #[must_use]
-    pub fn admits(&self, row: &IssueRow) -> bool {
+    pub fn without_key(&self) -> Option<Self> {
+        let text = self.text.as_ref().filter(|text| text.key().is_some())?;
+        Some(Self {
+            text: Some(text.without_key()),
+            ..self.clone()
+        })
+    }
+
+    #[must_use]
+    pub fn admits(&self, row: &IssueRow, judge_text: bool) -> bool {
         let kind = row.fields.issuetype.as_ref();
         let typed = if self.type_ids.is_empty() {
             kind.is_none_or(is_standard)
@@ -79,15 +78,21 @@ impl ListQuery {
         };
         typed
             && self.picks.passes(row)
-            && matches_text(
-                row,
-                needle_of(self.text.as_deref().unwrap_or_default()).as_deref(),
-            )
+            && (!judge_text
+                || self
+                    .text
+                    .as_ref()
+                    .is_none_or(|text| text.matches(&row.key, &row.fields.summary)))
     }
 }
 
 #[must_use]
-pub fn issues_echo(project: &str, type_names: &[&str], show_done: bool) -> String {
+pub fn issues_echo(
+    project: &str,
+    type_names: &[&str],
+    show_done: bool,
+    filter: &IssueFilter,
+) -> String {
     let mut clauses = vec![format!("project = {project}")];
     clauses.push(match type_names {
         [] => "issuetype in standardIssueTypes()".to_string(),
@@ -101,6 +106,8 @@ pub fn issues_echo(project: &str, type_names: &[&str], show_done: bool) -> Strin
                 .join(", ")
         ),
     });
+    clauses.extend(value_clauses(&filter.people));
+    clauses.extend(filter.text.as_ref().map(SearchText::clause));
     clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
     format!("{} {ORDER}", clauses.join(" AND "))
 }
@@ -290,7 +297,7 @@ mod tests {
 
         for (names, show_done, head) in cases {
             assert_eq!(
-                issues_echo("CASE", names, show_done),
+                issues_echo("CASE", names, show_done, &IssueFilter::default()),
                 format!("{head}{tail}")
             );
             assert!(head.contains(done_clause(show_done)));
@@ -326,7 +333,12 @@ mod tests {
     #[test]
     fn a_type_name_with_a_quote_or_a_backslash_is_escaped_like_the_text() {
         assert_eq!(
-            issues_echo("CASE", &["Odd \"one\" a\\b"], false),
+            issues_echo(
+                "CASE",
+                &["Odd \"one\" a\\b"],
+                false,
+                &IssueFilter::default()
+            ),
             "project = CASE AND issuetype = \"Odd \\\"one\\\" a\\\\b\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
         );
     }
@@ -335,7 +347,7 @@ mod tests {
     fn a_type_name_with_a_jql_reserved_character_is_quoted() {
         for name in ["Bug/Fix", "Sub,task", "Q&A", "Idea (new)", "Bug"] {
             assert_eq!(
-                issues_echo("CASE", &[name], false),
+                issues_echo("CASE", &[name], false, &IssueFilter::default()),
                 format!(
                     "project = CASE AND issuetype = \"{name}\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
                 ),
@@ -420,19 +432,37 @@ mod tests {
         );
     }
 
+    fn filter(types: &[&str], text: &str) -> IssueFilter {
+        IssueFilter {
+            types: types.iter().map(|id| (*id).to_owned()).collect(),
+            text: SearchText::read(text),
+            people: Picks::default(),
+        }
+    }
+
     #[test]
-    fn an_open_list_query_takes_the_ticked_types_and_the_trimmed_text() {
+    fn an_open_list_query_takes_the_ticked_types_and_the_text_clause() {
         let query = ListQuery::of(
             ListKind::Open,
             "CASE",
             &scope(),
-            &["10001".to_owned()],
-            "  export timeout ",
+            &filter(&["10001"], "  export timeout "),
         );
 
         assert_eq!(
             query.jql(),
-            "project = CASE AND statusCategory != Done AND issuetype in (10001) AND text ~ \"export timeout\" ORDER BY priority DESC, updated DESC"
+            "project = CASE AND statusCategory != Done AND issuetype in (10001) AND text ~ \"export\" AND text ~ \"timeout\" ORDER BY priority DESC, updated DESC"
+        );
+    }
+
+    #[test]
+    fn a_text_ending_in_a_space_writes_no_wildcard() {
+        let query = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&[], "export "));
+
+        assert!(
+            query.jql().contains("text ~ \"export\" "),
+            "{}",
+            query.jql()
         );
     }
 
@@ -442,8 +472,7 @@ mod tests {
             ListKind::Open,
             "CASE",
             &scope(),
-            &["10001".to_owned(), "10002".to_owned()],
-            "",
+            &filter(&["10001", "10002"], ""),
         );
 
         assert_eq!(
@@ -454,7 +483,7 @@ mod tests {
 
     #[test]
     fn an_open_list_query_without_a_tick_lists_every_scope_type() {
-        let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &[], "");
+        let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &filter(&[], ""));
 
         assert_eq!(query.type_ids, scope());
         assert_eq!(
@@ -464,16 +493,8 @@ mod tests {
     }
 
     #[test]
-    fn blank_text_writes_no_text_clause() {
-        let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &[], "  \t ");
-
-        assert_eq!(query.text, None);
-        assert!(!query.jql().contains("text ~"));
-    }
-
-    #[test]
     fn a_list_query_with_no_type_ids_leaves_the_type_clause_out() {
-        let query = ListQuery::of(ListKind::Open, "CASE", &[], &[], "");
+        let query = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&[], ""));
 
         assert_eq!(
             query.jql(),
@@ -483,7 +504,7 @@ mod tests {
 
     #[test]
     fn the_done_list_searches_the_last_thirty_days() {
-        let query = ListQuery::of(ListKind::Done, "CASE", &scope(), &[], "");
+        let query = ListQuery::of(ListKind::Done, "CASE", &scope(), &filter(&[], ""));
 
         assert_eq!(
             query.jql(),
@@ -492,42 +513,48 @@ mod tests {
     }
 
     #[test]
-    fn a_list_query_admits_a_row_of_its_types_whose_key_or_summary_holds_its_text() {
-        let typed = ListQuery::of(ListKind::Open, "CASE", &["1".to_owned()], &[], "Export");
-        let other_type = ListQuery::of(ListKind::Open, "CASE", &["2".to_owned()], &[], "");
-        let standard = ListQuery::of(ListKind::Open, "CASE", &[], &[], "");
+    fn blank_text_and_a_lone_quote_write_no_text_clause() {
+        for typed in ["  \t ", "\"", ""] {
+            let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &filter(&[], typed));
+
+            assert_eq!(query.text, None);
+            assert!(!query.jql().contains("text ~"));
+        }
+    }
+
+    #[test]
+    fn a_list_query_admits_a_row_of_its_types_and_judges_the_text_when_asked() {
+        let typed = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&["1"], "Export"));
+        let other_type = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&["2"], ""));
+        let standard = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&[], ""));
         let row = crate::test_rows::row_with("CASE-7", "export timeout", "To Do");
         let mut sub_task = row.clone();
         if let Some(kind) = sub_task.fields.issuetype.as_mut() {
             kind.subtask = true;
         }
+        let gateway = ListQuery::of(ListKind::Open, "CASE", &[], &filter(&["1"], "gateway"));
 
-        assert!(typed.admits(&row));
-        assert!(
-            !ListQuery::of(ListKind::Open, "CASE", &["1".to_owned()], &[], "gateway").admits(&row)
-        );
-        assert!(!other_type.admits(&row));
-        assert!(standard.admits(&row));
-        assert!(!standard.admits(&sub_task));
+        assert!(typed.admits(&row, true));
+        assert!(!gateway.admits(&row, true));
+        assert!(gateway.admits(&row, false));
+        assert!(!other_type.admits(&row, true));
+        assert!(standard.admits(&row, true));
+        assert!(!standard.admits(&sub_task, true));
     }
 
     #[test]
     fn a_quote_in_the_list_text_is_escaped() {
-        let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &[], "export \"timeout\"");
-
-        assert!(
-            query.jql().contains("text ~ \"export \\\"timeout\\\"\""),
-            "{}",
-            query.jql()
+        let query = ListQuery::of(
+            ListKind::Open,
+            "CASE",
+            &scope(),
+            &filter(&[], "export \"timeout\""),
         );
-    }
-
-    #[test]
-    fn a_backslash_in_the_list_text_is_written_twice_before_quotes_are_escaped() {
-        let query = ListQuery::of(ListKind::Open, "CASE", &scope(), &[], "a\\\"b");
 
         assert!(
-            query.jql().contains("text ~ \"a\\\\\\\"b\""),
+            query
+                .jql()
+                .contains("text ~ \"export\" AND text ~ \"\\\"timeout\\\"*\""),
             "{}",
             query.jql()
         );
@@ -539,14 +566,16 @@ mod tests {
             ListKind::Open,
             "CASE",
             &scope(),
-            &["10001".to_owned()],
-            " x ",
-        )
-        .with_picks(every_pick().picks());
+            &IssueFilter {
+                types: vec!["10001".to_owned()],
+                text: SearchText::read(" x"),
+                people: every_pick().picks(),
+            },
+        );
 
         assert_eq!(
             query.jql(),
-            "project = CASE AND statusCategory != Done AND issuetype in (10001) AND (parent in (A-9, A-10) OR parent is EMPTY) AND (labels in (\"a\\\"b\\\\c\") OR labels is EMPTY) AND (assignee in (\"a\", \"b\") OR assignee is EMPTY) AND priority in (\"High\", \"Medium\") AND status in (\"In Progress\", \"To Do\") AND text ~ \"x\" ORDER BY priority DESC, updated DESC"
+            "project = CASE AND statusCategory != Done AND issuetype in (10001) AND (parent in (A-9, A-10) OR parent is EMPTY) AND (labels in (\"a\\\"b\\\\c\") OR labels is EMPTY) AND (assignee in (\"a\", \"b\") OR assignee is EMPTY) AND priority in (\"High\", \"Medium\") AND status in (\"In Progress\", \"To Do\") AND text ~ \"x*\" ORDER BY priority DESC, updated DESC"
         );
     }
 
@@ -554,8 +583,15 @@ mod tests {
     fn a_query_with_a_pick_admits_only_rows_that_pass_it() {
         let mut values = ValueFilters::default();
         values.tick_label("ui");
-        let query =
-            ListQuery::of(ListKind::Open, "CASE", &scope(), &[], "").with_picks(values.picks());
+        let query = ListQuery::of(
+            ListKind::Open,
+            "CASE",
+            &scope(),
+            &IssueFilter {
+                people: values.picks(),
+                ..IssueFilter::default()
+            },
+        );
         let mut labelled = crate::test_rows::row_with("CASE-1", "s", "To Do");
         labelled.fields.labels = vec!["ui".to_owned()];
         labelled.fields.issuetype = Some(jira_api::IssueType {
@@ -567,7 +603,23 @@ mod tests {
         let mut other = labelled.clone();
         other.fields.labels = Vec::new();
 
-        assert!(query.admits(&labelled));
-        assert!(!query.admits(&other));
+        assert!(query.admits(&labelled, true));
+        assert!(!query.admits(&other, true));
+    }
+
+    #[test]
+    fn the_echo_adds_the_people_and_the_text_of_the_answer() {
+        let mut people = ValueFilters::default();
+        people.toggle(Pill::Assignee, ValueKey::None);
+        let answered = IssueFilter {
+            types: Vec::new(),
+            text: SearchText::read("export"),
+            people: people.picks(),
+        };
+
+        assert_eq!(
+            issues_echo("CASE", &[], false, &answered),
+            "project = CASE AND issuetype in standardIssueTypes() AND assignee is EMPTY AND text ~ \"export*\" AND statusCategory != Done ORDER BY priority DESC, updated DESC"
+        );
     }
 }

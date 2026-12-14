@@ -6,7 +6,7 @@ use j4m_core::copy;
 use j4m_core::snapshot::ListKind;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
-use support::large::{answered, view_count};
+use support::large::{answered, assert_filtering, view_count};
 use support::{
     after_pause, group_views, issues_view, row_keys, shown_group, signed_in_to, tick_type,
     toolbar_view,
@@ -100,8 +100,7 @@ fn the_count_reads_filtering_and_the_view_dims_until_the_answer_lands() {
     tick_type(&harness, &names[0]);
     after_pause(&harness);
 
-    assert_eq!(view_count(&harness).as_deref(), Some(copy::FILTERING));
-    assert!(issues_view(&harness).dimmed);
+    assert_filtering(&harness);
     held.release();
     answered(&harness);
     assert!(!issues_view(&harness).dimmed);

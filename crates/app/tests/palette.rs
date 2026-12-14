@@ -252,7 +252,7 @@ fn palette_move_to_and_select_are_absent_in_issues_epics_and_the_board(cx: &mut 
 fn palette_focus_filter_closes_it_and_focuses_the_box(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     run(&mut ui, "focus");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
 }
 
 #[gpui::test]
@@ -264,6 +264,31 @@ fn palette_clear_filters_is_listed_only_while_a_filter_is_on(cx: &mut TestAppCon
     run(&mut ui, "clear");
     assert_eq!(ui.label("issues-type"), "Type");
     assert!(!offered(&mut ui).contains(&"clear-filters".to_owned()));
+}
+
+#[gpui::test]
+fn palette_clear_filters_is_offered_for_a_text_alone_and_for_a_person_alone(
+    cx: &mut TestAppContext,
+) {
+    let fake = support::people::site();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.settle();
+    ui.press("/");
+    ui.type_text("export");
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
+    assert!(offered(&mut ui).contains(&"clear-filters".to_owned()));
+    run(&mut ui, "clear");
+    assert_eq!(ui.filter_value(), "");
+    assert!(!offered(&mut ui).contains(&"clear-filters".to_owned()));
+
+    support::people::tick(&mut ui, "Carol Diaz");
+    ui.click(support::people::BUTTON);
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
+    assert!(offered(&mut ui).contains(&"clear-filters".to_owned()));
+    run(&mut ui, "clear");
+    assert_eq!(ui.label("issues-assignee"), "Assignee");
 }
 
 #[gpui::test]
@@ -395,7 +420,7 @@ fn palette_leaves_the_shortcuts_alone_while_closed(cx: &mut TestAppContext) {
     ui.press(OPEN);
     ui.press("escape");
     ui.press("/");
-    assert_eq!(ui.focused_id().as_deref(), Some("issues-type"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-filter-text"));
     ui.press("escape");
     ui.tab_to("issue-CASE-3");
     ui.press("c");

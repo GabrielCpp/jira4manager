@@ -111,10 +111,11 @@ fn target_of(main: &MainView, card: Option<String>, row: Option<String>) -> Opti
 }
 
 fn filter_on(main: &MainView) -> bool {
-    let issues = main
-        .issues
-        .as_ref()
-        .is_some_and(|issues| issues.toolbar.types.ticked);
+    let issues = main.issues.as_ref().is_some_and(|issues| {
+        issues.toolbar.types.ticked
+            || issues.toolbar.assignee.ticked
+            || !issues.toolbar.text.text.trim().is_empty()
+    });
     let board = main
         .board
         .as_ref()
