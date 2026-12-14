@@ -47,3 +47,20 @@ all of:
 A service with no book gets a book first, from the okf-book workflow
 (`workhorse-okf-book run python_book`) or by hand. The `ostler-book` skill carries
 where the book lives, how its branch lands, the format and the bar.
+
+---
+
+## Every build uses one folder
+
+Run `make lint` and `make test` from the repository root. For a narrower build on
+Linux, load the build settings first, also from the root:
+
+```bash
+root="$PWD"; . scripts/x11-build-env.sh; cargo test -p jira4manager-core --lib
+```
+
+Never set `CARGO_TARGET_DIR`, and never run `cargo build`, `test`, `clippy` or `run`
+without those settings. Either one starts another full build of every dependency,
+which takes minutes and gigabytes. Agents working in parallel share the folder too:
+Cargo makes one wait for the other. The settings script deletes stale build output, so
+a build needs no cleanup of its own.
