@@ -5,10 +5,10 @@ use super::{AppModel, Cmd};
 use crate::copy;
 use crate::state::content_edit::SaveKey;
 use crate::state::detail_pane::{PARENT_ID, Pane};
-use crate::state::epic_list::{Children, RowProgress};
+use crate::state::epic_list::{EpicList, RowProgress};
 use crate::state::field_kind::FieldKind;
 use crate::state::filter::EPIC_PARENT;
-use crate::state::issue_list::{ISSUE_CAP, RowPatch, RowValue};
+use crate::state::issue_list::{RowPatch, RowValue};
 use crate::state::membership::ParentMove;
 use crate::state::property_edit::PropertySave;
 
@@ -86,18 +86,24 @@ impl AppModel {
         to: Option<(&str, &IssueRow, Joining)>,
     ) {
         if let Some((epic, status)) = from {
-            if let Some(Children::Listed { list, .. }) = self.section_of(epic) {
-                list.remove(key);
+            if let Some(children) = self.section_of(epic) {
+                for list in children.lists_mut() {
+                    list.rows.remove(key);
+                }
             }
             if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
                 counted.remove(status);
             }
         }
         if let Some((epic, row, joining)) = to {
-            if let Some(Children::Listed { list, capped }) = self.section_of(epic)
-                && (joining == Joining::Back || (!*capped && list.len() < ISSUE_CAP))
-            {
-                list.keep(row.clone());
+            if let Some(children) = self.section_of(epic) {
+                if joining == Joining::Back {
+                    for list in children.lists_mut() {
+                        list.rows.keep(row.clone());
+                    }
+                } else {
+                    children.append_local(row, None);
+                }
             }
             if let Some(RowProgress::Counted(counted)) = self.progress_row(project, epic) {
                 counted.add(&row.fields.status);
@@ -106,7 +112,7 @@ impl AppModel {
         self.agree_with_section();
     }
 
-    fn section_of(&mut self, epic: &str) -> Option<&mut Children> {
+    fn section_of(&mut self, epic: &str) -> Option<&mut EpicList> {
         self.epic_pane
             .as_mut()
             .filter(|pane| pane.key == epic)

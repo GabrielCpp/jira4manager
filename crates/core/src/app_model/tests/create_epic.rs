@@ -4,13 +4,14 @@ use super::create::{
     answer_screen, created, level, read_of, refused, sent_create, submit, typed, view,
 };
 use super::{main, model, select, send, server_error, sign_in};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow};
+use crate::app_model::{AppModel, Cmd, EpicsOpened, Msg, NewRow};
 use crate::copy;
 use crate::snapshot::{
-    CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, NewEpic, Opens, ProgressView,
-    Screen, ViewKind,
+    CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, ListEnd, ListEndView, ListId,
+    NewEpic, Opens, ProgressView, Screen, ViewKind,
 };
-use crate::state::issue_list::{ISSUE_CAP, IssueList};
+use crate::state::groups::ListKind;
+use crate::state::paged_list::{Phase, RUN_PAGES};
 use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
@@ -52,27 +53,120 @@ pub(super) fn types_read(model: &mut AppModel, project: &str, types: Vec<IssueTy
     });
 }
 
-pub(super) fn load_answered(
+pub(super) struct Listing {
+    rows: Vec<IssueRow>,
+    cut_off: bool,
+}
+
+pub(super) fn listing(rows: Vec<IssueRow>, cut_off: bool) -> Listing {
+    Listing { rows, cut_off }
+}
+
+pub(super) fn failed_first_page(list: ListId) -> ListEndView {
+    ListEndView {
+        list,
+        end: ListEnd::PageFailed {
+            line: copy::page_failed_line(0),
+            name: copy::TRY_AGAIN.to_owned(),
+        },
+    }
+}
+
+pub(super) fn open_page(model: &AppModel, project: &str) -> Option<(u64, Option<String>)> {
+    let kept = model.epic_memories.get(project)?.kept(ListKind::Open)?;
+    let list = kept.restart.as_ref().unwrap_or(&kept.shown);
+    let token = match &list.phase {
+        Phase::Running { token, .. } => token.clone(),
+        _ => None,
+    };
+    Some((list.generation, token))
+}
+
+pub(super) fn answer_open_page_next(
+    model: &mut AppModel,
+    project: &str,
+    result: Result<Vec<IssueRow>, JiraError>,
+    next: Option<&str>,
+) -> Vec<Cmd> {
+    let Some((generation, token)) = open_page(model, project) else {
+        return Vec::new();
+    };
+    model.update(Msg::ListPage {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        list: ListId::Epics(ListKind::Open),
+        generation,
+        asked: model.generation,
+        token,
+        result: result.map(|rows| (rows, next.map(str::to_owned))),
+    })
+}
+
+pub(super) fn answer_open_page(
+    model: &mut AppModel,
+    project: &str,
+    result: Result<Vec<IssueRow>, JiraError>,
+) -> Vec<Cmd> {
+    answer_open_page_next(model, project, result, None)
+}
+
+pub(super) fn run_out_open_list(
+    model: &mut AppModel,
+    project: &str,
+    rows: &[IssueRow],
+) -> Vec<Cmd> {
+    let mut cmds = Vec::new();
+    for at in 0..RUN_PAGES {
+        let page = if at == 0 { rows.to_vec() } else { Vec::new() };
+        let next = format!("t{at}");
+        cmds.extend(answer_open_page_next(model, project, Ok(page), Some(&next)));
+    }
+    cmds
+}
+
+pub(super) fn opened_without_type(
     model: &mut AppModel,
     project: &str,
     generation: u64,
-    result: Result<EpicsOpened, JiraError>,
-) {
+) -> Vec<Cmd> {
     model.update(Msg::EpicsOpened {
         epoch: model.epoch,
         project: project.to_owned(),
         generation,
-        result,
-    });
+        result: Ok(EpicsOpened::NoType),
+    })
 }
 
-pub(super) fn listing(rows: Vec<IssueRow>, capped: bool) -> EpicsOpened {
-    let mut list = IssueList::default();
-    list.append_rows::<String>(rows, None, 0);
-    EpicsOpened::Listed {
-        type_ids: vec!["10".to_owned()],
-        gathered: Gathered { list, capped },
+pub(super) fn load_answered(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    result: Result<Listing, JiraError>,
+) -> Vec<Cmd> {
+    let (opened, listed) = match result {
+        Ok(listed) => (
+            Ok(EpicsOpened::Listed {
+                type_ids: vec!["10".to_owned()],
+            }),
+            Some(listed),
+        ),
+        Err(error) => (Err(error), None),
+    };
+    let mut cmds = model.update(Msg::EpicsOpened {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        generation,
+        result: opened,
+    });
+    match listed {
+        Some(Listing {
+            rows,
+            cut_off: true,
+        }) => cmds.extend(run_out_open_list(model, project, &rows)),
+        Some(Listing { rows, .. }) => cmds.extend(answer_open_page(model, project, Ok(rows))),
+        None => {}
     }
+    cmds
 }
 
 fn listed_with(model: &mut AppModel, generation: u64, keys: &[&str]) {
@@ -165,7 +259,8 @@ fn new_epic_is_disabled_until_the_types_answer_and_stays_enabled_over_later_fail
     load_answered(&mut model, "A", generation, Err(server_error()));
     assert!(matches!(
         epics_view(&model).content,
-        EpicsContent::Failed(_)
+        EpicsContent::Groups { groups, ends, .. }
+            if groups.is_empty() && ends == [failed_first_page(ListId::Epics(ListKind::Open))]
     ));
     assert_eq!(epics_view(&model).new_epic, NewEpic::Enabled);
 }
@@ -180,7 +275,13 @@ fn a_failed_first_types_read_keeps_new_epic_disabled_until_try_again_answers() {
     assert_eq!(epics_view(&model).new_epic, NewEpic::Disabled);
     assert!(open(&mut model, "epics-new-epic").is_empty());
     assert!(main(&model).create.is_none());
-    assert!(load_of(&send(&mut model, Intent::RetryEpics)).is_some());
+    let again = send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Epics(ListKind::Open),
+        },
+    );
+    assert!(load_of(&again).is_some());
     assert_eq!(epics_view(&model).new_epic, NewEpic::Disabled);
     types_read(&mut model, "A", vec![level_one("10", "Epic")]);
     assert_eq!(epics_view(&model).new_epic, NewEpic::Enabled);
@@ -199,7 +300,7 @@ fn a_refresh_keeps_the_cached_type_until_an_answer_names_none() {
     types_read(&mut model, "A", Vec::new());
     assert_eq!(epics_view(&model).new_epic, NewEpic::Absent);
     assert!(open(&mut model, "epics-new-epic").is_empty());
-    load_answered(&mut model, "A", generation, Ok(EpicsOpened::NoType));
+    opened_without_type(&mut model, "A", generation);
     assert_eq!(epics_view(&model).content, EpicsContent::NoType);
     assert_eq!(epics_view(&model).new_epic, NewEpic::Absent);
     assert!(main(&model).create.is_none());
@@ -345,18 +446,84 @@ fn a_new_row_replaces_the_empty_state() {
 }
 
 #[test]
-fn a_new_row_joins_a_capped_list_without_dropping_a_row() {
+fn a_new_row_joins_a_cut_off_list_and_leaves_its_end_as_it_was() {
     let (mut model, generation) = typed_epics();
-    let full = (1..=ISSUE_CAP)
+    let rows = (1..=20)
         .map(|at| epic(&format!("A-{}", at + 100), EARLIER))
         .collect();
-    load_answered(&mut model, "A", generation, Ok(listing(full, true)));
+    load_answered(&mut model, "A", generation, Ok(listing(rows, true)));
+    let end = ListEndView {
+        list: ListId::Epics(ListKind::Open),
+        end: ListEnd::More {
+            line: copy::cut_off_line(20),
+            name: copy::load_more_name(20),
+            busy: false,
+        },
+    };
+    assert!(matches!(
+        epics_view(&model).content,
+        EpicsContent::Groups { ends, .. } if ends == [end.clone()]
+    ));
 
     new_row(&mut model, "A");
 
-    assert_eq!(keys(&model).len(), ISSUE_CAP + 1);
+    assert_eq!(keys(&model).len(), 21);
     assert_eq!(keys(&model)[0], "A-9");
-    assert_eq!(epics_view(&model).count.as_deref(), Some("1,000+ epics"));
+    assert_eq!(
+        epics_view(&model).count.as_deref(),
+        Some(copy::epic_count(21, true).as_str())
+    );
+    let end = ListEndView {
+        end: ListEnd::More {
+            line: copy::cut_off_line(21),
+            name: copy::load_more_name(21),
+            busy: false,
+        },
+        ..end
+    };
+    assert!(matches!(
+        epics_view(&model).content,
+        EpicsContent::Groups { ends, .. } if ends == [end]
+    ));
+}
+
+#[test]
+fn a_failed_first_page_offers_try_again_and_pressing_it_asks_the_page_again() {
+    let (mut model, generation) = typed_epics();
+    model.update(Msg::EpicsOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation,
+        result: Ok(EpicsOpened::Listed {
+            type_ids: vec!["10".to_owned()],
+        }),
+    });
+
+    answer_open_page(&mut model, "A", Err(server_error()));
+
+    let view = epics_view(&model);
+    assert_eq!(view.count.as_deref(), Some(copy::NO_COUNT));
+    assert!(matches!(
+        view.content,
+        EpicsContent::Groups { groups, ends, .. }
+            if groups.is_empty() && ends == [failed_first_page(ListId::Epics(ListKind::Open))]
+    ));
+    let cmds = send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Epics(ListKind::Open),
+        },
+    );
+    assert!(matches!(
+        cmds.as_slice(),
+        [Cmd::ListPage {
+            list: ListId::Epics(ListKind::Open),
+            token: None,
+            ..
+        }]
+    ));
+    answer_open_page(&mut model, "A", Ok(vec![epic("A-1", EARLIER)]));
+    assert_eq!(keys(&model), ["A-1"]);
 }
 
 #[test]
@@ -404,7 +571,7 @@ fn a_new_row_during_the_first_load_is_listed_once_when_it_lands() {
 }
 
 #[test]
-fn a_new_row_over_the_error_panel_loads_the_list_again() {
+fn a_new_row_over_a_failed_types_read_reads_the_list_again() {
     let (mut model, generation) = typed_epics();
     load_answered(&mut model, "A", generation, Err(server_error()));
 
@@ -420,7 +587,7 @@ fn a_new_row_adds_nothing_to_a_project_with_no_epic_type() {
     let mut model = model();
     let generation = show_epics(&mut model);
     types_read(&mut model, "A", Vec::new());
-    load_answered(&mut model, "A", generation, Ok(EpicsOpened::NoType));
+    opened_without_type(&mut model, "A", generation);
 
     assert!(new_row(&mut model, "A").is_empty());
 

@@ -38,6 +38,7 @@ fn shown_of(state: &IssuesState) -> Option<Shown> {
             groups,
             ends,
             banner,
+            ..
         } => Some(Shown {
             rows: groups
                 .iter()

@@ -1,14 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
-use j4m_core::snapshot::{Category, ChildrenView, Indicator, PaneBody, ProgressView, ViewKind};
+use j4m_core::snapshot::{Category, ChildrenView, Indicator, ListId, PaneBody, ViewKind};
 use j4m_core::test_support::{CoreHarness, epics_open};
 use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
 use jira_api::{IssueQuery, JiraError, PortScope};
 use support::epics::{
-    await_progress, child_keys, child_rows, children, choose_epic, counted, description_shown,
-    epic_keys, epic_pane, number, opened_epic, progress, refresh, selected_epic, sync, toggle_done,
+    child_keys, child_rows, children, children_end, choose_epic, counted, description_shown,
+    epic_keys, epic_pane, label, number, opened_epic, page_failed, press_end, progress, refresh,
+    selected_epic, sync, toggle_done,
 };
 use support::{main_view, requests_to, select_project};
 
@@ -195,14 +196,17 @@ fn children_run_by_category_then_key_number_and_stay_in_the_project() {
     let ChildrenView::Listed {
         progress: section,
         rows,
-        notice,
+        label,
+        end,
+        ..
     } = children(&harness)
     else {
         panic!("expected rows");
     };
-    assert_eq!(section, Some(counted(1, 1, 4)));
+    assert_eq!(section, counted(1, 1, 4));
+    assert_eq!(label, copy::children_label(1, 4, false));
     assert_eq!(progress(&harness, &epics.with_children), counted(1, 1, 4));
-    assert_eq!(notice, None);
+    assert_eq!(end, None);
     assert_eq!(rows[0].issue_type.as_deref(), Some("Task"));
     assert_eq!(rows[0].status, "In Progress");
     let sent = &requests_to(&fake, Call::SearchChildren)[0].detail;
@@ -218,59 +222,27 @@ fn children_run_by_category_then_key_number_and_stay_in_the_project() {
 }
 
 #[test]
-fn more_than_a_thousand_children_are_capped_with_no_bar() {
-    let fake = FakeJira::mockup_world();
-    let big = scenario::epic_with_children(&fake, "CASE", 1200);
-    let harness = epics_open(&fake, "CASE");
-    await_progress(&harness, &big, |view| *view != ProgressView::Loading);
-
-    choose_epic(&harness, &big);
-    harness.settle_until(|snapshot| {
-        matches!(
-            &snapshot.screen,
-            j4m_core::snapshot::Screen::Main(main)
-                if opened_epic(main)
-                    .and_then(|pane| pane.epic_parts.as_ref())
-                    .is_some_and(|parts| parts.children != Some(ChildrenView::Loading))
-        )
-    });
-
-    let ChildrenView::Listed {
-        progress: section,
-        rows,
-        notice,
-    } = children(&harness)
-    else {
-        panic!("expected rows");
-    };
-    assert_eq!(rows.len(), 1000);
-    assert_eq!(section, None);
-    assert_eq!(notice.as_deref(), Some(copy::CHILDREN_CAP_NOTICE));
-    assert_eq!(progress(&harness, &big), ProgressView::CountUnavailable);
-}
-
-#[test]
-fn a_failed_children_read_keeps_the_description_and_try_again_reads_it_again() {
+fn a_failed_first_page_keeps_the_description_and_try_again_reads_it_again() {
     let (fake, epics, harness) = open_case();
     fake.refuse_next(Call::SearchChildren, 500);
     choose_epic(&harness, &epics.with_children);
-    let failed = ChildrenView::Failed(
-        "Jira answered with 500 Internal Server Error: The fake refused this call with 500."
-            .to_string(),
-    );
-    assert_eq!(children(&harness), failed);
+    assert_eq!(children_end(&harness), Some(page_failed(0)));
+    assert_eq!(label(&harness), copy::PROGRESS_UNAVAILABLE);
+    assert_eq!(child_keys(&harness), Vec::<String>::new());
     assert!(description_shown(&harness));
     fake.refuse_next(Call::SearchChildren, 500);
     let held = fake.hold(Call::SearchChildren);
 
-    harness.send(Intent::RetryEpicChildren);
+    press_end(&harness, ListId::Children);
 
     assert_eq!(children(&harness), ChildrenView::Loading);
     held.release();
     harness.settle();
-    assert_eq!(children(&harness), failed);
-    harness.send(Intent::RetryEpicChildren);
+    assert_eq!(children_end(&harness), Some(page_failed(0)));
+    press_end(&harness, ListId::Children);
+    harness.settle();
     assert_eq!(child_rows(&harness).len(), 3);
+    assert_eq!(children_end(&harness), None);
 }
 
 #[test]

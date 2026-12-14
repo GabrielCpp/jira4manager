@@ -61,25 +61,29 @@ impl Departure {
 }
 
 #[derive(Debug, Clone)]
-pub struct PagedList {
-    pub query: ListQuery,
+pub struct PagedList<Q = ListQuery> {
+    pub query: Q,
     pub generation: u64,
     pub rows: IssueList,
     pub phase: Phase,
     pub first_added: Option<String>,
     pub first_landed: bool,
+    first_run: bool,
+    pressed: bool,
     local: HashSet<String>,
     departed: HashMap<String, Departure>,
     stamps: HashMap<String, i64>,
 }
 
-impl PagedList {
-    fn with(query: ListQuery, generation: u64, phase: Phase) -> Self {
+impl<Q> PagedList<Q> {
+    fn with(query: Q, generation: u64, phase: Phase) -> Self {
         Self {
             query,
             generation,
             rows: IssueList::default(),
             first_landed: phase == Phase::Whole,
+            first_run: matches!(phase, Phase::Running { .. }),
+            pressed: false,
             phase,
             first_added: None,
             local: HashSet::new(),
@@ -89,7 +93,7 @@ impl PagedList {
     }
 
     #[must_use]
-    pub fn start(query: ListQuery, generation: u64) -> (Self, Vec<Ask>) {
+    pub fn start(query: Q, generation: u64) -> (Self, Vec<Ask>) {
         let list = Self::with(
             query,
             generation,
@@ -103,7 +107,7 @@ impl PagedList {
     }
 
     #[must_use]
-    pub fn empty(query: ListQuery, generation: u64) -> Self {
+    pub fn empty(query: Q, generation: u64) -> Self {
         Self::with(query, generation, Phase::Whole)
     }
 
@@ -115,6 +119,14 @@ impl PagedList {
     }
 
     pub fn on_page(&mut self, token_asked: Option<&str>, answer: PageAnswer) -> Vec<Ask> {
+        let asks = self.land_page(token_asked, answer);
+        if !self.loading() {
+            self.first_run = false;
+        }
+        asks
+    }
+
+    fn land_page(&mut self, token_asked: Option<&str>, answer: PageAnswer) -> Vec<Ask> {
         let Phase::Running { token, left } = &self.phase else {
             return Vec::new();
         };
@@ -181,12 +193,25 @@ impl PagedList {
     }
 
     pub fn take_local(&mut self, row: IssueRow, stamp: Option<i64>, order: &PriorityOrder) -> bool {
+        self.take_with(row, stamp, |rows, row| rows.place(row, order))
+    }
+
+    pub fn take_appended(&mut self, row: IssueRow, stamp: Option<i64>) -> bool {
+        self.take_with(row, stamp, IssueList::keep)
+    }
+
+    fn take_with(
+        &mut self,
+        row: IssueRow,
+        stamp: Option<i64>,
+        put: impl FnOnce(&mut IssueList, IssueRow) -> bool,
+    ) -> bool {
         if matches!(self.phase, Phase::FailedEmpty { .. }) {
             return false;
         }
         let key = row.key.clone();
         self.returned(&key);
-        if !self.rows.place(row, order) {
+        if !put(&mut self.rows, row) {
             return false;
         }
         match stamp {
@@ -248,6 +273,7 @@ impl PagedList {
         };
         let token = token.clone();
         self.first_added = None;
+        self.pressed = true;
         self.run_from(Some(token), RUN_PAGES)
     }
 
@@ -257,6 +283,7 @@ impl PagedList {
         };
         let (token, left) = (token.clone(), *left);
         self.first_added = None;
+        self.pressed = true;
         self.run_from(token, left)
     }
 
@@ -278,6 +305,7 @@ impl PagedList {
         match token.clone() {
             Some(token) if !self.rows.is_empty() => {
                 self.phase = Phase::CutOff { token };
+                self.first_run = false;
                 true
             }
             _ => false,
@@ -300,6 +328,16 @@ impl PagedList {
     #[must_use]
     pub fn awaits_first_page(&self) -> bool {
         self.loading() && !self.first_landed
+    }
+
+    #[must_use]
+    pub fn added(&self) -> Option<&str> {
+        self.first_added.as_deref().filter(|_| self.pressed)
+    }
+
+    #[must_use]
+    pub fn first_run(&self) -> bool {
+        self.first_run
     }
 
     #[must_use]
@@ -517,5 +555,28 @@ mod tests {
         assert_eq!(list.first_added, None);
         list.on_page(Some("t1"), page(100, 200, None));
         assert_eq!(list.first_added.as_deref(), Some("ACME-100"));
+    }
+
+    #[test]
+    fn the_first_run_ends_when_the_phase_first_leaves_running() {
+        let mut list = started();
+        assert!(list.first_run());
+
+        list.on_page(None, page(0, 100, Some("t1")));
+        assert!(list.first_run());
+        run_pages(&mut list, 1, Some("t1".to_owned()));
+
+        assert!(!list.first_run());
+        list.load_more();
+        assert!(!list.first_run());
+    }
+
+    #[test]
+    fn a_failed_first_page_ends_the_first_run() {
+        let mut list = started();
+
+        list.on_page(None, Err(JiraError::status(500, Vec::new())));
+
+        assert!(!list.first_run());
     }
 }

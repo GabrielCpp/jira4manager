@@ -9,6 +9,7 @@ use j4m_core::snapshot::{ChildFocus, ChildFocusMove, ChildRowView, MainView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
+use crate::views::child_rows::ChildRows;
 use crate::views::description::Reveal;
 use crate::views::issue_groups::category_icon;
 use crate::views::layout::Band;
@@ -33,6 +34,7 @@ pub struct ChildRow {
     row: Div,
     action: Option<Div>,
     holds_focus: bool,
+    probe: Option<gpui::AnyElement>,
 }
 
 impl ChildRow {
@@ -40,6 +42,7 @@ impl ChildRow {
         child: &ChildRowView,
         focused: Option<&str>,
         reveal: &Reveal,
+        measure: Option<&ChildRows>,
         handle: &Rc<CoreHandle>,
         cx: &App,
     ) -> Self {
@@ -69,6 +72,7 @@ impl ChildRow {
             row,
             action,
             holds_focus,
+            probe: measure.map(|rows| rows.row_probe().into_any_element()),
         }
     }
 }
@@ -97,6 +101,7 @@ impl RenderOnce for ChildRow {
         h_flex()
             .id(SharedString::from(line))
             .debug_selector(move || selector)
+            .relative()
             .w_full()
             .gap_2()
             .items_center()
@@ -110,6 +115,7 @@ impl RenderOnce for ChildRow {
             })
             .child(self.row.flex_1())
             .children(action)
+            .children(self.probe)
     }
 }
 
@@ -220,6 +226,14 @@ impl ChildRowFocus {
     #[must_use]
     pub fn is_due(&self) -> bool {
         self.due.is_some()
+    }
+
+    #[must_use]
+    pub fn due_key(&self) -> Option<String> {
+        match &self.due.as_ref()?.to {
+            ChildFocus::Remove(key) => Some(key.clone()),
+            ChildFocus::Heading => None,
+        }
     }
 
     pub fn pay(&mut self, window: &mut Window, cx: &mut App) {

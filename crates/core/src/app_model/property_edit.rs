@@ -501,6 +501,10 @@ impl AppModel {
         let value = read.unwrap_or(save.pending);
         let updated = save.confirmed_at.unwrap_or(self.now);
         let values: Vec<RowValue> = RowValue::of(id, &value).into_iter().collect();
+        let parent_written = values.iter().find_map(|value| match value {
+            RowValue::Parent(parent) if confirmed => Some(parent.clone()),
+            _ => None,
+        });
         let patch = RowPatch {
             updated: Some(format_jira_time(updated)),
             values,
@@ -511,6 +515,9 @@ impl AppModel {
         self.settle_property_list();
         self.settle_left(key);
         let mut cmds = self.write_confirmed(key, id, updated);
+        if let Some(parent) = parent_written {
+            cmds.extend(self.parent_written(key, parent.as_ref()));
+        }
         cmds.extend(self.reread_epics_after(key, id));
         cmds
     }

@@ -8,9 +8,9 @@ use super::{AppModel, Cmd, Place};
 use crate::copy;
 use crate::snapshot::{Intent, IssueOption, PaletteMode, RowGroup, RowMark, ViewKind};
 use crate::state::board::BoardResult;
-use crate::state::epic_list::Children;
 use crate::state::filter::is_epic_type;
 use crate::state::go_to_issue::{self, Lookup, MAX_ROWS};
+use crate::state::groups::ListKind;
 use crate::state::navigation::{Start, project_of};
 use crate::state::project::ProjectsState;
 
@@ -26,16 +26,18 @@ impl AppModel {
             rows.extend(memory.lists.rows());
         }
         if let Some(memory) = self.epic_memories.get(project) {
-            rows.extend(memory.open.rows().iter().chain(memory.done.rows()));
+            rows.extend(
+                memory
+                    .rows(ListKind::Open)
+                    .iter()
+                    .chain(memory.rows(ListKind::Done)),
+            );
         }
         if let Some(held) = self.held_epics.get(project) {
             rows.extend(held);
         }
         if let Some(pane) = &self.epic_pane {
-            rows.extend(&pane.held);
-            if let Children::Listed { list, .. } = &pane.children {
-                rows.extend(list.rows());
-            }
+            rows.extend(pane.children.shown.rows.rows());
         }
         if let Some(memory) = self.board_memories.get(project) {
             for result in memory.kept.values() {

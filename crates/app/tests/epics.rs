@@ -2,6 +2,7 @@
 
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
+use j4m_app::views::child_row::HEADING_ID;
 use j4m_core::copy;
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira};
@@ -9,7 +10,10 @@ use jira_api::scenario;
 use jira_api::world::MANAGER_ID;
 use support::{Setup, Ui, assert_named, none, some};
 
-use support::epics::{case_world, child_keys, focus_is, row};
+use support::epics::{
+    OPEN, case_world, child_keys, children_end, children_shown, end_text, epics_end, focus_is,
+    label, row, scroll_epics_to_end,
+};
 
 mod support;
 
@@ -146,7 +150,7 @@ fn the_toolbar_holds_the_toggle_and_the_count_under_the_top_bar(cx: &mut TestApp
     ui.click("epics-show-done");
 
     assert!(ui.node("epics-show-done").selected);
-    assert_eq!(ui.label("epics-show-done"), copy::SHOWING_DONE_EPICS);
+    assert_eq!(ui.label("epics-show-done"), copy::SHOW_DONE_EPICS);
     assert_eq!(ui.label("epics-count"), "7 epics");
 
     ui.click("epics-show-done");
@@ -238,7 +242,8 @@ fn choosing_an_epic_opens_and_replaces_the_pane(cx: &mut TestAppContext) {
         ui.label("epic-children-progress"),
         copy::progress_label(1, 1, 3)
     );
-    assert_eq!(ui.label("epic-children-progress-text"), "1 of 3");
+    assert_eq!(label(&mut ui), copy::children_label(1, 3, false));
+    none(ui.find("epic-children-progress-text"));
 
     open_epic(&mut ui, &epics.childless);
 
@@ -273,7 +278,9 @@ fn closing_the_pane_keeps_the_selection_and_focuses_its_row(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn the_children_section_loads_with_no_bar_and_no_empty_text(cx: &mut TestAppContext) {
+fn the_children_section_loads_with_a_track_a_loading_label_and_no_empty_text(
+    cx: &mut TestAppContext,
+) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     let held = fake.hold(Call::SearchChildren);
@@ -283,7 +290,9 @@ fn the_children_section_loads_with_no_bar_and_no_empty_text(cx: &mut TestAppCont
     assert_eq!(ui.label("epic-children-loading"), strings::LOADING_CHILDREN);
     assert_eq!(ui.label("pane-title"), "Intake form v3");
     assert!(ui.has("description-empty"));
-    none(ui.find("epic-children-progress"));
+    assert_eq!(ui.label("epic-children-progress"), copy::PROGRESS_LOADING);
+    assert_eq!(label(&mut ui), copy::PROGRESS_LOADING);
+    none(ui.find("epic-children-progress-text"));
     none(ui.find("epic-children-empty"));
     assert_named(&mut ui);
 
@@ -295,25 +304,26 @@ fn the_children_section_loads_with_no_bar_and_no_empty_text(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_failed_children_read_retries_and_focus_stays_in_the_pane(cx: &mut TestAppContext) {
+fn a_failed_first_children_page_says_so_and_try_again_loads_the_rows(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     fake.refuse_next(Call::SearchChildren, 503);
     open_epic(&mut ui, &epics.with_children);
-    let error = ui.node("epic-children-error");
-    assert!(
-        error.label.starts_with(copy::CHILDREN_FAILED),
-        "{}",
-        error.label
-    );
-    assert!(error.label.contains("503"), "{}", error.label);
+    assert_eq!(label(&mut ui), copy::PROGRESS_UNAVAILABLE);
+    let end = ui.node("epic-children-end");
+    assert_eq!(end.role, Role::Alert);
+    assert_eq!(end.label, copy::page_failed_line(0));
+    assert_eq!(ui.label("epic-children-more"), copy::TRY_AGAIN);
+    none(child_keys(&mut ui));
     assert_named(&mut ui);
 
-    ui.tab_to("epic-children-retry");
+    ui.tab_to("epic-children-more");
     ui.activate("enter");
 
     some(ui.find(&format!("epic-child-{}", epics.children[0])));
-    focus_is(&mut ui, "epic-pane");
+    none(ui.find("epic-children-end"));
+    assert_eq!(label(&mut ui), copy::children_label(1, 3, false));
+    focus_is(&mut ui, HEADING_ID);
 }
 
 #[gpui::test]
@@ -381,26 +391,27 @@ fn show_done_loads_below_the_open_epics(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_failed_done_read_shows_below_the_open_epics_and_retries(cx: &mut TestAppContext) {
+fn a_failed_done_page_ends_the_done_list_below_the_open_epics_and_try_again_loads_it(
+    cx: &mut TestAppContext,
+) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     fake.refuse_next(Call::SearchDoneEpics, 503);
 
     ui.click("epics-show-done");
 
-    let error = ui.node("epics-done-error");
-    assert!(
-        error.label.starts_with(copy::DONE_EPICS_FAILED),
-        "{}",
-        error.label
-    );
+    let end = ui.node("epics-done-end");
+    assert_eq!(end.role, Role::Alert);
+    assert_eq!(end.label, copy::page_failed_line(0));
+    assert_eq!(ui.label("epics-done-more"), copy::TRY_AGAIN);
     assert!(ui.node("epics-show-done").selected);
     assert_eq!(ui.epic_rows().len(), 5);
+    assert_eq!(epics_end(&mut ui, OPEN), None);
     assert_named(&mut ui);
 
-    ui.click("epics-done-retry");
+    ui.click("epics-done-more");
 
-    none(ui.find("epics-done-error"));
+    none(ui.find("epics-done-end"));
     assert!(ui.has(&row(&epics.done[0])));
 }
 
@@ -436,21 +447,23 @@ fn no_epic_type_is_said_and_no_empty_state_shows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_failed_epics_read_retries_into_the_list(cx: &mut TestAppContext) {
+fn a_failed_first_epics_page_says_zero_shown_and_try_again_loads_the_list(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
     fake.refuse_next(Call::SearchEpicRows, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
-    assert!(ui.label("epics-error").starts_with(copy::EPICS_FAILED));
-    assert!(ui.label("epics-error-line").contains("503"));
+    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(0, false)),);
+    assert_eq!(ui.label("epics-count"), copy::NO_COUNT);
+    none(ui.epic_rows());
     assert_named(&mut ui);
     let held = fake.hold(Call::SearchEpicRows);
 
-    ui.click("epics-retry");
+    ui.click("epics-open-more");
 
-    assert!(ui.has("epics-loading"));
     held.release();
     ui.settle();
     assert_eq!(ui.epic_rows().len(), 5);
+    none(ui.find("epics-open-end"));
+    assert_eq!(ui.label("epics-count"), "5 epics");
 }
 
 #[gpui::test]
@@ -484,7 +497,7 @@ fn a_failed_refresh_keeps_the_rows_and_says_so(cx: &mut TestAppContext) {
 
     assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
     assert_eq!(ui.epic_rows().len(), 5);
-    none(ui.find("epics-error"));
+    none(ui.find("epics-open-end"));
 }
 
 #[gpui::test]
@@ -519,7 +532,7 @@ fn below_800_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestApp
     assert_eq!(ui.label("epic-pane-back"), copy::BACK_TO_EPICS);
     assert_eq!(ui.node("epic-pane-back").role, Role::Button);
     some(ui.find("epic-children-progress"));
-    some(ui.find("epic-children-progress-text"));
+    some(ui.find("epic-children-label"));
     assert_named(&mut ui);
 
     ui.click("epic-pane-back");
@@ -541,13 +554,15 @@ fn below_800_px_the_sidebar_hides_and_the_pane_fills_the_window(cx: &mut TestApp
     assert!(ui.has(&format!("{}-progress-text", row(&key))));
     open_epic(&mut ui, &key);
     none(ui.find("epic-pane-back"));
-    assert!(ui.has("epic-children-progress-text"));
+    assert!(ui.has("epic-children-label"));
     some(ui.epic_rows());
     assert!(ui.bounds("epic-pane").size.width < gpui::px(1100.));
 }
 
 #[gpui::test]
-fn the_child_issues_bar_keeps_the_rows_count_at_every_width(cx: &mut TestAppContext) {
+fn the_children_label_and_bar_keep_the_rows_count_inside_the_pane_at_every_width(
+    cx: &mut TestAppContext,
+) {
     let (fake, epics) = case_world();
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     ui.resize(1600., 800.);
@@ -556,12 +571,9 @@ fn the_child_issues_bar_keeps_the_rows_count_at_every_width(cx: &mut TestAppCont
 
     for width in [390., 480., 700., 860., 861., 1100., 1600.] {
         ui.resize(width, 800.);
-        assert_eq!(ui.label("epic-children-progress-text"), counted, "{width}");
+        assert_eq!(label(&mut ui), format!("{counted} done"), "{width}");
         let pane = ui.bounds("epic-pane");
-        for id in [
-            "epic-children-progress-track",
-            "epic-children-progress-text",
-        ] {
+        for id in ["epic-children-progress-track", "epic-children-label"] {
             let drawn = ui.bounds(id);
             assert!(drawn.size.width > gpui::px(0.), "{id} at {width}");
             assert_inside(&mut ui, id, pane.left(), pane.right(), width);
@@ -753,45 +765,56 @@ fn assert_retry_inside(ui: &mut Ui<'_>, banner: &str, left: f32, right: gpui::Pi
     );
 }
 
+fn list_bounds(width: f32, pane_open: bool, ui: &mut Ui<'_>) -> (f32, gpui::Pixels) {
+    let left = if width >= 800. { 240. } else { 0. };
+    let right = if pane_open {
+        ui.bounds("epic-pane").left()
+    } else {
+        gpui::px(width)
+    };
+    (left, right)
+}
+
 #[gpui::test]
-fn every_failure_banner_keeps_try_again_inside_the_list(cx: &mut TestAppContext) {
+fn every_failure_line_keeps_try_again_inside_the_list(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     fake.refuse_next(Call::SearchProgress, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     fake.refuse_next(Call::SearchDoneEpics, 503);
     ui.click("epics-show-done");
     ui.resize(1600., 900.);
-    let banners = ["epics-progress-error", "epics-done-error"];
-    let natural = ["epics-progress-retry", "epics-done-retry"].map(|id| ui.bounds(id).size.width);
-
-    let one_line = banners.map(|id| ui.bounds(id).size.height);
+    let natural = ["epics-progress-retry", "epics-done-more"].map(|id| ui.bounds(id).size.width);
+    let one_line = ui.bounds("epics-progress-error").size.height;
     ui.resize(390., 900.);
-    for (banner, one_line) in banners.iter().zip(one_line) {
-        let height = ui.bounds(banner).size.height;
-        assert!(height > one_line, "{banner} text does not wrap: {height}");
-    }
+    let height = ui.bounds("epics-progress-error").size.height;
+    assert!(
+        height > one_line,
+        "the progress banner does not wrap: {height:?}"
+    );
 
-    for open in [false, true] {
+    for open in [true, false] {
+        ui.resize(1600., 900.);
         if open {
-            ui.resize(1600., 900.);
             open_epic(&mut ui, &epics.with_children);
+        } else {
+            ui.press("escape");
+            none(ui.find("epic-pane"));
         }
         for width in [1600., 1100., 1000., 999., 800., 799., 420., 390.] {
             if open && width < 1000. {
                 continue;
             }
             ui.resize(width, 900.);
-            let left = if width >= 800. { 240. } else { 0. };
-            let right = if open {
-                ui.bounds("epic-pane").left()
-            } else {
-                gpui::px(width)
-            };
-            for (banner, natural) in banners.iter().zip(natural) {
-                assert_retry_inside(&mut ui, banner, left, right, width);
-                let retry = banner.replace("-error", "-retry");
-                let drawn = ui.bounds(Box::leak(retry.into_boxed_str())).size.width;
-                assert_eq!(drawn, natural, "{banner} at {width}");
+            let (left, right) = list_bounds(width, open, &mut ui);
+            assert_retry_inside(&mut ui, "epics-progress-error", left, right, width);
+            for id in ["epics-done-end", "epics-done-more"] {
+                assert_inside(&mut ui, id, gpui::px(left), right, width);
+            }
+            for (id, natural) in ["epics-progress-retry", "epics-done-more"]
+                .into_iter()
+                .zip(natural)
+            {
+                assert_eq!(ui.bounds(id).size.width, natural, "{id} at {width}");
             }
         }
     }
@@ -814,39 +837,28 @@ fn assert_inside(ui: &mut Ui<'_>, id: &str, left: gpui::Pixels, right: gpui::Pix
 }
 
 #[gpui::test]
-fn a_long_jira_message_wraps_inside_the_epics_error(cx: &mut TestAppContext) {
+fn a_failed_first_epics_page_keeps_its_line_and_try_again_inside_the_list(cx: &mut TestAppContext) {
     let (fake, _) = case_world();
-    fake.fail_next(Call::SearchEpicRows, long_refusal());
+    fake.refuse_next(Call::SearchEpicRows, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
-
-    assert_eq!(
-        ui.label("epics-error-line"),
-        format!("Jira answered with 400 Bad Request: {LONG_MESSAGE}")
-    );
     ui.resize(1600., 900.);
-    let wide = ui.bounds("epics-error-line").size.height;
+    let natural = ui.bounds("epics-open-more").size.width;
+
     for width in [1600., 800., 799., 390.] {
         ui.resize(width, 900.);
         let left = if width >= 800. { 240. } else { 0. };
-        assert_inside(
-            &mut ui,
-            "epics-error-line",
-            gpui::px(left),
-            gpui::px(width),
-            width,
-        );
+        for id in ["epics-open-end", "epics-open-more"] {
+            assert_inside(&mut ui, id, gpui::px(left), gpui::px(width), width);
+        }
+        assert_eq!(ui.bounds("epics-open-more").size.width, natural, "{width}");
     }
-    assert!(ui.bounds("epics-error-line").size.height > wide);
 }
 
 #[gpui::test]
-fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppContext) {
+fn long_jira_messages_keep_the_progress_banner_and_pane_error_inside(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
     fake.fail_next(Call::SearchProgress, long_refusal());
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
-    fake.fail_next(Call::SearchDoneEpics, long_refusal());
-    ui.click("epics-show-done");
-    fake.fail_next(Call::SearchChildren, long_refusal());
     fake.fail_next(Call::ReadIssue, long_refusal());
     ui.resize(1600., 2000.);
     open_epic(&mut ui, &epics.with_children);
@@ -854,29 +866,23 @@ fn long_jira_messages_keep_the_banners_and_pane_errors_inside(cx: &mut TestAppCo
     for width in [1600., 1100., 1000.] {
         ui.resize(width, 2000.);
         let pane = ui.bounds("epic-pane");
-        for banner in ["epics-progress-error", "epics-done-error"] {
-            assert!(ui.label(banner).contains(LONG_MESSAGE), "{banner}");
-            assert_retry_inside(&mut ui, banner, 240., pane.left(), width);
-        }
-        for id in ["pane-error", "epic-children-error"] {
-            assert!(ui.label(id).contains(LONG_MESSAGE), "{id}");
-            assert_inside(&mut ui, id, pane.left(), pane.right(), width);
-        }
+        assert!(ui.label("epics-progress-error").contains(LONG_MESSAGE));
+        assert_retry_inside(&mut ui, "epics-progress-error", 240., pane.left(), width);
+        assert!(ui.label("pane-error").contains(LONG_MESSAGE));
+        assert_inside(&mut ui, "pane-error", pane.left(), pane.right(), width);
     }
     for width in [999., 799., 390.] {
         ui.resize(width, 2000.);
-        for id in ["pane-error", "epic-children-error"] {
-            assert_inside(&mut ui, id, gpui::px(0.), gpui::px(width), width);
-        }
+        assert_inside(&mut ui, "pane-error", gpui::px(0.), gpui::px(width), width);
     }
     ui.click("epic-pane-back");
-    for banner in ["epics-progress-error", "epics-done-error"] {
-        assert_retry_inside(&mut ui, banner, 0., gpui::px(390.), 390.);
-    }
+    assert_retry_inside(&mut ui, "epics-progress-error", 0., gpui::px(390.), 390.);
 }
 
 #[gpui::test]
-fn a_narrow_row_keeps_its_key_status_and_assignee_on_one_line(cx: &mut TestAppContext) {
+fn a_narrow_row_keeps_its_key_status_and_assignee_on_one_line_and_its_named_progress(
+    cx: &mut TestAppContext,
+) {
     let (fake, epics) = case_world();
     fake.with_world(|world| {
         world.issue_mut(&epics.with_children).unwrap().assignee = Some(MANAGER_ID.to_owned());
@@ -909,13 +915,19 @@ fn a_narrow_row_keeps_its_key_status_and_assignee_on_one_line(cx: &mut TestAppCo
         if bar {
             assert!(ui.bounds(&track).left() >= summary.right(), "{width}");
         }
+        let named = ui.node(&format!("{id}-progress"));
+        assert_eq!(named.role, Role::ProgressIndicator, "{width}");
+        assert_eq!(named.label, copy::progress_label(1, 1, 3), "{width}");
     }
 }
 
-fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str) {
+const WORD_WIDTHS: [f32; 5] = [700., 860., 861., 1100., 1600.];
+const COUNT_WIDTHS: [f32; 2] = [1100., 1600.];
+
+fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str, widths: &[f32]) {
     let id = row(key);
     assert_eq!(ui.label(&format!("{id}-progress-text")), words);
-    for width in [700., 860., 861., 1100., 1600.] {
+    for &width in widths {
         ui.resize(width, 800.);
         let whole = ui.bounds(&id);
         let [summary, column, text, assignee] =
@@ -940,17 +952,24 @@ fn assert_progress_words_stay_clear(ui: &mut Ui<'_>, key: &str, words: &str) {
 #[gpui::test]
 fn the_words_in_place_of_a_count_stay_inside_their_column(cx: &mut TestAppContext) {
     let (fake, epics) = case_world();
-    let capped = scenario::epic_with_children(&fake, "CASE", 1200);
+    let cut = scenario::epic_with_children(&fake, "CASE", 1200);
     fake.refuse_next(Call::SearchProgress, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
     ui.await_has(&format!("{}-progress-text", row(&epics.childless)));
-    assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::PROGRESS_UNAVAILABLE);
+    assert_progress_words_stay_clear(
+        &mut ui,
+        &epics.childless,
+        copy::PROGRESS_UNAVAILABLE,
+        &WORD_WIDTHS,
+    );
 
     ui.click("epics-progress-retry");
-    ui.await_has(&format!("{}-progress-text", row(&capped)));
+    ui.await_has(&format!("{}-progress-text", row(&cut)));
 
-    assert_progress_words_stay_clear(&mut ui, &capped, copy::COUNT_UNAVAILABLE);
-    assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::NO_ISSUES);
+    let words = ui.label(&format!("{}-progress-text", row(&cut)));
+    assert!(words.ends_with(" of 1,000+"), "{words}");
+    assert_progress_words_stay_clear(&mut ui, &cut, &words, &COUNT_WIDTHS);
+    assert_progress_words_stay_clear(&mut ui, &epics.childless, copy::NO_ISSUES, &WORD_WIDTHS);
 }
 
 #[gpui::test]
@@ -1078,7 +1097,7 @@ fn the_arrows_stay_in_the_pane_from_a_control_inside_it(cx: &mut TestAppContext)
     fake.refuse_next(Call::SearchChildren, 503);
     open_epic(&mut ui, &epics.with_children);
     let opened = pane_label(&mut ui);
-    ui.tab_to("epic-children-retry");
+    ui.tab_to("epic-children-more");
 
     for key in ["down", "up", "pagedown", "pageup"] {
         ui.press(key);
@@ -1145,56 +1164,45 @@ fn the_menu_button_says_whether_the_menu_is_open(cx: &mut TestAppContext) {
     assert_eq!(states(&mut ui), (Some(false), Some(false)));
 }
 
-fn assert_drawn(ui: &mut Ui<'_>, id: &str, words: &str) {
-    assert_eq!(ui.label(id), words);
-    let bounds = ui.bounds(id);
-    assert!(bounds.size.width > gpui::px(0.), "{id}: {bounds:?}");
-}
-
-fn assert_no_bar(ui: &mut Ui<'_>, progress: &str) {
-    let track: &'static str = Box::leak(format!("{progress}-track").into_boxed_str());
-    assert_eq!(ui.cx.debug_bounds(track), None, "{track}");
-}
-
 #[gpui::test]
-fn more_than_a_thousand_epics_are_said_to_be_cut_off(cx: &mut TestAppContext) {
+fn more_than_a_thousand_epics_end_the_list_with_load_more_and_a_plus(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let _ = scenario::open_epics(&fake, "CASE", 1100);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
 
     ui.await_has("epics-count");
+    scroll_epics_to_end(&mut ui);
 
-    assert_drawn(
-        &mut ui,
-        "epics-cap-notice",
-        "Showing the first 1,000 epics. Open Jira to see the rest.",
-    );
     assert_eq!(ui.label("epics-count"), "1,000+ epics");
+    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(1000, true)));
+    none(ui.find("epics-cap-notice"));
 }
 
 #[gpui::test]
-fn an_epic_past_the_children_cap_shows_no_count_on_its_row_or_pane(cx: &mut TestAppContext) {
-    let (fake, _) = case_world();
-    let capped = scenario::epic_with_children(&fake, "CASE", 1200);
+fn an_epic_past_a_thousand_children_reads_a_plus_on_its_row_and_pane(cx: &mut TestAppContext) {
+    let fake = support::epics::intake_world(1300, 412, 538);
+    let key = support::epics::intake_key(&fake);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
-    let progress = format!("{}-progress", row(&capped));
+    let progress = format!("{}-progress", row(&key));
     ui.await_has(&format!("{progress}-text"));
 
-    assert_drawn(&mut ui, &format!("{progress}-text"), "Count unavailable");
-    assert_no_bar(&mut ui, &progress);
+    assert_eq!(ui.label(&format!("{progress}-text")), "412 of 1,000+");
+    let named = ui.node(&progress);
+    assert_eq!(named.role, Role::ProgressIndicator);
+    assert_eq!(named.label, "412 of 1,000+ children done");
 
-    open_epic(&mut ui, &capped);
-    ui.await_has("epic-children-list");
+    open_epic(&mut ui, &key);
+    ui.await_has("epic-children-end");
 
-    assert_drawn(
-        &mut ui,
-        "epic-children-notice",
-        "Showing the first 1,000 children. Open Jira to see the rest.",
+    assert_eq!(children_shown(&ui), 1000);
+    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
+    assert_eq!(label(&mut ui), "412 of 1,000+ done");
+    assert_eq!(
+        ui.label("epic-children-progress"),
+        "412 of 1,000+ children done"
     );
-    assert_eq!(child_keys(&mut ui).len(), 1000);
-    none(ui.find("epic-children-progress"));
+    none(ui.find("epic-children-notice"));
     none(ui.find("epic-children-progress-text"));
-    assert_no_bar(&mut ui, "epic-children-progress");
 }
 
 #[gpui::test]

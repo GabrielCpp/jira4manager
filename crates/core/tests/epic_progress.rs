@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use j4m_core::Intent;
 use j4m_core::snapshot::{Indicator, ProgressView, ViewKind};
 use j4m_core::test_support::epics_open;
+use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
 use jira_api::{IssueQuery, JiraError, PortScope};
@@ -183,10 +183,22 @@ fn a_capped_query_reads_each_of_its_epics_alone() {
     let harness = epics_open(&fake, "CASE");
     await_progress_queries(&harness, 7);
     await_progress(&harness, &big, |view| {
-        *view == ProgressView::CountUnavailable
+        matches!(view, ProgressView::Counted { total: 1000, .. })
     });
 
-    assert_eq!(progress(&harness, &big), ProgressView::CountUnavailable);
+    let ProgressView::Counted {
+        done, total, text, ..
+    } = progress(&harness, &big)
+    else {
+        panic!("expected a count");
+    };
+    assert_eq!(total, 1000);
+    assert_eq!(text, copy::progress_text(done, 1000, true));
+    assert!(text.ends_with('+'));
+    assert_eq!(
+        progress(&harness, &big),
+        support::epics::cut_counted(done, 0, 1000)
+    );
     assert_eq!(progress(&harness, &epics.with_children), counted(1, 1, 3));
     let single: HashSet<String> = progress_queries(&fake)
         .into_iter()
@@ -236,7 +248,7 @@ fn a_children_read_replaces_the_failed_progress_of_its_epic() {
 }
 
 #[test]
-fn show_done_off_during_its_read_still_counts_the_open_epics() {
+fn the_open_epics_count_at_once_while_the_done_list_is_still_out() {
     let fake = FakeJira::mockup_world();
     let epics = scenario::epics_in_case(&fake);
     let harness = epics_open(&fake, "CASE");
@@ -244,7 +256,7 @@ fn show_done_off_during_its_read_still_counts_the_open_epics() {
     scenario::set_status(&fake, &epics.children[0], "Done");
     let held = fake.hold(Call::SearchDoneEpics);
     refresh(&harness);
-    assert_eq!(progress(&harness, &epics.with_children), counted(1, 1, 3));
+    assert_eq!(progress(&harness, &epics.with_children), counted(2, 1, 3));
 
     toggle_done(&harness);
     held.release();

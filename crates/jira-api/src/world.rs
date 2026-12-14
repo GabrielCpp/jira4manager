@@ -909,6 +909,9 @@ impl ProjectDef {
 pub enum FakeGroup {
     Done,
     Open,
+    OpenEpics,
+    DoneEpics,
+    Children,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2008,6 +2011,15 @@ impl World {
         }
     }
 
+    #[must_use]
+    pub fn epic_keys(&self, project: &str) -> Vec<String> {
+        self.issues
+            .iter()
+            .filter(|issue| issue.project == project && issue.issue_type == "Epic")
+            .map(|issue| issue.key.clone())
+            .collect()
+    }
+
     pub fn forget_issue(&mut self, key: &str) {
         self.issues.retain(|issue| issue.key != key);
     }
@@ -2858,13 +2870,24 @@ impl World {
 
     fn group_of(&self, query: &Query, token: Option<&str>) -> Option<GroupSearch> {
         let project = single(query, Field::Project)?;
+        let first = query.order.first().map(|order| order.field);
+        let by_parent = query.filters.iter().any(|f| f.field == Field::Parent);
         let group = if lists_open(query) {
             FakeGroup::Open
+        } else if by_parent && first == Some(OrderField::Status) {
+            FakeGroup::Children
+        } else if lists_not_done(query) && first == Some(OrderField::Updated) {
+            FakeGroup::OpenEpics
         } else {
             let category = single(query, Field::StatusCategory)?;
             let windowed = query.filters.iter().any(|f| f.field == Field::Updated);
-            if category_matches(&category, "done") && windowed {
+            if !category_matches(&category, "done") {
+                return None;
+            }
+            if windowed {
                 FakeGroup::Done
+            } else if first == Some(OrderField::Updated) {
+                FakeGroup::DoneEpics
             } else {
                 return None;
             }
@@ -2908,7 +2931,9 @@ impl World {
         let Some(searched) = self.group_of(query, token) else {
             return Ok(());
         };
-        if let Some(refusal) = self.filter_refusal(&searched) {
+        if matches!(searched.group, FakeGroup::Open | FakeGroup::Done)
+            && let Some(refusal) = self.filter_refusal(&searched)
+        {
             return Err(refusal);
         }
         let asked = token.unwrap_or_default();
@@ -4232,7 +4257,7 @@ fn single(query: &Query, field: Field) -> Option<String> {
     })
 }
 
-fn lists_open(query: &Query) -> bool {
+fn lists_not_done(query: &Query) -> bool {
     let mut categories = query
         .filters
         .iter()
@@ -4240,8 +4265,11 @@ fn lists_open(query: &Query) -> bool {
     let not_done = categories.next().is_some_and(|f| {
         f.cmp == jql::Cmp::Ne && f.values.len() == 1 && category_matches(&f.values[0], "done")
     });
-    not_done
-        && categories.next().is_none()
+    not_done && categories.next().is_none()
+}
+
+fn lists_open(query: &Query) -> bool {
+    lists_not_done(query)
         && query
             .order
             .first()

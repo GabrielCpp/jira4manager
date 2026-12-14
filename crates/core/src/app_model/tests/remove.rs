@@ -3,18 +3,19 @@ use serde_json::{Value, json};
 
 use super::attach::{choose, listing};
 use super::create_child::{
-    EPIC, answer_children, answer_progress, children_of, counted, epic_parts, epics_listed,
-    gathered, offered, pane_generation, pane_open, pane_with, progress_of, refresh_children,
-    section, section_keys, section_progress, selected,
+    EPIC, answer_children, answer_children_asked, answer_progress, children_of, counted,
+    cut_off_count, cut_off_epics, epic_parts, epics_listed, gathered, offered, open_section,
+    pane_generation, pane_open, pane_with, progress_of, refresh_children, refresh_children_asked,
+    section, section_keys, section_label, section_progress, selected,
 };
 use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    ChildFocus, ChildRowView, ChildrenView, Intent, MessageKind, ProgressView, RemoveView, Screen,
+    ChildFocus, ChildRowView, ChildrenView, Intent, ListId, MessageKind, ProgressView, RemoveView,
+    Screen,
 };
-use crate::state::issue_list::ISSUE_CAP;
 
 const TO_DO: &str = "A-3";
 const DOING: &str = "A-4";
@@ -149,7 +150,7 @@ fn each_listed_child_offers_a_remove_action_naming_it_and_the_epic() {
     answer_children(&mut model, EPIC, generation, Err(server_error()));
     assert_eq!(clears(&remove(&mut model, TO_DO)), Vec::<String>::new());
 
-    for (section, capped) in [(section_rows(), false), (children_of(ISSUE_CAP), true)] {
+    for (section, capped) in [(section_rows(), false), (children_of(20), true)] {
         let model = pane_open(section, capped);
         for row in rows_of(&model) {
             assert_eq!(
@@ -451,24 +452,21 @@ fn a_401_on_the_clear_or_the_read_ends_the_session_without_a_toast() {
 }
 
 #[test]
-fn an_over_cap_section_loses_and_regains_the_row_and_changes_nothing_else() {
-    let mut model = pane_open(children_of(ISSUE_CAP), true);
+fn a_cut_off_section_loses_and_regains_the_row_and_leaves_the_count_of_its_row_as_it_was() {
+    let mut model = cut_off_epics(&children_of(20));
+    open_section(&mut model, children_of(20), true);
     let before = membership(&model);
     let gone = section_keys(&model)[3].clone();
 
     remove(&mut model, &gone);
 
-    assert_eq!(section_keys(&model).len(), ISSUE_CAP - 1);
+    assert_eq!(section_keys(&model).len(), 19);
     assert!(!section_keys(&model).contains(&gone));
-    assert_eq!(section_progress(&model), None);
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
-    assert!(matches!(
-        section(&model),
-        ChildrenView::Listed {
-            notice: Some(_),
-            ..
-        }
-    ));
+    assert_eq!(
+        section_label(&model),
+        Some(copy::children_label(0, 19, true))
+    );
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
 
     refuse(&mut model, &gone);
     assert_eq!(membership(&model), before);
@@ -478,7 +476,7 @@ fn an_over_cap_section_loses_and_regains_the_row_and_changes_nothing_else() {
 fn a_children_read_asked_before_the_click_never_returns_the_removed_child() {
     for end in ["pending", "confirmed", "unconfirmed", "refused", "kept"] {
         let mut model = opened();
-        let again = refresh_children(&mut model);
+        let again = refresh_children_asked(&mut model);
         remove(&mut model, DOING);
         match end {
             "confirmed" => {
@@ -498,7 +496,7 @@ fn a_children_read_asked_before_the_click_never_returns_the_removed_child() {
             _ => {}
         }
 
-        answer_children(&mut model, EPIC, again, Ok(gathered(section_rows(), false)));
+        answer_children_asked(&mut model, EPIC, again, Ok(gathered(section_rows(), false)));
 
         let back = matches!(end, "refused" | "kept");
         assert_eq!(
@@ -587,7 +585,12 @@ fn a_retried_children_read_is_asked_anew() {
         },
     ));
     answer_children(&mut model, EPIC, again, Err(server_error()));
-    let retried = pane_generation(&send(&mut model, Intent::RetryEpicChildren));
+    let retried = pane_generation(&send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Children,
+        },
+    ));
 
     answer_children(
         &mut model,

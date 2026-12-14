@@ -21,6 +21,7 @@ pub mod issue_filter;
 pub mod issue_list;
 pub mod issue_lists;
 pub mod issue_values;
+pub mod kept_list;
 pub mod left_saves;
 pub mod membership;
 pub mod message;

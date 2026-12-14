@@ -2,12 +2,13 @@ use jira_api::{
     IssueRow, IssueStatus, IssueSummary, JiraError, StatusFields, SummaryFields, Transition,
 };
 
-use super::create_epic::{listing, load_answered, load_of, rows, typed_epics};
+use super::create_child::{answer_children, gathered, pane_generation};
+use super::create_epic::{Listing, listing, load_answered, load_of, rows, typed_epics};
 use super::{listed, main, pane, screen_holding, send};
-use crate::app_model::{AppModel, Cmd, EpicsOpened, Gathered, Msg};
+use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
-use crate::snapshot::{Category, EpicRowView, Intent};
-use crate::state::issue_list::IssueList;
+use crate::snapshot::{Category, EpicRowView, Intent, ListId};
+use crate::state::groups::ListKind;
 use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
@@ -20,7 +21,7 @@ fn epic(key: &str, title: &str) -> IssueRow {
     row
 }
 
-fn first_list() -> EpicsOpened {
+fn first_list() -> Listing {
     listing(vec![epic("A-1", "First"), epic(OPENED, "Second")], false)
 }
 
@@ -151,7 +152,11 @@ fn opening_an_epic_reads_it_as_an_issue_and_searches_its_children_alone() {
             Cmd::ReadIssue { generation, .. } => ("read", *generation),
             Cmd::LoadTransitions { generation, .. } => ("transitions", *generation),
             Cmd::ReadComments { generation, .. } => ("comments", *generation),
-            Cmd::LoadChildren { generation, .. } => ("children", *generation),
+            Cmd::ListPage {
+                list: ListId::Children,
+                generation,
+                ..
+            } => ("children", *generation),
             _ => ("other", 0),
         })
         .collect();
@@ -162,18 +167,35 @@ fn opening_an_epic_reads_it_as_an_issue_and_searches_its_children_alone() {
             ("read", generation),
             ("transitions", generation),
             ("comments", generation),
-            ("children", generation),
+            (
+                "children",
+                model.epic_pane.as_ref().unwrap().children.shown.generation
+            ),
         ]
     );
     assert_eq!(pane(&model).title.as_deref(), Some("Second"));
 }
 
 #[test]
-fn a_children_reread_never_drops_the_epics_own_read() {
-    let (mut model, _) = opened();
+fn a_children_restart_never_drops_the_epics_own_read() {
+    let (mut model, cmds) = opened();
     let generation = model.pane.as_ref().unwrap().generation;
+    answer_children(
+        &mut model,
+        OPENED,
+        pane_generation(&cmds),
+        Ok(gathered(Vec::new(), false)),
+    );
 
-    model.reread_children();
+    let restart = send(&mut model, Intent::Refresh);
+
+    assert!(restart.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Children,
+            ..
+        }
+    )));
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
@@ -267,15 +289,21 @@ fn a_status_confirmed_for_an_epic_no_list_holds_searches_no_other_epics_children
             key: "A-1".to_owned(),
         },
     );
+    let before = model.epic_pane.as_ref().unwrap().children.shown.generation;
 
     let cmds = answer_status(&mut model);
 
-    assert!(
-        !cmds
-            .iter()
-            .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
+    assert!(!cmds.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Children,
+            ..
+        }
+    )));
+    assert_eq!(
+        model.epic_pane.as_ref().unwrap().children.shown.generation,
+        before
     );
-    assert!(!model.epic_pane.as_ref().unwrap().rereading);
 }
 
 #[test]
@@ -310,26 +338,27 @@ fn a_done_read_asked_after_a_confirm_is_shown_as_jira_answers_it() {
 }
 
 fn answer_done(model: &mut AppModel, cmds: &[Cmd], rows: Vec<IssueRow>) {
-    let (generation, serial) = cmds
+    let (generation, asked) = cmds
         .iter()
         .find_map(|cmd| match cmd {
-            Cmd::LoadDoneEpics {
-                generation, serial, ..
-            } => Some((*generation, *serial)),
+            Cmd::ListPage {
+                list: ListId::Epics(ListKind::Done),
+                generation,
+                asked,
+                token: None,
+                ..
+            } => Some((*generation, *asked)),
             _ => None,
         })
         .unwrap();
-    let mut list = IssueList::default();
-    list.append_rows::<String>(rows, None, 0);
-    model.update(Msg::DoneEpicsLoaded {
+    model.update(Msg::ListPage {
         epoch: model.epoch,
         project: "A".to_owned(),
+        list: ListId::Epics(ListKind::Done),
         generation,
-        serial,
-        result: Ok(Gathered {
-            list,
-            capped: false,
-        }),
+        asked,
+        token: None,
+        result: Ok((rows, None)),
     });
 }
 

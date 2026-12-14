@@ -6,7 +6,6 @@ use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::snapshot::{ChildFocus, ChildFocusMove};
 use crate::state::detail_pane::PARENT_ID;
-use crate::state::epic_list::Children;
 use crate::state::membership::{ParentMove, read_parent};
 use crate::state::message::Toast;
 use crate::state::progress::order_children;
@@ -63,9 +62,7 @@ impl AppModel {
     }
 
     fn listed_child(&self, key: &str) -> Option<(IssueRow, ChildFocus)> {
-        let Children::Listed { list, .. } = &self.epic_pane.as_ref()?.children else {
-            return None;
-        };
+        let list = &self.epic_pane.as_ref()?.children.shown.rows;
         let mut rows: Vec<&IssueRow> = list.rows().iter().collect();
         order_children(&mut rows);
         let at = rows.iter().position(|row| row.key == key)?;

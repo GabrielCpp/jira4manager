@@ -5,7 +5,7 @@ use super::{answer, main, model, send, settled};
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    Intent, PaletteContext, PaletteIntent, PaletteMode, PaletteView, RowMark, ViewKind,
+    Intent, ListId, PaletteContext, PaletteIntent, PaletteMode, PaletteView, RowMark, ViewKind,
 };
 use crate::test_rows::row_with;
 
@@ -524,8 +524,13 @@ fn choosing_an_epic_opens_the_epic_pane_whatever_its_type_is_called() {
         answered(&mut model, &key, serial, Ok(epic_row("A-9", name, level)));
         let cmds = enter(&mut model);
         assert!(
-            cmds.iter()
-                .any(|cmd| matches!(cmd, Cmd::LoadChildren { key, .. } if key == "A-9")),
+            cmds.iter().any(|cmd| matches!(
+                cmd,
+                Cmd::ListPage {
+                    list: ListId::Children,
+                    ..
+                }
+            )),
             "{name} {level:?}"
         );
         let pane = main(&model).pane.unwrap();
@@ -544,11 +549,13 @@ fn choosing_a_task_or_a_subtask_opens_the_plain_issue_pane() {
         row.fields.issuetype.as_mut().unwrap().subtask = subtask;
         answered(&mut model, &key, serial, Ok(row));
         let cmds = enter(&mut model);
-        assert!(
-            !cmds
-                .iter()
-                .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
-        );
+        assert!(!cmds.iter().any(|cmd| matches!(
+            cmd,
+            Cmd::ListPage {
+                list: ListId::Children,
+                ..
+            }
+        )));
         let pane = main(&model).pane.unwrap();
         assert_eq!(pane.key, "A-9");
         assert!(pane.epic_parts.is_none());
@@ -570,7 +577,16 @@ fn choosing_the_epic_the_pane_already_shows_keeps_its_epic_pane_and_reads_nothin
         let cmds = enter(&mut model);
         let reads = cmds
             .iter()
-            .filter(|cmd| matches!(cmd, Cmd::ReadIssue { .. } | Cmd::LoadChildren { .. }))
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    Cmd::ReadIssue { .. }
+                        | Cmd::ListPage {
+                            list: ListId::Children,
+                            ..
+                        }
+                )
+            })
             .count();
         assert_eq!(reads, if round == 0 { 1 + 1 } else { 0 }, "round {round}");
         assert!(main(&model).palette.is_none());

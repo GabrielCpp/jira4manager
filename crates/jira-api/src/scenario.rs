@@ -23,7 +23,9 @@ move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
-where <group> is open or done, \
+where <group> is open, done, open-epics, done-epics or children, \
+large-epics=<project>:<open>:<done>, \
+large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
 empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
@@ -169,6 +171,151 @@ pub fn large_project(fake: &FakeJira, key: &str, shape: LargeShape) {
             world.put_issue(key, kind, &summary, status, priority, updated);
         }
     });
+}
+
+const EPIC_ROWS: usize = 1_000;
+const ON_HOLD: &str = "On hold";
+
+fn at_seconds(at: usize) -> i64 {
+    i64::try_from(at).unwrap_or(i64::MAX)
+}
+
+pub fn large_epics(fake: &FakeJira, key: &str, open: usize, done: usize) {
+    fake.with_world(|world| {
+        let epics = world.epic_keys(key);
+        for issue in world.issues.iter_mut().filter(|issue| {
+            issue.project == key
+                && issue
+                    .parent
+                    .as_ref()
+                    .is_some_and(|parent| epics.contains(parent))
+        }) {
+            issue.parent = None;
+        }
+        world
+            .issues
+            .retain(|issue| !(issue.project == key && issue.issue_type == "Epic"));
+        let total = at_seconds(open + done);
+        let newest = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == key)
+            .map(|issue| issue.updated)
+            .max();
+        if newest.is_some_and(|newest| newest > -total - 1) {
+            for issue in world.issues.iter_mut().filter(|issue| issue.project == key) {
+                issue.updated -= total + 1;
+            }
+        }
+        let initial = world.initial_status(key);
+        for at in 1..=open {
+            let summary = format!("Open epic {at}");
+            world.put_issue(key, "Epic", &summary, initial, "Medium", -at_seconds(at));
+        }
+        for at in 1..=done {
+            let summary = format!("Done epic {at}");
+            let updated = -at_seconds(open + at);
+            world.put_issue(key, "Epic", &summary, "Done", "Medium", updated);
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpicShape {
+    pub children: usize,
+    pub done_first: usize,
+    pub done_all: usize,
+}
+
+impl EpicShape {
+    fn first(&self) -> usize {
+        self.children.min(EPIC_ROWS)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let first = self.first();
+        let fits = self.done_first <= first
+            && self.done_first <= self.done_all
+            && self.done_all <= self.children
+            && self.children - self.done_all >= first - self.done_first
+            && (self.children > EPIC_ROWS || self.done_first == self.done_all);
+        if fits {
+            Ok(())
+        } else {
+            Err(format!(
+                "no order of {} children holds {} done in its first {first} and {} in all",
+                self.children, self.done_first, self.done_all
+            ))
+        }
+    }
+}
+
+pub fn large_epic(fake: &FakeJira, key: &str, summary: &str, shape: EpicShape) {
+    fake.with_world(|world| {
+        let rest = shape.children - (shape.first() - shape.done_first) - shape.done_all;
+        if rest > 0 {
+            world.add_status(key, ON_HOLD, "new");
+        }
+        let newest = world
+            .issues
+            .iter()
+            .filter(|issue| issue.project == key)
+            .map(|issue| issue.updated)
+            .max()
+            .unwrap_or(-1);
+        let initial = world.initial_status(key);
+        let epic = world.put_issue(key, "Epic", summary, initial, "Medium", newest.max(-1) + 1);
+        let todo = shape.first() - shape.done_first;
+        for at in 0..shape.children {
+            let status = if at < todo {
+                initial
+            } else if at < todo + shape.done_all {
+                "Done"
+            } else {
+                ON_HOLD
+            };
+            let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
+            let text = format!("{summary} child {}", at + 1);
+            let updated = -86_400 - at_seconds(at);
+            let child = world.put_issue(key, kind, &text, status, "Medium", updated);
+            if let Some(issue) = world.issue_mut(&child) {
+                issue.parent = Some(epic.clone());
+            }
+        }
+    });
+}
+
+fn epics_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let parts: Vec<&str> = text.split(':').collect();
+    let wanted = if name == "large-epics" { 3 } else { 5 };
+    if parts.len() != wanted {
+        let shape = if name == "large-epics" {
+            "<project>:<open>:<done>"
+        } else {
+            "<project>:<summary>:<children>:<done in the first 1000>:<done in all>"
+        };
+        return Err(format!("scenario {name} needs {shape}"));
+    }
+    let key = project(fake, name, Some(parts[0]))?;
+    let count = |at: usize| number(name, Some(parts[at]));
+    if name == "large-epics" {
+        large_epics(fake, key, count(1)?, count(2)?);
+        return Ok(());
+    }
+    if parts[1].is_empty() {
+        return Err(format!("scenario {name} needs a summary"));
+    }
+    let shape = EpicShape {
+        children: count(2)?,
+        done_first: count(3)?,
+        done_all: count(4)?,
+    };
+    shape
+        .check()
+        .map_err(|why| format!("scenario {name}: {why}"))?;
+    large_epic(fake, key, parts[1], shape);
+    Ok(())
 }
 
 pub fn large_picks(fake: &FakeJira, key: &str) {
@@ -410,12 +557,7 @@ pub fn picker_values(fake: &FakeJira, key: &str) -> Result<(), String> {
                 "scenario picker-values: give large-project={key} first"
             ));
         }
-        let epics: Vec<String> = world
-            .issues
-            .iter()
-            .filter(|issue| issue.project == key && issue.issue_type == "Epic")
-            .map(|issue| issue.key.clone())
-            .collect();
+        let epics = world.epic_keys(key);
         for epic in epics {
             world.forget_issue(&epic);
         }
@@ -577,26 +719,29 @@ fn large_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     Ok(())
 }
 
-fn is_group_setting(name: &str) -> bool {
-    name.split_once('-')
-        .is_some_and(|(group, kind)| match group {
-            "open" | "done" => matches!(kind, "page-fail" | "limited" | "delay"),
-            _ => false,
-        })
-}
-
-fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
-    let (group, kind) = name
-        .split_once('-')
-        .and_then(|(group, kind)| {
-            let group = match group {
-                "done" => FakeGroup::Done,
+fn group_parts(name: &str) -> Option<(FakeGroup, &'static str)> {
+    ["page-fail", "limited", "delay"]
+        .into_iter()
+        .find_map(|kind| {
+            let head = name.strip_suffix(kind)?.strip_suffix('-')?;
+            let group = match head {
                 "open" => FakeGroup::Open,
+                "done" => FakeGroup::Done,
+                "open-epics" => FakeGroup::OpenEpics,
+                "done-epics" => FakeGroup::DoneEpics,
+                "children" => FakeGroup::Children,
                 _ => return None,
             };
             Some((group, kind))
         })
-        .ok_or_else(|| format!("unknown scenario {name}"))?;
+}
+
+fn is_group_setting(name: &str) -> bool {
+    group_parts(name).is_some()
+}
+
+fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let (group, kind) = group_parts(name).ok_or_else(|| format!("unknown scenario {name}"))?;
     let text = required(name, arg)?;
     let (key, value) = text
         .split_once(':')
@@ -2950,6 +3095,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
+        "large-epics" | "large-epic" => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {

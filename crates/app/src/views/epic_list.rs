@@ -6,24 +6,25 @@ use gpui::{
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, h_flex, v_flex};
-use j4m_core::snapshot::{DoneLine, EpicRowView, EpicsContent, EpicsView, NewEpic};
+use j4m_core::snapshot::{
+    EpicRowView, EpicsContent, EpicsView, ListEndView, ListId, ListKind, NewEpic,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::issue_groups::{self, Entry as GroupEntry, category_icon};
+use crate::views::issue_groups::{self, Entry as GroupEntry, Wrap, category_icon};
 use crate::views::layout::RowFit;
-use crate::views::list_states::{
-    self, Failure, centered, glyph, loading, placeholders, retry_button,
-};
+use crate::views::list_states::{self, centered, glyph, placeholders, retry_button};
 use crate::views::progress_bar::Look;
-use crate::views::{PLUS_ICON, issues_toolbar, progress_bar, send};
+use crate::views::undrawn::{self, UndrawnNode};
+use crate::views::{PLUS_ICON, issues_toolbar, list_end, progress_bar, send};
 use crate::widget::{
     Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select,
 };
 use crate::{a11y, strings};
 
-const COUNT_WIDTH: f32 = 58.;
+const COUNT_WIDTH: f32 = 90.;
 const AGE_WIDTH: f32 = 58.;
-const FULL_PROGRESS_WIDTH: f32 = 160. - (AGE_WIDTH - 36.);
+const FULL_PROGRESS_WIDTH: f32 = COUNT_WIDTH + 8. + 72.;
 const DIMMED_GRAPHIC: f32 = 0.6;
 
 const SHORT_BAR_WIDTH: f32 = 90.;
@@ -36,28 +37,25 @@ struct RowLook {
 
 #[derive(Clone)]
 enum Entry {
-    Cap,
     Group(Box<GroupEntry<EpicRowView>>),
-    Done(DoneLine),
+    End(Box<ListEndView>),
 }
 
 fn entries(content: &EpicsContent) -> Vec<Entry> {
-    let EpicsContent::Groups {
-        groups,
-        cap_notice,
-        done,
-        ..
-    } = content
-    else {
+    let EpicsContent::Groups { groups, ends, .. } = content else {
         return Vec::new();
     };
-    issue_groups::listed(
-        cap_notice.then_some(Entry::Cap),
+    issue_groups::with_ends(
+        None,
         groups
             .iter()
-            .map(|group| (&group.head, group.rows.as_slice())),
-        Entry::Group,
-        (*done != DoneLine::None).then(|| Entry::Done(done.clone())),
+            .map(|group| (group.list, &group.head, group.rows.as_slice())),
+        (ListId::Epics(ListKind::Open), ListId::Epics(ListKind::Done)),
+        ends,
+        &Wrap {
+            group: Entry::Group,
+            end: |end| Entry::End(Box::new(end)),
+        },
     )
 }
 
@@ -76,7 +74,7 @@ pub fn selected(epics: &EpicsView) -> Option<(String, usize)> {
                 GroupEntry::Row(row) if row.selected => Some((row.key.clone(), at)),
                 _ => None,
             },
-            _ => None,
+            Entry::End(_) => None,
         })
 }
 
@@ -91,53 +89,65 @@ pub fn row_index(epics: &EpicsView, key: &str) -> Option<usize> {
 }
 
 #[must_use]
+pub fn head_index(epics: &EpicsView, id: &str) -> Option<usize> {
+    entries(&epics.content)
+        .iter()
+        .position(|entry| matches!(entry, Entry::Group(entry) if entry.head_id() == Some(id)))
+}
+
+#[must_use]
+pub fn end_index(epics: &EpicsView, id: &str) -> Option<usize> {
+    entries(&epics.content)
+        .iter()
+        .position(|entry| matches!(entry, Entry::End(end) if list_end::more_id(end.list) == id))
+}
+
+#[must_use]
+pub fn entry_id(epics: &EpicsView, at: usize) -> Option<String> {
+    match entries(&epics.content).get(at)? {
+        Entry::Group(entry) => Some(entry.control_id(|row| row_id(&row.key))),
+        Entry::End(end) => Some(list_end::more_id(end.list)),
+    }
+}
+
+#[must_use]
+pub fn index_of(epics: &EpicsView, id: &str) -> Option<usize> {
+    head_index(epics, id)
+        .or_else(|| end_index(epics, id))
+        .or_else(|| row_index(epics, id.strip_prefix("epic-")?))
+}
+
+#[must_use]
 pub fn row_id(key: &str) -> String {
     format!("epic-{key}")
 }
 
-fn done_line(done: &DoneLine, handle: &Rc<CoreHandle>, cx: &App) -> Option<AnyElement> {
-    match done {
-        DoneLine::None => None,
-        DoneLine::Loading => Some(
-            loading("epics-done-loading", strings::LOADING_DONE_EPICS, cx)
-                .justify_center()
-                .py_2()
-                .into_any_element(),
-        ),
-        DoneLine::Failed(line) => Some(
-            div()
-                .pt_2()
-                .child(list_states::banner(
-                    "epics-done-error",
-                    &format!("{}. {line}", copy::DONE_EPICS_FAILED),
-                    retry_button(
-                        "epics-done",
-                        strings::TRY_AGAIN,
-                        Intent::RetryDoneEpics,
-                        handle,
-                    ),
-                    cx,
-                ))
-                .into_any_element(),
-        ),
-    }
-}
-
 fn render_entry(entry: &Entry, look: RowLook, handle: &Rc<CoreHandle>, cx: &App) -> AnyElement {
     match entry {
-        Entry::Cap => note("epics-cap-notice", Role::Status, copy::EPICS_CAP_NOTICE)
-            .pb_1()
-            .into_any_element(),
         Entry::Group(entry) => match entry.as_ref() {
             GroupEntry::Header { head, spaced } => {
                 issue_groups::spaced_header(head, *spaced, "epics", handle, cx)
             }
             GroupEntry::Row(item) => render_row(item, look, handle, cx).into_any_element(),
         },
-        Entry::Done(done) => {
-            done_line(done, handle, cx).unwrap_or_else(|| div().into_any_element())
-        }
+        Entry::End(end) => list_end::render(end, handle, cx),
     }
+}
+
+fn row_label(item: &EpicRowView) -> String {
+    format!("{} {} {}", item.key, item.summary, item.status)
+}
+
+fn node_of(entry: &Entry) -> Option<UndrawnNode> {
+    let Entry::Group(entry) = entry else {
+        return None;
+    };
+    Some(entry.node(|row| UndrawnNode {
+        role: Role::ListItem,
+        id: row_id(&row.key),
+        label: row_label(row),
+        description: Some(progress_bar::name_of(&row.progress).0),
+    }))
 }
 
 fn key_cell(item: &EpicRowView, id: &str, quiet: Hsla) -> Div {
@@ -160,7 +170,7 @@ fn render_row(
     let RowLook { fit, narrow } = look;
     let quiet = quiet_text(item.selected, cx);
     let id = row_id(&item.key);
-    let label = format!("{} {} {}", item.key, item.summary, item.status);
+    let label = row_label(item);
     let key = key_cell(item, &id, quiet);
     let icon = category_icon(&format!("{id}-icon"), item.category, cx)
         .when(item.dimmed, |icon| icon.opacity(DIMMED_GRAPHIC));
@@ -171,6 +181,7 @@ fn render_row(
     );
     let summary = issue_groups::summary_cell(&id, &item.summary)
         .when(item.dimmed, |summary| summary.text_color(quiet));
+    let hidden_bar = (!fit.bar).then(|| progress_bar::named(&id, &item.progress));
     let progress = fit.bar.then(|| {
         let width = if fit.percentage {
             FULL_PROGRESS_WIDTH
@@ -187,6 +198,7 @@ fn render_row(
                 &Look {
                     selected: item.selected,
                     counted_text: fit.percentage,
+                    track_only: false,
                     text: quiet,
                     text_width: fit.percentage.then_some(px(COUNT_WIDTH)),
                 },
@@ -222,6 +234,7 @@ fn render_row(
         .child(status)
         .child(summary)
         .children(progress)
+        .children(hidden_bar)
         .child(assignee)
         .children(age)
         .children(saving);
@@ -311,8 +324,13 @@ fn toolbar(epics: &EpicsView, narrow: bool, handle: &Rc<CoreHandle>, cx: &App) -
     if let Some(count) = &epics.count
         && !narrow
     {
+        let role = if epics.count_quiet {
+            Role::Label
+        } else {
+            Role::Status
+        };
         bar = bar.child(
-            note("epics-count", Role::Status, count)
+            note("epics-count", role, count)
                 .ml_auto()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground),
@@ -371,16 +389,6 @@ pub fn render(
                 .child(note("epics-loading", Role::Status, strings::LOADING_EPICS))
                 .child(placeholders(cx));
         }
-        EpicsContent::Failed(line) => {
-            let failed = Failure {
-                prefix: "epics",
-                heading: copy::EPICS_FAILED,
-                line,
-                retry: Intent::RetryEpics,
-                retry_name: strings::TRY_AGAIN,
-            };
-            list = list_states::failure(list.flex().flex_col().items_center(), failed, handle, cx);
-        }
         EpicsContent::NoType => {
             list = list.child(explained(
                 "epics-no-type",
@@ -390,7 +398,7 @@ pub fn render(
                 cx,
             ));
         }
-        EpicsContent::Empty { heading, done } => {
+        EpicsContent::Empty { heading, ends } => {
             let line = explanation_line("epics-empty", copy::EPICS_EXPLAIN, cx).max_w(px(380.));
             let explanation = explained("epics-empty", heading, empty_mark(cx), line, cx)
                 .pt(px(80.))
@@ -404,25 +412,33 @@ pub fn render(
                 });
             list = list
                 .child(explanation)
-                .children(done_line(done, handle, cx));
+                .children(ends.iter().map(|end| list_end::render(end, handle, cx)));
         }
         EpicsContent::Groups {
-            progress_failure, ..
+            progress_failure,
+            ends,
+            ..
         } => {
             progress_failed = progress_failure.as_deref();
-            let shown = Rc::new(entries(&epics.content));
+            let all = entries(&epics.content);
+            let nodes: Vec<Option<UndrawnNode>> = all.iter().map(node_of).collect();
+            let shown = Rc::new(all);
             let handle = Rc::clone(handle);
+            let layer_handle = Rc::clone(&handle);
             let look = RowLook {
                 fit: controls.row_fit,
                 narrow: controls.narrow,
             };
-            list = list.child(
-                gpui::list(controls.rows.clone(), move |at, _, cx| {
-                    let _scope = a11y::enter("epics");
-                    render_entry(&shown[at], look, &handle, cx)
-                })
-                .size_full(),
-            );
+            list = list
+                .a11y_synthetic_children(move |tree| undrawn::expose(&nodes, tree))
+                .child(
+                    gpui::list(controls.rows.clone(), move |at, _, cx| {
+                        let _scope = a11y::enter("epics");
+                        render_entry(&shown[at], look, &handle, cx)
+                    })
+                    .size_full(),
+                )
+                .child(list_end::layer("epics", ends, &layer_handle));
         }
     }
     let banner = progress_failed.map(|line| progress_banner(line, handle, cx));

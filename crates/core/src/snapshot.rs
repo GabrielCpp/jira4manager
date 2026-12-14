@@ -643,6 +643,7 @@ pub enum IssuesState {
     Groups {
         groups: Vec<GroupView>,
         ends: Vec<ListEndView>,
+        added: Vec<Added>,
         banner: Option<String>,
     },
     Empty {
@@ -677,7 +678,12 @@ pub struct GroupView {
 pub struct ListEndView {
     pub list: ListId,
     pub end: ListEnd,
-    pub first_added: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub list: ListId,
+    pub key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -709,6 +715,8 @@ pub struct RefusedFilterView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListId {
     Issues(ListKind),
+    Epics(ListKind),
+    Children,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -718,6 +726,7 @@ pub struct EpicsView {
     pub new_epic: NewEpic,
     pub show_done: ToggleView,
     pub count: Option<String>,
+    pub count_quiet: bool,
     pub content: EpicsContent,
 }
 
@@ -873,29 +882,22 @@ pub enum NewEpic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EpicsContent {
     Loading,
-    Failed(String),
     NoType,
     Empty {
         heading: String,
-        done: DoneLine,
+        ends: Vec<ListEndView>,
     },
     Groups {
         groups: Vec<EpicGroupView>,
-        cap_notice: bool,
-        done: DoneLine,
+        ends: Vec<ListEndView>,
+        added: Vec<Added>,
         progress_failure: Option<String>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DoneLine {
-    None,
-    Loading,
-    Failed(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpicGroupView {
+    pub list: ListId,
     pub head: GroupHead,
     pub rows: Vec<EpicRowView>,
 }
@@ -908,9 +910,9 @@ pub enum ProgressView {
         in_progress: usize,
         total: usize,
         text: String,
+        name: String,
     },
     NoIssues,
-    CountUnavailable,
     Failed,
 }
 
@@ -960,12 +962,13 @@ pub struct KeyHint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChildrenView {
     Loading,
-    Failed(String),
     Empty(String),
     Listed {
-        progress: Option<ProgressView>,
+        label: String,
+        progress: ProgressView,
         rows: Vec<ChildRowView>,
-        notice: Option<String>,
+        end: Option<ListEndView>,
+        added: Option<Added>,
     },
 }
 
@@ -1287,14 +1290,11 @@ pub enum Intent {
         view: ViewKind,
     },
     Refresh,
-    RetryEpics,
-    RetryDoneEpics,
     RetryEpicProgress,
     Board(BoardIntent),
     SelectEpic {
         key: String,
     },
-    RetryEpicChildren,
     ToggleShowDone,
     ChooseType {
         id: Option<String>,

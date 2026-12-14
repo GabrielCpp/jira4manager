@@ -6,11 +6,14 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{Category, EpicChip, GroupHead, MoveControl, RowView};
+use j4m_core::snapshot::{
+    Category, EpicChip, GroupHead, ListEndView, ListId, MoveControl, RowView,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::layout::RowFit;
 use crate::views::send;
+use crate::views::undrawn::UndrawnNode;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widget::{
     self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
@@ -66,36 +69,71 @@ pub enum Entry<R = RowView> {
     Row(R),
 }
 
-#[must_use]
-fn entries<'a, R: Clone + 'a>(
-    groups: impl IntoIterator<Item = (&'a GroupHead, &'a [R])>,
-) -> Vec<Entry<R>> {
-    let mut out = Vec::new();
-    for (at, (head, rows)) in groups.into_iter().enumerate() {
-        out.push(Entry::Header {
-            head: head.clone(),
-            spaced: at > 0,
-        });
-        out.extend(rows.iter().cloned().map(Entry::Row));
+impl<R> Entry<R> {
+    #[must_use]
+    pub fn head_id(&self) -> Option<&str> {
+        match self {
+            Self::Header { head, .. } => Some(&head.id),
+            Self::Row(_) => None,
+        }
     }
-    out
+
+    pub fn control_id(&self, row: impl Fn(&R) -> String) -> String {
+        match self {
+            Self::Header { head, .. } => head.id.clone(),
+            Self::Row(item) => row(item),
+        }
+    }
+
+    pub fn node(&self, row: impl Fn(&R) -> UndrawnNode) -> UndrawnNode {
+        match self {
+            Self::Header { head, .. } => UndrawnNode {
+                role: Role::Label,
+                id: head.id.clone(),
+                label: header_label(head),
+                description: None,
+            },
+            Self::Row(item) => row(item),
+        }
+    }
 }
 
-pub fn listed<'a, R: Clone + 'a, E>(
+pub struct Wrap<E, R> {
+    pub group: fn(Box<Entry<R>>) -> E,
+    pub end: fn(ListEndView) -> E,
+}
+
+pub fn with_ends<'a, R: Clone + 'a, E>(
     before: impl IntoIterator<Item = E>,
-    groups: impl IntoIterator<Item = (&'a GroupHead, &'a [R])>,
-    wrap: fn(Box<Entry<R>>) -> E,
-    after: impl IntoIterator<Item = E>,
+    groups: impl IntoIterator<Item = (ListId, &'a GroupHead, &'a [R])>,
+    (open, done): (ListId, ListId),
+    ends: &[ListEndView],
+    wrap: &Wrap<E, R>,
 ) -> Vec<E> {
-    before
-        .into_iter()
-        .chain(
-            entries(groups)
-                .into_iter()
-                .map(|entry| wrap(Box::new(entry))),
-        )
-        .chain(after)
-        .collect()
+    let end_of = |list: ListId| {
+        ends.iter()
+            .find(|end| end.list == list)
+            .map(|end| (wrap.end)(end.clone()))
+    };
+    let mut out: Vec<E> = before.into_iter().collect();
+    let mut open_end = end_of(open);
+    for (at, (list, head, rows)) in groups.into_iter().enumerate() {
+        if list == done {
+            out.extend(open_end.take());
+        }
+        out.push((wrap.group)(Box::new(Entry::Header {
+            head: head.clone(),
+            spaced: at > 0,
+        })));
+        out.extend(
+            rows.iter()
+                .cloned()
+                .map(|row| (wrap.group)(Box::new(Entry::Row(row)))),
+        );
+    }
+    out.extend(open_end);
+    out.extend(end_of(done));
+    out
 }
 
 pub fn render(entry: &Entry, handle: &Rc<CoreHandle>, fit: RowFit, cx: &App) -> AnyElement {

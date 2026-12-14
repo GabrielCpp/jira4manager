@@ -87,7 +87,7 @@ fn await_removals(harness: &CoreHarness) {
 
 fn section_bar(harness: &CoreHarness) -> Option<ProgressView> {
     match children(harness) {
-        ChildrenView::Listed { progress, .. } => progress,
+        ChildrenView::Listed { progress, .. } => Some(progress),
         _ => None,
     }
 }
@@ -565,13 +565,14 @@ fn the_only_child_empties_its_epic_and_a_refusal_brings_it_back() {
 }
 
 #[test]
-fn an_over_cap_epic_loses_and_regains_a_row_without_ever_showing_a_count() {
+fn a_cut_off_epic_loses_and_regains_a_row_and_its_row_keeps_its_count() {
     let fake = FakeJira::mockup_world();
     let epic = scenario::epic_with_children(&fake, "CASE", 1200);
     let harness = open_epic(&fake, "CASE", &epic);
     harness.settle_until(|_| matches!(children(&harness), ChildrenView::Listed { .. }));
     harness.settle();
     let before = membership(&harness, &epic);
+    let counted_before = progress(&harness, &epic);
     let key = child_keys(&harness)[0].clone();
     let sent = fake.hold(Call::EditIssue);
     fake.refuse_next_on(Call::EditIssue, &key, 500);
@@ -579,11 +580,10 @@ fn an_over_cap_epic_loses_and_regains_a_row_without_ever_showing_a_count() {
     remove(&harness, &key);
 
     assert_eq!(child_rows(&harness).len(), 999);
-    assert_eq!(section_bar(&harness), None);
-    assert_eq!(progress(&harness, &epic), ProgressView::CountUnavailable);
+    assert_eq!(progress(&harness, &epic), counted_before);
     assert!(matches!(
         children(&harness),
-        ChildrenView::Listed { notice: Some(notice), .. } if notice == copy::CHILDREN_CAP_NOTICE
+        ChildrenView::Listed { end: Some(_), .. }
     ));
     sent.release();
     await_removals(&harness);

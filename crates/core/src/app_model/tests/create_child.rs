@@ -3,13 +3,20 @@ use jira_api::{CreateField, IssueRow, JiraError, ParentRef};
 use super::create::{
     answer_types, created, generation, read_of, refused, sent_create, submit, typed, view,
 };
-use super::create_epic::{epics_view, level_one, listing, load_of, rows, typed_epics, types_read};
+use super::create_epic::{
+    epics_view, failed_first_page, level_one, listing, load_answered, load_of, rows, typed_epics,
+    types_read,
+};
+use super::members::under;
 use super::{detail, kind, listed, main, select, send, server_error, settled};
 use crate::app_model::{AppModel, Cmd, Gathered, Msg, NewRow};
+use crate::copy;
 use crate::snapshot::{
-    ChildrenView, EpicParts, Intent, Opens, ProgressView, Screen, Submit, ViewKind,
+    ChildrenView, EpicParts, Intent, ListEnd, ListEndView, ListId, Opens, ProgressView, Screen,
+    Submit, ViewKind,
 };
-use crate::state::issue_list::{ISSUE_CAP, IssueList};
+use crate::state::issue_list::IssueList;
+use crate::state::paged_list::{Phase, RUN_PAGES};
 use crate::test_rows::{create_field, parent_field, row_with};
 
 pub(super) const EPIC: &str = "A-1";
@@ -37,13 +44,31 @@ pub(super) fn gathered(rows: Vec<IssueRow>, capped: bool) -> Gathered {
     Gathered { list, capped }
 }
 
-pub(super) fn pane_generation(cmds: &[Cmd]) -> u64 {
+#[derive(Clone, Copy)]
+pub(super) struct PageAsk {
+    pub(super) generation: u64,
+    pub(super) asked: u64,
+}
+
+pub(super) fn page_ask(cmds: &[Cmd]) -> PageAsk {
     cmds.iter()
         .find_map(|cmd| match cmd {
-            Cmd::LoadChildren { generation, .. } => Some(*generation),
+            Cmd::ListPage {
+                list: ListId::Children,
+                generation,
+                asked,
+                ..
+            } => Some(PageAsk {
+                generation: *generation,
+                asked: *asked,
+            }),
             _ => None,
         })
         .unwrap()
+}
+
+pub(super) fn pane_generation(cmds: &[Cmd]) -> u64 {
+    page_ask(cmds).generation
 }
 
 pub(super) fn query_of(cmds: &[Cmd]) -> (u64, u64, Vec<String>) {
@@ -60,6 +85,20 @@ pub(super) fn query_of(cmds: &[Cmd]) -> (u64, u64, Vec<String>) {
         .unwrap()
 }
 
+pub(super) fn queries_of(cmds: &[Cmd]) -> Vec<(u64, u64, Vec<String>)> {
+    cmds.iter()
+        .filter_map(|cmd| match cmd {
+            Cmd::CountProgress {
+                generation,
+                serial,
+                keys,
+                ..
+            } => Some((*generation, *serial, keys.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn queried(cmds: &[Cmd]) -> Vec<Vec<String>> {
     cmds.iter()
         .filter_map(|cmd| match cmd {
@@ -69,22 +108,72 @@ pub(super) fn queried(cmds: &[Cmd]) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn children_token(model: &AppModel) -> Option<String> {
+    let children = &model.epic_pane.as_ref()?.children;
+    let list = children.restart.as_ref().unwrap_or(&children.shown);
+    match &list.phase {
+        Phase::Running { token, .. } => token.clone(),
+        _ => None,
+    }
+}
+
+fn children_page(
+    model: &mut AppModel,
+    ask: PageAsk,
+    result: Result<(Vec<IssueRow>, Option<String>), JiraError>,
+) -> Vec<Cmd> {
+    let token = children_token(model);
+    model.update(Msg::ListPage {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        list: ListId::Children,
+        generation: ask.generation,
+        asked: ask.asked,
+        token,
+        result,
+    })
+}
+
+pub(super) fn answer_children_asked(
+    model: &mut AppModel,
+    key: &str,
+    ask: PageAsk,
+    result: Result<Gathered, JiraError>,
+) -> Vec<Cmd> {
+    assert_eq!(
+        model.epic_pane.as_ref().map(|pane| pane.key.as_str()),
+        Some(key)
+    );
+    let capped = result.as_ref().is_ok_and(|gathered| gathered.capped);
+    let first = result.map(|gathered| {
+        let next = gathered.capped.then(|| "t0".to_owned());
+        (gathered.list.rows().to_vec(), next)
+    });
+    let mut cmds = children_page(model, ask, first);
+    if capped {
+        for at in 1..RUN_PAGES {
+            let next = Some(format!("t{at}"));
+            cmds.extend(children_page(model, ask, Ok((Vec::new(), next))));
+        }
+    }
+    cmds
+}
+
 pub(super) fn answer_children(
     model: &mut AppModel,
     key: &str,
     generation: u64,
     result: Result<Gathered, JiraError>,
 ) -> Vec<Cmd> {
-    model.update(Msg::ChildrenLoaded {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        key: key.to_owned(),
+    let ask = PageAsk {
         generation,
-        result,
-    })
+        asked: model.generation,
+    };
+    answer_children_asked(model, key, ask, result)
 }
 
-pub(super) fn answer_epic(model: &mut AppModel, generation: u64) {
+pub(super) fn answer_epic(model: &mut AppModel) {
+    let generation = model.pane.as_ref().unwrap().generation;
     model.update(Msg::IssueRead {
         epoch: model.epoch,
         generation,
@@ -92,7 +181,7 @@ pub(super) fn answer_epic(model: &mut AppModel, generation: u64) {
     });
 }
 
-fn chip_pane() -> (AppModel, u64) {
+fn chip_pane() -> AppModel {
     let mut model = settled(&["A-2"]);
     let cmds = send(
         &mut model,
@@ -108,7 +197,7 @@ fn chip_pane() -> (AppModel, u64) {
         generation,
         Ok(gathered(Vec::new(), false)),
     );
-    (model, generation)
+    model
 }
 
 pub(super) fn answer_progress(
@@ -127,18 +216,18 @@ pub(super) fn answer_progress(
 
 pub(super) fn epics_listed() -> (AppModel, (u64, u64, Vec<String>)) {
     let (mut model, generation) = typed_epics();
-    let cmds = model.update(Msg::EpicsOpened {
-        epoch: model.epoch,
-        project: "A".to_owned(),
+    let cmds = load_answered(
+        &mut model,
+        "A",
         generation,
-        result: Ok(listing(
+        Ok(listing(
             vec![
                 row_with(EPIC, "Checkout", "To Do"),
                 row_with("A-2", "Other", "To Do"),
             ],
             false,
         )),
-    });
+    );
     let query = query_of(&cmds);
     (model, query)
 }
@@ -161,8 +250,27 @@ pub(super) fn pane_with(count: Vec<IssueRow>, section: Vec<IssueRow>, capped: bo
     answer_progress(&mut model, &query, count);
     let generation = selected(&mut model);
     answer_children(&mut model, EPIC, generation, Ok(gathered(section, capped)));
-    answer_epic(&mut model, generation);
+    answer_epic(&mut model);
     model
+}
+
+pub(super) fn cut_off_epics(epic_rows: &[IssueRow]) -> AppModel {
+    let (mut model, query) = epics_listed();
+    let cmds = answer_progress_capped(&mut model, &query, Vec::new());
+    for alone in queries_of(&cmds) {
+        if alone.2 == [EPIC] {
+            answer_progress_capped(&mut model, &alone, epic_rows.to_vec());
+        } else {
+            answer_progress(&mut model, &alone, Vec::new());
+        }
+    }
+    model
+}
+
+pub(super) fn open_section(model: &mut AppModel, section: Vec<IssueRow>, capped: bool) {
+    let generation = selected(model);
+    answer_children(model, EPIC, generation, Ok(gathered(section, capped)));
+    answer_epic(model);
 }
 
 pub(super) fn epic_parts(model: &AppModel) -> Option<EpicParts> {
@@ -180,9 +288,23 @@ pub(super) fn section_keys(model: &AppModel) -> Vec<String> {
     }
 }
 
+pub(super) fn section_label(model: &AppModel) -> Option<String> {
+    match section(model) {
+        ChildrenView::Listed { label, .. } => Some(label),
+        _ => None,
+    }
+}
+
+pub(super) fn section_end(model: &AppModel) -> Option<ListEndView> {
+    match section(model) {
+        ChildrenView::Listed { end, .. } => end,
+        _ => None,
+    }
+}
+
 pub(super) fn section_progress(model: &AppModel) -> Option<ProgressView> {
     match section(model) {
-        ChildrenView::Listed { progress, .. } => progress,
+        ChildrenView::Listed { progress, .. } => Some(progress),
         _ => None,
     }
 }
@@ -199,12 +321,23 @@ pub(super) fn progress_of(model: &AppModel, key: &str) -> ProgressView {
         .progress
 }
 
+pub(super) fn cut_off_count(done: usize, in_progress: usize, total: usize) -> ProgressView {
+    ProgressView::Counted {
+        done,
+        in_progress,
+        total,
+        text: crate::copy::progress_text(done, total, true),
+        name: crate::copy::children_done(done, total, true),
+    }
+}
+
 pub(super) fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
     ProgressView::Counted {
         done,
         in_progress,
         total,
-        text: crate::copy::progress_text(done, total),
+        text: crate::copy::progress_text(done, total, false),
+        name: crate::copy::progress_label(done, in_progress, total),
     }
 }
 
@@ -263,12 +396,16 @@ pub(super) fn refresh_children(model: &mut AppModel) -> u64 {
     pane_generation(&send(model, Intent::Refresh))
 }
 
+pub(super) fn refresh_children_asked(model: &mut AppModel) -> PageAsk {
+    page_ask(&send(model, Intent::Refresh))
+}
+
 pub(super) fn offering_sections() -> [(Vec<IssueRow>, bool); 4] {
     [
         (Vec::new(), false),
         (vec![child("A-3", "new")], false),
-        (children_of(ISSUE_CAP), false),
-        (children_of(ISSUE_CAP), true),
+        (children_of(20), false),
+        (children_of(20), true),
     ]
 }
 
@@ -282,7 +419,12 @@ fn new_child_issue_follows_what_the_section_shows() {
     answer_children(&mut model, EPIC, first, Err(server_error()));
     assert!(!offered(&model));
     assert!(open_child(&mut model).is_empty());
-    let retry = pane_generation(&send(&mut model, Intent::RetryEpicChildren));
+    let retry = pane_generation(&send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Children,
+        },
+    ));
     assert!(!offered(&model));
 
     for (rows, capped) in offering_sections() {
@@ -292,6 +434,35 @@ fn new_child_issue_follows_what_the_section_shows() {
     }
     answer_children(&mut model, EPIC, retry, Ok(gathered(Vec::new(), false)));
     assert!(offered(&model));
+}
+
+#[test]
+fn a_failed_first_page_of_the_children_reads_unavailable_with_try_again_and_no_rows() {
+    let (mut model, _) = epics_listed();
+    let generation = selected(&mut model);
+
+    answer_children(&mut model, EPIC, generation, Err(server_error()));
+
+    assert_eq!(
+        section(&model),
+        ChildrenView::Listed {
+            label: copy::PROGRESS_UNAVAILABLE.to_owned(),
+            progress: ProgressView::Failed,
+            rows: Vec::new(),
+            end: Some(failed_first_page(ListId::Children)),
+            added: None,
+        }
+    );
+    let cmds = send(
+        &mut model,
+        Intent::LoadMore {
+            list: ListId::Children,
+        },
+    );
+    let again = pane_generation(&cmds);
+    answer_children(&mut model, EPIC, again, Ok(gathered(children_of(2), false)));
+    assert_eq!(section_keys(&model).len(), 2);
+    assert_eq!(section_end(&model), None);
 }
 
 #[test]
@@ -307,11 +478,11 @@ fn a_refresh_behind_the_rows_keeps_the_action_even_when_it_fails() {
 
 #[test]
 fn a_pane_a_chip_opened_offers_nothing_until_the_epic_is_read() {
-    let (mut model, generation) = chip_pane();
+    let mut model = chip_pane();
     assert!(!offered(&model));
     assert!(open_child(&mut model).is_empty());
 
-    answer_epic(&mut model, generation);
+    answer_epic(&mut model);
 
     assert!(offered(&model));
     assert!(!open_child(&mut model).is_empty());
@@ -469,6 +640,10 @@ fn the_row_read_places_the_child_once_and_counts_it_in_section_and_row() {
     assert_eq!(cmds.len(), 0);
     assert_eq!(section_keys(&model), ["A-2", CHILD, "A-3"]);
     assert_eq!(section_progress(&model), Some(counted(1, 1, 3)));
+    assert_eq!(
+        section_label(&model),
+        Some(copy::children_label(1, 3, false))
+    );
     assert_eq!(progress_of(&model, EPIC), counted(1, 1, 3));
 }
 
@@ -486,40 +661,56 @@ fn a_first_child_replaces_the_empty_text_and_the_empty_track() {
 }
 
 #[test]
-fn a_capped_section_adds_no_row_and_keeps_count_unavailable() {
-    let mut model = pane_open(children_of(ISSUE_CAP), true);
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+fn a_child_made_in_a_cut_off_section_joins_it_and_leaves_the_cut_off_count_of_its_row() {
+    let mut model = cut_off_epics(&children_of(20));
+    open_section(&mut model, children_of(20), true);
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
+    assert_eq!(
+        section_label(&model),
+        Some(copy::children_label(0, 20, true))
+    );
     confirm(&mut model);
 
     let cmds = row_read(&mut model, Ok(child(CHILD, "new")));
 
     assert_eq!(cmds.len(), 0);
-    assert_eq!(section_keys(&model).len(), ISSUE_CAP);
-    assert!(!section_keys(&model).contains(&CHILD.to_owned()));
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+    assert_eq!(section_keys(&model).len(), 21);
+    assert!(section_keys(&model).contains(&CHILD.to_owned()));
+    assert_eq!(
+        section_label(&model),
+        Some(copy::children_label(0, 21, true))
+    );
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
+    assert_eq!(
+        section_end(&model),
+        Some(ListEndView {
+            list: ListId::Children,
+            end: ListEnd::More {
+                line: copy::cut_off_line(21),
+                name: copy::load_more_name(21),
+                busy: false,
+            },
+        })
+    );
 }
 
 #[test]
-fn a_section_at_exactly_the_cap_reads_its_children_again_and_shows_the_answer() {
-    let mut model = pane_open(children_of(ISSUE_CAP), false);
+fn a_whole_section_lends_its_count_to_a_cut_off_row_and_a_made_child_counts_in_both() {
+    let mut model = cut_off_epics(&children_of(20));
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
+    open_section(&mut model, children_of(20), false);
+    assert_eq!(progress_of(&model, EPIC), counted(0, 0, 20));
     confirm(&mut model);
 
     let cmds = row_read(&mut model, Ok(child(CHILD, "new")));
 
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::LoadChildren { .. }]),
-        "{}",
-        cmds.len()
+    assert_eq!(cmds.len(), 0);
+    assert_eq!(section_progress(&model), Some(counted(0, 0, 21)));
+    assert_eq!(progress_of(&model, EPIC), counted(0, 0, 21));
+    assert_eq!(
+        section_label(&model),
+        Some(copy::children_label(0, 21, false))
     );
-    assert_eq!(progress_of(&model, EPIC), counted(0, 0, ISSUE_CAP));
-    answer_children(
-        &mut model,
-        EPIC,
-        pane_generation(&cmds),
-        Ok(gathered(children_of(ISSUE_CAP), true)),
-    );
-    assert_eq!(section_progress(&model), None);
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
 }
 
 #[test]
@@ -586,13 +777,17 @@ fn a_progress_answer_asked_before_the_create_never_drops_or_doubles_the_child() 
     }
 }
 
-fn answer_progress_capped(model: &mut AppModel, query: &(u64, u64, Vec<String>)) -> Vec<Cmd> {
+fn answer_progress_capped(
+    model: &mut AppModel,
+    query: &(u64, u64, Vec<String>),
+    rows: Vec<IssueRow>,
+) -> Vec<Cmd> {
     model.update(Msg::ProgressCounted {
         epoch: model.epoch,
         project: "A".to_owned(),
         generation: query.0,
         serial: query.1,
-        result: Ok(gathered(Vec::new(), true)),
+        result: Ok(gathered(rows, true)),
     })
 }
 
@@ -616,18 +811,18 @@ fn a_capped_answer_for_a_batch_the_create_narrowed_asks_the_other_epic_alone() {
         let batch = if narrowed_at_the_row_read {
             answer_progress(&mut model, &first, Vec::new());
             let load = load_of(&send(&mut model, Intent::Refresh)).unwrap();
-            let cmds = model.update(Msg::EpicsOpened {
-                epoch: model.epoch,
-                project: "A".to_owned(),
-                generation: load,
-                result: Ok(listing(
+            let cmds = load_answered(
+                &mut model,
+                "A",
+                load,
+                Ok(listing(
                     vec![
                         row_with(EPIC, "Checkout", "To Do"),
                         row_with("A-2", "Other", "To Do"),
                     ],
                     false,
                 )),
-            });
+            );
             row_read(&mut model, Ok(child(CHILD, "new")));
             query_of(&cmds)
         } else {
@@ -635,7 +830,7 @@ fn a_capped_answer_for_a_batch_the_create_narrowed_asks_the_other_epic_alone() {
         };
         assert_eq!(batch.2, [EPIC, "A-2"], "{narrowed_at_the_row_read}");
 
-        let cmds = answer_progress_capped(&mut model, &batch);
+        let cmds = answer_progress_capped(&mut model, &batch, Vec::new());
 
         assert_eq!(
             queried(&cmds),
@@ -644,28 +839,40 @@ fn a_capped_answer_for_a_batch_the_create_narrowed_asks_the_other_epic_alone() {
         );
         assert_ne!(
             progress_of(&model, "A-2"),
-            ProgressView::CountUnavailable,
+            cut_off_count(0, 0, 1),
             "{narrowed_at_the_row_read}"
         );
-        answer_progress_capped(&mut model, &query_of(&cmds));
-        assert_eq!(progress_of(&model, "A-2"), ProgressView::CountUnavailable);
+        let rows = vec![under("A-30", "new", Some("A-2"))];
+        answer_progress_capped(&mut model, &query_of(&cmds), rows);
+        assert_eq!(progress_of(&model, "A-2"), cut_off_count(0, 0, 1));
     }
 }
 
 #[test]
-fn a_progress_answer_for_the_epic_the_pane_shows_agrees_with_the_section() {
+fn a_whole_children_restart_gives_its_count_to_a_row_a_progress_answer_counted_short() {
     let mut model = pane_open(vec![child("A-2", "new")], false);
     confirm(&mut model);
     row_read(&mut model, Ok(child(CHILD, "new")));
-    let load = load_of(&send(&mut model, Intent::Refresh)).unwrap();
-    let cmds = model.update(Msg::EpicsOpened {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        generation: load,
-        result: Ok(listing(vec![row_with(EPIC, "Checkout", "To Do")], false)),
-    });
-
+    let refresh = send(&mut model, Intent::Refresh);
+    let cmds = load_answered(
+        &mut model,
+        "A",
+        load_of(&refresh).unwrap(),
+        Ok(listing(vec![row_with(EPIC, "Checkout", "To Do")], false)),
+    );
     answer_progress(&mut model, &query_of(&cmds), vec![child("A-2", "new")]);
+    assert_eq!(section_keys(&model), ["A-2", CHILD]);
+    assert_eq!(progress_of(&model, EPIC), counted(0, 0, 1));
+
+    answer_children(
+        &mut model,
+        EPIC,
+        pane_generation(&refresh),
+        Ok(gathered(
+            vec![child("A-2", "new"), child(CHILD, "new")],
+            false,
+        )),
+    );
 
     assert_eq!(section_keys(&model), ["A-2", CHILD]);
     assert_eq!(progress_of(&model, EPIC), counted(0, 0, 2));
@@ -701,8 +908,9 @@ fn a_left_pane_loading_its_children_again_holds_the_child_for_the_answer() {
 }
 
 #[test]
-fn a_cached_row_at_the_cap_becomes_uncountable_after_the_pane_left() {
-    let mut model = pane_open(children_of(ISSUE_CAP), false);
+fn a_cut_off_row_keeps_its_count_when_a_child_is_made_after_the_pane_left() {
+    let mut model = cut_off_epics(&children_of(20));
+    open_section(&mut model, children_of(20), true);
     confirm(&mut model);
     send(
         &mut model,
@@ -714,7 +922,7 @@ fn a_cached_row_at_the_cap_becomes_uncountable_after_the_pane_left() {
     let cmds = row_read(&mut model, Ok(child(CHILD, "new")));
 
     assert_eq!(cmds.len(), 0);
-    assert_eq!(progress_of(&model, EPIC), ProgressView::CountUnavailable);
+    assert_eq!(progress_of(&model, EPIC), cut_off_count(0, 0, 20));
 }
 
 #[test]
@@ -742,8 +950,8 @@ fn a_left_pane_counts_the_child_on_the_cached_row_and_asks_the_progress_again() 
 }
 
 fn chip_create_then_epics_view() -> (AppModel, (u64, u64, Vec<String>)) {
-    let (mut model, generation) = chip_pane();
-    answer_epic(&mut model, generation);
+    let mut model = chip_pane();
+    answer_epic(&mut model);
     confirm(&mut model);
     let load = load_of(&send(
         &mut model,
@@ -753,12 +961,12 @@ fn chip_create_then_epics_view() -> (AppModel, (u64, u64, Vec<String>)) {
     ))
     .unwrap();
     types_read(&mut model, "A", vec![level_one("10", "Epic")]);
-    let cmds = model.update(Msg::EpicsOpened {
-        epoch: model.epoch,
-        project: "A".to_owned(),
-        generation: load,
-        result: Ok(listing(vec![row_with(EPIC, "Checkout", "To Do")], false)),
-    });
+    let cmds = load_answered(
+        &mut model,
+        "A",
+        load,
+        Ok(listing(vec![row_with(EPIC, "Checkout", "To Do")], false)),
+    );
     let query = query_of(&cmds);
     (model, query)
 }
@@ -796,8 +1004,8 @@ fn a_failed_row_keeps_its_failure_after_the_row_read() {
 
 #[test]
 fn open_on_a_child_created_from_a_chip_pane_shows_it_in_the_issues_view() {
-    let (mut model, generation) = chip_pane();
-    answer_epic(&mut model, generation);
+    let mut model = chip_pane();
+    answer_epic(&mut model);
     confirm(&mut model);
 
     send(
@@ -885,11 +1093,13 @@ fn a_failed_row_read_after_the_pane_left_asks_the_progress_alone() {
     let cmds = row_read(&mut model, Err(server_error()));
 
     assert_eq!(queried(&cmds), [vec![EPIC.to_owned()]]);
-    assert!(
-        !cmds
-            .iter()
-            .any(|cmd| matches!(cmd, Cmd::LoadChildren { .. }))
-    );
+    assert!(!cmds.iter().any(|cmd| matches!(
+        cmd,
+        Cmd::ListPage {
+            list: ListId::Children,
+            ..
+        }
+    )));
 }
 
 #[test]

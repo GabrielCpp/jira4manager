@@ -11,11 +11,12 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::theme::DIMMED;
 use crate::views::count_tip::CountControls;
-use crate::views::issue_groups::{self, Entry as GroupEntry};
+use crate::views::issue_groups::{self, Entry as GroupEntry, Wrap};
 use crate::views::issues_toolbar::Inputs;
 use crate::views::layout::RowFit;
 use crate::views::list_states::{self, Failure, centered, glyph, placeholders, retry_button};
 use crate::views::tick_picker::PickerControls;
+use crate::views::undrawn::{self, UndrawnNode};
 use crate::views::value_pills::{FocusTarget, Pending};
 use crate::views::{filter, issues_toolbar, list_end, refused_filter, send};
 use crate::widget::{busy, button, focus_ring, note, region, ring_color, select};
@@ -35,18 +36,15 @@ pub fn row_index(issues: &IssuesView, key: &str) -> Option<usize> {
 
 #[must_use]
 pub fn head_index(issues: &IssuesView, id: &str) -> Option<usize> {
-    entries(&issues.state).iter().position(|entry| {
-        matches!(entry, Entry::Group(entry) if matches!(entry.as_ref(), GroupEntry::Header { head, .. } if head.id == id))
-    })
+    entries(&issues.state)
+        .iter()
+        .position(|entry| matches!(entry, Entry::Group(entry) if entry.head_id() == Some(id)))
 }
 
 #[must_use]
 pub fn entry_id(issues: &IssuesView, at: usize) -> Option<String> {
     match entries(&issues.state).get(at)? {
-        Entry::Group(entry) => match entry.as_ref() {
-            GroupEntry::Header { head, .. } => Some(head.id.clone()),
-            GroupEntry::Row(row) => Some(format!("issue-{}", row.key)),
-        },
+        Entry::Group(entry) => Some(entry.control_id(|row| format!("issue-{}", row.key))),
         Entry::End(end) => Some(list_end::more_id(end.list)),
         Entry::Banner(_) => None,
     }
@@ -83,35 +81,26 @@ fn entries(state: &IssuesState) -> Vec<Entry> {
         groups,
         ends,
         banner,
+        ..
     } = state
     else {
         return Vec::new();
     };
-    let end_of = |kind: ListKind| {
-        ends.iter()
-            .find(|end| end.list == ListId::Issues(kind))
-            .map(|end| Entry::End(Box::new(end.clone())))
-    };
-    let mut out: Vec<Entry> = banner.clone().map(Entry::Banner).into_iter().collect();
-    let mut open_end = end_of(ListKind::Open);
-    for (at, group) in groups.iter().enumerate() {
-        if group.list == ListId::Issues(ListKind::Done) {
-            out.extend(open_end.take());
-        }
-        out.push(Entry::Group(Box::new(GroupEntry::Header {
-            head: group.head.clone(),
-            spaced: at > 0,
-        })));
-        out.extend(
-            group
-                .rows
-                .iter()
-                .map(|row| Entry::Group(Box::new(GroupEntry::Row(row.clone())))),
-        );
-    }
-    out.extend(open_end);
-    out.extend(end_of(ListKind::Done));
-    out
+    issue_groups::with_ends(
+        banner.clone().map(Entry::Banner),
+        groups
+            .iter()
+            .map(|group| (group.list, &group.head, group.rows.as_slice())),
+        (
+            ListId::Issues(ListKind::Open),
+            ListId::Issues(ListKind::Done),
+        ),
+        ends,
+        &Wrap {
+            group: Entry::Group,
+            end: |end| Entry::End(Box::new(end)),
+        },
+    )
 }
 
 #[must_use]
@@ -119,84 +108,20 @@ pub fn entry_count(issues: &IssuesView) -> usize {
     entries(&issues.state).len()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UndrawnNode {
-    pub role: Role,
-    pub id: String,
-    pub label: String,
-    pub description: Option<String>,
-}
-
 fn node_of(entry: &Entry) -> Option<UndrawnNode> {
     let Entry::Group(entry) = entry else {
         return None;
     };
-    Some(match entry.as_ref() {
-        GroupEntry::Header { head, .. } => UndrawnNode {
-            role: Role::Label,
-            id: head.id.clone(),
-            label: issue_groups::header_label(head),
-            description: None,
-        },
-        GroupEntry::Row(row) => UndrawnNode {
-            role: Role::ListItem,
-            id: format!("issue-{}", row.key),
-            label: issue_groups::row_label(row, false),
-            description: Some(row.summary.clone()),
-        },
-    })
+    Some(entry.node(|row| UndrawnNode {
+        role: Role::ListItem,
+        id: format!("issue-{}", row.key),
+        label: issue_groups::row_label(row, false),
+        description: Some(row.summary.clone()),
+    }))
 }
 
-fn undrawn(
-    entries: &[Entry],
-    drawn: impl Fn(&str) -> bool,
-) -> (Vec<UndrawnNode>, Vec<UndrawnNode>) {
-    let nodes: Vec<Option<UndrawnNode>> = entries.iter().map(node_of).collect();
-    let shown: Vec<usize> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.as_ref().is_some_and(|node| drawn(&node.id)))
-        .map(|(at, _)| at)
-        .collect();
-    let (first, last) = match (shown.first(), shown.last()) {
-        (Some(first), Some(last)) => (*first, *last),
-        _ => (nodes.len(), nodes.len()),
-    };
-    let mut above = Vec::new();
-    let mut below = Vec::new();
-    for (at, node) in nodes.into_iter().enumerate() {
-        let Some(node) = node else { continue };
-        if at < first {
-            above.push(node);
-        } else if at > last || (shown.is_empty() && !drawn(&node.id)) {
-            below.push(node);
-        }
-    }
-    (above, below)
-}
-
-fn expose(entries: &[Entry], tree: &mut gpui::A11ySubtreeBuilder) {
-    let (above, below) = undrawn(entries, a11y::drawn_in_frame);
-    let real = tree.parent_node().children().to_vec();
-    let pushed = |nodes: Vec<UndrawnNode>, tree: &mut gpui::A11ySubtreeBuilder| {
-        nodes
-            .into_iter()
-            .filter_map(|held| {
-                let id = tree.synthetic_node_id(&held.id);
-                let mut node = accesskit::Node::new(held.role);
-                node.set_author_id(held.id);
-                node.set_label(held.label);
-                if let Some(description) = held.description {
-                    node.set_description(description);
-                }
-                tree.push_child(id, node).then_some(id)
-            })
-            .collect::<Vec<_>>()
-    };
-    let before = pushed(above, tree);
-    let after = pushed(below, tree);
-    let order: Vec<_> = before.into_iter().chain(real).chain(after).collect();
-    tree.parent_node().set_children(order);
+fn nodes(entries: &[Entry]) -> Vec<Option<UndrawnNode>> {
+    entries.iter().map(node_of).collect()
 }
 
 struct EntryControls {
@@ -281,11 +206,11 @@ pub fn render(
                 .child(placeholders(cx));
         }
         IssuesState::Groups { ends, .. } => {
-            let all = entries(&issues.state);
+            let all = nodes(&entries(&issues.state));
             list = list
-                .a11y_synthetic_children(move |tree| expose(&all, tree))
+                .a11y_synthetic_children(move |tree| undrawn::expose(&all, tree))
                 .child(windowed_rows(&issues.state, controls, handle))
-                .child(list_end::layer(ends, handle));
+                .child(list_end::layer("issues", ends, handle));
         }
         IssuesState::Empty { banner } => {
             if let Some(message) = banner {
@@ -425,7 +350,8 @@ mod tests {
     fn every_row_and_heading_out_of_view_is_exposed_once_in_order() {
         let all = entries_of(&["A-1", "A-2", "A-3", "A-4", "A-5"]);
 
-        let (above, below) = undrawn(&all, |id| id == "issue-A-3" || id == "issue-A-4");
+        let (above, below) =
+            undrawn::split(&nodes(&all), |id| id == "issue-A-3" || id == "issue-A-4");
 
         assert_eq!(ids(&above), ["group-a", "issue-A-1", "issue-A-2"]);
         assert_eq!(ids(&below), ["issue-A-5"]);
@@ -435,7 +361,7 @@ mod tests {
     fn a_row_gives_its_label_and_its_summary_as_the_description() {
         let all = entries_of(&["A-1"]);
 
-        let (above, below) = undrawn(&all, |_| false);
+        let (above, below) = undrawn::split(&nodes(&all), |_| false);
 
         assert_eq!(below, Vec::new());
         assert_eq!(
@@ -455,7 +381,7 @@ mod tests {
     fn a_fully_drawn_list_exposes_nothing() {
         let all = entries_of(&["A-1", "A-2"]);
 
-        let (above, below) = undrawn(&all, |_| true);
+        let (above, below) = undrawn::split(&nodes(&all), |_| true);
 
         assert_eq!((above, below), (Vec::new(), Vec::new()));
     }
@@ -464,6 +390,9 @@ mod tests {
     fn an_end_is_not_a_node() {
         let all = vec![Entry::Banner("lost".to_owned())];
 
-        assert_eq!(undrawn(&all, |_| false), (Vec::new(), Vec::new()));
+        assert_eq!(
+            undrawn::split(&nodes(&all), |_| false),
+            (Vec::new(), Vec::new())
+        );
     }
 }

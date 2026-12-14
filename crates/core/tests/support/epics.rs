@@ -1,8 +1,9 @@
 use j4m_core::snapshot::{
-    ChildRowView, ChildrenView, DoneLine, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
-    EpicsView, Indicator, MainView, PaneBody, PaneView, ProgressView, Screen, Snapshot, ViewKind,
+    Added, ChildRowView, ChildrenView, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
+    EpicsView, Indicator, ListEnd, ListEndView, ListId, ListKind, MainView, PaneBody, PaneView,
+    ProgressView, ViewKind,
 };
-use j4m_core::test_support::{CoreHarness, epics_open, project_open};
+use j4m_core::test_support::{CoreHarness, epics_listed, epics_open, project_open};
 use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira};
 
@@ -63,20 +64,8 @@ pub fn await_progress_queries(harness: &CoreHarness, count: usize) {
 }
 
 pub fn await_listed(harness: &CoreHarness, count: usize) {
-    harness.settle_until(|snapshot| listed(snapshot) == count);
+    harness.settle_until(|snapshot| epics_listed(snapshot) == count);
     harness.settle();
-}
-
-fn listed(snapshot: &Snapshot) -> usize {
-    let Screen::Main(main) = &snapshot.screen else {
-        return 0;
-    };
-    match main.epics.as_ref().map(|epics| &epics.content) {
-        Some(EpicsContent::Groups { groups, .. }) => {
-            groups.iter().map(|group| group.rows.len()).sum()
-        }
-        _ => 0,
-    }
 }
 
 pub fn toggle_done(harness: &CoreHarness) {
@@ -143,7 +132,7 @@ pub fn progress(harness: &CoreHarness, key: &str) -> ProgressView {
 }
 
 pub fn await_progress(harness: &CoreHarness, key: &str, reached: impl Fn(&ProgressView) -> bool) {
-    harness.settle_until(|snapshot| listed(snapshot) > 0 && reached(&progress(harness, key)));
+    harness.settle_until(|snapshot| epics_listed(snapshot) > 0 && reached(&progress(harness, key)));
 }
 
 pub fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
@@ -151,15 +140,115 @@ pub fn counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
         done,
         in_progress,
         total,
-        text: copy::progress_text(done, total),
+        text: copy::progress_text(done, total, false),
+        name: copy::progress_label(done, in_progress, total),
     }
 }
 
-pub fn done_line(harness: &CoreHarness) -> DoneLine {
-    match content(harness) {
-        EpicsContent::Groups { done, .. } | EpicsContent::Empty { done, .. } => done,
-        other => panic!("expected a list, got {other:?}"),
+pub fn whole_counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
+    ProgressView::Counted {
+        done,
+        in_progress,
+        total,
+        text: copy::progress_text(done, total, false),
+        name: copy::children_done(done, total, false),
     }
+}
+
+pub fn cut_counted(done: usize, in_progress: usize, total: usize) -> ProgressView {
+    ProgressView::Counted {
+        done,
+        in_progress,
+        total,
+        text: copy::progress_text(done, total, true),
+        name: copy::children_done(done, total, true),
+    }
+}
+
+pub const OPEN: ListId = ListId::Epics(ListKind::Open);
+pub const DONE: ListId = ListId::Epics(ListKind::Done);
+
+pub fn epics_ends(harness: &CoreHarness) -> Vec<ListEndView> {
+    match content(harness) {
+        EpicsContent::Groups { ends, .. } | EpicsContent::Empty { ends, .. } => ends,
+        _ => Vec::new(),
+    }
+}
+
+pub fn epics_end(harness: &CoreHarness, list: ListId) -> Option<ListEnd> {
+    epics_ends(harness)
+        .into_iter()
+        .find(|end| end.list == list)
+        .map(|end| end.end)
+}
+
+pub fn epics_added(harness: &CoreHarness) -> Vec<Added> {
+    match content(harness) {
+        EpicsContent::Groups { added, .. } => added,
+        _ => Vec::new(),
+    }
+}
+
+pub fn children_end(harness: &CoreHarness) -> Option<ListEnd> {
+    match children(harness) {
+        ChildrenView::Listed { end, .. } => end.map(|end| end.end),
+        _ => None,
+    }
+}
+
+pub fn children_added(harness: &CoreHarness) -> Option<Added> {
+    match children(harness) {
+        ChildrenView::Listed { added, .. } => added,
+        _ => None,
+    }
+}
+
+pub fn label(harness: &CoreHarness) -> String {
+    match children(harness) {
+        ChildrenView::Listed { label, .. } => label,
+        ChildrenView::Loading => copy::PROGRESS_LOADING.to_owned(),
+        other @ ChildrenView::Empty(_) => panic!("expected a label, got {other:?}"),
+    }
+}
+
+pub fn press_end(harness: &CoreHarness, list: ListId) {
+    harness.send(Intent::LoadMore { list });
+}
+
+pub fn more(shown: usize) -> ListEnd {
+    ListEnd::More {
+        line: copy::cut_off_line(shown),
+        name: copy::load_more_name(shown),
+        busy: false,
+    }
+}
+
+pub fn busy(shown: usize) -> ListEnd {
+    ListEnd::More {
+        line: copy::cut_off_line(shown),
+        name: copy::LOADING.to_owned(),
+        busy: true,
+    }
+}
+
+pub fn page_failed(shown: usize) -> ListEnd {
+    ListEnd::PageFailed {
+        line: copy::page_failed_line(shown),
+        name: copy::TRY_AGAIN.to_owned(),
+    }
+}
+
+pub fn await_epics_end(harness: &CoreHarness, list: ListId, end: &ListEnd) {
+    harness.settle_until(|_| epics_end(harness, list).as_ref() == Some(end));
+    harness.settle();
+}
+
+pub fn await_children_end(harness: &CoreHarness, end: Option<&ListEnd>) {
+    harness.settle_until(|_| {
+        matches!(children(harness), ChildrenView::Listed { .. })
+            && children_end(harness).as_ref() == end
+    });
+    harness.settle();
 }
 
 pub fn progress_failure(harness: &CoreHarness) -> Option<String> {

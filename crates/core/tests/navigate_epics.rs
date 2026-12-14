@@ -728,7 +728,7 @@ fn a_manager_who_never_left_sees_only_the_delivered_refusal() {
 }
 
 #[test]
-fn a_confirmed_status_change_reads_the_children_again_and_keeps_the_rows() {
+fn a_confirmed_status_change_writes_the_child_row_and_reads_no_page() {
     let walk = walk();
     let harness = &walk.harness;
     walk.to_child();
@@ -738,14 +738,14 @@ fn a_confirmed_status_change_reads_the_children_again_and_keeps_the_rows() {
     let before = children(harness);
     assert!(matches!(before, ChildrenView::Listed { .. }));
     let searches = requests_to(&walk.fake, Call::SearchChildren).len();
-    let reread = walk.fake.hold_on(Call::SearchChildren, "CASE");
 
     held.release();
-    harness.settle_until(|_| requests_to(&walk.fake, Call::SearchChildren).len() > searches);
-
-    assert_eq!(children(harness), before);
-    reread.release();
     harness.settle_until(|_| children(harness) != before);
+
+    assert_eq!(
+        requests_to(&walk.fake, Call::SearchChildren).len(),
+        searches
+    );
     let row = child_rows(harness)
         .into_iter()
         .find(|row| row.key == walk.child())
@@ -828,7 +828,7 @@ fn an_epic_change_saved_from_a_childs_pane_recounts_both_epic_rows() {
 }
 
 #[test]
-fn an_epic_change_confirmed_while_either_epic_shows_reads_its_children_again() {
+fn an_epic_change_confirmed_while_either_epic_shows_moves_the_child_between_them() {
     for shows_the_new_epic in [true, false] {
         let walk = walk();
         let harness = &walk.harness;
@@ -848,16 +848,23 @@ fn an_epic_change_confirmed_while_either_epic_shows_reads_its_children_again() {
             !shows_the_new_epic
         );
 
+        let searches = requests_to(&walk.fake, Call::SearchChildren).len();
         held.release();
 
         let lists_it = || sorted_child_keys(harness).contains(&walk.child());
         harness.settle_until(|_| lists_it() == shows_the_new_epic);
         assert_eq!(lists_it(), shows_the_new_epic);
+        harness.settle();
+        assert_eq!(
+            requests_to(&walk.fake, Call::SearchChildren).len(),
+            searches,
+            "the move reads no children page again"
+        );
     }
 }
 
 #[test]
-fn a_listed_childs_property_save_reads_the_children_again() {
+fn a_listed_childs_property_save_reads_no_page_again() {
     let walk = walk();
     let harness = &walk.harness;
     walk.to_child();
@@ -870,10 +877,10 @@ fn a_listed_childs_property_save_reads_the_children_again() {
 
     held.release();
 
-    harness.settle_until(|_| requests_to(&walk.fake, Call::SearchChildren).len() > searches);
+    harness.settle();
     assert_eq!(
         requests_to(&walk.fake, Call::SearchChildren).len(),
-        searches + 1
+        searches
     );
 }
 

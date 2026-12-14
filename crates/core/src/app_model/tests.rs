@@ -6,7 +6,7 @@ use jira_api::{
     TypeStatuses,
 };
 
-use super::{AppModel, Cmd, DeleteReason, Msg, Opened};
+use super::{AppModel, Cmd, DeleteReason, Msg, Opened, PageQuery};
 use crate::copy;
 use crate::jql::ListQuery;
 use crate::snapshot::{
@@ -136,7 +136,7 @@ pub(super) fn done_page(cmds: &[Cmd]) -> Option<(&ListQuery, Option<&str>)> {
     cmds.iter().find_map(|cmd| match cmd {
         Cmd::ListPage {
             list: ListId::Issues(ListKind::Done),
-            query,
+            query: PageQuery::Issues(query),
             token,
             ..
         } => Some((query, token.as_deref())),
@@ -200,6 +200,9 @@ fn echo_groups(model: &mut AppModel, cmds: Vec<Cmd>, rows: &[IssueRow]) -> Vec<C
         } = cmd
         else {
             rest.push(cmd);
+            continue;
+        };
+        let PageQuery::Issues(query) = query else {
             continue;
         };
         let found = rows
@@ -921,6 +924,19 @@ fn a_row_carries_its_epic_labels_and_age_and_the_epic_falls_back_to_its_key() {
     assert_eq!(rows[1].age, "");
 }
 
+fn assert_session_ended_and_lists_stopped(cmds: &[Cmd]) {
+    assert!(matches!(
+        cmds,
+        [
+            Cmd::EndSession,
+            Cmd::StopIssues { .. },
+            Cmd::StopList { .. },
+            Cmd::StopList { .. },
+            Cmd::StopList { .. }
+        ]
+    ));
+}
+
 fn rejected_projects(model: &mut AppModel, epoch: u64) -> Vec<Cmd> {
     model.update(Msg::ProjectsLoaded {
         epoch,
@@ -942,7 +958,10 @@ fn a_401_in_a_persisted_session_removes_the_rejected_token_once() {
                 issued_for,
                 ..
             },
-            Cmd::StopIssues { .. }
+            Cmd::StopIssues { .. },
+            Cmd::StopList { .. },
+            Cmd::StopList { .. },
+            Cmd::StopList { .. }
         ] if *issued_for == Token::new("secret")
     ));
     assert_eq!(rejected_projects(&mut model, epoch).len(), 0);
@@ -953,10 +972,7 @@ fn a_401_in_a_session_that_never_stored_its_token_removes_nothing() {
     let mut model = model();
     let epoch = model.epoch;
     let cmds = rejected_projects(&mut model, epoch);
-    assert!(matches!(
-        cmds.as_slice(),
-        [Cmd::EndSession, Cmd::StopIssues { .. }]
-    ));
+    assert_session_ended_and_lists_stopped(&cmds);
 }
 
 #[test]
@@ -989,10 +1005,7 @@ fn a_401_while_the_removal_of_a_sign_out_is_out_sends_no_second_removal() {
     model.update(Msg::Intent(Intent::SignOut));
     let epoch = model.epoch;
     let cmds = rejected_projects(&mut model, epoch);
-    assert!(matches!(
-        cmds.as_slice(),
-        [Cmd::EndSession, Cmd::StopIssues { .. }]
-    ));
+    assert_session_ended_and_lists_stopped(&cmds);
     assert!(matches!(model.snapshot().screen, Screen::SignIn(_)));
 }
 
@@ -1136,7 +1149,12 @@ fn only_commands_that_reach_jira_report_it() {
             list: ListId::Issues(ListKind::Open),
             generation: 1,
             asked: 1,
-            query: ListQuery::of(ListKind::Open, "A", &[], &IssueFilter::default()),
+            query: PageQuery::Issues(ListQuery::of(
+                ListKind::Open,
+                "A",
+                &[],
+                &IssueFilter::default(),
+            )),
             token: None,
         },
         Cmd::ReadIssue {

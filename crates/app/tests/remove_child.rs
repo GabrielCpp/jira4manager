@@ -8,7 +8,8 @@ use j4m_core::test_support::move_to_review;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{self, RemovalProject, parent_of};
 use support::epics::{
-    assert_role, await_gone, child_keys, counted, focus_is, open_epic, progress, row, row_mark,
+    assert_role, await_gone, child_keys, counted, focus_is, open_epic, pane_counted, pane_progress,
+    progress, row, row_mark,
 };
 use support::{Ui, assert_named, assert_toast_clears_at_four_seconds, none, some};
 
@@ -84,9 +85,9 @@ fn each_listed_child_offers_a_labelled_action_and_a_loading_or_failed_section_no
     some(ui.find("epic-children-loading"));
     none(actions(&mut ui));
     held.release();
-    ui.await_has("epic-children-retry");
+    ui.await_has("epic-children-more");
     none(actions(&mut ui));
-    ui.click("epic-children-retry");
+    ui.click("epic-children-more");
     await_gone(&mut ui, "epic-children-loading");
 
     let mut keys = records.full_children.to_vec();
@@ -154,7 +155,7 @@ fn a_click_on_the_action_removes_the_child_and_keeps_the_pane_on_the_epic(cx: &m
     assert_eq!(ui.rig.requests_of(Call::ReadIssue), []);
     assert!(ui.node("epic-pane").label.ends_with(&records.full));
     assert_eq!(ui.message(), None);
-    assert_eq!(progress(&mut ui, "epic-children"), counted(1, 0, 4));
+    assert_eq!(pane_progress(&mut ui), pane_counted(1, 0, 4));
     assert_eq!(progress(&mut ui, &row(&records.full)), counted(1, 0, 4));
     let focused = ui.focused_id().unwrap_or_default();
     assert!(!focused.starts_with("epic-child-"), "{focused}");
@@ -230,7 +231,7 @@ fn a_returned_only_child_takes_focus_back_from_the_heading(cx: &mut TestAppConte
     let (fake, records) = removal_world();
     let only = records.single_child.clone();
     let mut ui = open_epic(cx, &fake, &records.single);
-    let before = progress(&mut ui, "epic-children");
+    let before = pane_progress(&mut ui);
     let sent = fake.hold(Call::EditIssue);
     fake.refuse_next_on(Call::EditIssue, &only, 500);
 
@@ -249,8 +250,8 @@ fn a_returned_only_child_takes_focus_back_from_the_heading(cx: &mut TestAppConte
     ui.settle();
 
     focus_is(&mut ui, &action(&only));
-    assert_eq!(progress(&mut ui, "epic-children"), before);
-    assert_eq!(progress(&mut ui, &row(&records.single)), before);
+    assert_eq!(pane_progress(&mut ui), before);
+    assert_eq!(progress(&mut ui, &row(&records.single)), counted(0, 0, 1));
     some(ui.find("epic-add-existing"));
     some(ui.find("epic-new-child"));
 }
@@ -313,7 +314,7 @@ fn the_removal_survives_a_relaunch(cx: &mut TestAppContext) {
     ui.click(&action(&gone));
 
     assert_eq!(ui.message(), Some(removed_toast(&gone, &records.pair)));
-    assert_eq!(progress(&mut ui, "epic-children"), counted(0, 0, 1));
+    assert_eq!(pane_progress(&mut ui), pane_counted(0, 0, 1));
     ui.click("project-CASE-issues");
     some(ui.find(&format!("issue-{gone}")));
     none(ui.find(&format!("issue-{gone}-epic")));
@@ -335,7 +336,7 @@ fn a_refusal_brings_the_row_back_with_jiras_words_and_the_next_removal_goes_thro
 ) {
     let (fake, records, mut ui) = open_full(cx);
     let [to_do, _, shipped, ..] = records.full_children.clone();
-    let before = (child_keys(&mut ui), progress(&mut ui, "epic-children"));
+    let before = (child_keys(&mut ui), pane_progress(&mut ui));
     scenario::forget_issue(&fake, &shipped);
 
     ui.click(&action(&shipped));
@@ -348,10 +349,7 @@ fn a_refusal_brings_the_row_back_with_jiras_words_and_the_next_removal_goes_thro
             "Issue does not exist or you do not have permission to see it."
         ))
     );
-    assert_eq!(
-        (child_keys(&mut ui), progress(&mut ui, "epic-children")),
-        before
-    );
+    assert_eq!((child_keys(&mut ui), pane_progress(&mut ui)), before);
     assert_role(&mut ui, "message-dismiss", Role::Button, strings::DISMISS);
     assert_toast_clears_at_four_seconds(&mut ui, "epic-pane");
 
