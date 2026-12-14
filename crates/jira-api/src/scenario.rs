@@ -5,8 +5,9 @@ use crate::local_jira::{
 };
 use crate::time::civil_from_days;
 use crate::world::{
-    BLANK_NAMED_ID, FAKE_EPOCH, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer, PickerRead,
-    Profile, ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project, plain_document,
+    BLANK_NAMED_ID, FAKE_EPOCH, FakeSection, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer,
+    PickerRead, Profile, ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project,
+    plain_document,
 };
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -25,6 +26,8 @@ large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
 where <group> is open, done, open-epics, done-epics or children, \
 large-epics=<project>:<open>:<done>, \
+large-section=<project>:<section>:<count>, section-page-fail=<project>:<section>:<page>, \
+filter-read-fails=<board>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
 empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
@@ -285,7 +288,59 @@ pub fn large_epic(fake: &FakeJira, key: &str, summary: &str, shape: EpicShape) {
     });
 }
 
+fn section_of(
+    fake: &FakeJira,
+    name: &str,
+    arg: Option<&str>,
+) -> Result<(String, FakeSection, String, usize), String> {
+    let text = required(name, arg)?;
+    let shape = format!("scenario {name} needs <project>:<section>:<number>");
+    let (head, last) = text.rsplit_once(':').ok_or_else(|| shape.clone())?;
+    let (key, section) = head.split_once(':').ok_or(shape)?;
+    if section.is_empty() {
+        return Err(format!("scenario {name} needs a section"));
+    }
+    let count = number(name, Some(last))?;
+    let key = project(fake, name, Some(key))?.to_owned();
+    let found = fake
+        .with_world(|world| world.section_named(&key, section))
+        .ok_or_else(|| format!("scenario {name}: no section {section} in project {key}"))?;
+    Ok((key, found, section.to_owned(), count))
+}
+
+pub fn large_section(fake: &FakeJira, key: &str, section: FakeSection, name: &str, count: usize) {
+    fake.with_world(|world| world.fill_section(key, section, name, count));
+}
+
+fn section_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    if name == "filter-read-fails" {
+        return filter_unreadable(fake, required(name, arg)?);
+    }
+    let (key, section, label, count) = section_of(fake, name, arg)?;
+    if name == "large-section" {
+        large_section(fake, &key, section, &label, count);
+        return Ok(());
+    }
+    let page = u32::try_from(count).ok().filter(|page| *page > 0);
+    let page = page.ok_or_else(|| format!("scenario {name}: page {count} is not a page"))?;
+    fake.with_world(|world| world.add_section_fault(section, page));
+    Ok(())
+}
+
+pub fn filter_unreadable(fake: &FakeJira, board: &str) -> Result<(), String> {
+    fake.with_world(|world| {
+        let id = world
+            .board_id_named(board)
+            .ok_or_else(|| format!("no board is named {board}"))?;
+        world.make_filter_unreadable(id);
+        Ok(())
+    })
+}
+
 fn epics_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    if !name.starts_with("large-epic") {
+        return section_setting(fake, name, arg);
+    }
     let text = required(name, arg)?;
     let parts: Vec<&str> = text.split(':').collect();
     let wanted = if name == "large-epics" { 3 } else { 5 };
@@ -3095,7 +3150,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
-        "large-epics" | "large-epic" => epics_setting(fake, name, arg)?,
+        "large-epics" | "large-epic" | "large-section" | "section-page-fail"
+        | "filter-read-fails" => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {

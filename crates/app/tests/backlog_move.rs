@@ -742,13 +742,13 @@ fn confirmed_with_the_reread_held(
 fn ranked_past(rows: usize) -> (FakeJira, Vec<String>, String) {
     let (fake, _) = mix_world();
     let ahead = cap_issues(&fake, rows, Some(16));
-    let key = add_issue(&fake, "CASE", "Task", "Ranked past the cap", "To Do");
+    let key = add_issue(&fake, "CASE", "Task", "Ranked past the re-read", "To Do");
     in_sprint(&fake, &key, 14);
     (fake, ahead, key)
 }
 
-fn past_the_cap() -> (FakeJira, String) {
-    let (fake, _, key) = ranked_past(1_000);
+fn past_the_reread() -> (FakeJira, String) {
+    let (fake, _, key) = ranked_past(1_200);
     (fake, key)
 }
 
@@ -773,7 +773,7 @@ fn open_menu_from(ui: &mut Ui<'_>, key: &str, by_key: bool) -> String {
 
 #[gpui::test]
 fn focus_on_a_moved_row_the_reread_drops_goes_to_the_destination_header(cx: &mut TestAppContext) {
-    let (fake, key) = past_the_cap();
+    let (fake, key) = past_the_reread();
     let mut ui = opened(cx, &fake);
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     focus_is(&mut ui, &row_of(&key));
@@ -783,7 +783,7 @@ fn focus_on_a_moved_row_the_reread_drops_goes_to_the_destination_header(cx: &mut
 
 #[gpui::test]
 fn focus_back_on_a_confirmed_row_the_reread_drops_goes_to_its_header(cx: &mut TestAppContext) {
-    let (fake, key) = past_the_cap();
+    let (fake, key) = past_the_reread();
     let mut ui = opened(cx, &fake);
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     ui.focus_node(FILTER);
@@ -797,7 +797,7 @@ fn a_menu_closed_on_a_confirmed_row_the_reread_drops_leaves_focus_to_its_header(
     cx: &mut TestAppContext,
 ) {
     for by_key in [true, false] {
-        let (fake, key) = past_the_cap();
+        let (fake, key) = past_the_reread();
         let mut ui = opened(cx, &fake);
         let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
         let opener = open_menu_from(&mut ui, &key, by_key);
@@ -812,7 +812,7 @@ fn a_menu_closed_on_a_confirmed_row_the_reread_drops_leaves_focus_to_its_header(
 #[gpui::test]
 fn a_menu_open_on_a_row_the_reread_drops_closes_onto_its_header(cx: &mut TestAppContext) {
     for by_key in [true, false] {
-        let (fake, key) = past_the_cap();
+        let (fake, key) = past_the_reread();
         let mut ui = opened(cx, &fake);
         let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
         let _ = open_menu_from(&mut ui, &key, by_key);
@@ -824,8 +824,8 @@ fn a_menu_open_on_a_row_the_reread_drops_closes_onto_its_header(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn focus_on_a_row_a_pane_pick_placed_past_the_cap_goes_to_its_header(cx: &mut TestAppContext) {
-    let (fake, key) = past_the_cap();
+fn focus_on_a_row_a_pane_pick_placed_past_the_reread_goes_to_its_header(cx: &mut TestAppContext) {
+    let (fake, key) = past_the_reread();
     let field = screen_field(&fake, &key, "Sprint");
     let mut ui = opened(cx, &fake);
     ui.click(&row_of(&key));
@@ -850,7 +850,7 @@ fn focus_on_a_row_a_pane_pick_placed_past_the_cap_goes_to_its_header(cx: &mut Te
 
 #[gpui::test]
 fn a_confirmation_and_a_reread_applied_before_one_draw_land_on_the_header(cx: &mut TestAppContext) {
-    let (fake, key) = past_the_cap();
+    let (fake, key) = past_the_reread();
     let mut ui = opened(cx, &fake);
     let moved = fake.hold_on(Call::MoveToSprint, &key);
     move_with_keys(&mut ui, &key, 1);
@@ -865,7 +865,7 @@ fn a_confirmation_and_a_reread_applied_before_one_draw_land_on_the_header(cx: &m
 
 #[gpui::test]
 fn focus_on_a_dropped_row_no_move_placed_goes_to_the_list(cx: &mut TestAppContext) {
-    let (fake, ahead, key) = ranked_past(1_001);
+    let (fake, ahead, key) = ranked_past(1_201);
     let mut ui = opened(cx, &fake);
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     dropped_to_its_destination_header(&mut ui, reread, &key);
@@ -881,7 +881,7 @@ fn focus_on_a_dropped_row_no_move_placed_goes_to_the_list(cx: &mut TestAppContex
 
 #[gpui::test]
 fn focus_moved_elsewhere_stays_when_the_reread_drops_the_moved_row(cx: &mut TestAppContext) {
-    let (fake, key) = past_the_cap();
+    let (fake, key) = past_the_reread();
     let mut ui = opened(cx, &fake);
     let reread = confirmed_with_the_reread_held(&mut ui, &fake, &key, 1);
     ui.focus_node(FILTER);

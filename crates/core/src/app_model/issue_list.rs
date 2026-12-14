@@ -24,7 +24,7 @@ impl AppModel {
         self.forget_people();
         self.forget_values();
         cmds.extend(self.leave_epics());
-        self.leave_board();
+        cmds.extend(self.leave_board());
         self.current = Some(key.to_string());
         self.filters.reset();
         self.board_filters.reset();

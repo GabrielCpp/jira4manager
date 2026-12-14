@@ -19,6 +19,7 @@ pub struct BarControls<'a> {
 pub fn render(
     bar: &BoardBarView,
     controls: &BarControls,
+    count_prefix: &str,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> Div {
@@ -27,7 +28,6 @@ pub fn render(
         jql: bar.filters.jql.as_deref(),
         note: bar.filters.jql_note.as_deref(),
     };
-    let prefix = controls.pills.bar.prefix();
     h_flex()
         .flex_none()
         .items_start()
@@ -37,9 +37,9 @@ pub fn render(
         .child(div().flex_1().min_w_0().child(filters.into_any_element()))
         .children(bar.count.as_deref().map(|text| {
             count_anchor(
-                prefix,
+                count_prefix,
                 text,
-                false,
+                bar.count_quiet,
                 &query,
                 Opens::Leftward,
                 &controls.count,

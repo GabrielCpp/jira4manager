@@ -29,8 +29,8 @@ use support::backlog::{
 use support::property::{done, named, open_field, pick, saving, text as field_text, value};
 use support::{
     assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log, message_text,
-    open_row, pane_view, rate_limited, refresh_done, select_project, settle_refresh,
-    signed_out_quietly, type_id,
+    open_row, pane_view, rate_limited, refresh_done, refresh_over_a_held_backlog_page,
+    select_project, settle_refresh, signed_out_quietly, type_id,
 };
 
 const SPRINT: &str = "Sprint";
@@ -154,7 +154,7 @@ fn hold_batch(fake: &FakeJira, batch: &[String]) -> Held {
 
 fn headers(harness: &CoreHarness, name: &str) -> (String, bool) {
     let section = drawn_section(harness, name);
-    (section.count_text, section.capped)
+    (section.count_text, section.end.is_some())
 }
 
 fn many_returned(count: usize) -> String {
@@ -466,7 +466,7 @@ fn the_empty_lines_follow_a_move_and_its_return() {
     let lines = |harness: &CoreHarness| {
         ["Sprint 16", "Backlog"].map(|name| drawn_section(harness, name).empty)
     };
-    let sprint_empty = Some(copy::sprint_section_empty("Sprint 16"));
+    let sprint_empty = Some(copy::SPRINT_SECTION_EMPTY.to_owned());
     let backlog_empty = Some(copy::BACKLOG_EMPTY.to_owned());
     let loaded = [sprint_empty.clone(), None];
     assert_eq!(lines(&harness), loaded);
@@ -511,10 +511,10 @@ fn a_capped_source_keeps_the_plus_through_a_move_of_many() {
 
     assert_eq!(
         headers(&harness, "Backlog"),
-        ("1,000+ issues".to_owned(), true)
+        ("880+ issues".to_owned(), true)
     );
-    assert_eq!(keys_in(&harness, "Backlog"), keys[BATCHED..BATCHED + 1_000]);
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,000+"));
+    assert_eq!(keys_in(&harness, "Backlog"), keys[BATCHED..BATCHED + 880]);
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 880+"));
 }
 
 #[test]
@@ -554,7 +554,7 @@ fn a_row_moved_into_a_capped_sprint_shows_while_saving_then_leaves() {
 
     assert_eq!(
         headers(&harness, "Sprint 15"),
-        ("1,000+ issues".to_owned(), true)
+        ("1,001+ issues".to_owned(), true)
     );
     assert!(!keys_in(&harness, "Sprint 15").contains(&moved));
     assert_eq!(
@@ -839,7 +839,7 @@ fn a_failed_batch_returns_the_whole_move_with_one_toast_and_no_more_calls() {
         harness.advance(Duration::from_secs(60));
         assert_eq!(moves(&harness), 2, "{broken:?}");
 
-        refresh_done(&harness);
+        refresh_over_a_held_backlog_page(&fake, &harness);
 
         assert_eq!(keys_in(&harness, "Sprint 16"), keys[..MOVE_LIMIT]);
         assert_eq!(drawn_section(&harness, "Sprint 16").count_text, "50 issues");

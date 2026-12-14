@@ -1,16 +1,16 @@
 use std::collections::BTreeMap;
 
 use super::board::{
-    EVERY_STATE, In, answer_of, board, cards, columns, content, drawn, header_line, line,
-    line_text, listed, listed_of, load_of, open_card, refresh, retry, show, show_board,
-    sprint_read, sync,
+    EVERY_STATE, In, answer_of, board, cards, columns, content, counts_loud, drawn, header_line,
+    line, line_text, listed, listed_of, load_of, no_board_of, open_card, refresh, retry, show,
+    show_board, sprint_read, sync,
 };
 use super::{failure_line, main, model, select, send, server_error};
 use crate::app_model::{AppModel, Cmd};
 use crate::config_store::Config;
 use crate::copy;
 use crate::snapshot::{BoardContent, BoardIntent, BoardPickerView, Indicator, Intent, ViewKind};
-use crate::state::board::{BoardKind, BoardLine, BoardRead, BoardResult, ShownSprint};
+use crate::state::board::{BoardKind, BoardLine, BoardRead, ShownSprint};
 
 fn squad() -> Vec<BoardLine> {
     vec![
@@ -293,7 +293,7 @@ fn a_failed_switch_keeps_the_picker_and_try_again_reads_the_list_and_that_board(
 }
 
 #[test]
-fn a_left_boards_success_fills_its_own_result_and_never_the_screen() {
+fn a_left_boards_late_answer_changes_nothing_and_a_pick_back_shows_what_was_kept() {
     for state in [In::Loading, In::Refreshing] {
         let (mut model, left) = squad_in(state);
         picked(&mut model, 2);
@@ -304,7 +304,10 @@ fn a_left_boards_success_fills_its_own_result_and_never_the_screen() {
 
         assert_eq!(model.snapshot(), before, "{state:?}");
         picked(&mut model, 1);
-        assert_eq!(columns(&model), drawn(&["A-9"]), "{state:?}");
+        match state {
+            In::Loading => assert_eq!(content(&model), BoardContent::Loading),
+            _ => assert_eq!(columns(&model), drawn(&["A-1"])),
+        }
         assert_eq!(sync(&model), Some(Indicator::Refreshing));
     }
 }
@@ -325,7 +328,7 @@ fn a_left_boards_failure_shows_nowhere_and_keeps_what_was_there() {
             In::Loading => BoardContent::Loading,
             _ => content(&squad_in(In::Kept).0),
         };
-        assert_eq!(content(&model), body, "{state:?}");
+        assert_eq!(counts_loud(content(&model)), body, "{state:?}");
     }
 }
 
@@ -356,7 +359,7 @@ fn an_answer_with_no_pending_load_changes_nothing_with_several_boards() {
         for result in [Ok(cards(1, &["A-9"])), Err(server_error())] {
             answer_of(&mut model, "A", answered, Some(1), result);
         }
-        answer_of(&mut model, "A", answered, None, Ok(BoardResult::NoBoard));
+        no_board_of(&mut model, "A", answered);
 
         assert_eq!(model.snapshot(), before, "{state:?}");
     }
@@ -386,7 +389,7 @@ fn the_sprint_joins_the_picker_label_while_the_first_load_still_runs() {
 }
 
 #[test]
-fn a_full_load_left_by_a_pick_writes_neither_its_list_nor_its_view() {
+fn a_full_load_left_by_a_pick_changes_neither_its_list_nor_its_view() {
     let mut model = model();
     let generation = show_board(&mut model);
     listed_of(&mut model, "A", generation, &squad());
@@ -401,7 +404,7 @@ fn a_full_load_left_by_a_pick_writes_neither_its_list_nor_its_view() {
     answer_of(&mut model, "A", refreshing, Some(1), Ok(cards(1, &["A-8"])));
     assert_eq!(model.snapshot(), before);
     picked(&mut model, 1);
-    assert_eq!(columns(&model), drawn(&["A-8"]));
+    assert_eq!(columns(&model), drawn(&["A-1"]));
     assert_eq!(listed_ids(&model), [(1, true), (2, false), (3, false)]);
 }
 

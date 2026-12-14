@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Role, Styled as _, canvas, div, point, size,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
-use j4m_core::snapshot::{ListEnd, ListEndView, ListId, ListKind};
+use j4m_core::snapshot::{ListEnd, ListEndView, ListId, ListKind, SectionKey};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -14,12 +14,15 @@ use crate::views::list_states::{self, Failure};
 use crate::views::send;
 use crate::widget::{button, note};
 
-const LISTS: [ListId; 5] = [
+const LISTS: [ListId; 8] = [
     ListId::Issues(ListKind::Open),
     ListId::Issues(ListKind::Done),
     ListId::Epics(ListKind::Open),
     ListId::Epics(ListKind::Done),
     ListId::Children,
+    ListId::Board,
+    ListId::Section(SectionKey::Backlog),
+    ListId::KanbanBacklog,
 ];
 
 #[must_use]
@@ -28,6 +31,10 @@ pub fn prefix(list: ListId) -> String {
         ListId::Issues(kind) => format!("issues-{}", kind.slug()),
         ListId::Epics(kind) => format!("epics-{}", kind.slug()),
         ListId::Children => "epic-children".to_owned(),
+        ListId::Board => "board".to_owned(),
+        ListId::Section(SectionKey::Sprint(id)) => format!("backlog-sprint-{id}"),
+        ListId::Section(SectionKey::Backlog) => "backlog-section".to_owned(),
+        ListId::KanbanBacklog => "backlog-list".to_owned(),
     }
 }
 
@@ -46,6 +53,7 @@ pub fn loading_text(list: ListId) -> &'static str {
         ListId::Epics(ListKind::Open) => strings::LOADING_EPICS,
         ListId::Epics(ListKind::Done) => strings::LOADING_DONE_EPICS,
         ListId::Children => strings::LOADING_CHILDREN,
+        ListId::Board | ListId::Section(_) | ListId::KanbanBacklog => copy::LOADING,
     }
 }
 
@@ -56,7 +64,20 @@ pub fn end_id(list: ListId) -> String {
 
 #[must_use]
 pub fn is_end_button(id: &str) -> bool {
-    LISTS.iter().any(|list| more_id(*list) == id)
+    LISTS.iter().any(|list| more_id(*list) == id) || is_sprint_more(id)
+}
+
+fn is_sprint_more(id: &str) -> bool {
+    id.strip_prefix("backlog-sprint-")
+        .and_then(|rest| rest.strip_suffix("-more"))
+        .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_board_list(list: ListId) -> bool {
+    matches!(
+        list,
+        ListId::Board | ListId::Section(_) | ListId::KanbanBacklog
+    )
 }
 
 #[must_use]
@@ -69,6 +90,13 @@ pub fn render(end: &ListEndView, handle: &Rc<CoreHandle>, cx: &App) -> AnyElemen
     let list = end.list;
     let prefix = prefix(list);
     match &end.end {
+        ListEnd::Loading if is_board_list(list) => end_line()
+            .child(
+                button(&more_id(list), loading_text(list))
+                    .text(copy::LOADING)
+                    .pending(true),
+            )
+            .into_any_element(),
         ListEnd::Loading if matches!(list, ListId::Issues(_)) => {
             note(&loading_id(list), Role::Status, loading_text(list))
                 .pt_1()
@@ -127,7 +155,34 @@ fn end_line() -> gpui::Div {
 }
 
 fn has_button(end: &ListEndView) -> bool {
-    matches!(end.end, ListEnd::More { .. } | ListEnd::PageFailed { .. })
+    match end.end {
+        ListEnd::More { .. } | ListEnd::PageFailed { .. } => true,
+        ListEnd::Loading => is_board_list(end.list),
+        ListEnd::Unreadable { .. } => false,
+    }
+}
+
+pub type Draw = Rc<dyn Fn(&App) -> AnyElement>;
+
+#[derive(Clone)]
+pub struct Piece {
+    pub id: String,
+    pub draw: Draw,
+}
+
+#[must_use]
+pub fn end_pieces(ends: &[ListEndView], handle: &Rc<CoreHandle>) -> Vec<Piece> {
+    ends.iter()
+        .filter(|end| has_button(end))
+        .map(|end| {
+            let end = end.clone();
+            let handle = Rc::clone(handle);
+            Piece {
+                id: more_id(end.list),
+                draw: Rc::new(move |cx| render(&end, &handle, cx)),
+            }
+        })
+        .collect()
 }
 
 pub fn layer(
@@ -135,8 +190,10 @@ pub fn layer(
     ends: &[ListEndView],
     handle: &Rc<CoreHandle>,
 ) -> impl IntoElement {
-    let wanted: Vec<ListEndView> = ends.iter().filter(|end| has_button(end)).cloned().collect();
-    let handle = Rc::clone(handle);
+    layer_of(scope, end_pieces(ends, handle))
+}
+
+pub fn layer_of(scope: &'static str, wanted: Vec<Piece>) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
             let _scope = a11y::enter(scope);
@@ -148,11 +205,11 @@ pub fn layer(
             );
             let mut undrawn = Vec::new();
             window.with_content_mask(Some(mask), |window| {
-                for end in &wanted {
-                    if a11y::drawn_in_frame(&more_id(end.list)) {
+                for piece in &wanted {
+                    if a11y::drawn_in_frame(&piece.id) {
                         continue;
                     }
-                    let mut element = render(end, &handle, cx);
+                    let mut element = (piece.draw)(cx);
                     element.prepaint_as_root(below, space, window, cx);
                     undrawn.push(element);
                 }

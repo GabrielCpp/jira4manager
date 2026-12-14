@@ -1,9 +1,18 @@
 #![allow(dead_code)]
 
 use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario;
 use jira_api::world::World;
 use jira_api::{IssueQuery, ListScope};
 use serde_json::Value;
+
+pub fn site(specs: &[&str]) -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    for spec in specs {
+        scenario::apply(&fake, spec).unwrap();
+    }
+    fake
+}
 
 pub fn calls_and_targets(fake: &FakeJira) -> Vec<(Call, String)> {
     fake.requests()

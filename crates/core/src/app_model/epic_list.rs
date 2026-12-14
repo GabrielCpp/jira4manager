@@ -419,10 +419,7 @@ impl AppModel {
                 vec![Cmd::StopIssues { keep }]
             }
             ViewKind::Epics => self.leave_epics(),
-            ViewKind::Board => {
-                self.leave_board();
-                Vec::new()
-            }
+            ViewKind::Board => self.leave_board(),
         }
     }
 
@@ -1125,7 +1122,9 @@ impl AppModel {
                 self.epics_list_page(kind, project, (generation, asked), token, result)
             }
             ListId::Children => self.children_page((generation, asked), token, result),
-            ListId::Issues(_) => Vec::new(),
+            ListId::Issues(_) | ListId::Board | ListId::Section(_) | ListId::KanbanBacklog => {
+                Vec::new()
+            }
         }
     }
 
@@ -1504,7 +1503,7 @@ impl AppModel {
     fn children_view(&self, epic: &str, children: &EpicList, offered: bool) -> ChildrenView {
         let shown = &children.shown;
         let rows = shown.rows.rows();
-        let end = end_view(ListId::Children, children);
+        let end = end_view(ListId::Children, children).map(Box::new);
         let added = added(ListId::Children, children);
         if matches!(shown.phase, Phase::FailedEmpty { .. }) {
             return ChildrenView::Listed {

@@ -18,7 +18,7 @@ use crate::views::progress_bar::Look;
 use crate::views::undrawn::{self, UndrawnNode};
 use crate::views::{PLUS_ICON, issues_toolbar, list_end, progress_bar, send};
 use crate::widget::{
-    Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select,
+    Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select, tally,
 };
 use crate::{a11y, strings};
 
@@ -324,13 +324,8 @@ fn toolbar(epics: &EpicsView, narrow: bool, handle: &Rc<CoreHandle>, cx: &App) -
     if let Some(count) = &epics.count
         && !narrow
     {
-        let role = if epics.count_quiet {
-            Role::Label
-        } else {
-            Role::Status
-        };
         bar = bar.child(
-            note("epics-count", role, count)
+            tally("epics-count", count, epics.count_quiet)
                 .ml_auto()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground),

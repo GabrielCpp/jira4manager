@@ -577,3 +577,13 @@ pub fn listed_rows(nodes: &[Node]) -> Vec<String> {
         .filter_map(|node| node.id.strip_prefix("backlog-row-").map(str::to_owned))
         .collect()
 }
+
+pub fn lands_on(ui: &mut Ui<'_>, id: &str, body: &str) {
+    ui.redraw();
+    assert_eq!(ui.focused_id().as_deref(), Some(id));
+    let (drawn, around) = (ui.bounds(id), ui.bounds(body));
+    assert!(
+        drawn.top() >= around.top() && drawn.bottom() <= around.bottom(),
+        "{id} spans {drawn:?}, outside {body} at {around:?}"
+    );
+}

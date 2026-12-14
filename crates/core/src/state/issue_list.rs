@@ -14,11 +14,6 @@ pub const ISSUE_CAP: usize = 1000;
 pub const PRIORITY_ID: &str = "priority";
 pub const ASSIGNEE_ID: &str = "assignee";
 
-#[must_use]
-pub fn capped_count(capped: bool, rows: impl FnOnce() -> usize) -> usize {
-    if capped { ISSUE_CAP } else { rows() }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueList {
     rows: Vec<IssueRow>,
@@ -218,10 +213,6 @@ impl IssueList {
     fn rows_of<'a>(&'a mut self, issue_key: &'a str) -> impl Iterator<Item = &'a mut IssueRow> {
         self.rows.iter_mut().filter(move |row| row.key == issue_key)
     }
-}
-
-pub trait PageSink {
-    fn take(&mut self, rows: Vec<IssueRow>, next: Option<String>) -> Appended<String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

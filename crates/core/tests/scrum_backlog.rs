@@ -5,9 +5,10 @@ mod support;
 use std::time::Duration;
 
 use j4m_core::Intent;
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{
-    BacklogContent, BoardIntent, BoardTab, Indicator, Screen, SectionKey, ViewKind,
+    BacklogContent, BoardIntent, BoardTab, Indicator, ListEnd, ListId, Screen, SectionKey,
+    SectionView, ViewKind,
 };
 use j4m_core::test_support::{
     CoreHarness, backlog_failure, backlog_loaded, backlog_of, backlog_open, backlog_sections,
@@ -15,10 +16,10 @@ use j4m_core::test_support::{
     drawn_section, picker_of, section_keys, sections_of, sent_calls, sent_details, show_backlog,
     show_board, show_tab, tab_label, tabs_of, toggle_of,
 };
-use jira_api::local_jira::{BoardDef, Call, FakeJira};
+use jira_api::local_jira::{BoardDef, Call, FakeJira, FakeSection};
 use jira_api::scenario::{
-    BacklogShape, add_issue, backlog_cap, backlog_shape, cap_issues, empty_backlog, label_issue,
-    set_boards, swap_sprints,
+    BacklogShape, add_issue, apply, backlog_cap, backlog_shape, label_issue, set_boards,
+    swap_sprints,
 };
 use serde_json::json;
 use support::backlog::{counts, drawn, mix_sections, mix_world};
@@ -29,17 +30,47 @@ use support::{
     retry_a_backlog_that_shows_nothing, select_project, token_echoes,
 };
 
-const BACKLOG_READS: [Call; 6] = [
-    Call::Boards,
-    Call::Sprints,
-    Call::SprintIssues,
-    Call::SprintIssues,
-    Call::SprintIssues,
-    Call::BoardBacklog,
-];
+const BACKLOG_HEADS: [Call; 2] = [Call::Boards, Call::Sprints];
+const BACKLOG_LISTS: [(Call, usize); 2] = [(Call::SprintIssues, 3), (Call::BoardBacklog, 1)];
 const DONE: &str = "20003";
 const LINE: &str = "Jira board CASE board \u{b7} Scrum \u{b7} Sprint 14, ends Nov 28";
 const CAP_LINE_ROWS: usize = 1000;
+
+fn section_end(section: &SectionView) -> Option<ListEnd> {
+    section.end.as_ref().map(|view| view.end.clone())
+}
+
+fn sprint_more(name: &str, rows: usize) -> ListEnd {
+    ListEnd::More {
+        line: copy::cut_off_line(rows),
+        name: copy::load_more_in(ListPlace::Sprint(name), rows),
+        busy: false,
+    }
+}
+
+fn backlog_more(rows: usize) -> ListEnd {
+    ListEnd::More {
+        line: copy::cut_off_line(rows),
+        name: copy::load_more_in(ListPlace::Backlog, rows),
+        busy: false,
+    }
+}
+
+fn load_more(harness: &CoreHarness, key: SectionKey) {
+    harness.send(Intent::LoadMore {
+        list: ListId::Section(key),
+    });
+}
+
+fn assert_reads_after_the_heads(harness: &CoreHarness, times: usize) {
+    for (call, each) in BACKLOG_LISTS {
+        assert_eq!(count(harness, call), each * times, "{call:?}");
+    }
+    for call in BACKLOG_HEADS {
+        assert_eq!(count(harness, call), times, "{call:?}");
+    }
+    assert_eq!(harness.jira.requests().len(), 6 * times);
+}
 
 fn expanded(harness: &CoreHarness) -> Vec<(String, bool)> {
     backlog_sections(harness)
@@ -122,7 +153,7 @@ fn the_backlog_draws_each_sprint_then_the_backlog_with_its_rows_and_counts() {
     );
     assert_eq!(
         sections[2].empty.as_deref(),
-        Some("No issues in Sprint 16 yet")
+        Some("No issues in the sprint yet")
     );
     assert!(sections[0].empty.is_none() && sections[3].empty.is_none());
     assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1"));
@@ -200,7 +231,9 @@ fn a_board_without_a_backlog_column_ignores_the_backlog_tab_intent() {
 fn opening_refreshing_and_retrying_the_backlog_sends_only_its_reads() {
     let (fake, _) = mix_world();
     let harness = backlog_open(&fake, "CASE");
-    assert_eq!(sent_calls(&fake), BACKLOG_READS);
+    let sent = sent_calls(&fake);
+    assert_eq!(sent[..2], BACKLOG_HEADS);
+    assert_reads_after_the_heads(&harness, 1);
     assert_eq!(
         sent_details(&fake, Call::Sprints),
         ["state=active,future&startAt=0"]
@@ -209,24 +242,36 @@ fn opening_refreshing_and_retrying_the_backlog_sends_only_its_reads() {
         sent_details(&fake, Call::SprintIssues),
         ["project = CASE"; 3]
     );
-    let targets: Vec<String> = requests_to(&fake, Call::SprintIssues)
+    let mut targets: Vec<String> = requests_to(&fake, Call::SprintIssues)
         .into_iter()
         .map(|request| request.target)
         .collect();
+    targets.sort();
     assert_eq!(targets, ["14", "15", "16"]);
     assert_eq!(sent_details(&fake, Call::BoardBacklog), ["project = CASE"]);
     assert_eq!(requests_to(&fake, Call::BoardBacklog)[0].target, "1");
     fake.clear_requests();
 
     refresh_done(&harness);
-    fake.refuse_next(Call::BoardBacklog, 500);
+    fake.refuse_next(Call::Sprints, 500);
     refresh_done(&harness);
     assert!(backlog_view(&harness).banner.is_some());
     harness.send(Intent::Board(BoardIntent::Retry));
     harness.settle_until(|_| board_sync(&harness) == Some(Indicator::Updated));
     harness.advance(Duration::from_secs(60));
 
-    assert_eq!(sent_calls(&fake), BACKLOG_READS.repeat(3));
+    let sent = sent_calls(&fake);
+    let known = [
+        Call::Boards,
+        Call::Sprints,
+        Call::SprintIssues,
+        Call::BoardBacklog,
+    ];
+    assert!(sent.iter().all(|call| known.contains(call)), "{sent:?}");
+    for call in BACKLOG_HEADS {
+        assert_eq!(count(&harness, call), 3, "{call:?}");
+    }
+    assert_eq!(count(&harness, Call::BoardBacklog), 3);
 }
 
 #[test]
@@ -244,22 +289,33 @@ fn every_page_of_the_sprint_list_gets_a_section() {
 }
 
 #[test]
-fn nothing_is_drawn_until_every_list_has_answered() {
+fn each_section_draws_when_its_own_first_page_answers() {
     let (fake, mix) = mix_world();
     let harness = board_open(&fake, "CASE");
-    let held = fake.hold(Call::BoardBacklog);
+    let held = fake.hold_section_page(FakeSection::Backlog(1), 1);
     show_backlog(&harness);
-    harness.settle();
+    harness.settle_until(|_| {
+        drawn_section(&harness, "Sprint 14").end.is_none()
+            && drawn_section(&harness, "Sprint 15").end.is_none()
+    });
 
-    assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+    let backlog = drawn_section(&harness, "Backlog");
+    assert_eq!(section_end(&backlog), Some(ListEnd::Loading));
+    assert_eq!(
+        (backlog.rows.len(), backlog.count_text.as_str()),
+        (0, "\u{2014}")
+    );
+    assert_eq!(counts(&backlog), ["\u{2014}"; 3]);
+    assert_eq!(drawn(&harness)[..3], mix_sections(&mix)[..3]);
     assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
     assert_eq!(board_line(&harness).as_deref(), Some(LINE));
-    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog"));
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, \u{2014}"));
 
     held.release();
     backlog_loaded(&harness);
 
     assert_eq!(drawn(&harness), mix_sections(&mix));
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1"));
 }
 
 #[test]
@@ -294,8 +350,13 @@ fn a_cap_counts_the_kept_rows_of_a_section() {
 
         let section = drawn_section(&harness, "Sprint 15");
         assert_eq!(section.count_text, count_text, "{seeded}");
-        assert_eq!(section.capped, capped, "{seeded}");
-        assert_eq!(counts(&section)[1..], ["0", "0"], "{seeded}");
+        let (end, others) = if capped {
+            (Some(sprint_more("Sprint 15", CAP_LINE_ROWS)), "0+")
+        } else {
+            (None, "0")
+        };
+        assert_eq!(section_end(&section), end, "{seeded}");
+        assert_eq!(counts(&section)[1..], [others; 2], "{seeded}");
         let held: Vec<String> = section.rows.into_iter().map(|row| row.key).collect();
         assert_eq!(held, keys[..rows], "{seeded}");
         assert_eq!(held[0], "CASE-1001", "{seeded}");
@@ -303,20 +364,56 @@ fn a_cap_counts_the_kept_rows_of_a_section() {
 }
 
 #[test]
-fn the_capped_backlog_keeps_its_first_thousand_and_the_tab_says_more() {
-    let (fake, mix) = mix_world();
-    empty_backlog(&fake, &mix);
-    let keys = cap_issues(&fake, 1_250, None);
-    assert_eq!(keys[0], "CASE-1001");
+fn a_backlog_of_thousands_keeps_its_first_thousand_and_the_tab_says_more() {
+    let fake = FakeJira::mockup_world();
+    apply(&fake, "large-section=CASE:Backlog:2100").unwrap();
 
     let harness = backlog_open(&fake, "CASE");
 
     let section = drawn_section(&harness, "Backlog");
-    assert!(section.capped);
+    assert_eq!(section.rows.len(), CAP_LINE_ROWS);
     assert_eq!(section.count_text, "1,000+ issues");
-    let held: Vec<String> = section.rows.into_iter().map(|row| row.key).collect();
-    assert_eq!(held, keys[..CAP_LINE_ROWS]);
+    assert_eq!(section_end(&section), Some(backlog_more(CAP_LINE_ROWS)));
     assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1,000+"));
+    assert_eq!(count(&harness, Call::BoardBacklog), 10);
+}
+
+#[test]
+fn load_more_in_a_section_reads_its_next_thousand_and_the_last_press_ends_it() {
+    let fake = FakeJira::mockup_world();
+    apply(&fake, "large-section=CASE:Backlog:2100").unwrap();
+    let harness = backlog_open(&fake, "CASE");
+    let first: Vec<String> = drawn_section(&harness, "Backlog")
+        .rows
+        .into_iter()
+        .map(|row| row.key)
+        .collect();
+    fake.clear_requests();
+
+    load_more(&harness, SectionKey::Backlog);
+    harness.settle_until(|_| {
+        section_end(&drawn_section(&harness, "Backlog")) == Some(backlog_more(2_000))
+    });
+    harness.settle();
+
+    let section = drawn_section(&harness, "Backlog");
+    assert_eq!(section.count_text, "2,000+ issues");
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 2,000+"));
+    let second: Vec<String> = section.rows.into_iter().map(|row| row.key).collect();
+    assert_eq!(second[..CAP_LINE_ROWS], first[..]);
+    assert_eq!(count(&harness, Call::BoardBacklog), 10);
+    assert_eq!(sent_calls(&fake), [Call::BoardBacklog; 10]);
+    fake.clear_requests();
+
+    load_more(&harness, SectionKey::Backlog);
+    harness.settle_until(|_| section_end(&drawn_section(&harness, "Backlog")).is_none());
+    harness.settle();
+
+    let section = drawn_section(&harness, "Backlog");
+    assert_eq!(section.rows.len(), 2_100);
+    assert_eq!(section.count_text, "2,100 issues");
+    assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 2,100"));
+    assert_eq!(sent_calls(&fake), [Call::BoardBacklog]);
 }
 
 #[test]
@@ -329,7 +426,7 @@ fn a_collapsed_capped_or_empty_section_hides_its_lines_and_keeps_its_count() {
     harness.send(toggle_of(SectionKey::Sprint(16)));
 
     let capped = drawn_section(&harness, "Sprint 15");
-    assert!(!capped.expanded && !capped.capped && capped.rows.is_empty());
+    assert!(!capped.expanded && capped.end.is_none() && capped.rows.is_empty());
     assert_eq!(capped.count_text, "1,000+ issues");
     let empty = drawn_section(&harness, "Sprint 16");
     assert_eq!((empty.expanded, empty.empty), (false, None));
@@ -342,9 +439,6 @@ fn any_failed_read_is_one_message_with_no_section_and_both_tabs() {
         (Call::Boards, 500),
         (Call::Sprints, 500),
         (Call::Sprints, 400),
-        (Call::SprintIssues, 500),
-        (Call::SprintIssues, 404),
-        (Call::BoardBacklog, 500),
     ];
     for (call, status) in cases {
         let (fake, _) = mix_world();
@@ -369,7 +463,7 @@ fn any_failed_read_is_one_message_with_no_section_and_both_tabs() {
 fn try_again_with_nothing_kept_reads_every_list_anew() {
     let (fake, mix) = mix_world();
     let harness = board_open(&fake, "CASE");
-    fake.refuse_next(Call::BoardBacklog, 500);
+    fake.refuse_next(Call::Sprints, 500);
     show_backlog(&harness);
     backlog_loaded(&harness);
     fake.clear_requests();
@@ -378,7 +472,66 @@ fn try_again_with_nothing_kept_reads_every_list_anew() {
     retry_a_backlog_that_shows_nothing(&harness, held);
 
     assert_eq!(drawn(&harness), mix_sections(&mix));
-    assert_eq!(sent_calls(&fake), BACKLOG_READS);
+    assert_eq!(sent_calls(&fake)[..2], BACKLOG_HEADS);
+    assert_reads_after_the_heads(&harness, 1);
+}
+
+#[test]
+fn a_failed_first_section_page_keeps_every_section_and_try_again_reads_that_section_alone() {
+    for (section, key, board_page) in [
+        ("Sprint 15", SectionKey::Sprint(15), false),
+        ("Backlog", SectionKey::Backlog, true),
+    ] {
+        let (fake, mix) = mix_world();
+        apply(&fake, &format!("section-page-fail=CASE:{section}:1")).unwrap();
+        let harness = board_open(&fake, "CASE");
+        fake.clear_requests();
+
+        show_backlog(&harness);
+        backlog_loaded(&harness);
+
+        let failed = drawn_section(&harness, section);
+        let failure = ListEnd::PageFailed {
+            line: copy::page_failed_line(0),
+            name: copy::try_again_in(
+                if board_page {
+                    ListPlace::Backlog
+                } else {
+                    ListPlace::Sprint(section)
+                },
+                0,
+            ),
+        };
+        assert_eq!(section_end(&failed), Some(failure), "{section}");
+        assert_eq!(counts(&failed), ["\u{2014}"; 3], "{section}");
+        assert_eq!(failed.count_text, "\u{2014}", "{section}");
+        assert_eq!(failed.rows.len(), 0, "{section}");
+        let others: Vec<_> = drawn(&harness)
+            .into_iter()
+            .zip(mix_sections(&mix))
+            .filter(|(drawn, _)| drawn.0 != section)
+            .collect();
+        assert_eq!(others.len(), 3, "{section}");
+        assert!(others.iter().all(|(drawn, mix)| drawn == mix), "{section}");
+        assert_eq!(backlog_view(&harness).banner, None, "{section}");
+        assert_eq!(board_sync(&harness), Some(Indicator::RefreshFailed));
+        assert_eq!(board_line(&harness).as_deref(), Some(LINE), "{section}");
+        assert_reads_after_the_heads(&harness, 1);
+        fake.clear_requests();
+
+        load_more(&harness, key);
+        harness.settle_until(|_| section_end(&drawn_section(&harness, section)).is_none());
+        harness.settle();
+
+        assert_eq!(drawn(&harness), mix_sections(&mix), "{section}");
+        let call = if board_page {
+            Call::BoardBacklog
+        } else {
+            Call::SprintIssues
+        };
+        assert_eq!(sent_calls(&fake), [call], "{section}");
+        assert_eq!(requests_to(&fake, call)[0].token, None, "{section}");
+    }
 }
 
 #[test]
@@ -389,14 +542,24 @@ fn a_revisit_shows_the_kept_sections_until_the_new_ones_replace_them() {
     board_loaded(&harness);
     assert_eq!(tab_label(&harness).as_deref(), Some("Backlog, 1"));
     swap_sprints(&fake, &mix);
-    let held = fake.hold(Call::BoardBacklog);
+    let heads = fake.hold(Call::Sprints);
+    let pages = [
+        FakeSection::Sprint(14),
+        FakeSection::Sprint(15),
+        FakeSection::Sprint(16),
+        FakeSection::Backlog(1),
+    ]
+    .map(|section| fake.hold_section_page(section, 1));
 
     show_backlog(&harness);
 
     assert_eq!(drawn(&harness), mix_sections(&mix));
     assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
     assert_eq!(board_line(&harness).as_deref(), Some(LINE));
-    held.release();
+    heads.release();
+    for page in pages {
+        page.release();
+    }
     backlog_loaded(&harness);
     let names: Vec<String> = drawn(&harness).into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["Sprint 15", "Sprint 16", "Backlog"]);
@@ -709,8 +872,8 @@ fn a_pane_sprint_move_moves_the_row_into_its_new_section() {
 }
 
 #[test]
-fn a_backlog_read_that_stays_rate_limited_fails_after_four_tries() {
-    let (fake, _) = mix_world();
+fn a_backlog_page_that_stays_rate_limited_fails_that_section_after_four_tries() {
+    let (fake, mix) = mix_world();
     let harness = board_open(&fake, "CASE");
     fake.clear_requests();
     for _ in 0..4 {
@@ -721,13 +884,27 @@ fn a_backlog_read_that_stays_rate_limited_fails_after_four_tries() {
     for sent in 1..4 {
         harness.settle_until(|_| count(&harness, Call::BoardBacklog) >= sent);
         harness.settle();
-        assert_eq!(backlog_view(&harness).content, BacklogContent::Loading);
+        assert_eq!(
+            section_end(&drawn_section(&harness, "Backlog")),
+            Some(ListEnd::Loading)
+        );
         harness.advance(Duration::from_secs(10));
     }
-    backlog_loaded(&harness);
+    harness.settle_until(|_| {
+        section_end(&drawn_section(&harness, "Backlog"))
+            == Some(ListEnd::PageFailed {
+                line: copy::page_failed_line(0),
+                name: copy::try_again_in(ListPlace::Backlog, 0),
+            })
+    });
+    harness.advance(Duration::from_secs(60));
 
-    let _ = backlog_failure(&harness);
     assert_eq!(count(&harness, Call::BoardBacklog), 4);
+    assert_eq!(drawn(&harness)[..3], mix_sections(&mix)[..3]);
+    load_more(&harness, SectionKey::Backlog);
+    backlog_loaded(&harness);
+    assert_eq!(drawn(&harness), mix_sections(&mix));
+    assert_eq!(count(&harness, Call::BoardBacklog), 5);
 }
 
 #[test]

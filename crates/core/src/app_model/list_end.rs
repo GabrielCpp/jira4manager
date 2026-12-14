@@ -1,6 +1,7 @@
 use super::{Cmd, PageQuery};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{Added, ListEnd, ListEndView, ListId};
+use crate::state::board_query::BoardQuery;
 use crate::state::kept_list::KeptList;
 use crate::state::paged_list::{Ask, Phase};
 
@@ -31,12 +32,64 @@ pub(super) fn end_view<Q>(list: ListId, kept: &KeptList<Q>) -> Option<ListEndVie
                 line: line.clone(),
                 name: copy::TRY_AGAIN.to_owned(),
             },
-            ListId::Epics(_) | ListId::Children => ListEnd::PageFailed {
+            ListId::Epics(_)
+            | ListId::Children
+            | ListId::Board
+            | ListId::Section(_)
+            | ListId::KanbanBacklog => ListEnd::PageFailed {
                 line: copy::page_failed_line(0),
                 name: copy::TRY_AGAIN.to_owned(),
             },
         },
         Phase::Whole => return None,
+    };
+    Some(ListEndView { list, end })
+}
+
+pub(super) fn board_end(
+    list: ListId,
+    place: ListPlace<'_>,
+    (shown, joined): (usize, usize),
+    kept: &KeptList<BoardQuery>,
+) -> Option<ListEndView> {
+    let page = &kept.shown;
+    let failed = kept.refresh_failed
+        || matches!(
+            page.phase,
+            Phase::PageFailed { .. } | Phase::FailedEmpty { .. }
+        );
+    let failure = || ListEnd::PageFailed {
+        line: copy::page_failed_line(shown),
+        name: copy::try_again_in(place, shown),
+    };
+    let busy = |line: String| ListEnd::More {
+        line,
+        name: copy::LOADING.to_owned(),
+        busy: true,
+    };
+    let end = if kept.restart.is_some() {
+        if failed {
+            busy(copy::page_failed_line(shown))
+        } else if page.is_whole() {
+            return None;
+        } else {
+            busy(copy::cut_off_line(shown))
+        }
+    } else if failed {
+        failure()
+    } else {
+        match &page.phase {
+            Phase::Running { .. } if page.first_run() || shown == 0 || page.awaits_first_page() => {
+                ListEnd::Loading
+            }
+            Phase::Running { .. } => busy(copy::cut_off_line(shown.saturating_sub(joined))),
+            Phase::CutOff { .. } => ListEnd::More {
+                line: copy::cut_off_line(shown),
+                name: copy::load_more_in(place, shown),
+                busy: false,
+            },
+            Phase::Whole | Phase::PageFailed { .. } | Phase::FailedEmpty { .. } => return None,
+        }
     };
     Some(ListEndView { list, end })
 }
@@ -49,6 +102,22 @@ pub(super) fn added<Q>(list: ListId, kept: &KeptList<Q>) -> Option<Added> {
         list,
         key: key.to_owned(),
     })
+}
+
+pub(super) fn added_among<Q>(list: ListId, kept: &KeptList<Q>, drawn: &[&str]) -> Option<Added> {
+    if kept.restart.is_some() || !kept.shown.is_whole() {
+        return None;
+    }
+    let first = kept.shown.added()?;
+    let rows = kept.shown.rows.rows();
+    let from = rows.iter().position(|row| row.key == first)?;
+    rows[from..]
+        .iter()
+        .find(|row| drawn.contains(&row.key.as_str()))
+        .map(|row| Added {
+            list,
+            key: row.key.clone(),
+        })
 }
 
 pub(super) fn page_cmds(

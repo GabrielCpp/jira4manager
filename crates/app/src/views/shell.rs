@@ -1567,6 +1567,12 @@ impl Shell {
             cx.stop_active_drag(window);
         }
         self.bodies.apply(main_of(&self.snapshot), cx);
+        if let Some(target) = &moved
+            && let Some(main) = main_of(&self.snapshot)
+            && let Some((rows, at)) = self.bodies.place(main, target)
+        {
+            windowed::scroll_to_item(&rows, at);
+        }
         self.follow_held(held, window);
         if self.snapshot_list() != list_before {
             self.revealed = None;

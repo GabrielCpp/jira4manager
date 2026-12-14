@@ -6,23 +6,28 @@ use std::time::Duration;
 
 use j4m_core::Intent;
 use j4m_core::config_store::View;
+use j4m_core::copy;
 use j4m_core::snapshot::{
-    BoardContent, BoardIntent, CardView, ChildrenView, EpicChip, Indicator, Opens, PaneBody,
-    TitleControl, ViewKind,
+    BoardContent, BoardIntent, CardView, ChildrenView, EpicChip, Indicator, ListEnd, Opens,
+    PaneBody, TitleControl, ViewKind,
 };
 use j4m_core::test_support::{
     CoreHarness, NO_ANSWER, TEST_TOKEN, await_sent, board_card as card, board_content as content,
     board_failure as failure, board_line as line, board_line_of, board_loaded as loaded, board_of,
     board_open as open_board, board_ready as ready, board_sync as sync, board_view as view,
-    capped_board, card_keys as all_keys, column_counts as counts, column_keys,
-    column_status_id as status_id, drawn_card, drawn_columns as columns, edit_issue_record as edit,
-    empty_line, named_columns, open_board_card as open_card, retry_board as retry,
-    sent_calls as calls, sent_details, status_clause,
+    card_keys as all_keys, column_counts as counts, column_keys, column_status_id as status_id,
+    drawn_card, drawn_columns as columns, edit_issue_record as edit, empty_line, named_columns,
+    open_board_card as open_card, retry_board as retry, sent_calls as calls, sent_details,
+    status_clause,
 };
 use jira_api::JiraError;
 use jira_api::local_jira::{BoardDef, Call, FakeJira};
 use jira_api::scenario;
 use jira_api::scenario::{add_issue, rich_card, set_boards};
+use support::board::{
+    board_more, board_page_failed, end_of, first_page_gives_up, load_more, rate_limited_page_fails,
+    whole,
+};
 use support::create::{choose_create_type, dialog, submit, type_summary};
 use support::epics::{child_rows, children, show};
 use support::property::{choose, done, list_labels, open_field, search};
@@ -34,8 +39,19 @@ use support::{
 
 const BOARD_READS: [Call; 3] = [Call::Boards, Call::BoardConfiguration, Call::BoardIssues];
 
-fn empty_and_capped(harness: &CoreHarness) -> (bool, bool) {
-    (empty_line(harness).is_some(), capped_board(harness))
+fn empty_and_end(harness: &CoreHarness) -> (bool, Option<ListEnd>) {
+    (empty_line(harness).is_some(), end_of(harness))
+}
+
+fn large_board(count: usize) -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    scenario::apply(&fake, &format!("large-section=OPS:Board:{count}")).unwrap();
+    fake
+}
+
+fn cut_off_at(harness: &CoreHarness, rows: usize) {
+    harness.settle_until(|_| end_of(harness) == Some(board_more(rows)));
+    harness.settle();
 }
 
 fn chip_key(harness: &CoreHarness, key: &str) -> Option<String> {
@@ -85,7 +101,7 @@ fn a_kanban_board_draws_its_columns_without_backlog_and_asks_their_statuses_in_o
         ])
     );
     assert_eq!(counts(&harness), ["2", "1", "1"]);
-    assert_eq!(empty_and_capped(&harness), (false, false));
+    assert_eq!(empty_and_end(&harness), (false, None));
     assert_eq!(
         line(&harness).as_deref(),
         Some("Jira board CASE1 board \u{b7} Kanban")
@@ -147,7 +163,7 @@ fn a_board_with_no_status_in_a_visible_column_reads_no_issue_and_says_it_is_empt
             .collect();
         assert_eq!(names, visible);
         assert_eq!(counts(&harness), vec!["0"; visible.len()]);
-        assert_eq!(empty_and_capped(&harness), (true, false));
+        assert_eq!(empty_and_end(&harness), (true, None));
         assert_eq!(sync(&harness), Some(Indicator::Updated));
         assert_eq!(calls(&fake), [Call::Boards, Call::BoardConfiguration]);
     }
@@ -259,7 +275,7 @@ fn a_hundred_cards_take_one_page_and_larger_boards_take_one_per_hundred() {
 
         assert_eq!(column_keys(&harness, "To Do"), ops_keys(1..=total));
         assert_eq!(counts(&harness), [count, "0", "0"]);
-        assert_eq!(empty_and_capped(&harness), (false, false), "{total}");
+        assert_eq!(empty_and_end(&harness), (false, None), "{total}");
         let sent = requests_to(&fake, Call::BoardIssues);
         assert_eq!(sent.len(), pages, "{total}");
         assert_eq!(sent[0].token, None);
@@ -268,27 +284,34 @@ fn a_hundred_cards_take_one_page_and_larger_boards_take_one_per_hundred() {
 }
 
 #[test]
-fn no_card_is_drawn_until_the_last_page_answers() {
+fn the_columns_draw_empty_until_the_first_page_answers_and_each_page_adds_its_cards() {
     let fake = ops_world(101);
     let harness = ready(&fake, "OPS");
     let first = fake.hold(Call::BoardIssues);
     show(&harness, ViewKind::Board);
     await_sent(&harness, Call::BoardIssues, 1);
-    assert_eq!(content(&harness), BoardContent::Loading);
-    let second = fake.hold(Call::BoardIssues);
-
-    first.release();
-    await_sent(&harness, Call::BoardIssues, 2);
-
-    assert_eq!(content(&harness), BoardContent::Loading);
+    assert_eq!(all_keys(&harness), Vec::<String>::new());
+    assert_eq!(counts(&harness), ["\u{2014}"; 3]);
+    assert_eq!(end_of(&harness), Some(ListEnd::Loading));
     assert_eq!(
         line(&harness).as_deref(),
         Some("Jira board OPS board \u{b7} Kanban")
     );
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
+    let second = fake.hold(Call::BoardIssues);
+
+    first.release();
+    await_sent(&harness, Call::BoardIssues, 2);
+
+    assert_eq!(column_keys(&harness, "To Do"), ops_keys(1..=100));
+    assert_eq!(counts(&harness), ["100+", "0+", "0+"]);
+    assert_eq!(sync(&harness), Some(Indicator::Refreshing));
     second.release();
-    loaded(&harness);
+    whole(&harness);
     assert_eq!(all_keys(&harness), ops_keys(1..=101));
+    assert_eq!(counts(&harness), ["101", "0", "0"]);
+    assert_eq!(empty_and_end(&harness), (false, None));
+    assert_eq!(sync(&harness), Some(Indicator::Updated));
 }
 
 fn open_with_a_rank_change_between_pages(fake: &FakeJira, key: &str, before: &str) -> CoreHarness {
@@ -318,39 +341,62 @@ fn a_key_answered_on_two_pages_makes_one_card_at_its_first_place() {
 }
 
 #[test]
-fn a_repeated_key_counts_once_toward_the_thousand_cards() {
-    for (total, last, capped) in [(1001, 1001, false), (1005, 1001, true)] {
+fn a_repeated_key_counts_once_toward_the_thousand_kept_cards() {
+    for total in [1001, 1005] {
         let fake = ops_world(total);
 
         let harness = open_with_a_rank_change_between_pages(&fake, "OPS-1", "OPS-150");
 
         let mut shown = ops_keys(1..=100);
-        shown.extend(ops_keys(102..=last));
+        shown.extend(ops_keys(102..=total));
         assert_eq!(column_keys(&harness, "To Do"), shown, "{total}");
-        assert_eq!(counts(&harness)[0], "1,000");
-        assert_eq!(empty_and_capped(&harness), (false, capped), "{total}");
-        assert_eq!(count(&harness, Call::BoardIssues), 11);
+        assert_eq!(counts(&harness)[0], copy::grouped(total - 1), "{total}");
+        assert_eq!(empty_and_end(&harness), (false, None), "{total}");
+        assert_eq!(count(&harness, Call::BoardIssues), 11, "{total}");
     }
 }
 
 #[test]
-fn a_board_over_the_cap_draws_the_first_thousand_after_exactly_ten_page_reads() {
-    let fake = FakeJira::mockup_world();
-    scenario::board_cap(&fake);
+fn a_board_of_thousands_reads_a_thousand_cards_in_ten_pages_and_ends_cut_off() {
+    let fake = large_board(2_300);
 
     let harness = open_board(&fake, "OPS");
     harness.advance(Duration::from_secs(60));
 
-    assert_eq!(column_keys(&harness, "To Do"), ops_keys(1..=1000));
-    assert_eq!(counts(&harness), ["1,000", "0", "0"]);
-    assert_eq!(empty_and_capped(&harness), (false, true));
+    assert_eq!(all_keys(&harness).len(), 1_000);
+    assert_eq!(counts(&harness), ["334+", "333+", "333+"]);
+    assert_eq!(empty_and_end(&harness), (false, Some(board_more(1_000))));
     let mut sent = vec![Call::Boards, Call::BoardConfiguration];
     sent.extend([Call::BoardIssues; 10]);
     assert_eq!(calls(&fake), sent);
 }
 
 #[test]
-fn the_cap_counts_the_rows_a_simple_board_leaves_undrawn() {
+fn load_more_reads_the_next_thousand_cards_and_the_last_press_ends_the_list() {
+    let fake = large_board(2_300);
+    let harness = open_board(&fake, "OPS");
+    let first = all_keys(&harness);
+    fake.clear_requests();
+
+    load_more(&harness);
+    cut_off_at(&harness, 2_000);
+
+    assert_eq!(count(&harness, Call::BoardIssues), 10);
+    assert_eq!(counts(&harness), ["667+", "667+", "666+"]);
+    let kept = all_keys(&harness);
+    assert!(first.iter().all(|key| kept.contains(key)));
+    fake.clear_requests();
+    load_more(&harness);
+    whole(&harness);
+
+    assert_eq!(count(&harness, Call::BoardIssues), 3);
+    assert_eq!(all_keys(&harness).len(), 2_300);
+    assert_eq!(counts(&harness), ["767", "767", "766"]);
+    assert_eq!(empty_and_end(&harness), (false, None));
+}
+
+#[test]
+fn the_thousand_counts_the_rows_a_simple_board_draws_and_not_the_ones_it_leaves_out() {
     let fake = ops_world(1001);
     fake.with_world(|world| {
         for key in ops_keys(2..=11) {
@@ -366,11 +412,11 @@ fn the_cap_counts_the_rows_a_simple_board_leaves_undrawn() {
     let harness = open_board(&fake, "OPS");
 
     let mut shown = vec!["OPS-1".to_owned()];
-    shown.extend(ops_keys(12..=1000));
+    shown.extend(ops_keys(12..=1001));
     assert_eq!(column_keys(&harness, "To Do"), shown);
-    assert_eq!(counts(&harness), ["990"]);
-    assert_eq!(empty_and_capped(&harness), (false, true));
-    assert_eq!(count(&harness, Call::BoardIssues), 10);
+    assert_eq!(counts(&harness), ["991"]);
+    assert_eq!(empty_and_end(&harness), (false, None));
+    assert_eq!(count(&harness, Call::BoardIssues), 11);
     assert_eq!(
         line(&harness).as_deref(),
         Some("Jira board Team \u{b7} Kanban")
@@ -428,37 +474,6 @@ fn any_failed_board_read_is_one_failure_message_with_no_column() {
             unreadable(),
             "Jira could not be reached",
         ),
-        (
-            Call::BoardIssues,
-            status(400),
-            "Jira answered with 400 Bad Request",
-        ),
-        (
-            Call::BoardIssues,
-            status(403),
-            "Jira answered with 403 Forbidden",
-        ),
-        (
-            Call::BoardIssues,
-            status(404),
-            "Jira answered with 404 Not Found",
-        ),
-        (
-            Call::BoardIssues,
-            status(500),
-            "Jira answered with 500 Internal Server Error",
-        ),
-        (
-            Call::BoardIssues,
-            JiraError::Unreachable,
-            "Jira could not be reached",
-        ),
-        (Call::BoardIssues, unreadable(), "Jira could not be reached"),
-        (
-            Call::BoardIssues,
-            rate_limited(None),
-            "Jira answered with 429 Too Many Requests",
-        ),
     ];
     for (call, error, text) in cases {
         let fake = FakeJira::mockup_world();
@@ -483,7 +498,7 @@ fn any_failed_board_read_is_one_failure_message_with_no_column() {
 
 #[test]
 fn a_board_read_with_no_answer_for_thirty_seconds_fails_the_load() {
-    for call in BOARD_READS {
+    for call in [Call::Boards, Call::BoardConfiguration] {
         let fake = FakeJira::mockup_world();
         let harness = ready(&fake, "OPS");
         let held = fake.hold(call);
@@ -504,7 +519,79 @@ fn a_board_read_with_no_answer_for_thirty_seconds_fails_the_load() {
 }
 
 #[test]
-fn a_failed_second_page_discards_the_first_and_try_again_starts_at_the_board_list() {
+fn a_first_card_page_with_no_answer_for_thirty_seconds_fails_that_page_alone() {
+    let fake = ops_world(101);
+    let harness = ready(&fake, "OPS");
+    let held = fake.hold(Call::BoardIssues);
+    show(&harness, ViewKind::Board);
+    await_sent(&harness, Call::BoardIssues, 1);
+
+    first_page_gives_up(&harness);
+
+    assert_eq!(all_keys(&harness), Vec::<String>::new());
+    assert_eq!(counts(&harness), ["\u{2014}"; 3]);
+    assert_eq!(sync(&harness), Some(Indicator::RefreshFailed));
+    held.release();
+    harness.settle();
+    assert_eq!(end_of(&harness), Some(board_page_failed(0)));
+    assert_eq!(all_keys(&harness), Vec::<String>::new());
+    assert_eq!(count(&harness, Call::BoardIssues), 1);
+}
+
+#[test]
+fn a_failed_first_card_page_keeps_the_columns_and_try_again_asks_the_first_page_again() {
+    let status = |code| JiraError::status(code, Vec::new());
+    for error in [
+        status(400),
+        status(403),
+        status(404),
+        status(500),
+        JiraError::Unreachable,
+        JiraError::Decode("not json".to_owned()),
+        rate_limited(None),
+    ] {
+        let fake = ops_world(101);
+        let harness = ready(&fake, "OPS");
+        fake.fail_next(Call::BoardIssues, error.clone());
+
+        show(&harness, ViewKind::Board);
+        loaded(&harness);
+        harness.advance(Duration::from_secs(60));
+
+        let names: Vec<String> = columns(&harness)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["To Do", "In Progress", "Done"], "{error:?}");
+        assert_eq!(all_keys(&harness), Vec::<String>::new(), "{error:?}");
+        assert_eq!(counts(&harness), ["\u{2014}"; 3], "{error:?}");
+        assert_eq!(end_of(&harness), Some(board_page_failed(0)), "{error:?}");
+        assert_eq!(view(&harness).banner, None, "{error:?}");
+        assert_eq!(sync(&harness), Some(Indicator::RefreshFailed), "{error:?}");
+        assert_eq!(
+            line(&harness).as_deref(),
+            Some("Jira board OPS board \u{b7} Kanban")
+        );
+        assert_eq!(calls(&fake), BOARD_READS, "{error:?}");
+
+        load_more(&harness);
+        whole(&harness);
+
+        assert_eq!(all_keys(&harness), ops_keys(1..=101), "{error:?}");
+        assert_eq!(counts(&harness), ["101", "0", "0"], "{error:?}");
+        let tokens: Vec<_> = requests_to(&fake, Call::BoardIssues)
+            .into_iter()
+            .map(|request| request.token)
+            .collect();
+        assert_eq!(tokens.len(), 3, "{error:?}");
+        assert_eq!(tokens[..2], [None, None], "{error:?}");
+        assert_eq!(count(&harness, Call::Boards), 1, "{error:?}");
+        assert_eq!(count(&harness, Call::BoardConfiguration), 1, "{error:?}");
+    }
+}
+
+#[test]
+fn a_failed_second_page_keeps_the_first_and_try_again_asks_the_failed_page_again() {
     let fake = ops_world(101);
     let harness = ready(&fake, "OPS");
     let first = fake.hold(Call::BoardIssues);
@@ -513,31 +600,21 @@ fn a_failed_second_page_discards_the_first_and_try_again_starts_at_the_board_lis
     fake.fail_next(Call::BoardIssues, JiraError::status(400, Vec::new()));
 
     first.release();
-    loaded(&harness);
+    harness.settle_until(|_| end_of(&harness) == Some(board_page_failed(100)));
 
-    assert_eq!(failure(&harness), "Jira answered with 400 Bad Request");
+    assert_eq!(column_keys(&harness, "To Do"), ops_keys(1..=100));
+    assert_eq!(counts(&harness), ["100+", "0+", "0+"]);
     assert_eq!(count(&harness, Call::BoardIssues), 2);
     fake.clear_requests();
-    let list = fake.hold(Call::Boards);
-    retry(&harness);
-    assert_eq!(content(&harness), BoardContent::Loading);
-    assert_eq!(
-        line(&harness).as_deref(),
-        Some("Jira board OPS board \u{b7} Kanban")
-    );
-    list.release();
-    loaded(&harness);
+    load_more(&harness);
+    whole(&harness);
+
     assert_eq!(all_keys(&harness), ops_keys(1..=101));
+    assert_eq!(calls(&fake), [Call::BoardIssues]);
     assert_eq!(
-        calls(&fake),
-        [
-            Call::Boards,
-            Call::BoardConfiguration,
-            Call::BoardIssues,
-            Call::BoardIssues
-        ]
+        requests_to(&fake, Call::BoardIssues)[0].token.as_deref(),
+        Some("fake-page-2")
     );
-    assert_eq!(requests_to(&fake, Call::BoardIssues)[0].token, None);
 }
 
 fn rate_limit_the_second_page(times: usize) -> (FakeJira, CoreHarness) {
@@ -554,8 +631,9 @@ fn rate_limit_the_second_page(times: usize) -> (FakeJira, CoreHarness) {
     (fake, harness)
 }
 
-fn still_loading(harness: &CoreHarness) {
-    assert_eq!(content(harness), BoardContent::Loading);
+fn still_reading(harness: &CoreHarness) {
+    assert_eq!(column_keys(harness, "To Do"), ops_keys(1..=100));
+    assert_eq!(end_of(harness), Some(ListEnd::Loading));
     assert_eq!(sync(harness), Some(Indicator::Refreshing));
 }
 
@@ -575,9 +653,9 @@ fn a_rate_limited_page_is_asked_again_on_the_same_token_until_it_answers() {
     let (fake, harness) = rate_limit_the_second_page(3);
 
     for sent in 2..5 {
-        assert_waits(&harness, Call::BoardIssues, 1, sent, still_loading);
+        assert_waits(&harness, Call::BoardIssues, 1, sent, still_reading);
     }
-    loaded(&harness);
+    whole(&harness);
 
     assert_eq!(all_keys(&harness), ops_keys(1..=101));
     asked_on_one_token(&fake, 4);
@@ -586,20 +664,17 @@ fn a_rate_limited_page_is_asked_again_on_the_same_token_until_it_answers() {
 }
 
 #[test]
-fn a_page_rate_limited_four_times_fails_the_load_with_no_fifth_attempt() {
+fn a_page_rate_limited_four_times_fails_that_page_with_no_fifth_attempt() {
     let (fake, harness) = rate_limit_the_second_page(4);
 
-    for sent in 2..5 {
-        assert_waits(&harness, Call::BoardIssues, 1, sent, still_loading);
-    }
-    loaded(&harness);
-    harness.advance(Duration::from_secs(60));
+    rate_limited_page_fails(&harness, Call::BoardIssues, still_reading);
 
-    assert_eq!(
-        failure(&harness),
-        "Jira answered with 429 Too Many Requests"
-    );
+    assert_eq!(column_keys(&harness, "To Do"), ops_keys(1..=100));
+    assert_eq!(end_of(&harness), Some(board_page_failed(100)));
     asked_on_one_token(&fake, 4);
+    load_more(&harness);
+    whole(&harness);
+    assert_eq!(all_keys(&harness), ops_keys(1..=101));
 }
 
 #[test]
@@ -646,25 +721,29 @@ fn opening_refreshing_and_retrying_the_board_sends_only_board_reads() {
     harness.advance(Duration::from_secs(60));
 
     assert_eq!(view(&harness).banner, None);
-    let mut sent = BOARD_READS.to_vec();
-    sent.extend(BOARD_READS);
-    sent.extend([Call::Boards, Call::BoardConfiguration]);
-    sent.extend(BOARD_READS);
-    assert_eq!(calls(&fake), sent);
+    let sent = calls(&fake);
+    assert!(
+        sent.iter().all(|call| BOARD_READS.contains(call)),
+        "{sent:?}"
+    );
+    for call in BOARD_READS {
+        assert_eq!(count(&harness, call), 4, "{call:?}");
+    }
 }
 
 #[test]
 fn a_failed_refresh_keeps_the_board_under_its_message() {
     let fake = FakeJira::mockup_world();
     let harness = open_board(&fake, "OPS");
-    let kept = (content(&harness), line(&harness));
+    let kept = (columns(&harness), line(&harness));
     add_issue(&fake, "OPS", "Task", "New", "To Do");
+    let page = fake.hold(Call::BoardIssues);
     fake.fail_next(Call::BoardConfiguration, JiraError::status(500, Vec::new()));
 
     harness.send(Intent::Refresh);
     harness.settle_until(|_| view(&harness).banner.is_some());
 
-    assert_eq!((content(&harness), line(&harness)), kept);
+    assert_eq!((columns(&harness), line(&harness)), kept);
     assert_eq!(
         view(&harness).banner.as_deref(),
         Some("Jira answered with 500 Internal Server Error")
@@ -672,10 +751,11 @@ fn a_failed_refresh_keeps_the_board_under_its_message() {
     assert_eq!(sync(&harness), Some(Indicator::RefreshFailed));
     let held = fake.hold(Call::Boards);
     retry(&harness);
-    assert_eq!((content(&harness), line(&harness)), kept);
+    assert_eq!((columns(&harness), line(&harness)), kept);
     assert_eq!(view(&harness).banner, None);
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
     held.release();
+    page.release();
     harness.settle_until(|_| sync(&harness) == Some(Indicator::Updated));
     assert_eq!(column_keys(&harness, "To Do"), ["OPS-1", "OPS-2"]);
 }
@@ -685,7 +765,7 @@ fn switching_project_never_publishes_the_prior_board_and_its_late_answer_changes
     let fake = FakeJira::mockup_world();
     scenario::board_rank(&fake);
     let harness = open_board(&fake, "CASE1");
-    let kept = content(&harness);
+    let kept = columns(&harness);
     edit(&fake, "CASE1-2", |issue| {
         "Done".clone_into(&mut issue.status);
     });
@@ -720,10 +800,12 @@ fn switching_project_never_publishes_the_prior_board_and_its_late_answer_changes
         );
     }
     let held = fake.hold_on(Call::Boards, "CASE1");
+    let page = fake.hold_on(Call::BoardIssues, "2");
     select_project(&harness, "CASE1");
-    assert_eq!(content(&harness), kept);
+    assert_eq!(columns(&harness), kept);
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
     held.release();
+    page.release();
     harness.settle_until(|_| sync(&harness) == Some(Indicator::Updated));
     assert_eq!(column_keys(&harness, "Done"), ["CASE1-2"]);
 }
@@ -757,7 +839,7 @@ fn the_token_is_in_no_board_failure_line_snapshot_or_log() {
     let fake = FakeJira::mockup_world();
     let harness = ready(&fake, "OPS");
     let _ = harness.published();
-    for call in BOARD_READS {
+    for call in [Call::Boards, Call::BoardConfiguration] {
         for error in token_echoes() {
             fake.fail_next(call, error);
             show(&harness, ViewKind::Board);
@@ -768,6 +850,17 @@ fn the_token_is_in_no_board_failure_line_snapshot_or_log() {
             assert!(!line.contains(TEST_TOKEN), "{call:?} {line}");
             show(&harness, ViewKind::Issues);
         }
+    }
+    for error in token_echoes() {
+        fake.fail_next(Call::BoardIssues, error);
+        show(&harness, ViewKind::Board);
+        loaded(&harness);
+
+        harness.settle_until(|_| end_of(&harness) == Some(board_page_failed(0)));
+
+        let board = format!("{:?}", view(&harness));
+        assert!(!board.contains(TEST_TOKEN), "{board}");
+        show(&harness, ViewKind::Issues);
     }
     show(&harness, ViewKind::Board);
     loaded(&harness);
@@ -1079,14 +1172,14 @@ fn a_status_change_to_a_backlog_status_removes_the_card_and_empties_the_board() 
     let fake = FakeJira::mockup_world();
     edit(&fake, CARD, |issue| "To Do".clone_into(&mut issue.status));
     let harness = card_open(&fake);
-    assert_eq!(empty_and_capped(&harness), (false, false));
+    assert_eq!(empty_and_end(&harness), (false, None));
     fake.clear_requests();
 
     move_card(&harness, &fake, "Backlog");
     harness.settle_until(|_| all_keys(&harness).is_empty());
 
     assert_eq!(counts(&harness), ["0", "0", "0"]);
-    assert_eq!(empty_and_capped(&harness), (true, false));
+    assert_eq!(empty_and_end(&harness), (true, None));
     assert_eq!(pane_view(&harness).key, CARD);
     assert_eq!(count(&harness, Call::BoardIssues), 0);
 }

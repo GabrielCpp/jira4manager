@@ -297,7 +297,7 @@ pub(super) fn section_label(model: &AppModel) -> Option<String> {
 
 pub(super) fn section_end(model: &AppModel) -> Option<ListEndView> {
     match section(model) {
-        ChildrenView::Listed { end, .. } => end,
+        ChildrenView::Listed { end, .. } => end.map(|end| *end),
         _ => None,
     }
 }
@@ -449,7 +449,7 @@ fn a_failed_first_page_of_the_children_reads_unavailable_with_try_again_and_no_r
             label: copy::PROGRESS_UNAVAILABLE.to_owned(),
             progress: ProgressView::Failed,
             rows: Vec::new(),
-            end: Some(failed_first_page(ListId::Children)),
+            end: Some(Box::new(failed_first_page(ListId::Children))),
             added: None,
         }
     );

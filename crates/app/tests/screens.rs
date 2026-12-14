@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 225] = [
+const STATES: [&str; 227] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -184,6 +184,7 @@ const STATES: [&str; 225] = [
     "board-sprint-empty",
     "board-no-sprint",
     "board-failed",
+    "board-first-page-failed",
     "board-refresh-failed",
     "board-refreshing",
     "board-picker-closed",
@@ -191,6 +192,7 @@ const STATES: [&str; 225] = [
     "board-picker-narrow",
     "backlog-sections",
     "backlog-collapsed",
+    "backlog-ends",
     "backlog-skeleton",
     "backlog-failed",
     "backlog-refresh-failed",
@@ -1572,6 +1574,7 @@ fn move_a_card(rig: &support::Rig, state: &str) -> Option<Held> {
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
         "board-capped" => scenario::board_cap(fake),
+        "board-first-page-failed" => fake.refuse_next(Call::BoardIssues, 500),
         "board-filtered" | "board-no-match" | "board-bar-disabled" | "board-count-tip" => {
             let _ = scenario::filter_mix(fake);
         }
@@ -1771,10 +1774,15 @@ fn show_backlog(rig: &support::Rig, state: &str) -> Option<Held> {
         view: ViewKind::Board,
     });
     rig.quiet();
+    let heads = if kanban.is_some() {
+        Call::BoardBacklog
+    } else {
+        Call::Sprints
+    };
     if state == "backlog-failed" {
-        rig.jira.refuse_next(Call::BoardBacklog, 500);
+        rig.jira.refuse_next(heads, 500);
     }
-    let loading = (state == "backlog-skeleton").then(|| rig.hold(Call::BoardBacklog));
+    let loading = (state == "backlog-skeleton").then(|| rig.hold(heads));
     rig.handle.send(Intent::Board(BoardIntent::ShowTab {
         tab: BoardTab::Backlog,
     }));
@@ -2352,6 +2360,11 @@ fn world_for(fake: &FakeJira, state: &str) {
         }
         "backlog-selected-720" => {
             let _ = scenario::backlog_cap(fake, 1_000);
+        }
+        "backlog-ends" => {
+            let _ = scenario::backlog_mix(fake);
+            scenario::apply(fake, "large-section=CASE:Sprint 14:1100").unwrap();
+            scenario::apply(fake, "section-page-fail=CASE:Backlog:1").unwrap();
         }
         backlog if backlog.starts_with("backlog-") => {
             let _ = scenario::backlog_mix(fake);

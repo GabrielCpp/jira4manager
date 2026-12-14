@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod backlog;
+pub mod board;
 pub mod create;
 pub mod epics;
 pub mod large;
@@ -20,13 +21,13 @@ use j4m_core::snapshot::{
     ToolbarView, TypePickerView,
 };
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, await_sent, backlog_failure, backlog_loaded, backlog_view,
-    board_content, board_failure, board_line, board_loaded, board_ready, board_sync, card_keys,
-    project_open, show_backlog, show_board, show_tab,
+    CoreHarness, TEST_TOKEN, await_sent, backlog_loaded, backlog_view, board_content,
+    board_failure, board_line, board_loaded, board_ready, board_sync, card_keys, project_open,
+    show_backlog, show_board, show_tab,
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
-use jira_api::local_jira::{Call, FakeJira, Held, Recorded};
+use jira_api::local_jira::{Call, FakeJira, FakeSection, Held, Recorded};
 
 pub const MILLI: Duration = Duration::from_millis(1);
 
@@ -652,6 +653,14 @@ pub fn settle_refresh(harness: &CoreHarness) {
     harness.settle();
 }
 
+pub fn refresh_over_a_held_backlog_page(fake: &FakeJira, harness: &CoreHarness) {
+    let stale = fake.hold_section_page(FakeSection::Backlog(1), 1);
+    harness.send(Intent::Refresh);
+    harness.settle();
+    stale.release();
+    settle_refresh(harness);
+}
+
 pub fn refresh_done(harness: &CoreHarness) {
     harness.send(Intent::Refresh);
     settle_refresh(harness);
@@ -676,10 +685,10 @@ pub fn assert_backlog_failure_hides_the_token(harness: &CoreHarness, call: Call)
     show_backlog(harness);
     backlog_loaded(harness);
 
-    let banner = backlog_view(harness).banner;
-    let line = banner.unwrap_or_else(|| backlog_failure(harness));
+    let view = backlog_view(harness);
+    let shown = format!("{view:?}");
 
-    assert!(!line.contains(TEST_TOKEN), "{call:?} {line}");
+    assert!(!shown.contains(TEST_TOKEN), "{call:?} {shown}");
     harness.send(show_tab(BoardTab::Board));
     board_loaded(harness);
 }

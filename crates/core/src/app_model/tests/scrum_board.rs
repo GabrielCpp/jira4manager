@@ -2,8 +2,9 @@ use jira_api::JiraError;
 use serde_json::{Value, json};
 
 use super::board::{
-    board, columns, content, empty_columns, header_line, held_cards, line, line_text, load_of,
-    loaded, open_card, refresh, retry, show, show_board, sync,
+    NO_BOARD, answer_kind, board, columns, content, counts_loud, empty_columns, header_line,
+    held_cards, line, line_text, load_of, loaded, open_card, refresh, retry, show, show_board,
+    sync,
 };
 use super::property_edit::{
     KEY, SPRINT, answer_read, asked_save, choose, pane_generation, prop, read_of, text, values,
@@ -57,11 +58,15 @@ fn empty_view(id: u64) -> BoardContent {
     empty_columns(copy::sprint_empty(&format!("Sprint {id}")), false)
 }
 
-fn kept(result: BoardResult) -> AppModel {
+fn kept_kind(kind: Option<BoardResult>) -> AppModel {
     let mut model = scrum_model();
     let generation = show_board(&mut model);
-    loaded(&mut model, "A", generation, Ok(result));
+    answer_kind(&mut model, "A", generation, kind);
     model
+}
+
+fn kept(result: BoardResult) -> AppModel {
+    kept_kind(Some(result))
 }
 
 fn answered(model: &mut AppModel, result: Result<BoardResult, JiraError>) {
@@ -104,19 +109,20 @@ fn a_revisit_shows_the_kept_sprint_line_at_once() {
 fn a_refresh_replaces_each_scrum_result_with_the_answered_one() {
     let kinds = || {
         [
-            sprint_cards(14, &["A-1"]),
-            sprint_cards(15, &[]),
-            no_sprint(),
-            BoardResult::NoBoard,
+            Some(sprint_cards(14, &["A-1"])),
+            Some(sprint_cards(15, &[])),
+            Some(no_sprint()),
+            NO_BOARD,
         ]
     };
     for before in kinds() {
         for after in kinds() {
-            let fresh = kept(after.clone());
+            let fresh = kept_kind(after.clone());
             let wanted = (board(&fresh), header_line(&fresh));
-            let mut model = kept(before.clone());
+            let mut model = kept_kind(before.clone());
 
-            answered(&mut model, Ok(after.clone()));
+            let generation = load_of(&refresh(&mut model)).1;
+            answer_kind(&mut model, "A", generation, after.clone());
 
             assert_eq!((board(&model), header_line(&model)), wanted, "{before:?}");
             assert_eq!(sync(&model), Some(Indicator::Updated));
@@ -146,14 +152,15 @@ fn a_failed_refresh_keeps_each_scrum_result_and_line_under_the_message() {
     ] {
         let mut model = kept(result.clone());
         let before = (content(&model), header_line(&model));
+        let shown = |model: &AppModel| (counts_loud(content(model)), header_line(model));
 
         answered(&mut model, Err(server_error()));
 
-        assert_eq!((content(&model), header_line(&model)), before, "{result:?}");
+        assert_eq!(shown(&model), before, "{result:?}");
         assert!(board(&model).banner.is_some());
         assert_eq!(sync(&model), Some(Indicator::RefreshFailed));
         let generation = load_of(&retry(&mut model)).1;
-        assert_eq!((content(&model), header_line(&model)), before, "{result:?}");
+        assert_eq!(shown(&model), before, "{result:?}");
         assert_eq!(board(&model).banner, None);
         assert_eq!(sync(&model), Some(Indicator::Refreshing));
         loaded(&mut model, "A", generation, Ok(no_sprint()));

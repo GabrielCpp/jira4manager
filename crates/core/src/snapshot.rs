@@ -422,6 +422,7 @@ pub struct TabsView {
 pub struct BacklogTabView {
     pub label: String,
     pub count: Option<String>,
+    pub count_quiet: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -717,6 +718,9 @@ pub enum ListId {
     Issues(ListKind),
     Epics(ListKind),
     Children,
+    Board,
+    Section(SectionKey),
+    KanbanBacklog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -745,6 +749,7 @@ pub struct BoardPage<C> {
 pub struct BoardBarView {
     pub filters: FilterBarView,
     pub count: Option<String>,
+    pub count_quiet: bool,
 }
 
 pub type BoardView = BoardPage<BoardContent>;
@@ -794,8 +799,9 @@ pub enum BoardContent {
         columns: Vec<ColumnView>,
         empty: Option<String>,
         no_match: Option<String>,
-        capped: bool,
         movable: bool,
+        end: Option<ListEndView>,
+        added: Option<Added>,
     },
 }
 
@@ -805,6 +811,7 @@ pub struct ColumnView {
     pub count: String,
     pub cards: Vec<CardView>,
     pub drop_line: Option<String>,
+    pub count_quiet: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -834,7 +841,8 @@ pub struct KanbanBacklogView {
     pub rows: Vec<RowView>,
     pub empty: Option<String>,
     pub no_match: Option<String>,
-    pub capped: bool,
+    pub end: Option<ListEndView>,
+    pub added: Option<Added>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -854,7 +862,9 @@ pub struct SectionView {
     pub past_cap: Vec<String>,
     pub empty: Option<String>,
     pub no_match: Option<String>,
-    pub capped: bool,
+    pub count_quiet: bool,
+    pub end: Option<ListEndView>,
+    pub added: Option<Added>,
     pub label: String,
     pub marked_label: String,
 }
@@ -967,7 +977,7 @@ pub enum ChildrenView {
         label: String,
         progress: ProgressView,
         rows: Vec<ChildRowView>,
-        end: Option<ListEndView>,
+        end: Option<Box<ListEndView>>,
         added: Option<Added>,
     },
 }

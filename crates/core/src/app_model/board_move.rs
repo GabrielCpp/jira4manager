@@ -4,6 +4,7 @@ use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::BoardTab;
 use crate::state::backlog::BacklogLists;
+use crate::state::board::BoardState;
 use crate::state::card_move::{BoardMoveRun, CardMove, MoveEnd, Phase};
 use crate::state::message::Toast;
 
@@ -19,10 +20,10 @@ impl AppModel {
     pub(super) fn kanban_destination(&self) -> Option<(String, u64, BoardColumn)> {
         let load = self.scrum_backlog()?;
         let kept = self.kept_backlog(load)?;
-        let BacklogLists::Kanban(_) = &kept.result.lists else {
+        let BacklogLists::Kanban(_) = &kept.lists else {
             return None;
         };
-        let board = kept.result.line.id;
+        let board = kept.line.id;
         let configured = self
             .board_memories
             .get(&load.project)?
@@ -79,7 +80,6 @@ impl AppModel {
                 .board_memories
                 .get(&start.project)
                 .and_then(|memory| memory.backlogs.get(&start.board))
-                .map(|kept| &kept.result)
             else {
                 return Vec::new();
             };
@@ -141,13 +141,8 @@ impl AppModel {
         let Some(run) = self.board_runs.get_mut(&id) else {
             return Vec::new();
         };
-        let confirmed = end.is_confirmed();
         run.record(key, end);
-        let (project, board) = (run.project.clone(), run.board);
         let next = run.next_waiting();
-        if confirmed {
-            self.recount_backlog(&project, board);
-        }
         let mut cmds = next.map_or_else(Vec::new, |next| self.start_offer(&next));
         let resolved = self.board_runs.get(&id).is_some_and(BoardMoveRun::resolved);
         if !resolved {
@@ -158,8 +153,14 @@ impl AppModel {
         };
         let toast = self.run_toast(&run);
         cmds.extend(self.post(toast));
-        if run.confirmed() > 0 && self.board_tab_shows(&run.project, run.board) {
-            cmds.extend(self.refresh_board());
+        if run.confirmed() > 0
+            && self.board_tab_shows(&run.project, run.board)
+            && self
+                .board
+                .as_ref()
+                .is_some_and(|load| load.state != BoardState::FirstLoad)
+        {
+            cmds.extend(self.full_load());
         }
         cmds
     }

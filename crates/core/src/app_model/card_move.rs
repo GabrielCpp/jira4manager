@@ -33,17 +33,17 @@ impl AppModel {
     fn card_move_to(&self, key: &str, column: usize) -> Option<CardMove> {
         let load = self.board.as_ref()?;
         let held = self.drawn_cards()?;
-        if held.line.kind == BoardKind::Scrum || held.sprint.is_some() {
+        if held.head.line.kind == BoardKind::Scrum || held.head.sprint.is_some() {
             return None;
         }
-        let columns = held.columns_moving(&self.moves_on(held.line.id));
+        let columns = held.columns_moving(&self.moves_on(held.head.line.id));
         let from = columns
             .iter()
             .position(|(_, rows)| rows.iter().any(|row| row.key == key))?;
         let (to, _) = columns.get(column).filter(|_| from != column)?;
         Some(CardMove {
             project: load.project.clone(),
-            board: held.line.id,
+            board: held.head.line.id,
             to: (*to).clone(),
             phase: Phase::Reading,
             row: held.row(key)?.clone(),
@@ -162,13 +162,13 @@ impl AppModel {
         let listed = if moving.run.is_some() {
             memory
                 .and_then(|memory| memory.backlogs.get(&moving.board))
-                .and_then(|kept| kept.result.listed_any(key))
+                .and_then(|kept| kept.listed_any(key))
         } else {
             memory
                 .and_then(|memory| memory.kept.get(&moving.board))
                 .and_then(|result| match result {
                     BoardResult::Cards(cards) => cards.row(key),
-                    BoardResult::NoBoard | BoardResult::NoSprint(_) => None,
+                    BoardResult::NoSprint(_) => None,
                 })
         };
         listed.unwrap_or(&moving.row).fields.status.clone()

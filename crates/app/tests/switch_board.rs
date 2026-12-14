@@ -9,9 +9,9 @@ use jira_api::scenario::{
     squad_world,
 };
 use support::board::{
-    SERVER_ERROR, assert_browser_button_opens, assert_failed, assert_loading, assert_no_pane,
-    await_loaded, await_that, board_content, card, card_keys, cards_in, column_headers,
-    drawn_cards, frames_after, headers, refresh, signed_in_to_board,
+    assert_browser_button_opens, assert_failed, assert_loading, assert_no_pane, await_loaded,
+    await_that, board_content, card, card_keys, cards_in, column_headers, drawn_cards,
+    frames_after, headers, refresh, signed_in_to_board,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, none, some};
@@ -381,7 +381,20 @@ fn a_kept_board_shows_at_once_and_refreshes(cx: &mut TestAppContext) {
         };
         assert_eq!(ui.label("refresh-status"), status);
         assert_eq!(drawn_cards(&mut ui), kept);
-        assert_eq!(ui.has("board-error"), !succeeds);
+        none(ui.find("board-error"));
+        let end = ui.find("board-end");
+        assert_eq!(
+            end.as_ref().map(|node| node.role),
+            (!succeeds).then_some(Role::Alert)
+        );
+        assert_eq!(
+            end.map(|node| node.label),
+            (!succeeds).then(|| copy::page_failed_line(4))
+        );
+        assert_eq!(
+            ui.find("board-more").map(|node| node.label),
+            (!succeeds).then(|| copy::try_again_in(copy::ListPlace::Board, 4))
+        );
     }
 }
 
@@ -437,19 +450,28 @@ fn try_again_over_a_kept_board_keeps_it_drawn(cx: &mut TestAppContext) {
     choose(&mut ui, FLOW);
     fake.refuse_next(Call::BoardIssues, 500);
     refresh(&mut ui);
-    assert!(ui.label("board-error").ends_with(SERVER_ERROR));
+    none(ui.find("board-error"));
     let cards = drawn_cards(&mut ui);
+    assert_eq!(ui.label("board-end"), copy::page_failed_line(cards.len()));
+    assert_eq!(ui.node("board-end").role, Role::Alert);
+    assert_eq!(
+        ui.label("board-more"),
+        copy::try_again_in(copy::ListPlace::Board, cards.len())
+    );
     let held = fake.hold_on(Call::BoardIssues, "5");
 
-    let frames = frames_after(&mut ui, "board-retry");
+    let frames = frames_after(&mut ui, "board-more");
 
     for frame in &frames {
         assert_eq!(cards_in(frame), cards);
         assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
     }
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
+    assert_eq!(ui.label("board-more"), copy::LOADING);
     held.release();
     await_loaded(&mut ui);
+    none(ui.find("board-end"));
+    assert_eq!(drawn_cards(&mut ui), cards);
 }
 
 #[gpui::test]

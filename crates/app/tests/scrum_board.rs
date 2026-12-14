@@ -30,6 +30,26 @@ const SCRUM_READS: [Call; 4] = [
     Call::SprintIssues,
 ];
 
+fn assert_columns_wait_for_their_cards(ui: &mut Ui<'_>) {
+    assert_eq!(ui.node("board-columns").role, Role::Group);
+    let counts: Vec<String> = column_headers(ui)
+        .into_iter()
+        .map(|(_, count)| count)
+        .collect();
+    assert_eq!(counts, ["\u{2014}"; 4]);
+    none(drawn_cards(ui));
+    let busy = ui.node("board-more");
+    assert_eq!(
+        (busy.role, busy.label.as_str()),
+        (Role::Button, copy::LOADING)
+    );
+    assert!(busy.pending);
+    for absent in ["board-skeleton", "board-end", "board-failure", "board-cap"] {
+        none(ui.find(absent));
+    }
+    assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
+}
+
 fn mix_headers() -> Vec<(String, String)> {
     headers(&[
         ("To Do", "3"),
@@ -133,7 +153,9 @@ fn a_scrum_card_shows_its_fields_chip_and_first_label(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_scrum_line_waits_for_the_load_and_shows_at_once_on_a_revisit(cx: &mut TestAppContext) {
+fn the_scrum_line_shows_with_the_columns_before_any_card_and_at_once_on_a_revisit(
+    cx: &mut TestAppContext,
+) {
     let (fake, _) = mix_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.click("project-CASE");
@@ -143,8 +165,8 @@ fn the_scrum_line_waits_for_the_load_and_shows_at_once_on_a_revisit(cx: &mut Tes
         !ui.rig.requests_of(Call::SprintIssues).is_empty()
     });
 
-    assert_loading(&mut ui);
-    none(ui.find("board-line"));
+    assert_columns_wait_for_their_cards(&mut ui);
+    assert_eq!(ui.label("board-line"), LINE);
 
     held.release();
     await_loaded(&mut ui);
@@ -246,7 +268,9 @@ fn both_tabs_stand_in_every_scrum_state_and_board_alone_without_a_backlog_column
 }
 
 #[gpui::test]
-fn the_scrum_skeleton_lasts_until_the_last_sprint_page_answered(cx: &mut TestAppContext) {
+fn the_scrum_skeleton_lasts_until_the_columns_answer_and_the_cards_page_in(
+    cx: &mut TestAppContext,
+) {
     let fake = FakeJira::mockup_world();
     sprint_cap(&fake, 101);
     let mut ui = Ui::signed_in_with(cx, &fake);
@@ -263,19 +287,33 @@ fn the_scrum_skeleton_lasts_until_the_last_sprint_page_answered(cx: &mut TestApp
     await_that(&mut ui, "the first page request", |ui| {
         ui.rig.requests_of(Call::SprintIssues).len() == 1
     });
-    assert_loading(&mut ui);
+    assert_columns_wait_for_their_cards(&mut ui);
     let second = fake.hold(Call::SprintIssues);
     first.release();
     await_that(&mut ui, "the second page request", |ui| {
         ui.rig.requests_of(Call::SprintIssues).len() == 2
     });
-    assert_loading(&mut ui);
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[
+            ("To Do", "100+"),
+            ("In Progress", "0+"),
+            ("In Review", "0+"),
+            ("Done", "0+"),
+        ])
+    );
+    assert_role(&mut ui, "board-count-text", Role::Label, "100+ issues");
+    assert_eq!(ui.label("board-count"), "");
+    assert!(ui.node("board-more").pending);
+    none(ui.find("board-end"));
 
     second.release();
     await_loaded(&mut ui);
 
     none(ui.find("board-skeleton"));
+    none(ui.find("board-more"));
     assert_eq!(counted(&mut ui), 101);
+    assert_role(&mut ui, "board-count", Role::Status, "101 issues");
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
@@ -557,7 +595,7 @@ fn the_window_answers_while_the_sprint_issues_load(cx: &mut TestAppContext) {
     assert_eq!(ui.label("header-view"), strings::ISSUES);
 
     ui.click("project-CASE-board");
-    assert_loading(&mut ui);
+    assert_columns_wait_for_their_cards(&mut ui);
 
     ui.click("project-OPS");
     assert_eq!(ui.current_projects(), ["OPS"]);

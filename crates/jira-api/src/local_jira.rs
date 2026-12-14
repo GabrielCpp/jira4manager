@@ -28,7 +28,8 @@ pub use crate::world::{
     SprintDef, World,
 };
 pub use crate::world::{
-    CommentRec, FakeGroup, FilterFault, GroupSearch, ListFault, PickerRead, RILEY_ID, SAM_ID,
+    CommentRec, FakeGroup, FakeSection, FilterFault, GroupSearch, ListFault, PickerRead, RILEY_ID,
+    SAM_ID,
 };
 
 #[must_use]
@@ -172,6 +173,8 @@ struct Hold {
     target: Option<String>,
     detail: Option<String>,
     page: Option<(FakeGroup, String, u32)>,
+    token_page: Option<u32>,
+    detail_has: Option<&'static str>,
     gate: watch::Receiver<bool>,
 }
 
@@ -182,8 +185,13 @@ impl Hold {
         target: &str,
         detail: &str,
         searched: Option<&GroupSearch>,
+        token_page: Option<u32>,
     ) -> bool {
         Some(self.call) == call
+            && self
+                .token_page
+                .is_none_or(|wanted| token_page == Some(wanted))
+            && self.detail_has.is_none_or(|part| detail.contains(part))
             && matches_target(self.target.as_ref(), target)
             && matches_target(self.detail.as_ref(), detail)
             && self.page.as_ref().is_none_or(|(group, project, page)| {
@@ -534,6 +542,8 @@ impl FakeJira {
             target: None,
             detail: None,
             page: Some((group, project.to_owned(), page)),
+            token_page: None,
+            detail_has: None,
             gate: receiver,
         });
         Held { gate }
@@ -546,6 +556,43 @@ impl FakeJira {
             target,
             detail,
             page: None,
+            token_page: None,
+            detail_has: None,
+            gate: receiver,
+        });
+        Held { gate }
+    }
+
+    #[must_use]
+    pub fn hold_section_page(&self, section: FakeSection, page: u32) -> Held {
+        let (gate, receiver) = watch::channel(false);
+        let (call, target) = match section {
+            FakeSection::Sprint(id) => (Call::SprintIssues, Some(id.to_string())),
+            FakeSection::Backlog(id) => (Call::BoardBacklog, Some(id.to_string())),
+            FakeSection::Cards(id) => (Call::BoardIssues, Some(id.to_string())),
+        };
+        self.lock().holds.push(Hold {
+            call,
+            target,
+            detail: None,
+            page: None,
+            token_page: Some(page),
+            detail_has: None,
+            gate: receiver,
+        });
+        Held { gate }
+    }
+
+    #[must_use]
+    pub fn hold_fallback_page(&self, page: u32) -> Held {
+        let (gate, receiver) = watch::channel(false);
+        self.lock().holds.push(Hold {
+            call: Call::Search,
+            target: None,
+            detail: None,
+            page: None,
+            token_page: Some(page),
+            detail_has: Some("ORDER BY Rank ASC"),
             gate: receiver,
         });
         Held { gate }
@@ -651,6 +698,7 @@ impl FakeJira {
                 (None, None) => Admission::Go,
             };
             state.holds.retain(|h| !*h.gate.borrow());
+            let page = state.world.page_of(token);
             let searched = call
                 .filter(|c| {
                     matches!(
@@ -666,7 +714,7 @@ impl FakeJira {
             let gates: Vec<watch::Receiver<bool>> = state
                 .holds
                 .iter()
-                .filter(|h| h.meets(call, target, detail, searched.as_ref()))
+                .filter(|h| h.meets(call, target, detail, searched.as_ref(), page))
                 .map(|h| h.gate.clone())
                 .collect();
             let delay = state.delay_for(call, target, searched.as_ref());

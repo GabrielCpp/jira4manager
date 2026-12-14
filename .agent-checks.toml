@@ -54,6 +54,27 @@ reasons = [
   "the queue forwards each port method after the per-site gate, so it changes when the gate's rule changes",
 ]
 
+[[check-clones.coincidence]]
+files = ["crates/core/src/app_model/board_lists.rs", "crates/core/src/app_model/epic_list.rs"]
+reasons = [
+  "the board's list page handler takes the epoch, project, generation, token and answer of a board card or section page, so it changes when a board list reads another part of a page",
+  "the epics' list page handler takes the same parts of an epics or children page, so it changes when the epics view reads another part of a page",
+]
+
+[[check-clones.coincidence]]
+files = ["crates/core/tests/backlog_paging.rs", "crates/core/tests/kanban_backlog.rs"]
+reasons = [
+  "the backlog paging test's import block names the snapshot types and helpers a section press, retry and refresh test drives, so it changes when a paging case gains or drops a part",
+  "the kanban backlog test's import block names the kanban list view and the helpers a kanban load, fallback and filter test drives, so it changes when a kanban behaviour gains or drops a case",
+]
+
+[[check-clones.coincidence]]
+files = ["crates/core/tests/backlog_paging.rs", "crates/core/tests/scrum_backlog.rs"]
+reasons = [
+  "the backlog paging test's import block names the snapshot types and helpers a section press, retry and refresh test drives, so it changes when a paging case gains or drops a part",
+  "the scrum backlog test's import block names the section views and the sprint seeds a scrum load, fold and count test drives, so it changes when a scrum backlog behaviour gains or drops a case",
+]
+
 [design-guard]
 "crates/adf/src" = "jira4manager"
 "crates/app/src" = "jira4manager"

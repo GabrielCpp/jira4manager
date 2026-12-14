@@ -6,22 +6,22 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use j4m_core::snapshot::{BoardContent, BoardIntent, Indicator, Screen, ViewKind};
+use j4m_core::snapshot::{BoardContent, BoardIntent, Indicator, ListEnd, Screen, ViewKind};
 use j4m_core::test_support::{
-    CoreHarness, TEST_TOKEN, await_sent, board_content as content, board_failure as failure,
-    board_line as line, board_loaded as loaded, board_named, board_open, board_ready,
-    board_sync as sync, board_view as view, card_keys, choice_of, choose_board as choose,
-    drawn_columns, named_columns, picker_of, remembered_boards, retry_board, sent_calls,
-    sent_details, show_board,
+    CoreHarness, TEST_TOKEN, await_sent, board_content as content, board_end,
+    board_failure as failure, board_line as line, board_loaded as loaded, board_named, board_open,
+    board_ready, board_sync as sync, board_view as view, card_keys, choice_of,
+    choose_board as choose, drawn_columns, named_columns, picker_of, remembered_boards,
+    retry_board, sent_calls, sent_details, show_board,
 };
 use j4m_core::{Config, Intent};
-use jira_api::local_jira::{Call, FakeJira, Recorded};
+use jira_api::local_jira::{Call, FakeJira, FakeSection, Recorded};
 use jira_api::scenario::{
-    add_namesake_flow_board, board_list_fails, board_unreadable, listed_boards, set_boards,
+    add_namesake_flow_board, apply, board_list_fails, board_unreadable, listed_boards, set_boards,
     squad_world,
 };
 use session_support::{config_builder, saved_config};
-use support::{captured_log, count, message_text, rate_limited, select_project};
+use support::{captured_log, count, message_text, rate_limited, requests_to, select_project};
 
 const SCRUM: &str = "MULTI scrum";
 const FLOW: &str = "MULTI flow";
@@ -69,6 +69,24 @@ fn pick_and_load(harness: &CoreHarness, name: &str) {
     choose(harness, name);
     loaded(harness);
     harness.settle();
+}
+
+fn cards_end(harness: &CoreHarness) -> Option<ListEnd> {
+    board_end(harness).map(|view| view.end)
+}
+
+fn flow_pages(fake: &FakeJira) -> Vec<Option<String>> {
+    requests_to(fake, Call::BoardIssues)
+        .into_iter()
+        .filter(|request| request.target == "5")
+        .map(|request| request.token)
+        .collect()
+}
+
+fn large_flow() -> FakeJira {
+    let (fake, _) = squad_world();
+    apply(&fake, "large-section=MULTI:Board:250").unwrap();
+    fake
 }
 
 fn labels(harness: &CoreHarness) -> Vec<String> {
@@ -160,13 +178,13 @@ fn the_picker_names_the_scrum_board_before_the_sprint_and_adds_it_before_the_car
     await_sent(&harness, Call::Sprints, 1);
 
     assert_eq!(line(&harness).as_deref(), Some(SCRUM_LINE));
-    assert_eq!(content(&harness), BoardContent::Loading);
     assert_eq!(labels(&harness).len(), 3);
     sprints.release();
     await_sent(&harness, Call::SprintIssues, 1);
     let with_sprint = format!("{SCRUM_LINE} \u{b7} MULTI Sprint 1, ends Nov 30");
     assert_eq!(line(&harness), Some(with_sprint.clone()));
-    assert_eq!(content(&harness), BoardContent::Loading);
+    assert_eq!(cards_end(&harness), Some(ListEnd::Loading));
+    assert_eq!(card_keys(&harness), Vec::<String>::new());
     issues.release();
     loaded(&harness);
     assert_eq!(line(&harness), Some(with_sprint));
@@ -248,20 +266,21 @@ fn a_switch_reads_the_chosen_board_alone_and_writes_nothing_to_jira() {
 
     pick_and_load(&harness, SCRUM);
 
-    assert_eq!(
-        sent(&fake),
-        [
-            (Call::BoardConfiguration, "4".to_owned()),
-            (Call::Sprints, "4".to_owned()),
-            (Call::SprintIssues, "101".to_owned()),
-        ]
-    );
+    let sent_after = sent(&fake);
+    assert_eq!(sent_after.len(), 3);
+    for read in [
+        (Call::BoardConfiguration, "4".to_owned()),
+        (Call::Sprints, "4".to_owned()),
+        (Call::SprintIssues, "101".to_owned()),
+    ] {
+        assert!(sent_after.contains(&read), "{sent_after:?}");
+    }
     assert_eq!(card_keys(&harness), [mix.ready, mix.doing, mix.shipped]);
 }
 
 #[test]
-fn a_left_boards_late_success_never_reaches_the_screen_and_is_kept() {
-    let (fake, mix) = squad_world();
+fn a_left_boards_late_heads_change_nothing_and_start_no_card_read() {
+    let (fake, _) = squad_world();
     let harness = board_open(&fake, "MULTI");
     let held = fake.hold_on(Call::BoardConfiguration, "5");
     choose(&harness, FLOW);
@@ -269,14 +288,41 @@ fn a_left_boards_late_success_never_reaches_the_screen_and_is_kept() {
     let shown = harness.snapshot();
 
     held.release();
-    harness.settle_until(|_| count(&harness, Call::BoardIssues) > 1);
     harness.settle();
 
     assert_eq!(harness.snapshot(), shown);
+    assert_eq!(flow_pages(&fake), []);
     let _again = fake.hold_on(Call::BoardConfiguration, "5");
     choose(&harness, FLOW);
-    assert!(card_keys(&harness).contains(&mix.shipped));
+    assert_eq!(card_keys(&harness), Vec::<String>::new());
     assert_eq!(sync(&harness), Some(Indicator::Refreshing));
+}
+
+#[test]
+fn a_left_boards_late_page_changes_nothing_and_its_chain_stops_until_the_board_returns() {
+    let fake = large_flow();
+    let harness = board_open(&fake, "MULTI");
+    let second = fake.hold_section_page(FakeSection::Cards(5), 2);
+    pick_and_load(&harness, FLOW);
+    assert_eq!(card_keys(&harness).len(), 100);
+    pick_and_load(&harness, LITE);
+    let shown = harness.snapshot();
+
+    second.release();
+    harness.settle();
+
+    assert_eq!(harness.snapshot(), shown);
+    assert_eq!(flow_pages(&fake).len(), 2);
+    let first = fake.hold_section_page(FakeSection::Cards(5), 1);
+    choose(&harness, FLOW);
+    assert_eq!(card_keys(&harness).len(), 100);
+    assert_eq!(sync(&harness), Some(Indicator::Refreshing));
+    first.release();
+    harness.settle_until(|_| cards_end(&harness).is_none());
+    harness.settle();
+    assert_eq!(card_keys(&harness).len(), 250);
+    assert_eq!(flow_pages(&fake).len(), 5);
+    assert_eq!(flow_pages(&fake)[2], None);
 }
 
 #[test]
@@ -547,15 +593,20 @@ fn a_refresh_that_lost_the_shown_board_keeps_it_until_the_first_one_answers() {
 }
 
 #[test]
-fn a_revoked_token_on_a_left_boards_load_returns_to_sign_in() {
-    let (fake, _) = squad_world();
+fn a_revoked_token_ends_the_session_when_a_left_board_is_read_again_and_not_before() {
+    let fake = large_flow();
     let harness = board_open(&fake, "MULTI");
-    let held = fake.hold_on(Call::BoardConfiguration, "5");
-    choose(&harness, FLOW);
+    let second = fake.hold_section_page(FakeSection::Cards(5), 2);
+    pick_and_load(&harness, FLOW);
     pick_and_load(&harness, LITE);
     fake.revoke();
 
-    held.release();
+    second.release();
+    harness.settle();
+
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(flow_pages(&fake).len(), 2);
+    harness.send_without_settling(choice_of(&harness.snapshot(), FLOW));
 
     harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     harness.settle();

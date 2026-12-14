@@ -22,14 +22,28 @@ use support::{Ui, assert_named, none, some};
 mod support;
 
 const ALL_HEADS: [&str; 4] = [SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED];
-const BACKLOG_READS: [Call; 6] = [
-    Call::Boards,
-    Call::Sprints,
+const BACKLOG_HEADS: [Call; 2] = [Call::Boards, Call::Sprints];
+const BACKLOG_PAGES: [Call; 4] = [
     Call::SprintIssues,
     Call::SprintIssues,
     Call::SprintIssues,
     Call::BoardBacklog,
 ];
+
+fn assert_backlog_reads(sent: &[Call]) {
+    assert_eq!(sent[..BACKLOG_HEADS.len()], BACKLOG_HEADS);
+    let mut pages: Vec<String> = sent[BACKLOG_HEADS.len()..]
+        .iter()
+        .map(|call| format!("{call:?}"))
+        .collect();
+    let mut wanted: Vec<String> = BACKLOG_PAGES
+        .iter()
+        .map(|call| format!("{call:?}"))
+        .collect();
+    pages.sort();
+    wanted.sort();
+    assert_eq!(pages, wanted);
+}
 
 fn section(head: &str, keys: &[&String]) -> (String, Vec<String>) {
     let keys = keys.iter().map(|key| (*key).clone()).collect();
@@ -146,18 +160,19 @@ fn the_tab_count_follows_each_drawn_backlog(cx: &mut TestAppContext) {
     assert_eq!(tab_label(&mut ui), "Backlog, 0");
     let _ = cap_issues(&fake, 1_001, None);
     refresh(&mut ui);
-    assert_eq!(tab_label(&mut ui), "Backlog, 1,000+");
+    assert_eq!(tab_label(&mut ui), "Backlog, 1,001");
+    none(ui.find("backlog-section-more"));
     fake.refuse_next(Call::Sprints, 500);
     refresh(&mut ui);
-    assert_eq!(tab_label(&mut ui), "Backlog, 1,000+");
-    assert_eq!(ui.label("board-tab-backlog-count"), "1,000+");
+    assert_eq!(tab_label(&mut ui), "Backlog, 1,001");
+    assert_eq!(ui.label("board-tab-backlog-count"), "1,001");
 }
 
 #[gpui::test]
 fn a_first_load_and_its_failure_show_no_tab_count(cx: &mut TestAppContext) {
     let (fake, _) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
-    fake.refuse_next(Call::BoardBacklog, 500);
+    fake.refuse_next(Call::Sprints, 500);
     let held = fake.hold(Call::Sprints);
 
     ui.show_backlog();
@@ -169,6 +184,29 @@ fn a_first_load_and_its_failure_show_no_tab_count(cx: &mut TestAppContext) {
     assert_backlog_failed(&mut ui);
     assert_eq!(tab_label(&mut ui), "Backlog");
     none(ui.find("board-tab-backlog-count"));
+}
+
+#[gpui::test]
+fn a_failed_first_page_of_the_backlog_section_reads_a_dash_on_the_tab(cx: &mut TestAppContext) {
+    let (fake, mix) = mix_world();
+    let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    fake.refuse_next(Call::BoardBacklog, 500);
+    let held = fake.hold(Call::Sprints);
+
+    ui.show_backlog();
+
+    assert_eq!(tab_label(&mut ui), "Backlog");
+    none(ui.find("board-tab-backlog-count"));
+    held.release();
+    await_backlog(&mut ui);
+
+    assert_eq!(tab_label(&mut ui), "Backlog, \u{2014}");
+    assert_eq!(ui.label("board-tab-backlog-count"), "\u{2014}");
+    assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
+    let mut expected = mix_rows(&mix);
+    expected[3].1.clear();
+    assert_eq!(section_rows(&mut ui), expected);
+    none(ui.find("backlog-failure"));
 }
 
 #[gpui::test]
@@ -198,6 +236,7 @@ fn a_refresh_that_swaps_the_sprints_changes_the_count_and_the_line(cx: &mut Test
 fn the_tabs_and_the_board_line_stay_while_the_backlog_loads_and_fails(cx: &mut TestAppContext) {
     let (fake, _) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
+    fake.refuse_next(Call::Sprints, 500);
     let held = fake.hold(Call::Sprints);
 
     let stays = |frame: &[j4m_app::a11y::Node]| {
@@ -211,7 +250,6 @@ fn the_tabs_and_the_board_line_stay_while_the_backlog_loads_and_fails(cx: &mut T
     for frame in frames_after(&mut ui, "board-tab-backlog") {
         stays(&frame);
     }
-    fake.refuse_next(Call::SprintIssues, 500);
     held.release();
     await_backlog(&mut ui);
 
@@ -265,7 +303,7 @@ fn active_sprints_draw_before_future_ones(cx: &mut TestAppContext) {
     }
     assert_eq!(
         ui.label(&format!("{SPRINT_16}-empty")),
-        "No issues in Sprint 16 yet"
+        "No issues in the sprint yet"
     );
 }
 
@@ -374,7 +412,13 @@ fn assert_head_holds_its_parts(ui: &mut Ui<'_>, head: &str, dates: gpui::Pixels)
     }
     let categories = area.size.width >= gpui::px(560.);
     for part in ["count-todo", "count-progress", "count-done"] {
-        assert_eq!(ui.shown(&format!("{head}-{part}")), categories, "{part}");
+        let id = format!("{head}-{part}");
+        assert_eq!(ui.node(&id).role, Role::Label, "{part}");
+        assert_eq!(
+            ui.bounds(&id).size.width > gpui::px(1.),
+            categories,
+            "{part}"
+        );
     }
     let kept: &[&str] = if categories {
         &[
@@ -572,7 +616,7 @@ fn an_empty_sprint_and_an_empty_backlog_explain_themselves(cx: &mut TestAppConte
         &mut ui,
         &format!("{SPRINT_16}-empty"),
         Role::Status,
-        "No issues in Sprint 16 yet",
+        "No issues in the sprint yet",
     );
     assert_role(
         &mut ui,
@@ -588,24 +632,32 @@ fn an_empty_sprint_and_an_empty_backlog_explain_themselves(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_capped_section_says_it_shows_the_first_thousand(cx: &mut TestAppContext) {
+fn a_cut_off_section_ends_under_its_thousandth_row_with_load_more(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
     let keys = backlog_cap(&fake, 1_001);
 
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
 
-    let cap = format!("{SPRINT_15}-cap");
     assert_eq!(ui.label(&format!("{SPRINT_15}-count")), "1,000+ issues");
-    let through = ui.scrolled_through("backlog-sections", |ui| rows_and(ui, &cap));
-    let mut expected: Vec<String> = keys[..1000].iter().map(|key| row_of(key)).collect();
-    expected.push(cap.clone());
+    let through = ui.scrolled_through("backlog-sections", |ui| rows_and(ui, ""));
+    let expected: Vec<String> = keys[..1000].iter().map(|key| row_of(key)).collect();
     assert_eq!(through, expected);
+    let end = format!("{SPRINT_15}-end");
+    let more = format!("{SPRINT_15}-more");
+    assert_role(&mut ui, &end, Role::Label, "1,000 shown. Jira has more.");
     assert_role(
         &mut ui,
-        &cap,
-        Role::Status,
-        "This section shows the first 1,000 issues.",
+        &more,
+        Role::Button,
+        "Load more in Sprint 15: 1,000 shown, Jira has more",
     );
+    assert!(!ui.node(&more).pending);
+    assert!(ui.bounds(&end).top() >= ui.bounds(&row_of(&keys[999])).bottom());
+    for head in [SPRINT_14, SPRINT_16, UNPLANNED] {
+        none(ui.find(&format!("{head}-end")));
+        none(ui.find(&format!("{head}-more")));
+    }
+    none(ui.find(&format!("{SPRINT_15}-cap")));
 }
 
 #[gpui::test]
@@ -632,7 +684,7 @@ fn a_board_without_an_active_or_future_sprint_draws_the_sections_it_has(cx: &mut
 fn the_jira_note_shows_under_drawn_sections_only_and_opens_the_project(cx: &mut TestAppContext) {
     let (fake, _) = mix_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
-    fake.refuse_next(Call::BoardBacklog, 500);
+    fake.refuse_next(Call::Sprints, 500);
     let held = fake.hold(Call::Sprints);
     ui.show_backlog();
     assert_backlog_loading(&mut ui);
@@ -760,36 +812,56 @@ fn tabbing_to_a_row_below_the_fold_scrolls_it_into_view(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn the_skeleton_lasts_until_every_section_page_answered(cx: &mut TestAppContext) {
+fn the_skeleton_lasts_until_the_heads_answer_and_each_section_pages_on_its_own(
+    cx: &mut TestAppContext,
+) {
     let fake = FakeJira::mockup_world();
     let keys = backlog_cap(&fake, 150);
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
     let first = fake.hold_on(Call::SprintIssues, "15");
 
-    for frame in frames_after(&mut ui, "board-tab-backlog") {
-        assert!(frame.iter().any(|node| node.id == "backlog-skeleton"));
+    let frames = frames_after(&mut ui, "board-tab-backlog");
+    let skeleton = frames
+        .iter()
+        .take_while(|frame| frame.iter().any(|node| node.id == "backlog-skeleton"));
+    for frame in skeleton {
         assert!(
             frame
                 .iter()
                 .any(|node| node.id == "refresh-status" && node.label == copy::SYNC_REFRESHING)
         );
-        none(heads_in(&frame));
+        none(heads_in(frame));
     }
+    let last = frames.last().unwrap();
+    assert!(last.iter().all(|node| node.id != "backlog-skeleton"));
+    assert_eq!(heads_in(last), ALL_HEADS);
     await_that(&mut ui, "the first page request", |ui| {
         requests_for(ui, "15") == 1
     });
-    assert_backlog_loading(&mut ui);
+    none(ui.find("backlog-skeleton"));
+    assert_eq!(section_heads(&mut ui), ALL_HEADS);
+    let busy = ui.node(&format!("{SPRINT_15}-more"));
+    assert_eq!(
+        (busy.role, busy.label.as_str()),
+        (Role::Button, copy::LOADING)
+    );
+    assert!(busy.pending);
+    none(ui.find(&format!("{SPRINT_15}-end")));
+    assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
+    assert_eq!(ui.row_in(SPRINT_15), Vec::<String>::new());
     let second = fake.hold_on(Call::SprintIssues, "15");
     first.release();
     await_that(&mut ui, "the second page request", |ui| {
         requests_for(ui, "15") == 2
     });
-    assert_backlog_loading(&mut ui);
+    assert!(ui.node(&format!("{SPRINT_15}-more")).pending);
+    none(ui.find(&format!("{SPRINT_15}-end")));
 
     second.release();
     await_backlog(&mut ui);
 
     none(ui.find("backlog-skeleton"));
+    none(ui.find(&format!("{SPRINT_15}-more")));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
     let through = ui.scrolled_through("backlog-sections", |ui| rows_and(ui, ""));
     let expected: Vec<String> = keys.iter().map(|key| row_of(key)).collect();
@@ -822,7 +894,7 @@ fn try_again_with_nothing_kept_loads_the_backlog_anew(cx: &mut TestAppContext) {
     list.release();
     await_backlog(&mut ui);
 
-    assert_eq!(calls_sent(&ui), BACKLOG_READS);
+    assert_backlog_reads(&calls_sent(&ui));
     assert_eq!(section_rows(&mut ui), mix_rows(&mix));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
@@ -836,11 +908,19 @@ fn a_revisit_shows_the_kept_sections_then_replaces_them(cx: &mut TestAppContext)
     swap_sprints(&fake, &mix);
     let held = hold_section_reads(&fake);
 
-    for frame in frames_after(&mut ui, "board-tab-backlog") {
-        assert_eq!(backlog_rows_in(&frame), mix_rows(&mix));
+    let frames = frames_after(&mut ui, "board-tab-backlog");
+    let kept = mix_rows(&mix);
+    let listed = kept[1..].to_vec();
+    for frame in &frames {
+        let rows = backlog_rows_in(frame);
+        assert!(rows == kept || rows == listed, "{rows:?}");
         none(frame.iter().filter(|node| node.id == "backlog-skeleton"));
     }
+    assert_eq!(backlog_rows_in(frames.last().unwrap()), listed);
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
+    for head in [SPRINT_15, SPRINT_16] {
+        none(ui.find(&format!("{head}-more")));
+    }
 
     held.into_iter().for_each(Held::release);
     await_backlog(&mut ui);
@@ -851,41 +931,70 @@ fn a_revisit_shows_the_kept_sections_then_replaces_them(cx: &mut TestAppContext)
     unplanned.push(mix.keys[6].clone());
     assert_eq!(ui.row_in(UNPLANNED), unplanned);
     assert_eq!(ui.label("refresh-status"), "Updated just now");
+    for head in ALL_HEADS {
+        none(ui.find(&format!("{head}-more")));
+    }
 }
 
 #[gpui::test]
-fn a_failed_refresh_keeps_the_sections_under_the_message(cx: &mut TestAppContext) {
+fn a_failed_refresh_keeps_the_sections_under_the_failed_end(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     fake.refuse_next(Call::BoardBacklog, 500);
 
     refresh(&mut ui);
 
-    assert_eq!(ui.node("backlog-error").role, Role::Alert);
-    assert_backlog_failed(&mut ui);
+    let failed = |ui: &mut Ui<'_>| {
+        assert_role(
+            ui,
+            "backlog-section-end",
+            Role::Alert,
+            "1 shown. A page did not load.",
+        );
+        assert_role(
+            ui,
+            "backlog-section-more",
+            Role::Button,
+            "Try again in the Backlog: 1 shown, a page did not load",
+        );
+        assert_eq!(ui.label("refresh-status"), copy::REFRESH_FAILED);
+        assert_eq!(ui.label("board-tab-backlog-count"), "1");
+        none(ui.find("backlog-error"));
+    };
+    failed(&mut ui);
     assert_eq!(section_rows(&mut ui), mix_rows(&mix));
-    assert!(ui.bounds("backlog-error").bottom() <= ui.bounds(SPRINT_14).top());
+    for head in [SPRINT_14, SPRINT_15, SPRINT_16] {
+        none(ui.find(&format!("{head}-more")));
+    }
+    assert_named(&mut ui);
 
     fake.refuse_next(Call::BoardBacklog, 500);
-    ui.click("backlog-retry");
+    ui.click("backlog-section-more");
     await_backlog(&mut ui);
-    assert_backlog_failed(&mut ui);
+    failed(&mut ui);
     assert_eq!(section_rows(&mut ui), mix_rows(&mix));
 
     empty_backlog(&fake, &mix);
     let held = fake.hold(Call::BoardBacklog);
-    ui.tab_to("backlog-retry");
+    ui.tab_to("backlog-section-more");
     ui.activate("enter");
 
     none(ui.find("backlog-error"));
     none(ui.find("backlog-skeleton"));
     assert_eq!(section_rows(&mut ui), mix_rows(&mix));
+    let busy = ui.node("backlog-section-more");
+    assert_eq!(
+        (busy.role, busy.label.as_str()),
+        (Role::Button, copy::LOADING)
+    );
+    assert!(busy.pending);
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
 
     held.release();
     await_backlog(&mut ui);
 
     none(ui.row_in(UNPLANNED));
+    none(ui.find("backlog-section-more"));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 

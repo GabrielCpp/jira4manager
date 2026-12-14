@@ -1,15 +1,19 @@
-use jira_api::{BoardColumn, JiraError};
+use jira_api::{BoardColumn, BoardIssueQuery, CardList, IssueRow, JiraError};
 
 use super::{failure_line, main, model, row, select, send, server_error, sign_in};
+use crate::app_model::board_lists::BOARD_RUN;
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
 use crate::snapshot::{
-    BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, Screen, ViewKind,
+    BoardContent, BoardIntent, BoardView, ColumnView, Indicator, Intent, ListId, Screen, ViewKind,
 };
 use crate::state::board::{
-    BoardCards, BoardKind, BoardLine, BoardResult, ProjectReads, ShownSprint, chosen,
+    BoardAnswer, BoardCards, BoardHead, BoardKind, BoardLine, BoardResult, ShownSprint, chosen,
+    landing,
 };
-use crate::state::issue_list::IssueList;
+use crate::state::board_query::BoardQuery;
+use crate::state::kept_list::KeptList;
+use crate::state::paged_list::Phase;
 use crate::test_support::{board_columns, board_line_of, board_of, named_columns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,22 +49,44 @@ pub(super) fn cards(id: u64, keys: &[&str]) -> BoardResult {
     held_cards(line(id, BoardKind::Kanban), keys, None)
 }
 
+pub(super) const NO_BOARD: Option<BoardResult> = None;
+
+pub(super) fn landed_list(
+    query: BoardQuery,
+    rows: Vec<IssueRow>,
+    more: bool,
+) -> KeptList<BoardQuery> {
+    let (mut kept, _) = KeptList::started_with(query, 1, BOARD_RUN);
+    let next = more.then(|| "more".to_owned());
+    let _ = kept.page(1, None, Ok((rows, next)));
+    kept
+}
+
 pub(super) fn held_cards(
     line: BoardLine,
     keys: &[&str],
     sprint: Option<ShownSprint>,
 ) -> BoardResult {
-    let mut list = IssueList::default();
     let rows = keys.iter().map(|key| row(key, "To Do")).collect();
-    let _ = list.append_rows(rows, None::<()>, 0);
     let column = |name: &str| BoardColumn::new(name, &[name]);
+    let query = BoardQuery::Cards {
+        query: BoardIssueQuery {
+            list: CardList::Board {
+                board_id: line.id,
+                sub_query: None,
+            },
+            status_ids: vec!["To Do".to_owned(), "Done".to_owned()],
+        },
+        kind: line.kind,
+    };
     BoardResult::Cards(Box::new(BoardCards {
-        line,
-        columns: vec![column("To Do"), column("Done")],
-        list,
-        capped: false,
-        sprint,
-        reads: ProjectReads::default(),
+        head: BoardHead {
+            line,
+            columns: vec![column("To Do"), column("Done")],
+            sprint,
+        },
+        next: None,
+        kept: landed_list(query, rows, false),
     }))
 }
 
@@ -71,12 +97,14 @@ pub(super) fn empty_columns(line: String, movable: bool) -> BoardContent {
             .map(|name| ColumnView {
                 name: name.to_owned(),
                 count: "0".to_owned(),
+                count_quiet: false,
                 cards: Vec::new(),
                 drop_line: None,
             })
             .collect(),
         empty: Some(line),
-        capped: false,
+        end: None,
+        added: None,
         no_match: None,
         movable,
     }
@@ -89,7 +117,12 @@ pub(super) fn drawn(keys: &[&str]) -> Vec<(String, Vec<String>)> {
 pub(super) fn load_of(cmds: &[Cmd]) -> (String, u64) {
     match cmds
         .iter()
-        .filter(|cmd| !matches!(cmd, Cmd::StopIssues { .. }))
+        .filter(|cmd| {
+            !matches!(
+                cmd,
+                Cmd::StopIssues { .. } | Cmd::StopList { .. } | Cmd::ListPage { .. }
+            )
+        })
         .collect::<Vec<_>>()
         .as_slice()
     {
@@ -167,6 +200,73 @@ pub(super) fn sprint_read(
     assert!(cmds.is_empty());
 }
 
+pub(super) fn pending_page(
+    model: &AppModel,
+    project: &str,
+    board: u64,
+    list: ListId,
+) -> Option<(u64, Option<String>)> {
+    let kept = model.board_memories.get(project)?.list(board, list)?;
+    let chain = kept.restart.as_ref().unwrap_or(&kept.shown);
+    match &chain.phase {
+        Phase::Running { token, .. } => Some((chain.generation, token.clone())),
+        _ => None,
+    }
+}
+
+pub(super) fn more_of(kept: &KeptList<BoardQuery>) -> Option<String> {
+    matches!(kept.shown.phase, Phase::CutOff { .. }).then(|| "more".to_owned())
+}
+
+pub(super) fn deliver_page(
+    model: &mut AppModel,
+    at: (&str, u64, ListId),
+    asked: u64,
+    rows: Vec<IssueRow>,
+) -> Vec<Cmd> {
+    deliver_more(model, at, asked, (rows, None))
+}
+
+pub(super) fn deliver_more(
+    model: &mut AppModel,
+    (project, board, list): (&str, u64, ListId),
+    asked: u64,
+    page: (Vec<IssueRow>, Option<String>),
+) -> Vec<Cmd> {
+    let Some((generation, token)) = pending_page(model, project, board, list) else {
+        return Vec::new();
+    };
+    model.update(Msg::ListPage {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        list,
+        generation,
+        asked,
+        token,
+        result: Ok(page),
+    })
+}
+
+fn board_answer_lands(
+    model: &AppModel,
+    project: &str,
+    board: Option<u64>,
+    generation: u64,
+) -> bool {
+    let Some(load) = model.board.as_ref().filter(|load| load.project == project) else {
+        return false;
+    };
+    let mut loads = load.loads.clone();
+    landing(
+        load.full,
+        &mut loads,
+        load.shown.as_ref(),
+        board,
+        generation,
+    )
+    .is_some_and(|landed| landed.current)
+}
+
 pub(super) fn answer_of(
     model: &mut AppModel,
     project: &str,
@@ -174,13 +274,93 @@ pub(super) fn answer_of(
     board: Option<u64>,
     result: Result<BoardResult, JiraError>,
 ) -> Vec<Cmd> {
-    model.update(Msg::BoardLoaded {
+    let lands = board_answer_lands(model, project, board, generation);
+    let failed = result.is_err();
+    let (answer, page) = match result {
+        Ok(BoardResult::NoSprint(line)) => (Ok(BoardAnswer::NoSprint(line)), (Vec::new(), None)),
+        Ok(BoardResult::Cards(cards)) => {
+            let query = cards.kept.shown.query.clone();
+            let rows = cards.kept.shown.rows.rows().to_vec();
+            let page = (rows, more_of(&cards.kept));
+            (Ok(BoardAnswer::Cards(cards.head, Some(query))), page)
+        }
+        Err(error) => (Err(error), (Vec::new(), None)),
+    };
+    let cards_of = match &answer {
+        Ok(BoardAnswer::Cards(head, _)) => Some(head.line.id),
+        _ => None,
+    };
+    let mut cmds = model.update(Msg::BoardLoaded {
         epoch: model.epoch,
         project: project.to_owned(),
         generation,
         board,
-        result,
+        result: answer,
+    });
+    if let (true, Some(id)) = (lands, cards_of) {
+        cmds.retain(|cmd| !matches!(cmd, Cmd::ListPage { .. }));
+        let at = (project, id, ListId::Board);
+        cmds.extend(deliver_more(model, at, generation, page));
+    }
+    if lands && failed {
+        reread_pages(model, project, generation);
+    }
+    cmds
+}
+
+fn reread_pages(model: &mut AppModel, project: &str, asked: u64) {
+    let held: Vec<(u64, Vec<IssueRow>)> = model
+        .board_memories
+        .get(project)
+        .map(|memory| {
+            memory
+                .kept
+                .iter()
+                .filter_map(|(board, result)| match result {
+                    BoardResult::Cards(cards) => {
+                        Some((*board, cards.kept.shown.rows.rows().to_vec()))
+                    }
+                    BoardResult::NoSprint(_) => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (board, rows) in held {
+        deliver_page(model, (project, board, ListId::Board), asked, rows);
+    }
+}
+
+pub(super) fn counts_loud(mut content: BoardContent) -> BoardContent {
+    if let BoardContent::Columns { columns, .. } = &mut content {
+        for column in columns {
+            column.count_quiet = false;
+        }
+    }
+    content
+}
+
+pub(super) fn no_board_of(model: &mut AppModel, project: &str, generation: u64) -> Vec<Cmd> {
+    model.update(Msg::BoardLoaded {
+        epoch: model.epoch,
+        project: project.to_owned(),
+        generation,
+        board: None,
+        result: Ok(BoardAnswer::NoBoard),
     })
+}
+
+pub(super) fn answer_kind(
+    model: &mut AppModel,
+    project: &str,
+    generation: u64,
+    kind: Option<BoardResult>,
+) {
+    match kind {
+        Some(result) => loaded(model, project, generation, Ok(result)),
+        None => {
+            no_board_of(model, project, generation);
+        }
+    }
 }
 
 pub(super) fn loaded(
@@ -191,7 +371,7 @@ pub(super) fn loaded(
 ) {
     let held = model.board.as_ref();
     let board = match &result {
-        Ok(answer) => answer.line().map(|line| line.id),
+        Ok(answer) => Some(answer.line().id),
         Err(_) => held.and_then(|load| {
             let asked: Vec<u64> = load
                 .loads
@@ -204,12 +384,11 @@ pub(super) fn loaded(
         }),
     };
     if let Ok(answer) = &result
-        && let Some(line) = answer.line()
         && held.is_some_and(|load| {
-            load.full == Some(generation) && load.loads.get(&line.id) != Some(&generation)
+            load.full == Some(generation) && load.loads.get(&answer.line().id) != Some(&generation)
         })
     {
-        listed(model, project, generation, line.clone());
+        listed(model, project, generation, answer.line().clone());
     }
     answer_of(model, project, generation, board, result);
 }
@@ -489,17 +668,17 @@ fn try_again_after_a_failed_refresh_keeps_the_result_drawn_and_drops_the_message
 fn a_first_load_draws_each_kind_of_result_whole_and_reads_updated() {
     let empty = empty_columns(copy::BOARD_EMPTY.to_owned(), true);
     for (result, drawn_as, drawn_line) in [
-        (cards(1, &[]), empty, Some(line_text(1, "Kanban"))),
-        (BoardResult::NoBoard, BoardContent::NoBoard, None),
+        (Some(cards(1, &[])), empty, Some(line_text(1, "Kanban"))),
+        (NO_BOARD, BoardContent::NoBoard, None),
         (
-            BoardResult::NoSprint(line(2, BoardKind::Scrum)),
+            Some(BoardResult::NoSprint(line(2, BoardKind::Scrum))),
             BoardContent::NoSprint,
             Some(line_text(2, "Scrum")),
         ),
     ] {
         let (mut model, generation) = model_in(In::Loading);
 
-        loaded(&mut model, "A", generation, Ok(result));
+        answer_kind(&mut model, "A", generation, result);
 
         assert_eq!(content(&model), drawn_as);
         assert_eq!(board(&model).banner, None);
@@ -530,28 +709,30 @@ fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
         let mut page = board(model);
         if let Some(bar) = &mut page.bar {
             bar.filters.text_revision = 0;
+            bar.count_quiet = false;
         }
+        page.content = counts_loud(page.content);
         (page, header_line(model))
     };
     let kinds = || {
         [
-            cards(1, &["A-1"]),
-            cards(3, &["A-3"]),
-            BoardResult::NoSprint(line(2, BoardKind::Scrum)),
-            BoardResult::NoBoard,
+            Some(cards(1, &["A-1"])),
+            Some(cards(3, &["A-3"])),
+            Some(BoardResult::NoSprint(line(2, BoardKind::Scrum))),
+            NO_BOARD,
         ]
     };
     for before in kinds() {
         for after in kinds() {
             let mut fresh = model();
             let generation = show_board(&mut fresh);
-            loaded(&mut fresh, "A", generation, Ok(after.clone()));
+            answer_kind(&mut fresh, "A", generation, after.clone());
             let wanted = shown(&fresh);
             let (mut model, first) = model_in(In::Loading);
-            loaded(&mut model, "A", first, Ok(before.clone()));
+            answer_kind(&mut model, "A", first, before.clone());
             let generation = load_of(&refresh(&mut model)).1;
 
-            loaded(&mut model, "A", generation, Ok(after.clone()));
+            answer_kind(&mut model, "A", generation, after.clone());
 
             assert_eq!(shown(&model), wanted, "{before:?}");
             assert_eq!(sync(&model), Some(Indicator::Updated));
@@ -565,22 +746,23 @@ fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
 #[test]
 fn a_failed_refresh_keeps_each_kind_of_result_and_its_board_line() {
     for kept in [
-        cards(1, &["A-1"]),
-        cards(1, &[]),
-        BoardResult::NoSprint(line(2, BoardKind::Scrum)),
-        BoardResult::NoBoard,
+        Some(cards(1, &["A-1"])),
+        Some(cards(1, &[])),
+        Some(BoardResult::NoSprint(line(2, BoardKind::Scrum))),
+        NO_BOARD,
     ] {
         let mut model = model();
         let generation = show_board(&mut model);
-        loaded(&mut model, "A", generation, Ok(kept.clone()));
+        answer_kind(&mut model, "A", generation, kept.clone());
         let before = (content(&model), header_line(&model));
         let generation = load_of(&refresh(&mut model)).1;
 
+        let shown = |model: &AppModel| (counts_loud(content(model)), header_line(model));
         listed(&mut model, "A", generation, line(7, BoardKind::Kanban));
-        assert_eq!((content(&model), header_line(&model)), before, "{kept:?}");
+        assert_eq!(shown(&model), before, "{kept:?}");
         answer_of(&mut model, "A", generation, Some(7), Err(server_error()));
 
-        assert_eq!((content(&model), header_line(&model)), before, "{kept:?}");
+        assert_eq!(shown(&model), before, "{kept:?}");
         assert_eq!(board(&model).banner, Some(failure_line(503)));
         assert_eq!(sync(&model), Some(Indicator::RefreshFailed));
     }
@@ -631,19 +813,19 @@ fn a_revisit_shows_what_was_kept_in_the_same_step_and_refreshes_it() {
 #[test]
 fn a_revisit_of_a_result_with_no_card_shows_it_with_no_skeleton() {
     for kept in [
-        BoardResult::NoSprint(line(2, BoardKind::Scrum)),
-        BoardResult::NoBoard,
-        cards(1, &[]),
+        Some(BoardResult::NoSprint(line(2, BoardKind::Scrum))),
+        NO_BOARD,
+        Some(cards(1, &[])),
     ] {
         let (mut model, generation) = model_in(In::Loading);
-        loaded(&mut model, "A", generation, Ok(kept));
+        answer_kind(&mut model, "A", generation, kept);
         let before = (content(&model), header_line(&model));
         show(&mut model, ViewKind::Issues);
 
         show(&mut model, ViewKind::Board);
 
         assert_ne!(before.0, BoardContent::Loading);
-        assert_eq!((content(&model), header_line(&model)), before);
+        assert_eq!((counts_loud(content(&model)), header_line(&model)), before);
         assert_eq!(sync(&model), Some(Indicator::Refreshing));
     }
 }
@@ -756,8 +938,12 @@ fn an_answer_of_another_session_changes_nothing() {
         board: 1,
         sprint: None,
     });
+    let head = match cards(1, &["A-1"]) {
+        BoardResult::Cards(held) => held.head,
+        BoardResult::NoSprint(_) => unreachable!("cards holds cards"),
+    };
     for result in [
-        Ok(cards(1, &["A-1"])),
+        Ok(BoardAnswer::Cards(head, None)),
         Err(JiraError::status(401, Vec::new())),
     ] {
         model.update(Msg::BoardLoaded {
@@ -873,4 +1059,56 @@ fn a_load_that_replaces_the_result_leaves_the_open_pane_and_reads_nothing() {
 
     assert_eq!(columns(&model), drawn(&["A-2"]));
     assert_eq!(main(&model).pane, pane);
+}
+
+fn cut_off_cards(rows: usize) -> BoardResult {
+    let BoardResult::Cards(mut held) = cards(1, &[]) else {
+        unreachable!("cards holds cards")
+    };
+    let rows = crate::test_rows::to_do_rows(0, rows);
+    held.kept = landed_list(held.kept.shown.query.clone(), rows, true);
+    BoardResult::Cards(held)
+}
+
+fn to_do_count(model: &AppModel) -> String {
+    match content(model) {
+        BoardContent::Columns { columns, .. } => columns[0].count.clone(),
+        other => panic!("expected columns, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_list_cut_off_at_the_run_limit_counts_open_and_a_list_that_ended_counts_whole() {
+    let (mut model, generation) = model_in(In::Loading);
+    loaded(&mut model, "A", generation, Ok(cut_off_cards(1000)));
+    assert_eq!(to_do_count(&model), "1,000+");
+    assert_eq!(
+        board(&model).bar.unwrap().count.as_deref(),
+        Some("1,000+ issues")
+    );
+
+    let (mut model, generation) = model_in(In::Loading);
+    loaded(&mut model, "A", generation, Ok(cards(1, &["A-1", "A-2"])));
+    assert_eq!(to_do_count(&model), "2");
+    assert_eq!(
+        board(&model).bar.unwrap().count.as_deref(),
+        Some("2 issues")
+    );
+}
+
+#[test]
+fn a_refresh_draws_the_counts_quiet_until_its_list_lands() {
+    let (mut model, _) = model_in(In::Kept);
+    let quiet = |model: &AppModel| match content(model) {
+        BoardContent::Columns { columns, .. } => columns.iter().all(|column| column.count_quiet),
+        other => panic!("expected columns, got {other:?}"),
+    };
+    assert!(!quiet(&model));
+
+    let generation = load_of(&refresh(&mut model)).1;
+    assert!(quiet(&model));
+
+    loaded(&mut model, "A", generation, Ok(cards(1, &["A-1", "A-2"])));
+    assert!(!quiet(&model));
+    assert_eq!(columns(&model), drawn(&["A-1", "A-2"]));
 }

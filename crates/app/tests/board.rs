@@ -434,13 +434,13 @@ fn redraw_times(ui: &mut Ui<'_>) -> Vec<Duration> {
 }
 
 #[gpui::test]
-fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut TestAppContext) {
+fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cut_off_end(cx: &mut TestAppContext) {
     let _budget = budget_guard();
     let fake = rank_world();
     scenario::board_cap(&fake);
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     assert_eq!(drawn_cards(&mut ui).len(), 3);
-    none(ui.find("board-cap"));
+    none(ui.find("board-more"));
     let small = redraw_times(&mut ui);
 
     ui.click("project-OPS");
@@ -449,14 +449,18 @@ fn the_cap_fixture_draws_the_first_thousand_cards_and_the_cap_line(cx: &mut Test
     let expected: Vec<String> = (1..=1000).map(|at| format!("OPS-{at}")).collect();
     assert_eq!(
         column_headers(&mut ui),
-        headers(&[("To Do", "1,000"), ("In Progress", "0"), ("Done", "0")])
+        headers(&[("To Do", "1,000+"), ("In Progress", "0+"), ("Done", "0+")])
     );
+    assert_eq!(ui.label("board-end"), copy::cut_off_line(1_000));
+    assert_eq!(ui.node("board-end").role, Role::Label);
+    let more = ui.node("board-more");
+    assert_eq!(more.role, Role::Button);
     assert_eq!(
-        ui.label("board-cap"),
-        "This board shows the first 1,000 issues."
+        more.label,
+        copy::load_more_in(copy::ListPlace::Board, 1_000)
     );
-    assert_eq!(ui.node("board-cap").role, Role::Status);
-    assert!(ui.bounds("board-cap").top() >= ui.bounds("board-column-0").bottom());
+    assert!(ui.bounds("board-end").top() >= ui.bounds("board-column-0").bottom());
+    none(ui.find("board-cap"));
     let through = ui.scrolled_through("board-column-0", |ui| card_keys(ui, 0));
     assert_eq!(through, expected);
     ui.advance(Duration::from_secs(60));
@@ -894,7 +898,9 @@ fn a_focused_card_a_refresh_moves_out_of_sight_is_scrolled_into_view(cx: &mut Te
 }
 
 #[gpui::test]
-fn the_skeleton_shows_from_the_first_frame_until_every_page_answered(cx: &mut TestAppContext) {
+fn the_skeleton_shows_until_the_columns_answer_and_the_end_until_every_page_answered(
+    cx: &mut TestAppContext,
+) {
     let fake = FakeJira::mockup_world();
     scenario::with_open_issues(&fake, "OPS", 101);
     let mut ui = Ui::signed_in_with(cx, &fake);
@@ -911,21 +917,42 @@ fn the_skeleton_shows_from_the_first_frame_until_every_page_answered(cx: &mut Te
     await_that(&mut ui, "the first page request", |ui| {
         ui.rig.requests_of(Call::BoardIssues).len() == 1
     });
-    assert_loading(&mut ui);
+    none(ui.find("board-skeleton"));
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[
+            ("To Do", "\u{2014}"),
+            ("In Progress", "\u{2014}"),
+            ("Done", "\u{2014}")
+        ])
+    );
+    none(drawn_cards(&mut ui));
+    assert_eq!(ui.node("board-column-0-count").role, Role::Label);
+    assert_eq!(ui.label("board-more"), copy::LOADING);
 
     let second = fake.hold(Call::BoardIssues);
     first.release();
     await_that(&mut ui, "the second page request", |ui| {
         ui.rig.requests_of(Call::BoardIssues).len() == 2
     });
-    assert_loading(&mut ui);
+    none(ui.find("board-skeleton"));
+    assert_eq!(
+        column_headers(&mut ui),
+        headers(&[("To Do", "100+"), ("In Progress", "0+"), ("Done", "0+")])
+    );
+    some(drawn_cards(&mut ui));
+    assert_eq!(ui.node("board-column-0-count").role, Role::Label);
+    assert_eq!(ui.label("board-more"), copy::LOADING);
 
     second.release();
     await_loaded(&mut ui);
 
     none(ui.find("board-skeleton"));
+    none(ui.find("board-more"));
+    none(ui.find("board-end"));
     assert_eq!(column_headers(&mut ui).len(), 3);
     assert_eq!(counted(&mut ui), 101);
+    assert_eq!(ui.node("board-column-0-count").role, Role::Status);
 }
 
 fn assert_empty_board(ui: &mut Ui<'_>, names: &[&str]) {
@@ -1057,14 +1084,14 @@ fn a_revisit_shows_the_kept_board_at_once_and_refreshes_it(cx: &mut TestAppConte
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let kept = rank_columns(&mut ui);
     ui.click("project-CASE1-issues");
-    let list = fake.hold(Call::Boards);
+    let first = fake.hold(Call::BoardIssues);
     set_status(&fake, "CASE1-2", "In Progress");
 
     assert_kept_board_in_every_frame(&mut ui, "project-CASE1-board", &kept[0], CASE1_LINE);
     assert_eq!(rank_columns(&mut ui), kept);
     assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
 
-    list.release();
+    first.release();
     await_loaded(&mut ui);
 
     assert_eq!(card_keys(&mut ui, 0), ["CASE1-1", "CASE1-3"]);
@@ -1072,7 +1099,7 @@ fn a_revisit_shows_the_kept_board_at_once_and_refreshes_it(cx: &mut TestAppConte
     assert_eq!(ui.label("refresh-status"), "Updated just now");
 }
 
-fn assert_banner_over_the_kept_board(ui: &mut Ui<'_>, kept: &[Vec<String>; 3]) {
+fn assert_banner_over_the_board(ui: &mut Ui<'_>, shown: &[Vec<String>; 3]) {
     let banner = ui.node("board-error");
     assert_eq!(banner.role, Role::Alert);
     assert_eq!(
@@ -1080,7 +1107,7 @@ fn assert_banner_over_the_kept_board(ui: &mut Ui<'_>, kept: &[Vec<String>; 3]) {
         format!("The board could not be loaded. {SERVER_ERROR}")
     );
     assert_eq!(ui.label("board-retry"), strings::TRY_AGAIN);
-    assert_eq!(&rank_columns(ui), kept);
+    assert_eq!(&rank_columns(ui), shown);
     assert_eq!(ui.label("board-line"), CASE1_LINE);
     assert_eq!(ui.label("refresh-status"), "Refresh failed");
     assert!(ui.bounds("board-error").bottom() <= ui.bounds("board-column-0-header").top());
@@ -1090,13 +1117,15 @@ fn assert_banner_over_the_kept_board(ui: &mut Ui<'_>, kept: &[Vec<String>; 3]) {
 fn a_failed_refresh_keeps_the_board_under_the_message(cx: &mut TestAppContext) {
     let fake = rank_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
-    let kept = rank_columns(&mut ui);
     set_status(&fake, "CASE1-2", "In Progress");
     fake.refuse_next(Call::BoardConfiguration, 500);
 
     refresh(&mut ui);
 
-    assert_banner_over_the_kept_board(&mut ui, &kept);
+    let shown = rank_columns(&mut ui);
+    assert_eq!(shown[0], ["CASE1-1", "CASE1-3"]);
+    assert_eq!(shown[1], ["CASE1-2"]);
+    assert_banner_over_the_board(&mut ui, &shown);
 
     for fails in [true, false] {
         if fails {
@@ -1109,18 +1138,28 @@ fn a_failed_refresh_keeps_the_board_under_the_message(cx: &mut TestAppContext) {
         none(ui.find("board-error"));
         none(ui.find("board-retry"));
         none(ui.find("board-skeleton"));
-        assert_eq!(rank_columns(&mut ui), kept);
+        assert_eq!(rank_columns(&mut ui), shown);
         assert_eq!(ui.label("refresh-status"), "Refreshing\u{2026}");
         list.release();
         await_loaded(&mut ui);
         if fails {
-            assert_banner_over_the_kept_board(&mut ui, &kept);
+            assert_banner_over_the_board(&mut ui, &shown);
         }
     }
 
     none(ui.find("board-error"));
     assert_eq!(ui.label("refresh-status"), "Updated just now");
     assert_eq!(card_keys(&mut ui, 1), ["CASE1-2"]);
+}
+
+fn assert_columns_await_their_cards(ui: &mut Ui<'_>) {
+    await_that(ui, "the columns", |ui| ui.has("board-column-0"));
+    none(ui.find("board-skeleton"));
+    none(drawn_cards(ui));
+    assert_eq!(ui.label("board-column-0-count"), copy::NO_COUNT);
+    assert_eq!(ui.node("board-column-0-count").role, Role::Label);
+    assert_eq!(ui.label("board-more"), copy::LOADING);
+    assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
 }
 
 #[gpui::test]
@@ -1133,19 +1172,19 @@ fn the_window_answers_while_the_board_loads(cx: &mut TestAppContext) {
     await_that(&mut ui, "the page request", |ui| {
         !ui.rig.requests_of(Call::BoardIssues).is_empty()
     });
-    assert_loading(&mut ui);
+    assert_columns_await_their_cards(&mut ui);
 
     ui.click("project-CASE1-issues");
     assert_eq!(ui.label("header-view"), strings::ISSUES);
     assert_eq!(ui.rows(), ["CASE1-1"]);
 
     ui.click("project-CASE1-board");
-    assert_loading(&mut ui);
+    assert_columns_await_their_cards(&mut ui);
 
     ui.click("project-OPS");
     assert_eq!(ui.label("header-project"), "Operations OPS");
     assert_eq!(ui.current_projects(), ["OPS"]);
-    assert_loading(&mut ui);
+    assert_columns_await_their_cards(&mut ui);
 
     held.release();
     await_loaded(&mut ui);
@@ -1165,7 +1204,7 @@ fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
     assert_role(&mut ui, "refresh", Role::Button, "Refresh");
     assert_role(&mut ui, "board-column-0", Role::List, "To Do, 2");
     assert_role(&mut ui, "board-column-0-header", Role::Heading, "To Do");
-    assert_role(&mut ui, "board-column-0-count", Role::Label, "2");
+    assert_role(&mut ui, "board-column-0-count", Role::Status, "2");
     assert_cards_and_chips_are_stops(&mut ui, &["CASE1-1", "CASE1-2"], &epic);
     ui.tab_to("card-CASE1-3");
 
@@ -1184,7 +1223,18 @@ fn every_board_control_has_a_role_a_label_and_a_unique_id(cx: &mut TestAppContex
     ui.click("board-retry");
     await_loaded(&mut ui);
     assert_named(&mut ui);
-    assert_role(&mut ui, "board-cap", Role::Status, copy::BOARD_CAPPED);
+    assert_role(
+        &mut ui,
+        "board-end",
+        Role::Label,
+        &copy::cut_off_line(1_000),
+    );
+    assert_role(
+        &mut ui,
+        "board-more",
+        Role::Button,
+        &copy::load_more_in(copy::ListPlace::Board, 1_000),
+    );
 
     ui.click("project-CASE");
     await_loaded(&mut ui);
@@ -1228,7 +1278,7 @@ fn switching_project_never_shows_the_prior_board(cx: &mut TestAppContext) {
     await_loaded(&mut ui);
     assert_eq!(drawn_cards(&mut ui), ["OPS-1"]);
 
-    let again = fake.hold_on(Call::Boards, "CASE1");
+    let again = fake.hold_on(Call::BoardIssues, "2");
     for frame in frames_after(&mut ui, "project-CASE1") {
         assert_eq!(cards_in(&frame), kept[0]);
         assert!(!frame.iter().any(|node| node.id == "board-skeleton"));
@@ -1236,6 +1286,9 @@ fn switching_project_never_shows_the_prior_board(cx: &mut TestAppContext) {
     assert_eq!(rank_columns(&mut ui), kept);
     assert_eq!(ui.label("board-line"), CASE1_LINE);
     again.release();
+    await_loaded(&mut ui);
+    assert_eq!(card_keys(&mut ui, 0), ["CASE1-1", "CASE1-3"]);
+    assert_eq!(card_keys(&mut ui, 2), ["CASE1-2"]);
 }
 
 #[gpui::test]
