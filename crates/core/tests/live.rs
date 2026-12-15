@@ -317,7 +317,12 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
             let mut token: Option<String> = None;
             for _ in 0..10 {
                 let page = runtime
-                    .block_on(api.search_jql(&jql, &jira_api::ROW_FIELDS, token.as_deref()))
+                    .block_on(api.search_jql(
+                        &jql,
+                        &jira_api::ROW_FIELDS,
+                        jira_api::PAGE_SIZE,
+                        token.as_deref(),
+                    ))
                     .unwrap();
                 if let Some(row) = page.issues.iter().find(|row| row.key == key) {
                     return row.clone();
@@ -853,7 +858,7 @@ fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
     let mut found = Vec::new();
     for _ in 0..30 {
         let page = runtime
-            .block_on(api.search_jql(&jql, &jira_api::ROW_FIELDS, None))
+            .block_on(api.search_jql(&jql, &jira_api::ROW_FIELDS, jira_api::PAGE_SIZE, None))
             .unwrap();
         found = page.issues.into_iter().map(|row| row.key).collect();
         if found.contains(&created.key) {
@@ -874,7 +879,12 @@ fn every_key(
     let mut token: Option<String> = None;
     loop {
         let page = runtime
-            .block_on(api.search_jql(jql, &jira_api::ROW_FIELDS, token.as_deref()))
+            .block_on(api.search_jql(
+                jql,
+                &jira_api::ROW_FIELDS,
+                jira_api::PAGE_SIZE,
+                token.as_deref(),
+            ))
             .unwrap();
         keys.extend(page.issues.iter().map(|row| row.key.clone()));
         if !page.continues() {

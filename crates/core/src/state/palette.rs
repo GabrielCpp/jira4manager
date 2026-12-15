@@ -2,7 +2,8 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::commands::{CommandId, IssueAct};
 use crate::snapshot::{PaletteContext, PaletteMode};
-use crate::state::go_to_issue::Lookup;
+use crate::state::go_to_issue::{Lookup, Search};
+use crate::state::pause::Pause;
 
 const KEPT: usize = 5;
 
@@ -15,6 +16,36 @@ pub struct Palette {
     pub revision: u64,
     pub lookups: HashMap<String, Lookup>,
     pub queued: Option<String>,
+    pub search: Search,
+    pub pause: Pause,
+}
+
+impl Palette {
+    #[must_use]
+    pub fn opened(mode: PaletteMode, context: PaletteContext, revision: u64) -> Self {
+        Self {
+            mode,
+            text: String::new(),
+            highlight: None,
+            context,
+            revision,
+            lookups: HashMap::new(),
+            queued: None,
+            search: Search::Idle,
+            pause: Pause::default(),
+        }
+    }
+
+    pub fn switch(&mut self, mode: PaletteMode, revision: u64) {
+        self.mode = mode;
+        self.revision = revision;
+        self.text.clear();
+        self.highlight = None;
+        self.lookups.clear();
+        self.queued = None;
+        self.search = Search::Idle;
+        self.pause.stop();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

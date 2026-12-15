@@ -5,9 +5,33 @@ use jira_api::IssueRow;
 use super::backlog::is_done;
 use super::fuzzy;
 use super::navigation::project_of;
+use super::search_text::SearchText;
 
-pub const MAX_ROWS: usize = 50;
 pub const RECENT_ROWS: usize = 8;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Search {
+    #[default]
+    Idle,
+    Waiting,
+    InFlight {
+        serial: u64,
+    },
+    Listed(Vec<IssueRow>),
+    Failed(Option<u16>),
+}
+
+impl Search {
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        matches!(self, Self::Waiting | Self::InFlight { .. })
+    }
+
+    #[must_use]
+    pub fn takes(&self, serial: u64) -> bool {
+        matches!(self, Self::InFlight { serial: held } if *held == serial)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
@@ -19,18 +43,7 @@ pub enum Lookup {
 
 #[must_use]
 pub fn complete_key(text: &str) -> Option<String> {
-    let text = text.trim();
-    let (project, number) = text.rsplit_once('-')?;
-    let word = |part: &str| {
-        part.bytes()
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic())
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    };
-    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
-    (word(project) && digits).then(|| text.to_ascii_uppercase())
+    SearchText::read(text)?.key().map(str::to_owned)
 }
 
 fn number_of(key: &str) -> &str {
@@ -85,6 +98,12 @@ pub fn ranked<'a>(text: &str, issues: &[&'a IssueRow]) -> Vec<&'a IssueRow> {
         .collect();
     summed.sort_by_key(|(spot, _)| *spot);
     found.extend(summed.into_iter().map(|(_, row)| row));
+    let rest: Vec<&IssueRow> = issues
+        .iter()
+        .copied()
+        .filter(|row| !found.iter().any(|taken| taken.key == row.key))
+        .collect();
+    found.extend(rest);
     found
 }
 
@@ -181,21 +200,61 @@ mod tests {
         ];
         assert_eq!(
             keys(&ranked("checkout timeout", &held(&rows))),
-            ["A-9", "A-10", "B-1", "A-1"]
+            ["A-9", "A-10", "B-1", "A-1", "A-2"]
         );
+    }
+
+    #[test]
+    fn an_answer_is_ordered_whole_and_the_issues_no_rule_names_follow_in_jiras_order() {
+        let rows = [
+            row("CASE-1790", "Rename case-81 archive jobs"),
+            row("CASE-9", "Unrelated words"),
+            row("CASE-812", "Export"),
+            row("CASE-81", "Archive"),
+            row("CASE-810", "Attachment"),
+            row("CASE-4", "Other words"),
+        ];
+        assert_eq!(
+            keys(&ranked("case-81", &held(&rows))),
+            [
+                "CASE-81",
+                "CASE-810",
+                "CASE-812",
+                "CASE-1790",
+                "CASE-9",
+                "CASE-4"
+            ]
+        );
+        let described = [row("A-2", "Nothing here"), row("A-1", "Export")];
+        assert_eq!(
+            keys(&ranked("export \"timeout", &held(&described))),
+            ["A-2", "A-1"]
+        );
+    }
+
+    #[test]
+    fn a_search_is_busy_while_it_waits_or_is_out_and_takes_only_its_own_serial() {
+        assert!(!Search::Idle.busy());
+        assert!(Search::Waiting.busy());
+        assert!(Search::InFlight { serial: 3 }.busy());
+        assert!(!Search::Listed(Vec::new()).busy());
+        assert!(!Search::Failed(None).busy());
+        assert!(Search::InFlight { serial: 3 }.takes(3));
+        assert!(!Search::InFlight { serial: 3 }.takes(4));
+        assert!(!Search::Waiting.takes(3));
     }
 
     #[test]
     fn a_digits_only_text_never_matches_a_key() {
         let rows = [row("CASE-812", "Other"), row("CASE-1", "Ticket 812 here")];
-        assert_eq!(keys(&ranked("812", &held(&rows))), ["CASE-1"]);
+        assert_eq!(keys(&ranked("812", &held(&rows))), ["CASE-1", "CASE-812"]);
     }
 
     #[test]
     fn a_blank_text_ranks_nothing_and_an_accent_is_compared_as_a_character() {
         let rows = [row("A-1", "Café menu"), row("A-2", "Cafe menu")];
         assert_eq!(ranked("  ", &held(&rows)), Vec::<&IssueRow>::new());
-        assert_eq!(keys(&ranked("café", &held(&rows))), ["A-1"]);
+        assert_eq!(keys(&ranked("café", &held(&rows))), ["A-1", "A-2"]);
     }
 
     #[test]

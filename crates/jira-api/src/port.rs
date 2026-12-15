@@ -8,6 +8,7 @@ use crate::model::{
 };
 
 pub const PAGE_SIZE: u32 = 100;
+pub const GO_TO_ISSUE_LIMIT: u32 = 20;
 pub const LABEL_PAGE_SIZE: u32 = 1000;
 pub const PRIORITY_PAGE_SIZE: u32 = 50;
 pub const MOVE_LIMIT: usize = 50;
@@ -503,13 +504,14 @@ pub trait JiraApi: Send + Sync {
         query: &IssueQuery,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.search_jql(&query.jql(), query.fields(), next_page_token)
+        self.search_jql(&query.jql(), query.fields(), PAGE_SIZE, next_page_token)
             .await
     }
     async fn search_jql(
         &self,
         jql: &str,
         fields: &[&str],
+        max_results: u32,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError>;
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError>;

@@ -193,6 +193,9 @@ fn search_args(value: &Value) -> Result<SearchArgs, Refusal> {
 }
 
 pub(super) fn search_call(text: &str, fields: &[String]) -> Call {
+    if fields.iter().map(String::as_str).eq(LOOKUP_FIELDS) {
+        return Call::SearchPalette;
+    }
     if jql::parse(text).is_ok_and(|query| is_open_list(&query)) {
         return Call::SearchOpen;
     }

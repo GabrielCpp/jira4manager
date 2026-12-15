@@ -750,6 +750,37 @@ async fn read_row_asks_for_the_issue_row_fields_and_decodes_the_parent_and_the_t
 }
 
 #[tokio::test]
+async fn the_palette_search_posts_its_size_and_the_row_fields_with_the_project() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .and(body_json(json!({
+            "jql": "project = CASE AND text ~ \"export\" AND text ~ \"tim*\" ORDER BY updated DESC",
+            "maxResults": 20,
+            "fields": [
+                "summary", "status", "issuetype", "priority", "assignee", "parent", "labels",
+                "updated", "project"
+            ],
+        })))
+        .respond_with(json_answer("issues/search-first-page.json"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let page = client_for(&server)
+        .search_jql(
+            "project = CASE AND text ~ \"export\" AND text ~ \"tim*\" ORDER BY updated DESC",
+            &jira_api::LOOKUP_FIELDS,
+            jira_api::GO_TO_ISSUE_LIMIT,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(page.issues.len(), 2);
+}
+
+#[tokio::test]
 async fn the_candidate_search_posts_its_jql_fields_size_and_page_token() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

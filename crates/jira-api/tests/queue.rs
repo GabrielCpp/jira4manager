@@ -6,7 +6,7 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 use jira_api::local_jira::{Call, Ending, FakeJira, Held, Recorded};
-use jira_api::{JiraApi, Queued, ROW_FIELDS};
+use jira_api::{JiraApi, PAGE_SIZE, Queued, ROW_FIELDS};
 use tokio::task::JoinHandle;
 
 fn open_search(n: usize) -> String {
@@ -26,7 +26,9 @@ fn hold_searches(fake: &FakeJira, range: std::ops::Range<usize>) -> Vec<Held> {
 fn search(queue: &Arc<Queued>, n: usize) -> JoinHandle<()> {
     let queue = Arc::clone(queue);
     tokio::spawn(async move {
-        let _ = queue.search_jql(&open_search(n), &ROW_FIELDS, None).await;
+        let _ = queue
+            .search_jql(&open_search(n), &ROW_FIELDS, PAGE_SIZE, None)
+            .await;
     })
 }
 
@@ -124,7 +126,7 @@ async fn a_waiter_dropped_after_its_turn_came_hands_the_slot_on() {
     let mut tasks = searches(&queue, 0..4);
     let_spawned_tasks_run().await;
     let dropped = open_search(4);
-    let mut waiter = queue.search_jql(&dropped, &ROW_FIELDS, None);
+    let mut waiter = queue.search_jql(&dropped, &ROW_FIELDS, PAGE_SIZE, None);
     assert!(
         waiter
             .as_mut()

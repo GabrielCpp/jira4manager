@@ -623,7 +623,7 @@ Checked on 2026-11-29 against the sandbox site, on the team-managed kanban proje
 ## Command palette
 
 Ctrl+K, or Cmd+K on macOS, opens one overlay over the main screen.
-The palette sends no Jira request, except the one key read that Go to issue sends, described below.
+Commands and Go to project send no Jira request. Go to issue sends one search and one key read, described below.
 The core owns it: `AppModel.palette`, the recent list and the registry in `crates/core/src/commands.rs`.
 The registry holds every command id with its name, its shortcut label and the rule that offers it, and `run` returns the intents the same key or button sends.
 A command and its key share one function where a key had its own rule, such as `backlog_intent` for X and M.
@@ -645,22 +645,39 @@ A search intent carries the revision it was typed under, and the core drops one 
 
 Ctrl+P, or Cmd+P on macOS, opens the palette in a third mode, `PaletteMode::Issues`.
 Ctrl+K and Ctrl+P switch the mode while the palette is open, and the chord of the open mode closes it.
-The mode ranks the issues core holds for the current project and sends no request for them.
+The mode searches Jira for the issues of the current project.
+`Palette.search` holds the one search of the text in the box: `Idle`, `Waiting` for the pause, `InFlight` with its serial, `Listed` with Jira's answer or `Failed` with the status.
+A changed text that holds a letter or a digit goes to `Waiting` and restarts the 300 ms `Pause`.
+Any other text goes to `Idle` and stops it, and an unchanged text does nothing, so the echo of the box never starts a search over.
+When the pause ends the core sends one `Cmd::SearchPalette`, and the runner posts `project = <KEY> AND <text clause> ORDER BY updated DESC` with `maxResults` of `GO_TO_ISSUE_LIMIT`, 20, the `LOOKUP_FIELDS` and no page token.
+The clause is the one of the text filter, so the half-typed last word gets a wildcard and a text that reads as a key also asks `key = <KEY>`.
+`read_keyed` asks again without the key when Jira answers 400.
+A new search aborts the one before it in the runner's `searching` slot.
+`PaletteSearched` lands only when its epoch is the session's and `Search::takes` its serial, so a late answer, an answer after a close and an answer after a mode switch change nothing.
+A 401 ends the session, as on every read.
+`state/go_to_issue.rs` orders the answer and drops nothing: the exact key first in any case, then keys that start with the text, then summaries by the fuzzy rank, then the rest in Jira's order.
+At most 20 rows come back, and no second page is read.
+When the text is a key the app holds and the answer lacks it, or the search failed, the app lists that issue first, so the list can hold 21 rows and a failed search still opens the held issue.
+From the first changed key until the answer lands the list is empty, the box shows a spinner and the line "Searching Jira…", and Enter opens nothing.
+A failed search shows "Searching Jira failed" with the status, and a Try again option sends the same text at once with no pause.
+With the box empty the list shows the `RECENT_ROWS` most recent loaded issues under the group `recent`, and sends nothing.
 `AppModel::loaded_issues` gathers them from the Issues, Epics, Board and Backlog memories and the open epic pane, one row per key.
-With the box empty the list shows the `RECENT_ROWS` most recent loaded issues under one group.
-`state/go_to_issue.rs` ranks a search: the exact key first in any case, then keys that start with the text, then fuzzy matches on the summary, cut at `MAX_ROWS`.
 Enter on an issue opens its pane through `Start::Palette`, which keeps the origin element so Esc in the pane returns focus to it.
+The list reads the highlighted row as selected, so a screen reader hears the row Enter would open.
 
 `complete_key` accepts a project word, a hyphen and digits.
-A complete key that no loaded issue holds starts one `Cmd::LookUpIssue` with `LOOKUP_FIELDS`, the row fields and `project`.
+`complete_key` reads through `SearchText`, so the key that is read and the key that is searched never differ.
+A complete key that no loaded issue holds starts one `Cmd::LookUpIssue` with `LOOKUP_FIELDS`, the row fields and `project`, at once and beside the search.
 `start_pending_lookup` runs after every palette update.
 The palette keeps one `Lookup` per key for as long as it stays open: in flight, found, not found or failed.
 The same key typed again reads the answer held, and a new opening asks again.
 An answer for a key the box no longer holds, or from an older serial, is dropped.
-While the read is in flight the list shows a looking up row marked busy, and the box keeps taking keys.
+While the read is in flight the list shows a looking up row marked busy in place of the searching line, and the box keeps taking keys.
+The key's row stays until its read answers, even when a list loads that issue meanwhile, and the search's matches follow it.
 Enter on that row queues the key, and the answer opens it.
 A 404, or a project the sidebar does not list, shows a not found row.
-Any other failure shows its status and a Try again row, and Enter on it sends the read once more.
+Any other failure shows its status on the row and in a message, and a Try again option, `lookup-retry`, sends the read once more.
+The key's failure and the search's failure show together, each with its own Try again that sends its own request alone.
 A found issue of another sidebar project lists with its project key, and choosing it switches to that project's Issues view before the pane opens.
 
 ### Issue commands

@@ -93,6 +93,9 @@ impl AppModel {
             if let Some(cmds) = self.candidate_pause_ended(generation) {
                 return cmds;
             }
+            if let Some(cmds) = self.palette_pause_ended(generation) {
+                return cmds;
+            }
             self.pause_ended(generation)
         } else {
             timer(self.messages.expire(generation))

@@ -14,7 +14,7 @@ use crate::config::DebugSession;
 use crate::config_store::{Config, ConfigError, SaveFailure, View};
 use crate::copy::{self, Messages};
 use crate::credential_store::KeychainError;
-use crate::jql::ListQuery;
+use crate::jql::{ListQuery, PaletteQuery};
 use crate::snapshot::{
     BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
     ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
@@ -324,6 +324,11 @@ pub enum Msg {
         serial: u64,
         result: Result<IssueRow, JiraError>,
     },
+    PaletteSearched {
+        epoch: u64,
+        serial: u64,
+        result: Result<Vec<IssueRow>, JiraError>,
+    },
     ChildScreensLoaded {
         epoch: u64,
         generation: u64,
@@ -487,15 +492,18 @@ impl Msg {
     }
 
     fn failed_lookup(&self) -> Option<(u64, &JiraError)> {
-        if let Self::IssueLookedUp {
-            epoch,
-            result: Err(error),
-            ..
-        } = self
-        {
-            Some((*epoch, error))
-        } else {
-            None
+        match self {
+            Self::IssueLookedUp {
+                epoch,
+                result: Err(error),
+                ..
+            }
+            | Self::PaletteSearched {
+                epoch,
+                result: Err(error),
+                ..
+            } => Some((*epoch, error)),
+            _ => None,
         }
     }
 
@@ -615,6 +623,7 @@ impl Msg {
             | Self::ProgressCounted { .. }
             | Self::NewRowRead { .. }
             | Self::IssueLookedUp { .. }
+            | Self::PaletteSearched { .. }
             | Self::CandidateTypesRead { .. }
             | Self::AttachSent { .. }
             | Self::MembershipRead { .. }
@@ -908,6 +917,11 @@ pub enum Cmd {
         key: String,
         serial: u64,
     },
+    SearchPalette {
+        epoch: u64,
+        serial: u64,
+        query: PaletteQuery,
+    },
 }
 
 impl Cmd {
@@ -922,6 +936,7 @@ impl Cmd {
             | Self::ListPage { .. }
             | Self::ReadIssue { .. }
             | Self::LookUpIssue { .. }
+            | Self::SearchPalette { .. }
             | Self::ReadComments { .. }
             | Self::LoadTransitions { .. }
             | Self::RunTransition { .. }
@@ -1263,6 +1278,11 @@ impl AppModel {
                 serial,
                 result,
             } => self.lookup_answered(epoch, &key, serial, result),
+            Msg::PaletteSearched {
+                epoch,
+                serial,
+                result,
+            } => self.palette_searched(epoch, serial, result),
             create @ (Msg::CreateTypesLoaded { .. }
             | Msg::CreateFieldsLoaded { .. }
             | Msg::PicksLoaded { .. }

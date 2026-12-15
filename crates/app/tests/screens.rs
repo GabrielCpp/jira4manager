@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 235] = [
+const STATES: [&str; 238] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -251,13 +251,16 @@ const STATES: [&str; 235] = [
     "goto-empty",
     "goto-summary",
     "goto-key",
-    "goto-fifty",
+    "goto-twenty",
     "goto-no-match",
     "goto-looking-up",
     "goto-found-elsewhere",
     "goto-not-found",
     "goto-failed",
     "goto-lookup-beside",
+    "goto-searching",
+    "goto-search-failed",
+    "goto-both-failed",
     "issues-720",
     "issues-1440",
     "issue-pane-720",
@@ -2060,12 +2063,17 @@ fn open_palette(rig: &support::Rig, state: &str) {
 fn goto_world(fake: &FakeJira, state: &str) {
     match state {
         "goto-empty" => scenario::with_project_without_open_issues(fake),
-        "goto-fifty" => scenario::with_open_issues(fake, "CASE", 60),
+        "goto-twenty" => scenario::with_open_issues(fake, "CASE", 60),
         "goto-found-elsewhere" => {
             let key = add_issue(fake, "CASE1", "Task", "Portal claim page", "To Do");
             assert_eq!(key, GOTO_ELSEWHERE_KEY);
         }
         "goto-failed" => fake.refuse_next_on(Call::ReadRow, GOTO_UNKNOWN_KEY, 503),
+        "goto-search-failed" => fake.refuse_next(Call::SearchPalette, 500),
+        "goto-both-failed" => {
+            fake.refuse_next_on(Call::ReadRow, GOTO_UNKNOWN_KEY, 503);
+            fake.refuse_next(Call::SearchPalette, 500);
+        }
         "goto-lookup-beside" => fake.with_world(|world| {
             world.issue_mut("CASE-3").unwrap().summary =
                 format!("Hand {GOTO_BESIDE_KEY} over to support");
@@ -2095,9 +2103,12 @@ fn goto_text(rig: &support::Rig, state: &str) -> Option<String> {
                 .map(str::to_owned)
         }
         "goto-key" => Some("case-3".to_owned()),
-        "goto-fifty" => Some("CASE".to_owned()),
+        "goto-twenty" => Some("open issue".to_owned()),
+        "goto-searching" | "goto-search-failed" => Some("export".to_owned()),
         "goto-no-match" => Some("zzq".to_owned()),
-        "goto-looking-up" | "goto-not-found" | "goto-failed" => Some(GOTO_UNKNOWN_KEY.to_owned()),
+        "goto-looking-up" | "goto-not-found" | "goto-failed" | "goto-both-failed" => {
+            Some(GOTO_UNKNOWN_KEY.to_owned())
+        }
         "goto-found-elsewhere" => Some(GOTO_ELSEWHERE_KEY.to_owned()),
         "goto-lookup-beside" => Some(GOTO_BESIDE_KEY.to_owned()),
         _ => None,
@@ -2105,8 +2116,11 @@ fn goto_text(rig: &support::Rig, state: &str) -> Option<String> {
 }
 
 fn open_go_to_issue(rig: &support::Rig, state: &str) -> Option<Held> {
-    let held =
-        matches!(state, "goto-looking-up" | "goto-lookup-beside").then(|| rig.hold(Call::ReadRow));
+    let held = match state {
+        "goto-looking-up" | "goto-lookup-beside" => Some(rig.hold(Call::ReadRow)),
+        "goto-searching" => Some(rig.hold(Call::SearchPalette)),
+        _ => None,
+    };
     palette_intent(
         rig,
         PaletteIntent::Open {
@@ -2119,6 +2133,8 @@ fn open_go_to_issue(rig: &support::Rig, state: &str) -> Option<Held> {
     );
     if let Some(text) = goto_text(rig, state) {
         palette_search(rig, &text);
+        rig.clock.advance(j4m_core::PAUSE);
+        rig.quiet();
     }
     held
 }

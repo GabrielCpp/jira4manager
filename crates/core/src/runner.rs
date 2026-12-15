@@ -10,9 +10,9 @@ use async_channel::{Receiver, Sender};
 use futures::future::{Either, select};
 use jira_api::{
     AssignableIn, Board, BoardConfiguration, BoardIssueQuery, CardList, CreateField,
-    EPIC_ROW_FIELDS, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow, IssueType,
-    JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, Person, PortScope,
-    Priority, ROW_FIELDS, Scope, SearchPage, Sprint, SprintStates,
+    EPIC_ROW_FIELDS, GO_TO_ISSUE_LIMIT, IssueContent, IssueDetail, IssueEdit, IssueQuery, IssueRow,
+    IssueType, JiraApi, JiraError, LABEL_PAGE_SIZE, LOOKUP_FIELDS, MEMBERSHIP_FIELDS, PAGE_SIZE,
+    Person, PortScope, Priority, ROW_FIELDS, Scope, SearchPage, Sprint, SprintStates,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::OnceCell;
@@ -27,7 +27,7 @@ use crate::config::DebugOverrides;
 use crate::config_store::{Config, ConfigError, ConfigStore, SaveFailure};
 use crate::copy::NO_ANSWER_TIME;
 use crate::credential_store::{CredentialStore, KeychainError};
-use crate::jql::ListQuery;
+use crate::jql::{ListQuery, PaletteQuery};
 use crate::ports::JiraConnector;
 use crate::snapshot::{CoreEvent, Intent, ListId, Snapshot};
 use crate::state::backlog::{BacklogAnswer, HeadLists, section_heads};
@@ -175,6 +175,7 @@ struct Executor {
     reading: Mutex<Option<tokio::task::AbortHandle>>,
     commenting: Mutex<Option<tokio::task::AbortHandle>>,
     people: Mutex<Option<tokio::task::AbortHandle>>,
+    searching: Mutex<Option<tokio::task::AbortHandle>>,
     values: Mutex<HashMap<Pill, tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
@@ -240,6 +241,7 @@ impl Core {
             reading: Mutex::new(None),
             commenting: Mutex::new(None),
             people: Mutex::new(None),
+            searching: Mutex::new(None),
             values: Mutex::new(HashMap::new()),
             session: Mutex::new(Vec::new()),
             labels: Mutex::new(Arc::new(OnceCell::new())),
@@ -305,6 +307,7 @@ impl Executor {
         let reads = matches!(cmd, Cmd::ReadIssue { .. });
         let commenting = matches!(cmd, Cmd::ReadComments { .. });
         let people = matches!(cmd, Cmd::ReadPeople { .. });
+        let searching = matches!(cmd, Cmd::SearchPalette { .. });
         let values = match &cmd {
             Cmd::ReadValues { pill, .. } => Some(*pill),
             _ => None,
@@ -379,6 +382,8 @@ impl Executor {
             Some(&self.commenting)
         } else if people {
             Some(&self.people)
+        } else if searching {
+            Some(&self.searching)
         } else {
             None
         };
@@ -1007,7 +1012,7 @@ impl Executor {
                 };
                 self.load_backlog(&asked, read, scrum).await;
             }
-            other => self.execute_attach(other).await,
+            other => self.execute_palette(other).await,
         }
     }
 
@@ -1318,6 +1323,53 @@ impl Executor {
         Ok(page.values.first().map(ShownSprint::of))
     }
 
+    async fn execute_palette(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::LookUpIssue { epoch, key, serial } => {
+                let result = match self.api() {
+                    Ok(api) => self.race(api.read_row(&key, &LOOKUP_FIELDS)).await,
+                    Err(error) => Err(error),
+                };
+                self.send(Msg::IssueLookedUp {
+                    epoch,
+                    key,
+                    serial,
+                    result,
+                });
+            }
+            Cmd::SearchPalette {
+                epoch,
+                serial,
+                query,
+            } => {
+                let result = self.palette_search(&query).await;
+                self.send(Msg::PaletteSearched {
+                    epoch,
+                    serial,
+                    result,
+                });
+            }
+            other => self.execute_attach(other).await,
+        }
+    }
+
+    async fn palette_search(&self, query: &PaletteQuery) -> Result<Vec<IssueRow>, JiraError> {
+        let api = self.api()?;
+        let plain = query.without_key();
+        let (page, _) = read_keyed(query, plain.as_ref(), None, |wanted, _| {
+            let api = &api;
+            async move {
+                let jql = wanted.jql();
+                self.with_wait(Backoff::AsAsked, || {
+                    api.search_jql(&jql, &LOOKUP_FIELDS, GO_TO_ISSUE_LIMIT, None)
+                })
+                .await
+            }
+        })
+        .await?;
+        Ok(token_page(page).0)
+    }
+
     async fn execute_attach(&self, cmd: Cmd) {
         match cmd {
             Cmd::ReadCandidateTypes {
@@ -1350,18 +1402,6 @@ impl Executor {
             Cmd::ReadMembership { epoch, key } => {
                 let result = self.read_membership(&key).await;
                 self.send(Msg::MembershipRead { epoch, key, result });
-            }
-            Cmd::LookUpIssue { epoch, key, serial } => {
-                let result = match self.api() {
-                    Ok(api) => self.race(api.read_row(&key, &LOOKUP_FIELDS)).await,
-                    Err(error) => Err(error),
-                };
-                self.send(Msg::IssueLookedUp {
-                    epoch,
-                    key,
-                    serial,
-                    result,
-                });
             }
             _ => {}
         }
@@ -2011,7 +2051,7 @@ impl Executor {
     ) -> Result<SearchPage, JiraError> {
         let jql = query.jql();
         self.with_wait(Backoff::AsAsked, || {
-            api.search_jql(&jql, &ROW_FIELDS, token)
+            api.search_jql(&jql, &ROW_FIELDS, PAGE_SIZE, token)
         })
         .await
     }

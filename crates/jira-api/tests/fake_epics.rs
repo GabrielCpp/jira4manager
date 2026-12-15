@@ -160,6 +160,7 @@ async fn a_fault_meets_its_own_search_alone() {
         .search_jql(
             "project = CASE AND statusCategory != Done ORDER BY priority DESC, updated DESC",
             &ROW_FIELDS,
+            jira_api::PAGE_SIZE,
             None,
         )
         .await;
@@ -167,6 +168,7 @@ async fn a_fault_meets_its_own_search_alone() {
         .search_jql(
             "project = CASE AND statusCategory = Done AND updated >= -30d ORDER BY priority DESC, updated DESC",
             &ROW_FIELDS,
+            jira_api::PAGE_SIZE,
             None,
         )
         .await;

@@ -15,7 +15,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::assets::lock_icon;
 use crate::views::content_edit::EditorParts;
 use crate::views::description::{self, Reveal};
-use crate::views::option_list::{self, ListActions};
+use crate::views::option_list::{self, ListActions, Loading};
 use crate::views::property_edit::PropertyControls;
 use crate::views::send;
 use crate::widget::{Btn, avatar, button, chip, danger_text, note, region, ring_color, text_input};
@@ -28,10 +28,10 @@ pub const LIST_ACTIONS: ListActions = ListActions {
     choose_highlighted: Intent::ChoosePropertyHighlight,
     choose: |token| Intent::ChoosePropertyRow { token },
     step: |down| Intent::MovePropertyHighlight { down },
-    retry: Intent::RetryPropertyList,
+    retry: Some(Intent::RetryPropertyList),
     close: Intent::ClosePropertyControl,
     clear: None,
-    loading: option_list::loading_line,
+    loading: Loading::Line,
 };
 
 #[must_use]

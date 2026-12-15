@@ -518,7 +518,7 @@ impl JiraApi for HttpJira {
         query: &BacklogSearch,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.search_jql(&query.jql, query.fields(), next_page_token)
+        self.search_jql(&query.jql, query.fields(), PAGE_SIZE, next_page_token)
             .await
     }
 
@@ -558,11 +558,12 @@ impl JiraApi for HttpJira {
         &self,
         jql: &str,
         fields: &[&str],
+        max_results: u32,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let mut body = json!({
             "jql": jql,
-            "maxResults": PAGE_SIZE,
+            "maxResults": max_results,
             "fields": fields,
         });
         if let Some(token) = next_page_token {

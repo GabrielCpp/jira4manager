@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use jira_api::IssueRow;
 
@@ -13,7 +12,7 @@ use crate::copy;
 use crate::snapshot::{
     BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, FilterBarView, Intent,
     IssueOption, ListFooter, ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent,
-    PaletteMode, PaletteView, ProjectsView, RowGroup, RowMark, Trailing, ViewKind,
+    PaletteMode, PaletteView, ProjectsView, RowGroup, Trailing, ViewKind,
 };
 use crate::state::detail_pane::{Pane, ReadState};
 use crate::state::filter::is_standard;
@@ -43,7 +42,7 @@ pub(super) struct Row {
     pub command: Option<CommandId>,
     pub chosen: bool,
     pub issue: Option<IssueOption>,
-    pub mark: Option<RowMark>,
+    pub busy: bool,
 }
 
 struct Shown {
@@ -320,7 +319,7 @@ impl AppModel {
             command: Some(command),
             chosen: false,
             issue: None,
-            mark: None,
+            busy: false,
         };
         let text = palette.text.trim();
         if !text.is_empty() {
@@ -374,7 +373,7 @@ impl AppModel {
             command: None,
             chosen: entry.current,
             issue: None,
-            mark: None,
+            busy: false,
         })
         .collect()
     }
@@ -413,8 +412,11 @@ impl AppModel {
             PaletteMode::Issues => (copy::PALETTE_ISSUES, copy::PALETTE_ISSUE_PLACEHOLDER),
         };
         let trimmed = palette.text.trim();
-        let nothing =
-            (rows.is_empty() && !trimmed.is_empty()).then(|| copy::nothing_matches(trimmed));
+        let status = (palette.mode == PaletteMode::Issues).then(|| self.issue_status(trimmed));
+        let nothing = (rows.is_empty()
+            && !trimmed.is_empty()
+            && status.as_ref().is_none_or(|status| status.notes.is_empty()))
+        .then(|| copy::nothing_matches(trimmed));
         let views = rows
             .into_iter()
             .map(|row| ListRowView {
@@ -426,13 +428,18 @@ impl AppModel {
                 group: row.group,
                 issue: row.issue,
                 trailing: row.trailing,
-                mark: row.mark,
+                busy: row.busy,
             })
             .collect();
         let mut list = single_view("palette", name, views);
         list.title = Some(name.to_owned());
         name.clone_into(&mut list.search_label);
         list.nothing = nothing;
+        if let Some(status) = status {
+            list.loading = status.loading;
+            list.notes = status.notes;
+            list.selects_highlight = true;
+        }
         let hint = match palette.mode {
             PaletteMode::Issues => copy::PALETTE_ISSUE_HINT,
             _ => copy::PALETTE_HINT,
@@ -465,15 +472,7 @@ impl AppModel {
             PaletteIntent::Open { context, mode } => {
                 if self.palette.is_none() && self.create.is_none() {
                     self.palette_serial += 1;
-                    self.palette = Some(Palette {
-                        mode,
-                        text: String::new(),
-                        highlight: None,
-                        context,
-                        revision: self.palette_serial,
-                        lookups: HashMap::new(),
-                        queued: None,
-                    });
+                    self.palette = Some(Palette::opened(mode, context, self.palette_serial));
                 }
                 Vec::new()
             }
@@ -481,16 +480,17 @@ impl AppModel {
                 self.palette_chord(mode);
                 Vec::new()
             }
-            PaletteIntent::Retry => self.retry_lookup(),
             PaletteIntent::Close => {
                 self.palette = None;
                 Vec::new()
             }
             PaletteIntent::Search { text, revision } => {
-                if let Some(palette) = self.palette.as_mut().filter(|p| p.revision == revision) {
-                    palette.text = text;
-                    palette.highlight = None;
-                    palette.queued = None;
+                if self
+                    .palette
+                    .as_ref()
+                    .is_some_and(|palette| palette.revision == revision)
+                {
+                    return self.set_palette_text(text);
                 }
                 Vec::new()
             }
@@ -526,12 +526,7 @@ impl AppModel {
         self.palette_serial += 1;
         let revision = self.palette_serial;
         if let Some(palette) = self.palette.as_mut() {
-            palette.mode = mode;
-            palette.text.clear();
-            palette.highlight = None;
-            palette.revision = revision;
-            palette.lookups.clear();
-            palette.queued = None;
+            palette.switch(mode, revision);
         }
     }
 
@@ -565,10 +560,7 @@ impl AppModel {
                 self.palette_serial += 1;
                 let revision = self.palette_serial;
                 if let Some(palette) = self.palette.as_mut() {
-                    palette.mode = PaletteMode::Projects;
-                    palette.text.clear();
-                    palette.highlight = None;
-                    palette.revision = revision;
+                    palette.switch(PaletteMode::Projects, revision);
                 }
                 self.recent.push(command);
                 Vec::new()

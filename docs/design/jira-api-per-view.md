@@ -99,8 +99,9 @@ Writes from the detail pane:
 
 | When | Request | What it gives |
 | --- | --- | --- |
-| Commands, and Go to issue on loaded issues | none | The palette lists registered commands and searches the issues the current view already loaded. |
-| Go to issue, a complete key that matches no loaded issue | `GET /rest/api/3/issue/{key}?fields=<row fields>,project` | The issue and its project. One read per key for as long as the palette stays open. A 404, or a project the sidebar does not list, reads as no issue under that key. Any other status shows a Try again row. |
+| Commands, Go to project, and Go to issue with an empty box | none | The palette lists registered commands, the sidebar's projects, and the loaded issues most recently updated. |
+| Go to issue, a text with a letter or a digit, after a 300 ms pause | `POST /rest/api/3/search/jql` with `project = <KEY> AND <text clause> ORDER BY updated DESC`, `maxResults` 20, the row fields and `project`, no page token | At most 20 matches of the whole project in any status, newest change first. One search per pause, never a second page. A 400 on a text that reads as a key asks again without the key. Any failure shows its status and a Try again option. |
+| Go to issue, a complete key that no loaded issue holds, at once | `GET /rest/api/3/issue/{key}?fields=<row fields>,project` | The issue and its project. One read per key for as long as the palette stays open. A 404, or a project the sidebar does not list, reads as no issue under that key. Any other status shows a Try again row. |
 
 ## Create dialog
 

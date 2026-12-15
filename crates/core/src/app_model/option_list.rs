@@ -66,7 +66,7 @@ pub(super) fn row_views(
             group: None,
             issue: None,
             trailing: None,
-            mark: None,
+            busy: false,
         })
         .collect()
 }
@@ -87,6 +87,8 @@ pub(super) fn single_view(field: &str, name: &str, rows: Vec<ListRowView>) -> Li
         spaces: None,
         footer: None,
         hint: copy::ENTER_CHOOSES.to_owned(),
+        notes: Vec::new(),
+        selects_highlight: false,
     }
 }
 

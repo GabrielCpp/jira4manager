@@ -4,17 +4,25 @@ use std::collections::HashSet;
 use jira_api::{IssueRow, JiraError};
 
 use super::palette::Row;
-use super::{AppModel, Cmd, Place};
+use super::{AppModel, Cmd, Place, timer};
 use crate::copy;
-use crate::snapshot::{Intent, IssueOption, PaletteMode, RowGroup, RowMark, ViewKind};
+use crate::jql::PaletteQuery;
+use crate::snapshot::{Intent, IssueOption, ListNote, NoteKind, PaletteMode, RowGroup, ViewKind};
 use crate::state::board::BoardResult;
 use crate::state::filter::is_epic_type;
-use crate::state::go_to_issue::{self, Lookup, MAX_ROWS};
+use crate::state::go_to_issue::{self, Lookup, Search};
 use crate::state::groups::ListKind;
 use crate::state::navigation::{Start, project_of};
 use crate::state::project::ProjectsState;
 
 pub(super) const LOOKUP_TOKEN: &str = "lookup";
+const LOOKUP_RETRY_TOKEN: &str = "lookup-retry";
+const SEARCH_RETRY_TOKEN: &str = "search-retry";
+
+pub(super) struct IssueStatus {
+    pub loading: bool,
+    pub notes: Vec<ListNote>,
+}
 
 impl AppModel {
     pub(super) fn loaded_issues(&self) -> Vec<&IssueRow> {
@@ -200,30 +208,111 @@ impl AppModel {
                 status: Some(status),
                 from: from.map(str::to_owned),
             }),
-            mark: None,
+            busy: false,
         }
     }
 
-    fn lookup_row(label: String, mark: Option<RowMark>) -> Row {
+    fn text_row(token: &str, label: String, busy: bool) -> Row {
         Row {
-            token: LOOKUP_TOKEN.to_owned(),
+            token: token.to_owned(),
             label,
             trailing: None,
             group: None,
             command: None,
             chosen: false,
             issue: None,
-            mark,
+            busy,
+        }
+    }
+
+    fn key_part(&self, text: &str) -> Option<(String, Lookup)> {
+        let key = go_to_issue::complete_key(text)?;
+        let palette = self.palette.as_ref()?;
+        if let Some(held) = palette.lookups.get(&key) {
+            return Some((key, held.clone()));
+        }
+        if self
+            .loaded_issues()
+            .iter()
+            .any(|row| row.key.eq_ignore_ascii_case(&key))
+        {
+            return None;
+        }
+        let state = if self.sidebar_has_projects() {
+            Lookup::InFlight { serial: 0 }
+        } else {
+            Lookup::NotFound
+        };
+        Some((key, state))
+    }
+
+    fn key_rows(&self, key: &str, state: &Lookup) -> Vec<Row> {
+        let project = self.current.as_deref().unwrap_or_default();
+        match state {
+            Lookup::InFlight { .. } => {
+                vec![Self::text_row(LOOKUP_TOKEN, copy::looking_up(key), true)]
+            }
+            Lookup::NotFound => {
+                vec![Self::text_row(
+                    LOOKUP_TOKEN,
+                    copy::no_issue_under(key),
+                    false,
+                )]
+            }
+            Lookup::Failed(status) => vec![
+                Self::text_row(LOOKUP_TOKEN, copy::lookup_failed(key, *status), false),
+                Self::text_row(LOOKUP_RETRY_TOKEN, copy::TRY_AGAIN.to_owned(), false),
+            ],
+            Lookup::Found(found) => {
+                let from = found
+                    .fields
+                    .project
+                    .as_ref()
+                    .map(|held| held.key.as_str())
+                    .filter(|held| *held != project);
+                vec![Self::issue_row(found, from)]
+            }
+        }
+    }
+
+    pub(super) fn issue_status(&self, text: &str) -> IssueStatus {
+        let key = self.key_part(text);
+        let search = self.palette.as_ref().map(|palette| &palette.search);
+        let key_busy = matches!(&key, Some((_, Lookup::InFlight { .. })));
+        let mut notes = Vec::new();
+        if search.is_some_and(Search::busy) && key.is_none() {
+            notes.push(ListNote {
+                id: "option-search",
+                text: copy::SEARCHING_JIRA.to_owned(),
+                kind: NoteKind::Busy,
+            });
+        }
+        if let Some((key, Lookup::Failed(status))) = &key {
+            notes.push(ListNote {
+                id: "error",
+                text: copy::lookup_failed(key, *status),
+                kind: NoteKind::Failed,
+            });
+        }
+        if let Some(Search::Failed(status)) = search {
+            notes.push(ListNote {
+                id: "search-error",
+                text: copy::search_failed(*status),
+                kind: NoteKind::Failed,
+            });
+        }
+        IssueStatus {
+            loading: key_busy || search.is_some_and(Search::busy),
+            notes,
         }
     }
 
     pub(super) fn issue_rows(&self, text: &str) -> Vec<Row> {
         let text = text.trim();
         let loaded = self.loaded_issues();
-        let project = self.current.as_deref().unwrap_or_default();
         if text.is_empty() {
             let group = RowGroup {
-                id: "recent-issues",
+                id: "recent",
                 name: Cow::Owned(copy::palette_recent_issues(&self.selected_project_name())),
             };
             return go_to_issue::recent(&loaded)
@@ -234,67 +323,163 @@ impl AppModel {
                 })
                 .collect();
         }
-        let mut rows = Vec::new();
-        let complete = go_to_issue::complete_key(text)
-            .filter(|key| !loaded.iter().any(|row| row.key.eq_ignore_ascii_case(key)));
-        if let (Some(key), Some(palette)) = (complete, self.palette.as_ref()) {
-            let state = palette.lookups.get(&key);
-            let state = match state {
-                None if self.sidebar_has_projects() => Some(&Lookup::InFlight { serial: 0 }),
-                None => Some(&Lookup::NotFound),
-                held => held,
-            };
-            match state {
-                Some(Lookup::InFlight { .. }) => rows.push(Self::lookup_row(
-                    copy::looking_up(&key),
-                    Some(RowMark::Busy),
-                )),
-                Some(Lookup::NotFound) => {
-                    rows.push(Self::lookup_row(copy::no_issue_under(&key), None));
-                }
-                Some(Lookup::Failed(status)) => rows.push(Self::lookup_row(
-                    copy::lookup_failed(&key, *status),
-                    Some(RowMark::Failed),
-                )),
-                Some(Lookup::Found(found)) => {
-                    let from = found
-                        .fields
-                        .project
-                        .as_ref()
-                        .map(|held| held.key.as_str())
-                        .filter(|held| *held != project);
-                    rows.push(Self::issue_row(found, from));
-                }
-                None => {}
-            }
+        let key = self.key_part(text);
+        let mut rows = key
+            .as_ref()
+            .map(|(key, state)| self.key_rows(key, state))
+            .unwrap_or_default();
+        let answer: &[IssueRow] = match self.palette.as_ref().map(|palette| &palette.search) {
+            Some(Search::Listed(answer)) => answer,
+            Some(Search::Failed(_)) => &[],
+            _ => return rows,
+        };
+        if key.is_none()
+            && let Some(held) = go_to_issue::complete_key(text).and_then(|key| {
+                loaded
+                    .iter()
+                    .find(|row| row.key.eq_ignore_ascii_case(&key))
+                    .filter(|row| !answer.iter().any(|found| found.key == row.key))
+            })
+        {
+            rows.push(Self::issue_row(held, None));
         }
-        for row in go_to_issue::ranked(text, &loaded) {
+        let answer: Vec<&IssueRow> = answer.iter().collect();
+        for row in go_to_issue::ranked(text, &answer) {
             if rows.iter().all(|held| held.token != row.key) {
                 rows.push(Self::issue_row(row, None));
             }
         }
-        rows.truncate(MAX_ROWS);
+        rows.extend(self.search_retry_row(text));
         rows
+    }
+
+    fn search_retry_row(&self, text: &str) -> Option<Row> {
+        let failed = self
+            .palette
+            .as_ref()
+            .is_some_and(|palette| matches!(palette.search, Search::Failed(_)));
+        (failed && !text.is_empty())
+            .then(|| Self::text_row(SEARCH_RETRY_TOKEN, copy::TRY_AGAIN.to_owned(), false))
+    }
+
+    pub(super) fn set_palette_text(&mut self, text: String) -> Vec<Cmd> {
+        let project = self.current.clone();
+        let stamp = self.next_generation();
+        let Some(palette) = self.palette.as_mut() else {
+            return Vec::new();
+        };
+        if palette.text == text {
+            return Vec::new();
+        }
+        let searchable = palette.mode == PaletteMode::Issues
+            && project
+                .as_deref()
+                .is_some_and(|project| PaletteQuery::read(project, &text).is_some());
+        palette.text = text;
+        palette.highlight = None;
+        palette.queued = None;
+        if palette.mode != PaletteMode::Issues {
+            return Vec::new();
+        }
+        if searchable {
+            palette.search = Search::Waiting;
+            timer(Some(palette.pause.restart(stamp)))
+        } else {
+            palette.search = Search::Idle;
+            palette.pause.stop();
+            Vec::new()
+        }
+    }
+
+    pub(super) fn palette_pause_ended(&mut self, generation: u64) -> Option<Vec<Cmd>> {
+        let ended = self
+            .palette
+            .as_mut()
+            .is_some_and(|palette| palette.pause.ends(generation));
+        ended.then(|| self.send_search())
+    }
+
+    fn send_search(&mut self) -> Vec<Cmd> {
+        let Some(project) = self.current.clone() else {
+            return Vec::new();
+        };
+        let serial = self.next_generation();
+        let epoch = self.epoch;
+        let Some(palette) = self.palette.as_mut() else {
+            return Vec::new();
+        };
+        palette.pause.stop();
+        let Some(query) = PaletteQuery::read(&project, &palette.text) else {
+            palette.search = Search::Idle;
+            return Vec::new();
+        };
+        palette.search = Search::InFlight { serial };
+        vec![Cmd::SearchPalette {
+            epoch,
+            serial,
+            query,
+        }]
+    }
+
+    pub(super) fn palette_searched(
+        &mut self,
+        epoch: u64,
+        serial: u64,
+        result: Result<Vec<IssueRow>, JiraError>,
+    ) -> Vec<Cmd> {
+        if !self.in_main(epoch) {
+            return Vec::new();
+        }
+        if let Some(palette) = self
+            .palette
+            .as_mut()
+            .filter(|palette| palette.search.takes(serial))
+        {
+            palette.search = match result {
+                Ok(rows) => Search::Listed(rows),
+                Err(error) => Search::Failed(error.status_code()),
+            };
+        }
+        Vec::new()
+    }
+
+    fn retry_search(&mut self) -> Vec<Cmd> {
+        let failed = self
+            .palette
+            .as_ref()
+            .is_some_and(|palette| matches!(palette.search, Search::Failed(_)));
+        if !failed {
+            return Vec::new();
+        }
+        if let Some(palette) = self.palette.as_mut() {
+            palette.highlight = None;
+        }
+        self.send_search()
     }
 
     pub(super) fn choose_issue(&mut self, token: &str) -> Vec<Cmd> {
         let Some(palette) = self.palette.as_ref() else {
             return Vec::new();
         };
-        if token == LOOKUP_TOKEN {
-            let Some(key) = go_to_issue::complete_key(&palette.text) else {
-                return Vec::new();
-            };
-            return match palette.lookups.get(&key) {
-                Some(Lookup::Failed(_)) => self.retry_lookup(),
-                Some(Lookup::InFlight { .. }) => {
-                    if let Some(palette) = self.palette.as_mut() {
-                        palette.queued = Some(key);
+        match token {
+            LOOKUP_RETRY_TOKEN => return self.retry_lookup(),
+            SEARCH_RETRY_TOKEN => return self.retry_search(),
+            LOOKUP_TOKEN => {
+                let Some(key) = go_to_issue::complete_key(&palette.text) else {
+                    return Vec::new();
+                };
+                return match palette.lookups.get(&key) {
+                    Some(Lookup::Failed(_)) => self.retry_lookup(),
+                    Some(Lookup::InFlight { .. }) => {
+                        if let Some(palette) = self.palette.as_mut() {
+                            palette.queued = Some(key);
+                        }
+                        Vec::new()
                     }
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
+                    _ => Vec::new(),
+                };
+            }
+            _ => {}
         }
         let found = self
             .loaded_issues()
@@ -306,6 +491,10 @@ impl AppModel {
                     Lookup::Found(row) if row.key == token => Some((**row).clone()),
                     _ => None,
                 })
+            })
+            .or_else(|| match &palette.search {
+                Search::Listed(rows) => rows.iter().find(|row| row.key == token).cloned(),
+                _ => None,
             });
         match found {
             Some(row) => self.go_to_issue(&row),

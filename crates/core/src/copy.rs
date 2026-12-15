@@ -1101,12 +1101,23 @@ pub fn no_issue_under(key: &str) -> String {
     format!("Jira has no issue you can browse under {key}.")
 }
 
+fn failed_with(what: &str, status: Option<u16>) -> String {
+    match status {
+        Some(status) => format!("{what} failed · HTTP {status}"),
+        None => format!("{what} failed"),
+    }
+}
+
 #[must_use]
 pub fn lookup_failed(key: &str, status: Option<u16>) -> String {
-    match status {
-        Some(status) => format!("Looking up {key} failed · HTTP {status}"),
-        None => format!("Looking up {key} failed"),
-    }
+    failed_with(&format!("Looking up {key}"), status)
+}
+
+pub const SEARCHING_JIRA: &str = "Searching Jira…";
+
+#[must_use]
+pub fn search_failed(status: Option<u16>) -> String {
+    failed_with("Searching Jira", status)
 }
 
 #[must_use]
